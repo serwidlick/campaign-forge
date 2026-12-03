@@ -32,6 +32,7 @@ export { IDLE_AFTER, watchIdle } from "./presence/idle.js";
 export { formatDuration } from "./presence/time.js";
 export { TableChat } from "./presence/chat.js";
 export {
+  characterCards,
   defineCardSection,
   defineCardAction,
 } from "./presence/card-sections.js";

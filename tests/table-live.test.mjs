@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   LIVE_PROTOCOL,
   ROSTER_PALETTE,
+  livePlayerName,
   rosterColour,
   rosterInitials,
   tableSocket,
@@ -55,6 +56,37 @@ test("an unexpected disconnect discards queued changes and requires a new snapsh
   send({ version: 1, gm: false });
   disconnect();
   await assert.rejects(reader.next(), /disconnected/i);
+});
+
+test("pairing uses the exact self name and keeps it on later roster updates", () => {
+  const roster = [{ key: "player:jamie", name: "Jamie Rivera" }];
+  const name = livePlayerName("Alex", null, {
+    playerId: "jamie",
+    playerName: "Jamie  Rivera",
+    you: "player:jamie",
+    roster,
+  });
+  assert.equal(name, "Jamie  Rivera");
+  assert.equal(
+    livePlayerName(name, "jamie", { you: "player:jamie", roster }),
+    "Jamie  Rivera",
+  );
+});
+
+test("a live ID change on an older host waits for the matching roster name", () => {
+  const name = livePlayerName("Alex", null, {
+    playerId: "jamie",
+    you: "guest:alex",
+    roster: [{ key: "guest:alex", name: "Alex" }],
+  });
+  assert.equal(name, "");
+  assert.equal(
+    livePlayerName(name, "jamie", {
+      you: "player:jamie",
+      roster: [{ key: "player:jamie", name: "Jamie" }],
+    }),
+    "Jamie",
+  );
 });
 
 test("roster initials take whole graphemes from the first and last words", () => {

@@ -1,4 +1,9 @@
-import type { RosterEntry, TableChange, TableCommand } from "./types";
+import type {
+  ElementSummary,
+  RosterEntry,
+  TableChange,
+  TableCommand,
+} from "./types";
 
 export const TAG: "table-presence";
 
@@ -68,6 +73,17 @@ export interface CardApi {
   announce(text: string): void;
   signal: AbortSignal | null;
 }
+
+/** Indexes the visible character summaries for the person cards. */
+export function characterCards(
+  elements: readonly ElementSummary[],
+  options?: {
+    you?: string | null;
+    playerId?: string | null;
+    playerName?: string | null;
+    gm?: boolean;
+  },
+): Map<string, { id: string; name: string }[]>;
 
 /** Adds or replaces a section of the person card. */
 export function defineCardSection<H = unknown>(

@@ -656,6 +656,7 @@ async fn each_socket_is_told_which_roster_entry_is_its_own() {
     let cy = table.seat("Cy").await;
     let mut socket = connect(&table.origin, &table.http, None, &cy.token, true).await;
     let first = receive(&mut socket).await;
+    assert_eq!(first.player_name.as_deref(), Some("Cy"));
     let guest = first.you.clone().expect("the first frame says who you are");
     assert!(guest.starts_with("guest:"), "{guest}");
     // The key is the one the roster uses for this seat.
@@ -663,8 +664,8 @@ async fn each_socket_is_told_which_roster_entry_is_its_own() {
         r.iter().any(|e| e.key == guest && e.name == "Cy")
     })
     .await;
-    // Paired mid-socket: the next roster frame names the new entry.
-    let id = table.pair(&cy.token, "Cy", false);
+    // Paired mid-socket: the next identity frame keeps the exact name for legacy ownership.
+    let id = table.pair(&cy.token, "Cy  Rivera", false);
     let paired = format!("player:{id}");
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -678,6 +679,7 @@ async fn each_socket_is_told_which_roster_entry_is_its_own() {
                 assert!(frame.you.is_none(), "only roster frames say who you are");
             }
             if frame.you.as_deref() == Some(paired.as_str()) {
+                assert_eq!(frame.player_name.as_deref(), Some("Cy  Rivera"));
                 break;
             }
         }

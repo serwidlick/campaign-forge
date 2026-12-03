@@ -99,6 +99,7 @@ export class TablePresence extends HTMLElement {
   #root;
   #anchor;
   #group;
+  #pointerType = "";
   /** The open person's card, if any (card.js). */
   #card = null;
   /** What the page handed each card section (`setSectionState`). */
@@ -314,7 +315,6 @@ export class TablePresence extends HTMLElement {
       },
       context: () => this.#cardContext(),
       state: (id) => this.#sectionState.get(id),
-      focusBubble: (key) => this.#bubbles.get(key)?.focus(),
       focusNext: (key) => {
         const b = this.#bubbles.get(key);
         const next = b?.nextElementSibling ?? this.#eye;
@@ -328,6 +328,9 @@ export class TablePresence extends HTMLElement {
       onStart: this.#dragStart,
       onMove: this.#dragMove,
       onEnd: this.#dragEnd,
+    });
+    this.#group.addEventListener("pointerdown", (event) => {
+      this.#pointerType = event.pointerType;
     });
     this.#group.addEventListener("click", this.#onClick);
     this.#group.addEventListener("keydown", this.#onKey);
@@ -644,6 +647,14 @@ export class TablePresence extends HTMLElement {
   #onClick = (event) => {
     const bubble = event.target.closest?.(".bubble");
     if (!bubble) return;
+    // Safari can send a MouseEvent for a tap. Use the pointer that started
+    // the click, but leave keyboard and assistive activation independent.
+    const pointerType =
+      (event.detail && this.#pointerType) || event.pointerType;
+    this.#pointerType = "";
+    const focusComposer = pointerType
+      ? pointerType === "mouse"
+      : !window.matchMedia("(pointer: coarse)").matches;
     if (bubble === this.#eye) {
       this.#card?.close({ focus: "none" });
       this.#motion = bubble;
@@ -659,7 +670,7 @@ export class TablePresence extends HTMLElement {
       if (!entry || !this.#card) return;
       haptic("tap");
       if (this.#card.key === key) this.#card.close();
-      else this.#card.open(entry);
+      else this.#card.open(entry, { focusComposer });
     } else if (bubble === this.#more) {
       this.#motion = bubble;
       this.#expanded = !this.#expanded;
@@ -671,7 +682,7 @@ export class TablePresence extends HTMLElement {
       const entry = key ? this.#entries.get(key) : null;
       if (!entry || !this.#card) return;
       if (this.#card.key === key) this.#card.close();
-      else this.#card.open(entry);
+      else this.#card.open(entry, { focusComposer });
     }
   };
 
@@ -709,7 +720,7 @@ export class TablePresence extends HTMLElement {
     const top = Math.max(area.top, vv.offsetTop);
     const right = Math.min(area.right, vv.offsetLeft + vv.width);
     const bottom = Math.min(area.bottom, vv.offsetTop + vv.height);
-    if (right - left < 120 || bottom - top < 120) return area;
+    if (right <= left || bottom <= top) return area;
     return {
       left,
       top,

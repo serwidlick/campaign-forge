@@ -64,7 +64,7 @@ If the GM's machine goes quiet, the banner says the connection was lost and the 
 
 ### Who is at the table
 
-Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen: their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble, or tap it on a phone, to see the name. When there are more people than fit, a **+N** bubble shows the rest.
+Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen: their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
 
 Drag any bubble and they all move together; let go and they snap to the nearest edge of the screen, top, bottom, left or right. With a keyboard, focus a bubble and use the arrow keys. To get them out of the way, press the small eye at the start of the row: everyone hides behind it, and the eye shows how many are at the table; press it again to bring them back. Each device remembers where you put them and whether you hid them.
 
@@ -82,9 +82,15 @@ On an Android phone the bubbles give a light buzz when you pick them up, when th
 
 The GM's own bubble goes away and comes back the same way. The roster shows names, roles and these statuses only; it never shows devices or addresses.
 
+### Characters
+
+Open your own bubble and choose a name under **Characters** to go straight to one of your assigned sheets. The card lists the characters you can already open at the table. Press another player's bubble to find their shared characters. The app opens the read-only sheet, and the phone browser opens the character summary. In the GM workspace, a character shortcut opens the sheet in the World Bible.
+
 ### Messages
 
 Press someone's bubble and their card opens beside it: their name, role and how they are, and a conversation with them. Type in the box at the bottom and press Enter (Shift+Enter for a new line). Anyone can message the GM, and the GM can message anyone; players can message each other unless the GM switches that off in the host panel.
+
+On a touch screen, tap the message box when you're ready to type. The keyboard stays closed while you read the card or choose a character.
 
 - While someone is writing to you, their bubble shows a speech badge and their card shows three moving dots. Only you see that: not the GM, not anyone else.
 - A message from someone whose card is closed shows a count on their bubble, a small envelope flies from their bubble to yours, and phones buzz. Opening their card and reading it clears the count, on all your devices.
