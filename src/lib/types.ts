@@ -461,6 +461,8 @@ export interface PlayerName {
 /** An authorized update from the table WebSocket. */
 export interface TableChange {
   playerId?: string | null;
+  /** The recipient's exact name, sent on the first frame and on identity changes. */
+  playerName?: string;
   delta?: { reset: boolean; upserts: ElementSummary[]; removed: string[] };
 
   version: number;

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -39,6 +40,7 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
 import { HostPanel } from "@/features/table/HostPanel";
+import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { Charactermancer5e } from "@/features/templates/Charactermancer5e";
 import type { Sheet5e } from "@/features/templates/dnd5e-model";
 import { rulesOf } from "@/features/templates/rulesets";
@@ -108,6 +110,17 @@ export function BibleScreen() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
+  const openCharacter = useCallback(
+    (id: string) => {
+      setView("elements");
+      void select(id);
+    },
+    [select],
+  );
+  const readerRef = useTableCharacterShortcuts<HTMLDivElement>(
+    campaign && !playerPreview ? "gm" : null,
+    openCharacter,
+  );
   const registry = playersOf(campaign);
   const previewPlayer = registry.find((p) => p.id === previewAs);
   // The preview reads through the same Rust sanitiser as the table server.
@@ -823,7 +836,14 @@ export function BibleScreen() {
               </button>
             </div>
             <Group orientation="horizontal" className="min-h-0 flex-1">
-              <Panel minSize={360} className="flex flex-col">
+              <Panel
+                elementRef={readerRef}
+                role="region"
+                aria-label="Element reader"
+                tabIndex={-1}
+                minSize={360}
+                className="flex flex-col"
+              >
                 {view === "table" ? (
                   <HostPanel
                     onClose={() => setView("elements")}

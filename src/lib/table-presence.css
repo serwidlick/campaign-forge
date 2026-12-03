@@ -689,8 +689,9 @@
   position: absolute;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   width: 300px;
-  max-height: min(460px, calc(100% - 24px));
+  max-height: min(460px, var(--tp-card-max-height, calc(100% - 24px)));
   border: 1px solid color-mix(in srgb, var(--tp-line) 80%, transparent);
   border-radius: 16px;
   background: color-mix(in srgb, var(--tp-surface) 96%, transparent);
@@ -706,7 +707,7 @@
 }
 
 .card.sheet {
-  max-height: min(70%, 520px);
+  max-height: min(520px, var(--tp-card-max-height, calc(100% - 24px)));
 }
 
 .card[inert] {
@@ -764,6 +765,13 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: inherit;
+}
+
+.card-section {
+  flex: none;
 }
 
 .card-body.card-gone {
@@ -878,22 +886,71 @@
   font-size: 12px;
 }
 
+.section-characters {
+  padding: 8px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
+}
+
+.section-characters:last-child {
+  border-bottom: 0;
+}
+
+.characters-title {
+  margin: 0 0 4px;
+  color: var(--tp-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.characters-list {
+  display: grid;
+  gap: 2px;
+  max-height: 108px;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.characters-list li {
+  min-width: 0;
+}
+
+.character-button {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tp-raised);
+  color: var(--tp-text);
+  font: inherit;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.character-button:hover {
+  background: color-mix(in srgb, var(--tp-accent) 18%, var(--tp-raised));
+}
+
 /* ---- Messages ------------------------------------------------------------- */
 
 .section-message {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: 84px;
 }
 
 .thread {
   display: flex;
   flex-direction: column;
-  min-height: 72px;
+  min-height: 0;
   max-height: 260px;
   padding: 10px 12px 4px;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .card.sheet .thread {
@@ -1055,6 +1112,7 @@
 
 .composer {
   display: flex;
+  flex: none;
   align-items: flex-end;
   gap: 6px;
   padding: 8px 10px 10px;
@@ -1072,6 +1130,10 @@
   color: var(--tp-text);
   font: inherit;
   resize: none;
+}
+
+.card.sheet .composer-box {
+  font-size: 16px;
 }
 
 .composer-box::placeholder {

@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type PropsWithChildren,
+} from "react";
 
 import { isShared } from "@/features/player/player-model";
 import {
@@ -28,6 +34,10 @@ import {
 } from "@/stores/table-store";
 
 import { playersOf, withGm } from "./players-model";
+import {
+  PresenceContext,
+  type ConnectPresence,
+} from "./table-character-shortcuts";
 
 /**
  * Mounts the self-contained `<table-presence>` bubbles (src/lib/presence/)
@@ -41,7 +51,7 @@ import { playersOf, withGm } from "./players-model";
  * or Revoke GM, Remove from table: src/lib/gm-card-tools.js) and carries
  * them out when pressed.
  */
-export function PresenceBar() {
+export function PresenceBar({ children }: PropsWithChildren) {
   const roster = useTableRoster();
   const offset = useRosterOffset();
   const you = useRosterYou();
@@ -49,12 +59,35 @@ export function PresenceBar() {
   const chat = useTableChat();
   const tools = useGmTools();
   const bubbles = useRef<TablePresence | null>(null);
+  const activeReader = useRef<{
+    connect: ConnectPresence;
+    disconnect?: () => void;
+  } | null>(null);
   const atTable = roster.length > 0;
+
+  // An active reader can register before the presence element has mounted.
+  const bind = useCallback((connect: ConnectPresence) => {
+    activeReader.current?.disconnect?.();
+    const reader = {
+      connect,
+      disconnect: bubbles.current ? connect(bubbles.current) : undefined,
+    };
+    activeReader.current = reader;
+    return () => {
+      if (activeReader.current === reader) {
+        reader.disconnect?.();
+        activeReader.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     registerGmCardActions();
     const node = mountTablePresence({ stylesheet: presenceStylesheet });
     bubbles.current = node;
+    if (activeReader.current) {
+      activeReader.current.disconnect = activeReader.current.connect(node);
+    }
     const listen = <T,>(name: string, run: (detail: T) => Promise<void>) => {
       const handler = (event: Event) => {
         void run((event as CustomEvent<T>).detail);
@@ -69,6 +102,10 @@ export function PresenceBar() {
     ];
     return () => {
       for (const stop of stops) stop();
+      if (activeReader.current) {
+        activeReader.current.disconnect?.();
+        activeReader.current.disconnect = undefined;
+      }
       node.remove();
       bubbles.current = null;
     };
@@ -108,7 +145,9 @@ export function PresenceBar() {
     };
   }, [atTable]);
 
-  return null;
+  return (
+    <PresenceContext.Provider value={bind}>{children}</PresenceContext.Provider>
+  );
 }
 
 /**

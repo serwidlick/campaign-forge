@@ -6,6 +6,7 @@ import {
   defineActivity,
   inwardFrom,
 } from "../src/lib/presence/activities.js";
+import { characterCards } from "../src/lib/presence/card-sections.js";
 import {
   clampToArea,
   nearestSide,
@@ -37,6 +38,49 @@ const area = {
 };
 const column = { width: 50, height: 200 };
 const row = { width: 200, height: 50 };
+
+test("character shortcuts use paired IDs and a legacy assignment only for the viewer", () => {
+  const summaries = [
+    { id: "c1", name: "Nym", type: "character", sheet: { owner: "p1" } },
+    { id: "c2", name: "Nym", type: "character", sheet: { owner: "p1" } },
+    { id: "c3", name: "Yarrow", type: "character", sheet: { owner: "p2" } },
+    { id: "c4", name: "Oak", type: "character", sheet: { owner: " aLeX " } },
+    { id: "c5", name: "Shade", type: "character", sheet: { owner: "" } },
+  ];
+  const paired = characterCards(summaries, {
+    you: "player:p1",
+    playerId: "p1",
+    playerName: "Alex",
+  });
+  assert.deepEqual(paired.get("player:p1"), [
+    { id: "c1", name: "Nym" },
+    { id: "c2", name: "Nym" },
+    { id: "c4", name: "Oak" },
+  ]);
+  assert.deepEqual(paired.get("player:p2"), [{ id: "c3", name: "Yarrow" }]);
+  assert.equal(paired.has("guest:someone"), false);
+  const guest = characterCards(summaries, {
+    you: "guest:me",
+    playerName: "Alex",
+  });
+  assert.deepEqual(guest.get("guest:me"), [{ id: "c4", name: "Oak" }]);
+  const changingIdentity = characterCards(summaries, {
+    you: "guest:me",
+    playerId: "p1",
+    playerName: "Alex",
+  });
+  assert.equal(changingIdentity.has("guest:me"), false);
+  const gm = characterCards(summaries, {
+    you: "player:p1",
+    playerId: "p1",
+    playerName: "Alex",
+    gm: true,
+  });
+  assert.deepEqual(
+    gm.get("player:p1").map(({ id }) => id),
+    ["c1", "c2"],
+  );
+});
 
 test("a group sits on its edge, its fraction of the way along", () => {
   assert.deepEqual(placeOnEdge(area, { side: "left", t: 0 }, column), {

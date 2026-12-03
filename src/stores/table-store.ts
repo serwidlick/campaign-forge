@@ -1,4 +1,4 @@
-import { applyDelta } from "@/lib/table-live.js";
+import { applyDelta, livePlayerName } from "@/lib/table-live.js";
 import { create } from "zustand";
 
 import { inTauri, isMobile } from "@/lib/platform";
@@ -144,34 +144,36 @@ export const useTableStore = create<TableState>((set, get) => {
         get().chat?.connected(true);
         get().chat?.receive(next);
         const session = get().session;
-        if (
-          session &&
-          next.playerId !== undefined &&
-          next.playerId !== session.playerId
-        ) {
-          set({ session: { ...session, playerId: next.playerId } });
-        }
-        if (session && next.gm !== session.gm) {
-          // The host granted or revoked GM standing while we are connected.
-          if (!next.gm && !inTauri) {
+        if (session) {
+          const playerId =
+            next.playerId === undefined ? session.playerId : next.playerId;
+          const playerName = livePlayerName(
+            session.playerName,
+            session.playerId,
+            next,
+          );
+          const { gm } = next;
+          if (gm !== session.gm && !gm && !inTauri) {
             // The browser's GM page has no player view to fall back to.
             await detach(REVOKED_NOTICE);
             return;
           }
-          set({
-            session: {
-              ...session,
-              playerId: next.playerId ?? null,
-              gm: next.gm,
-            },
-          });
-          // The phone app has no GM screen to load the campaign into.
-          if (next.gm) {
-            if (!isMobile) await enterGm();
-          } else {
-            exitGm();
+          if (
+            playerId !== session.playerId ||
+            playerName !== session.playerName ||
+            gm !== session.gm
+          ) {
+            set({ session: { ...session, playerId, playerName, gm } });
           }
-          if (generation !== loopGeneration) return;
+          if (gm !== session.gm) {
+            // The phone app has no GM screen to load the campaign into.
+            if (gm) {
+              if (!isMobile) await enterGm();
+            } else {
+              exitGm();
+            }
+            if (generation !== loopGeneration) return;
+          }
         }
         if (next.delta) {
           set({ elements: applyDelta(get().elements, next.delta) });

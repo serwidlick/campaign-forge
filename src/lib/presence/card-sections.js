@@ -25,7 +25,7 @@
  * `ctx` is `{ you, me, now, offset, state(id) }`: your key and roster
  * entry, the clock, and whatever the page handed a section with
  * `el.setSectionState(id, value)`. `api` is `{ emit(name, detail),
- * state(id), announce(text), note(text), signal, motion }`: `emit`
+ * state(id), announce(text), note(text), signal, motion, body }`: `emit`
  * dispatches `table-presence:<name>` on the element for the page to act
  * on, with a `reply(text)` in its detail that shows the outcome on the
  * card. An action with `confirm` runs only once one of its choices is
@@ -161,5 +161,88 @@ defineCardSection("header", {
     h.name.textContent = entry.self ? entry.name + " (you)" : entry.name;
     const status = statusOf(entry.state).detail(entry, ctx);
     h.detail.textContent = [roleOf(entry), status].filter(Boolean).join(" · ");
+  },
+});
+
+/** Index the character summaries already visible to this viewer by the
+ * roster keys that can open them. A legacy name assignment is only useful
+ * for the viewer's own card. Other people are matched by paired player ID. */
+export function characterCards(
+  elements,
+  { you = null, playerId = null, playerName = null, gm = false } = {},
+) {
+  const cards = new Map();
+  const ownName = gm ? "" : (playerName?.trim().toLowerCase() ?? "");
+  const ownKey = playerId
+    ? you === `player:${playerId}` && you
+    : you?.startsWith("guest:") && you;
+  const add = (key, character) => {
+    if (!cards.has(key)) cards.set(key, []);
+    cards.get(key).push(character);
+  };
+  for (const element of elements) {
+    if (element.type !== "character") continue;
+    const rawOwner = element.sheet?.owner;
+    const owner = typeof rawOwner === "string" ? rawOwner.trim() : "";
+    if (!owner) continue;
+    const key = `player:${owner}`;
+    const character = { id: element.id, name: element.name };
+    // Legacy names can include whitespace and punctuation. Only keys in the
+    // actual roster are rendered, so a name can never select a guest card.
+    add(key, character);
+    if (ownKey && ownKey !== key && owner.toLowerCase() === ownName) {
+      add(ownKey, character);
+    }
+  }
+  return cards;
+}
+
+const charactersOf = (entry, ctx) =>
+  ctx.state("characters")?.get(entry.key) ?? [];
+
+defineCardSection("characters", {
+  order: 10,
+  when: (entry, ctx) => charactersOf(entry, ctx).length > 0,
+  mount(root, entry, api) {
+    const heading = el("h3", "characters-title", "Characters");
+    heading.id = "tp-characters";
+    root.setAttribute("aria-labelledby", heading.id);
+    const list = el("ul", "characters-list");
+    root.append(heading, list);
+    return { list, rows: new Map(), api };
+  },
+  update({ list, rows, api }, entry, ctx) {
+    const characters = charactersOf(entry, ctx);
+    const ids = new Set(characters.map(({ id }) => id));
+    for (const [id, row] of rows) {
+      if (!ids.has(id)) {
+        row.remove();
+        rows.delete(id);
+      }
+    }
+    characters.forEach(({ id, name }, index) => {
+      let row = rows.get(id);
+      if (!row) {
+        row = el("li");
+        const button = el("button", "character-button");
+        button.type = "button";
+        button.addEventListener("click", () =>
+          api.emit("open-character", { id, key: entry.key }),
+        );
+        row.append(button);
+        rows.set(id, row);
+      }
+      const button = row.firstElementChild;
+      if (button.textContent !== name) {
+        button.textContent = name;
+        button.setAttribute("aria-label", `Open ${name}`);
+        button.title = name;
+      }
+      if (list.children[index] !== row) {
+        const focused = list.getRootNode().activeElement === button;
+        list.insertBefore(row, list.children[index] ?? null);
+        if (focused) button.focus({ preventScroll: true });
+      }
+    });
   },
 });

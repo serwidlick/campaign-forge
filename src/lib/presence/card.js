@@ -61,7 +61,7 @@ export class Card {
   /**
    * `host` is what the element lends the card: `layer` (where it goes),
    * `element` (where its events are dispatched), `area()`, `side()`,
-   * `bubbleFor(key)`, `context(entry)`, `state(id)`, `focusBubble(key)`,
+   * `bubbleFor(key)`, `context(entry)`, `state(id)`,
    * `focusNext(key)` and `focusEye()`.
    */
   constructor(host) {
@@ -79,7 +79,7 @@ export class Card {
   }
 
   /** Opens `entry`'s card, or moves the open card to them. */
-  open(entry) {
+  open(entry, { focusComposer = false } = {}) {
     if (this.key === entry.key) return;
     clearTimeout(this.#leaving);
     this.#leaving = 0;
@@ -91,10 +91,11 @@ export class Card {
       this.#clearNote();
       this.#entry = entry;
       this.#render();
+      this.#body.scrollTop = 0;
       this.#place();
       motion.glide(this.#card, before, this.#body);
       this.#setExpanded(true);
-      this.#focusFirst();
+      this.#focusFirst(focusComposer);
       return;
     }
     // A card still folding away goes at once.
@@ -106,7 +107,7 @@ export class Card {
     const origin = this.#place();
     motion.grow(this.#card, origin, [...this.#body.children]);
     this.#setExpanded(true);
-    this.#focusFirst();
+    this.#focusFirst(focusComposer);
   }
 
   /** Closes the card. `focus` is "bubble" (keyboard and close button),
@@ -129,10 +130,7 @@ export class Card {
       card.remove();
       if (this.#closing === card) this.#closing = null;
     });
-    if (focus === "bubble") {
-      if (bubble?.isConnected) bubble.focus();
-      else this.#host.focusEye();
-    }
+    if (focus === "bubble") this.#focusBubble(bubble);
   }
 
   /** Brings the open card up to date: `entry` is the person as the roster
@@ -154,16 +152,23 @@ export class Card {
       }, LEFT_NOTICE_MS);
       return;
     }
+    const active = this.#card.getRootNode().activeElement;
+    const hadFocus = this.contains(active);
     this.#entry = entry;
     this.#render();
     this.#place();
+    if (hadFocus && !this.contains(this.#card.getRootNode().activeElement)) {
+      this.#focusFirst(false);
+    }
     // A repaint of the bubble clears its card attributes; set them again.
     this.#setExpanded(true);
   }
 
   /** Keeps the card beside its bubble (after a resize, say). */
   reposition() {
-    if (this.#card) this.#place();
+    if (!this.#card) return;
+    this.#place();
+    this.#keepComposerVisible();
   }
 
   /** Says something through the card's polite live region. */
@@ -401,6 +406,7 @@ export class Card {
     return {
       signal,
       motion,
+      body: this.#body,
       state: (sid) => this.#host.state(sid),
       announce: (text) => this.announce(text),
       note: reply,
@@ -454,7 +460,10 @@ export class Card {
     card.style.width = sheet
       ? Math.max(0, area.width - 2 * CARD_GAP) + "px"
       : "";
-    card.style.maxHeight = Math.max(160, area.height - 2 * CARD_GAP) + "px";
+    card.style.setProperty(
+      "--tp-card-max-height",
+      Math.max(0, area.height - 2 * CARD_GAP) + "px",
+    );
     const size = { width: card.offsetWidth, height: card.offsetHeight };
     const rect = bubble
       ? bubble.getBoundingClientRect()
@@ -488,13 +497,30 @@ export class Card {
     );
   }
 
-  #focusFirst() {
-    const preferred = this.#card.querySelector(
-      "[data-autofocus]:not([disabled])",
-    );
+  #focusFirst(focusComposer) {
+    const preferred = focusComposer
+      ? this.#card.querySelector("[data-autofocus]:not([disabled])")
+      : null;
     (preferred ?? this.#card.querySelector(".card-close"))?.focus({
       preventScroll: true,
     });
+    if (preferred) this.#keepComposerVisible();
+  }
+
+  #focusBubble(bubble) {
+    if (bubble?.isConnected) bubble.focus();
+    else this.#host.focusEye();
+  }
+
+  #keepComposerVisible() {
+    const active = this.#card.getRootNode().activeElement;
+    const composer = this.contains(active) && active.closest(".composer");
+    if (!composer) return;
+    const body = this.#body.getBoundingClientRect();
+    const box = composer.getBoundingClientRect();
+    if (box.top < body.top) this.#body.scrollTop += box.top - body.top;
+    else if (box.bottom > body.bottom)
+      this.#body.scrollTop += box.bottom - body.bottom;
   }
 
   #onKey = (event) => {
@@ -511,7 +537,7 @@ export class Card {
     const active = this.#card.getRootNode().activeElement;
     if (event.shiftKey && active === all[0]) {
       event.preventDefault();
-      this.#host.focusBubble(this.#entry.key);
+      this.#focusBubble(this.#host.bubbleFor(this.#entry.key));
     } else if (!event.shiftKey && active === all.at(-1)) {
       event.preventDefault();
       this.#host.focusNext(this.#entry.key);

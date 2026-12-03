@@ -1590,16 +1590,16 @@
         }
 
         function leave(message) {
-          flushDraft();
+          flushSheetDrafts();
           flushNote();
           if (state.live) state.live.close();
           state.live = null;
           state.elements = [];
           state.event = 0;
           state.spotlight = null;
+          resetSheetDrafts();
           clearReader();
           releaseAssets();
-          draft.id = null;
           state.token = null;
           state.playerId = null;
           state.roster = [];
@@ -1608,7 +1608,6 @@
           stopWatchingIdle();
           stopChat();
           renderRoster();
-          draft.denied = {};
           note.denied = {};
           note.id = null;
           try {
@@ -1686,12 +1685,40 @@
           chatBacklog = [];
         }
 
+        function availableCharacters() {
+          if (
+            !state.token ||
+            state.offline ||
+            !state.roster.some((entry) => entry.key === state.you)
+          )
+            return new Map();
+          return presenceModule.characterCards(state.elements, {
+            you: state.you,
+            playerId: state.playerId,
+            playerName: state.name,
+          });
+        }
+
+        function openCharacter(event) {
+          var target = event.detail;
+          if (
+            !target ||
+            !state.roster.some((entry) => entry.key === target.key)
+          )
+            return;
+          var choices = availableCharacters().get(target.key);
+          if (!choices?.some((entry) => entry.id === target.id)) return;
+          presence.closeCard();
+          openElement(target.id, false, true);
+        }
+
         function renderRoster() {
           if (presence) {
             presence.clockOffset = state.rosterOffset;
             presence.you = state.you;
             presence.offline = state.offline;
             presence.roster = state.roster;
+            presence.setSectionState("characters", availableCharacters());
             watchIdleOnce();
             return;
           }
@@ -1703,6 +1730,10 @@
                 stylesheet: "/table-presence.css",
               });
               presenceModule = module;
+              presence.addEventListener(
+                "table-presence:open-character",
+                openCharacter,
+              );
               startChat(module);
               renderRoster();
             })
@@ -1733,6 +1764,7 @@
         }
 
         function clearReader() {
+          releaseActiveSheet();
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
@@ -1768,13 +1800,27 @@
                 if (v.closed) throw new Error("CLOSED");
                 if (failures) setNotice("");
                 failures = 0;
-                if (state.offline) {
-                  state.offline = false;
-                  renderRoster();
-                }
+                var wasOffline = state.offline;
+                state.offline = false;
                 if (chat) chat.connected(true);
                 feedChat(v);
-                if (v.playerId !== undefined) state.playerId = v.playerId;
+                var playerId =
+                  v.playerId === undefined ? state.playerId : v.playerId;
+                var playerName = module.livePlayerName(
+                  state.name,
+                  state.playerId,
+                  v,
+                );
+                var identityChanged =
+                  playerId !== state.playerId || playerName !== state.name;
+                if (identityChanged) {
+                  state.playerId = playerId;
+                  state.name = playerName;
+                  $("player-name").textContent = playerName
+                    ? " · " + playerName
+                    : "";
+                  deniedSheets.clear();
+                }
                 if (v.delta) {
                   if (v.delta.reset) {
                     releaseAssets();
@@ -1811,8 +1857,9 @@
                       ? Date.now() - v.serverTime
                       : 0;
                   state.you = typeof v.you === "string" ? v.you : null;
-                  renderRoster();
                 }
+                if (v.roster || v.delta || identityChanged || wasOffline)
+                  renderRoster();
                 if (
                   v.spotlightSeq !== state.event ||
                   v.spotlight !== state.spotlight
@@ -2022,17 +2069,13 @@
         };
 
         $("back").addEventListener("click", function () {
-          flushDraft();
           flushNote();
-          state.openId = null;
-          $("reader").hidden = true;
-          $("list-view").hidden = false;
-          $("back").hidden = true;
+          clearReader();
           window.scrollTo(0, 0);
         });
 
         var readGeneration = 0;
-        function openElement(id, silent) {
+        function openElement(id, silent, focusReader) {
           var token = state.token;
           var generation = ++readGeneration;
           function current() {
@@ -2051,6 +2094,11 @@
               $("list-view").hidden = true;
               $("back").hidden = false;
               if (!silent) window.scrollTo(0, 0);
+              if (focusReader) {
+                var heading = $("reader").querySelector("h1");
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+              }
             })
             .catch(function () {
               if (!current()) return;
@@ -2133,6 +2181,7 @@
           // A refresh while you type must not steal the field you are in.
           var focused = focusKey(r);
           var mine = ownsSheet(el);
+          if (!mine) releaseActiveSheet();
           r.innerHTML = "";
           var kind = document.createElement("div");
           kind.className = "kind";
@@ -2174,7 +2223,7 @@
           } else if (myNote) {
             r.appendChild(renderNote(el));
             restoreFocus(r, focused);
-          } else if (el.type === "character" && draft.denied[el.id]) {
+          } else if (el.type === "character" && deniedSheets.has(el.id)) {
             var note = document.createElement("p");
             note.className = "sheet-note";
             note.textContent =
@@ -2289,18 +2338,38 @@
         var COINS = ["cp", "sp", "ep", "gp", "pp"];
         var SAVE_DELAY_MS = 400;
 
-        var draft = {
-          id: null,
-          sheet: null,
-          dirty: false,
-          saving: false,
-          timer: null,
-          failed: false,
-          error: "",
-          savedAt: 0,
-          /** Characters the table refused to let this player edit. */
-          denied: {},
-        };
+        // Keep the active editor and any drafts with work left to save.
+        // A save can finish after the reader has moved to another character.
+        var draft = null;
+        var sheetDrafts = new Map();
+        var deniedSheets = new Set();
+
+        function forgetInactiveSheet(target) {
+          if (target !== draft && !target.dirty && !target.saving)
+            sheetDrafts.delete(target.id);
+        }
+
+        function releaseActiveSheet() {
+          if (!draft) return;
+          var previous = draft;
+          draft = null;
+          // An already failed draft stays available for an explicit Retry.
+          if (!previous.failed) flushDraft(previous);
+          forgetInactiveSheet(previous);
+        }
+
+        function flushSheetDrafts(keepalive) {
+          for (var target of sheetDrafts.values())
+            flushDraft(target, keepalive);
+        }
+
+        function resetSheetDrafts() {
+          for (var target of sheetDrafts.values()) clearTimeout(target.timer);
+          sheetDrafts.clear();
+          deniedSheets.clear();
+          clearTimeout(saveStateTimer);
+          draft = null;
+        }
 
         /** A sheet owner as a name: the paired player's, or the stored text. */
         function ownerLabel(owner) {
@@ -2315,7 +2384,7 @@
 
         /** Whether the sheet names the joined player as its owner. */
         function ownsSheet(el) {
-          if (el.type !== "character" || draft.denied[el.id]) return false;
+          if (el.type !== "character" || deniedSheets.has(el.id)) return false;
           var sh = el.sheet;
           if (!sh || typeof sh !== "object" || typeof sh.owner !== "string") {
             return false;
@@ -2398,17 +2467,20 @@
         }
 
         function renderSheet(el) {
-          if (draft.id !== el.id) {
-            flushDraft();
-            draft.id = el.id;
-            draft.sheet = sheetParts(clone(el.sheet));
-            draft.version = el.version;
-            draft.conflict = false;
-            draft.dirty = false;
-            draft.saving = false;
-            draft.failed = false;
-            draft.savedAt = 0;
-          } else if (!draft.dirty && !draft.saving) {
+          if (draft?.id !== el.id) {
+            releaseActiveSheet();
+            draft = sheetDrafts.get(el.id) || {
+              id: el.id,
+              dirty: false,
+              saving: false,
+              timer: null,
+              failed: false,
+              conflict: false,
+              savedAt: 0,
+            };
+            sheetDrafts.set(el.id, draft);
+          }
+          if (!draft.dirty && !draft.saving) {
             // Nothing of ours in flight: the GM's copy is the newer one.
             draft.sheet = sheetParts(clone(el.sheet));
             draft.version = el.version;
@@ -3146,66 +3218,70 @@
 
         /** `root` is the box while it is being built and not yet attached. */
         function paintSaveState(root) {
+          if (!draft) return;
           var el = root
             ? root.querySelector(".save-state")
             : document.querySelector("#sheet .save-state");
           if (!el) return;
           el.innerHTML = "";
           el.classList.toggle("err", draft.failed);
+          var current = draft;
           if (draft.failed) {
             el.appendChild(document.createTextNode(draft.error || "Not saved"));
             if (draft.conflict) {
               el.appendChild(
                 button(null, "Discard draft and reload", function () {
-                  draft.dirty = false;
-                  draft.conflict = false;
-                  draft.failed = false;
-                  openElement(draft.id, true);
+                  current.dirty = false;
+                  current.conflict = false;
+                  current.failed = false;
+                  openElement(current.id, true);
                 }),
               );
-            } else el.appendChild(button(null, "Retry", flushDraft));
+            } else {
+              el.appendChild(button(null, "Retry", () => flushDraft(current)));
+            }
           } else if (draft.saving || draft.dirty) {
             el.textContent = "Saving…";
-          } else if (draft.savedAt) {
+          } else if (current.savedAt) {
             el.textContent = "Saved";
             if (saveStateTimer) clearTimeout(saveStateTimer);
             saveStateTimer = setTimeout(function () {
-              draft.savedAt = 0;
-              if (!draft.saving && !draft.dirty && !draft.failed) {
-                paintSaveState();
-              }
+              current.savedAt = 0;
+              if (draft === current) paintSaveState();
             }, 2000);
           }
         }
 
         function scheduleSave() {
           if (draft.timer) clearTimeout(draft.timer);
-          draft.timer = setTimeout(flushDraft, SAVE_DELAY_MS);
+          var current = draft;
+          draft.timer = setTimeout(function () {
+            flushDraft(current);
+          }, SAVE_DELAY_MS);
           paintSaveState();
         }
 
         /** Sends the draft now, as the app does after its own short pause. */
-        function flushDraft(keepalive) {
-          if (draft.timer) {
-            clearTimeout(draft.timer);
-            draft.timer = null;
+        function flushDraft(target, keepalive) {
+          if (target.timer) {
+            clearTimeout(target.timer);
+            target.timer = null;
           }
-          if (!draft.dirty || !draft.id || !state.token || draft.conflict)
+          if (!target.dirty || !state.token || target.conflict || target.saving)
             return;
-          // One save at a time; the next goes once this one has answered.
-          if (draft.saving) return;
-          var id = draft.id;
-          draft.dirty = false;
-          draft.saving = true;
-          draft.failed = false;
-          paintSaveState();
+          // Save each character in order, even after its editor closes.
+          var id = target.id;
+          target.dirty = false;
+          target.saving = true;
+          target.failed = false;
+          if (target === draft) paintSaveState();
           api("/api/elements/" + id + "/sheet", {
             method: "PUT",
             headers: {
               "Content-Type": "application/json",
-              "X-Base-Version": draft.version,
+              "X-Base-Version": target.version,
             },
-            body: JSON.stringify(draft.sheet),
+            body: JSON.stringify(target.sheet),
             keepalive: keepalive === true,
           })
             .then(function (r) {
@@ -3229,43 +3305,47 @@
               // The GM's copy comes back through the live connection and is
               // adopted at the next repaint; swapping the draft here would
               // leave the painted fields reading a stale object.
-              if (draft.id !== id) return;
-              draft.saving = false;
-              draft.version = saved.version;
-              draft.savedAt = Date.now();
-              if (draft.dirty) flushDraft();
-              else paintSaveState();
+              if (sheetDrafts.get(id) !== target) return;
+              target.saving = false;
+              target.version = saved.version;
+              target.savedAt = Date.now();
+              if (target.dirty) flushDraft(target);
+              else {
+                forgetInactiveSheet(target);
+                if (target === draft) paintSaveState();
+              }
             })
             .catch(function (e) {
-              if (draft.id !== id) return;
-              draft.saving = false;
+              if (sheetDrafts.get(id) !== target) return;
+              target.saving = false;
               if (e.message === "DENIED") {
                 // Not ours after all: fall back to the read-only view.
-                draft.denied[id] = true;
-                draft.dirty = false;
+                deniedSheets.add(id);
+                target.dirty = false;
+                forgetInactiveSheet(target);
                 if (state.openId === id) openElement(id, true);
                 return;
               }
-              draft.dirty = true;
-              draft.failed = true;
-              draft.conflict = e.message === "CONFLICT";
-              draft.error = draft.conflict
+              target.dirty = true;
+              target.failed = true;
+              target.conflict = e.message === "CONFLICT";
+              target.error = target.conflict
                 ? "The host changed this sheet. Your draft is still here."
                 : "Could not save: " +
                   (e.message === "Failed to fetch" ? "lost the GM" : e.message);
-              paintSaveState();
+              if (target === draft) paintSaveState();
             });
         }
 
         // Switching apps or closing the tab sends whatever is still pending.
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "hidden") {
-            flushDraft(true);
+            flushSheetDrafts(true);
             flushNote(true);
           }
         });
         window.addEventListener("pagehide", function () {
-          flushDraft(true);
+          flushSheetDrafts(true);
           flushNote(true);
         });
 

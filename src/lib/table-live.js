@@ -124,6 +124,17 @@ export function applyDelta(elements, delta) {
   );
 }
 
+/** Keep the exact name on unrelated roster updates. If an older host changes
+ * the player ID without sending a name, wait for the matching roster entry. */
+export function livePlayerName(name, playerId, frame) {
+  if (typeof frame.playerName === "string") return frame.playerName;
+  const id = frame.playerId === undefined ? playerId : frame.playerId;
+  if (id === playerId && name) return name;
+  const key = frame.you;
+  if (id ? key !== `player:${id}` : !key?.startsWith("guest:")) return "";
+  return frame.roster?.find((entry) => entry.key === key)?.name ?? "";
+}
+
 /**
  * Roster icon backgrounds, shared by the app and the phone page so a person
  * has the same colour everywhere. Each meets WCAG 4.5:1 with white initials

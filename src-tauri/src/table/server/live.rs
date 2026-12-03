@@ -292,6 +292,7 @@ async fn live<R: tauri::Runtime>(
                 version: current,
                 gm: who.gm,
                 player_id: who.player_id,
+                player_name: reset.then_some(who.name),
                 delta,
                 spotlight: visible_spot.as_ref().map(|(_, id)| id.clone()),
                 spotlight_seq: spot.seq,
