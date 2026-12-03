@@ -66,8 +66,10 @@ pub struct HostStatus {
     pub players: Vec<Player>,
     /// Set when the table is up but could not be announced on the network.
     pub announce_error: Option<String>,
-    /// Element currently shown to everyone, if any.
+    /// Element currently shown, if any.
     pub spotlight: Option<String>,
+    /// Who it is shown to (a roster key), or `None` for everyone.
+    pub spotlight_to: Option<String>,
     /// Who is at the table, as everyone there sees it.
     pub roster: Vec<share::RosterEntry>,
 }
@@ -88,6 +90,7 @@ impl Host {
             players,
             announce_error: self.announce_error.clone(),
             spotlight: self.spotlight.borrow().element.clone(),
+            spotlight_to: self.spotlight.borrow().to.clone(),
             roster: self.roster.current(),
         }
     }
@@ -205,16 +208,85 @@ impl TableState {
         Ok(lock(&self.host)?.as_ref().map(Host::status))
     }
 
-    /// Shows an element on every player's screen (`None` clears it).
-    pub fn set_spotlight(&self, id: Option<String>) -> CommandResult<HostStatus> {
+    /// Shows an element on every player's screen, or only to the person
+    /// with roster key `to` (`id` `None` clears it). That person must be at
+    /// the table and able to see the element, or nothing changes.
+    pub fn set_spotlight(
+        &self,
+        state: &AppState,
+        id: Option<String>,
+        to: Option<String>,
+    ) -> CommandResult<HostStatus> {
         let guard = lock(&self.host)?;
         let host = guard
             .as_ref()
             .ok_or_else(|| "not hosting a table".to_owned())?;
+        let to = if id.is_some() { to } else { None };
+        if let (Some(id), Some(key)) = (&id, &to) {
+            let (name, player_id) = host
+                .players
+                .lock()
+                .map_err(|_| "player list poisoned".to_owned())?
+                .values()
+                .find(|p| &p.person_key() == key)
+                .map(|p| (p.name.clone(), p.player_id.clone()))
+                .ok_or_else(|| "They are no longer at the table.".to_owned())?;
+            let viewer = share::Viewer {
+                name: &name,
+                player_id: player_id.as_deref(),
+            };
+            let visible = share::shared_element(state, id, Some(&viewer))
+                .map_err(|e| e.to_string())?
+                .is_some();
+            if !visible {
+                return Err(format!(
+                    "{} cannot see that element yet. Share it with them first.",
+                    share::roster::display_name(&name)
+                ));
+            }
+        }
         host.spotlight.send_modify(|s| {
             s.seq += 1;
             s.element = id;
+            s.to = to;
         });
+        Ok(host.status())
+    }
+
+    /// Takes a person away from the table: every seat they hold goes, and
+    /// each of their devices is sent back to its join screen. They may join
+    /// again (a guest needs the code; a paired device does not). Only the
+    /// hosting window can do this; it is not reachable from `/api/gm/call`.
+    pub fn remove_person(&self, key: &str) -> CommandResult<HostStatus> {
+        if key == "host" {
+            return Err("The host cannot be removed from their own table.".to_owned());
+        }
+        let guard = lock(&self.host)?;
+        let host = guard
+            .as_ref()
+            .ok_or_else(|| "not hosting a table".to_owned())?;
+        let removed = {
+            let mut seats = host
+                .players
+                .lock()
+                .map_err(|_| "player list poisoned".to_owned())?;
+            server::remove_person(&mut seats, key)
+        };
+        if removed == 0 {
+            return Err("They have already left the table.".to_owned());
+        }
+        // Nothing stays shown to someone who is not there.
+        host.spotlight.send_if_modified(|s| {
+            if s.to.as_deref() != Some(key) {
+                return false;
+            }
+            s.seq += 1;
+            s.element = None;
+            s.to = None;
+            true
+        });
+        // Their sockets notice on the roster's next publish and close.
+        host.roster.wake();
         Ok(host.status())
     }
 
@@ -277,13 +349,23 @@ impl TableState {
     }
 }
 
-/// Shows an element on every player's screen (`None` clears the spotlight).
+/// Shows an element on every player's screen, or only to `to` (a roster
+/// key); `None` clears the spotlight.
 #[tauri::command]
 pub fn table_spotlight(
+    app: AppHandle,
     table: State<'_, TableState>,
     id: Option<String>,
+    to: Option<String>,
 ) -> CommandResult<HostStatus> {
-    table.set_spotlight(id)
+    table.set_spotlight(&app.state::<AppState>(), id, to)
+}
+
+/// Takes a person (by roster key) away from the table. The hosting window
+/// only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub fn table_remove_person(table: State<'_, TableState>, key: String) -> CommandResult<HostStatus> {
+    table.remove_person(&key)
 }
 
 #[tauri::command]

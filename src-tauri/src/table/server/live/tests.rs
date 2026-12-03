@@ -172,6 +172,7 @@ async fn exercise_table(secure: bool) {
     let (spot, spotlight) = watch::channel(Spotlight {
         seq: 1,
         element: Some(visible.meta.id.clone()),
+        to: None,
     });
     let served = Arc::new(ServerState {
         secure,
@@ -282,6 +283,7 @@ async fn exercise_table(secure: bool) {
     spot.send_replace(Spotlight {
         seq: 2,
         element: Some(hidden.meta.id.clone()),
+        to: None,
     });
     let clear = receive(&mut socket).await;
     assert!(clear.spotlight.is_none());
@@ -354,6 +356,7 @@ async fn exercise_table(secure: bool) {
     spot.send_replace(Spotlight {
         seq: 3,
         element: Some(shared.meta.id),
+        to: None,
     });
     let end = tokio::time::timeout(Duration::from_secs(5), socket.next())
         .await
@@ -1086,5 +1089,94 @@ async fn a_stray_frame_still_ends_the_socket() {
     })
     .await;
     assert!(end.is_ok(), "the socket stayed open");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_spotlight_for_one_person_and_removing_a_person_reach_the_right_sockets() {
+    let table = plain_table().await;
+    let cave = table
+        .app
+        .state::<AppState>()
+        .create_element(
+            "location",
+            "Cave",
+            Some(serde_json::from_value(json!({"shared": true})).unwrap()),
+        )
+        .unwrap()
+        .meta
+        .id;
+    let ava = table.seat("Ava").await;
+    let bo = table.seat("Bo").await;
+    let (mut a, first_a) = table.watch(&ava.token, true, |r| here(r, "Ava")).await;
+    let (mut b, _) = table
+        .watch(&bo.token, true, |r| here(r, "Ava") && here(r, "Bo"))
+        .await;
+    frame_until(&mut a, |f| f.roster.as_ref().is_some_and(|r| here(r, "Bo"))).await;
+    let ava_key = first_a
+        .you
+        .clone()
+        .expect("the first frame says who you are");
+    assert!(ava_key.starts_with("guest:"));
+
+    // Shown to Ava only: her socket hears of it, Bo's never does.
+    table._spotlight.send_replace(Spotlight {
+        seq: 1,
+        element: Some(cave.clone()),
+        to: Some(ava_key.clone()),
+    });
+    let shown = frame_until(&mut a, |f| f.spotlight.is_some()).await;
+    assert_eq!(shown.spotlight.as_deref(), Some(cave.as_str()));
+    let quiet = tokio::time::timeout(Duration::from_millis(600), async {
+        loop {
+            let frame = receive(&mut b).await;
+            assert!(frame.spotlight.is_none(), "Bo was shown Ava's spotlight");
+        }
+    })
+    .await;
+    assert!(
+        quiet.is_err(),
+        "Bo's socket kept reading until the deadline"
+    );
+
+    // To everyone: now Bo has it too.
+    table._spotlight.send_replace(Spotlight {
+        seq: 2,
+        element: Some(cave.clone()),
+        to: None,
+    });
+    let everyone = frame_until(&mut b, |f| f.spotlight.is_some()).await;
+    assert_eq!(everyone.spotlight.as_deref(), Some(cave.as_str()));
+
+    // Ava is removed: her socket closes, she is no longer joined, and Bo's
+    // roster loses her. Bo keeps his seat.
+    let removed =
+        crate::table::server::remove_person(&mut table.served.players.lock().unwrap(), &ava_key);
+    assert_eq!(removed, 1);
+    table.served.roster.wake();
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match a.next().await {
+                None | Some(Err(_)) | Some(Ok(Frame::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "Ava's socket closed");
+    let ticket = table
+        .http
+        .post(format!("{}/api/live/ticket", table.origin))
+        .bearer_auth(&ava.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ticket.status(), StatusCode::UNAUTHORIZED);
+    frame_until(&mut b, |f| {
+        f.roster
+            .as_ref()
+            .is_some_and(|r| r.iter().all(|e| e.name != "Ava") && here(r, "Bo"))
+    })
+    .await;
     table.close().await;
 }

@@ -8,7 +8,7 @@ import { inTauri } from "@/lib/platform";
 import { table } from "@/lib/tauri";
 import type { PlayerRecord, TablePlayer } from "@/lib/types";
 
-import { playersOf, shortFingerprint } from "./players-model";
+import { playersOf, shortFingerprint, withGm } from "./players-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
@@ -92,6 +92,11 @@ export function HostPanel({
   const showing = hosting?.spotlight
     ? elements.find((e) => e.id === hosting.spotlight)
     : undefined;
+  // Shown to one person (from their card), or to everyone.
+  const showingTo = hosting?.spotlightTo
+    ? (hosting.roster.find((r) => r.key === hosting.spotlightTo)?.name ??
+      "one person")
+    : null;
 
   // Who is at the table, kept fresh while this panel is open.
   useEffect(() => {
@@ -321,7 +326,7 @@ export function HostPanel({
             <section>
               <SectionTitle>
                 <Presentation size={12} className="mr-1 inline" />
-                Showing everyone
+                {showingTo ? `Showing ${showingTo}` : "Showing everyone"}
               </SectionTitle>
               {showing ? (
                 <div className="flex flex-wrap items-center gap-3 rounded-md border border-green-500/40 bg-green-500/10 px-3 py-2 text-sm">
@@ -333,8 +338,9 @@ export function HostPanel({
                     {showing.name}
                   </button>
                   <span className="text-xs text-green-300/80">
-                    is offered to every player: they see a bar and choose to
-                    look
+                    {showingTo
+                      ? `is offered to ${showingTo} only: they see a bar and choose to look`
+                      : "is offered to every player: they see a bar and choose to look"}
                   </span>
                   <span className="flex-1" />
                   <Button
@@ -358,9 +364,7 @@ export function HostPanel({
               players={registry}
               onSetGm={(id, gm) =>
                 void updateCampaignSettings({
-                  players: registry.map((p) =>
-                    p.id === id ? { ...p, gm } : p,
-                  ),
+                  players: withGm(registry, id, gm),
                 })
               }
               onRemovePlayer={(id) =>

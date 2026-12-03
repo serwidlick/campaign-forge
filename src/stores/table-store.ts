@@ -61,6 +61,12 @@ interface TableState {
   refreshHost: () => Promise<void>;
   /** GM: show an element to every player, or clear with null. */
   showToPlayers: (id: string | null) => Promise<void>;
+  /** GM: show an element to one person (roster key) or, with null, to
+   *  everyone. Throws why it could not, for the caller to say. */
+  showTo: (id: string, to: string | null) => Promise<void>;
+  /** Hosting GM: take a person (roster key) away from the table. Throws
+   *  why it could not. */
+  removeFromTable: (key: string) => Promise<void>;
 
   discover: () => Promise<void>;
   /** Forget earlier results so a new search starts clean. */
@@ -330,6 +336,20 @@ export const useTableStore = create<TableState>((set, get) => {
       } catch (err) {
         set({ error: errorMessage(err) });
       }
+    },
+
+    async showTo(id, to) {
+      set({ hosting: await table.spotlight(id, to) });
+    },
+
+    async removeFromTable(key) {
+      const status = await table.removePerson(key);
+      // The status's roster is from before the roster task noticed; the
+      // `table://roster` event that follows (or came first) is the truth,
+      // so keep the roster this window already has.
+      set((s) => ({
+        hosting: { ...status, roster: s.hosting?.roster ?? status.roster },
+      }));
     },
 
     async refreshHost() {

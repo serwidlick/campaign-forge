@@ -86,6 +86,12 @@ export function ElementEditor({ element, panel }: Props) {
   const hosting = useTableStore((s) => s.hosting);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const showing = hosting?.spotlight === element.id;
+  // Shown to one person from their card, rather than to everyone.
+  const showingTo =
+    showing && hosting?.spotlightTo
+      ? (hosting.roster.find((r) => r.key === hosting.spotlightTo)?.name ??
+        "one person")
+      : null;
   const playersSection = hasPlayersSection(element.body);
 
   async function handleShow() {
@@ -310,11 +316,13 @@ export function ElementEditor({ element, panel }: Props) {
               onClick={() => void handleShow()}
               aria-pressed={showing}
               title={
-                showing
-                  ? "Players have been offered this. Click to stop showing it."
-                  : shared
-                    ? "Offer this to every player: they get a bar with Look and Not now"
-                    : "Share this and open it on every player's screen"
+                showingTo
+                  ? `${showingTo} has been offered this. Click to stop showing it.`
+                  : showing
+                    ? "Players have been offered this. Click to stop showing it."
+                    : shared
+                      ? "Offer this to every player: they get a bar with Look and Not now"
+                      : "Share this and open it on every player's screen"
               }
               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
                 showing
@@ -323,11 +331,13 @@ export function ElementEditor({ element, panel }: Props) {
               }`}
             >
               <Presentation size={13} />
-              {showing
-                ? "Showing"
-                : shared
-                  ? "Show to players"
-                  : "Share and show"}
+              {showingTo
+                ? `Showing ${showingTo}`
+                : showing
+                  ? "Showing"
+                  : shared
+                    ? "Show to players"
+                    : "Share and show"}
             </button>
           )}
           <span className="text-[11px] text-ink-500">
