@@ -238,9 +238,6 @@
         color: var(--ink-400);
         margin: 0 0 20px;
       }
-      label[hidden] {
-        display: none;
-      }
       label {
         display: block;
         font-size: 13px;
@@ -320,7 +317,8 @@
         color: var(--ink-100);
         text-decoration: none;
       }
-      .rooms-list a:hover {
+      .rooms-list a:hover,
+      .rooms-list .room-here:hover {
         background: var(--ink-850, var(--ink-800));
       }
       .rooms-list .room-name {
@@ -334,9 +332,19 @@
         color: var(--ink-400);
         font-size: 13px;
       }
+      .rooms-list .room-here {
+        width: 100%;
+        border: 0;
+        background: none;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
       .rooms-list .room-here .room-open {
-        color: var(--ink-400);
-        font-weight: 500;
+        padding: 4px 12px;
+        border-radius: 6px;
+        background: var(--ember-500);
+        color: var(--ink-950);
       }
       .rooms-list .room-open {
         color: var(--ember-300, var(--ember-500));
@@ -1166,7 +1174,7 @@
           placeholder="As the GM knows you"
         />
       </label>
-      <label id="code-field"
+      <label
         >Join code
         <input
           id="code"
@@ -1470,25 +1478,14 @@
               $("join-btn").disabled = true;
               return;
             }
-            // A broadcast table takes a new browser without the code; the
-            // field comes back if the join asks for it after all.
-            tableOpen = info.open === true;
-            $("code-field").hidden = tableOpen;
-            var about =
+            $("join-sub").textContent =
               "This is " +
               info.name +
               (info.system ? " (" + info.system + ")" : "") +
-              ". ";
-            $("join-sub").textContent = tableOpen
-              ? about + "Give your name and sit down; no code needed."
-              : about +
-                "Give your name and the code the GM reads out; once the GM" +
-                " has paired this browser, your name alone will do.";
+              ". Give your name and the code the GM reads out; once the GM" +
+              " has paired this browser, your name alone will do.";
           })
           .catch(function () {});
-
-        // Whether this table is broadcast (no code for a new browser).
-        var tableOpen = false;
 
         // ---- Rooms on this network ---------------------------------------
         // The tables the host hears broadcasting on the network (a browser
@@ -1502,10 +1499,18 @@
           list.textContent = "";
           rooms.forEach(function (room) {
             var item = document.createElement("li");
-            // This table is not a link: the form above is its way in.
-            var link = document.createElement(room.here ? "div" : "a");
-            if (room.here) link.className = "room-here";
-            else link.href = room.url;
+            // This table joins right here, with the name above and no code;
+            // another opens its own page (a page can only join its own).
+            var link = document.createElement(room.here ? "button" : "a");
+            if (room.here) {
+              link.type = "button";
+              link.className = "room-here";
+              link.addEventListener("click", function () {
+                sitDown(true);
+              });
+            } else {
+              link.href = room.url;
+            }
             var name = document.createElement("span");
             name.className = "room-name";
             name.textContent = room.name;
@@ -1518,7 +1523,7 @@
             }
             var open = document.createElement("span");
             open.className = "room-open";
-            open.textContent = room.here ? "You're here" : "Open ›";
+            open.textContent = room.here ? "Join" : "Join ›";
             link.appendChild(open);
             item.appendChild(link);
             list.appendChild(item);
@@ -1644,9 +1649,12 @@
             });
         }
 
-        $("join-btn").addEventListener("click", function () {
+        // Sit down with the name and code above, or (`open`, from an open
+        // room's Join below) with the name alone: a broadcast table takes a
+        // new browser without the code, and says so if it wants one.
+        function sitDown(open) {
           var name = $("name").value.trim();
-          var code = $("code").value.trim();
+          var code = open ? "" : $("code").value.trim();
           var err = $("join-error");
           err.hidden = true;
           if (!name) {
@@ -1657,11 +1665,11 @@
           $("join-btn").disabled = true;
           deviceProof()
             .then(function (device) {
-              if (!code && !device && !tableOpen) {
+              if (!code && !device && !open) {
                 throw new Error("The code the GM reads out is needed.");
               }
               var body = { name: name, liveProtocol: LIVE_PROTOCOL };
-              if (code && !tableOpen) body.code = code;
+              if (code) body.code = code;
               if (device) body.device = device;
               return fetch("/api/join", {
                 method: "POST",
@@ -1696,17 +1704,16 @@
               enter();
             })
             .catch(function (e) {
-              // It wants the code after all (no longer broadcast, say).
-              if (/join code|code the GM/i.test(e.message)) {
-                tableOpen = false;
-                $("code-field").hidden = false;
-              }
               err.textContent = e.message;
               err.hidden = false;
             })
             .finally(function () {
               $("join-btn").disabled = false;
             });
+        }
+
+        $("join-btn").addEventListener("click", function () {
+          sitDown(false);
         });
 
         // Re-attach after a reload within the same browser session.

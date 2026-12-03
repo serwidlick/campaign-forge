@@ -100,10 +100,6 @@ export function JoinTable({
   }, [stopDiscovery, setPicked]);
 
   const target = manual ? address.trim() : (picked?.addresses[0] ?? "");
-  // A table broadcasting on the network takes a new device without the
-  // code. Typed addresses ask for it, and so does a broadcast table that
-  // turns out to want it after all (it stopped broadcasting, or is older).
-  const askCode = manual || !picked || /join code/i.test(error ?? "");
   // The code is only needed the first time from this device; after the GM
   // pairs it, the device key is the proof.
   const canJoin = Boolean(target) && name.trim().length > 0;
@@ -119,7 +115,7 @@ export function JoinTable({
     const ok = await join(
       target,
       name.trim(),
-      (askCode && code.trim()) || undefined,
+      code.trim() || undefined,
       manual ? undefined : picked?.endpoints,
     );
     if (ok) setCode("");
@@ -251,31 +247,24 @@ export function JoinTable({
                 className={FIELD}
               />
             </label>
-            {askCode && (
-              <label className="block w-40 text-sm">
-                <span className="text-ink-300">
-                  Join code{" "}
-                  <span className="text-ink-500">
-                    · first time from this device
-                  </span>
+            <label className="block w-40 text-sm">
+              <span className="text-ink-300">
+                Join code{" "}
+                <span className="text-ink-500">
+                  · first time from this device
                 </span>
-                <input
-                  value={code}
-                  onChange={(e) =>
-                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  inputMode="numeric"
-                  placeholder="6 digits"
-                  className={`${FIELD} font-mono tracking-[0.2em] placeholder:tracking-normal`}
-                />
-              </label>
-            )}
+              </span>
+              <input
+                value={code}
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                inputMode="numeric"
+                placeholder="6 digits"
+                className={`${FIELD} font-mono tracking-[0.2em] placeholder:tracking-normal`}
+              />
+            </label>
           </div>
-          {!askCode && (
-            <p className="text-xs text-ink-400">
-              This table is broadcast: no code needed, just your name.
-            </p>
-          )}
           {error && (
             <div className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
               <span className="flex-1">{error}</span>
