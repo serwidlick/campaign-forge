@@ -59,7 +59,7 @@ export function settle(card) {
 }
 
 /** The card grows out of `origin` (a point relative to the card), then its
- *  sections rise in one after another. */
+ *  sections fade in without adding to the body's scrollable area. */
 export function grow(card, origin, sections = []) {
   settle(card);
   card.style.transformOrigin = origin
@@ -74,19 +74,12 @@ export function grow(card, origin, sections = []) {
     { duration: CARD.open, easing: CARD.openEasing },
   );
   sections.forEach((section, i) => {
-    animate(
-      section,
-      [
-        { transform: "translateY(6px)", opacity: 0 },
-        { transform: "translateY(0)", opacity: 1 },
-      ],
-      {
-        duration: CARD.open - 60,
-        delay: 60 + i * CARD.stagger,
-        easing: CARD.glideEasing,
-        fill: "backwards",
-      },
-    );
+    animate(section, [{ opacity: 0 }, { opacity: 1 }], {
+      duration: CARD.open - 60,
+      delay: 60 + i * CARD.stagger,
+      easing: CARD.glideEasing,
+      fill: "backwards",
+    });
   });
 }
 
