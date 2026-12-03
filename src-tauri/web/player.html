@@ -308,7 +308,8 @@
       .rooms-list li + li {
         border-top: 1px solid var(--ink-800);
       }
-      .rooms-list a {
+      .rooms-list a,
+      .rooms-list .room-here {
         display: flex;
         align-items: center;
         gap: 12px;
@@ -329,6 +330,10 @@
       .rooms-list .room-system {
         color: var(--ink-400);
         font-size: 13px;
+      }
+      .rooms-list .room-here .room-open {
+        color: var(--ink-400);
+        font-weight: 500;
       }
       .rooms-list .room-open {
         color: var(--ember-300, var(--ember-500));
@@ -1171,9 +1176,9 @@
       <div id="join-error" class="error" hidden></div>
       <button id="join-btn" class="btn" type="button">Sit down</button>
       <div class="rooms">
-        <h2 class="rooms-title">Other rooms on this network</h2>
+        <h2 class="rooms-title">Rooms on this network</h2>
         <p id="rooms-empty" class="rooms-empty">
-          No other rooms broadcasting right now.
+          No rooms broadcasting right now.
         </p>
         <ul id="rooms-list" class="rooms-list" hidden></ul>
       </div>
@@ -1471,11 +1476,11 @@
           })
           .catch(function () {});
 
-        // ---- Other rooms -------------------------------------------------
+        // ---- Rooms on this network ---------------------------------------
         // The tables the host hears broadcasting on the network (a browser
-        // cannot listen for them itself), each linking to its own page and
-        // its own join code. Asked again every few seconds while this
-        // screen shows.
+        // cannot listen for them itself): this one first, marked, and the
+        // others linking to their own pages and their own join codes. Asked
+        // again every few seconds while this screen shows.
         var ROOMS_MS = 5000;
 
         function renderRooms(rooms) {
@@ -1483,8 +1488,10 @@
           list.textContent = "";
           rooms.forEach(function (room) {
             var item = document.createElement("li");
-            var link = document.createElement("a");
-            link.href = room.url;
+            // This table is not a link: the form above is its way in.
+            var link = document.createElement(room.here ? "div" : "a");
+            if (room.here) link.className = "room-here";
+            else link.href = room.url;
             var name = document.createElement("span");
             name.className = "room-name";
             name.textContent = room.name;
@@ -1497,7 +1504,7 @@
             }
             var open = document.createElement("span");
             open.className = "room-open";
-            open.textContent = "Open ›";
+            open.textContent = room.here ? "You're here" : "Open ›";
             link.appendChild(open);
             item.appendChild(link);
             list.appendChild(item);

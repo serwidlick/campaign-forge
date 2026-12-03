@@ -572,11 +572,11 @@ struct ServerState<R: tauri::Runtime> {
     roster: Arc<RosterHub>,
     /// Table messages, in memory for the session.
     messages: Arc<MessageHub>,
-    /// The other tables broadcasting on the network, for the phone page's
-    /// rooms list (a browser cannot listen for them itself). None when
+    /// The tables broadcasting on the network, for the phone page's rooms
+    /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
     rooms: Option<Arc<discovery::Browser>>,
-    /// This table's own port, to leave it out of that list.
+    /// This table's own port, to mark it in that list.
     port: u16,
 }
 
@@ -588,6 +588,8 @@ pub struct Room {
     pub system: Option<String>,
     /// The table's own phone page.
     pub url: String,
+    /// The table serving the page that asked: the one they are on.
+    pub here: bool,
 }
 
 /// A discovered address (`ip:port`, or an `https://` origin) as the page a
@@ -600,24 +602,28 @@ fn room_url(address: &str) -> String {
     format!("http://{address}/")
 }
 
-/// The tables in `found` other than the one on `port` at one of `own`.
+/// The tables in `found`, the one on `port` at one of `own` (this table,
+/// when it is broadcasting) marked `here` and first.
 fn rooms_of(found: Vec<discovery::FoundTable>, own: &[IpAddr], port: u16) -> Vec<Room> {
-    found
+    let mut rooms: Vec<Room> = found
         .into_iter()
-        .filter(|t| {
-            !t.endpoints
-                .iter()
-                .any(|e| e.port() == port && own.contains(&e.ip()))
-        })
         .filter_map(|t| {
+            let here = t
+                .endpoints
+                .iter()
+                .any(|e| e.port() == port && own.contains(&e.ip()));
             let url = room_url(t.addresses.first()?);
             Some(Room {
                 name: t.name,
                 system: t.system,
                 url,
+                here,
             })
         })
-        .collect()
+        .collect();
+    // Stable: the rest keep discovery's order (by name).
+    rooms.sort_by_key(|r| !r.here);
+    rooms
 }
 
 /// A running server; dropping the stop sender ends it.
@@ -1207,9 +1213,9 @@ async fn table_info(State(s): State<Served>) -> Result<Json<TableInfo>, ApiError
     Ok(Json(info_of(&s)?))
 }
 
-/// The other tables broadcasting on this network, for the phone page's
-/// rooms list: names and pages only, what their announcements already say
-/// to anyone listening.
+/// The tables broadcasting on this network, this one marked, for the phone
+/// page's rooms list: names and pages only, what their announcements
+/// already say to anyone listening.
 async fn rooms(State(s): State<Served>) -> Json<Vec<Room>> {
     let Some(browser) = &s.rooms else {
         return Json(Vec::new());
@@ -1629,7 +1635,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rooms_list_leaves_this_table_out_and_links_each_page() {
+    fn the_rooms_list_marks_this_table_and_links_each_page() {
         let table = |name: &str, addr: &str, endpoint: &str| discovery::FoundTable {
             id: name.to_owned(),
             name: name.to_owned(),
@@ -1648,14 +1654,15 @@ mod tests {
             &own,
             80,
         );
-        let urls: Vec<_> = rooms.iter().map(|r| r.url.as_str()).collect();
-        // Another table on this same machine, on another port, is listed.
+        let listed: Vec<_> = rooms.iter().map(|r| (r.url.as_str(), r.here)).collect();
+        // This table first; another on this machine, on another port, is not it.
         assert_eq!(
-            urls,
+            listed,
             [
-                "http://192.168.1.31/",
-                "http://192.168.1.20:47530/",
-                "https://gm.lan/"
+                ("http://192.168.1.20/", true),
+                ("http://192.168.1.31/", false),
+                ("http://192.168.1.20:47530/", false),
+                ("https://gm.lan/", false)
             ]
         );
     }
