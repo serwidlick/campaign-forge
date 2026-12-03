@@ -404,6 +404,16 @@ pub fn remove_person(seats: &mut HashMap<String, Player>, key: &str) -> usize {
     before - seats.len()
 }
 
+/// The guest names a person sits under, before they are removed: those
+/// names are then held for a while (`RosterHub::hold_name`).
+pub fn guest_names_of(seats: &HashMap<String, Player>, key: &str) -> Vec<String> {
+    seats
+        .values()
+        .filter(|p| p.player_id.is_none() && p.person_key() == key)
+        .map(|p| p.name.clone())
+        .collect()
+}
+
 pub type Players = Arc<Mutex<HashMap<String, Player>>>;
 
 #[derive(Debug, Deserialize)]
@@ -1274,6 +1284,13 @@ async fn join<R: tauri::Runtime>(
         if known.is_some() {
             seat_paired(&mut seats, token.clone(), seat, Instant::now());
         } else {
+            if s.roster.name_held(&seat.name) {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "the GM has just taken that name off the table: use another, or try again in a minute"
+                        .to_owned(),
+                ));
+            }
             seat_guest(
                 &mut seats,
                 &registry,
@@ -1814,6 +1831,23 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_removed_guests_name_is_held_for_the_grace_period() {
+        let hub = RosterHub::new(GRACE);
+        let mut seats = HashMap::from([("t".to_owned(), guest_seat("Tam", 0))]);
+        let key = seats["t"].person_key();
+        let names = guest_names_of(&seats, &key);
+        assert_eq!(names, vec!["Tam".to_owned()]);
+        for name in &names {
+            hub.hold_name(name);
+        }
+        assert_eq!(remove_person(&mut seats, &key), 1);
+        assert!(hub.name_held(" tam "), "held, whatever the case");
+        assert!(!hub.name_held("Bo"));
+        hub.advance(GRACE);
+        assert!(!hub.name_held("Tam"), "free again after the grace period");
     }
 
     #[test]

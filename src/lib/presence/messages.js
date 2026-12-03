@@ -209,7 +209,16 @@ defineCardSection("message", {
     h.reason.hidden = !h.blocked;
     h.reason.textContent = h.blocked ?? "";
     if (h.blocked) h.stopTyping();
+    // The host drops seen reports where the two may not message: none sent.
+    h.canReport = mayMessage(ctx.me, entry, state?.rules);
     if (!view) return;
+    // A new snapshot (a reconnect, a new identity) is history: render it as
+    // a first look, with nothing announced or animated.
+    if (view.generation !== h.generation) {
+      h.generation = view.generation;
+      h.ready = false;
+      h.ids = null;
+    }
     // Decided before anything moves: were they reading the newest?
     const stick = !h.ready || atBottom(h.thread);
     const sentNow = renderThread(h, view, entry);
@@ -260,7 +269,7 @@ export function messageVisible(text, thread, body) {
 function markSeen(h) {
   clearTimeout(h.seenTimer);
   const v = h.view;
-  if (!v?.cid || !v.lastSeq) return;
+  if (!v?.cid || !v.lastSeq || h.canReport === false) return;
   // Done once the host says so; until then it is sent again.
   if (v.lastSeq <= v.seenByMe) return;
   if (document.visibilityState === "hidden" || h.api.body.inert) return;

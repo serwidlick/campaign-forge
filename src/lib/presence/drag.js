@@ -52,6 +52,13 @@ export class DragController {
     if (press.dragging) this.#on.onEnd?.();
   }
 
+  /** Ends the press if its handle has left the page (the person left, or
+   *  folded into "+N" mid-drag): capture is lost with the node, so neither
+   *  pointerup nor lostpointercapture would ever reach the group. */
+  endIfDetached() {
+    if (this.#press && !this.#press.handle.isConnected) this.end();
+  }
+
   /** Forgets a pending click to swallow (the page is going away). */
   reset() {
     this.end();

@@ -231,6 +231,11 @@ export class TablePresence extends HTMLElement {
     );
   }
 
+  /** The roster key whose card is open, or null. */
+  get openCardKey() {
+    return this.#card?.key ?? null;
+  }
+
   /** Opens someone's card, as pressing their bubble does. */
   openCard(key) {
     const entry = this.#entries.get(key);
@@ -316,10 +321,13 @@ export class TablePresence extends HTMLElement {
       context: () => this.#cardContext(),
       state: (id) => this.#sectionState.get(id),
       focusNext: (key) => {
-        const b = this.#bubbles.get(key);
-        const next = b?.nextElementSibling ?? this.#eye;
-        next?.focus();
+        const next = this.#bubbles.get(key)?.nextElementSibling;
+        if (!next) return false;
+        next.focus();
+        return true;
       },
+      rectOf: (bubble) =>
+        this.#group.contains(bubble) ? this.#layoutRect(bubble) : null,
       focusEye: () => this.#eye?.focus(),
     });
 
@@ -360,6 +368,9 @@ export class TablePresence extends HTMLElement {
       this.#expanded = false;
       this.#motion = null;
       this.#tick(false);
+      // Nobody at the table (left it, or it closed): no card, no drag.
+      this.#card?.close({ focus: "none" });
+      this.#drag?.end();
       return;
     }
     // Where every bubble is laid out now, so whatever changes below can
@@ -424,6 +435,9 @@ export class TablePresence extends HTMLElement {
       ? [this.#eye, ...(this.#inbox ? [this.#inbox] : [])]
       : [this.#eye, ...people, ...(this.#more ? [this.#more] : [])];
     const leaving = this.#arrange(order);
+    // The bubble being carried may have just gone (its person left, or was
+    // folded into "+N"): end the drag there, as if dropped.
+    if (this.#drag?.dragging) this.#drag.endIfDetached();
     this.#group.setAttribute("aria-label", "At the table, " + roster.length);
     this.#tick(roster.some((e) => statusOf(e.state).ticks));
     // While the group is carried it stays where the finger has it: placing
@@ -691,6 +705,10 @@ export class TablePresence extends HTMLElement {
     if (side && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       this.#moveToSide(side);
+    } else if (event.key === "Escape" && this.#card?.key) {
+      // Escape on a bubble closes the card it opened.
+      event.stopPropagation();
+      this.#card.close();
     } else if (event.key === "Escape" && this.#expanded) {
       event.stopPropagation();
       this.#motion = this.#more;

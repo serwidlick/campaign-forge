@@ -287,6 +287,9 @@ struct Hub {
     dedupe: HashMap<String, VecDeque<Dedupe>>,
     /// Typing leases by socket (the hosting window is socket 0).
     leases: HashMap<u64, Lease>,
+    /// When each socket last started (or retargeted) a lease: at most one a
+    /// second, so a device toggling typing cannot flood the table.
+    typing_starts: HashMap<u64, Instant>,
 }
 
 fn pair(a: &str, b: &str) -> (String, String) {
@@ -694,6 +697,14 @@ impl MessageHub {
                 false
             }
             _ => {
+                if hub
+                    .typing_starts
+                    .get(&socket)
+                    .is_some_and(|t| now.saturating_duration_since(*t) < TYPING_REFRESH)
+                {
+                    return;
+                }
+                hub.typing_starts.insert(socket, now);
                 hub.leases.insert(
                     socket,
                     Lease {
@@ -713,6 +724,7 @@ impl MessageHub {
 
     /// Ends a socket's typing, when it closes.
     pub fn drop_socket(&self, socket: u64) {
+        self.hub().typing_starts.remove(&socket);
         self.typing(socket, "", "", false, Instant::now());
     }
 
@@ -1147,6 +1159,31 @@ mod tests {
         assert!(n > 160, "{n} sends");
         let resent = hub.post(1, "player:a", HOST_KEY, None, "lost", "first", t, 1);
         assert_eq!(resent, lost);
+    }
+
+    #[test]
+    fn toggling_typing_cannot_flood_the_table() {
+        let hub = table();
+        let now = Instant::now();
+        let start = *hub.subscribe().borrow();
+        for _ in 0..50 {
+            hub.typing(7, "player:a", "player:b", true, now);
+            hub.typing(7, "player:a", "player:b", false, now);
+            hub.typing(7, "player:a", "guest:c", true, now);
+        }
+        let changes = *hub.subscribe().borrow() - start;
+        assert!(
+            changes <= 3,
+            "{changes} changes from one socket in one second"
+        );
+        // A second later it may start again.
+        hub.typing(7, "player:a", "player:b", true, now + TYPING_REFRESH);
+        let mut b = ChatView::default();
+        assert_eq!(
+            hub.frame_for("player:b", &mut b, now + TYPING_REFRESH)
+                .typing,
+            Some(vec!["player:a".to_owned()])
+        );
     }
 
     #[test]

@@ -273,6 +273,11 @@ impl TableState {
                 .players
                 .lock()
                 .map_err(|_| "player list poisoned".to_owned())?;
+            // A removed guest's name is held for a minute, as when they
+            // leave: guest notes are matched by name.
+            for name in server::guest_names_of(&seats, key) {
+                host.roster.hold_name(&name);
+            }
             server::remove_person(&mut seats, key)
         };
         if removed == 0 {

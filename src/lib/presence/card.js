@@ -81,8 +81,7 @@ export class Card {
   /** Opens `entry`'s card, or moves the open card to them. */
   open(entry, { focusComposer = false } = {}) {
     if (this.key === entry.key) return;
-    clearTimeout(this.#leaving);
-    this.#leaving = 0;
+    this.#clearLeaving();
     if (this.#card) {
       const before = this.#card.getBoundingClientRect();
       this.#setExpanded(false);
@@ -118,6 +117,11 @@ export class Card {
     this.#leaving = 0;
     const bubble = this.#host.bubbleFor(this.#entry.key);
     const card = this.#card;
+    // Focus never drops to the page: a card closing with focus inside it
+    // hands it back to the bubble (or the eye), however it was closed.
+    if (focus === "none" && card.contains(card.getRootNode().activeElement)) {
+      focus = "bubble";
+    }
     this.#setExpanded(false);
     this.#unmountAll();
     clearTimeout(this.#noteTimer);
@@ -133,14 +137,29 @@ export class Card {
     if (focus === "bubble") this.#focusBubble(bubble);
   }
 
+  /** Undoes "has left": the card moved to someone else, or they are back. */
+  #clearLeaving() {
+    clearTimeout(this.#leaving);
+    this.#leaving = 0;
+    if (!this.#body) return;
+    this.#body.inert = false;
+    this.#body.classList.remove("card-gone");
+    for (const note of this.#body.querySelectorAll(".card-left")) note.remove();
+  }
+
   /** Brings the open card up to date: `entry` is the person as the roster
    *  now has them, or null if they left (the card says so, then folds). */
   refresh(entry) {
     if (!this.#card) return;
+    if (entry && this.#leaving) this.#clearLeaving();
     if (!entry) {
       if (this.#leaving) return;
       this.#stopAsking({ focus: false });
       const name = this.#entry.name;
+      // Inert drops focus to the page; keep it in the bubbles instead.
+      if (this.#card.contains(this.#card.getRootNode().activeElement)) {
+        this.#host.focusEye();
+      }
       this.#body.classList.add("card-gone");
       this.#body.inert = true;
       const note = el("p", "card-left", name + " has left the table.");
@@ -465,8 +484,10 @@ export class Card {
       Math.max(0, area.height - 2 * CARD_GAP) + "px",
     );
     const size = { width: card.offsetWidth, height: card.offsetHeight };
+    // Where the bubble is laid out, not where an animation shows it this
+    // frame: a slide that has just started would put the card a step off.
     const rect = bubble
-      ? bubble.getBoundingClientRect()
+      ? (this.#host.rectOf?.(bubble) ?? bubble.getBoundingClientRect())
       : {
           left: area.left + area.width / 2,
           top: area.top + area.height / 2,
@@ -539,8 +560,9 @@ export class Card {
       event.preventDefault();
       this.#focusBubble(this.#host.bubbleFor(this.#entry.key));
     } else if (!event.shiftKey && active === all.at(-1)) {
-      event.preventDefault();
-      this.#host.focusNext(this.#entry.key);
+      // On to the next bubble if there is one; past the last, Tab leaves
+      // the bubbles altogether (a non-modal card traps nothing).
+      if (this.#host.focusNext(this.#entry.key)) event.preventDefault();
     }
   };
 }
