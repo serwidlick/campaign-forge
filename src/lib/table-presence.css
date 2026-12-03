@@ -775,12 +775,70 @@
   color: var(--tp-muted);
 }
 
-/* The built-in header: their face, name, role and status. */
+/* A header action's question, at the foot of the card. */
+.card-confirm {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
+  background: var(--tp-raised);
+}
+
+.card-confirm-text {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.card-confirm-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.card-choice {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--tp-line);
+  border-radius: 8px;
+  background: var(--tp-surface);
+  color: var(--tp-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.card-choice:hover {
+  border-color: var(--tp-muted);
+}
+
+.card-choice.danger {
+  border-color: color-mix(in srgb, #f87171 55%, var(--tp-line));
+  color: #fca5a5;
+}
+
+.card-choice.danger:hover {
+  background: color-mix(in srgb, #f87171 18%, var(--tp-surface));
+}
+
+/* What an action came to: "Ava is now a GM", or why it failed. */
+.card-note {
+  flex: none;
+  margin: 0;
+  padding: 8px 14px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
+  color: var(--tp-muted);
+  overflow-wrap: anywhere;
+}
+
+.card-note[hidden] {
+  display: none;
+}
+
+/* The built-in header: their face, name, role and status. Its words keep
+   clear of the close button and however many actions sit beside it. */
 .section-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 44px 12px 14px;
+  padding: 14px calc(44px + var(--card-action-count, 0) * 32px) 12px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
 }
 

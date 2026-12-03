@@ -266,7 +266,9 @@ async fn live<R: tauri::Runtime>(
                 delta = Some(update);
             }
         }
-        let spotlight = spot.element.filter(|id| who.gm || view.0.contains_key(id));
+        let spotlight = spot
+            .for_viewer(who.gm, &who.roster_key, |id| view.0.contains_key(id))
+            .map(str::to_owned);
         let visible_spot = spotlight.map(|id| (spot.seq, id));
         let spotlight_changed = previous_spot != visible_spot;
         let send_roster = reset || roster_due;

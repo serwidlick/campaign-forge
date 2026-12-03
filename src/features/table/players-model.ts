@@ -43,6 +43,16 @@ export function playerName(players: PlayerRecord[], id: string): string {
   return players.find((p) => p.id === id)?.name ?? "Unknown player";
 }
 
+/** The registry with player `id`'s GM standing set to `gm`; the rest as is.
+ *  Build it from the campaign as it is now: it replaces the whole list. */
+export function withGm(
+  players: PlayerRecord[],
+  id: string,
+  gm: boolean,
+): PlayerRecord[] {
+  return players.map((p) => (p.id === id ? { ...p, gm } : p));
+}
+
 /** The `audience` list on an element: player ids, empty for everyone. */
 export function audienceOf(element: Record<string, unknown>): string[] {
   return Array.isArray(element.audience)
