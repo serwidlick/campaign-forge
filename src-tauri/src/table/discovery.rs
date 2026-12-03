@@ -106,26 +106,22 @@ pub struct Registration {
 
 impl Registration {
     /// Lists the table on the network, or takes it off the lists while
-    /// keeping [`HOST_NAME`] answering. The new service is registered, the
-    /// old withdrawn, then the new announced once more: withdrawing a
-    /// service sends a goodbye for its host's address too, and the second
-    /// announcement puts `forge.local` straight back in everyone's cache.
+    /// keeping [`HOST_NAME`] answering. The new service is registered before
+    /// the old is withdrawn. The withdrawal's goodbye covers the host's
+    /// address too, so `forge.local` drops out of caches briefly, until
+    /// mdns-sd re-announces the new service about a second later.
     pub fn set_listed(&mut self, listed: bool) -> Result<(), String> {
         if listed == self.listed {
             return Ok(());
         }
-        let register = |info| {
-            self.daemon
-                .register(info)
-                .map_err(|e| format!("mDNS registration failed: {e}"))
-        };
         let info = self.advert.service_info(listed)?;
         let fullname = info.get_fullname().to_owned();
-        register(info)?;
-        let _ = self.daemon.unregister(&self.fullname);
-        register(self.advert.service_info(listed)?)?;
-        self.fullname = fullname;
+        self.daemon
+            .register(info)
+            .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        let old = std::mem::replace(&mut self.fullname, fullname);
         self.listed = listed;
+        let _ = self.daemon.unregister(&old);
         Ok(())
     }
 }

@@ -47,7 +47,9 @@ export function JoinTable({
   // form for a table too.
   const picked = useTableStore((s) => s.pickedRoom);
   const setPicked = useTableStore((s) => s.pickRoom);
-  const [manual, setManual] = useState(false);
+  const [typing, setManual] = useState(false);
+  // A room picked from the rooms list below takes over from a typed address.
+  const manual = typing && picked === null;
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -149,7 +151,7 @@ export function JoinTable({
           <button
             type="button"
             onClick={() => {
-              setManual((v) => !v);
+              setManual(!manual);
               setPicked(null);
             }}
             className="text-[13px] text-ink-300 hover:text-ember-300"

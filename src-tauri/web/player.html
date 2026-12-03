@@ -293,10 +293,6 @@
         color: var(--ink-500);
         font-size: 14px;
       }
-      .rooms-empty[hidden],
-      .rooms-list[hidden] {
-        display: none;
-      }
       .rooms-list {
         margin: 0;
         padding: 0;
@@ -319,7 +315,7 @@
       }
       .rooms-list a:hover,
       .rooms-list .room-here:hover {
-        background: var(--ink-850, var(--ink-800));
+        background: var(--ink-850);
       }
       .rooms-list .room-name {
         flex: 1;
@@ -347,7 +343,7 @@
         color: var(--ink-950);
       }
       .rooms-list .room-open {
-        color: var(--ember-300, var(--ember-500));
+        color: var(--ember-300);
         font-size: 13px;
         font-weight: 600;
       }
@@ -1532,6 +1528,9 @@
           $("rooms-empty").hidden = rooms.length > 0;
         }
 
+        // The last list drawn: an unchanged poll leaves the rows (and any
+        // focus on them) alone.
+        var shownRooms = null;
         function refreshRooms() {
           if (document.hidden || !$("join").classList.contains("active")) {
             return;
@@ -1541,7 +1540,11 @@
               return r.ok ? r.json() : [];
             })
             .then(function (rooms) {
-              renderRooms(Array.isArray(rooms) ? rooms : []);
+              var list = Array.isArray(rooms) ? rooms : [];
+              var key = JSON.stringify(list);
+              if (key === shownRooms) return;
+              shownRooms = key;
+              renderRooms(list);
             })
             .catch(function () {});
         }
@@ -1653,6 +1656,8 @@
         // room's Join below) with the name alone: a broadcast table takes a
         // new browser without the code, and says so if it wants one.
         function sitDown(open) {
+          // One join at a time, whichever button started it.
+          if ($("join-btn").disabled) return;
           var name = $("name").value.trim();
           var code = open ? "" : $("code").value.trim();
           var err = $("join-error");

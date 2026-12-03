@@ -209,9 +209,9 @@ const CODE_ATTEMPTS: u32 = 5;
 const CODE_LOCKOUT: Duration = Duration::from_secs(60);
 /// An address's misses are forgotten after this long without another.
 const CODE_MEMORY: Duration = Duration::from_secs(600);
-/// One-tap joins one address may make while the table is broadcast, per
-/// [`CODE_MEMORY`]: a family sharing a phone and a few reloads, not a
-/// flood of seats.
+/// One-tap joins one address may make while the table is broadcast before
+/// it needs the code: a family sharing a phone and a few reloads, not a
+/// flood of seats. The count is forgotten after [`CODE_MEMORY`] without one.
 const EASY_JOINS: u32 = 12;
 
 /// How recently a seated guest must have been heard from to still hold
@@ -223,9 +223,9 @@ const SEAT_TIMEOUT: chrono::Duration = chrono::Duration::seconds(60);
 /// that no longer hold their name are cleared to make room first.
 pub const MAX_SEATS: usize = 64;
 
-/// Wrong join codes from one address.
+/// Recent events from one address: wrong join codes, or one-tap joins.
 #[derive(Debug, Clone, Copy)]
-struct CodeFailures {
+struct AddressCount {
     count: u32,
     last: Instant,
 }
@@ -243,9 +243,9 @@ enum Attempt {
 
 /// Records a one-tap join from `ip`; false once that address has made
 /// [`EASY_JOINS`] of them lately.
-fn easy_join(joins: &mut HashMap<IpAddr, CodeFailures>, ip: IpAddr, now: Instant) -> bool {
+fn easy_join(joins: &mut HashMap<IpAddr, AddressCount>, ip: IpAddr, now: Instant) -> bool {
     joins.retain(|_, f| now.duration_since(f.last) < CODE_MEMORY);
-    let entry = joins.entry(ip).or_insert(CodeFailures {
+    let entry = joins.entry(ip).or_insert(AddressCount {
         count: 0,
         last: now,
     });
@@ -260,7 +260,7 @@ fn easy_join(joins: &mut HashMap<IpAddr, CodeFailures>, ip: IpAddr, now: Instant
 /// Records a join attempt from `ip` and says whether it may go on. A locked
 /// address is refused even with the right code, so guessing cannot pay.
 fn code_attempt(
-    failures: &mut HashMap<IpAddr, CodeFailures>,
+    failures: &mut HashMap<IpAddr, AddressCount>,
     ip: IpAddr,
     correct: bool,
     now: Instant,
@@ -280,7 +280,7 @@ fn code_attempt(
         failures.remove(&ip);
         return Attempt::Allowed;
     }
-    let f = failures.entry(ip).or_insert(CodeFailures {
+    let f = failures.entry(ip).or_insert(AddressCount {
         count: 0,
         last: now,
     });
@@ -592,7 +592,7 @@ struct ServerState<R: tauri::Runtime> {
     /// Outstanding challenge nonces and when they were issued.
     nonces: Arc<Mutex<HashMap<String, Instant>>>,
     /// Wrong join codes by address, for the lockout.
-    failures: Arc<Mutex<HashMap<IpAddr, CodeFailures>>>,
+    failures: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
     /// Who is at the table, published by the roster task.
     roster: Arc<RosterHub>,
     /// Table messages, in memory for the session.
@@ -606,7 +606,7 @@ struct ServerState<R: tauri::Runtime> {
     /// One-tap joins while the table is broadcast.
     easy: Arc<EasyJoin>,
     /// One-tap joins by address, to bound them.
-    easy_joins: Arc<Mutex<HashMap<IpAddr, CodeFailures>>>,
+    easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
 }
 
 /// Whether a broadcast table lets new devices sit down without the code.
@@ -1360,24 +1360,25 @@ async fn join<R: tauri::Runtime>(
     }
 
     let at = Instant::now();
-    let easy = known.is_none()
+    let code = req.code.as_deref().map(str::trim).unwrap_or("");
+    let open = known.is_none()
         && s.easy
             .admits(device.as_ref().map(|d| d.fingerprint.as_str()));
-    if easy {
-        // A broadcast table asks for no code, so none typed (or a stale
-        // one) can lock anyone out; the joins themselves are bounded.
-        let allowed = {
-            let mut joins = s.easy_joins.lock().map_err(|_| poisoned())?;
-            easy_join(&mut joins, peer.ip(), at)
-        };
-        if !allowed {
-            return Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many joins from this device; try again in a few minutes".to_owned(),
-            ));
-        }
-    } else if known.is_none() {
-        let code = req.code.as_deref().map(str::trim).unwrap_or("");
+    // A broadcast table asks for no code, so none typed (or a stale one)
+    // can lock anyone out; the joins themselves are bounded, and once an
+    // address has used them up the code still gets it in.
+    let easy = open && {
+        let mut joins = s.easy_joins.lock().map_err(|_| poisoned())?;
+        easy_join(&mut joins, peer.ip(), at)
+    };
+    if open && !easy && code.is_empty() {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many joins from this device: enter the join code, or try again in a few minutes"
+                .to_owned(),
+        ));
+    }
+    if !easy && known.is_none() {
         if code.is_empty() {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
@@ -1785,6 +1786,18 @@ mod tests {
             Attempt::Allowed
         );
         assert!(!failures.contains_key(&ip(7)));
+    }
+
+    #[test]
+    fn one_tap_joins_are_bounded_per_address_and_forgotten() {
+        let mut joins = HashMap::new();
+        let t0 = Instant::now();
+        for _ in 0..EASY_JOINS {
+            assert!(easy_join(&mut joins, ip(7), t0));
+        }
+        assert!(!easy_join(&mut joins, ip(7), t0));
+        assert!(easy_join(&mut joins, ip(8), t0));
+        assert!(easy_join(&mut joins, ip(7), t0 + CODE_MEMORY));
     }
 
     #[test]

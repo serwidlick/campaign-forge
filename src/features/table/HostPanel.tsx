@@ -714,8 +714,8 @@ function PlayerMessagesToggle() {
 
 /**
  * Whether the table is listed on the network, for players' rooms lists and
- * Find tables. On for every new table. Off, players join by address and
- * code as always. Only the hosting machine decides it.
+ * Find tables, chosen before Start hosting (on by default). Off, players
+ * join by address and code as always. Only the hosting machine decides it.
  */
 function BroadcastToggle() {
   const hostingHere = useTableStore((s) => inTauri && s.session === null);
