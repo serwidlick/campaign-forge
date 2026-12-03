@@ -8,7 +8,12 @@ import { inTauri } from "@/lib/platform";
 import { table } from "@/lib/tauri";
 import type { PlayerRecord, TablePlayer } from "@/lib/types";
 
-import { playersOf, shortFingerprint, withGm } from "./players-model";
+import {
+  playersOf,
+  shortFingerprint,
+  withGm,
+  withoutDevice,
+} from "./players-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
@@ -341,6 +346,15 @@ export function HostPanel({
                         await bindDevice(p.token, playerId, name);
                         await reloadCampaignMeta();
                       }}
+                      onUnpair={(playerId, fingerprint) =>
+                        updateCampaignSettings({
+                          players: withoutDevice(
+                            registry,
+                            playerId,
+                            fingerprint,
+                          ),
+                        })
+                      }
                     />
                   ))}
                 </ul>
@@ -398,16 +412,7 @@ export function HostPanel({
               }
               onRemoveDevice={(id, fingerprint) =>
                 void updateCampaignSettings({
-                  players: registry.map((p) =>
-                    p.id === id
-                      ? {
-                          ...p,
-                          devices: p.devices.filter(
-                            (d) => d.fingerprint !== fingerprint,
-                          ),
-                        }
-                      : p,
-                  ),
+                  players: withoutDevice(registry, id, fingerprint),
                 })
               }
             />
@@ -448,19 +453,32 @@ export function HostPanel({
   );
 }
 
-/** One connection at the table, with pairing for devices the GM has not seen. */
+/** One connection at the table, with pairing for devices the GM has not
+ *  seen and unpairing (after a confirm) for those already paired. */
 function ConnectionRow({
   p,
   registry,
   onBind,
+  onUnpair,
 }: {
   p: TablePlayer;
   registry: PlayerRecord[];
   onBind: (playerId: string | null, name: string | null) => Promise<void>;
+  onUnpair: (playerId: string, fingerprint: string) => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  // Paired while the player's record still lists this device: the seat
+  // keeps its player until the device next checks in, so an unpair shows
+  // at once rather than then.
+  const fingerprint = p.device?.fingerprint;
   const paired = p.playerId
-    ? registry.find((r) => r.id === p.playerId)
+    ? registry.find(
+        (r) =>
+          r.id === p.playerId &&
+          (!fingerprint ||
+            r.devices.some((d) => d.fingerprint === fingerprint)),
+      )
     : undefined;
   async function bind(playerId: string | null, name: string | null) {
     setBusy(true);
@@ -468,6 +486,16 @@ function ConnectionRow({
       await onBind(playerId, name);
     } finally {
       setBusy(false);
+    }
+  }
+  async function unpair() {
+    if (!paired || !p.device) return;
+    setBusy(true);
+    try {
+      await onUnpair(paired.id, p.device.fingerprint);
+    } finally {
+      setBusy(false);
+      setConfirming(false);
     }
   }
   return (
@@ -488,15 +516,50 @@ function ConnectionRow({
       <span className="text-xs text-ink-500">
         {p.online ? "connected" : `last seen ${ago(p.lastSeen)}`}
       </span>
-      {paired ? (
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[11px] ${
-            paired.gm
-              ? "border-ember-500/40 bg-ember-500/10 text-ember-200"
-              : "border-green-500/40 bg-green-500/10 text-green-200"
-          }`}
-        >
-          {paired.gm ? "GM" : "paired"} · {paired.name}
+      {paired && p.device && confirming ? (
+        <span className="flex items-center gap-1.5">
+          <span className="text-xs text-ink-300">
+            Unpair this {p.device.label || "device"} from {paired.name}?
+          </span>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => void unpair()}
+            disabled={busy}
+            title="It stays at the table for now, and needs the code to join again"
+          >
+            Unpair
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setConfirming(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+        </span>
+      ) : paired ? (
+        <span className="flex items-center gap-1.5">
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+              paired.gm
+                ? "border-ember-500/40 bg-ember-500/10 text-ember-200"
+                : "border-green-500/40 bg-green-500/10 text-green-200"
+            }`}
+          >
+            {paired.gm ? "GM" : "paired"} · {paired.name}
+          </span>
+          {p.device && (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              className="text-xs text-ink-500 hover:text-red-300"
+              title="Unpair this device: it will need the code to join again"
+            >
+              Unpair
+            </button>
+          )}
         </span>
       ) : p.device ? (
         <span className="flex items-center gap-1.5">
