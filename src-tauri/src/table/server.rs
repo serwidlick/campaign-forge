@@ -26,6 +26,7 @@
 //! tablet can sit at the table from its browser, with the same API.
 //!
 //! The host checks the live protocol and join code or paired-device proof
+//! (a broadcast table takes a new device's key alone, see [`EasyJoin`])
 //! before issuing a session token. Protected HTTP requests use that bearer.
 //! Each WebSocket authenticates with a single-use ticket. GM-only commands
 //! additionally check the device's current role.
@@ -86,6 +87,10 @@ pub struct TableInfo {
     /// as a name. Names only; devices stay with the GM.
     #[serde(default)]
     pub players: Vec<PlayerName>,
+    /// Broadcast: a new device may sit down without the code. A hint for
+    /// the join form; the join itself decides.
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +209,10 @@ const CODE_ATTEMPTS: u32 = 5;
 const CODE_LOCKOUT: Duration = Duration::from_secs(60);
 /// An address's misses are forgotten after this long without another.
 const CODE_MEMORY: Duration = Duration::from_secs(600);
+/// One-tap joins one address may make while the table is broadcast, per
+/// [`CODE_MEMORY`]: a family sharing a phone and a few reloads, not a
+/// flood of seats.
+const EASY_JOINS: u32 = 12;
 
 /// How recently a seated guest must have been heard from to still hold
 /// their name. Connected clients answer WebSocket heartbeats.
@@ -230,6 +239,22 @@ enum Attempt {
     Wrong,
     /// The address is locked out for this much longer, whatever it sent.
     Locked(Duration),
+}
+
+/// Records a one-tap join from `ip`; false once that address has made
+/// [`EASY_JOINS`] of them lately.
+fn easy_join(joins: &mut HashMap<IpAddr, CodeFailures>, ip: IpAddr, now: Instant) -> bool {
+    joins.retain(|_, f| now.duration_since(f.last) < CODE_MEMORY);
+    let entry = joins.entry(ip).or_insert(CodeFailures {
+        count: 0,
+        last: now,
+    });
+    if entry.count >= EASY_JOINS {
+        return false;
+    }
+    entry.count += 1;
+    entry.last = now;
+    true
 }
 
 /// Records a join attempt from `ip` and says whether it may go on. A locked
@@ -578,6 +603,51 @@ struct ServerState<R: tauri::Runtime> {
     rooms: Option<Arc<discovery::Browser>>,
     /// This table's own port, to mark it in that list.
     port: u16,
+    /// One-tap joins while the table is broadcast.
+    easy: Arc<EasyJoin>,
+    /// One-tap joins by address, to bound them.
+    easy_joins: Arc<Mutex<HashMap<IpAddr, CodeFailures>>>,
+}
+
+/// Whether a broadcast table lets new devices sit down without the code.
+/// A table the GM broadcasts is open to anyone on the network who taps
+/// Join; unbroadcast, the code is needed as always. A one-tap join must
+/// come with a device key (the app and the web page both sign one), and a
+/// device the GM has removed this session needs the code to come back.
+#[derive(Debug, Default)]
+pub struct EasyJoin {
+    on: std::sync::atomic::AtomicBool,
+    turned_away: Mutex<std::collections::HashSet<String>>,
+}
+
+impl EasyJoin {
+    pub fn set(&self, on: bool) {
+        self.on.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// From now on this device needs the code.
+    pub fn turn_away(&self, fingerprint: &str) {
+        if let Ok(mut away) = self.turned_away.lock() {
+            away.insert(fingerprint.to_owned());
+        }
+    }
+
+    /// Whether a new device with key `fingerprint` (if any) may sit down
+    /// without the code.
+    fn admits(&self, fingerprint: Option<&str>) -> bool {
+        let Some(fingerprint) = fingerprint else {
+            return false;
+        };
+        self.is_on()
+            && self
+                .turned_away
+                .lock()
+                .is_ok_and(|away| !away.contains(fingerprint))
+    }
 }
 
 /// A table on the network, as the phone page's rooms list shows it.
@@ -635,6 +705,7 @@ pub struct Running {
     pub spotlight: watch::Sender<Spotlight>,
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
+    pub easy: Arc<EasyJoin>,
 }
 
 /// Ports tried in order. 80 first: phones then open the table at a bare
@@ -678,6 +749,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
     let (spotlight, spotlight_rx) = watch::channel(Spotlight::default());
     let roster = Arc::new(RosterHub::new(ROSTER_GRACE));
     let messages = Arc::new(MessageHub::default());
+    let easy = Arc::new(EasyJoin::default());
 
     let origin = tls.as_ref().map(|(host, _)| {
         if port == 443 {
@@ -701,6 +773,8 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         messages: messages.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         port,
+        easy: easy.clone(),
+        easy_joins: Arc::default(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -779,6 +853,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         spotlight,
         roster,
         messages,
+        easy,
     })
 }
 
@@ -1092,6 +1167,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
         version: state.version(),
+        open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
             .map(|p| PlayerName {
@@ -1283,7 +1359,24 @@ async fn join<R: tauri::Runtime>(
         return Err(ApiError(StatusCode::FORBIDDEN, NOT_A_GM_DEVICE.to_owned()));
     }
 
-    if known.is_none() {
+    let at = Instant::now();
+    let easy = known.is_none()
+        && s.easy
+            .admits(device.as_ref().map(|d| d.fingerprint.as_str()));
+    if easy {
+        // A broadcast table asks for no code, so none typed (or a stale
+        // one) can lock anyone out; the joins themselves are bounded.
+        let allowed = {
+            let mut joins = s.easy_joins.lock().map_err(|_| poisoned())?;
+            easy_join(&mut joins, peer.ip(), at)
+        };
+        if !allowed {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many joins from this device; try again in a few minutes".to_owned(),
+            ));
+        }
+    } else if known.is_none() {
         let code = req.code.as_deref().map(str::trim).unwrap_or("");
         if code.is_empty() {
             return Err(ApiError(
@@ -1293,7 +1386,7 @@ async fn join<R: tauri::Runtime>(
         }
         let attempt = {
             let mut failures = s.failures.lock().map_err(|_| poisoned())?;
-            code_attempt(&mut failures, peer.ip(), code == s.code, Instant::now())
+            code_attempt(&mut failures, peer.ip(), code == s.code, at)
         };
         match attempt {
             Attempt::Allowed => {}

@@ -48,7 +48,7 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 While you host, every edit or share change reaches players within about a second. **Stop hosting** ends the table; every player's app returns to its welcome screen with a note that the GM ended the table. Quitting the app while hosting does the same.
 
-The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network**. Untick **Broadcast this table on the network** in the Table panel to take it off those lists: players then join by address, and anyone already seated (phones on `forge.local` included) stays. Nothing leaves the network, and nobody joins without the code. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
+The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. Someone you remove needs the code to come back either way. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
 ## Joining a table
 
@@ -58,7 +58,7 @@ On the welcome screen, in the **Join a table** card:
 2. Press **Join** on the GM's table, or press **Enter an address instead** and type the address the GM reads out.
 3. Give your name and the join code, then **Sit down**.
 
-At the foot of the welcome screen, **Rooms on this network** lists the tables broadcasting on the Wi-Fi for as long as the screen is open. Its **Join** opens the same form above for that table. Guest and corporate Wi-Fi often block this; type the address there instead.
+At the foot of the welcome screen, **Rooms on this network** lists the tables broadcasting on the Wi-Fi for as long as the screen is open. Its **Join** sits you down at once under the name you last used (no code: the GM chose to broadcast the table), or opens the form above when there is no name yet. Guest and corporate Wi-Fi often block this; type the address there instead.
 
 A browser can't listen for broadcasts itself, so the table's web page lists the rooms the hosting machine hears, under **Rooms on this network** below **Sit down**: its own table first, marked **You're here**, then any others, each opening that table's own page, which asks for its own code.
 

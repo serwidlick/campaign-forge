@@ -55,6 +55,8 @@ struct Host {
     /// Whether the table is listed on the network (the GM's switch, on for
     /// every new table). Off, `forge.local` still answers.
     broadcast: bool,
+    /// One-tap joins, on while the table is broadcast.
+    easy: std::sync::Arc<server::EasyJoin>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +172,10 @@ pub async fn table_start_hosting(
         Ok(r) => (Some(r), None),
         Err(e) => (None, Some(e)),
     };
+    // Listed, a table lets new devices tap Join without the code; an
+    // announcement that failed lists nothing, so asks for the code.
+    let easy = broadcast && registration.is_some();
+    running.easy.set(easy);
     let host = Host {
         port: running.port,
         code,
@@ -185,6 +191,7 @@ pub async fn table_start_hosting(
         registration,
         announce_error,
         broadcast,
+        easy: running.easy,
     };
     let status = host.status();
     *lock(&table.host)? = Some(host);
@@ -291,6 +298,12 @@ impl TableState {
             for name in server::guest_names_of(&seats, key) {
                 host.roster.hold_name(&name);
             }
+            // Sent away means needing the code to come back, broadcast or not.
+            for seat in seats.values().filter(|p| p.person_key() == key) {
+                if let Some(device) = &seat.device {
+                    host.easy.turn_away(&device.fingerprint);
+                }
+            }
             server::remove_person(&mut seats, key)
         };
         if removed == 0 {
@@ -385,8 +398,9 @@ pub fn table_spotlight(
     table.set_spotlight(&app.state::<AppState>(), id, to)
 }
 
-/// Lists the table on the network or takes it off the lists. Off, players
-/// join by address and code as always, and seated phones keep `forge.local`.
+/// Lists the table on the network or takes it off the lists. Listed, new
+/// devices may tap Join without the code; off, players join by address and
+/// code as always, and seated phones keep `forge.local`.
 /// The hosting window only: not in the `/api/gm/call` dispatcher.
 #[tauri::command]
 pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandResult<HostStatus> {
@@ -399,6 +413,7 @@ pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandRes
     })?;
     registration.set_listed(on)?;
     host.broadcast = on;
+    host.easy.set(on);
     Ok(host.status())
 }
 

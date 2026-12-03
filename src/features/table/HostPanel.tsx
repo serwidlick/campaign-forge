@@ -174,7 +174,7 @@ export function HostPanel({
                 </label>
                 <p className="mt-1 text-xs text-ink-500">
                   {broadcast
-                    ? "Players see it under Rooms on this network and Find tables."
+                    ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
                     : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
                 </p>
               </div>
@@ -751,7 +751,7 @@ function BroadcastToggle() {
       </label>
       <p className="mt-1 text-xs text-ink-500">
         {on
-          ? "Players see it under Rooms on this network and Find tables."
+          ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
           : "Not listed. Players join with an address above and the join code; anyone already seated stays."}
       </p>
       {error && <p className="mt-1 text-xs text-amber-300/90">{error}</p>}

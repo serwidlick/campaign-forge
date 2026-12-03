@@ -454,6 +454,8 @@ export interface TableInfo {
   version: number;
   /** The campaign's paired players by id, for naming a sheet's owner. */
   players: PlayerName[];
+  /** Broadcast: a new device may sit down without the code. */
+  open?: boolean;
 }
 
 export interface PlayerName {

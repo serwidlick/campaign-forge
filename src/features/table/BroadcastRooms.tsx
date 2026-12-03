@@ -1,20 +1,26 @@
 import { Radio } from "lucide-react";
 import { useEffect } from "react";
 
+import { rememberedName } from "@/features/table/player-name";
+import type { FoundTable } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
 
 /**
  * The tables broadcasting on this network, at the foot of the welcome
- * screen: it listens for as long as the screen is open, and Join opens the
- * join card above for that table (name and code as usual). Networks that
- * block discovery (guest and corporate Wi-Fi) show none; the card's
- * Enter address still works there.
+ * screen: it listens for as long as the screen is open. A broadcast table
+ * needs no code, so Join sits down at once under the name this device last
+ * used; with no name yet, or if the table asks for something after all,
+ * it opens the join card above for that table instead. Networks that block
+ * discovery (guest and corporate Wi-Fi) show none; the card's Enter
+ * address still works there.
  */
 export function BroadcastRooms() {
   const rooms = useTableStore((s) => s.found);
   const picked = useTableStore((s) => s.pickedRoom);
   const pickRoom = useTableStore((s) => s.pickRoom);
   const listenForRooms = useTableStore((s) => s.listenForRooms);
+  const join = useTableStore((s) => s.join);
+  const joining = useTableStore((s) => s.joining);
   // Not while hosting or seated: then there is no join card to open.
   const listening = useTableStore(
     (s) => s.hosting === null && s.session === null,
@@ -26,6 +32,23 @@ export function BroadcastRooms() {
   }, [listening, listenForRooms]);
 
   if (!listening) return null;
+
+  function openForm(room: FoundTable) {
+    pickRoom(room);
+    document
+      .getElementById("join-table")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function quickJoin(room: FoundTable) {
+    const name = rememberedName().trim();
+    const address = room.addresses[0];
+    if (!name || !address) return openForm(room);
+    pickRoom(room);
+    const ok = await join(address, name, undefined, room.endpoints);
+    // Not seated: the card shows why, with the code field if it wants one.
+    if (!ok) openForm(room);
+  }
 
   return (
     <section aria-labelledby="broadcast-rooms-title" className="min-w-0">
@@ -63,13 +86,8 @@ export function BroadcastRooms() {
               </div>
               <button
                 type="button"
-                disabled={room.addresses.length === 0}
-                onClick={() => {
-                  pickRoom(room);
-                  document
-                    .getElementById("join-table")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }}
+                disabled={room.addresses.length === 0 || joining}
+                onClick={() => void quickJoin(room)}
                 className={`inline-flex h-9 items-center rounded-lg px-4 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   picked?.id === room.id
                     ? "bg-ember-500 font-semibold text-ink-950 hover:brightness-110"

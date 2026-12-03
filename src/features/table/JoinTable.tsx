@@ -5,10 +5,11 @@ import { deviceIdentity } from "@/lib/tauri";
 import type { DeviceIdentity } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
 
+import { NAME_KEY, rememberedName } from "./player-name";
+
 /** How long one press of Find tables keeps listening. */
 const SEARCH_MS = 8000;
 const POLL_MS = 1000;
-const NAME_KEY = "cf.playerName";
 
 const FIELD =
   "mt-1 w-full rounded-md border border-ink-700 bg-ink-850 px-3 py-2 text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
@@ -16,14 +17,6 @@ const ACTION =
   "inline-flex h-10 items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-medium text-ink-100 transition hover:border-ink-500 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50";
 const PRIMARY =
   "inline-flex h-10 items-center gap-2 rounded-lg bg-ember-500 px-4 text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
-
-function rememberedName(): string {
-  try {
-    return localStorage.getItem(NAME_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 /**
  * The player's way in, as a card on the welcome screen: find a GM's table
@@ -107,6 +100,10 @@ export function JoinTable({
   }, [stopDiscovery, setPicked]);
 
   const target = manual ? address.trim() : (picked?.addresses[0] ?? "");
+  // A table broadcasting on the network takes a new device without the
+  // code. Typed addresses ask for it, and so does a broadcast table that
+  // turns out to want it after all (it stopped broadcasting, or is older).
+  const askCode = manual || !picked || /join code/i.test(error ?? "");
   // The code is only needed the first time from this device; after the GM
   // pairs it, the device key is the proof.
   const canJoin = Boolean(target) && name.trim().length > 0;
@@ -122,7 +119,7 @@ export function JoinTable({
     const ok = await join(
       target,
       name.trim(),
-      code.trim() || undefined,
+      (askCode && code.trim()) || undefined,
       manual ? undefined : picked?.endpoints,
     );
     if (ok) setCode("");
@@ -254,24 +251,31 @@ export function JoinTable({
                 className={FIELD}
               />
             </label>
-            <label className="block w-40 text-sm">
-              <span className="text-ink-300">
-                Join code{" "}
-                <span className="text-ink-500">
-                  · first time from this device
+            {askCode && (
+              <label className="block w-40 text-sm">
+                <span className="text-ink-300">
+                  Join code{" "}
+                  <span className="text-ink-500">
+                    · first time from this device
+                  </span>
                 </span>
-              </span>
-              <input
-                value={code}
-                onChange={(e) =>
-                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                inputMode="numeric"
-                placeholder="6 digits"
-                className={`${FIELD} font-mono tracking-[0.2em] placeholder:tracking-normal`}
-              />
-            </label>
+                <input
+                  value={code}
+                  onChange={(e) =>
+                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  inputMode="numeric"
+                  placeholder="6 digits"
+                  className={`${FIELD} font-mono tracking-[0.2em] placeholder:tracking-normal`}
+                />
+              </label>
+            )}
           </div>
+          {!askCode && (
+            <p className="text-xs text-ink-400">
+              This table is broadcast: no code needed, just your name.
+            </p>
+          )}
           {error && (
             <div className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
               <span className="flex-1">{error}</span>

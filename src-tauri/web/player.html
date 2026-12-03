@@ -238,6 +238,9 @@
         color: var(--ink-400);
         margin: 0 0 20px;
       }
+      label[hidden] {
+        display: none;
+      }
       label {
         display: block;
         font-size: 13px;
@@ -1163,7 +1166,7 @@
           placeholder="As the GM knows you"
         />
       </label>
-      <label
+      <label id="code-field"
         >Join code
         <input
           id="code"
@@ -1467,14 +1470,25 @@
               $("join-btn").disabled = true;
               return;
             }
-            $("join-sub").textContent =
+            // A broadcast table takes a new browser without the code; the
+            // field comes back if the join asks for it after all.
+            tableOpen = info.open === true;
+            $("code-field").hidden = tableOpen;
+            var about =
               "This is " +
               info.name +
               (info.system ? " (" + info.system + ")" : "") +
-              ". Give your name and the code the GM reads out; once the GM" +
-              " has paired this browser, your name alone will do.";
+              ". ";
+            $("join-sub").textContent = tableOpen
+              ? about + "Give your name and sit down; no code needed."
+              : about +
+                "Give your name and the code the GM reads out; once the GM" +
+                " has paired this browser, your name alone will do.";
           })
           .catch(function () {});
+
+        // Whether this table is broadcast (no code for a new browser).
+        var tableOpen = false;
 
         // ---- Rooms on this network ---------------------------------------
         // The tables the host hears broadcasting on the network (a browser
@@ -1643,11 +1657,11 @@
           $("join-btn").disabled = true;
           deviceProof()
             .then(function (device) {
-              if (!code && !device) {
+              if (!code && !device && !tableOpen) {
                 throw new Error("The code the GM reads out is needed.");
               }
               var body = { name: name, liveProtocol: LIVE_PROTOCOL };
-              if (code) body.code = code;
+              if (code && !tableOpen) body.code = code;
               if (device) body.device = device;
               return fetch("/api/join", {
                 method: "POST",
@@ -1682,6 +1696,11 @@
               enter();
             })
             .catch(function (e) {
+              // It wants the code after all (no longer broadcast, say).
+              if (/join code|code the GM/i.test(e.message)) {
+                tableOpen = false;
+                $("code-field").hidden = false;
+              }
               err.textContent = e.message;
               err.hidden = false;
             })
