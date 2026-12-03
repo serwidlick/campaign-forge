@@ -42,7 +42,9 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "net", "time", "macros"] }
 mdns-sd = "0.21"
 local-ip-address = "0.6"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+# 3.x: curve25519-dalek 5 (RUSTSEC-2026-0620 is fixed there). Keys come from
+# a seed drawn with rand_core below, so its own rand_core feature is unused.
+ed25519-dalek = "3"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
 pdf-extract = "0.12.1"
