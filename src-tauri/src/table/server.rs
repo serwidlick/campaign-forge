@@ -309,18 +309,52 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// Whether a join takes a place at the table: not when it replaces the same
-/// device's own guest seat under the same name (`seat_guest` swaps it).
+/// A recognized device can take over its own seat. An unpaired device has
+/// to return under the same guest name.
+fn replaces_device_seat(joining: &Player, seat: &Player) -> bool {
+    joining
+        .device
+        .as_ref()
+        .zip(seat.device.as_ref())
+        .is_some_and(|(a, b)| a.fingerprint == b.fingerprint)
+        && (joining.player_id.is_some()
+            || (seat.player_id.is_none() && same_name(&seat.name, &joining.name)))
+}
+
+/// Whether a join takes an additional place at the table.
 fn needs_new_seat(seats: &HashMap<String, Player>, joining: &Player) -> bool {
-    let Some(fp) = joining.device.as_ref().map(|d| &d.fingerprint) else {
-        return true;
+    !seats
+        .values()
+        .any(|seat| replaces_device_seat(joining, seat))
+}
+
+fn keep_roster_place(player: &mut Player, old: &Player, now: Instant) {
+    player.roster_key.clone_from(&old.roster_key);
+    player.presence.first_connected = old.presence.first_connected;
+    // Keep this person in the roster until the new socket connects or the
+    // disconnected grace period expires, so conversations survive rejoining.
+    player.presence.last_closed = if old.presence.sockets > 0 {
+        Some(now)
+    } else {
+        old.presence.last_closed
     };
-    !seats.values().any(|p| {
-        p.player_id.is_none()
-            && joining.player_id.is_none()
-            && same_name(&p.name, &joining.name)
-            && p.device.as_ref().is_some_and(|d| &d.fingerprint == fp)
-    })
+}
+
+/// Rotate the device's token without taking another place at the table.
+fn seat_paired(
+    seats: &mut HashMap<String, Player>,
+    token: String,
+    mut player: Player,
+    now: Instant,
+) {
+    if let Some(old) = seats
+        .values()
+        .find(|seat| seat.player_id == player.player_id && replaces_device_seat(&player, seat))
+    {
+        keep_roster_place(&mut player, old, now);
+    }
+    seats.retain(|_, seat| !replaces_device_seat(&player, seat));
+    seats.insert(token, player);
 }
 
 /// Admits a guest under `name` and seats them, in one critical section so
@@ -338,27 +372,15 @@ fn seat_guest(
     now: Instant,
     grace: Duration,
 ) -> Result<(), &'static str> {
-    let device = player.device.as_ref().map(|d| d.fingerprint.clone());
-    if let Some(why) = name_taken(registry, seats, &player.name, device.as_deref(), now, grace) {
+    let device = player.device.as_ref().map(|d| d.fingerprint.as_str());
+    if let Some(why) = name_taken(registry, seats, &player.name, device, now, grace) {
         return Err(why);
     }
-    if let Some(fp) = &device
-        && let Some(old) = seats.values().find(|p| {
-            p.player_id.is_none()
-                && same_name(&p.name, &player.name)
-                && p.device.as_ref().is_some_and(|d| &d.fingerprint == fp)
-        })
+    if let Some(old) = seats
+        .values()
+        .find(|seat| replaces_device_seat(&player, seat))
     {
-        player.roster_key.clone_from(&old.roster_key);
-        player.presence.first_connected = old.presence.first_connected;
-        // Until the new socket connects, the person is "just disconnected",
-        // not gone: their grace runs from now (or from when they did go), so
-        // the roster keeps them and their conversations survive the handover.
-        player.presence.last_closed = if old.presence.sockets > 0 {
-            Some(now)
-        } else {
-            old.presence.last_closed
-        };
+        keep_roster_place(&mut player, old, now);
     }
     seats.retain(|_, p| !(p.player_id.is_none() && same_name(&p.name, &player.name)));
     seats.insert(token, player);
@@ -1250,7 +1272,7 @@ async fn join<R: tauri::Runtime>(
             ));
         }
         if known.is_some() {
-            seats.insert(token.clone(), seat);
+            seat_paired(&mut seats, token.clone(), seat, Instant::now());
         } else {
             seat_guest(
                 &mut seats,

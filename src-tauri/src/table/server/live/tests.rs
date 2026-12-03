@@ -552,6 +552,87 @@ fn state_of(roster: &[share::RosterEntry], name: &str) -> Option<share::roster::
 }
 
 #[tokio::test]
+async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let (first_key, second_key) = (
+        SigningKey::from_bytes(&[1; 32]),
+        SigningKey::from_bytes(&[2; 32]),
+    );
+    let device = |key: &SigningKey| players::PlayerDevice {
+        fingerprint: identity::fingerprint_of(&key.verifying_key()),
+        public_key: BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
+        label: "device".into(),
+        added_at: String::new(),
+    };
+    let record = players::bind_device(&campaign, None, "Ava", device(&first_key)).unwrap();
+    players::bind_device(&campaign, Some(&record.id), "Ava", device(&second_key)).unwrap();
+    let join_device = async |key: &SigningKey| {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        table
+            .served
+            .nonces
+            .lock()
+            .unwrap()
+            .insert(nonce.clone(), Instant::now());
+        let proof = DeviceProof {
+            public_key: device(key).public_key,
+            label: "device".into(),
+            signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
+            nonce,
+        };
+        let Json(joined) = join(
+            State(table.served.clone()),
+            ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+            Json(JoinRequest {
+                live_protocol: Some(LIVE_PROTOCOL.into()),
+                name: String::new(),
+                code: None,
+                device: Some(proof),
+                gm_only: false,
+            }),
+        )
+        .await
+        .unwrap_or_else(|ApiError(status, message)| panic!("join failed with {status}: {message}"));
+        assert!(joined.recognized);
+        assert_eq!(joined.player_id.as_deref(), Some(record.id.as_str()));
+        joined.token
+    };
+
+    let old = join_device(&first_key).await;
+    let other = join_device(&second_key).await;
+    for n in 0..MAX_SEATS - 2 {
+        table.seat(&format!("Guest {n}")).await;
+    }
+    let first_connected = Instant::now();
+    {
+        let mut seats = table.served.players.lock().unwrap();
+        let presence = &mut seats.get_mut(&old).unwrap().presence;
+        presence.first_connected = Some(first_connected);
+        presence.sockets = 1;
+    }
+
+    let replacement = join_device(&first_key).await;
+    assert!(matches!(
+        authorize(&table.served, &old, false),
+        Err(ApiError(StatusCode::UNAUTHORIZED, _))
+    ));
+    assert!(authorize(&table.served, &other, false).is_ok());
+    assert!(authorize(&table.served, &replacement, false).is_ok());
+    {
+        let seats = table.served.players.lock().unwrap();
+        assert_eq!(seats.len(), MAX_SEATS);
+        let presence = &seats[&replacement].presence;
+        assert_eq!(presence.first_connected, Some(first_connected));
+        assert_eq!(presence.sockets, 0);
+        assert!(presence.last_closed.is_some());
+    }
+    table.close().await;
+}
+
+#[tokio::test]
 async fn the_roster_follows_people_coming_and_going() {
     let table = plain_table().await;
     let ava = table.seat("Ava").await;

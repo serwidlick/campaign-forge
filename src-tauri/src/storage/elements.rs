@@ -72,8 +72,12 @@ fn file_name_len(path: &Path) -> usize {
 
 pub fn read(root: &Path, path: &Path) -> Result<Element, StorageError> {
     let text = fs::read_to_string(path).map_err(|e| StorageError::io(path, e))?;
+    parse(root, path, &text)
+}
+
+pub(super) fn parse(root: &Path, path: &Path, text: &str) -> Result<Element, StorageError> {
     let (yaml, body) =
-        frontmatter::split(&text).ok_or_else(|| StorageError::InvalidFrontmatter {
+        frontmatter::split(text).ok_or_else(|| StorageError::InvalidFrontmatter {
             path: path.to_path_buf(),
             reason: "missing frontmatter block".into(),
         })?;
@@ -87,7 +91,7 @@ pub fn read(root: &Path, path: &Path) -> Result<Element, StorageError> {
         meta,
         links: extract_links(body),
         body: body.to_owned(),
-        version: version_of(&text),
+        version: version_of(text),
     })
 }
 
@@ -249,11 +253,7 @@ pub fn change_kind(root: &Path, path: &Path, kind: &str) -> Result<Element, Stor
 
 /// Writes the element file and returns its new version.
 pub(super) fn write(path: &Path, meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
-    // `path` is runtime-only and skipped when empty; clear it before writing.
-    let mut persisted = meta.clone();
-    persisted.path = String::new();
-    let yaml = serde_yaml_ng::to_string(&persisted)?;
-    let doc = frontmatter::join(&yaml, body);
+    let doc = document(meta, body)?;
     // Write to a sibling temp file and rename so a crash never leaves a
     // half-written element behind.
     let version = version_of(&doc);
@@ -263,14 +263,30 @@ pub(super) fn write(path: &Path, meta: &ElementMeta, body: &str) -> Result<Strin
     Ok(version)
 }
 
+pub(super) fn document(meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
+    // `path` is runtime-only and skipped when empty; clear it before writing.
+    let mut persisted = meta.clone();
+    persisted.path = String::new();
+    let yaml = serde_yaml_ng::to_string(&persisted)?;
+    Ok(frontmatter::join(&yaml, body))
+}
+
 pub(super) fn unique_path(dir: &Path, slug: &str) -> PathBuf {
+    unique_path_where(dir, slug, |path| !path.exists())
+}
+
+pub(super) fn unique_path_where(
+    dir: &Path,
+    slug: &str,
+    available: impl Fn(&Path) -> bool,
+) -> PathBuf {
     let candidate = dir.join(format!("{slug}.md"));
-    if !candidate.exists() {
+    if available(&candidate) {
         return candidate;
     }
     (2..)
         .map(|n| dir.join(format!("{slug}-{n}.md")))
-        .find(|candidate| !candidate.exists())
+        .find(|candidate| available(candidate))
         .expect("unbounded range always yields a free path")
 }
 

@@ -266,6 +266,34 @@ test("a new identity drops everything of the old one", () => {
   assert.equal(s.pending.get("m1").error, "identity changed");
 });
 
+test("acks cannot revive a send invalidated by an identity change", () => {
+  const s = emptyChats();
+  const now = Date.now();
+  applyFrame(s, snapshot([]));
+  queueSend(s, { to: BO, text: "from the old identity", clientId: "m1", now });
+  assert.equal(dueSends(s, 0, now)[0].epoch, 1);
+
+  applyFrame(
+    s,
+    snapshot([], {
+      epoch: 2,
+      acks: [{ clientId: "m1", error: "too fast", retryAfter: 0 }],
+    }),
+  );
+  assert.deepEqual(dueSends(s, 0, now + 1_000), []);
+  assert.equal(s.pending.get("m1").status, "failed");
+
+  // A delayed error or success must not change the invalidated send either.
+  applyFrame(s, {
+    acks: [
+      { clientId: "m1", error: "not ready" },
+      { clientId: "m1", cid: "old", id: "sent", seq: 1 },
+    ],
+  });
+  assert.equal(s.pending.get("m1").status, "failed");
+  assert.equal(s.pending.get("m1").error, "identity changed");
+});
+
 test("too fast waits and goes again; a refusal fails", () => {
   const s = emptyChats();
   applyFrame(s, snapshot([]));
