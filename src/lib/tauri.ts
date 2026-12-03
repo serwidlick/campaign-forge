@@ -532,6 +532,11 @@ export const table = {
   markSeen(cid: string, seq: number) {
     return ipc<void>("table_mark_seen", { cid, seq });
   },
+  /** Hosting: list the table on the network, or take it off the lists.
+   *  Never sent over the table, so a GM's device cannot do it. */
+  setBroadcast(on: boolean) {
+    return ipc<HostStatus>("table_set_broadcast", { on });
+  },
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {
     return ipc<MessageRules>("table_message_rules", { playersMayMessage });

@@ -433,6 +433,9 @@ export interface HostStatus {
   roster: RosterEntry[];
   /** Whether players may message each other (the host panel's switch). */
   messageRules?: MessageRules;
+  /** Whether the table is listed on the network (the host panel's switch).
+   *  Absent from hosts older than the switch, which always list it. */
+  broadcast?: boolean;
 }
 
 export interface FoundTable {

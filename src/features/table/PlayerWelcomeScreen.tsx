@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import appIcon from "@/assets/icon.png";
 import { Button } from "@/components/Button";
 import { ThemePicker } from "@/components/ThemePicker";
+import { BroadcastRooms } from "@/features/table/BroadcastRooms";
 import { JoinTable } from "@/features/table/JoinTable";
 import { useTableStore } from "@/stores/table-store";
 
@@ -45,6 +46,8 @@ export function PlayerWelcomeScreen() {
           asks. Running a campaign happens in Campaign Forge on a computer,
           where the campaign folder lives.
         </p>
+
+        <BroadcastRooms />
 
         <footer className="mt-auto flex items-center justify-between text-xs text-ink-500">
           <span>Campaign Forge {version ?? ""}</span>

@@ -50,8 +50,11 @@ struct Host {
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
-    _registration: Option<discovery::Registration>,
+    registration: Option<discovery::Registration>,
     announce_error: Option<String>,
+    /// Whether the table is listed on the network (the GM's switch, on for
+    /// every new table). Off, `forge.local` still answers.
+    broadcast: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +77,9 @@ pub struct HostStatus {
     pub roster: Vec<share::RosterEntry>,
     /// Whether players may message each other (the host panel's switch).
     pub message_rules: server::messages::MessageRules,
+    /// Whether the table is listed on the network for players' rooms lists
+    /// and Find tables (the host panel's switch).
+    pub broadcast: bool,
 }
 
 impl Host {
@@ -95,6 +101,7 @@ impl Host {
             spotlight_to: self.spotlight.borrow().to.clone(),
             roster: self.roster.current(),
             message_rules: self.messages.rules(),
+            broadcast: self.broadcast,
         }
     }
 }
@@ -170,8 +177,9 @@ pub async fn table_start_hosting(
         roster: running.roster,
         messages: running.messages,
         host_seen: Mutex::default(),
-        _registration: registration,
+        registration,
         announce_error,
+        broadcast: true,
     };
     let status = host.status();
     *lock(&table.host)? = Some(host);
@@ -370,6 +378,23 @@ pub fn table_spotlight(
     to: Option<String>,
 ) -> CommandResult<HostStatus> {
     table.set_spotlight(&app.state::<AppState>(), id, to)
+}
+
+/// Lists the table on the network or takes it off the lists. Off, players
+/// join by address and code as always, and seated phones keep `forge.local`.
+/// The hosting window only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandResult<HostStatus> {
+    let mut guard = lock(&table.host)?;
+    let host = guard
+        .as_mut()
+        .ok_or_else(|| "not hosting a table".to_owned())?;
+    let registration = host.registration.as_mut().ok_or_else(|| {
+        "The table could not be announced on this network, so it is not listed anyway.".to_owned()
+    })?;
+    registration.set_listed(on)?;
+    host.broadcast = on;
+    Ok(host.status())
 }
 
 /// Takes a person (by roster key) away from the table. The hosting window

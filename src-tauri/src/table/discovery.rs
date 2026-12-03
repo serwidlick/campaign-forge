@@ -35,10 +35,99 @@ pub struct FoundTable {
     pub endpoints: Vec<std::net::SocketAddr>,
 }
 
+/// A service type nobody browses for, registered while the GM has the
+/// table off the network's lists: the daemon answers [`HOST_NAME`] only for
+/// the host of a registered service, and seated phones reach the table (and
+/// keep their device key, which is per origin) by that name.
+const HOST_ONLY_TYPE: &str = "_forgehost._tcp.local.";
+
+/// What a table announces, kept so it can announce again.
+struct Advert {
+    campaign: String,
+    system: Option<String>,
+    ips: Vec<Ipv4Addr>,
+    port: u16,
+    origin: Option<String>,
+}
+
+impl Advert {
+    /// The table's own service when `listed`, else the bare host name.
+    fn service_info(&self, listed: bool) -> Result<ServiceInfo, String> {
+        let host = format!("{HOST_NAME}.");
+        let addrs: Vec<IpAddr> = self.ips.iter().copied().map(IpAddr::V4).collect();
+        let info = if listed {
+            let instance = self
+                .campaign
+                .chars()
+                .map(|c| if c == '.' { ' ' } else { c })
+                .collect::<String>();
+            let instance = instance.trim();
+            let instance = if instance.is_empty() {
+                "Campaign Forge"
+            } else {
+                instance
+            };
+            let mut props: Vec<(&str, String)> = vec![("campaign", self.campaign.clone())];
+            if let Some(origin) = &self.origin {
+                props.push(("https", origin.clone()));
+            }
+            if let Some(system) = &self.system {
+                props.push(("system", system.clone()));
+            }
+            ServiceInfo::new(
+                SERVICE_TYPE,
+                instance,
+                &host,
+                &addrs[..],
+                self.port,
+                &props[..],
+            )
+        } else {
+            let none: &[(&str, &str)] = &[];
+            ServiceInfo::new(HOST_ONLY_TYPE, "forge", &host, &addrs[..], self.port, none)
+        }
+        .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        Ok(if addrs.is_empty() {
+            info.enable_addr_auto()
+        } else {
+            info
+        })
+    }
+}
+
 /// A hosted table's registration. Unregisters on drop.
 pub struct Registration {
     daemon: ServiceDaemon,
+    advert: Advert,
+    listed: bool,
+    /// The full name registered now: the table's, or the bare host's.
     fullname: String,
+}
+
+impl Registration {
+    /// Lists the table on the network, or takes it off the lists while
+    /// keeping [`HOST_NAME`] answering. The new service is registered, the
+    /// old withdrawn, then the new announced once more: withdrawing a
+    /// service sends a goodbye for its host's address too, and the second
+    /// announcement puts `forge.local` straight back in everyone's cache.
+    pub fn set_listed(&mut self, listed: bool) -> Result<(), String> {
+        if listed == self.listed {
+            return Ok(());
+        }
+        let register = |info| {
+            self.daemon
+                .register(info)
+                .map_err(|e| format!("mDNS registration failed: {e}"))
+        };
+        let info = self.advert.service_info(listed)?;
+        let fullname = info.get_fullname().to_owned();
+        register(info)?;
+        let _ = self.daemon.unregister(&self.fullname);
+        register(self.advert.service_info(listed)?)?;
+        self.fullname = fullname;
+        self.listed = listed;
+        Ok(())
+    }
 }
 
 impl Drop for Registration {
@@ -48,8 +137,8 @@ impl Drop for Registration {
     }
 }
 
-/// Announces a table. `ips` are the host's LAN addresses; with none given,
-/// mDNS picks them up itself.
+/// Announces a table, listed. `ips` are the host's LAN addresses; with none
+/// given, mDNS picks them up itself.
 pub fn register(
     campaign: &str,
     system: Option<&str>,
@@ -58,37 +147,24 @@ pub fn register(
     origin: Option<&str>,
 ) -> Result<Registration, String> {
     let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
-    let instance = campaign
-        .chars()
-        .map(|c| if c == '.' { ' ' } else { c })
-        .collect::<String>();
-    let instance = instance.trim();
-    let instance = if instance.is_empty() {
-        "Campaign Forge"
-    } else {
-        instance
+    let advert = Advert {
+        campaign: campaign.to_owned(),
+        system: system.map(str::to_owned),
+        ips: ips.to_vec(),
+        port,
+        origin: origin.map(str::to_owned),
     };
-    let host = format!("{HOST_NAME}.");
-    let mut props: Vec<(&str, String)> = vec![("campaign", campaign.to_owned())];
-    if let Some(origin) = origin {
-        props.push(("https", origin.to_owned()));
-    }
-    if let Some(system) = system {
-        props.push(("system", system.to_owned()));
-    }
-    let addrs: Vec<IpAddr> = ips.iter().copied().map(IpAddr::V4).collect();
-    let info = ServiceInfo::new(SERVICE_TYPE, instance, &host, &addrs[..], port, &props[..])
-        .map_err(|e| format!("mDNS registration failed: {e}"))?;
-    let info = if addrs.is_empty() {
-        info.enable_addr_auto()
-    } else {
-        info
-    };
+    let info = advert.service_info(true)?;
     let fullname = info.get_fullname().to_owned();
     daemon
         .register(info)
         .map_err(|e| format!("mDNS registration failed: {e}"))?;
-    Ok(Registration { daemon, fullname })
+    Ok(Registration {
+        daemon,
+        advert,
+        listed: true,
+        fullname,
+    })
 }
 
 /// A browse in progress. Results accumulate until stopped.
@@ -280,6 +356,25 @@ fn address_rank(adapter: &str, ip: Ipv4Addr) -> u8 {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn an_unlisted_table_keeps_its_host_name_but_not_its_campaign() {
+        let advert = Advert {
+            campaign: "Vault".to_owned(),
+            system: Some("5e".to_owned()),
+            ips: vec![Ipv4Addr::new(192, 168, 1, 20)],
+            port: 47530,
+            origin: None,
+        };
+        let listed = advert.service_info(true).unwrap();
+        assert!(listed.get_fullname().ends_with(SERVICE_TYPE));
+        assert_eq!(listed.get_property_val_str("campaign"), Some("Vault"));
+        let unlisted = advert.service_info(false).unwrap();
+        assert!(unlisted.get_fullname().ends_with(HOST_ONLY_TYPE));
+        assert_eq!(unlisted.get_hostname(), format!("{HOST_NAME}."));
+        assert!(unlisted.get_property_val_str("campaign").is_none());
+        assert!(!unlisted.get_fullname().contains("Vault"));
+    }
     #[test]
     fn secure_discovery_preserves_tls_and_service_port() {
         let endpoints = ["192.168.2.5:443".parse().unwrap()];
