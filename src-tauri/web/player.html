@@ -274,6 +274,79 @@
       .btn[disabled] {
         opacity: 0.5;
       }
+      /* The other tables the host hears on the network (/api/rooms). */
+      .rooms {
+        margin-top: 36px;
+        padding-top: 18px;
+        border-top: 1px solid var(--ink-800);
+      }
+      .rooms-title {
+        margin: 0 0 10px;
+        color: var(--ink-400);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .rooms-empty {
+        margin: 0;
+        color: var(--ink-500);
+        font-size: 14px;
+      }
+      .rooms-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 1px solid var(--ink-800);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .rooms-list li + li {
+        border-top: 1px solid var(--ink-800);
+      }
+      .rooms-list a,
+      .rooms-list .room-here {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        color: var(--ink-100);
+        text-decoration: none;
+      }
+      .rooms-list a:hover,
+      .rooms-list .room-here:hover {
+        background: var(--ink-850);
+      }
+      .rooms-list .room-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .rooms-list .room-system {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      .rooms-list .room-here {
+        width: 100%;
+        border: 0;
+        background: none;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .rooms-list .room-here .room-open {
+        padding: 4px 12px;
+        border-radius: 6px;
+        background: var(--ember-500);
+        color: var(--ink-950);
+      }
+      .rooms-list .room-open {
+        color: var(--ember-300);
+        font-size: 13px;
+        font-weight: 600;
+      }
       .error {
         margin-top: 14px;
         padding: 10px 12px;
@@ -1109,6 +1182,13 @@
       </label>
       <div id="join-error" class="error" hidden></div>
       <button id="join-btn" class="btn" type="button">Sit down</button>
+      <div class="rooms">
+        <h2 class="rooms-title">Rooms on this network</h2>
+        <p id="rooms-empty" class="rooms-empty">
+          No rooms broadcasting right now.
+        </p>
+        <ul id="rooms-list" class="rooms-list" hidden></ul>
+      </div>
     </section>
 
     <section id="table" class="screen">
@@ -1237,6 +1317,7 @@
           document.querySelectorAll(".screen").forEach(function (s) {
             s.classList.toggle("active", s.id === screen);
           });
+          if (screen === "join") refreshRooms();
         }
 
         function api(path, opts) {
@@ -1402,6 +1483,77 @@
           })
           .catch(function () {});
 
+        // ---- Rooms on this network ---------------------------------------
+        // The tables the host hears broadcasting on the network (a browser
+        // cannot listen for them itself): this one first, marked, and the
+        // others linking to their own pages and their own join codes. Asked
+        // again every few seconds while this screen shows.
+        var ROOMS_MS = 5000;
+
+        function renderRooms(rooms) {
+          var list = $("rooms-list");
+          list.textContent = "";
+          rooms.forEach(function (room) {
+            var item = document.createElement("li");
+            // This table joins right here, with the name above and no code;
+            // another opens its own page (a page can only join its own).
+            var link = document.createElement(room.here ? "button" : "a");
+            if (room.here) {
+              link.type = "button";
+              link.className = "room-here";
+              link.addEventListener("click", function () {
+                sitDown(true);
+              });
+            } else {
+              link.href = room.url;
+            }
+            var name = document.createElement("span");
+            name.className = "room-name";
+            name.textContent = room.name;
+            link.appendChild(name);
+            if (room.system) {
+              var system = document.createElement("span");
+              system.className = "room-system";
+              system.textContent = room.system;
+              link.appendChild(system);
+            }
+            var open = document.createElement("span");
+            open.className = "room-open";
+            open.textContent = room.here ? "Join" : "Join ›";
+            link.appendChild(open);
+            item.appendChild(link);
+            list.appendChild(item);
+          });
+          list.hidden = rooms.length === 0;
+          $("rooms-empty").hidden = rooms.length > 0;
+        }
+
+        // The last list drawn: an unchanged poll leaves the rows (and any
+        // focus on them) alone.
+        var shownRooms = null;
+        function refreshRooms() {
+          if (document.hidden || !$("join").classList.contains("active")) {
+            return;
+          }
+          fetch("/api/rooms")
+            .then(function (r) {
+              return r.ok ? r.json() : [];
+            })
+            .then(function (rooms) {
+              var list = Array.isArray(rooms) ? rooms : [];
+              var key = JSON.stringify(list);
+              if (key === shownRooms) return;
+              shownRooms = key;
+              renderRooms(list);
+            })
+            .catch(function () {});
+        }
+
+        refreshRooms();
+        setInterval(refreshRooms, ROOMS_MS);
+        // A tab brought back shows the rooms now, not on the next tick.
+        document.addEventListener("visibilitychange", refreshRooms);
+
         // ---- Device key --------------------------------------------------
         // An Ed25519 key made once and kept in this browser's storage. The
         // page signs the table's one-time challenge with it, exactly as the
@@ -1500,9 +1652,14 @@
             });
         }
 
-        $("join-btn").addEventListener("click", function () {
+        // Sit down with the name and code above, or (`open`, from an open
+        // room's Join below) with the name alone: a broadcast table takes a
+        // new browser without the code, and says so if it wants one.
+        function sitDown(open) {
+          // One join at a time, whichever button started it.
+          if ($("join-btn").disabled) return;
           var name = $("name").value.trim();
-          var code = $("code").value.trim();
+          var code = open ? "" : $("code").value.trim();
           var err = $("join-error");
           err.hidden = true;
           if (!name) {
@@ -1513,7 +1670,7 @@
           $("join-btn").disabled = true;
           deviceProof()
             .then(function (device) {
-              if (!code && !device) {
+              if (!code && !device && !open) {
                 throw new Error("The code the GM reads out is needed.");
               }
               var body = { name: name, liveProtocol: LIVE_PROTOCOL };
@@ -1558,6 +1715,10 @@
             .finally(function () {
               $("join-btn").disabled = false;
             });
+        }
+
+        $("join-btn").addEventListener("click", function () {
+          sitDown(false);
         });
 
         // Re-attach after a reload within the same browser session.

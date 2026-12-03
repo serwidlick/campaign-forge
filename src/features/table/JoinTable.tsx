@@ -2,13 +2,14 @@ import { Radio, Search, Wifi, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { deviceIdentity } from "@/lib/tauri";
-import type { DeviceIdentity, FoundTable } from "@/lib/types";
+import type { DeviceIdentity } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
+
+import { NAME_KEY, rememberedName } from "./player-name";
 
 /** How long one press of Find tables keeps listening. */
 const SEARCH_MS = 8000;
 const POLL_MS = 1000;
-const NAME_KEY = "cf.playerName";
 
 const FIELD =
   "mt-1 w-full rounded-md border border-ink-700 bg-ink-850 px-3 py-2 text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
@@ -16,14 +17,6 @@ const ACTION =
   "inline-flex h-10 items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-medium text-ink-100 transition hover:border-ink-500 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50";
 const PRIMARY =
   "inline-flex h-10 items-center gap-2 rounded-lg bg-ember-500 px-4 text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
-
-function rememberedName(): string {
-  try {
-    return localStorage.getItem(NAME_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 /**
  * The player's way in, as a card on the welcome screen: find a GM's table
@@ -50,8 +43,13 @@ export function JoinTable({
 
   const [name, setName] = useState(rememberedName);
   const [code, setCode] = useState("");
-  const [picked, setPicked] = useState<FoundTable | null>(null);
-  const [manual, setManual] = useState(false);
+  // In the store, so the rooms list at the foot of the screen can open the
+  // form for a table too.
+  const picked = useTableStore((s) => s.pickedRoom);
+  const setPicked = useTableStore((s) => s.pickRoom);
+  const [typing, setManual] = useState(false);
+  // A room picked from the rooms list below takes over from a typed address.
+  const manual = typing && picked === null;
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -90,7 +88,7 @@ export function JoinTable({
     searchTimers.current = { poll, end };
   }
 
-  // Leaving the screen stops any search in progress.
+  // Leaving the screen stops any search in progress and closes the form.
   useEffect(() => {
     return () => {
       const t = searchTimers.current;
@@ -99,8 +97,9 @@ export function JoinTable({
         window.clearTimeout(t.end);
       }
       void stopDiscovery();
+      setPicked(null);
     };
-  }, [stopDiscovery]);
+  }, [stopDiscovery, setPicked]);
 
   const target = manual ? address.trim() : (picked?.addresses[0] ?? "");
   // The code is only needed the first time from this device; after the GM
@@ -125,16 +124,21 @@ export function JoinTable({
   }
 
   const formOpen = manual || picked !== null;
+  // The card's list is its own search's: the rooms list at the foot of the
+  // welcome screen keeps `found` filled without one.
   const status = searching
     ? "Listening for a GM hosting on this network…"
-    : found.length > 0
-      ? `${found.length} ${found.length === 1 ? "table" : "tables"} on this network`
-      : searched
-        ? "No table found. Is the GM hosting, and are you on the same Wi-Fi?"
-        : null;
+    : !searched
+      ? null
+      : found.length > 0
+        ? `${found.length} ${found.length === 1 ? "table" : "tables"} on this network`
+        : "No table found. Is the GM hosting, and are you on the same Wi-Fi?";
 
   return (
-    <div className="flex flex-col gap-3.5 rounded-xl border border-ink-800 bg-ink-900 p-5">
+    <div
+      id="join-table"
+      className="flex scroll-mt-4 flex-col gap-3.5 rounded-xl border border-ink-800 bg-ink-900 p-5"
+    >
       <div className="flex flex-wrap items-center gap-4">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ink-800 text-ink-200">
           <Radio size={18} />
@@ -147,7 +151,7 @@ export function JoinTable({
           <button
             type="button"
             onClick={() => {
-              setManual((v) => !v);
+              setManual(!manual);
               setPicked(null);
             }}
             className="text-[13px] text-ink-300 hover:text-ember-300"
@@ -185,7 +189,7 @@ export function JoinTable({
 
       {status && <p className="text-xs text-ink-400">{status}</p>}
 
-      {found.length > 0 && (
+      {searched && found.length > 0 && (
         <ul className="divide-y divide-ink-800 overflow-hidden rounded-lg border border-ink-800">
           {found.map((t) => (
             <li key={t.id} className="flex items-center gap-3 px-3 py-2.5">

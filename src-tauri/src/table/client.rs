@@ -605,6 +605,7 @@ mod tests {
                 calendar: None,
                 version: 1,
                 players: Vec::new(),
+                open: false,
             },
             address: address.into(),
             player_name: "Mira".into(),

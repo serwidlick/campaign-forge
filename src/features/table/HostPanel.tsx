@@ -40,6 +40,8 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const startHosting = useTableStore((s) => s.startHosting);
+  // Whether the next table is listed on the network from the start.
+  const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
   const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
@@ -159,9 +161,30 @@ export function HostPanel({
                 ? "Nothing is shared yet. Players would join an empty table; mark some elements as Shared first."
                 : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
             </p>
+            {!remote && (
+              <div>
+                <label className="flex items-center gap-2 text-sm text-ink-300">
+                  <input
+                    type="checkbox"
+                    checked={broadcast}
+                    onChange={(e) => setBroadcast(e.target.checked)}
+                    className="accent-ember-400"
+                  />
+                  Broadcast this table on the network
+                </label>
+                <p className="mt-1 text-xs text-ink-500">
+                  {broadcast
+                    ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
+                    : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {!remote && (
-                <Button onClick={() => void startHosting()} disabled={hostBusy}>
+                <Button
+                  onClick={() => void startHosting(broadcast)}
+                  disabled={hostBusy}
+                >
                   <Radio size={16} /> {hostBusy ? "Starting…" : "Start hosting"}
                 </Button>
               )}
@@ -219,6 +242,7 @@ export function HostPanel({
                   {hosting.announceError}). Players can still join by address.
                 </p>
               )}
+              <BroadcastToggle />
             </section>
 
             {browserUrl && (
@@ -685,6 +709,53 @@ function PlayerMessagesToggle() {
       />
       Players can message each other
     </label>
+  );
+}
+
+/**
+ * Whether the table is listed on the network, for players' rooms lists and
+ * Find tables, chosen before Start hosting (on by default). Off, players
+ * join by address and code as always. Only the hosting machine decides it.
+ */
+function BroadcastToggle() {
+  const hostingHere = useTableStore((s) => inTauri && s.session === null);
+  const fromHost = useTableStore((s) => s.hosting?.broadcast);
+  const announced = useTableStore((s) => !s.hosting?.announceError);
+  const refreshHost = useTableStore((s) => s.refreshHost);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!hostingHere || fromHost === undefined || !announced) return null;
+  const on = pending ?? fromHost;
+  return (
+    <div className="mt-3">
+      <label className="flex items-center gap-2 text-sm text-ink-300">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={pending !== null}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setPending(next);
+            setError(null);
+            void table
+              .setBroadcast(next)
+              .then(() => refreshHost())
+              .catch((err: unknown) =>
+                setError(err instanceof Error ? err.message : String(err)),
+              )
+              .finally(() => setPending(null));
+          }}
+          className="accent-ember-400"
+        />
+        Broadcast this table on the network
+      </label>
+      <p className="mt-1 text-xs text-ink-500">
+        {on
+          ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
+          : "Not listed. Players join with an address above and the join code; anyone already seated stays."}
+      </p>
+      {error && <p className="mt-1 text-xs text-amber-300/90">{error}</p>}
+    </div>
   );
 }
 

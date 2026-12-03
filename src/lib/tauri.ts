@@ -438,8 +438,10 @@ export function deviceIdentity() {
  * follow a GM to a second device; starting and stopping the table do not.
  */
 export const table = {
-  startHosting() {
-    return ipc<HostStatus>("table_start_hosting");
+  /** Starts hosting; `broadcast` lists the table on the network from the
+   *  start (on unless said otherwise). */
+  startHosting(broadcast = true) {
+    return ipc<HostStatus>("table_start_hosting", { broadcast });
   },
   stopHosting() {
     return ipc<void>("table_stop_hosting");
@@ -531,6 +533,11 @@ export const table = {
   /** Hosting: the GM has read a conversation up to `seq`. */
   markSeen(cid: string, seq: number) {
     return ipc<void>("table_mark_seen", { cid, seq });
+  },
+  /** Hosting: list the table on the network, or take it off the lists.
+   *  Never sent over the table, so a GM's device cannot do it. */
+  setBroadcast(on: boolean) {
+    return ipc<HostStatus>("table_set_broadcast", { on });
   },
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {
