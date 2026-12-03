@@ -52,6 +52,7 @@ import { PdfViewer } from "@/features/documents/PdfViewer";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
 import { StatBlockView } from "@/features/templates/StatBlockView";
+import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 
 import { PlayerMap } from "./PlayerMap";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
@@ -76,6 +77,8 @@ interface Props {
   focus?: { id: string; nonce: number };
   /** Extra controls in the banner, e.g. a preview-as selector. */
   bannerExtra?: React.ReactNode;
+  /** Only a joined player may open a sheet from the table roster. */
+  tableCharacterShortcuts?: boolean;
 }
 
 /**
@@ -97,6 +100,7 @@ export function PlayerScreen({
   onExit,
   focus,
   bannerExtra,
+  tableCharacterShortcuts = false,
 }: Props) {
   const [kindFilter, setKindFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -169,6 +173,7 @@ export function PlayerScreen({
   }, [selectedId, source]);
 
   const open = useCallback((id: string) => setSelectedId(id), []);
+  useTableCharacterShortcuts(tableCharacterShortcuts ? "player" : null, open);
   const listed = elements.some((item) => item.id === selectedId);
   const element = listed
     ? opened?.id === selectedId

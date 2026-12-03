@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type PropsWithChildren } from "react";
 
 import presenceStylesheet from "@/lib/table-presence.css?url";
 import {
@@ -15,6 +15,11 @@ import {
   useTableRoster,
 } from "@/stores/table-store";
 
+import {
+  PresenceContext,
+  type ConnectPresence,
+} from "./table-character-shortcuts";
+
 /**
  * Mounts the self-contained `<table-presence>` bubbles (src/lib/presence/)
  * once for the whole window and keeps them in step with the table: the
@@ -23,19 +28,46 @@ import {
  * (which the table then shows everyone as away). Rendered at the app
  * root, so the bubbles float over every screen and survive navigation.
  */
-export function PresenceBar() {
+export function PresenceBar({ children }: PropsWithChildren) {
   const roster = useTableRoster();
   const offset = useRosterOffset();
   const you = useRosterYou();
   const offline = useTableOffline();
   const chat = useTableChat();
   const bubbles = useRef<TablePresence | null>(null);
+  const activeReader = useRef<{
+    connect: ConnectPresence;
+    disconnect?: () => void;
+  } | null>(null);
   const atTable = roster.length > 0;
+
+  // An active reader can register before the presence element has mounted.
+  const bind = useCallback((connect: ConnectPresence) => {
+    activeReader.current?.disconnect?.();
+    const reader = {
+      connect,
+      disconnect: bubbles.current ? connect(bubbles.current) : undefined,
+    };
+    activeReader.current = reader;
+    return () => {
+      if (activeReader.current === reader) {
+        reader.disconnect?.();
+        activeReader.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const node = mountTablePresence({ stylesheet: presenceStylesheet });
     bubbles.current = node;
+    if (activeReader.current) {
+      activeReader.current.disconnect = activeReader.current.connect(node);
+    }
     return () => {
+      if (activeReader.current) {
+        activeReader.current.disconnect?.();
+        activeReader.current.disconnect = undefined;
+      }
       node.remove();
       bubbles.current = null;
     };
@@ -71,5 +103,7 @@ export function PresenceBar() {
     };
   }, [atTable]);
 
-  return null;
+  return (
+    <PresenceContext.Provider value={bind}>{children}</PresenceContext.Provider>
+  );
 }

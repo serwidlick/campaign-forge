@@ -40,6 +40,7 @@ export function TableScreen() {
     <div className="flex h-full flex-col">
       <ErrorBanner />
       <PlayerScreen
+        tableCharacterShortcuts
         source={source}
         calendar={calendar}
         title={session.info.name}

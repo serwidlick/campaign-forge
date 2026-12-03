@@ -342,6 +342,9 @@ test("a card opens beside its bubble, away from the edge, inside the area", () =
   assert.equal(sheet.width, 375 - 2 * CARD_GAP);
   assert.equal(sheet.y, 800 - CARD_GAP - 400);
   assert.equal(placeCard(phone, bubble, "bottom", size).y, CARD_GAP);
+  // A keyboard can leave just a short, panned strip of the phone viewport.
+  const short = { ...phone, top: 85, bottom: 205, height: 120 };
+  assert.equal(placeCard(short, bubble, "left", size).y, short.top + CARD_GAP);
 });
 
 test("the chat controller resends on a new socket after its snapshot", async () => {

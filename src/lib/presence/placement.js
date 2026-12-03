@@ -28,7 +28,10 @@ export function placeCard(area, bubble, side, size) {
   };
   if (area.width < SHEET_BELOW) {
     const width = Math.max(0, area.width - 2 * CARD_GAP);
-    const height = Math.min(size.height, area.height - 2 * CARD_GAP);
+    const height = Math.min(
+      size.height,
+      Math.max(0, area.height - 2 * CARD_GAP),
+    );
     const x = area.left + CARD_GAP;
     const y =
       side === "bottom" ? area.top + CARD_GAP : area.bottom - CARD_GAP - height;
