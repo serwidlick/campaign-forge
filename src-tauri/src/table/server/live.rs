@@ -322,7 +322,18 @@ async fn live<R: tauri::Runtime>(
             // new revision before sending, replacing the unacknowledged view.
             // The conversations start over too (a snapshot), and the acks
             // wait for the next frame.
-            if state.version() != current || spots.has_changed().unwrap_or(false) {
+            // So can a re-pairing: a frame built for the old identity must not
+            // reach the device that is now someone else.
+            let epoch_now = s
+                .players
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&token)
+                .map(|p| p.epoch);
+            if state.version() != current
+                || spots.has_changed().unwrap_or(false)
+                || epoch_now != Some(who.epoch)
+            {
                 identity = None;
                 if let Some(pending) = response.acks {
                     acks = pending;

@@ -506,7 +506,7 @@ impl Session {
             return Err(CLOSED_ERROR.into());
         }
         let mut guard = self.live.lock().await;
-        tokio::select! {
+        let result = tokio::select! {
             _ = stop.changed() => Err(CLOSED_ERROR.into()),
             result = async {
                 // Taking the socket also drops it on any error or cancelled read.
@@ -539,7 +539,13 @@ impl Session {
                     }
                 }
             } => result,
+        };
+        // A read that failed or was stopped took the socket with it: drop
+        // the write half too, so a send fails rather than vanishing.
+        if result.is_err() {
+            *self.writer.lock().await = None;
         }
+        result
     }
 }
 

@@ -492,3 +492,51 @@ test("times read as today, yesterday, the weekday, then the date", () => {
   assert.match(formatClock(at(16, 10), now, "en-GB"), /^Monday 10:30$/);
   assert.match(formatClock(at(2, 10), now, "en-GB"), /^2 Nov 10:30$/);
 });
+
+test("a late answer cannot revive a send whose conversation ended", () => {
+  const s = emptyChats();
+  const open = {
+    cid: "c1",
+    with: BO,
+    messages: [],
+    seenByMe: 0,
+    seenByThem: 0,
+    unread: 0,
+  };
+  applyFrame(s, snapshot([open]));
+  queueSend(s, { to: BO, text: "bye?", clientId: "m1", now: 0 });
+  dueSends(s, 0, 0);
+  applyFrame(s, { chats: { conversations: [{ cid: "c1", ended: true }] } });
+  assert.equal(
+    applyAck(s, { clientId: "m1", id: "x", cid: "c1", seq: 1 }),
+    false,
+  );
+  assert.equal(s.pending.get("m1").status, "failed");
+});
+
+test("every snapshot is a new generation, so the card treats it as history", () => {
+  const s = emptyChats();
+  applyFrame(s, snapshot([]));
+  const first = conversationView(s, BO, ME).generation;
+  applyFrame(s, {
+    chats: {
+      conversations: [
+        {
+          cid: "c1",
+          with: BO,
+          messages: [message(1, BO, "hi")],
+          seenByMe: 0,
+          seenByThem: 0,
+          unread: 1,
+        },
+      ],
+    },
+  });
+  assert.equal(
+    conversationView(s, BO, ME).generation,
+    first,
+    "live updates keep it",
+  );
+  applyFrame(s, snapshot([]));
+  assert.ok(conversationView(s, BO, ME).generation > first);
+});

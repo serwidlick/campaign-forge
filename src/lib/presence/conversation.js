@@ -122,6 +122,9 @@ export function applyFrame(state, frame) {
       }
     }
     state.synced = true;
+    // Everything in a snapshot is already history: the card starts over
+    // without announcing or animating any of it.
+    state.generation = (state.generation ?? 0) + 1;
     changed = true;
   } else if (chats) {
     for (const c of chats.conversations ?? []) {
@@ -174,8 +177,10 @@ export function applyFrame(state, frame) {
 /** Applies one answer to a send. Returns whether anything changed. */
 export function applyAck(state, ack, now = Date.now()) {
   const p = state.pending.get(ack.clientId);
-  // A new identity snapshot can carry an acknowledgement queued for the old seat.
-  if (!p || p.error === IDENTITY_CHANGED) return false;
+  // A new identity snapshot can carry an acknowledgement queued for the old
+  // seat, and a late answer can follow a send already failed (its
+  // conversation ended). Only "may not have been sent" can still be settled.
+  if (!p || (p.status === "failed" && p.error !== "unsure")) return false;
   if (!ack.error) {
     p.cid = ack.cid ?? p.cid;
     // The message itself may already be here (echo or snapshot first).
@@ -357,6 +362,7 @@ export function conversationView(state, withKey, you) {
     unread: c?.unread ?? 0,
     lastSeq: c?.messages.at(-1)?.seq ?? 0,
     seenByMe: c?.seenByMe ?? 0,
+    generation: state.generation ?? 0,
   };
 }
 

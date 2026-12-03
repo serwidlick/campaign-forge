@@ -143,7 +143,11 @@ export class TableChat {
     for (const a of arrived) {
       this.#el?.messageArrived?.(a.with, a.messages.length);
     }
-    if (arrived.length) haptic("notice");
+    // A buzz for messages from someone whose card is not open: an open card
+    // already shows them.
+    if (arrived.some((a) => this.#el?.openCardKey !== a.with)) {
+      haptic("notice");
+    }
     this.#flush();
   }
 
