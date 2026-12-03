@@ -547,9 +547,15 @@ export const table = {
       if (!remoteGm) handler(event.payload);
     });
   },
-  /** Show an element on every player's screen; null clears it. */
-  spotlight(id: string | null) {
-    return call<HostStatus>("table_spotlight", { id });
+  /** Show an element on every player's screen, or only to `to` (a roster
+   *  key); null clears it. */
+  spotlight(id: string | null, to: string | null = null) {
+    return call<HostStatus>("table_spotlight", { id, to });
+  },
+  /** Hosting window only: take a person (roster key) away from the table.
+   *  Never sent over the table, so a GM's device cannot do it. */
+  removePerson(key: string) {
+    return ipc<HostStatus>("table_remove_person", { key });
   },
   /** Hosting GM: who is at the table, whenever it changes. A GM's second
    *  device gets the same roster over the table instead. */

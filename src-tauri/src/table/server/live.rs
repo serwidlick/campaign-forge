@@ -266,7 +266,9 @@ async fn live<R: tauri::Runtime>(
                 delta = Some(update);
             }
         }
-        let spotlight = spot.element.filter(|id| who.gm || view.0.contains_key(id));
+        let spotlight = spot
+            .for_viewer(who.gm, &who.roster_key, |id| view.0.contains_key(id))
+            .map(str::to_owned);
         let visible_spot = spotlight.map(|id| (spot.seq, id));
         let spotlight_changed = previous_spot != visible_spot;
         let send_roster = reset || roster_due;
@@ -320,7 +322,18 @@ async fn live<R: tauri::Runtime>(
             // new revision before sending, replacing the unacknowledged view.
             // The conversations start over too (a snapshot), and the acks
             // wait for the next frame.
-            if state.version() != current || spots.has_changed().unwrap_or(false) {
+            // So can a re-pairing: a frame built for the old identity must not
+            // reach the device that is now someone else.
+            let epoch_now = s
+                .players
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&token)
+                .map(|p| p.epoch);
+            if state.version() != current
+                || spots.has_changed().unwrap_or(false)
+                || epoch_now != Some(who.epoch)
+            {
                 identity = None;
                 if let Some(pending) = response.acks {
                     acks = pending;

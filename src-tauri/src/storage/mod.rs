@@ -462,7 +462,9 @@ impl AppState {
 
     /// Removes a deleted element from the trash for good.
     pub fn purge_element(&self, id: &str) -> Result<(), StorageError> {
-        trash::purge(&self.root()?, id)
+        let guard = self.lock()?;
+        let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+        trash::purge(&open.root, id)
     }
 
     /// Copies an image file into the campaign's assets folder for the given
@@ -938,8 +940,8 @@ mod tests {
         assert_eq!(state.list_elements().unwrap().len(), 1);
         assert_eq!(state.list_trash().unwrap().len(), 1);
 
-        // Restored: the same file name, id, tags, fields and body, with the
-        // trash keys gone, so the session's link resolves again.
+        // Restored: the same file name, id, tags, fields and body, so the
+        // session's link resolves again.
         let restored = state.restore_element(&inn.meta.id).unwrap();
         assert_eq!(restored.meta.id, inn.meta.id);
         assert_eq!(restored.meta.path, inn.meta.path);
@@ -982,24 +984,109 @@ mod tests {
         let trashed = root
             .0
             .join(&state.list_trash().unwrap()[0].summary.meta.path);
-        let text = std::fs::read_to_string(&trashed).unwrap();
-        let aged: String = text
-            .lines()
-            .map(|line| {
-                if line.starts_with("deletedAt:") {
-                    "deletedAt: 2000-01-01T00:00:00Z"
-                } else {
-                    line
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(&trashed, aged).unwrap();
+        let metadata_path = trashed.with_extension("md.json");
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+        metadata["deletedAt"] = "2000-01-01T00:00:00Z".into();
+        std::fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
         let fresh = AppState::default();
         fresh.open_campaign(root.path()).unwrap();
         assert!(fresh.list_trash().unwrap().is_empty());
         assert!(!trashed.exists());
+        assert!(!metadata_path.exists());
         assert_eq!(fresh.list_elements().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn trash_round_trip_preserves_edited_markdown_and_uses_its_actual_folder() {
+        let root = TempRoot::new("trash-edited");
+        let state = AppState::default();
+        state
+            .create_campaign(root.path(), "Trash".into(), None)
+            .unwrap();
+        let element = state.create_element("location", "Edited", None).unwrap();
+        let original = root.0.join(&element.meta.path);
+        let document = format!(
+            "---\r\n# Handwritten comment\r\nid: {}\r\ntype: '../../outside/nested'\r\nname: Edited\r\ncreatedAt: 2026-01-01T00:00:00Z\r\nupdatedAt: 2026-01-01T00:00:00Z\r\ndeletedAt: 2000-01-01T00:00:00Z\r\ndeletedFrom: elements/custom/custom.md\r\n---\r\n\r\n# Preserve this\r\n\r\n",
+            element.meta.id,
+        );
+        std::fs::write(&original, &document).unwrap();
+
+        state.delete_element(&element.meta.id).unwrap();
+        let trashed = state.list_trash().unwrap().pop().unwrap();
+        assert_eq!(trashed.deleted_from, element.meta.path);
+        assert_ne!(trashed.deleted_at, "2000-01-01T00:00:00Z");
+        assert_eq!(trashed.summary.meta.path, ".trash/location/edited.md");
+        assert_eq!(
+            std::fs::read(root.0.join(&trashed.summary.meta.path)).unwrap(),
+            document.as_bytes()
+        );
+
+        let restored = state.restore_element(&element.meta.id).unwrap();
+        assert_eq!(restored.meta.path, element.meta.path);
+        assert_eq!(restored.meta.kind, "../../outside/nested");
+        assert_eq!(restored.meta.extra["deletedAt"], "2000-01-01T00:00:00Z");
+        assert_eq!(
+            restored.meta.extra["deletedFrom"],
+            "elements/custom/custom.md"
+        );
+        assert_eq!(std::fs::read(&original).unwrap(), document.as_bytes());
+        assert!(!root.0.join("outside").exists());
+
+        // A file that now occupies the old location must never be overwritten.
+        state.delete_element(&element.meta.id).unwrap();
+        let other = state.create_element("location", "Edited", None).unwrap();
+        let restored = state.restore_element(&element.meta.id).unwrap();
+        assert_eq!(other.meta.path, element.meta.path);
+        assert_eq!(restored.meta.path, "elements/location/edited-2.md");
+        assert_eq!(
+            std::fs::read(root.0.join(&restored.meta.path)).unwrap(),
+            document.as_bytes()
+        );
+        assert_eq!(
+            state.read_element(&other.meta.id).unwrap().version,
+            other.version
+        );
+    }
+
+    #[test]
+    fn legacy_trash_restores_safely_and_removes_its_trash_fields() {
+        let root = TempRoot::new("trash-legacy");
+        let state = AppState::default();
+        state
+            .create_campaign(root.path(), "Trash".into(), None)
+            .unwrap();
+        let dir = root.0.join(".trash/location");
+
+        for (id, from, expected) in [
+            (
+                "known",
+                "elements/faction/written-by-hand.md",
+                "elements/faction/written-by-hand.md",
+            ),
+            (
+                "unsafe",
+                "elements/../outside/unsafe.md",
+                "elements/location/unsafe.md",
+            ),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!("{id}.md"));
+            let document = format!(
+                "---\nid: {id}\ntype: '../../outside/nested'\nname: Legacy\ncreatedAt: 2026-01-01T00:00:00Z\nupdatedAt: 2026-01-01T00:00:00Z\ndeletedAt: 2026-01-01T00:00:00Z\ndeletedFrom: {from}\n---\n\nLegacy body.\n",
+            );
+            std::fs::write(path, document).unwrap();
+
+            let trashed = state.list_trash().unwrap().pop().unwrap();
+            assert_eq!(trashed.deleted_from, from);
+            let restored = state.restore_element(id).unwrap();
+            assert_eq!(restored.meta.path, expected);
+            assert_eq!(restored.meta.kind, "../../outside/nested");
+            assert!(!restored.meta.extra.contains_key("deletedAt"));
+            assert!(!restored.meta.extra.contains_key("deletedFrom"));
+            assert_eq!(restored.body.trim(), "Legacy body.");
+        }
+        assert!(!root.0.join("outside").exists());
     }
 
     #[test]

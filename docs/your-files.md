@@ -66,7 +66,6 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `date`, `worldDate`, `scope`                                                | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session. |
 | `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.               |
 | `file`, `fileName`, `fileBytes`                                             | document  | The PDF under `assets/docs/`.                                                        |
-| `deletedAt`, `deletedFrom`                                                  | all       | Only on files in `.trash/`: when it was deleted and the path it had.                 |
 
 Unknown keys are preserved, so other tools can add their own.
 
@@ -82,7 +81,7 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 
 ## Recently deleted
 
-Deleting an element moves its file to `.trash/<kind>/` and adds two keys to its frontmatter: `deletedAt`, when, and `deletedFrom`, the path it had. **Recently deleted** in the app lists these files and restores one by moving it back and dropping the two keys, so the element returns with its id, fields and notes intact and every link to it works again. Anything deleted more than 30 days ago is removed when the campaign is opened. The folder is never searched or shown to players. If you keep the campaign in git, you may want `.trash/` in your `.gitignore`.
+Deleting an element moves its Markdown file to `.trash/` without changing its contents. A sibling `.md.json` file records when it was deleted and where it came from. **Recently deleted** in the app lists these files and restores them with their ids, fields and notes intact. Anything deleted more than 30 days ago is removed when the campaign is opened. The folder is never searched or shown to players. If you keep the campaign in git, you may want `.trash/` in your `.gitignore`.
 
 ## Backups and cloud drives
 

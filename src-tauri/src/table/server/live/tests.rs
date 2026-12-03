@@ -172,6 +172,7 @@ async fn exercise_table(secure: bool) {
     let (spot, spotlight) = watch::channel(Spotlight {
         seq: 1,
         element: Some(visible.meta.id.clone()),
+        to: None,
     });
     let served = Arc::new(ServerState {
         secure,
@@ -282,6 +283,7 @@ async fn exercise_table(secure: bool) {
     spot.send_replace(Spotlight {
         seq: 2,
         element: Some(hidden.meta.id.clone()),
+        to: None,
     });
     let clear = receive(&mut socket).await;
     assert!(clear.spotlight.is_none());
@@ -354,6 +356,7 @@ async fn exercise_table(secure: bool) {
     spot.send_replace(Spotlight {
         seq: 3,
         element: Some(shared.meta.id),
+        to: None,
     });
     let end = tokio::time::timeout(Duration::from_secs(5), socket.next())
         .await
@@ -546,6 +549,87 @@ impl Table {
 
 fn state_of(roster: &[share::RosterEntry], name: &str) -> Option<share::roster::RosterState> {
     roster.iter().find(|e| e.name == name).map(|e| e.state)
+}
+
+#[tokio::test]
+async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let (first_key, second_key) = (
+        SigningKey::from_bytes(&[1; 32]),
+        SigningKey::from_bytes(&[2; 32]),
+    );
+    let device = |key: &SigningKey| players::PlayerDevice {
+        fingerprint: identity::fingerprint_of(&key.verifying_key()),
+        public_key: BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
+        label: "device".into(),
+        added_at: String::new(),
+    };
+    let record = players::bind_device(&campaign, None, "Ava", device(&first_key)).unwrap();
+    players::bind_device(&campaign, Some(&record.id), "Ava", device(&second_key)).unwrap();
+    let join_device = async |key: &SigningKey| {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        table
+            .served
+            .nonces
+            .lock()
+            .unwrap()
+            .insert(nonce.clone(), Instant::now());
+        let proof = DeviceProof {
+            public_key: device(key).public_key,
+            label: "device".into(),
+            signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
+            nonce,
+        };
+        let Json(joined) = join(
+            State(table.served.clone()),
+            ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+            Json(JoinRequest {
+                live_protocol: Some(LIVE_PROTOCOL.into()),
+                name: String::new(),
+                code: None,
+                device: Some(proof),
+                gm_only: false,
+            }),
+        )
+        .await
+        .unwrap_or_else(|ApiError(status, message)| panic!("join failed with {status}: {message}"));
+        assert!(joined.recognized);
+        assert_eq!(joined.player_id.as_deref(), Some(record.id.as_str()));
+        joined.token
+    };
+
+    let old = join_device(&first_key).await;
+    let other = join_device(&second_key).await;
+    for n in 0..MAX_SEATS - 2 {
+        table.seat(&format!("Guest {n}")).await;
+    }
+    let first_connected = Instant::now();
+    {
+        let mut seats = table.served.players.lock().unwrap();
+        let presence = &mut seats.get_mut(&old).unwrap().presence;
+        presence.first_connected = Some(first_connected);
+        presence.sockets = 1;
+    }
+
+    let replacement = join_device(&first_key).await;
+    assert!(matches!(
+        authorize(&table.served, &old, false),
+        Err(ApiError(StatusCode::UNAUTHORIZED, _))
+    ));
+    assert!(authorize(&table.served, &other, false).is_ok());
+    assert!(authorize(&table.served, &replacement, false).is_ok());
+    {
+        let seats = table.served.players.lock().unwrap();
+        assert_eq!(seats.len(), MAX_SEATS);
+        let presence = &seats[&replacement].presence;
+        assert_eq!(presence.first_connected, Some(first_connected));
+        assert_eq!(presence.sockets, 0);
+        assert!(presence.last_closed.is_some());
+    }
+    table.close().await;
 }
 
 #[tokio::test]
@@ -1089,5 +1173,94 @@ async fn a_stray_frame_still_ends_the_socket() {
     })
     .await;
     assert!(end.is_ok(), "the socket stayed open");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_spotlight_for_one_person_and_removing_a_person_reach_the_right_sockets() {
+    let table = plain_table().await;
+    let cave = table
+        .app
+        .state::<AppState>()
+        .create_element(
+            "location",
+            "Cave",
+            Some(serde_json::from_value(json!({"shared": true})).unwrap()),
+        )
+        .unwrap()
+        .meta
+        .id;
+    let ava = table.seat("Ava").await;
+    let bo = table.seat("Bo").await;
+    let (mut a, first_a) = table.watch(&ava.token, true, |r| here(r, "Ava")).await;
+    let (mut b, _) = table
+        .watch(&bo.token, true, |r| here(r, "Ava") && here(r, "Bo"))
+        .await;
+    frame_until(&mut a, |f| f.roster.as_ref().is_some_and(|r| here(r, "Bo"))).await;
+    let ava_key = first_a
+        .you
+        .clone()
+        .expect("the first frame says who you are");
+    assert!(ava_key.starts_with("guest:"));
+
+    // Shown to Ava only: her socket hears of it, Bo's never does.
+    table._spotlight.send_replace(Spotlight {
+        seq: 1,
+        element: Some(cave.clone()),
+        to: Some(ava_key.clone()),
+    });
+    let shown = frame_until(&mut a, |f| f.spotlight.is_some()).await;
+    assert_eq!(shown.spotlight.as_deref(), Some(cave.as_str()));
+    let quiet = tokio::time::timeout(Duration::from_millis(600), async {
+        loop {
+            let frame = receive(&mut b).await;
+            assert!(frame.spotlight.is_none(), "Bo was shown Ava's spotlight");
+        }
+    })
+    .await;
+    assert!(
+        quiet.is_err(),
+        "Bo's socket kept reading until the deadline"
+    );
+
+    // To everyone: now Bo has it too.
+    table._spotlight.send_replace(Spotlight {
+        seq: 2,
+        element: Some(cave.clone()),
+        to: None,
+    });
+    let everyone = frame_until(&mut b, |f| f.spotlight.is_some()).await;
+    assert_eq!(everyone.spotlight.as_deref(), Some(cave.as_str()));
+
+    // Ava is removed: her socket closes, she is no longer joined, and Bo's
+    // roster loses her. Bo keeps his seat.
+    let removed =
+        crate::table::server::remove_person(&mut table.served.players.lock().unwrap(), &ava_key);
+    assert_eq!(removed, 1);
+    table.served.roster.wake();
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match a.next().await {
+                None | Some(Err(_)) | Some(Ok(Frame::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "Ava's socket closed");
+    let ticket = table
+        .http
+        .post(format!("{}/api/live/ticket", table.origin))
+        .bearer_auth(&ava.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ticket.status(), StatusCode::UNAUTHORIZED);
+    frame_until(&mut b, |f| {
+        f.roster
+            .as_ref()
+            .is_some_and(|r| r.iter().all(|e| e.name != "Ava") && here(r, "Bo"))
+    })
+    .await;
     table.close().await;
 }

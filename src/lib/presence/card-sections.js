@@ -11,19 +11,26 @@
  *     unmount: (handle) => {},             // api.signal aborts first
  *   });
  *
- *   defineCardAction("spotlight", {
- *     label: "Show to",                    // its accessible name and tip
- *     icon: "eye",                         // an icon name (icons.js)
- *     when: (entry, ctx) => ctx.isGm,
- *     run: (entry, api) => api.emit("spotlight", { to: entry.key }),
+ *   defineCardAction("kick", {
+ *     label: (entry) => "Remove " + entry.name, // accessible name and tip
+ *     icon: "x",                           // an icon name (icons.js)
+ *     when: (entry, ctx) => Boolean(ctx.state("tools")),
+ *     confirm: (entry, ctx) => ({          // optional: ask first
+ *       text: "Remove " + entry.name + "?",
+ *       choices: [{ id: "yes", label: "Remove", danger: true }],
+ *     }),
+ *     run: (entry, api, choice) => api.emit("kick", { key: entry.key }),
  *   });
  *
  * `ctx` is `{ you, me, now, offset, state(id) }`: your key and roster
  * entry, the clock, and whatever the page handed a section with
  * `el.setSectionState(id, value)`. `api` is `{ emit(name, detail),
- * state(id), announce(text), signal, motion, body }`: `emit` dispatches
- * `table-presence:<name>` on the element for the page to act on. Sections
- * build their DOM with `textContent` only and style through the stylesheet,
+ * state(id), announce(text), note(text), signal, motion, body }`: `emit`
+ * dispatches `table-presence:<name>` on the element for the page to act
+ * on, with a `reply(text)` in its detail that shows the outcome on the
+ * card. An action with `confirm` runs only once one of its choices is
+ * pressed (Cancel is always offered), and is told which. Sections build
+ * their DOM with `textContent` only and style through the stylesheet,
  * which keeps the phone page's strict CSP happy.
  */
 
@@ -50,8 +57,50 @@ export function defineCardAction(id, def) {
     label: id,
     icon: null,
     when: () => true,
+    confirm: null,
     ...def,
   });
+}
+
+/** An action's label for `entry`: its text, or what its function says. */
+export function actionLabel(action, entry, ctx) {
+  try {
+    const label =
+      typeof action.label === "function"
+        ? action.label(entry, ctx)
+        : action.label;
+    return typeof label === "string" && label ? label : action.id;
+  } catch {
+    return action.id;
+  }
+}
+
+/**
+ * What an action asks before it runs: `{ text, choices }`, or null to run
+ * at once (no `confirm`, or one that answers null). A confirm that throws
+ * or answers nonsense never lets the action through: it offers no choices,
+ * only Cancel.
+ */
+export function actionConfirm(action, entry, ctx) {
+  if (typeof action.confirm !== "function") return null;
+  const refused = { text: "This cannot be done right now.", choices: [] };
+  let ask;
+  try {
+    ask = action.confirm(entry, ctx);
+  } catch {
+    return refused;
+  }
+  if (ask === null || ask === undefined) return null;
+  if (typeof ask !== "object" || typeof ask.text !== "string") return refused;
+  const choices = (Array.isArray(ask.choices) ? ask.choices : [])
+    .filter((c) => c && typeof c.id === "string" && typeof c.label === "string")
+    .map((c) => ({
+      id: c.id,
+      label: c.label,
+      danger: c.danger === true,
+      value: c.value,
+    }));
+  return { text: ask.text, choices };
 }
 
 function pick(registry, entry, ctx) {

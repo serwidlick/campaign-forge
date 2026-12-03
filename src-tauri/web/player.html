@@ -1665,6 +1665,12 @@
           if (!chat && presenceModule && presence) startChat(presenceModule);
           if (chat) chat.receive(chatFrame(v));
           else if (chatBacklog.length < 64) chatBacklog.push(chatFrame(v));
+          else {
+            // Too much waited for the component: start clean. A fresh
+            // socket brings the whole set of conversations again.
+            chatBacklog = [];
+            if (state.live) state.live.close();
+          }
         }
         function startChat(module) {
           if (chat || !module.TableChat) return;

@@ -1,20 +1,39 @@
-import { useCallback, useEffect, useRef, type PropsWithChildren } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type PropsWithChildren,
+} from "react";
 
+import { isShared } from "@/features/player/player-model";
+import {
+  GM_TOOLS,
+  registerGmCardActions,
+  type GmRemoveDetail,
+  type GmSetGmDetail,
+  type GmShowDetail,
+  type GmTools,
+} from "@/lib/gm-card-tools.js";
+import { inTauri } from "@/lib/platform";
 import presenceStylesheet from "@/lib/table-presence.css?url";
 import {
   mountTablePresence,
   watchIdle,
   type TablePresence,
 } from "@/lib/table-presence.js";
-import { table } from "@/lib/tauri";
+import { errorMessage, table } from "@/lib/tauri";
+import { useCampaignStore } from "@/stores/campaign-store";
 import {
   useRosterOffset,
   useRosterYou,
   useTableChat,
   useTableOffline,
   useTableRoster,
+  useTableStore,
 } from "@/stores/table-store";
 
+import { playersOf, withGm } from "./players-model";
 import {
   PresenceContext,
   type ConnectPresence,
@@ -27,6 +46,10 @@ import {
  * whether the table can be reached, and whether that person has gone idle
  * (which the table then shows everyone as away). Rendered at the app
  * root, so the bubbles float over every screen and survive navigation.
+ *
+ * For a GM it also puts their tools on each person's card (Show to, Make
+ * or Revoke GM, Remove from table: src/lib/gm-card-tools.js) and carries
+ * them out when pressed.
  */
 export function PresenceBar({ children }: PropsWithChildren) {
   const roster = useTableRoster();
@@ -34,6 +57,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
   const you = useRosterYou();
   const offline = useTableOffline();
   const chat = useTableChat();
+  const tools = useGmTools();
   const bubbles = useRef<TablePresence | null>(null);
   const activeReader = useRef<{
     connect: ConnectPresence;
@@ -58,12 +82,26 @@ export function PresenceBar({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    registerGmCardActions();
     const node = mountTablePresence({ stylesheet: presenceStylesheet });
     bubbles.current = node;
     if (activeReader.current) {
       activeReader.current.disconnect = activeReader.current.connect(node);
     }
+    const listen = <T,>(name: string, run: (detail: T) => Promise<void>) => {
+      const handler = (event: Event) => {
+        void run((event as CustomEvent<T>).detail);
+      };
+      node.addEventListener("table-presence:" + name, handler);
+      return () => node.removeEventListener("table-presence:" + name, handler);
+    };
+    const stops = [
+      listen("gm-show", showTo),
+      listen("gm-set-gm", setGm),
+      listen("gm-remove", removeFromTable),
+    ];
     return () => {
+      for (const stop of stops) stop();
       if (activeReader.current) {
         activeReader.current.disconnect?.();
         activeReader.current.disconnect = undefined;
@@ -80,6 +118,10 @@ export function PresenceBar({ children }: PropsWithChildren) {
     bubbles.current.offline = offline;
     bubbles.current.roster = roster;
   }, [roster, offset, you, offline]);
+
+  useEffect(() => {
+    bubbles.current?.setSectionState(GM_TOOLS, tools);
+  }, [tools]);
 
   // Table messages show on the bubbles: their cards, unread counts and
   // typing. The chat itself lives in the store, with the connection.
@@ -106,4 +148,94 @@ export function PresenceBar({ children }: PropsWithChildren) {
   return (
     <PresenceContext.Provider value={bind}>{children}</PresenceContext.Provider>
   );
+}
+
+/**
+ * What this window may do to people at the table, for their cards. The
+ * hosting window may do everything; a GM's device at someone else's table
+ * only what the host lets it run through `/api/gm/call` (the card leaves
+ * out the rest). Anyone else gets null: no tools.
+ */
+function useGmTools(): GmTools | null {
+  const host = useTableStore(
+    (s) => inTauri && s.hosting !== null && s.session === null,
+  );
+  const remote = useTableStore((s) => s.session?.gm === true);
+  const campaign = useCampaignStore((s) => s.campaign);
+  const selectedId = useCampaignStore((s) => s.selectedId);
+  const elements = useCampaignStore((s) => s.elements);
+  const open = selectedId ? elements.find((e) => e.id === selectedId) : null;
+  const shown = open && isShared(open) ? open : null;
+  const elementId = shown?.id ?? null;
+  const elementName = shown?.name ?? null;
+  return useMemo(() => {
+    if (!host && !remote) return null;
+    return {
+      host,
+      remote,
+      players: playersOf(campaign).map((p) => ({ id: p.id, gm: p.gm })),
+      element:
+        elementId !== null && elementName !== null
+          ? { id: elementId, name: elementName }
+          : null,
+    };
+  }, [host, remote, campaign, elementId, elementName]);
+}
+
+async function showTo(detail: GmShowDetail) {
+  if (!detail.element) {
+    detail.reply("Open a shared element to show it.");
+    return;
+  }
+  try {
+    const store = useTableStore.getState();
+    await store.showTo(detail.element, detail.everyone ? null : detail.key);
+    // A host from before per-person spotlights ignores `to` and shows
+    // everyone: say what actually happened.
+    const to = useTableStore.getState().hosting?.spotlightTo ?? null;
+    detail.reply(
+      !detail.everyone && to === detail.key
+        ? `Offered to ${detail.name}.`
+        : "Offered to everyone at the table.",
+    );
+  } catch (err) {
+    detail.reply(errorMessage(err));
+  }
+}
+
+async function setGm(detail: GmSetGmDetail) {
+  // The campaign as it is now: the save replaces the whole player list.
+  const campaign = useCampaignStore.getState();
+  const registry = playersOf(campaign.campaign);
+  const id = detail.playerId;
+  if (!id || !registry.some((p) => p.id === id)) {
+    detail.reply(`${detail.name} is not a paired player any more.`);
+    return;
+  }
+  const saved = await campaign.updateCampaignSettings({
+    players: withGm(registry, id, detail.gm),
+  });
+  if (!saved) {
+    detail.reply(
+      useCampaignStore.getState().error ?? "That could not be saved.",
+    );
+    // The save was optimistic: read back what the campaign really holds,
+    // so the card offers Make or Revoke again.
+    await useCampaignStore.getState().reloadCampaignMeta();
+    return;
+  }
+  detail.reply(
+    detail.gm
+      ? `${detail.name} is now a GM.`
+      : `${detail.name} is a player again.`,
+  );
+}
+
+async function removeFromTable(detail: GmRemoveDetail) {
+  try {
+    // Their card then says they have left, and folds away.
+    await useTableStore.getState().removeFromTable(detail.key);
+  } catch (err) {
+    detail.reply(errorMessage(err));
+  }
 }

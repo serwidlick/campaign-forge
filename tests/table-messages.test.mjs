@@ -266,6 +266,34 @@ test("a new identity drops everything of the old one", () => {
   assert.equal(s.pending.get("m1").error, "identity changed");
 });
 
+test("acks cannot revive a send invalidated by an identity change", () => {
+  const s = emptyChats();
+  const now = Date.now();
+  applyFrame(s, snapshot([]));
+  queueSend(s, { to: BO, text: "from the old identity", clientId: "m1", now });
+  assert.equal(dueSends(s, 0, now)[0].epoch, 1);
+
+  applyFrame(
+    s,
+    snapshot([], {
+      epoch: 2,
+      acks: [{ clientId: "m1", error: "too fast", retryAfter: 0 }],
+    }),
+  );
+  assert.deepEqual(dueSends(s, 0, now + 1_000), []);
+  assert.equal(s.pending.get("m1").status, "failed");
+
+  // A delayed error or success must not change the invalidated send either.
+  applyFrame(s, {
+    acks: [
+      { clientId: "m1", error: "not ready" },
+      { clientId: "m1", cid: "old", id: "sent", seq: 1 },
+    ],
+  });
+  assert.equal(s.pending.get("m1").status, "failed");
+  assert.equal(s.pending.get("m1").error, "identity changed");
+});
+
 test("too fast waits and goes again; a refusal fails", () => {
   const s = emptyChats();
   applyFrame(s, snapshot([]));
@@ -463,4 +491,52 @@ test("times read as today, yesterday, the weekday, then the date", () => {
   assert.match(formatClock(at(19, 23), now, "en-GB"), /^Yesterday 23:30$/);
   assert.match(formatClock(at(16, 10), now, "en-GB"), /^Monday 10:30$/);
   assert.match(formatClock(at(2, 10), now, "en-GB"), /^2 Nov 10:30$/);
+});
+
+test("a late answer cannot revive a send whose conversation ended", () => {
+  const s = emptyChats();
+  const open = {
+    cid: "c1",
+    with: BO,
+    messages: [],
+    seenByMe: 0,
+    seenByThem: 0,
+    unread: 0,
+  };
+  applyFrame(s, snapshot([open]));
+  queueSend(s, { to: BO, text: "bye?", clientId: "m1", now: 0 });
+  dueSends(s, 0, 0);
+  applyFrame(s, { chats: { conversations: [{ cid: "c1", ended: true }] } });
+  assert.equal(
+    applyAck(s, { clientId: "m1", id: "x", cid: "c1", seq: 1 }),
+    false,
+  );
+  assert.equal(s.pending.get("m1").status, "failed");
+});
+
+test("every snapshot is a new generation, so the card treats it as history", () => {
+  const s = emptyChats();
+  applyFrame(s, snapshot([]));
+  const first = conversationView(s, BO, ME).generation;
+  applyFrame(s, {
+    chats: {
+      conversations: [
+        {
+          cid: "c1",
+          with: BO,
+          messages: [message(1, BO, "hi")],
+          seenByMe: 0,
+          seenByThem: 0,
+          unread: 1,
+        },
+      ],
+    },
+  });
+  assert.equal(
+    conversationView(s, BO, ME).generation,
+    first,
+    "live updates keep it",
+  );
+  applyFrame(s, snapshot([]));
+  assert.ok(conversationView(s, BO, ME).generation > first);
 });

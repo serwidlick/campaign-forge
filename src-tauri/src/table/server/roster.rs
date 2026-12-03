@@ -24,6 +24,10 @@ pub struct RosterHub {
     skew: std::sync::Mutex<Duration>,
     /// When the hosting GM went idle (Unix ms), as their own window reports.
     host_away_since: std::sync::Mutex<Option<u64>>,
+    /// Guest names taken off the table by the GM, held until the instant
+    /// given: guest notes are matched by name, so nobody else may sit down
+    /// as them straight away.
+    name_holds: std::sync::Mutex<Vec<(String, Instant)>>,
 }
 
 impl RosterHub {
@@ -34,6 +38,7 @@ impl RosterHub {
             grace,
             skew: std::sync::Mutex::default(),
             host_away_since: std::sync::Mutex::default(),
+            name_holds: std::sync::Mutex::default(),
         }
     }
 
@@ -52,6 +57,30 @@ impl RosterHub {
             };
         }
         self.wake();
+    }
+
+    /// Holds a removed guest's name for the grace period.
+    pub fn hold_name(&self, name: &str) {
+        let until = self.now() + self.grace;
+        let mut holds = self
+            .name_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        holds.retain(|(n, _)| !n.trim().eq_ignore_ascii_case(name.trim()));
+        holds.push((name.to_owned(), until));
+    }
+
+    /// Whether `name` is held after a removal.
+    pub(super) fn name_held(&self, name: &str) -> bool {
+        let now = self.now();
+        let mut holds = self
+            .name_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        holds.retain(|(_, until)| *until > now);
+        holds
+            .iter()
+            .any(|(n, _)| n.trim().eq_ignore_ascii_case(name.trim()))
     }
 
     /// The roster's clock: the real one, plus any test skew.

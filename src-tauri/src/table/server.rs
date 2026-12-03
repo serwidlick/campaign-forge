@@ -309,18 +309,52 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// Whether a join takes a place at the table: not when it replaces the same
-/// device's own guest seat under the same name (`seat_guest` swaps it).
+/// A recognized device can take over its own seat. An unpaired device has
+/// to return under the same guest name.
+fn replaces_device_seat(joining: &Player, seat: &Player) -> bool {
+    joining
+        .device
+        .as_ref()
+        .zip(seat.device.as_ref())
+        .is_some_and(|(a, b)| a.fingerprint == b.fingerprint)
+        && (joining.player_id.is_some()
+            || (seat.player_id.is_none() && same_name(&seat.name, &joining.name)))
+}
+
+/// Whether a join takes an additional place at the table.
 fn needs_new_seat(seats: &HashMap<String, Player>, joining: &Player) -> bool {
-    let Some(fp) = joining.device.as_ref().map(|d| &d.fingerprint) else {
-        return true;
+    !seats
+        .values()
+        .any(|seat| replaces_device_seat(joining, seat))
+}
+
+fn keep_roster_place(player: &mut Player, old: &Player, now: Instant) {
+    player.roster_key.clone_from(&old.roster_key);
+    player.presence.first_connected = old.presence.first_connected;
+    // Keep this person in the roster until the new socket connects or the
+    // disconnected grace period expires, so conversations survive rejoining.
+    player.presence.last_closed = if old.presence.sockets > 0 {
+        Some(now)
+    } else {
+        old.presence.last_closed
     };
-    !seats.values().any(|p| {
-        p.player_id.is_none()
-            && joining.player_id.is_none()
-            && same_name(&p.name, &joining.name)
-            && p.device.as_ref().is_some_and(|d| &d.fingerprint == fp)
-    })
+}
+
+/// Rotate the device's token without taking another place at the table.
+fn seat_paired(
+    seats: &mut HashMap<String, Player>,
+    token: String,
+    mut player: Player,
+    now: Instant,
+) {
+    if let Some(old) = seats
+        .values()
+        .find(|seat| seat.player_id == player.player_id && replaces_device_seat(&player, seat))
+    {
+        keep_roster_place(&mut player, old, now);
+    }
+    seats.retain(|_, seat| !replaces_device_seat(&player, seat));
+    seats.insert(token, player);
 }
 
 /// Admits a guest under `name` and seats them, in one critical section so
@@ -338,31 +372,46 @@ fn seat_guest(
     now: Instant,
     grace: Duration,
 ) -> Result<(), &'static str> {
-    let device = player.device.as_ref().map(|d| d.fingerprint.clone());
-    if let Some(why) = name_taken(registry, seats, &player.name, device.as_deref(), now, grace) {
+    let device = player.device.as_ref().map(|d| d.fingerprint.as_str());
+    if let Some(why) = name_taken(registry, seats, &player.name, device, now, grace) {
         return Err(why);
     }
-    if let Some(fp) = &device
-        && let Some(old) = seats.values().find(|p| {
-            p.player_id.is_none()
-                && same_name(&p.name, &player.name)
-                && p.device.as_ref().is_some_and(|d| &d.fingerprint == fp)
-        })
+    if let Some(old) = seats
+        .values()
+        .find(|seat| replaces_device_seat(&player, seat))
     {
-        player.roster_key.clone_from(&old.roster_key);
-        player.presence.first_connected = old.presence.first_connected;
-        // Until the new socket connects, the person is "just disconnected",
-        // not gone: their grace runs from now (or from when they did go), so
-        // the roster keeps them and their conversations survive the handover.
-        player.presence.last_closed = if old.presence.sockets > 0 {
-            Some(now)
-        } else {
-            old.presence.last_closed
-        };
+        keep_roster_place(&mut player, old, now);
     }
     seats.retain(|_, p| !(p.player_id.is_none() && same_name(&p.name, &player.name)));
     seats.insert(token, player);
     Ok(())
+}
+
+impl Player {
+    /// Who this seat is in the roster: `player:<id>` or `guest:<opaque>`.
+    pub fn person_key(&self) -> String {
+        share::roster::person_key(self.player_id.as_deref(), &self.roster_key)
+    }
+}
+
+/// Takes every seat of the person with roster key `key` away (one person may
+/// sit on several devices) and returns how many went. Their next request is
+/// refused as "not joined", and their open sockets close on the next wake,
+/// so each of their devices goes back to its join screen.
+pub fn remove_person(seats: &mut HashMap<String, Player>, key: &str) -> usize {
+    let before = seats.len();
+    seats.retain(|_, p| p.person_key() != key);
+    before - seats.len()
+}
+
+/// The guest names a person sits under, before they are removed: those
+/// names are then held for a while (`RosterHub::hold_name`).
+pub fn guest_names_of(seats: &HashMap<String, Player>, key: &str) -> Vec<String> {
+    seats
+        .values()
+        .filter(|p| p.player_id.is_none() && p.person_key() == key)
+        .map(|p| p.name.clone())
+        .collect()
 }
 
 pub type Players = Arc<Mutex<HashMap<String, Player>>>;
@@ -405,12 +454,34 @@ pub struct JoinResponse {
     pub gm: bool,
 }
 
-/// What the GM is showing everyone right now. `seq` grows on every change
-/// so players can tell a new spotlight from one they already opened.
+/// What the GM is showing right now, to everyone or to one person. `seq`
+/// grows on every change so players can tell a new spotlight from one they
+/// already opened.
 #[derive(Debug, Clone, Default)]
 pub struct Spotlight {
     pub seq: u64,
     pub element: Option<String>,
+    /// Shown to this person only (a roster key); `None` is everyone.
+    pub to: Option<String>,
+}
+
+impl Spotlight {
+    /// The element a viewer is told about. A GM's device always hears of it
+    /// (its window only refreshes the host's status); anyone else only when
+    /// it is meant for them and they can see that element.
+    pub fn for_viewer(
+        &self,
+        gm: bool,
+        person: &str,
+        can_see: impl Fn(&str) -> bool,
+    ) -> Option<&str> {
+        let id = self.element.as_deref()?;
+        if gm {
+            return Some(id);
+        }
+        let for_them = self.to.as_deref().is_none_or(|to| to == person);
+        (for_them && can_see(id)).then_some(id)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1216,8 +1287,15 @@ async fn join<R: tauri::Runtime>(
             ));
         }
         if known.is_some() {
-            seats.insert(token.clone(), seat);
+            seat_paired(&mut seats, token.clone(), seat, Instant::now());
         } else {
+            if s.roster.name_held(&seat.name) {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "the GM has just taken that name off the table: use another, or try again in a minute"
+                        .to_owned(),
+                ));
+            }
             seat_guest(
                 &mut seats,
                 &registry,
@@ -1761,6 +1839,23 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_guests_name_is_held_for_the_grace_period() {
+        let hub = RosterHub::new(GRACE);
+        let mut seats = HashMap::from([("t".to_owned(), guest_seat("Tam", 0))]);
+        let key = seats["t"].person_key();
+        let names = guest_names_of(&seats, &key);
+        assert_eq!(names, vec!["Tam".to_owned()]);
+        for name in &names {
+            hub.hold_name(name);
+        }
+        assert_eq!(remove_person(&mut seats, &key), 1);
+        assert!(hub.name_held(" tam "), "held, whatever the case");
+        assert!(!hub.name_held("Bo"));
+        hub.advance(GRACE);
+        assert!(!hub.name_held("Tam"), "free again after the grace period");
+    }
+
+    #[test]
     fn every_presence_module_is_served() {
         // Phones load the bubbles from the host; one missing module and the
         // whole component fails to import there, silently.
@@ -1777,5 +1872,67 @@ mod tests {
             .collect();
         served.sort();
         assert_eq!(served, on_disk);
+    }
+
+    #[test]
+    fn a_spotlight_for_one_person_reaches_only_them() {
+        let everyone = Spotlight {
+            seq: 1,
+            element: Some("cave".into()),
+            to: None,
+        };
+        let sees_all = |_: &str| true;
+        assert_eq!(
+            everyone.for_viewer(false, "guest:a", sees_all),
+            Some("cave")
+        );
+        assert_eq!(
+            everyone.for_viewer(false, "player:b", sees_all),
+            Some("cave")
+        );
+
+        let for_ava = Spotlight {
+            to: Some("player:ava".into()),
+            ..everyone.clone()
+        };
+        assert_eq!(
+            for_ava.for_viewer(false, "player:ava", sees_all),
+            Some("cave")
+        );
+        assert_eq!(for_ava.for_viewer(false, "player:bo", sees_all), None);
+        assert_eq!(for_ava.for_viewer(false, "guest:x", sees_all), None);
+        // A GM's device hears of it whoever it is for.
+        assert_eq!(
+            for_ava.for_viewer(true, "player:gm", sees_all),
+            Some("cave")
+        );
+        // Meant for them is not enough: they must be able to see it.
+        assert_eq!(for_ava.for_viewer(false, "player:ava", |_| false), None);
+        assert_eq!(
+            Spotlight::default().for_viewer(true, "player:gm", sees_all),
+            None
+        );
+    }
+
+    #[test]
+    fn removing_a_person_takes_all_their_seats_and_nobody_else() {
+        let mut seats = HashMap::new();
+        seats.insert("t1".to_owned(), guest_seat("Ava", 0));
+        let mut bo_phone = guest_seat("Bo", 0);
+        bo_phone.player_id = Some("bo".into());
+        let mut bo_laptop = guest_seat("Bo laptop", 0);
+        bo_laptop.player_id = Some("bo".into());
+        seats.insert("t2".to_owned(), bo_phone);
+        seats.insert("t3".to_owned(), bo_laptop);
+        seats.insert("t4".to_owned(), guest_seat("Cy", 0));
+
+        assert_eq!(remove_person(&mut seats, "player:bo"), 2);
+        assert_eq!(remove_person(&mut seats, "guest:roster-Ava"), 1);
+        assert_eq!(remove_person(&mut seats, "guest:roster-Ava"), 0);
+        // A guest is known by their opaque roster key, never by name.
+        assert_eq!(remove_person(&mut seats, "guest:Cy"), 0);
+        assert_eq!(remove_person(&mut seats, "host"), 0);
+        let left: Vec<&str> = seats.values().map(|p| p.name.as_str()).collect();
+        assert_eq!(left, ["Cy"]);
     }
 }

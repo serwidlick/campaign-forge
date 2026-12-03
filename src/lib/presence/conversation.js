@@ -19,6 +19,7 @@
 export const RESEND_FOR = 2 * 60_000;
 /** Waits the host may ask for: "not ready" has none, so this. */
 const NOT_READY_WAIT = 1_000;
+const IDENTITY_CHANGED = "identity changed";
 /** Messages kept per conversation on this device, as on the host. */
 export const KEEP_MESSAGES = 100;
 
@@ -92,7 +93,7 @@ export function applyFrame(state, frame) {
     if (state.epoch != null) {
       // Someone else now: nothing of the old person's carries over.
       state.byWith.clear();
-      for (const p of state.pending.values()) fail(p, "identity changed");
+      for (const p of state.pending.values()) fail(p, IDENTITY_CHANGED);
       state.synced = false;
     }
     state.epoch = frame.epoch;
@@ -121,6 +122,9 @@ export function applyFrame(state, frame) {
       }
     }
     state.synced = true;
+    // Everything in a snapshot is already history: the card starts over
+    // without announcing or animating any of it.
+    state.generation = (state.generation ?? 0) + 1;
     changed = true;
   } else if (chats) {
     for (const c of chats.conversations ?? []) {
@@ -173,7 +177,10 @@ export function applyFrame(state, frame) {
 /** Applies one answer to a send. Returns whether anything changed. */
 export function applyAck(state, ack, now = Date.now()) {
   const p = state.pending.get(ack.clientId);
-  if (!p) return false;
+  // A new identity snapshot can carry an acknowledgement queued for the old
+  // seat, and a late answer can follow a send already failed (its
+  // conversation ended). Only "may not have been sent" can still be settled.
+  if (!p || (p.status === "failed" && p.error !== "unsure")) return false;
   if (!ack.error) {
     p.cid = ack.cid ?? p.cid;
     // The message itself may already be here (echo or snapshot first).
@@ -355,6 +362,7 @@ export function conversationView(state, withKey, you) {
     unread: c?.unread ?? 0,
     lastSeq: c?.messages.at(-1)?.seq ?? 0,
     seenByMe: c?.seenByMe ?? 0,
+    generation: state.generation ?? 0,
   };
 }
 

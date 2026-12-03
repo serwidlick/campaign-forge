@@ -68,10 +68,24 @@ export interface CardContext {
 }
 
 export interface CardApi {
+  /** Dispatches `table-presence:<name>` with `detail`, plus `section` and
+   *  `reply(text)` (shows the outcome on the card). */
   emit(name: string, detail?: Record<string, unknown>): void;
   state(id: string): unknown;
   announce(text: string): void;
+  /** Shows a short line at the foot of the card and announces it. */
+  note(text: string): void;
   signal: AbortSignal | null;
+}
+
+/** One answer to an action's question. */
+export interface CardChoice {
+  id: string;
+  label: string;
+  /** Styled as destructive; Cancel then takes the focus. */
+  danger?: boolean;
+  /** Fixed when asked, handed to `run`. */
+  value?: unknown;
 }
 
 /** Indexes the visible character summaries for the person cards. */
@@ -104,10 +118,22 @@ export function defineCardSection<H = unknown>(
 export function defineCardAction(
   id: string,
   def: {
-    label: string;
+    /** Its accessible name and tip. */
+    label: string | ((entry: RosterEntry, ctx: CardContext) => string);
     icon?: string | null;
-    when?: (entry: RosterEntry, ctx: CardContext) => boolean;
-    run: (entry: RosterEntry, api: CardApi) => void;
+    when?: (
+      entry: RosterEntry & { self?: boolean; stale?: boolean },
+      ctx: CardContext,
+    ) => boolean;
+    /** Asks first: it runs only once a choice is pressed (Cancel is always
+     *  offered). Null runs at once. */
+    confirm?:
+      | ((
+          entry: RosterEntry,
+          ctx: CardContext,
+        ) => { text: string; choices: CardChoice[] } | null)
+      | null;
+    run: (entry: RosterEntry, api: CardApi, choice: CardChoice | null) => void;
   },
 ): void;
 
