@@ -8,7 +8,12 @@ import { inTauri } from "@/lib/platform";
 import { table } from "@/lib/tauri";
 import type { PlayerRecord, TablePlayer } from "@/lib/types";
 
-import { playersOf, shortFingerprint, withGm } from "./players-model";
+import {
+  playersOf,
+  shortFingerprint,
+  withGm,
+  withoutDevice,
+} from "./players-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
@@ -40,6 +45,8 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const startHosting = useTableStore((s) => s.startHosting);
+  // Whether the next table is listed on the network from the start.
+  const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
   const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
@@ -159,9 +166,30 @@ export function HostPanel({
                 ? "Nothing is shared yet. Players would join an empty table; mark some elements as Shared first."
                 : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
             </p>
+            {!remote && (
+              <div>
+                <label className="flex items-center gap-2 text-sm text-ink-300">
+                  <input
+                    type="checkbox"
+                    checked={broadcast}
+                    onChange={(e) => setBroadcast(e.target.checked)}
+                    className="accent-ember-400"
+                  />
+                  Broadcast this table on the network
+                </label>
+                <p className="mt-1 text-xs text-ink-500">
+                  {broadcast
+                    ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
+                    : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {!remote && (
-                <Button onClick={() => void startHosting()} disabled={hostBusy}>
+                <Button
+                  onClick={() => void startHosting(broadcast)}
+                  disabled={hostBusy}
+                >
                   <Radio size={16} /> {hostBusy ? "Starting…" : "Start hosting"}
                 </Button>
               )}
@@ -219,6 +247,7 @@ export function HostPanel({
                   {hosting.announceError}). Players can still join by address.
                 </p>
               )}
+              <BroadcastToggle />
             </section>
 
             {browserUrl && (
@@ -317,6 +346,15 @@ export function HostPanel({
                         await bindDevice(p.token, playerId, name);
                         await reloadCampaignMeta();
                       }}
+                      onUnpair={(playerId, fingerprint) =>
+                        updateCampaignSettings({
+                          players: withoutDevice(
+                            registry,
+                            playerId,
+                            fingerprint,
+                          ),
+                        })
+                      }
                     />
                   ))}
                 </ul>
@@ -374,16 +412,7 @@ export function HostPanel({
               }
               onRemoveDevice={(id, fingerprint) =>
                 void updateCampaignSettings({
-                  players: registry.map((p) =>
-                    p.id === id
-                      ? {
-                          ...p,
-                          devices: p.devices.filter(
-                            (d) => d.fingerprint !== fingerprint,
-                          ),
-                        }
-                      : p,
-                  ),
+                  players: withoutDevice(registry, id, fingerprint),
                 })
               }
             />
@@ -424,19 +453,32 @@ export function HostPanel({
   );
 }
 
-/** One connection at the table, with pairing for devices the GM has not seen. */
+/** One connection at the table, with pairing for devices the GM has not
+ *  seen and unpairing (after a confirm) for those already paired. */
 function ConnectionRow({
   p,
   registry,
   onBind,
+  onUnpair,
 }: {
   p: TablePlayer;
   registry: PlayerRecord[];
   onBind: (playerId: string | null, name: string | null) => Promise<void>;
+  onUnpair: (playerId: string, fingerprint: string) => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  // Paired while the player's record still lists this device: the seat
+  // keeps its player until the device next checks in, so an unpair shows
+  // at once rather than then.
+  const fingerprint = p.device?.fingerprint;
   const paired = p.playerId
-    ? registry.find((r) => r.id === p.playerId)
+    ? registry.find(
+        (r) =>
+          r.id === p.playerId &&
+          (!fingerprint ||
+            r.devices.some((d) => d.fingerprint === fingerprint)),
+      )
     : undefined;
   async function bind(playerId: string | null, name: string | null) {
     setBusy(true);
@@ -444,6 +486,16 @@ function ConnectionRow({
       await onBind(playerId, name);
     } finally {
       setBusy(false);
+    }
+  }
+  async function unpair() {
+    if (!paired || !p.device) return;
+    setBusy(true);
+    try {
+      await onUnpair(paired.id, p.device.fingerprint);
+    } finally {
+      setBusy(false);
+      setConfirming(false);
     }
   }
   return (
@@ -464,15 +516,50 @@ function ConnectionRow({
       <span className="text-xs text-ink-500">
         {p.online ? "connected" : `last seen ${ago(p.lastSeen)}`}
       </span>
-      {paired ? (
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[11px] ${
-            paired.gm
-              ? "border-ember-500/40 bg-ember-500/10 text-ember-200"
-              : "border-green-500/40 bg-green-500/10 text-green-200"
-          }`}
-        >
-          {paired.gm ? "GM" : "paired"} · {paired.name}
+      {paired && p.device && confirming ? (
+        <span className="flex items-center gap-1.5">
+          <span className="text-xs text-ink-300">
+            Unpair this {p.device.label || "device"} from {paired.name}?
+          </span>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => void unpair()}
+            disabled={busy}
+            title="It stays at the table for now, and needs the code to join again"
+          >
+            Unpair
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setConfirming(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+        </span>
+      ) : paired ? (
+        <span className="flex items-center gap-1.5">
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+              paired.gm
+                ? "border-ember-500/40 bg-ember-500/10 text-ember-200"
+                : "border-green-500/40 bg-green-500/10 text-green-200"
+            }`}
+          >
+            {paired.gm ? "GM" : "paired"} · {paired.name}
+          </span>
+          {p.device && (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              className="text-xs text-ink-500 hover:text-red-300"
+              title="Unpair this device: it will need the code to join again"
+            >
+              Unpair
+            </button>
+          )}
         </span>
       ) : p.device ? (
         <span className="flex items-center gap-1.5">
@@ -685,6 +772,53 @@ function PlayerMessagesToggle() {
       />
       Players can message each other
     </label>
+  );
+}
+
+/**
+ * Whether the table is listed on the network, for players' rooms lists and
+ * Find tables, chosen before Start hosting (on by default). Off, players
+ * join by address and code as always. Only the hosting machine decides it.
+ */
+function BroadcastToggle() {
+  const hostingHere = useTableStore((s) => inTauri && s.session === null);
+  const fromHost = useTableStore((s) => s.hosting?.broadcast);
+  const announced = useTableStore((s) => !s.hosting?.announceError);
+  const refreshHost = useTableStore((s) => s.refreshHost);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!hostingHere || fromHost === undefined || !announced) return null;
+  const on = pending ?? fromHost;
+  return (
+    <div className="mt-3">
+      <label className="flex items-center gap-2 text-sm text-ink-300">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={pending !== null}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setPending(next);
+            setError(null);
+            void table
+              .setBroadcast(next)
+              .then(() => refreshHost())
+              .catch((err: unknown) =>
+                setError(err instanceof Error ? err.message : String(err)),
+              )
+              .finally(() => setPending(null));
+          }}
+          className="accent-ember-400"
+        />
+        Broadcast this table on the network
+      </label>
+      <p className="mt-1 text-xs text-ink-500">
+        {on
+          ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
+          : "Not listed. Players join with an address above and the join code; anyone already seated stays."}
+      </p>
+      {error && <p className="mt-1 text-xs text-amber-300/90">{error}</p>}
+    </div>
   );
 }
 

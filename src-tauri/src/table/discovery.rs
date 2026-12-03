@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
@@ -35,10 +35,164 @@ pub struct FoundTable {
     pub endpoints: Vec<std::net::SocketAddr>,
 }
 
+/// A service type nobody browses for, registered while the GM has the
+/// table off the network's lists: the daemon answers [`HOST_NAME`] only for
+/// the host of a registered service, and seated phones reach the table (and
+/// keep their device key, which is per origin) by that name.
+const HOST_ONLY_TYPE: &str = "_forgehost._tcp.local.";
+
+/// The TXT key carrying a listed table's own IPv4 addresses, best first,
+/// comma separated. Browsers dial these rather than whatever the SRV host
+/// name resolves to: every GM's host name starts as [`HOST_NAME`], and once
+/// mDNS has renamed one of them its answers can still name the old host,
+/// so the name alone may point two tables at one machine.
+const IPS_KEY: &str = "ips";
+
+/// The longest TXT entry mDNS takes, key and `=` included.
+const TXT_MAX: usize = 255;
+
+/// The longest instance label mDNS allows is 63 bytes; this leaves room
+/// for the tag.
+const INSTANCE_MAX: usize = 50;
+
+/// Ends every instance label this app run announces, so its own table can
+/// be told apart in the rooms list whatever addresses others share, and
+/// two tables never share a label (which mDNS would rename).
+static HOST_TAG: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string()[..6].to_owned());
+
+/// What a table announces, kept so it can announce again.
+struct Advert {
+    campaign: String,
+    /// The listed service's instance label: see [`instance_label`].
+    instance: String,
+    system: Option<String>,
+    ips: Vec<Ipv4Addr>,
+    /// The [`IPS_KEY`] value: see [`listed_ips`].
+    listed_ips: Option<String>,
+    port: u16,
+    origin: Option<String>,
+}
+
+impl Advert {
+    /// The table's own service when `listed`, else the bare host name.
+    fn service_info(&self, listed: bool) -> Result<ServiceInfo, String> {
+        let host = format!("{HOST_NAME}.");
+        let addrs: Vec<IpAddr> = self.ips.iter().copied().map(IpAddr::V4).collect();
+        let info = if listed {
+            let mut props: Vec<(&str, String)> = vec![("campaign", self.campaign.clone())];
+            if let Some(ips) = &self.listed_ips {
+                props.push((IPS_KEY, ips.clone()));
+            }
+            if let Some(origin) = &self.origin {
+                props.push(("https", origin.clone()));
+            }
+            if let Some(system) = &self.system {
+                props.push(("system", system.clone()));
+            }
+            ServiceInfo::new(
+                SERVICE_TYPE,
+                &self.instance,
+                &host,
+                &addrs[..],
+                self.port,
+                &props[..],
+            )
+        } else {
+            let none: &[(&str, &str)] = &[];
+            ServiceInfo::new(HOST_ONLY_TYPE, "forge", &host, &addrs[..], self.port, none)
+        }
+        .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        Ok(if addrs.is_empty() {
+            info.enable_addr_auto()
+        } else {
+            info
+        })
+    }
+}
+
+/// The [`IPS_KEY`] value for a host announcing `ips` (best first): its LAN
+/// addresses in that order, cut to fit one TXT entry; none when it has none.
+fn listed_ips(ips: &[Ipv4Addr]) -> Option<String> {
+    let room = TXT_MAX - IPS_KEY.len() - 1;
+    let mut out = String::new();
+    for ip in ips
+        .iter()
+        .filter(|ip| ip.is_private() || ip.is_link_local())
+    {
+        let ip = ip.to_string();
+        let comma = usize::from(!out.is_empty());
+        if out.len() + comma + ip.len() > room {
+            break;
+        }
+        if comma == 1 {
+            out.push(',');
+        }
+        out.push_str(&ip);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The instance label for a listed table: its campaign name, lower case,
+/// without dots, cut to fit, and ending in `tag` so it is unique on the
+/// network. Players see the campaign from TXT, not this.
+fn instance_label(campaign: &str, tag: &str) -> String {
+    let name: String = campaign
+        .chars()
+        .map(|c| if c == '.' { ' ' } else { c })
+        .flat_map(char::to_lowercase)
+        .collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut cut = name.len().min(INSTANCE_MAX);
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let name = name[..cut].trim_end();
+    let name = if name.is_empty() {
+        "campaign forge"
+    } else {
+        name
+    };
+    format!("{name} {tag}")
+}
+
+/// Whether the table found under `fullname` was announced by an app run
+/// whose tag is `tag`.
+fn announced_by(fullname: &str, tag: &str) -> bool {
+    instance_of(fullname)
+        .strip_suffix(tag)
+        .is_some_and(|name| name.ends_with(' '))
+}
+
 /// A hosted table's registration. Unregisters on drop.
 pub struct Registration {
     daemon: ServiceDaemon,
+    advert: Advert,
+    listed: bool,
+    /// The full name registered now: the table's, or the bare host's.
     fullname: String,
+}
+
+impl Registration {
+    /// Lists the table on the network, or takes it off the lists while
+    /// keeping [`HOST_NAME`] answering. The new service is registered before
+    /// the old is withdrawn. The withdrawal's goodbye covers the host's
+    /// address too, so `forge.local` drops out of caches briefly, until
+    /// mdns-sd re-announces the new service about a second later.
+    pub fn set_listed(&mut self, listed: bool) -> Result<(), String> {
+        if listed == self.listed {
+            return Ok(());
+        }
+        let info = self.advert.service_info(listed)?;
+        let fullname = info.get_fullname().to_owned();
+        self.daemon
+            .register(info)
+            .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        let old = std::mem::replace(&mut self.fullname, fullname);
+        self.listed = listed;
+        let _ = self.daemon.unregister(&old);
+        Ok(())
+    }
 }
 
 impl Drop for Registration {
@@ -48,47 +202,38 @@ impl Drop for Registration {
     }
 }
 
-/// Announces a table. `ips` are the host's LAN addresses; with none given,
-/// mDNS picks them up itself.
+/// Announces a table: listed, or (`listed` false) only its host name, so
+/// the campaign's name never goes out. `ips` are the host's LAN addresses;
+/// with none given, mDNS picks them up itself.
 pub fn register(
     campaign: &str,
     system: Option<&str>,
     ips: &[Ipv4Addr],
     port: u16,
     origin: Option<&str>,
+    listed: bool,
 ) -> Result<Registration, String> {
     let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
-    let instance = campaign
-        .chars()
-        .map(|c| if c == '.' { ' ' } else { c })
-        .collect::<String>();
-    let instance = instance.trim();
-    let instance = if instance.is_empty() {
-        "Campaign Forge"
-    } else {
-        instance
+    let advert = Advert {
+        campaign: campaign.to_owned(),
+        instance: instance_label(campaign, &HOST_TAG),
+        system: system.map(str::to_owned),
+        ips: ips.to_vec(),
+        listed_ips: listed_ips(ips),
+        port,
+        origin: origin.map(str::to_owned),
     };
-    let host = format!("{HOST_NAME}.");
-    let mut props: Vec<(&str, String)> = vec![("campaign", campaign.to_owned())];
-    if let Some(origin) = origin {
-        props.push(("https", origin.to_owned()));
-    }
-    if let Some(system) = system {
-        props.push(("system", system.to_owned()));
-    }
-    let addrs: Vec<IpAddr> = ips.iter().copied().map(IpAddr::V4).collect();
-    let info = ServiceInfo::new(SERVICE_TYPE, instance, &host, &addrs[..], port, &props[..])
-        .map_err(|e| format!("mDNS registration failed: {e}"))?;
-    let info = if addrs.is_empty() {
-        info.enable_addr_auto()
-    } else {
-        info
-    };
+    let info = advert.service_info(listed)?;
     let fullname = info.get_fullname().to_owned();
     daemon
         .register(info)
         .map_err(|e| format!("mDNS registration failed: {e}"))?;
-    Ok(Registration { daemon, fullname })
+    Ok(Registration {
+        daemon,
+        advert,
+        listed,
+        fullname,
+    })
 }
 
 /// A browse in progress. Results accumulate until stopped.
@@ -109,14 +254,11 @@ impl Browser {
             while let Ok(event) = receiver.recv() {
                 match event {
                     ServiceEvent::ServiceResolved(info) => {
-                        let port = info.get_port();
-                        let mut endpoints: Vec<_> = info
-                            .get_addresses_v4()
-                            .into_iter()
-                            .filter(|ip| ip.is_private() || ip.is_link_local())
-                            .map(|ip| std::net::SocketAddr::from((ip, port)))
-                            .collect();
-                        endpoints.sort();
+                        let endpoints = endpoints_of(
+                            info.get_property_val_str(IPS_KEY),
+                            info.get_addresses_v4(),
+                            info.get_port(),
+                        );
                         let addresses =
                             discovered_addresses(info.get_property_val_str("https"), &endpoints);
                         let fullname = info.get_fullname().to_owned();
@@ -161,6 +303,13 @@ impl Browser {
     }
 }
 
+impl FoundTable {
+    /// Whether this app run announced it: this machine's own table.
+    pub fn is_ours(&self) -> bool {
+        announced_by(&self.id, &HOST_TAG)
+    }
+}
+
 impl Drop for Browser {
     fn drop(&mut self) {
         let _ = self.daemon.stop_browse(SERVICE_TYPE);
@@ -201,6 +350,50 @@ fn discovered_addresses(secure: Option<&str>, endpoints: &[std::net::SocketAddr]
         },
         |url| vec![url.origin().ascii_serialization()],
     )
+}
+
+/// Where a found table answers, LAN addresses only. A table that lists its
+/// own addresses is dialled at those, keeping its order but putting first
+/// the ones its host name also resolved to here, then any on the same /24
+/// as one that did: mDNS answers only with addresses on the asker's own
+/// subnet, even when the name it was asked belongs to another machine.
+/// With none listed (older versions), the resolved addresses, sorted.
+fn endpoints_of(
+    listed: Option<&str>,
+    resolved: impl IntoIterator<Item = Ipv4Addr>,
+    port: u16,
+) -> Vec<std::net::SocketAddr> {
+    let lan = |ip: &Ipv4Addr| ip.is_private() || ip.is_link_local();
+    let mut resolved: Vec<Ipv4Addr> = resolved.into_iter().filter(lan).collect();
+    let mut own: Vec<Ipv4Addr> = Vec::new();
+    for ip in listed
+        .into_iter()
+        .flat_map(|ips| ips.split(','))
+        .filter_map(|ip| ip.trim().parse().ok())
+        .filter(lan)
+    {
+        if !own.contains(&ip) {
+            own.push(ip);
+        }
+    }
+    let ips = if own.is_empty() {
+        resolved.sort();
+        resolved.dedup();
+        resolved
+    } else {
+        let net = |ip: &Ipv4Addr| u32::from(*ip) >> 8;
+        // Stable: within each group the table's own order stands.
+        own.sort_by_key(|ip| {
+            (
+                !resolved.contains(ip),
+                !resolved.iter().any(|r| net(r) == net(ip)),
+            )
+        });
+        own
+    };
+    ips.into_iter()
+        .map(|ip| std::net::SocketAddr::from((ip, port)))
+        .collect()
 }
 
 fn instance_of(fullname: &str) -> String {
@@ -280,6 +473,106 @@ fn address_rank(adapter: &str, ip: Ipv4Addr) -> u8 {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn an_unlisted_table_keeps_its_host_name_but_not_its_campaign() {
+        let advert = Advert {
+            campaign: "Vault".to_owned(),
+            instance: instance_label("Vault", "a1b2c3"),
+            system: Some("5e".to_owned()),
+            ips: vec![Ipv4Addr::new(192, 168, 1, 20)],
+            listed_ips: listed_ips(&[Ipv4Addr::new(192, 168, 1, 20)]),
+            port: 47530,
+            origin: None,
+        };
+        let listed = advert.service_info(true).unwrap();
+        assert!(listed.get_fullname().ends_with(SERVICE_TYPE));
+        assert_eq!(listed.get_property_val_str("campaign"), Some("Vault"));
+        assert_eq!(listed.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
+        assert!(announced_by(listed.get_fullname(), "a1b2c3"));
+        assert!(!announced_by(listed.get_fullname(), "b2c3"));
+        let unlisted = advert.service_info(false).unwrap();
+        assert!(unlisted.get_fullname().ends_with(HOST_ONLY_TYPE));
+        assert_eq!(unlisted.get_hostname(), format!("{HOST_NAME}."));
+        assert!(unlisted.get_property_val_str("campaign").is_none());
+        assert!(!unlisted.get_fullname().contains("Vault"));
+    }
+    #[test]
+    fn tables_with_one_campaign_name_get_their_own_lower_case_labels() {
+        assert_eq!(instance_label("The Vault", "a1"), "the vault a1");
+        assert_eq!(instance_label("The Vault", "b2"), "the vault b2");
+        assert_eq!(instance_label(" St. Ives ", "c3"), "st ives c3");
+        assert_eq!(instance_label("...", "d4"), "campaign forge d4");
+        let long = instance_label(&"\u{e9}".repeat(40), "e5f6a7");
+        assert!(long.len() <= 63, "{} bytes", long.len());
+        assert!(long.ends_with(" e5f6a7"));
+        assert_eq!(HOST_TAG.len(), 6);
+    }
+
+    #[test]
+    fn a_host_lists_its_lan_addresses_best_first_within_one_txt_entry() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        assert_eq!(
+            listed_ips(&[ip("192.168.1.20"), ip("8.8.8.8"), ip("172.24.16.1")]).as_deref(),
+            Some("192.168.1.20,172.24.16.1")
+        );
+        assert_eq!(listed_ips(&[ip("8.8.8.8")]), None);
+        assert_eq!(listed_ips(&[]), None);
+        let many: Vec<Ipv4Addr> = (0..40).map(|i| Ipv4Addr::new(192, 168, i, 200)).collect();
+        let value = listed_ips(&many).unwrap();
+        assert!(IPS_KEY.len() + 1 + value.len() <= TXT_MAX);
+        assert!(value.starts_with("192.168.0.200,192.168.1.200,"));
+        assert!(!value.ends_with(','));
+    }
+
+    #[test]
+    fn a_found_table_is_dialled_at_the_addresses_it_lists_for_itself() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let at = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        // Resolved here: its own on-subnet address goes first, the rest
+        // keep the table's order.
+        assert_eq!(
+            endpoints_of(
+                Some("192.168.56.1,192.168.1.30,10.0.0.9"),
+                [ip("192.168.1.30")],
+                80
+            ),
+            [
+                at("192.168.1.30:80"),
+                at("192.168.56.1:80"),
+                at("10.0.0.9:80")
+            ]
+        );
+        // Its host name resolved to another GM's machine: the table's own
+        // address on that subnet first, LAN addresses only.
+        assert_eq!(
+            endpoints_of(
+                Some("192.168.56.1,10.0.0.9,192.168.1.30, 8.8.8.8,junk"),
+                [ip("192.168.1.20")],
+                80
+            ),
+            [
+                at("192.168.1.30:80"),
+                at("192.168.56.1:80"),
+                at("10.0.0.9:80")
+            ]
+        );
+        // Older tables list none: the resolved addresses, LAN only, sorted.
+        assert_eq!(
+            endpoints_of(
+                None,
+                [ip("192.168.1.21"), ip("10.0.0.3"), ip("8.8.4.4")],
+                80
+            ),
+            [at("10.0.0.3:80"), at("192.168.1.21:80")]
+        );
+        // A list with nothing usable falls back too.
+        assert_eq!(
+            endpoints_of(Some("8.8.8.8"), [ip("10.0.0.2")], 80),
+            [at("10.0.0.2:80")]
+        );
+    }
+
     #[test]
     fn secure_discovery_preserves_tls_and_service_port() {
         let endpoints = ["192.168.2.5:443".parse().unwrap()];

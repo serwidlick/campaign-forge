@@ -5,26 +5,30 @@
  *
  * An element asks for one with `data-tip="words"`; with `data-tip-overflow`
  * as well, only while its own text is cut short. With `titles: true`, any
- * element with a `title` gets one too. Hovered, its title is lifted off
- * until the pointer leaves (so the browser's own tooltip never appears,
- * a click included), standing in as the accessible name meanwhile if
- * nothing else names it. On keyboard focus it stays: browsers show no
- * tooltip for focus, and a screen reader reads it as the description. A
- * title removed outright while lifted comes back on leaving, since its
- * removal left nothing to see.
+ * element with a `title` gets one too (not a frame's: browsers never show
+ * those). Hovered, its title is emptied until the pointer leaves (so the
+ * browser's own tooltip never appears, a click included), standing in as
+ * the accessible name meanwhile if nothing else names it. On keyboard
+ * focus it stays: browsers show no tooltip for focus, and a screen reader
+ * reads it as the description. Emptied rather than removed, so a page
+ * that removes the title meanwhile is seen, and it stays gone.
  *
  * The tip is one node in `layer`, positioned with `position: fixed` (so
  * `layer` must not sit inside a transformed or filtered box), above the
  * element or below it when there is no room, kept inside `area()`. It is
  * `aria-hidden`: the element's own name or title says the same.
  *
- * A tip whose element leaves the page goes with it (checked each frame
- * while one shows), and Escape hides it. The owner may call `refresh()`
- * after repainting, so new words show at once, and `hide()` when what is
- * under the pointer goes away (a card closing, a drag).
+ * A press hides the tip until the pointer leaves and comes back. A tip
+ * whose element leaves the page goes with it (checked a few times a second
+ * while one shows), as does one whose element is scrolled, and Escape
+ * hides it. The owner may call `refresh()` after repainting, so new words
+ * or a new place show at once, and `hide()` when what is under the
+ * pointer goes away (a card closing, a drag).
  */
 
 const GAP = 8;
+/** How often a shown tip checks that its element is still on the page. */
+const CHECK_MS = 250;
 
 export class HoverTips {
   #root;
@@ -34,10 +38,13 @@ export class HoverTips {
   #target = null;
   /** What showed the tip: "pointer" or "focus". */
   #via = null;
-  /** The element whose title is lifted off: `{ el, title, label }`. */
+  /** Hidden by a press: stays hidden until the pointer leaves. */
+  #pressed = false;
+  /** The element whose title is lifted off: `{ el, title, label }`, with
+   *  `title` null once the page has removed it meanwhile. */
   #held = null;
   #watch;
-  #frame = 0;
+  #timer = 0;
   #abort = new AbortController();
 
   /** `root` is where to listen (a shadow root or a document), `layer`
@@ -46,11 +53,23 @@ export class HoverTips {
   constructor(root, layer, area, { titles = false } = {}) {
     this.#root = root;
     this.#area = area;
-    this.#selector = titles ? "[data-tip], [title]" : "[data-tip]";
-    // A repaint (React's, say) can put a lifted title back mid-hover.
+    this.#selector = titles
+      ? "[data-tip], [title]:not(iframe, object, embed)"
+      : "[data-tip]";
+    // A repaint (React's, say) can change a lifted title mid-hover, or
+    // remove it.
     this.#watch = new MutationObserver(() => {
-      const el = this.#held?.el;
-      if (el?.hasAttribute("title")) this.#show(el, { lift: true });
+      const held = this.#held;
+      if (!held) return;
+      const title = held.el.getAttribute("title");
+      if (title === null) {
+        held.title = null;
+        this.#watch.disconnect();
+        if (this.#target === held.el && !this.#wants(held.el)) this.hide();
+      } else if (title) {
+        this.#lift(held.el);
+        if (!this.#pressed) this.#show(held.el, { lift: true });
+      }
     });
     const node = document.createElement("div");
     node.className = "hover-tip";
@@ -65,11 +84,40 @@ export class HoverTips {
     on("pointerover", this.#onOver);
     on("pointerout", this.#onOut);
     on("focusin", this.#onFocus);
-    on("focusout", () => this.hide());
+    // Only a focus tip's own element losing focus: focus leaving an input
+    // as a tipped button is clicked must not put its title back.
+    on("focusout", (event) => {
+      const target = this.#target;
+      if (this.#via === "focus" && target?.contains(event.target)) {
+        this.hide();
+      }
+    });
     // A press hides the tip but keeps any title lifted until the pointer
     // leaves, or the browser's tooltip would follow the click.
-    on("pointerdown", () => this.#conceal(), { capture: true });
-    on("scroll", () => this.hide(), { capture: true, passive: true });
+    on(
+      "pointerdown",
+      () => {
+        this.#pressed = true;
+        this.#node.classList.remove("shown");
+      },
+      { capture: true },
+    );
+    // Only a scroll that moves the tipped element (a conversation growing
+    // under the card's close button leaves it be).
+    on(
+      "scroll",
+      (event) => {
+        const target = this.#target;
+        if (
+          target &&
+          event.target instanceof Node &&
+          event.target.contains(target)
+        ) {
+          this.hide();
+        }
+      },
+      { capture: true, passive: true },
+    );
     on("keydown", (event) => {
       if (event.key === "Escape") this.hide();
     });
@@ -80,13 +128,18 @@ export class HoverTips {
     const target = this.#target;
     if (!target) return;
     if (!target.isConnected || !this.#wants(target)) this.hide();
-    else this.#show(target, { lift: this.#via === "pointer" });
+    else if (!this.#pressed) {
+      this.#show(target, { lift: this.#via === "pointer" });
+    }
   }
 
   hide() {
-    this.#conceal();
+    this.#node.classList.remove("shown");
+    clearInterval(this.#timer);
+    this.#timer = 0;
     this.#target = null;
     this.#via = null;
+    this.#pressed = false;
     this.#giveBack();
   }
 
@@ -101,7 +154,7 @@ export class HoverTips {
     const target = this.#tipped(event.target);
     // Already showing, its title lifted (or none to lift): nothing to do.
     // A tip shown by focus still needs its title lifted for the pointer.
-    if (target && target === this.#target && !target.hasAttribute("title")) {
+    if (target && target === this.#target && !target.getAttribute("title")) {
       return;
     }
     if (target) this.#show(target, { lift: true });
@@ -145,8 +198,9 @@ export class HoverTips {
 
   #textOf(target) {
     if (target.dataset.tip) return target.dataset.tip;
-    if (target.hasAttribute("title")) return target.getAttribute("title");
-    return this.#held?.el === target ? this.#held.title : "";
+    const title = target.getAttribute("title");
+    if (title) return title;
+    return (this.#held?.el === target && this.#held.title) || "";
   }
 
   #wants(target) {
@@ -158,7 +212,8 @@ export class HoverTips {
   #show(target, { lift }) {
     const text = this.#textOf(target);
     if (this.#held && this.#held.el !== target) this.#giveBack();
-    if (lift && target.hasAttribute("title")) this.#lift(target);
+    if (lift && target.getAttribute("title")) this.#lift(target);
+    if (target !== this.#target) this.#pressed = false;
     this.#target = target;
     this.#via = lift ? "pointer" : "focus";
     const node = this.#node;
@@ -180,30 +235,20 @@ export class HoverTips {
     node.style.top = Math.round(top) + "px";
   }
 
-  /** Hides the tip node, leaving any lifted title off. */
-  #conceal() {
-    this.#node.classList.remove("shown");
-    cancelAnimationFrame(this.#frame);
-    this.#frame = 0;
-  }
-
-  /** While a tip shows, checks each frame that its element is still on
-   *  the page: one removed from under the pointer fires no `pointerout`. */
+  /** While a tip shows, checks now and then that its element is still on
+   *  the page: one removed from under the pointer fires no `pointerout`,
+   *  and one removed while focused may fire no `focusout`. */
   #follow() {
-    if (this.#frame) return;
-    const check = () => {
-      this.#frame = 0;
-      if (!this.#target) return;
-      if (!this.#target.isConnected) this.hide();
-      else this.#frame = requestAnimationFrame(check);
-    };
-    this.#frame = requestAnimationFrame(check);
+    if (this.#timer) return;
+    this.#timer = setInterval(() => {
+      if (!this.#target?.isConnected) this.hide();
+    }, CHECK_MS);
   }
 
-  /** Takes `el`'s title off while its tip shows. */
+  /** Empties `el`'s title while its tip shows. */
   #lift(el) {
     const title = el.getAttribute("title");
-    el.removeAttribute("title");
+    el.setAttribute("title", "");
     if (this.#held) {
       // Put back while showing: take the new words, the name too.
       this.#held.title = title;
@@ -229,7 +274,10 @@ export class HoverTips {
     this.#held = null;
     this.#watch.disconnect();
     const { el, title, label } = held;
-    if (!el.hasAttribute("title")) el.setAttribute("title", title);
+    // Still emptied (not removed or rewritten by the page meanwhile).
+    if (title !== null && el.getAttribute("title") === "") {
+      el.setAttribute("title", title);
+    }
     if (label !== null && el.getAttribute("aria-label") === label) {
       el.removeAttribute("aria-label");
     }

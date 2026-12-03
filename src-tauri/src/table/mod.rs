@@ -50,8 +50,13 @@ struct Host {
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
-    _registration: Option<discovery::Registration>,
+    registration: Option<discovery::Registration>,
     announce_error: Option<String>,
+    /// Whether the table is listed on the network (the GM's switch, on for
+    /// every new table). Off, `forge.local` still answers.
+    broadcast: bool,
+    /// One-tap joins, on while the table is broadcast.
+    easy: std::sync::Arc<server::EasyJoin>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +79,9 @@ pub struct HostStatus {
     pub roster: Vec<share::RosterEntry>,
     /// Whether players may message each other (the host panel's switch).
     pub message_rules: server::messages::MessageRules,
+    /// Whether the table is listed on the network for players' rooms lists
+    /// and Find tables (the host panel's switch).
+    pub broadcast: bool,
 }
 
 impl Host {
@@ -95,6 +103,7 @@ impl Host {
             spotlight_to: self.spotlight.borrow().to.clone(),
             roster: self.roster.current(),
             message_rules: self.messages.rules(),
+            broadcast: self.broadcast,
         }
     }
 }
@@ -126,11 +135,15 @@ fn join_code() -> String {
 
 // ---- Hosting --------------------------------------------------------------
 
+/// Starts hosting. `broadcast` (on unless said otherwise) lists the table
+/// on the network from the start; off, only `forge.local` is announced.
 #[tauri::command]
 pub async fn table_start_hosting(
     app: AppHandle,
     table: State<'_, TableState>,
+    broadcast: Option<bool>,
 ) -> CommandResult<HostStatus> {
+    let broadcast = broadcast.unwrap_or(true);
     let meta = app
         .state::<AppState>()
         .current_campaign()
@@ -154,10 +167,15 @@ pub async fn table_start_hosting(
         &ips,
         running.port,
         running.origin.as_deref(),
+        broadcast,
     ) {
         Ok(r) => (Some(r), None),
         Err(e) => (None, Some(e)),
     };
+    // Listed, a table lets new devices tap Join without the code; an
+    // announcement that failed lists nothing, so asks for the code.
+    let easy = broadcast && registration.is_some();
+    running.easy.set(easy);
     let host = Host {
         port: running.port,
         code,
@@ -170,8 +188,10 @@ pub async fn table_start_hosting(
         roster: running.roster,
         messages: running.messages,
         host_seen: Mutex::default(),
-        _registration: registration,
+        registration,
         announce_error,
+        broadcast,
+        easy: running.easy,
     };
     let status = host.status();
     *lock(&table.host)? = Some(host);
@@ -278,6 +298,12 @@ impl TableState {
             for name in server::guest_names_of(&seats, key) {
                 host.roster.hold_name(&name);
             }
+            // Sent away means needing the code to come back, broadcast or not.
+            for seat in seats.values().filter(|p| p.person_key() == key) {
+                if let Some(device) = &seat.device {
+                    host.easy.turn_away(&device.fingerprint);
+                }
+            }
             server::remove_person(&mut seats, key)
         };
         if removed == 0 {
@@ -370,6 +396,25 @@ pub fn table_spotlight(
     to: Option<String>,
 ) -> CommandResult<HostStatus> {
     table.set_spotlight(&app.state::<AppState>(), id, to)
+}
+
+/// Lists the table on the network or takes it off the lists. Listed, new
+/// devices may tap Join without the code; off, players join by address and
+/// code as always, and seated phones keep `forge.local`.
+/// The hosting window only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandResult<HostStatus> {
+    let mut guard = lock(&table.host)?;
+    let host = guard
+        .as_mut()
+        .ok_or_else(|| "not hosting a table".to_owned())?;
+    let registration = host.registration.as_mut().ok_or_else(|| {
+        "The table could not be announced on this network, so it is not listed anyway.".to_owned()
+    })?;
+    registration.set_listed(on)?;
+    host.broadcast = on;
+    host.easy.set(on);
+    Ok(host.status())
 }
 
 /// Takes a person (by roster key) away from the table. The hosting window

@@ -26,6 +26,7 @@
 //! tablet can sit at the table from its browser, with the same API.
 //!
 //! The host checks the live protocol and join code or paired-device proof
+//! (a broadcast table takes a new device's key alone, see [`EasyJoin`])
 //! before issuing a session token. Protected HTTP requests use that bearer.
 //! Each WebSocket authenticates with a single-use ticket. GM-only commands
 //! additionally check the device's current role.
@@ -59,6 +60,7 @@ use tokio::sync::watch;
 use crate::identity;
 use crate::storage::{AppState, DiskChanges, Element, ElementSummary, MAX_DOCUMENT_BYTES};
 
+use super::discovery;
 use super::gm;
 use super::players;
 use super::share::{self, Viewer};
@@ -85,6 +87,10 @@ pub struct TableInfo {
     /// as a name. Names only; devices stay with the GM.
     #[serde(default)]
     pub players: Vec<PlayerName>,
+    /// Broadcast: a new device may sit down without the code. A hint for
+    /// the join form; the join itself decides.
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +209,10 @@ const CODE_ATTEMPTS: u32 = 5;
 const CODE_LOCKOUT: Duration = Duration::from_secs(60);
 /// An address's misses are forgotten after this long without another.
 const CODE_MEMORY: Duration = Duration::from_secs(600);
+/// One-tap joins one address may make while the table is broadcast before
+/// it needs the code: a family sharing a phone and a few reloads, not a
+/// flood of seats. The count is forgotten after [`CODE_MEMORY`] without one.
+const EASY_JOINS: u32 = 12;
 
 /// How recently a seated guest must have been heard from to still hold
 /// their name. Connected clients answer WebSocket heartbeats.
@@ -213,9 +223,9 @@ const SEAT_TIMEOUT: chrono::Duration = chrono::Duration::seconds(60);
 /// that no longer hold their name are cleared to make room first.
 pub const MAX_SEATS: usize = 64;
 
-/// Wrong join codes from one address.
+/// Recent events from one address: wrong join codes, or one-tap joins.
 #[derive(Debug, Clone, Copy)]
-struct CodeFailures {
+struct AddressCount {
     count: u32,
     last: Instant,
 }
@@ -231,10 +241,26 @@ enum Attempt {
     Locked(Duration),
 }
 
+/// Records a one-tap join from `ip`; false once that address has made
+/// [`EASY_JOINS`] of them lately.
+fn easy_join(joins: &mut HashMap<IpAddr, AddressCount>, ip: IpAddr, now: Instant) -> bool {
+    joins.retain(|_, f| now.duration_since(f.last) < CODE_MEMORY);
+    let entry = joins.entry(ip).or_insert(AddressCount {
+        count: 0,
+        last: now,
+    });
+    if entry.count >= EASY_JOINS {
+        return false;
+    }
+    entry.count += 1;
+    entry.last = now;
+    true
+}
+
 /// Records a join attempt from `ip` and says whether it may go on. A locked
 /// address is refused even with the right code, so guessing cannot pay.
 fn code_attempt(
-    failures: &mut HashMap<IpAddr, CodeFailures>,
+    failures: &mut HashMap<IpAddr, AddressCount>,
     ip: IpAddr,
     correct: bool,
     now: Instant,
@@ -254,7 +280,7 @@ fn code_attempt(
         failures.remove(&ip);
         return Attempt::Allowed;
     }
-    let f = failures.entry(ip).or_insert(CodeFailures {
+    let f = failures.entry(ip).or_insert(AddressCount {
         count: 0,
         last: now,
     });
@@ -566,11 +592,106 @@ struct ServerState<R: tauri::Runtime> {
     /// Outstanding challenge nonces and when they were issued.
     nonces: Arc<Mutex<HashMap<String, Instant>>>,
     /// Wrong join codes by address, for the lockout.
-    failures: Arc<Mutex<HashMap<IpAddr, CodeFailures>>>,
+    failures: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
     /// Who is at the table, published by the roster task.
     roster: Arc<RosterHub>,
     /// Table messages, in memory for the session.
     messages: Arc<MessageHub>,
+    /// The tables broadcasting on the network, for the phone page's rooms
+    /// list (a browser cannot listen for them itself). None when
+    /// mDNS is unavailable here.
+    rooms: Option<Arc<discovery::Browser>>,
+    /// One-tap joins while the table is broadcast.
+    easy: Arc<EasyJoin>,
+    /// One-tap joins by address, to bound them.
+    easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
+}
+
+/// Whether a broadcast table lets new devices sit down without the code.
+/// A table the GM broadcasts is open to anyone on the network who taps
+/// Join; unbroadcast, the code is needed as always. A one-tap join must
+/// come with a device key (the app and the web page both sign one), and a
+/// device the GM has removed this session needs the code to come back.
+#[derive(Debug, Default)]
+pub struct EasyJoin {
+    on: std::sync::atomic::AtomicBool,
+    turned_away: Mutex<std::collections::HashSet<String>>,
+}
+
+impl EasyJoin {
+    pub fn set(&self, on: bool) {
+        self.on.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// From now on this device needs the code.
+    pub fn turn_away(&self, fingerprint: &str) {
+        if let Ok(mut away) = self.turned_away.lock() {
+            away.insert(fingerprint.to_owned());
+        }
+    }
+
+    /// Whether a new device with key `fingerprint` (if any) may sit down
+    /// without the code.
+    fn admits(&self, fingerprint: Option<&str>) -> bool {
+        let Some(fingerprint) = fingerprint else {
+            return false;
+        };
+        self.is_on()
+            && self
+                .turned_away
+                .lock()
+                .is_ok_and(|away| !away.contains(fingerprint))
+    }
+}
+
+/// A table on the network, as the phone page's rooms list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Room {
+    pub name: String,
+    pub system: Option<String>,
+    /// The table's own phone page.
+    pub url: String,
+    /// The table serving the page that asked: the one they are on.
+    pub here: bool,
+}
+
+/// A discovered address (`ip:port`, or an `https://` origin) as the page a
+/// browser opens; port 80 is left off.
+fn room_url(address: &str) -> String {
+    if address.starts_with("https://") {
+        return format!("{}/", address.trim_end_matches('/'));
+    }
+    let address = address.strip_suffix(":80").unwrap_or(address);
+    format!("http://{address}/")
+}
+
+/// The tables in `found`, the one `here` says is this table (when it is
+/// broadcasting) marked and first.
+fn rooms_of(
+    found: Vec<discovery::FoundTable>,
+    here: impl Fn(&discovery::FoundTable) -> bool,
+) -> Vec<Room> {
+    let mut rooms: Vec<Room> = found
+        .into_iter()
+        .filter_map(|t| {
+            let here = here(&t);
+            let url = room_url(t.addresses.first()?);
+            Some(Room {
+                name: t.name,
+                system: t.system,
+                url,
+                here,
+            })
+        })
+        .collect();
+    // Stable: the rest keep discovery's order (by name).
+    rooms.sort_by_key(|r| !r.here);
+    rooms
 }
 
 /// A running server; dropping the stop sender ends it.
@@ -582,6 +703,7 @@ pub struct Running {
     pub spotlight: watch::Sender<Spotlight>,
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
+    pub easy: Arc<EasyJoin>,
 }
 
 /// Ports tried in order. 80 first: phones then open the table at a bare
@@ -625,6 +747,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
     let (spotlight, spotlight_rx) = watch::channel(Spotlight::default());
     let roster = Arc::new(RosterHub::new(ROSTER_GRACE));
     let messages = Arc::new(MessageHub::default());
+    let easy = Arc::new(EasyJoin::default());
 
     let origin = tls.as_ref().map(|(host, _)| {
         if port == 443 {
@@ -646,6 +769,9 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         failures: Arc::default(),
         roster: roster.clone(),
         messages: messages.clone(),
+        rooms: discovery::Browser::start().ok().map(Arc::new),
+        easy: easy.clone(),
+        easy_joins: Arc::default(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -675,6 +801,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         .route("/site/scrollbars.css", get(scrollbars_style))
         .route("/site/tips.css", get(tips_style))
         .route("/api/table", get(table_info))
+        .route("/api/rooms", get(rooms))
         .route("/api/challenge", get(challenge))
         .route("/api/join", post(join))
         .route("/api/elements", get(elements))
@@ -723,6 +850,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         spotlight,
         roster,
         messages,
+        easy,
     })
 }
 
@@ -1036,6 +1164,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
         version: state.version(),
+        open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
             .map(|p| PlayerName {
@@ -1157,6 +1286,16 @@ async fn table_info(State(s): State<Served>) -> Result<Json<TableInfo>, ApiError
     Ok(Json(info_of(&s)?))
 }
 
+/// The tables broadcasting on this network, this one marked, for the phone
+/// page's rooms list: names and pages only, what their announcements
+/// already say to anyone listening.
+async fn rooms(State(s): State<Served>) -> Json<Vec<Room>> {
+    let Some(browser) = &s.rooms else {
+        return Json(Vec::new());
+    };
+    Json(rooms_of(browser.tables(), discovery::FoundTable::is_ours))
+}
+
 async fn join<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -1213,8 +1352,26 @@ async fn join<R: tauri::Runtime>(
         return Err(ApiError(StatusCode::FORBIDDEN, NOT_A_GM_DEVICE.to_owned()));
     }
 
-    if known.is_none() {
-        let code = req.code.as_deref().map(str::trim).unwrap_or("");
+    let at = Instant::now();
+    let code = req.code.as_deref().map(str::trim).unwrap_or("");
+    let open = known.is_none()
+        && s.easy
+            .admits(device.as_ref().map(|d| d.fingerprint.as_str()));
+    // A broadcast table asks for no code, so none typed (or a stale one)
+    // can lock anyone out; the joins themselves are bounded, and once an
+    // address has used them up the code still gets it in.
+    let easy = open && {
+        let mut joins = s.easy_joins.lock().map_err(|_| poisoned())?;
+        easy_join(&mut joins, peer.ip(), at)
+    };
+    if open && !easy && code.is_empty() {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many joins from this device: enter the join code, or try again in a few minutes"
+                .to_owned(),
+        ));
+    }
+    if !easy && known.is_none() {
         if code.is_empty() {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
@@ -1223,7 +1380,7 @@ async fn join<R: tauri::Runtime>(
         }
         let attempt = {
             let mut failures = s.failures.lock().map_err(|_| poisoned())?;
-            code_attempt(&mut failures, peer.ip(), code == s.code, Instant::now())
+            code_attempt(&mut failures, peer.ip(), code == s.code, at)
         };
         match attempt {
             Attempt::Allowed => {}
@@ -1565,6 +1722,37 @@ mod tests {
     }
 
     #[test]
+    fn the_rooms_list_marks_this_table_and_links_each_page() {
+        let table = |name: &str, addr: &str, endpoint: &str| discovery::FoundTable {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            system: None,
+            addresses: vec![addr.to_owned()],
+            endpoints: vec![endpoint.parse().unwrap()],
+        };
+        let rooms = rooms_of(
+            vec![
+                table("Ours", "192.168.1.20:80", "192.168.1.20:80"),
+                table("Vault", "192.168.1.31:80", "192.168.1.31:80"),
+                table("Keep", "192.168.1.20:47530", "192.168.1.20:47530"),
+                table("Secure", "https://gm.lan", "192.168.1.40:443"),
+            ],
+            |t| t.name == "Ours",
+        );
+        let listed: Vec<_> = rooms.iter().map(|r| (r.url.as_str(), r.here)).collect();
+        // This table first; another on this machine's address is not it.
+        assert_eq!(
+            listed,
+            [
+                ("http://192.168.1.20/", true),
+                ("http://192.168.1.31/", false),
+                ("http://192.168.1.20:47530/", false),
+                ("https://gm.lan/", false)
+            ]
+        );
+    }
+
+    #[test]
     fn wrong_codes_lock_an_address_out_and_the_lock_runs_out() {
         let mut failures = HashMap::new();
         let t0 = Instant::now();
@@ -1589,6 +1777,18 @@ mod tests {
             Attempt::Allowed
         );
         assert!(!failures.contains_key(&ip(7)));
+    }
+
+    #[test]
+    fn one_tap_joins_are_bounded_per_address_and_forgotten() {
+        let mut joins = HashMap::new();
+        let t0 = Instant::now();
+        for _ in 0..EASY_JOINS {
+            assert!(easy_join(&mut joins, ip(7), t0));
+        }
+        assert!(!easy_join(&mut joins, ip(7), t0));
+        assert!(easy_join(&mut joins, ip(8), t0));
+        assert!(easy_join(&mut joins, ip(7), t0 + CODE_MEMORY));
     }
 
     #[test]

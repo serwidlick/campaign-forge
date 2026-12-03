@@ -187,6 +187,9 @@ async fn exercise_table(secure: bool) {
         spotlight,
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
+        rooms: None,
+        easy: Arc::default(),
+        easy_joins: Arc::default(),
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
@@ -441,6 +444,9 @@ async fn plain_table() -> Table {
         spotlight,
         roster: Arc::new(RosterHub::new(TEST_GRACE)),
         messages: Arc::new(MessageHub::default()),
+        rooms: None,
+        easy: Arc::default(),
+        easy_joins: Arc::default(),
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
@@ -1262,5 +1268,85 @@ async fn a_spotlight_for_one_person_and_removing_a_person_reach_the_right_socket
             .is_some_and(|r| r.iter().all(|e| e.name != "Ava") && here(r, "Bo"))
     })
     .await;
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_broadcast_table_seats_a_new_device_without_the_code() {
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let table = plain_table().await;
+    let join_with = async |key: Option<&SigningKey>, name: &str, code: Option<&str>| {
+        let device = key.map(|key| {
+            let nonce = uuid::Uuid::new_v4().to_string();
+            table
+                .served
+                .nonces
+                .lock()
+                .unwrap()
+                .insert(nonce.clone(), Instant::now());
+            DeviceProof {
+                public_key: BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
+                label: "device".into(),
+                signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
+                nonce,
+            }
+        });
+        join(
+            State(table.served.clone()),
+            ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+            Json(JoinRequest {
+                live_protocol: Some(LIVE_PROTOCOL.into()),
+                name: name.into(),
+                code: code.map(Into::into),
+                device,
+                gm_only: false,
+            }),
+        )
+        .await
+        .map(|Json(joined)| joined.token)
+        .map_err(|ApiError(status, _)| status)
+    };
+    let join_as = async |key: Option<&SigningKey>, name: &str| join_with(key, name, None).await;
+    let ava = SigningKey::from_bytes(&[7; 32]);
+    let bo = SigningKey::from_bytes(&[8; 32]);
+
+    // Not broadcast: a new device needs the code, key or not.
+    assert!(!info_of(&table.served).ok().unwrap().open);
+    assert_eq!(join_as(Some(&ava), "Ava").await, Err(StatusCode::FORBIDDEN));
+
+    // Broadcast: a new device's key is enough; no key, still the code.
+    table.served.easy.set(true);
+    assert!(info_of(&table.served).ok().unwrap().open);
+    join_as(Some(&ava), "Ava").await.unwrap();
+    assert_eq!(join_as(None, "Cy").await, Err(StatusCode::FORBIDDEN));
+
+    // A device the GM sent away needs the code to come back.
+    table
+        .served
+        .easy
+        .turn_away(&identity::fingerprint_of(&bo.verifying_key()));
+    assert_eq!(join_as(Some(&bo), "Bo").await, Err(StatusCode::FORBIDDEN));
+
+    // An address that has used up its one-tap joins still gets in with the code.
+    let dee = SigningKey::from_bytes(&[9; 32]);
+    crate::table::server::easy_join(
+        &mut table.served.easy_joins.lock().unwrap(),
+        [127, 0, 0, 1].into(),
+        Instant::now(),
+    );
+    table
+        .served
+        .easy_joins
+        .lock()
+        .unwrap()
+        .values_mut()
+        .for_each(|f| f.count = crate::table::server::EASY_JOINS);
+    assert_eq!(
+        join_as(Some(&dee), "Dee").await,
+        Err(StatusCode::TOO_MANY_REQUESTS)
+    );
+    let code = table.served.code.clone();
+    join_with(Some(&dee), "Dee", Some(&code)).await.unwrap();
     table.close().await;
 }

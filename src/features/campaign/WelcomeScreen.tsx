@@ -13,6 +13,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import appIcon from "@/assets/icon.png";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ThemePicker } from "@/components/ThemePicker";
+import { BroadcastRooms } from "@/features/table/BroadcastRooms";
 import { JoinTable } from "@/features/table/JoinTable";
 import { VersionLine } from "@/features/updates/VersionLine";
 import {
@@ -485,6 +486,9 @@ export function WelcomeScreen() {
                   : "Playing, not running? Find your GM's table on this network."
               }
             />
+            <div className="mt-6">
+              <BroadcastRooms />
+            </div>
           </section>
         </div>
 

@@ -31,6 +31,9 @@ interface TableState {
 
   // ---- Player side ----
   found: FoundTable[];
+  /** The table the join card is open for, picked there or from the rooms
+   *  list at the foot of the welcome screen. */
+  pickedRoom: FoundTable | null;
   session: TableSession | null;
   /** Shared elements as last received from the GM. */
   elements: ElementSummary[];
@@ -57,7 +60,8 @@ interface TableState {
 
   /** Re-attach to a hosted or joined table after a reload. */
   restore: () => Promise<void>;
-  startHosting: () => Promise<void>;
+  /** Starts hosting, listed on the network unless `broadcast` is false. */
+  startHosting: (broadcast?: boolean) => Promise<void>;
   stopHosting: () => Promise<void>;
   refreshHost: () => Promise<void>;
   /** GM: show an element to every player, or clear with null. */
@@ -73,6 +77,12 @@ interface TableState {
   /** Forget earlier results so a new search starts clean. */
   clearFound: () => void;
   stopDiscovery: () => Promise<void>;
+  /** Opens the join card for a table (null closes it). */
+  pickRoom: (room: FoundTable | null) => void;
+  /** Keeps `found` up to date with the tables broadcasting on the network
+   *  until the returned function is called. While anyone listens, a search
+   *  ending or starting neither stops discovery nor empties the list. */
+  listenForRooms: () => () => void;
   join: (
     address: string,
     name: string,
@@ -100,6 +110,12 @@ const REVOKED_NOTICE =
 
 /** Bumped to cancel the running sync loop. */
 let loopGeneration = 0;
+
+/** How often the rooms list asks what discovery has found. */
+const ROOM_POLL_MS = 2000;
+/** Screens listening for rooms right now (the welcome screen's list). */
+let roomListeners = 0;
+let roomPoll: number | undefined;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -275,6 +291,7 @@ export const useTableStore = create<TableState>((set, get) => {
     hosting: null,
     hostBusy: false,
     found: [],
+    pickedRoom: null,
     session: null,
     elements: [],
     version: 0,
@@ -300,10 +317,10 @@ export const useTableStore = create<TableState>((set, get) => {
       }
     },
 
-    async startHosting() {
+    async startHosting(broadcast = true) {
       set({ hostBusy: true, error: null });
       try {
-        const hosting = await table.startHosting();
+        const hosting = await table.startHosting(broadcast);
         set({ hosting });
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -372,10 +389,42 @@ export const useTableStore = create<TableState>((set, get) => {
     },
 
     clearFound() {
+      if (roomListeners > 0) return;
       set({ found: [] });
     },
 
+    pickRoom(room) {
+      set({ pickedRoom: room });
+    },
+
+    listenForRooms() {
+      roomListeners += 1;
+      if (roomListeners === 1) {
+        // Quietly: a network without discovery just shows no rooms.
+        const poll = () =>
+          void table
+            .discover()
+            .then((found) => {
+              if (roomListeners > 0) set({ found });
+            })
+            .catch(() => {});
+        poll();
+        roomPoll = window.setInterval(poll, ROOM_POLL_MS);
+      }
+      let stopped = false;
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        roomListeners -= 1;
+        if (roomListeners > 0) return;
+        window.clearInterval(roomPoll);
+        roomPoll = undefined;
+        void table.discoverStop().catch(() => {});
+      };
+    },
+
     async stopDiscovery() {
+      if (roomListeners > 0) return;
       try {
         await table.discoverStop();
       } catch {
