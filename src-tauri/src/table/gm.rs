@@ -144,6 +144,9 @@ struct SharedOne {
 #[serde(rename_all = "camelCase")]
 struct Spotlight {
     id: Option<String>,
+    /// One person (a roster key); absent for everyone.
+    #[serde(default)]
+    to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +214,20 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             let a: Id = args(args_json)?;
             state.delete_element(&a.id).map_err(storage_error)?;
             notify(app, DiskChanges::list());
+            ok(())
+        }
+        "list_trash" => ok(state.list_trash().map_err(storage_error)?),
+        "restore_element" => {
+            let a: Id = args(args_json)?;
+            let restored = state.restore_element(&a.id).map_err(storage_error)?;
+            let mut note = DiskChanges::element(&restored.meta.id, &restored.version);
+            note.list_changed = true;
+            notify(app, note);
+            ok(restored)
+        }
+        "purge_element" => {
+            let a: Id = args(args_json)?;
+            state.purge_element(&a.id).map_err(storage_error)?;
             ok(())
         }
         "import_element_image_bytes" => {
@@ -320,7 +337,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
         "table_host_status" => ok(table(app).host_status().map_err(table_error)?),
         "table_spotlight" => {
             let a: Spotlight = args(args_json)?;
-            ok(table(app).set_spotlight(a.id).map_err(table_error)?)
+            ok(table(app)
+                .set_spotlight(&state, a.id, a.to)
+                .map_err(table_error)?)
         }
         "table_bind_device" => {
             let a: BindDevice = args(args_json)?;

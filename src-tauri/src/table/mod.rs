@@ -45,6 +45,10 @@ struct Host {
     players: server::Players,
     stop: watch::Sender<bool>,
     spotlight: watch::Sender<server::Spotlight>,
+    roster: std::sync::Arc<server::RosterHub>,
+    messages: std::sync::Arc<server::MessageHub>,
+    /// The hosting window's own seen reports (their rate limit).
+    host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
     _registration: Option<discovery::Registration>,
     announce_error: Option<String>,
@@ -62,8 +66,14 @@ pub struct HostStatus {
     pub players: Vec<Player>,
     /// Set when the table is up but could not be announced on the network.
     pub announce_error: Option<String>,
-    /// Element currently shown to everyone, if any.
+    /// Element currently shown, if any.
     pub spotlight: Option<String>,
+    /// Who it is shown to (a roster key), or `None` for everyone.
+    pub spotlight_to: Option<String>,
+    /// Who is at the table, as everyone there sees it.
+    pub roster: Vec<share::RosterEntry>,
+    /// Whether players may message each other (the host panel's switch).
+    pub message_rules: server::messages::MessageRules,
 }
 
 impl Host {
@@ -82,6 +92,9 @@ impl Host {
             players,
             announce_error: self.announce_error.clone(),
             spotlight: self.spotlight.borrow().element.clone(),
+            spotlight_to: self.spotlight.borrow().to.clone(),
+            roster: self.roster.current(),
+            message_rules: self.messages.rules(),
         }
     }
 }
@@ -154,6 +167,9 @@ pub async fn table_start_hosting(
         players: running.players,
         stop: running.stop,
         spotlight: running.spotlight,
+        roster: running.roster,
+        messages: running.messages,
+        host_seen: Mutex::default(),
         _registration: registration,
         announce_error,
     };
@@ -195,16 +211,90 @@ impl TableState {
         Ok(lock(&self.host)?.as_ref().map(Host::status))
     }
 
-    /// Shows an element on every player's screen (`None` clears it).
-    pub fn set_spotlight(&self, id: Option<String>) -> CommandResult<HostStatus> {
+    /// Shows an element on every player's screen, or only to the person
+    /// with roster key `to` (`id` `None` clears it). That person must be at
+    /// the table and able to see the element, or nothing changes.
+    pub fn set_spotlight(
+        &self,
+        state: &AppState,
+        id: Option<String>,
+        to: Option<String>,
+    ) -> CommandResult<HostStatus> {
         let guard = lock(&self.host)?;
         let host = guard
             .as_ref()
             .ok_or_else(|| "not hosting a table".to_owned())?;
+        let to = if id.is_some() { to } else { None };
+        if let (Some(id), Some(key)) = (&id, &to) {
+            let (name, player_id) = host
+                .players
+                .lock()
+                .map_err(|_| "player list poisoned".to_owned())?
+                .values()
+                .find(|p| &p.person_key() == key)
+                .map(|p| (p.name.clone(), p.player_id.clone()))
+                .ok_or_else(|| "They are no longer at the table.".to_owned())?;
+            let viewer = share::Viewer {
+                name: &name,
+                player_id: player_id.as_deref(),
+            };
+            let visible = share::shared_element(state, id, Some(&viewer))
+                .map_err(|e| e.to_string())?
+                .is_some();
+            if !visible {
+                return Err(format!(
+                    "{} cannot see that element yet. Share it with them first.",
+                    share::roster::display_name(&name)
+                ));
+            }
+        }
         host.spotlight.send_modify(|s| {
             s.seq += 1;
             s.element = id;
+            s.to = to;
         });
+        Ok(host.status())
+    }
+
+    /// Takes a person away from the table: every seat they hold goes, and
+    /// each of their devices is sent back to its join screen. They may join
+    /// again (a guest needs the code; a paired device does not). Only the
+    /// hosting window can do this; it is not reachable from `/api/gm/call`.
+    pub fn remove_person(&self, key: &str) -> CommandResult<HostStatus> {
+        if key == "host" {
+            return Err("The host cannot be removed from their own table.".to_owned());
+        }
+        let guard = lock(&self.host)?;
+        let host = guard
+            .as_ref()
+            .ok_or_else(|| "not hosting a table".to_owned())?;
+        let removed = {
+            let mut seats = host
+                .players
+                .lock()
+                .map_err(|_| "player list poisoned".to_owned())?;
+            // A removed guest's name is held for a minute, as when they
+            // leave: guest notes are matched by name.
+            for name in server::guest_names_of(&seats, key) {
+                host.roster.hold_name(&name);
+            }
+            server::remove_person(&mut seats, key)
+        };
+        if removed == 0 {
+            return Err("They have already left the table.".to_owned());
+        }
+        // Nothing stays shown to someone who is not there.
+        host.spotlight.send_if_modified(|s| {
+            if s.to.as_deref() != Some(key) {
+                return false;
+            }
+            s.seq += 1;
+            s.element = None;
+            s.to = None;
+            true
+        });
+        // Their sockets notice on the roster's next publish and close.
+        host.roster.wake();
         Ok(host.status())
     }
 
@@ -257,18 +347,36 @@ impl TableState {
             p.player_id = Some(record.id.clone());
             p.name = record.name.clone();
             p.gm = record.gm;
+            // A new person on this seat: commands sent as the old one are
+            // refused from now on.
+            p.epoch += 1;
         }
+        // The registry was saved before the seat changed; rebuild from both.
+        host.roster.wake();
+        // Wake its sockets even if the roster looks the same (re-paired as
+        // the same player): the new epoch must reach them with a snapshot.
+        host.messages.wake();
         Ok(host.status())
     }
 }
 
-/// Shows an element on every player's screen (`None` clears the spotlight).
+/// Shows an element on every player's screen, or only to `to` (a roster
+/// key); `None` clears the spotlight.
 #[tauri::command]
 pub fn table_spotlight(
+    app: AppHandle,
     table: State<'_, TableState>,
     id: Option<String>,
+    to: Option<String>,
 ) -> CommandResult<HostStatus> {
-    table.set_spotlight(id)
+    table.set_spotlight(&app.state::<AppState>(), id, to)
+}
+
+/// Takes a person (by roster key) away from the table. The hosting window
+/// only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub fn table_remove_person(table: State<'_, TableState>, key: String) -> CommandResult<HostStatus> {
+    table.remove_person(&key)
 }
 
 #[tauri::command]
@@ -291,6 +399,96 @@ pub fn table_players(app: AppHandle) -> CommandResult<Vec<players::PlayerRecord>
 #[tauri::command]
 pub fn table_host_status(table: State<'_, TableState>) -> CommandResult<Option<HostStatus>> {
     table.host_status()
+}
+
+// ---- Messages (the hosting window) ------------------------------------------
+
+fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option<Host>>> {
+    let guard = lock(&table.host)?;
+    if guard.is_none() {
+        return Err("not hosting a table".to_owned());
+    }
+    Ok(guard)
+}
+
+/// The hosting GM sends a message. Only this window speaks as the host;
+/// none of these commands is reachable from `/api/gm/call`.
+#[tauri::command]
+pub fn table_send_message(
+    table: State<'_, TableState>,
+    to: String,
+    cid: Option<String>,
+    text: String,
+    client_id: String,
+) -> CommandResult<server::messages::ChatAck> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    Ok(host.messages.send(
+        0,
+        server::messages::HOST_KEY,
+        server::messages::Outgoing {
+            to: &to,
+            cid: cid.as_deref(),
+            client_id: &client_id,
+            text: &text,
+        },
+        std::time::Instant::now(),
+        server::messages::unix_now(),
+    ))
+}
+
+#[tauri::command]
+pub fn table_set_typing(table: State<'_, TableState>, to: String, on: bool) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.messages.typing(
+        0,
+        server::messages::HOST_KEY,
+        &to,
+        on,
+        std::time::Instant::now(),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    let mut view = lock(&host.host_seen)?;
+    host.messages.seen(
+        &mut view,
+        server::messages::HOST_KEY,
+        &cid,
+        seq,
+        std::time::Instant::now(),
+    );
+    Ok(())
+}
+
+/// Whether players may message each other (the GM always may, and may
+/// always be messaged).
+#[tauri::command]
+pub fn table_message_rules(
+    table: State<'_, TableState>,
+    players_may_message: bool,
+) -> CommandResult<server::messages::MessageRules> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    let rules = server::messages::MessageRules {
+        players_may_message,
+    };
+    host.messages.set_rules(rules);
+    Ok(rules)
+}
+
+/// The hosting GM's conversations, typing and rules as they are now; the
+/// `table://chats` event then carries what changes.
+#[tauri::command]
+pub fn table_chats(table: State<'_, TableState>) -> CommandResult<server::messages::ChatFrame> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    Ok(host.messages.host_snapshot(std::time::Instant::now()))
 }
 
 // ---- Discovery ------------------------------------------------------------
@@ -392,6 +590,20 @@ pub async fn table_update_note(
     session(&table)?.update_note(&id, &input).await
 }
 
+/// This window's user went idle, or came back: shown to everyone at the
+/// table. Hosting, it is the GM's own status; joined, it goes to the host.
+#[tauri::command]
+pub async fn table_report_presence(table: State<'_, TableState>, away: bool) -> CommandResult<()> {
+    if let Some(host) = lock(&table.host)?.as_ref() {
+        host.roster.set_host_away(away);
+    }
+    let joined = lock(&table.client)?.clone();
+    if let Some(session) = joined {
+        session.report_presence(away).await?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn table_delete_note(table: State<'_, TableState>, id: String) -> CommandResult<()> {
     session(&table)?.delete_note(&id).await
@@ -404,6 +616,13 @@ pub async fn table_fetch_asset(
 ) -> CommandResult<tauri::ipc::Response> {
     let bytes = session(&table)?.asset(&path).await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Sends one message command (send, typing, seen) on the joined table's
+/// live socket.
+#[tauri::command]
+pub async fn table_live_send(table: State<'_, TableState>, command: Value) -> CommandResult<()> {
+    session(&table)?.send_live(&command).await
 }
 
 #[tauri::command]

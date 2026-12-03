@@ -23,6 +23,8 @@ my-campaign/
     docs/players-handbook.pdf documents
   conversations/
     3f2b…e91.json             saved assistant conversations
+  .trash/
+    location/old-mill.md      recently deleted elements, kept 30 days
 ```
 
 File names come from the element's name when it is created and do not change on rename; links use the id, not the name, so nothing breaks. The kind comes from the `type` line in the file, not from the folder it sits in: to turn a journal entry into an encounter, change its kind in the app (the kind label above the name), which rewrites `type` and moves the file, or edit the `type` line yourself.
@@ -76,6 +78,10 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 ## Assistant conversations
 
 `conversations/` holds one JSON file per [assistant](assistant.md) conversation: its title and dates, the chat as you saw it, and the exact transcript sent to Anthropic, which the app replays when you reopen it. They are GM-only and never shown to players. Deleting a file removes that conversation from the list; the rest of the campaign does not depend on them. If you keep the campaign in git and do not want them tracked, add `conversations/` to your `.gitignore`.
+
+## Recently deleted
+
+Deleting an element moves its Markdown file to `.trash/` without changing its contents. A sibling `.md.json` file records when it was deleted and where it came from. **Recently deleted** in the app lists these files and restores them with their ids, fields and notes intact. Anything deleted more than 30 days ago is removed when the campaign is opened. The folder is never searched or shown to players. If you keep the campaign in git, you may want `.trash/` in your `.gitignore`.
 
 ## Backups and cloud drives
 

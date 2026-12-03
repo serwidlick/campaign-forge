@@ -6,6 +6,7 @@ import {
   GmOnPhoneScreen,
   PlayerWelcomeScreen,
 } from "@/features/table/PlayerWelcomeScreen";
+import { PresenceBar } from "@/features/table/PresenceBar";
 import { RemoteGmScreen } from "@/features/table/RemoteGmScreen";
 import { TableScreen } from "@/features/table/TableScreen";
 import { WebJoinScreen } from "@/features/table/WebJoinScreen";
@@ -45,19 +46,21 @@ export default function App() {
   // table; otherwise, the way to find one.
   if (isMobile) {
     return (
-      <div className="mobile-safe-area flex h-full flex-col">
-        <div className="min-h-0 flex-1">
-          {session ? (
-            session.gm ? (
-              <GmOnPhoneScreen />
+      <PresenceBar>
+        <div className="mobile-safe-area flex h-full flex-col">
+          <div className="min-h-0 flex-1">
+            {session ? (
+              session.gm ? (
+                <GmOnPhoneScreen />
+              ) : (
+                <TableScreen />
+              )
             ) : (
-              <TableScreen />
-            )
-          ) : (
-            <PlayerWelcomeScreen />
-          )}
+              <PlayerWelcomeScreen />
+            )}
+          </div>
         </div>
-      </div>
+      </PresenceBar>
     );
   }
 
@@ -78,9 +81,11 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-full flex-col">
-      <UpdateBanner />
-      <div className="min-h-0 flex-1">{screen}</div>
-    </div>
+    <PresenceBar>
+      <div className="flex h-full flex-col">
+        <UpdateBanner />
+        <div className="min-h-0 flex-1">{screen}</div>
+      </div>
+    </PresenceBar>
   );
 }

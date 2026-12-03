@@ -43,7 +43,28 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Lint PR commits
-        run: pnpm exec commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }} --verbose
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_BASE_REF" != master ]]; then
+            pnpm exec commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
+            exit
+          fi
+
+          commits=$(git rev-list "$BASE_SHA..$HEAD_SHA")
+          for commit in $commits; do
+            case "$commit" in
+              # Two already-published squash commits have invalid messages.
+              # Keep these exceptions tied to their exact hashes.
+              d48c3705e26cd704733bba53c699bbce68058032|49c86e5b51e3bf8f585c0275158f808ed16e23d8)
+                echo "Skipping historical commit $commit"
+                continue
+                ;;
+            esac
+            git show -s --format=%B "$commit" | pnpm exec commitlint --verbose
+          done
 
   frontend:
     name: typecheck + lint + build${{ github.event.action == 'edited' && !github.event.changes.base && ' (metadata edit)' || '' }}

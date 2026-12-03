@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="scroll-gutter">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,6 +9,7 @@
       content="How to use Campaign Forge: the world bible, character sheets, maps, sessions, the timeline, playing at the table from laptops and phones, the assistant, importing a PDF, your files."
     />
     <link rel="icon" href="../icon.png" />
+    <link rel="stylesheet" href="../scrollbars.css" />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
     <style>
       :root {
@@ -206,6 +207,7 @@
         nav {
           position: static;
           max-height: none;
+          overflow: visible;
           border-right: 0;
           border-bottom: 1px solid var(--ink-800);
           padding-bottom: 16px;
@@ -218,7 +220,7 @@
   </head>
   <body>
     <div class="shell">
-      <nav>
+      <nav class="scroll-gutter">
         <a class="brand" href="../"
           ><img src="../icon.png" alt="" />Campaign Forge</a
         >

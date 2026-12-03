@@ -5,20 +5,32 @@ import {
   ChevronLeft,
   Eye,
   FileUp,
+  Library,
+  Map as MapIcon,
   Radio,
   Waypoints,
   Plus,
   Search,
   Sparkles,
+  Swords,
+  Trash2,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 
 import { Button } from "@/components/Button";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
-import { ToolbarButton } from "@/components/ToolbarButton";
 import { AgentPane } from "@/features/agent/AgentPane";
 import { GraphPanel } from "@/features/graph/GraphPanel";
 import { JournalList } from "@/features/journal/JournalList";
@@ -28,6 +40,7 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
 import { HostPanel } from "@/features/table/HostPanel";
+import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { Charactermancer5e } from "@/features/templates/Charactermancer5e";
 import type { Sheet5e } from "@/features/templates/dnd5e-model";
 import { rulesOf } from "@/features/templates/rulesets";
@@ -49,12 +62,14 @@ import {
   type CharacterRole,
   type ElementSummary,
   type ListFilter,
+  type SearchHit,
 } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementEditorFor } from "./ElementEditorFor";
 import { OverviewPanel } from "./OverviewPanel";
+import { TrashList } from "./TrashList";
 
 // Numbers in react-resizable-panels v4 are pixels; strings without units are
 // percentages. Pixels suit sidebars, which should not scale with the window.
@@ -64,6 +79,7 @@ const SEPARATOR_CLASS =
 export function BibleScreen() {
   const campaign = useCampaignStore((s) => s.campaign);
   const elements = useCampaignStore((s) => s.elements);
+  const trash = useCampaignStore((s) => s.trash);
   const selectedId = useCampaignStore((s) => s.selectedId);
   const selected = useCampaignStore((s) => s.selected);
   const revisions = useCampaignStore((s) => s.revisions);
@@ -84,7 +100,7 @@ export function BibleScreen() {
   const [mancerName, setMancerName] = useState<string | null>(null);
   const rules = rulesOf(campaign);
   const [view, setView] = useState<
-    "elements" | "timeline" | "graph" | "journal" | "table" | "import"
+    "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
   >("elements");
   const hosting = useTableStore((s) => s.hosting);
   const stopHosting = useTableStore((s) => s.stopHosting);
@@ -94,6 +110,17 @@ export function BibleScreen() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
+  const openCharacter = useCallback(
+    (id: string) => {
+      setView("elements");
+      void select(id);
+    },
+    [select],
+  );
+  const readerRef = useTableCharacterShortcuts<HTMLDivElement>(
+    campaign && !playerPreview ? "gm" : null,
+    openCharacter,
+  );
   const registry = playersOf(campaign);
   const previewPlayer = registry.find((p) => p.id === previewAs);
   // The preview reads through the same Rust sanitiser as the table server.
@@ -198,6 +225,51 @@ export function BibleScreen() {
     return sortForList(filtered, filter?.kind ?? null);
   }, [elements, filter, query]);
 
+  // Words in the notes themselves: the storage layer reads every body, so
+  // this is asked once the GM pauses typing rather than on every keystroke.
+  // It works offline and without the assistant.
+  const [bodyHits, setBodyHits] = useState<SearchHit[]>([]);
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      storage
+        .searchElements(q, 100)
+        .then((hits) => {
+          if (!cancelled) setBodyHits(hits);
+        })
+        .catch(() => {
+          /* the error banner already reports storage failures */
+        });
+    }, BODY_SEARCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, elements]);
+
+  // Entries the list above missed: the phrase is only in their notes. The
+  // kind filter still applies, and anything already listed by name or tag
+  // is not repeated. Hits answer the query as it was when they were asked
+  // for, so while a newer search is in flight only the excerpts that still
+  // contain the phrase are shown.
+  const noteHits = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const listed = new Set(visible.map((e) => e.id));
+    const byId = new Map(elements.map((e) => [e.id, e]));
+    const out: { element: ElementSummary; snippet: string }[] = [];
+    for (const hit of bodyHits) {
+      if (listed.has(hit.id)) continue;
+      if (!hit.snippet.toLowerCase().includes(needle)) continue;
+      const element = byId.get(hit.id);
+      if (!element || !matchesFilter(element, filter)) continue;
+      out.push({ element, snippet: hit.snippet });
+    }
+    return out;
+  }, [bodyHits, visible, elements, filter, query]);
+
   const creatingKind = filter?.kind ?? newKind;
   // Inside the player characters or NPCs list the role is implied; on
   // "Everything" or "Characters" a new character is an NPC unless chosen.
@@ -272,450 +344,603 @@ export function BibleScreen() {
     );
   }
 
+  // The rail's Bible button covers the element list, except the two kinds
+  // that have rail buttons of their own.
+  const listKind = view === "elements" ? filter?.kind : undefined;
+  const bibleActive =
+    view === "import" ||
+    (view === "elements" && listKind !== "map" && listKind !== "encounter");
+  const seated = hosting?.players.length ?? 0;
+
   return (
     <div className="flex h-full flex-col">
       <ErrorBanner />
-      <Group orientation="horizontal" className="flex-1">
-        {/* ---- Kinds sidebar ---------------------------------------- */}
-        <Panel
-          defaultSize={230}
-          minSize={190}
-          maxSize={380}
-          className="flex flex-col bg-ink-900"
-        >
-          <header className="border-b border-ink-800 px-3 py-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (remoteGm) {
-                  void leaveTable();
-                  return;
-                }
-                void stopHosting();
-                closeCampaign();
-              }}
-              className="flex items-center gap-1 text-xs text-ink-400 hover:text-ink-200"
-            >
-              <ChevronLeft size={14} /> {remoteGm ? "Leave table" : "Campaigns"}
-            </button>
-            <h1 className="mt-1 truncate font-serif text-lg font-semibold">
-              {campaign.name}
-            </h1>
-            {campaign.system && (
-              <p className="text-xs text-ink-400">{campaign.system}</p>
-            )}
-          </header>
-          <nav className="flex-1 overflow-y-auto px-2 py-2">
-            <button
-              type="button"
-              onClick={() => setView("timeline")}
-              className={`mb-2 flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${
-                view === "timeline"
-                  ? "bg-ink-700/60 text-ink-100"
-                  : "text-ink-300 hover:bg-ink-800"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <CalendarDays size={14} className="text-ember-400" />
-                Timeline
-              </span>
-              <span className="text-xs text-ink-500">{datedCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("graph")}
-              className={`mb-2 flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${
-                view === "graph"
-                  ? "bg-ink-700/60 text-ink-100"
-                  : "text-ink-300 hover:bg-ink-800"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Waypoints size={14} className="text-ember-400" />
-                Graph
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("journal")}
-              className={`mb-2 flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${
-                view === "journal"
-                  ? "bg-ink-700/60 text-ink-100"
-                  : "text-ink-300 hover:bg-ink-800"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <BookOpen size={14} className="text-ember-400" />
-                Journal
-              </span>
-              <span className="text-xs text-ink-500">
-                {elements.filter((e) => e.type === "journal").length}
-              </span>
-            </button>
-            <KindRow
-              label="Everything"
-              count={elements.length}
-              active={view === "elements" && filter === null}
-              onClick={() => showList(null)}
-            />
-            {ELEMENT_FAMILIES.map((family) => (
-              <div key={family.id} className="mt-3">
-                <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
-                  {family.label}
-                </div>
-                {ELEMENT_KINDS.filter((k) => k.family === family.id)
-                  .flatMap((k) => filtersForKind(k.id))
-                  .map((f) => (
-                    <KindRow
-                      key={filterKey(f)}
-                      label={filterNames(f).plural}
-                      count={counts.get(filterKey(f)) ?? 0}
-                      active={
-                        view === "elements" &&
-                        filter !== null &&
-                        filterKey(filter) === filterKey(f)
-                      }
-                      onClick={() => showList(f)}
-                    />
-                  ))}
-              </div>
-            ))}
-          </nav>
-          <footer className="relative grid grid-cols-4 gap-0.5 border-t border-ink-800 px-1 py-1.5">
-            <ToolbarButton
-              label="Table"
-              icon={<Radio size={16} />}
-              title={
-                remoteGm
-                  ? "The table, hosted by the other machine"
-                  : hosting
-                    ? `Hosting a table · code ${hosting.code}`
-                    : "Host a table"
-              }
-              pressed={view === "table"}
-              tone={hosting ? "live" : "default"}
-              onClick={() =>
-                setView((v) => (v === "table" ? "elements" : "table"))
-              }
-            />
-            <ToolbarButton
-              label="Preview"
-              icon={<Eye size={16} />}
-              title={`Preview as a player (${sharedCount} shared)`}
-              onClick={() => setPlayerPreview(true)}
-            />
-            <ToolbarButton
-              label="Assistant"
-              icon={<Sparkles size={16} />}
-              title={agentOpen ? "Hide assistant" : "Show assistant"}
-              pressed={agentOpen}
-              tone={agentOpen ? "accent" : "default"}
-              onClick={toggleAgent}
-            />
-            <ThemePicker variant="tile" placement="above-fill" />
-          </footer>
-        </Panel>
+      <div className="flex min-h-0 flex-1">
+        {/* ---- Rail ---------------------------------------------------- */}
+        <Rail label="Workspace">
+          <RailButton
+            label="World bible"
+            icon={<Library size={18} />}
+            active={bibleActive}
+            onClick={() => setView("elements")}
+          />
+          <RailButton
+            label="Maps"
+            icon={<MapIcon size={18} />}
+            active={listKind === "map"}
+            onClick={() => showList({ kind: "map" })}
+          />
+          <RailButton
+            label="Timeline"
+            icon={<CalendarDays size={18} />}
+            title={`Timeline · ${datedCount} dated`}
+            active={view === "timeline"}
+            onClick={() => setView("timeline")}
+          />
+          <RailButton
+            label="Graph"
+            icon={<Waypoints size={18} />}
+            active={view === "graph"}
+            onClick={() => setView("graph")}
+          />
+          <RailButton
+            label="Journal"
+            icon={<BookOpen size={18} />}
+            active={view === "journal"}
+            onClick={() => setView("journal")}
+          />
+          <RailButton
+            label="Encounters"
+            icon={<Swords size={18} />}
+            active={listKind === "encounter"}
+            onClick={() => showList({ kind: "encounter" })}
+          />
+          <RailDivider />
+          <RailButton
+            label="Table"
+            icon={<Radio size={18} />}
+            title={
+              remoteGm
+                ? "The table, hosted by the other machine"
+                : hosting
+                  ? `Hosting a table · code ${hosting.code} · ${seated} seated`
+                  : "Host a table"
+            }
+            active={view === "table"}
+            tone={hosting ? "live" : "default"}
+            badge={hosting ? seated : undefined}
+            onClick={() =>
+              setView((v) => (v === "table" ? "elements" : "table"))
+            }
+          />
+          <RailButton
+            label="Assistant"
+            icon={<Sparkles size={18} />}
+            title={agentOpen ? "Hide assistant" : "Show assistant"}
+            active={agentOpen}
+            tone={agentOpen ? "accent" : "default"}
+            onClick={toggleAgent}
+          />
+          <RailSpacer />
+          <RailButton
+            label="Preview"
+            icon={<Eye size={18} />}
+            title={`Preview as a player (${sharedCount} shared)`}
+            onClick={() => setPlayerPreview(true)}
+          />
+          <ThemePicker variant="rail" placement="right-end" />
+        </Rail>
 
-        <Separator className={SEPARATOR_CLASS} />
-
-        {/* ---- Element list ----------------------------------------- */}
-        <Panel
-          defaultSize={300}
-          minSize={210}
-          maxSize={520}
-          className="flex flex-col bg-ink-850"
-        >
-          {view === "journal" ? (
-            <JournalList selectedId={selectedId} />
-          ) : view === "timeline" ? (
-            <TimelineList
-              selectedId={selectedId}
-              calendarOpen={calendarOpen}
-              onOpenCalendar={() => setCalendarOpen((v) => !v)}
-            />
-          ) : (
-            <>
-              <div className="flex items-center gap-2 border-b border-ink-800 px-3 py-2">
-                <div className="flex flex-1 items-center gap-2 rounded-md bg-ink-900 px-2 py-1.5">
-                  <Search size={14} className="text-ink-500" />
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={
-                      filter
-                        ? `Search ${lower(filterNames(filter).plural)}…`
-                        : "Search…"
-                    }
-                    className="w-full bg-transparent text-sm text-ink-100 outline-none placeholder:text-ink-600"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  onClick={openNewForm}
-                  aria-label="New element"
-                >
-                  <Plus size={14} /> New
-                </Button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setView((v) => (v === "import" ? "elements" : "import"))
+        <Group orientation="horizontal" className="min-w-0 flex-1">
+          {/* ---- Kinds sidebar ---------------------------------------- */}
+          <Panel
+            defaultSize={230}
+            minSize={190}
+            maxSize={380}
+            className="flex flex-col bg-ink-900"
+          >
+            <header className="border-b border-ink-800 px-3 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (remoteGm) {
+                    void leaveTable();
+                    return;
                   }
-                  title="Import a PDF and build elements from it"
-                  aria-label="Import a PDF"
-                  aria-pressed={view === "import"}
-                  className={`rounded-md p-1.5 transition-colors ${
-                    view === "import"
-                      ? "bg-ember-500/25 text-ember-200"
-                      : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                  }`}
-                >
-                  <FileUp size={14} />
-                </button>
-              </div>
-
-              {newName !== null && (
-                <form
-                  onSubmit={handleCreate}
-                  className="border-b border-ink-800 px-3 py-2"
-                >
-                  {filter ? (
-                    <p className="mb-1 text-[11px] text-ink-400">
-                      New {lower(filterNames(filter).label)}
-                    </p>
-                  ) : (
-                    <label className="mb-2 block text-[11px] text-ink-400">
-                      What are you creating?
-                      <select
-                        autoFocus
-                        value={newKind}
-                        onChange={(e) => setNewKind(e.target.value)}
-                        onKeyDown={(e) =>
-                          e.key === "Escape" && setNewName(null)
+                  void stopHosting();
+                  closeCampaign();
+                }}
+                className="flex items-center gap-1 text-xs text-ink-400 hover:text-ink-200"
+              >
+                <ChevronLeft size={14} />{" "}
+                {remoteGm ? "Leave table" : "Campaigns"}
+              </button>
+              <h1 className="mt-1 truncate font-serif text-lg font-semibold">
+                {campaign.name}
+              </h1>
+              {campaign.system && (
+                <p className="text-xs text-ink-400">{campaign.system}</p>
+              )}
+            </header>
+            <nav className="flex-1 overflow-y-auto px-2 py-2">
+              <KindRow
+                label="Everything"
+                count={elements.length}
+                active={view === "elements" && filter === null}
+                onClick={() => showList(null)}
+              />
+              {ELEMENT_FAMILIES.map((family) => (
+                <div key={family.id} className="mt-3">
+                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
+                    {family.label}
+                  </div>
+                  {ELEMENT_KINDS.filter((k) => k.family === family.id)
+                    .flatMap((k) => filtersForKind(k.id))
+                    .map((f) => (
+                      <KindRow
+                        key={filterKey(f)}
+                        label={filterNames(f).plural}
+                        count={counts.get(filterKey(f)) ?? 0}
+                        active={
+                          view === "elements" &&
+                          filter !== null &&
+                          filterKey(filter) === filterKey(f)
                         }
-                        className="mt-1 w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-sm text-ink-100 outline-none focus:border-ember-500"
-                      >
-                        {ELEMENT_FAMILIES.map((family) => (
-                          <optgroup key={family.id} label={family.label}>
-                            {ELEMENT_KINDS.filter(
-                              (k) => k.family === family.id,
-                            ).map((k) => (
-                              <option key={k.id} value={k.id}>
-                                {k.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <input
-                    autoFocus={filter !== null}
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    onKeyDown={(e) => e.key === "Escape" && setNewName(null)}
-                    placeholder="Name"
-                    className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-sm outline-none focus:border-ember-500"
-                  />
-                  {characterChoice ? (
-                    <div className="mt-2 space-y-1.5">
-                      {filter?.role !== "pc" && (
-                        <CreateChoice
-                          label="NPC"
-                          blurb="A person in the world, with a light sheet."
-                          disabled={!newName.trim()}
-                          onClick={() => void createCharacter("npc")}
-                        />
-                      )}
-                      <CreateChoice
-                        label="Character sheet"
-                        blurb="A blank player sheet to fill in by hand."
-                        disabled={!newName.trim()}
-                        onClick={() => void createCharacter("pc")}
+                        onClick={() => showList(f)}
                       />
-                      <CreateChoice
-                        label="Charactermancer"
-                        blurb="Build a player character step by step."
-                        onClick={openCharactermancer}
-                      />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setNewName(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="mt-2 flex gap-2">
-                      <Button
-                        size="sm"
-                        type="submit"
-                        disabled={!newName.trim()}
-                      >
-                        Create
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setNewName(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  )}
-                </form>
-              )}
-
-              <ul className="flex-1 overflow-y-auto py-1">
-                {visible.length === 0 && (
-                  <li className="px-4 py-6 text-center text-sm text-ink-500">
-                    {elements.length === 0
-                      ? "Nothing here yet. Create your first element."
-                      : "No matches."}
-                  </li>
-                )}
-                {visible.map((e) => (
-                  <li key={e.id}>
-                    <button
-                      type="button"
-                      onClick={(ev) =>
-                        void navigate(e.id, { pane: ev.ctrlKey || ev.metaKey })
-                      }
-                      title="Click to open · Ctrl+click to open beside the current element"
-                      className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                        e.id === selectedId
-                          ? "bg-ink-700/60"
-                          : "hover:bg-ink-800"
-                      }`}
-                    >
-                      <Portrait
-                        path={portraitOf(e)}
-                        name={e.name}
-                        kind={e.type}
-                        size={30}
-                        scope="local"
-                        load={storage.readAsset}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-sm text-ink-100">
-                          <span className="truncate">{displayName(e)}</span>
-                          {isShared(e) && (
-                            <span
-                              title="Shared with players"
-                              className="shrink-0 text-ember-400/80"
-                            >
-                              <Eye size={12} />
-                            </span>
-                          )}
-                        </div>
-                        <div className="truncate text-[11px] text-ink-500">
-                          {elementLabel(e)}
-                          {e.tags.length > 0 && <> · {e.tags.join(", ")}</>}
-                        </div>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </Panel>
-
-        <Separator className={SEPARATOR_CLASS} />
-
-        {/* ---- Editor and side columns -------------------------------- */}
-        <Panel minSize={420} className="flex flex-col bg-ink-950">
-          <Group orientation="horizontal" className="h-full">
-            <Panel minSize={360} className="flex flex-col">
-              {view === "table" ? (
-                <HostPanel
-                  onClose={() => setView("elements")}
-                  onPreview={() => setPlayerPreview(true)}
-                />
-              ) : view === "graph" ? (
-                <GraphPanel />
-              ) : view === "import" ? (
-                <ImportPdfPanel onClose={() => setView("elements")} />
-              ) : calendarOpen && view === "timeline" ? (
-                <CalendarSettings onClose={() => setCalendarOpen(false)} />
-              ) : view === "elements" && filter === null && !selected ? (
-                <OverviewPanel onNew={startNew} />
-              ) : selected ? (
-                <ElementEditorFor
-                  key={`${selected.id}:${revisions[selected.id] ?? 0}`}
-                  element={selected}
-                />
-              ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-1 text-sm text-ink-600">
-                  <span>Select an element, or create one.</span>
-                  <span className="text-xs text-ink-700">
-                    Ctrl+click opens an element beside the current one.
-                  </span>
+                    ))}
                 </div>
-              )}
-            </Panel>
-            {paneIds.map((id) => {
-              const el = loaded[id];
-              const summary = elements.find((e) => e.id === id);
-              return (
-                <Fragment key={id}>
-                  <Separator className={SEPARATOR_CLASS} />
-                  <Panel minSize={320} className="flex flex-col">
-                    <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
-                      <span className="text-ink-500">
-                        {kindById((summary ?? el)?.type ?? "").label}
-                      </span>
-                      <span className="truncate text-ink-200">
-                        {(summary ?? el)?.name ?? "…"}
-                      </span>
-                      <span className="flex-1" />
-                      <button
-                        type="button"
-                        onClick={() => void promotePane(id)}
-                        title="Swap into the main column"
-                        aria-label="Swap into the main column"
-                        className="rounded p-1 text-ink-500 hover:bg-ink-800 hover:text-ink-200"
-                      >
-                        <ArrowLeftToLine size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => closePane(id)}
-                        title="Close column"
-                        aria-label="Close column"
-                        className="rounded p-1 text-ink-500 hover:bg-ink-800 hover:text-ink-200"
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                    {el ? (
-                      <ElementEditorFor
-                        key={`${id}:${revisions[id] ?? 0}`}
-                        element={el}
-                      />
+              ))}
+              <div className="mt-3 border-t border-ink-800 pt-3">
+                <KindRow
+                  label={
+                    <span className="flex items-center gap-1.5">
+                      <Trash2 size={13} /> Recently deleted
+                    </span>
+                  }
+                  count={trash.length}
+                  active={view === "trash"}
+                  onClick={() => setView("trash")}
+                />
+              </div>
+            </nav>
+          </Panel>
+
+          <Separator className={SEPARATOR_CLASS} />
+
+          {/* ---- Element list ----------------------------------------- */}
+          <Panel
+            defaultSize={300}
+            minSize={210}
+            maxSize={520}
+            className="flex flex-col bg-ink-850"
+          >
+            {view === "trash" ? (
+              <TrashList />
+            ) : view === "journal" ? (
+              <JournalList selectedId={selectedId} />
+            ) : view === "timeline" ? (
+              <TimelineList
+                selectedId={selectedId}
+                calendarOpen={calendarOpen}
+                onOpenCalendar={() => setCalendarOpen((v) => !v)}
+              />
+            ) : (
+              <>
+                <div className="flex items-center gap-2 border-b border-ink-800 px-3 py-2">
+                  <div className="flex flex-1 items-center gap-2 rounded-md bg-ink-900 px-2 py-1.5">
+                    <Search size={14} className="text-ink-500" />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={
+                        filter
+                          ? `Search ${lower(filterNames(filter).plural)}…`
+                          : "Search…"
+                      }
+                      className="w-full bg-transparent text-sm text-ink-100 outline-none placeholder:text-ink-600"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={openNewForm}
+                    aria-label="New element"
+                  >
+                    <Plus size={14} /> New
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setView((v) => (v === "import" ? "elements" : "import"))
+                    }
+                    title="Import a PDF and build elements from it"
+                    aria-label="Import a PDF"
+                    aria-pressed={view === "import"}
+                    className={`rounded-md p-1.5 transition-colors ${
+                      view === "import"
+                        ? "bg-ember-500/25 text-ember-200"
+                        : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
+                    }`}
+                  >
+                    <FileUp size={14} />
+                  </button>
+                </div>
+
+                {newName !== null && (
+                  <form
+                    onSubmit={handleCreate}
+                    className="border-b border-ink-800 px-3 py-2"
+                  >
+                    {filter ? (
+                      <p className="mb-1 text-[11px] text-ink-400">
+                        New {lower(filterNames(filter).label)}
+                      </p>
                     ) : (
-                      <div className="flex flex-1 items-center justify-center text-xs text-ink-600">
-                        Loading…
+                      <label className="mb-2 block text-[11px] text-ink-400">
+                        What are you creating?
+                        <select
+                          autoFocus
+                          value={newKind}
+                          onChange={(e) => setNewKind(e.target.value)}
+                          onKeyDown={(e) =>
+                            e.key === "Escape" && setNewName(null)
+                          }
+                          className="mt-1 w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-sm text-ink-100 outline-none focus:border-ember-500"
+                        >
+                          {ELEMENT_FAMILIES.map((family) => (
+                            <optgroup key={family.id} label={family.label}>
+                              {ELEMENT_KINDS.filter(
+                                (k) => k.family === family.id,
+                              ).map((k) => (
+                                <option key={k.id} value={k.id}>
+                                  {k.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <input
+                      autoFocus={filter !== null}
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && setNewName(null)}
+                      placeholder="Name"
+                      className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-sm outline-none focus:border-ember-500"
+                    />
+                    {characterChoice ? (
+                      <div className="mt-2 space-y-1.5">
+                        {filter?.role !== "pc" && (
+                          <CreateChoice
+                            label="NPC"
+                            blurb="A person in the world, with a light sheet."
+                            disabled={!newName.trim()}
+                            onClick={() => void createCharacter("npc")}
+                          />
+                        )}
+                        <CreateChoice
+                          label="Character sheet"
+                          blurb="A blank player sheet to fill in by hand."
+                          disabled={!newName.trim()}
+                          onClick={() => void createCharacter("pc")}
+                        />
+                        <CreateChoice
+                          label="Charactermancer"
+                          blurb="Build a player character step by step."
+                          onClick={openCharactermancer}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setNewName(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="mt-2 flex gap-2">
+                        <Button
+                          size="sm"
+                          type="submit"
+                          disabled={!newName.trim()}
+                        >
+                          Create
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setNewName(null)}
+                        >
+                          Cancel
+                        </Button>
                       </div>
                     )}
-                  </Panel>
-                </Fragment>
-              );
-            })}
-          </Group>
-        </Panel>
+                  </form>
+                )}
 
-        {/* ---- Assistant --------------------------------------------- */}
-        {agentOpen && (
-          <>
-            <Separator className={SEPARATOR_CLASS} />
-            <Panel defaultSize={380} minSize={300} maxSize={640}>
-              <AgentPane onClose={toggleAgent} />
-            </Panel>
-          </>
-        )}
-      </Group>
+                <ul className="flex-1 overflow-y-auto py-1">
+                  {visible.length === 0 && noteHits.length === 0 && (
+                    <li className="px-4 py-6 text-center text-sm text-ink-500">
+                      {elements.length === 0
+                        ? "Nothing here yet. Create your first element."
+                        : "No matches."}
+                    </li>
+                  )}
+                  {visible.map((e) => (
+                    <li key={e.id}>
+                      <button
+                        type="button"
+                        onClick={(ev) =>
+                          void navigate(e.id, {
+                            pane: ev.ctrlKey || ev.metaKey,
+                          })
+                        }
+                        title="Click to open · Ctrl+click to open beside the current element"
+                        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+                          e.id === selectedId
+                            ? "bg-ink-700/60"
+                            : "hover:bg-ink-800"
+                        }`}
+                      >
+                        <Portrait
+                          path={portraitOf(e)}
+                          name={e.name}
+                          kind={e.type}
+                          size={30}
+                          scope="local"
+                          load={storage.readAsset}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
+                            <span className="truncate">{displayName(e)}</span>
+                            {isShared(e) && (
+                              <span
+                                title="Shared with players"
+                                className="shrink-0 text-ember-400/80"
+                              >
+                                <Eye size={12} />
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-ink-500">
+                            {elementLabel(e)}
+                            {e.tags.length > 0 && <> · {e.tags.join(", ")}</>}
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                  {noteHits.length > 0 && (
+                    <li
+                      className="mt-2 border-t border-ink-800 px-4 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600"
+                      aria-label="Matches in notes"
+                    >
+                      In notes
+                    </li>
+                  )}
+                  {noteHits.map(({ element: e, snippet }) => (
+                    <li key={e.id}>
+                      <button
+                        type="button"
+                        onClick={(ev) =>
+                          void navigate(e.id, {
+                            pane: ev.ctrlKey || ev.metaKey,
+                          })
+                        }
+                        title="Click to open · Ctrl+click to open beside the current element"
+                        className={`flex w-full items-start gap-3 px-4 py-2 text-left transition-colors ${
+                          e.id === selectedId
+                            ? "bg-ink-700/60"
+                            : "hover:bg-ink-800"
+                        }`}
+                      >
+                        <Portrait
+                          path={portraitOf(e)}
+                          name={e.name}
+                          kind={e.type}
+                          size={30}
+                          scope="local"
+                          load={storage.readAsset}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
+                            <span className="truncate">{displayName(e)}</span>
+                            <span className="shrink-0 text-[11px] text-ink-500">
+                              {elementLabel(e)}
+                            </span>
+                            {isShared(e) && (
+                              <span
+                                title="Shared with players"
+                                className="shrink-0 text-ember-400/80"
+                              >
+                                <Eye size={12} />
+                              </span>
+                            )}
+                          </div>
+                          <p className="line-clamp-2 text-[11px] leading-snug text-ink-400">
+                            {highlight(snippet, query)}
+                          </p>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Panel>
+
+          <Separator className={SEPARATOR_CLASS} />
+
+          {/* ---- Editor and side columns -------------------------------- */}
+          <Panel minSize={420} className="flex flex-col bg-ink-950">
+            {/* The table bar: where the table stands, and the player preview,
+              always in reach while running a session. */}
+            <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
+              <span className="truncate text-ink-400">
+                {view === "table"
+                  ? "Table"
+                  : view === "graph"
+                    ? "Graph"
+                    : view === "timeline"
+                      ? "Timeline"
+                      : view === "journal"
+                        ? "Journal"
+                        : view === "import"
+                          ? "Import a PDF"
+                          : view === "trash"
+                            ? "Recently deleted"
+                            : filter
+                              ? filterNames(filter).plural
+                              : "Everything"}
+              </span>
+              <span className="flex-1" />
+              {hosting ? (
+                <button
+                  type="button"
+                  onClick={() => setView("table")}
+                  title="Open the table"
+                  className="flex items-center gap-1.5 rounded-full bg-green-500/15 px-2.5 py-0.5 text-[11px] font-medium text-green-300 transition-colors hover:bg-green-500/25"
+                >
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-green-400"
+                  />
+                  Hosting · <span className="font-mono">{hosting.code}</span> ·{" "}
+                  {seated} {seated === 1 ? "player" : "players"}
+                </button>
+              ) : remoteGm ? (
+                <button
+                  type="button"
+                  onClick={() => setView("table")}
+                  className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] text-ink-300 transition-colors hover:bg-ink-700"
+                >
+                  At a table hosted elsewhere
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setView("table")}
+                  className="rounded-md px-2 py-0.5 text-[11px] text-ink-400 transition-colors hover:bg-ink-800 hover:text-ink-200"
+                >
+                  Host a table
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPlayerPreview(true)}
+                title={`Preview as a player (${sharedCount} shared)`}
+                className="flex items-center gap-1 rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+              >
+                <Eye size={12} /> Preview
+              </button>
+            </div>
+            <Group orientation="horizontal" className="min-h-0 flex-1">
+              <Panel
+                elementRef={readerRef}
+                role="region"
+                aria-label="Element reader"
+                tabIndex={-1}
+                minSize={360}
+                className="flex flex-col"
+              >
+                {view === "table" ? (
+                  <HostPanel
+                    onClose={() => setView("elements")}
+                    onPreview={() => setPlayerPreview(true)}
+                  />
+                ) : view === "graph" ? (
+                  <GraphPanel />
+                ) : view === "import" ? (
+                  <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : calendarOpen && view === "timeline" ? (
+                  <CalendarSettings onClose={() => setCalendarOpen(false)} />
+                ) : view === "elements" && filter === null && !selected ? (
+                  <OverviewPanel onNew={startNew} />
+                ) : selected ? (
+                  <ElementEditorFor
+                    key={`${selected.id}:${revisions[selected.id] ?? 0}`}
+                    element={selected}
+                  />
+                ) : view === "trash" ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-1 text-sm text-ink-600">
+                    <span>Restore an element and it opens here.</span>
+                    <span className="text-xs text-ink-700">
+                      Deleted elements keep their id, so links to them work
+                      again once restored.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-1 text-sm text-ink-600">
+                    <span>Select an element, or create one.</span>
+                    <span className="text-xs text-ink-700">
+                      Ctrl+click opens an element beside the current one.
+                    </span>
+                  </div>
+                )}
+              </Panel>
+              {paneIds.map((id) => {
+                const el = loaded[id];
+                const summary = elements.find((e) => e.id === id);
+                return (
+                  <Fragment key={id}>
+                    <Separator className={SEPARATOR_CLASS} />
+                    <Panel minSize={320} className="flex flex-col">
+                      <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
+                        <span className="text-ink-500">
+                          {kindById((summary ?? el)?.type ?? "").label}
+                        </span>
+                        <span className="truncate text-ink-200">
+                          {(summary ?? el)?.name ?? "…"}
+                        </span>
+                        <span className="flex-1" />
+                        <button
+                          type="button"
+                          onClick={() => void promotePane(id)}
+                          title="Swap into the main column"
+                          aria-label="Swap into the main column"
+                          className="rounded p-1 text-ink-500 hover:bg-ink-800 hover:text-ink-200"
+                        >
+                          <ArrowLeftToLine size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => closePane(id)}
+                          title="Close column"
+                          aria-label="Close column"
+                          className="rounded p-1 text-ink-500 hover:bg-ink-800 hover:text-ink-200"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                      {el ? (
+                        <ElementEditorFor
+                          key={`${id}:${revisions[id] ?? 0}`}
+                          element={el}
+                        />
+                      ) : (
+                        <div className="flex flex-1 items-center justify-center text-xs text-ink-600">
+                          Loading…
+                        </div>
+                      )}
+                    </Panel>
+                  </Fragment>
+                );
+              })}
+            </Group>
+          </Panel>
+
+          {/* ---- Assistant --------------------------------------------- */}
+          {agentOpen && (
+            <>
+              <Separator className={SEPARATOR_CLASS} />
+              <Panel defaultSize={380} minSize={300} maxSize={640}>
+                <AgentPane onClose={toggleAgent} />
+              </Panel>
+            </>
+          )}
+        </Group>
+      </div>
       {mancerName !== null && (
         <Charactermancer5e
           initialName={mancerName}
@@ -725,6 +950,31 @@ export function BibleScreen() {
       )}
     </div>
   );
+}
+
+/** How long the GM pauses typing before the notes are searched. */
+const BODY_SEARCH_DELAY_MS = 180;
+
+/** The excerpt with every occurrence of the search phrase marked. */
+function highlight(text: string, query: string): ReactNode {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (;;) {
+    const at = lower.indexOf(needle, from);
+    if (at === -1) break;
+    if (at > from) parts.push(text.slice(from, at));
+    parts.push(
+      <mark key={at} className="rounded-sm bg-ember-500/25 px-0.5 text-ink-100">
+        {text.slice(at, at + needle.length)}
+      </mark>,
+    );
+    from = at + needle.length;
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
 }
 
 /** A stable key for a sidebar row: the kind, plus the role for characters. */
@@ -768,7 +1018,7 @@ function KindRow({
   active,
   onClick,
 }: {
-  label: string;
+  label: ReactNode;
   count: number;
   active: boolean;
   onClick: () => void;

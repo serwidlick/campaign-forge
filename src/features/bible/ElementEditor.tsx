@@ -86,6 +86,12 @@ export function ElementEditor({ element, panel }: Props) {
   const hosting = useTableStore((s) => s.hosting);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const showing = hosting?.spotlight === element.id;
+  // Shown to one person from their card, rather than to everyone.
+  const showingTo =
+    showing && hosting?.spotlightTo
+      ? (hosting.roster.find((r) => r.key === hosting.spotlightTo)?.name ??
+        "one person")
+      : null;
   const playersSection = hasPlayersSection(element.body);
 
   async function handleShow() {
@@ -310,11 +316,13 @@ export function ElementEditor({ element, panel }: Props) {
               onClick={() => void handleShow()}
               aria-pressed={showing}
               title={
-                showing
-                  ? "Players have been offered this. Click to stop showing it."
-                  : shared
-                    ? "Offer this to every player: they get a bar with Look and Not now"
-                    : "Share this and open it on every player's screen"
+                showingTo
+                  ? `${showingTo} has been offered this. Click to stop showing it.`
+                  : showing
+                    ? "Players have been offered this. Click to stop showing it."
+                    : shared
+                      ? "Offer this to every player: they get a bar with Look and Not now"
+                      : "Share this and open it on every player's screen"
               }
               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
                 showing
@@ -323,11 +331,13 @@ export function ElementEditor({ element, panel }: Props) {
               }`}
             >
               <Presentation size={13} />
-              {showing
-                ? "Showing"
-                : shared
-                  ? "Show to players"
-                  : "Share and show"}
+              {showingTo
+                ? `Showing ${showingTo}`
+                : showing
+                  ? "Showing"
+                  : shared
+                    ? "Show to players"
+                    : "Share and show"}
             </button>
           )}
           <span className="text-[11px] text-ink-500">
@@ -342,7 +352,7 @@ export function ElementEditor({ element, panel }: Props) {
               className="flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 py-0.5 pl-2 pr-0.5 text-[11px] text-red-200"
               onPointerDown={(e) => e.stopPropagation()}
             >
-              Delete from disk?
+              Move to Recently deleted?
               <Button
                 variant="danger"
                 size="sm"
@@ -368,7 +378,7 @@ export function ElementEditor({ element, panel }: Props) {
               size="sm"
               onClick={() => setConfirmingDelete(true)}
               aria-label="Delete element"
-              title="Delete"
+              title="Delete (restorable from Recently deleted for 30 days)"
             >
               <Trash2 size={14} />
             </Button>

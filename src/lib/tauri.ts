@@ -20,6 +20,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { inTauri, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
+  ChatAck,
   ConversationSummary,
   DeviceIdentity,
   DiskChanges,
@@ -27,17 +28,21 @@ import type {
   ElementSummary,
   FoundTable,
   HostStatus,
+  MessageRules,
   PlayerRecord,
   ImportedDocument,
   ImportedImage,
   NoteInput,
   PdfSlice,
   PdfText,
+  RosterEntry,
   SaveElementInput,
   SearchHit,
   StoredConversation,
   TableChange,
+  TableCommand,
   TableSession,
+  TrashedElement,
 } from "./types";
 import { deviceLabel, web } from "./web-table";
 
@@ -123,6 +128,10 @@ async function webCommand(
       return web.deleteNote(args.id as string);
     case "table_next_event":
       return web.nextEvent(args.subscribe === true);
+    case "table_report_presence":
+      return web.reportPresence(args.away === true);
+    case "table_live_send":
+      return web.liveSend(args.command as TableCommand);
     case "table_gm_call":
       return web.gmCall(args.command as string, args.args);
     case "table_gm_asset":
@@ -283,8 +292,24 @@ export const storage = {
     return call<Element>("change_element_kind", { id, kind });
   },
 
+  /** Moves an element to the campaign's `.trash/` folder. */
   deleteElement(id: string) {
     return call<void>("delete_element", { id });
+  },
+
+  /** Deleted elements that can still be restored, most recent first. */
+  listTrash() {
+    return call<TrashedElement[]>("list_trash");
+  },
+
+  /** Puts a deleted element back with its id, frontmatter and body. */
+  restoreElement(id: string) {
+    return call<Element>("restore_element", { id });
+  },
+
+  /** Removes a deleted element for good. */
+  purgeElement(id: string) {
+    return call<void>("purge_element", { id });
   },
 
   /** Copies an image into the campaign's assets folder for a map element. */
@@ -477,9 +502,68 @@ export const table = {
   nextEvent(subscribe: boolean) {
     return ipc<TableChange>("table_next_event", { subscribe });
   },
-  /** Show an element on every player's screen; null clears it. */
-  spotlight(id: string | null) {
-    return call<HostStatus>("table_spotlight", { id });
+  /** Tells the table this window's user went idle, or came back: the
+   *  hosting GM's own status, or this seat's at a joined table. */
+  reportPresence(away: boolean) {
+    return ipc<void>("table_report_presence", { away });
+  },
+  /** Joined: sends one message command on the live socket. Resolves false
+   *  when there is no socket open to take it. */
+  liveSend(command: TableCommand): Promise<boolean> {
+    return ipc<boolean | null>("table_live_send", { command }).then(
+      (sent) => sent !== false,
+      () => false,
+    );
+  },
+  /** Hosting: send a message as the GM. Resolves with the table's answer. */
+  sendMessage(to: string, text: string, clientId: string, cid?: string) {
+    return ipc<ChatAck>("table_send_message", {
+      to,
+      text,
+      clientId,
+      cid: cid ?? null,
+    });
+  },
+  /** Hosting: the GM is (or stopped) typing to someone. */
+  setTyping(to: string, on: boolean) {
+    return ipc<void>("table_set_typing", { to, on });
+  },
+  /** Hosting: the GM has read a conversation up to `seq`. */
+  markSeen(cid: string, seq: number) {
+    return ipc<void>("table_mark_seen", { cid, seq });
+  },
+  /** Hosting: whether players may message each other. */
+  setMessageRules(playersMayMessage: boolean) {
+    return ipc<MessageRules>("table_message_rules", { playersMayMessage });
+  },
+  /** Hosting: the GM's conversations as they are now. */
+  chats() {
+    return ipc<TableChange>("table_chats");
+  },
+  /** Hosting: what changes in the GM's conversations, as it happens. */
+  onChats(handler: (frame: TableChange) => void): Promise<UnlistenFn> {
+    if (!inTauri) return Promise.resolve(() => {});
+    return listen<TableChange>("table://chats", (event) => {
+      if (!remoteGm) handler(event.payload);
+    });
+  },
+  /** Show an element on every player's screen, or only to `to` (a roster
+   *  key); null clears it. */
+  spotlight(id: string | null, to: string | null = null) {
+    return call<HostStatus>("table_spotlight", { id, to });
+  },
+  /** Hosting window only: take a person (roster key) away from the table.
+   *  Never sent over the table, so a GM's device cannot do it. */
+  removePerson(key: string) {
+    return ipc<HostStatus>("table_remove_person", { key });
+  },
+  /** Hosting GM: who is at the table, whenever it changes. A GM's second
+   *  device gets the same roster over the table instead. */
+  onRoster(handler: (roster: RosterEntry[]) => void): Promise<UnlistenFn> {
+    if (!inTauri) return Promise.resolve(() => {});
+    return listen<RosterEntry[]>("table://roster", (event) => {
+      if (!remoteGm) handler(event.payload);
+    });
   },
 };
 
