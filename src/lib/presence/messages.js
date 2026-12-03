@@ -68,7 +68,7 @@ defineCardSection("message", {
   order: 100,
   when: (entry) => !entry.self,
   mount(root, entry, api) {
-    const thread = el("div", "thread scroll-gutter");
+    const thread = el("div", "thread");
     thread.setAttribute("role", "log");
     thread.setAttribute("aria-label", "Messages with " + entry.name);
     thread.tabIndex = 0;
@@ -101,6 +101,7 @@ defineCardSection("message", {
     const send = el("button", "composer-send");
     send.type = "submit";
     send.setAttribute("aria-label", "Send");
+    send.dataset.tip = "Send";
     send.appendChild(icon("send"));
     form.append(box, send);
     const reason = el("p", "composer-reason");
@@ -125,6 +126,7 @@ defineCardSection("message", {
       typingSent: 0,
       seenSent: 0,
       wasTyping: false,
+      atEnd: true,
       statusFor: null,
       statusWord: null,
       view: null,
@@ -183,6 +185,16 @@ defineCardSection("message", {
     );
     box.addEventListener("blur", stopTyping, { signal: api.signal });
     const checkSeen = () => scheduleSeen(h);
+    // Whether they are reading the newest, so the conversation can stay
+    // there when the card changes height (it shrinks first on a short
+    // screen, and a sheet resizes with a phone's keyboard).
+    thread.addEventListener(
+      "scroll",
+      () => {
+        h.atEnd = atBottom(thread);
+      },
+      { signal: api.signal, passive: true },
+    );
     for (const scroller of [thread, api.body]) {
       scroller.addEventListener("scroll", checkSeen, {
         signal: api.signal,
@@ -192,7 +204,10 @@ defineCardSection("message", {
     document.addEventListener("visibilitychange", checkSeen, {
       signal: api.signal,
     });
-    h.seenResize = new ResizeObserver(checkSeen);
+    h.seenResize = new ResizeObserver(() => {
+      if (h.atEnd) thread.scrollTop = thread.scrollHeight;
+      checkSeen();
+    });
     h.seenResize.observe(thread);
     h.seenResize.observe(api.body);
     return h;
@@ -325,6 +340,7 @@ function paintMessage(node, item, h) {
 
 /** Brings the newest message into view, smoothly once the card is up. */
 function scrollToEnd(h, smooth) {
+  h.atEnd = true;
   const top = h.thread.scrollHeight;
   if (smooth && !reducedMotion() && typeof h.thread.scrollTo === "function") {
     h.thread.scrollTo({ top, behavior: "smooth" });

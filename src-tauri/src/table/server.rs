@@ -673,6 +673,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         .route("/purify.min.js", get(player_purify))
         .route("/icon.png", get(player_icon))
         .route("/site/scrollbars.css", get(scrollbars_style))
+        .route("/site/tips.css", get(tips_style))
         .route("/api/table", get(table_info))
         .route("/api/challenge", get(challenge))
         .route("/api/join", post(join))
@@ -836,6 +837,10 @@ async fn scrollbars_style() -> Response {
     served(CSS, include_str!("../../../site/scrollbars.css"), None)
 }
 
+async fn tips_style() -> Response {
+    served(CSS, include_str!("../../../site/tips.css"), None)
+}
+
 /// The self-contained "who is at the table" bubbles, shared with the app:
 /// the entry module, its stylesheet and the modules it is built from.
 async fn presence_script() -> Response {
@@ -866,6 +871,10 @@ const PRESENCE_MODULES: &[(&str, &str)] = &[
     (
         "haptics.js",
         include_str!("../../../src/lib/presence/haptics.js"),
+    ),
+    (
+        "hover-tip.js",
+        include_str!("../../../src/lib/presence/hover-tip.js"),
     ),
     (
         "motion.js",

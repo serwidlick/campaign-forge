@@ -104,6 +104,8 @@ export function defineCardSection<H = unknown>(
   id: string,
   def: {
     order?: number;
+    /** Goes in the header panel, beside the actions, and never scrolls. */
+    pinned?: boolean;
     when?: (
       entry: RosterEntry & { self?: boolean },
       ctx: CardContext,
