@@ -424,8 +424,11 @@ export interface HostStatus {
   hostName: string | null;
   players: TablePlayer[];
   announceError: string | null;
-  /** Element currently shown to everyone, if any. */
+  /** Element currently shown, if any. */
   spotlight: string | null;
+  /** Who it is shown to (a roster key), or null for everyone. Absent from
+   *  hosts older than per-person spotlights. */
+  spotlightTo?: string | null;
   /** Who is at the table, as everyone there sees it. */
   roster: RosterEntry[];
   /** Whether players may message each other (the host panel's switch). */

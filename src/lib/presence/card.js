@@ -8,9 +8,19 @@
  * `aria-expanded`; Escape, the close button or the same bubble close it
  * and return focus to the bubble (or the eye, if the bubble is gone). A
  * press elsewhere closes it and leaves focus where the press put it.
+ *
+ * Header actions keep their buttons across repaints, so a focused one
+ * stays focused while the roster ticks. One that asks first opens a small
+ * question at the foot of the card: its choices and Cancel. Escape there
+ * cancels the question, not the card.
  */
 
-import { cardActions, cardSections } from "./card-sections.js";
+import {
+  actionConfirm,
+  actionLabel,
+  cardActions,
+  cardSections,
+} from "./card-sections.js";
 import * as motion from "./card-motion.js";
 import { icon } from "./icons.js";
 import { CARD_GAP, SHEET_BELOW, placeCard } from "./placement.js";
@@ -19,6 +29,8 @@ const FOCUSABLE =
   "button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
 /** How long "X has left" shows before the card folds away. */
 const LEFT_NOTICE_MS = 1400;
+/** How long an action's outcome stays on the card. */
+const NOTE_MS = 6000;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -37,6 +49,12 @@ export class Card {
   #entry = null;
   /** Section instances for the person shown, by section id. */
   #sections = new Map();
+  /** Header action buttons by action id, kept across repaints. */
+  #buttons = new Map();
+  /** The question an action is asking: `{ id, panel }`, or null. */
+  #asking = null;
+  #note = null;
+  #noteTimer = 0;
   #closing = null;
   #leaving = 0;
 
@@ -69,6 +87,8 @@ export class Card {
       const before = this.#card.getBoundingClientRect();
       this.#setExpanded(false);
       this.#unmountAll();
+      this.#stopAsking({ focus: false });
+      this.#clearNote();
       this.#entry = entry;
       this.#render();
       this.#body.scrollTop = 0;
@@ -100,6 +120,9 @@ export class Card {
     const card = this.#card;
     this.#setExpanded(false);
     this.#unmountAll();
+    clearTimeout(this.#noteTimer);
+    this.#asking = null;
+    this.#buttons.clear();
     const origin = bubble ? this.#originOf(bubble) : null;
     this.#card = null;
     this.#closing = card;
@@ -116,6 +139,7 @@ export class Card {
     if (!this.#card) return;
     if (!entry) {
       if (this.#leaving) return;
+      this.#stopAsking({ focus: false });
       const name = this.#entry.name;
       this.#body.classList.add("card-gone");
       this.#body.inert = true;
@@ -155,6 +179,25 @@ export class Card {
     this.#live.appendChild(el("span", "", text));
   }
 
+  /** Shows a short line at the foot of the card for a while (an action's
+   *  outcome, say) and announces it. */
+  note(text) {
+    if (!this.#note || typeof text !== "string" || !text) return;
+    clearTimeout(this.#noteTimer);
+    this.#note.textContent = text;
+    this.#note.hidden = false;
+    this.announce(text);
+    this.#noteTimer = setTimeout(() => this.#clearNote(), NOTE_MS);
+  }
+
+  #clearNote() {
+    clearTimeout(this.#noteTimer);
+    this.#noteTimer = 0;
+    if (!this.#note) return;
+    this.#note.hidden = true;
+    this.#note.textContent = "";
+  }
+
   #build() {
     const card = el("div", "card");
     card.id = "tp-card";
@@ -172,36 +215,29 @@ export class Card {
     close.addEventListener("click", () => this.close());
     top.append(actions, close);
     const body = el("div", "card-body");
+    // An action's outcome; the live region says it too.
+    const note = el("p", "card-note");
+    note.hidden = true;
     const live = el("div", "sr-only");
     live.setAttribute("aria-live", "polite");
-    card.append(name, top, body, live);
+    card.append(name, top, body, note, live);
     card.addEventListener("keydown", this.#onKey);
     this.#host.layer.appendChild(card);
     this.#card = card;
     this.#body = body;
     this.#actions = actions;
+    this.#note = note;
     this.#live = live;
     this.#name = name;
+    this.#buttons.clear();
+    this.#asking = null;
   }
 
   #render() {
     const entry = this.#entry;
     const ctx = this.#host.context(entry);
     this.#name.textContent = entry.self ? entry.name + " (you)" : entry.name;
-    // Header actions.
-    this.#actions.replaceChildren(
-      ...cardActions(entry, ctx).map((action) => {
-        const b = el("button", "card-action");
-        b.type = "button";
-        b.setAttribute("aria-label", action.label);
-        b.title = action.label;
-        if (action.icon) b.appendChild(icon(action.icon));
-        b.addEventListener("click", () =>
-          action.run(entry, this.#api(action.id, null)),
-        );
-        return b;
-      }),
-    );
+    this.#renderActions(entry, ctx);
     // Sections, keyed by (section, person): a new person mounts afresh.
     const wanted = cardSections(entry, ctx);
     const ids = new Set(wanted.map((s) => s.id));
@@ -239,18 +275,145 @@ export class Card {
     });
   }
 
+  /**
+   * The header's buttons, one per action that applies, in registry order.
+   * A button is kept (with its focus) while its action still applies; one
+   * whose action no longer does takes any question it was asking with it.
+   */
+  #renderActions(entry, ctx) {
+    const wanted = cardActions(entry, ctx);
+    const ids = new Set(wanted.map((a) => a.id));
+    for (const [id, button] of this.#buttons) {
+      if (ids.has(id)) continue;
+      const hadFocus = this.#card.getRootNode().activeElement === button;
+      button.remove();
+      this.#buttons.delete(id);
+      if (this.#asking?.id === id) this.#stopAsking({ focus: false });
+      if (hadFocus) this.#focusFirst();
+    }
+    wanted.forEach((action, index) => {
+      let button = this.#buttons.get(action.id);
+      if (!button) {
+        button = el("button", "card-action");
+        button.type = "button";
+        button.dataset.action = action.id;
+        if (action.icon) button.appendChild(icon(action.icon));
+        button.addEventListener("click", () => this.#press(action.id));
+        this.#buttons.set(action.id, button);
+      }
+      const label = actionLabel(action, entry, ctx);
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      if (this.#actions.children[index] !== button) {
+        this.#actions.insertBefore(
+          button,
+          this.#actions.children[index] ?? null,
+        );
+      }
+    });
+    // The header's words keep clear of however many buttons there are.
+    this.#card.style.setProperty("--card-action-count", String(wanted.length));
+  }
+
+  /** An action's button was pressed: ask first if it wants that. */
+  #press(id) {
+    const entry = this.#entry;
+    if (!entry || this.#leaving) return;
+    const ctx = this.#host.context(entry);
+    const action = cardActions(entry, ctx).find((a) => a.id === id);
+    if (!action) return;
+    this.#clearNote();
+    if (this.#asking) {
+      const same = this.#asking.id === id;
+      this.#stopAsking({ focus: false });
+      if (same) return;
+    }
+    const ask = actionConfirm(action, entry, ctx);
+    if (!ask) {
+      this.#run(action, entry, null);
+      return;
+    }
+    this.#ask(action, entry, ask);
+  }
+
+  #run(action, entry, choice) {
+    try {
+      action.run(entry, this.#api(action.id, null), choice);
+    } catch {
+      this.note("That did not work.");
+    }
+  }
+
+  /** Opens the question at the foot of the card for `action`. */
+  #ask(action, entry, ask) {
+    const panel = el("div", "card-confirm");
+    panel.setAttribute("role", "group");
+    const text = el("p", "card-confirm-text", ask.text);
+    text.id = "tp-card-confirm";
+    panel.setAttribute("aria-labelledby", text.id);
+    const row = el("div", "card-confirm-choices");
+    const buttons = ask.choices.map((choice) => {
+      const b = el(
+        "button",
+        "card-choice" + (choice.danger ? " danger" : ""),
+        choice.label,
+      );
+      b.type = "button";
+      b.addEventListener("click", () => {
+        this.#stopAsking({ focus: true });
+        if (this.#entry?.key === entry.key) this.#run(action, entry, choice);
+      });
+      return b;
+    });
+    const cancel = el("button", "card-choice", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.#stopAsking({ focus: true }));
+    row.append(...buttons, cancel);
+    panel.append(text, row);
+    this.#card.insertBefore(panel, this.#note);
+    this.#asking = { id: action.id, panel };
+    this.#place();
+    // Cancel first whenever a choice cannot be undone.
+    const safe = ask.choices.some((c) => c.danger) ? cancel : buttons[0];
+    (safe ?? cancel).focus({ preventScroll: true });
+    this.announce(ask.text);
+  }
+
+  /** Closes the question; with `focus`, back to the button that asked. */
+  #stopAsking({ focus }) {
+    const asking = this.#asking;
+    if (!asking) return;
+    this.#asking = null;
+    const hadFocus = asking.panel.contains(
+      this.#card?.getRootNode().activeElement ?? null,
+    );
+    asking.panel.remove();
+    if (this.#card) this.#place();
+    if (focus || hadFocus) {
+      const button = this.#buttons.get(asking.id);
+      if (button?.isConnected) button.focus({ preventScroll: true });
+      else this.#focusFirst();
+    }
+  }
+
   #api(id, signal) {
     const element = this.#host.element;
+    const key = this.#entry?.key;
+    // An answer for a card that has since moved on is not shown.
+    const reply = (text) => {
+      if (this.#card && this.#entry?.key === key) this.note(text);
+    };
     return {
       signal,
       motion,
       body: this.#body,
       state: (sid) => this.#host.state(sid),
       announce: (text) => this.announce(text),
+      note: reply,
       emit: (name, detail) =>
         element.dispatchEvent(
           new CustomEvent("table-presence:" + name, {
-            detail: { ...detail, section: id },
+            detail: { ...detail, section: id, reply },
             bubbles: true,
             composed: true,
           }),
@@ -364,7 +527,8 @@ export class Card {
     if (event.key === "Escape") {
       event.stopPropagation();
       event.preventDefault();
-      this.close();
+      if (this.#asking) this.#stopAsking({ focus: true });
+      else this.close();
       return;
     }
     if (event.key !== "Tab") return;

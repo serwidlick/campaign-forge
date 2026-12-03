@@ -7,7 +7,14 @@
 
 use base64::prelude::*;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand_core::OsRng;
+use rand_core::{OsRng, RngCore};
+
+/// A fresh device key from 32 bytes of the operating system's randomness.
+fn new_signing_key() -> SigningKey {
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -102,7 +109,7 @@ impl DeviceKey {
                 })
             }
             None => {
-                let signing = SigningKey::generate(&mut OsRng);
+                let signing = new_signing_key();
                 store::write(&BASE64_STANDARD.encode(signing.to_bytes()))?;
                 Ok(DeviceKey { signing })
             }
@@ -213,7 +220,7 @@ mod tests {
     #[test]
     fn signatures_verify_and_fingerprints_match() {
         let key = DeviceKey {
-            signing: SigningKey::generate(&mut OsRng),
+            signing: new_signing_key(),
         };
         let sig = key.sign_b64(b"nonce-123");
         assert_eq!(

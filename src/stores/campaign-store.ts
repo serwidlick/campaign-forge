@@ -103,8 +103,9 @@ interface CampaignState {
   /** After a conflict: load the other version, or overwrite it with ours. */
   resolveConflict: (id: string, keep: "theirs" | "mine") => Promise<void>;
 
-  /** Merge a patch into the campaign's settings (e.g. `{ calendar }`). */
-  updateCampaignSettings: (patch: Record<string, unknown>) => Promise<void>;
+  /** Merge a patch into the campaign's settings (e.g. `{ calendar }`).
+   *  Resolves true once saved; a failure lands in `error` and gives false. */
+  updateCampaignSettings: (patch: Record<string, unknown>) => Promise<boolean>;
 
   clearError: () => void;
   setError: (message: string) => void;
@@ -649,7 +650,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
 
     async updateCampaignSettings(patch) {
       const current = get().campaign;
-      if (!current) return;
+      if (!current) return false;
       const extra: Record<string, unknown> = {
         ...campaignSettingsOf(current),
       };
@@ -662,8 +663,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       try {
         const campaign = await storage.updateCampaign({ extra });
         set({ campaign });
+        return true;
       } catch (err) {
         set({ error: errorMessage(err) });
+        return false;
       }
     },
 

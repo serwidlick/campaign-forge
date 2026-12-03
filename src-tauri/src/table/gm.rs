@@ -144,6 +144,9 @@ struct SharedOne {
 #[serde(rename_all = "camelCase")]
 struct Spotlight {
     id: Option<String>,
+    /// One person (a roster key); absent for everyone.
+    #[serde(default)]
+    to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -334,7 +337,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
         "table_host_status" => ok(table(app).host_status().map_err(table_error)?),
         "table_spotlight" => {
             let a: Spotlight = args(args_json)?;
-            ok(table(app).set_spotlight(a.id).map_err(table_error)?)
+            ok(table(app)
+                .set_spotlight(&state, a.id, a.to)
+                .map_err(table_error)?)
         }
         "table_bind_device" => {
             let a: BindDevice = args(args_json)?;
