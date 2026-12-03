@@ -1,0 +1,49 @@
+/*
+ * Tips, shared like scrollbars.css: the app, the LAN table's player page,
+ * and the table's bubbles inside their shadow root (their name and status
+ * tips). Each page places its own; this is how they look. Shown at once,
+ * faded only on the way out.
+ */
+:where(.hover-tip, .tip, .badge-tip) {
+  max-width: 280px;
+  padding: 5px 9px;
+  overflow: hidden;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--color-ink-700, var(--ink-700, #2e333e)) 70%,
+      transparent
+    );
+  border-radius: 9px;
+  background: color-mix(
+    in srgb,
+    var(--color-ink-900, var(--ink-900, #15171d)) 92%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 8px 20px -8px rgb(0 0 0 / 0.55);
+  color: var(--color-ink-100, var(--ink-100, #eceef2));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+/* A button's tip (src/lib/presence/hover-tip.js): placed by script, above
+   everything, the table's bubbles included. */
+.hover-tip {
+  position: fixed;
+  z-index: 2147483600;
+  top: 0;
+  left: 0;
+}
+
+.hover-tip.shown {
+  opacity: 1;
+  transition: none;
+}

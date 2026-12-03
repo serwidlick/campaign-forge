@@ -6,6 +6,7 @@
     <title>Campaign Forge table</title>
     <link rel="icon" href="/icon.png" />
     <link rel="stylesheet" href="/site/scrollbars.css" />
+    <link rel="stylesheet" href="/site/tips.css" />
     <meta name="theme-color" content="#15171d" />
     <script>
       // The saved theme before first paint, so the page never flashes the
@@ -3731,6 +3732,26 @@
           };
           layout();
         }
+
+        // Instant, themed tips in place of the browser's slow title
+        // tooltips: the table's own (src/lib/presence/hover-tip.js).
+        import("/presence/hover-tip.js")
+          .then(function (module) {
+            new module.HoverTips(
+              document,
+              document.body,
+              function () {
+                return {
+                  left: 6,
+                  top: 6,
+                  right: window.innerWidth - 6,
+                  bottom: window.innerHeight - 6,
+                };
+              },
+              { titles: true },
+            );
+          })
+          .catch(function () {});
       })();
     </script>
   </body>

@@ -37,6 +37,7 @@ import { icon } from "./icons.js";
 import "./messages.js";
 import { DragController } from "./drag.js";
 import { haptic } from "./haptics.js";
+import { HoverTips } from "./hover-tip.js";
 import { emerge, measure, revive, shuffle, slide, vanish } from "./motion.js";
 import {
   SIDES,
@@ -102,6 +103,7 @@ export class TablePresence extends HTMLElement {
   #pointerType = "";
   /** The open person's card, if any (card.js). */
   #card = null;
+  #tips = null;
   /** What the page handed each card section (`setSectionState`). */
   #sectionState = new Map();
   /** Unread messages by person, and those counts as last painted. */
@@ -304,7 +306,12 @@ export class TablePresence extends HTMLElement {
     this.#group.setAttribute("role", "group");
     this.#anchor.append(this.#group);
     this.#root.append(sheet, hint, this.#anchor, cardLayer);
+    // Last in the root, so a tip shows above the card.
+    this.#tips = new HoverTips(this.#root, this.#root, () =>
+      this.#visibleArea(),
+    );
     this.#card = new Card({
+      tips: this.#tips,
       layer: cardLayer,
       element: this,
       area: () => this.#visibleArea(),
@@ -615,6 +622,7 @@ export class TablePresence extends HTMLElement {
   }
 
   #dragStart = () => {
+    this.#tips?.hide();
     this.#dragFrom = { ...this.#pos };
     this.#card?.close({ focus: "none" });
     for (const trip of this.#shuffles) trip.cancel();

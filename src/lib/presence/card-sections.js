@@ -5,6 +5,7 @@
  *
  *   defineCardSection("dice", {
  *     order: 200,                          // where it sits, top to bottom
+ *     pinned: false,                       // in the header panel, never scrolled
  *     when: (entry, ctx) => !entry.self,   // shown for this person? (each render)
  *     mount: (root, entry, api) => handle, // built once per (section, person)
  *     update: (handle, entry, ctx) => {},  // same person, new state
@@ -44,6 +45,7 @@ export function defineCardSection(id, def) {
   SECTIONS.set(id, {
     id,
     order: 100,
+    pinned: false,
     when: () => true,
     update: () => {},
     unmount: () => {},
@@ -145,6 +147,7 @@ function roleOf(entry) {
 
 defineCardSection("header", {
   order: 0,
+  pinned: true,
   mount(root) {
     const face = el("span", "card-face");
     face.setAttribute("aria-hidden", "true");
@@ -207,7 +210,7 @@ defineCardSection("characters", {
     const heading = el("h3", "characters-title", "Characters");
     heading.id = "tp-characters";
     root.setAttribute("aria-labelledby", heading.id);
-    const list = el("ul", "characters-list scroll-gutter");
+    const list = el("ul", "characters-list");
     root.append(heading, list);
     return { list, rows: new Map(), api };
   },
@@ -236,7 +239,9 @@ defineCardSection("characters", {
       if (button.textContent !== name) {
         button.textContent = name;
         button.setAttribute("aria-label", `Open ${name}`);
-        button.title = name;
+        // Its whole name, when the button cuts it short.
+        button.dataset.tip = name;
+        button.dataset.tipOverflow = "";
       }
       if (list.children[index] !== row) {
         const focused = list.getRootNode().activeElement === button;

@@ -6,6 +6,7 @@
  * custom properties inherit through the shadow boundary.
  */
 @import "../../site/scrollbars.css";
+@import "../../site/tips.css";
 
 :host {
   --tp-surface: var(--color-ink-900, var(--ink-900, #15171d));
@@ -416,23 +417,11 @@
 }
 
 /* The badge's own tip ("Away for 7 min"), shown while hovering the badge;
-   the bubble's name tip steps aside meanwhile. */
+   the bubble's name tip steps aside meanwhile. Tips look alike everywhere
+   (site/tips.css). */
 .badge-tip {
   position: absolute;
   z-index: 4;
-  padding: 4px 8px;
-  border: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--tp-surface) 94%, transparent);
-  box-shadow: 0 8px 20px -8px rgb(0 0 0 / 0.55);
-  color: var(--tp-text);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
 }
 
 .side-left .badge-tip {
@@ -462,6 +451,7 @@
 @media (hover: hover) {
   .status:hover .badge-tip {
     opacity: 1;
+    transition: none;
   }
 
   .bubble:has(.status:hover) .tip {
@@ -471,108 +461,62 @@
 
 /* ---- The name: on hover, keyboard focus, or a tap ---------------------- */
 
-/* Always opens away from the edge the bubbles sit on. */
+/* Always opens away from the edge the bubbles sit on. In a row the end
+   bubbles anchor their tip to their outer side, so a name never hangs off
+   the screen. */
 .tip {
   position: absolute;
   z-index: 2;
-  max-width: 240px;
-  padding: 5px 9px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--tp-surface) 92%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 8px 20px -8px rgb(0 0 0 / 0.55);
-  color: var(--tp-text);
-  font-size: 12px;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
-}
-
-/* Where each tip sits, as offsets the shown state settles to zero. In a row
-   the end bubbles anchor their tip to their outer side, so a name never
-   hangs off the screen. */
-.tip {
-  --tp-tip-x: -50%;
-  --tp-tip-y: 0px;
-  transform: translate(var(--tp-tip-x), var(--tp-tip-y));
 }
 
 .side-left .tip {
   top: 50%;
   left: calc(100% + 12px);
-  --tp-tip-x: -4px;
-  --tp-tip-y: -50%;
+  transform: translateY(-50%);
 }
 
 .side-right .tip {
   top: 50%;
   right: calc(100% + 12px);
-  --tp-tip-x: 4px;
-  --tp-tip-y: -50%;
+  transform: translateY(-50%);
 }
 
 .side-top .tip {
   top: calc(100% + 12px);
   left: 50%;
-  --tp-tip-y: -4px;
+  transform: translateX(-50%);
 }
 
 .side-bottom .tip {
   bottom: calc(100% + 12px);
   left: 50%;
-  --tp-tip-y: 4px;
+  transform: translateX(-50%);
 }
 
 .side-top .bubble:first-child:not(:last-child) .tip,
 .side-bottom .bubble:first-child:not(:last-child) .tip {
   left: 0;
-  --tp-tip-x: 0px;
+  transform: none;
 }
 
 .side-top .bubble:last-child:not(:first-child) .tip,
 .side-bottom .bubble:last-child:not(:first-child) .tip {
   left: auto;
   right: 0;
-  --tp-tip-x: 0px;
+  transform: none;
 }
 
 .bubble:focus-visible .tip {
   z-index: 3;
   opacity: 1;
-}
-
-.side-left .bubble:focus-visible .tip,
-.side-right .bubble:focus-visible .tip {
-  --tp-tip-x: 0px;
-}
-
-.side-top .bubble:focus-visible .tip,
-.side-bottom .bubble:focus-visible .tip {
-  --tp-tip-y: 0px;
+  transition: none;
 }
 
 @media (hover: hover) {
   .bubble:hover .tip {
     z-index: 3;
     opacity: 1;
-  }
-
-  .side-left .bubble:hover .tip,
-  .side-right .bubble:hover .tip {
-    --tp-tip-x: 0px;
-  }
-
-  .side-top .bubble:hover .tip,
-  .side-bottom .bubble:hover .tip {
-    --tp-tip-y: 0px;
+    transition: none;
   }
 }
 
@@ -687,7 +631,11 @@
   pointer-events: none;
 }
 
+/* One surface, top to bottom: the header (with the actions and the close
+   button), each section, then any question or note, with a hairline
+   between each. */
 .card {
+  --tp-divider: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -717,12 +665,10 @@
 }
 
 .card-top {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
   display: flex;
-  gap: 4px;
+  flex: none;
+  gap: 2px;
+  padding: 10px 10px 0 0;
 }
 
 .card-actions {
@@ -757,31 +703,67 @@
 }
 
 .card button:focus-visible,
-.card textarea:focus-visible,
-.thread:focus-visible {
+.card textarea:focus-visible {
   outline: 2px solid var(--tp-accent);
   outline-offset: 2px;
 }
 
+/* Inside its panel, which would clip a ring drawn outside it. */
+.thread:focus-visible {
+  outline: 2px solid var(--tp-accent);
+  outline-offset: -2px;
+}
+
+/* The header: the pinned sections (they never scroll) beside the actions
+   and the close button. */
+.card-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+}
+
+.card-pinned {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The rest. The conversation scrolls inside its own section and gives way
+   first when the card is short, so this scrolls only when even that is not
+   enough (a phone with its keyboard up). Nothing in the card reserves a
+   scrollbar gutter: a scrollbar shows only while there is something to
+   scroll. */
 .card-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-radius: inherit;
+  border-top: var(--tp-divider);
+}
+
+/* Your own card: the header alone, no divider under it. */
+.card-body:empty {
+  display: none;
 }
 
 .card-section {
   flex: none;
 }
 
+.card-body > .card-section + .card-section {
+  border-top: var(--tp-divider);
+}
+
+.card-pinned.card-gone,
 .card-body.card-gone {
   opacity: 0.6;
 }
 
 .card-left {
-  margin: 0 14px 14px;
+  margin: 0;
+  padding: 8px 14px 12px;
+  border-top: var(--tp-divider);
   color: var(--tp-muted);
 }
 
@@ -789,8 +771,7 @@
 .card-confirm {
   flex: none;
   padding: 10px 14px 12px;
-  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-  background: var(--tp-raised);
+  border-top: var(--tp-divider);
 }
 
 .card-confirm-text {
@@ -833,7 +814,7 @@
   flex: none;
   margin: 0;
   padding: 8px 14px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
+  border-top: var(--tp-divider);
   color: var(--tp-muted);
   overflow-wrap: anywhere;
 }
@@ -842,19 +823,12 @@
   display: none;
 }
 
-/* The built-in header: their face, name, role and status. Its words keep
-   clear of the close button and however many actions sit beside it. */
+/* The built-in header: their face, name, role and status. */
 .section-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px calc(44px + var(--card-action-count, 0) * 32px) 12px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-}
-
-/* Nothing below it (your own card): no divider along the card's edge. */
-.section-header:last-child {
-  border-bottom: 0;
+  padding: 12px 8px 12px 14px;
 }
 
 .card-face {
@@ -889,12 +863,7 @@
 }
 
 .section-characters {
-  padding: 8px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-}
-
-.section-characters:last-child {
-  border-bottom: 0;
+  padding: 8px 14px 10px;
 }
 
 .characters-title {
@@ -940,19 +909,25 @@
 
 /* ---- Messages ------------------------------------------------------------- */
 
-.section-message {
+.card-section.section-message {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
-  min-height: 84px;
+  min-height: 112px;
 }
 
+/* The one scroller most cards have. */
 .thread {
   display: flex;
+  /* Fills its panel, so the message box sits at the bottom however few
+     messages there are. */
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   max-height: 260px;
-  padding: 10px 12px 4px;
+  padding: 10px 14px 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .card.sheet .thread {
@@ -1112,26 +1087,40 @@
   }
 }
 
+/* The message box and its send button are one field. */
 .composer {
   display: flex;
   flex: none;
   align-items: flex-end;
-  gap: 6px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
+  gap: 4px;
+  margin: 4px 10px 10px;
+  padding: 3px;
+  border: 1px solid var(--tp-line);
+  border-radius: 10px;
+  background: var(--tp-raised);
+}
+
+/* The field shows the focus ring for the box inside it. */
+.composer:has(.composer-box:focus) {
+  outline: 2px solid var(--tp-accent);
+  outline-offset: 1px;
 }
 
 .composer-box {
   flex: 1;
-  min-height: 34px;
+  min-height: 30px;
   max-height: 120px;
-  padding: 7px 10px;
-  border: 1px solid var(--tp-line);
-  border-radius: 10px;
-  background: var(--tp-raised);
+  padding: 5px 7px;
+  border: 0;
+  background: none;
   color: var(--tp-text);
   font: inherit;
   resize: none;
+}
+
+.card .composer-box:focus,
+.card .composer-box:focus-visible {
+  outline: none;
 }
 
 .card.sheet .composer-box {
@@ -1150,18 +1139,18 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 7px;
   background: var(--tp-accent);
   color: #1c1208;
   cursor: pointer;
 }
 
 .composer-send:disabled {
-  background: var(--tp-raised);
+  background: none;
   color: var(--tp-muted);
   cursor: default;
 }
@@ -1172,7 +1161,7 @@
 }
 
 .composer-reason {
-  margin: -4px 12px 10px;
+  margin: -2px 14px 10px;
   color: var(--tp-muted);
   font-size: 12px;
 }

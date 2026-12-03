@@ -1,6 +1,10 @@
 /**
  * A person's card: opens out of their bubble when it is pressed, and holds
  * whatever sections are registered (card-sections.js), the header first.
+ * Each section is its own block. Pinned sections (the header) share the
+ * top row with the actions and the close button, and stay put while the
+ * rest scroll; the conversation scrolls inside its own section, so the
+ * card itself seldom does.
  * This file is only the frame: opening, closing and moving it, keeping it
  * placed, focus and keys, the live region, and the sections' life cycle.
  *
@@ -42,6 +46,7 @@ function el(tag, className, text) {
 export class Card {
   #host;
   #card = null;
+  #pinned = null;
   #body = null;
   #actions = null;
   #live = null;
@@ -60,7 +65,8 @@ export class Card {
 
   /**
    * `host` is what the element lends the card: `layer` (where it goes),
-   * `element` (where its events are dispatched), `area()`, `side()`,
+   * `element` (where its events are dispatched), `tips` (hover-tip.js),
+   * `area()`, `side()`,
    * `bubbleFor(key)`, `context(entry)`, `state(id)`,
    * `focusNext(key)` and `focusEye()`.
    */
@@ -84,6 +90,7 @@ export class Card {
     this.#clearLeaving();
     if (this.#card) {
       const before = this.#card.getBoundingClientRect();
+      this.#host.tips?.hide();
       this.#setExpanded(false);
       this.#unmountAll();
       this.#stopAsking({ focus: false });
@@ -92,7 +99,7 @@ export class Card {
       this.#render();
       this.#body.scrollTop = 0;
       this.#place();
-      motion.glide(this.#card, before, this.#body);
+      motion.glide(this.#card, before, [this.#pinned, this.#body]);
       this.#setExpanded(true);
       this.#focusFirst(focusComposer);
       return;
@@ -104,7 +111,10 @@ export class Card {
     this.#build();
     this.#render();
     const origin = this.#place();
-    motion.grow(this.#card, origin, [...this.#body.children]);
+    motion.grow(this.#card, origin, [
+      ...this.#pinned.children,
+      ...this.#body.children,
+    ]);
     this.#setExpanded(true);
     this.#focusFirst(focusComposer);
   }
@@ -113,6 +123,7 @@ export class Card {
    *  or "none" (a press elsewhere keeps its own focus). */
   close({ focus = "bubble" } = {}) {
     if (!this.#card) return;
+    this.#host.tips?.hide();
     clearTimeout(this.#leaving);
     this.#leaving = 0;
     const bubble = this.#host.bubbleFor(this.#entry.key);
@@ -142,8 +153,10 @@ export class Card {
     clearTimeout(this.#leaving);
     this.#leaving = 0;
     if (!this.#body) return;
-    this.#body.inert = false;
-    this.#body.classList.remove("card-gone");
+    for (const part of [this.#pinned, this.#body]) {
+      part.inert = false;
+      part.classList.remove("card-gone");
+    }
     for (const note of this.#body.querySelectorAll(".card-left")) note.remove();
   }
 
@@ -160,8 +173,10 @@ export class Card {
       if (this.#card.contains(this.#card.getRootNode().activeElement)) {
         this.#host.focusEye();
       }
-      this.#body.classList.add("card-gone");
-      this.#body.inert = true;
+      for (const part of [this.#pinned, this.#body]) {
+        part.classList.add("card-gone");
+        part.inert = true;
+      }
       const note = el("p", "card-left", name + " has left the table.");
       this.#body.appendChild(note);
       this.announce(name + " has left the table.");
@@ -230,19 +245,24 @@ export class Card {
     const close = el("button", "card-close");
     close.type = "button";
     close.setAttribute("aria-label", "Close");
+    close.dataset.tip = "Close";
     close.appendChild(icon("x"));
     close.addEventListener("click", () => this.close());
     top.append(actions, close);
-    const body = el("div", "card-body scroll-gutter");
+    const pinned = el("div", "card-pinned");
+    const head = el("div", "card-head");
+    head.append(pinned, top);
+    const body = el("div", "card-body");
     // An action's outcome; the live region says it too.
     const note = el("p", "card-note");
     note.hidden = true;
     const live = el("div", "sr-only");
     live.setAttribute("aria-live", "polite");
-    card.append(name, top, body, note, live);
+    card.append(name, head, body, note, live);
     card.addEventListener("keydown", this.#onKey);
     this.#host.layer.appendChild(card);
     this.#card = card;
+    this.#pinned = pinned;
     this.#body = body;
     this.#actions = actions;
     this.#note = note;
@@ -263,7 +283,11 @@ export class Card {
     for (const [id, instance] of this.#sections) {
       if (!ids.has(id)) this.#unmount(id, instance);
     }
-    wanted.forEach((def, index) => {
+    const placed = new Map([
+      [this.#pinned, 0],
+      [this.#body, 0],
+    ]);
+    wanted.forEach((def) => {
       let instance = this.#sections.get(def.id);
       if (!instance) {
         const root = el("section", "card-section section-" + def.id);
@@ -280,11 +304,11 @@ export class Card {
         }
         this.#sections.set(def.id, instance);
       }
-      if (this.#body.children[index] !== instance.root) {
-        this.#body.insertBefore(
-          instance.root,
-          this.#body.children[index] ?? null,
-        );
+      const parent = def.pinned ? this.#pinned : this.#body;
+      const index = placed.get(parent);
+      placed.set(parent, index + 1);
+      if (parent.children[index] !== instance.root) {
+        parent.insertBefore(instance.root, parent.children[index] ?? null);
       }
       try {
         def.update(instance.handle, entry, ctx);
@@ -292,6 +316,9 @@ export class Card {
         // One section's trouble never takes the card down.
       }
     });
+    // A shown tip's words may have changed (make GM, revoke GM), or its
+    // button gone.
+    this.#host.tips?.refresh();
   }
 
   /**
@@ -322,7 +349,7 @@ export class Card {
       }
       const label = actionLabel(action, entry, ctx);
       button.setAttribute("aria-label", label);
-      button.title = label;
+      button.dataset.tip = label;
       if (this.#actions.children[index] !== button) {
         this.#actions.insertBefore(
           button,
@@ -330,8 +357,6 @@ export class Card {
         );
       }
     });
-    // The header's words keep clear of however many buttons there are.
-    this.#card.style.setProperty("--card-action-count", String(wanted.length));
   }
 
   /** An action's button was pressed: ask first if it wants that. */
@@ -525,6 +550,9 @@ export class Card {
     (preferred ?? this.#card.querySelector(".card-close"))?.focus({
       preventScroll: true,
     });
+    // The card put focus there, often while it is still growing into
+    // place: no tip, which would be measured mid-flight and left behind.
+    this.#host.tips?.hide();
     if (preferred) this.#keepComposerVisible();
   }
 

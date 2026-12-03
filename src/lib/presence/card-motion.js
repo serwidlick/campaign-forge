@@ -59,7 +59,8 @@ export function settle(card) {
 }
 
 /** The card grows out of `origin` (a point relative to the card), then its
- *  sections fade in without adding to the body's scrollable area. */
+ *  sections (`sections`, the header's and the body's) fade in one after
+ *  another, without adding to any scrollable area. */
 export function grow(card, origin, sections = []) {
   settle(card);
   card.style.transformOrigin = origin
@@ -112,8 +113,8 @@ export function fold(card, origin, done) {
 }
 
 /** The card was at `before` and has been placed somewhere new: it glides
- *  there, and its content fades over. */
-export function glide(card, before, body) {
+ *  there, and its content (`parts`) fades over. */
+export function glide(card, before, parts = []) {
   const now = card.getBoundingClientRect();
   const dx = before.left - now.left;
   const dy = before.top - now.top;
@@ -128,8 +129,8 @@ export function glide(card, before, body) {
       { duration: CARD.glide, easing: CARD.glideEasing },
     );
   }
-  if (body) {
-    animate(body, [{ opacity: 0 }, { opacity: 1 }], {
+  for (const part of parts) {
+    animate(part, [{ opacity: 0 }, { opacity: 1 }], {
       duration: CARD.glide,
       easing: "ease-out",
     });
