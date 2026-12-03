@@ -274,6 +274,67 @@
       .btn[disabled] {
         opacity: 0.5;
       }
+      /* The other tables the host hears on the network (/api/rooms). */
+      .rooms {
+        margin-top: 36px;
+        padding-top: 18px;
+        border-top: 1px solid var(--ink-800);
+      }
+      .rooms-title {
+        margin: 0 0 10px;
+        color: var(--ink-400);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .rooms-empty {
+        margin: 0;
+        color: var(--ink-500);
+        font-size: 14px;
+      }
+      .rooms-empty[hidden],
+      .rooms-list[hidden] {
+        display: none;
+      }
+      .rooms-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 1px solid var(--ink-800);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .rooms-list li + li {
+        border-top: 1px solid var(--ink-800);
+      }
+      .rooms-list a {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        color: var(--ink-100);
+        text-decoration: none;
+      }
+      .rooms-list a:hover {
+        background: var(--ink-850, var(--ink-800));
+      }
+      .rooms-list .room-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .rooms-list .room-system {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      .rooms-list .room-open {
+        color: var(--ember-300, var(--ember-500));
+        font-size: 13px;
+        font-weight: 600;
+      }
       .error {
         margin-top: 14px;
         padding: 10px 12px;
@@ -1109,6 +1170,13 @@
       </label>
       <div id="join-error" class="error" hidden></div>
       <button id="join-btn" class="btn" type="button">Sit down</button>
+      <div class="rooms">
+        <h2 class="rooms-title">Other rooms on this network</h2>
+        <p id="rooms-empty" class="rooms-empty">
+          No other rooms broadcasting right now.
+        </p>
+        <ul id="rooms-list" class="rooms-list" hidden></ul>
+      </div>
     </section>
 
     <section id="table" class="screen">
@@ -1237,6 +1305,7 @@
           document.querySelectorAll(".screen").forEach(function (s) {
             s.classList.toggle("active", s.id === screen);
           });
+          if (screen === "join") refreshRooms();
         }
 
         function api(path, opts) {
@@ -1401,6 +1470,60 @@
               " has paired this browser, your name alone will do.";
           })
           .catch(function () {});
+
+        // ---- Other rooms -------------------------------------------------
+        // The tables the host hears broadcasting on the network (a browser
+        // cannot listen for them itself), each linking to its own page and
+        // its own join code. Asked again every few seconds while this
+        // screen shows.
+        var ROOMS_MS = 5000;
+
+        function renderRooms(rooms) {
+          var list = $("rooms-list");
+          list.textContent = "";
+          rooms.forEach(function (room) {
+            var item = document.createElement("li");
+            var link = document.createElement("a");
+            link.href = room.url;
+            var name = document.createElement("span");
+            name.className = "room-name";
+            name.textContent = room.name;
+            link.appendChild(name);
+            if (room.system) {
+              var system = document.createElement("span");
+              system.className = "room-system";
+              system.textContent = room.system;
+              link.appendChild(system);
+            }
+            var open = document.createElement("span");
+            open.className = "room-open";
+            open.textContent = "Open ›";
+            link.appendChild(open);
+            item.appendChild(link);
+            list.appendChild(item);
+          });
+          list.hidden = rooms.length === 0;
+          $("rooms-empty").hidden = rooms.length > 0;
+        }
+
+        function refreshRooms() {
+          if (document.hidden || !$("join").classList.contains("active")) {
+            return;
+          }
+          fetch("/api/rooms")
+            .then(function (r) {
+              return r.ok ? r.json() : [];
+            })
+            .then(function (rooms) {
+              renderRooms(Array.isArray(rooms) ? rooms : []);
+            })
+            .catch(function () {});
+        }
+
+        refreshRooms();
+        setInterval(refreshRooms, ROOMS_MS);
+        // A tab brought back shows the rooms now, not on the next tick.
+        document.addEventListener("visibilitychange", refreshRooms);
 
         // ---- Device key --------------------------------------------------
         // An Ed25519 key made once and kept in this browser's storage. The

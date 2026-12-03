@@ -60,6 +60,8 @@ On the welcome screen, in the **Join a table** card:
 
 At the foot of the welcome screen, **Rooms on this network** lists the tables broadcasting on the Wi-Fi for as long as the screen is open. Its **Join** opens the same form above for that table. Guest and corporate Wi-Fi often block this; type the address there instead.
 
+A browser can't listen for broadcasts itself, so the table's web page lists the other rooms the hosting machine hears, under **Other rooms on this network** below **Sit down**. Each opens that table's own page, which asks for its own code.
+
 The player view then fills the window: kinds down the side with counts, a searchable list, and a reader. Maps show their shared pins, routes and territories; documents show their PDF. You can write your own notes, which go into the GM's folder (see [Notes](#notes)). **Leave table** at the bottom of the sidebar takes you back.
 
 If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.

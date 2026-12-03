@@ -59,6 +59,7 @@ use tokio::sync::watch;
 use crate::identity;
 use crate::storage::{AppState, DiskChanges, Element, ElementSummary, MAX_DOCUMENT_BYTES};
 
+use super::discovery;
 use super::gm;
 use super::players;
 use super::share::{self, Viewer};
@@ -571,6 +572,52 @@ struct ServerState<R: tauri::Runtime> {
     roster: Arc<RosterHub>,
     /// Table messages, in memory for the session.
     messages: Arc<MessageHub>,
+    /// The other tables broadcasting on the network, for the phone page's
+    /// rooms list (a browser cannot listen for them itself). None when
+    /// mDNS is unavailable here.
+    rooms: Option<Arc<discovery::Browser>>,
+    /// This table's own port, to leave it out of that list.
+    port: u16,
+}
+
+/// A table on the network, as the phone page's rooms list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Room {
+    pub name: String,
+    pub system: Option<String>,
+    /// The table's own phone page.
+    pub url: String,
+}
+
+/// A discovered address (`ip:port`, or an `https://` origin) as the page a
+/// browser opens; port 80 is left off.
+fn room_url(address: &str) -> String {
+    if address.starts_with("https://") {
+        return format!("{}/", address.trim_end_matches('/'));
+    }
+    let address = address.strip_suffix(":80").unwrap_or(address);
+    format!("http://{address}/")
+}
+
+/// The tables in `found` other than the one on `port` at one of `own`.
+fn rooms_of(found: Vec<discovery::FoundTable>, own: &[IpAddr], port: u16) -> Vec<Room> {
+    found
+        .into_iter()
+        .filter(|t| {
+            !t.endpoints
+                .iter()
+                .any(|e| e.port() == port && own.contains(&e.ip()))
+        })
+        .filter_map(|t| {
+            let url = room_url(t.addresses.first()?);
+            Some(Room {
+                name: t.name,
+                system: t.system,
+                url,
+            })
+        })
+        .collect()
 }
 
 /// A running server; dropping the stop sender ends it.
@@ -646,6 +693,8 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         failures: Arc::default(),
         roster: roster.clone(),
         messages: messages.clone(),
+        rooms: discovery::Browser::start().ok().map(Arc::new),
+        port,
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -675,6 +724,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         .route("/site/scrollbars.css", get(scrollbars_style))
         .route("/site/tips.css", get(tips_style))
         .route("/api/table", get(table_info))
+        .route("/api/rooms", get(rooms))
         .route("/api/challenge", get(challenge))
         .route("/api/join", post(join))
         .route("/api/elements", get(elements))
@@ -1157,6 +1207,20 @@ async fn table_info(State(s): State<Served>) -> Result<Json<TableInfo>, ApiError
     Ok(Json(info_of(&s)?))
 }
 
+/// The other tables broadcasting on this network, for the phone page's
+/// rooms list: names and pages only, what their announcements already say
+/// to anyone listening.
+async fn rooms(State(s): State<Served>) -> Json<Vec<Room>> {
+    let Some(browser) = &s.rooms else {
+        return Json(Vec::new());
+    };
+    let own: Vec<IpAddr> = discovery::lan_ipv4_addresses()
+        .into_iter()
+        .map(IpAddr::V4)
+        .collect();
+    Json(rooms_of(browser.tables(), &own, s.port))
+}
+
 async fn join<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -1562,6 +1626,38 @@ mod tests {
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, last))
+    }
+
+    #[test]
+    fn the_rooms_list_leaves_this_table_out_and_links_each_page() {
+        let table = |name: &str, addr: &str, endpoint: &str| discovery::FoundTable {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            system: None,
+            addresses: vec![addr.to_owned()],
+            endpoints: vec![endpoint.parse().unwrap()],
+        };
+        let own = [IpAddr::from([192, 168, 1, 20])];
+        let rooms = rooms_of(
+            vec![
+                table("Ours", "192.168.1.20:80", "192.168.1.20:80"),
+                table("Vault", "192.168.1.31:80", "192.168.1.31:80"),
+                table("Keep", "192.168.1.20:47530", "192.168.1.20:47530"),
+                table("Secure", "https://gm.lan", "192.168.1.40:443"),
+            ],
+            &own,
+            80,
+        );
+        let urls: Vec<_> = rooms.iter().map(|r| r.url.as_str()).collect();
+        // Another table on this same machine, on another port, is listed.
+        assert_eq!(
+            urls,
+            [
+                "http://192.168.1.31/",
+                "http://192.168.1.20:47530/",
+                "https://gm.lan/"
+            ]
+        );
     }
 
     #[test]
