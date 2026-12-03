@@ -40,6 +40,8 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const startHosting = useTableStore((s) => s.startHosting);
+  // Whether the next table is listed on the network from the start.
+  const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
   const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
@@ -159,9 +161,30 @@ export function HostPanel({
                 ? "Nothing is shared yet. Players would join an empty table; mark some elements as Shared first."
                 : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
             </p>
+            {!remote && (
+              <div>
+                <label className="flex items-center gap-2 text-sm text-ink-300">
+                  <input
+                    type="checkbox"
+                    checked={broadcast}
+                    onChange={(e) => setBroadcast(e.target.checked)}
+                    className="accent-ember-400"
+                  />
+                  Broadcast this table on the network
+                </label>
+                <p className="mt-1 text-xs text-ink-500">
+                  {broadcast
+                    ? "Players see it under Rooms on this network and Find tables."
+                    : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {!remote && (
-                <Button onClick={() => void startHosting()} disabled={hostBusy}>
+                <Button
+                  onClick={() => void startHosting(broadcast)}
+                  disabled={hostBusy}
+                >
                   <Radio size={16} /> {hostBusy ? "Starting…" : "Start hosting"}
                 </Button>
               )}

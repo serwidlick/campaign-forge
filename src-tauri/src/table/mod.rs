@@ -133,11 +133,15 @@ fn join_code() -> String {
 
 // ---- Hosting --------------------------------------------------------------
 
+/// Starts hosting. `broadcast` (on unless said otherwise) lists the table
+/// on the network from the start; off, only `forge.local` is announced.
 #[tauri::command]
 pub async fn table_start_hosting(
     app: AppHandle,
     table: State<'_, TableState>,
+    broadcast: Option<bool>,
 ) -> CommandResult<HostStatus> {
+    let broadcast = broadcast.unwrap_or(true);
     let meta = app
         .state::<AppState>()
         .current_campaign()
@@ -161,6 +165,7 @@ pub async fn table_start_hosting(
         &ips,
         running.port,
         running.origin.as_deref(),
+        broadcast,
     ) {
         Ok(r) => (Some(r), None),
         Err(e) => (None, Some(e)),
@@ -179,7 +184,7 @@ pub async fn table_start_hosting(
         host_seen: Mutex::default(),
         registration,
         announce_error,
-        broadcast: true,
+        broadcast,
     };
     let status = host.status();
     *lock(&table.host)? = Some(host);

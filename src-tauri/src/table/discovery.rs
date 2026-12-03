@@ -137,14 +137,16 @@ impl Drop for Registration {
     }
 }
 
-/// Announces a table, listed. `ips` are the host's LAN addresses; with none
-/// given, mDNS picks them up itself.
+/// Announces a table: listed, or (`listed` false) only its host name, so
+/// the campaign's name never goes out. `ips` are the host's LAN addresses;
+/// with none given, mDNS picks them up itself.
 pub fn register(
     campaign: &str,
     system: Option<&str>,
     ips: &[Ipv4Addr],
     port: u16,
     origin: Option<&str>,
+    listed: bool,
 ) -> Result<Registration, String> {
     let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
     let advert = Advert {
@@ -154,7 +156,7 @@ pub fn register(
         port,
         origin: origin.map(str::to_owned),
     };
-    let info = advert.service_info(true)?;
+    let info = advert.service_info(listed)?;
     let fullname = info.get_fullname().to_owned();
     daemon
         .register(info)
@@ -162,7 +164,7 @@ pub fn register(
     Ok(Registration {
         daemon,
         advert,
-        listed: true,
+        listed,
         fullname,
     })
 }

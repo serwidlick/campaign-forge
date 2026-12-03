@@ -60,7 +60,8 @@ interface TableState {
 
   /** Re-attach to a hosted or joined table after a reload. */
   restore: () => Promise<void>;
-  startHosting: () => Promise<void>;
+  /** Starts hosting, listed on the network unless `broadcast` is false. */
+  startHosting: (broadcast?: boolean) => Promise<void>;
   stopHosting: () => Promise<void>;
   refreshHost: () => Promise<void>;
   /** GM: show an element to every player, or clear with null. */
@@ -316,10 +317,10 @@ export const useTableStore = create<TableState>((set, get) => {
       }
     },
 
-    async startHosting() {
+    async startHosting(broadcast = true) {
       set({ hostBusy: true, error: null });
       try {
-        const hosting = await table.startHosting();
+        const hosting = await table.startHosting(broadcast);
         set({ hosting });
       } catch (err) {
         set({ error: errorMessage(err) });
