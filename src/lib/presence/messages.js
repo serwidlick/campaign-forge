@@ -68,7 +68,7 @@ defineCardSection("message", {
   order: 100,
   when: (entry) => !entry.self,
   mount(root, entry, api) {
-    const thread = el("div", "thread");
+    const thread = el("div", "thread scroll-gutter");
     thread.setAttribute("role", "log");
     thread.setAttribute("aria-label", "Messages with " + entry.name);
     thread.tabIndex = 0;

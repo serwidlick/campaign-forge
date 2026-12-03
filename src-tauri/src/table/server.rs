@@ -601,6 +601,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         .route("/nacl-fast.min.js", get(player_nacl))
         .route("/purify.min.js", get(player_purify))
         .route("/icon.png", get(player_icon))
+        .route("/site/scrollbars.css", get(scrollbars_style))
         .route("/api/table", get(table_info))
         .route("/api/challenge", get(challenge))
         .route("/api/join", post(join))
@@ -758,6 +759,10 @@ fn socket_csp(policy: &str, secure: bool, headers: &HeaderMap) -> String {
 
 async fn live_script() -> Response {
     served(JS, include_str!("../../../src/lib/table-live.js"), None)
+}
+
+async fn scrollbars_style() -> Response {
+    served(CSS, include_str!("../../../site/scrollbars.css"), None)
 }
 
 /// The self-contained "who is at the table" bubbles, shared with the app:

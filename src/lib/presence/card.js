@@ -171,7 +171,7 @@ export class Card {
     close.appendChild(icon("x"));
     close.addEventListener("click", () => this.close());
     top.append(actions, close);
-    const body = el("div", "card-body");
+    const body = el("div", "card-body scroll-gutter");
     const live = el("div", "sr-only");
     live.setAttribute("aria-live", "polite");
     card.append(name, top, body, live);

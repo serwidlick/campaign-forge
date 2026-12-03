@@ -5,6 +5,8 @@
  * variables (the app's --color-ink-* or the phone page's --ink-*), which
  * custom properties inherit through the shadow boundary.
  */
+@import "../../site/scrollbars.css";
+
 :host {
   --tp-surface: var(--color-ink-900, var(--ink-900, #15171d));
   --tp-raised: var(--color-ink-800, var(--ink-800, #22262f));

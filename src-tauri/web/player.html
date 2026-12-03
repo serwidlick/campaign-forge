@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="scroll-gutter">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Campaign Forge table</title>
     <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/site/scrollbars.css" />
     <meta name="theme-color" content="#15171d" />
     <script>
       // The saved theme before first paint, so the page never flashes the
@@ -2089,8 +2090,8 @@
           json("/api/elements/" + id)
             .then(function (el) {
               if (!current()) return;
-              renderElement(el);
               $("reader").hidden = false;
+              renderElement(el);
               $("list-view").hidden = true;
               $("back").hidden = false;
               if (!silent) window.scrollTo(0, 0);
@@ -2245,7 +2246,7 @@
             r.appendChild(a);
           }
           if (el.type === "map" && el.image && el.width && el.height) {
-            r.appendChild(renderMap(el));
+            renderMap(el, r);
           }
           if (!myNote && el.body && el.body.trim()) {
             var body = document.createElement("div");
@@ -3660,10 +3661,9 @@
             });
         });
 
-        function renderMap(el) {
+        function renderMap(el, reader) {
           var wrap = document.createElement("div");
-          wrap.className = "map";
-          var scale = Math.min(1, (window.innerWidth - 34) / el.width);
+          wrap.className = "map scroll-gutter";
           var inner = document.createElement("div");
           inner.style.position = "relative";
           var img = document.createElement("img");
@@ -3682,6 +3682,8 @@
           zoom.appendChild(plus);
           wrap.appendChild(zoom);
           wrap.appendChild(inner);
+          reader.appendChild(wrap);
+          var scale = Math.min(1, wrap.clientWidth / el.width);
 
           function layout() {
             img.style.width = el.width * scale + "px";
@@ -3722,7 +3724,6 @@
             layout();
           };
           layout();
-          return wrap;
         }
       })();
     </script>

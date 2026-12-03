@@ -1,0 +1,24 @@
+/* Shared by the site, the app, and the LAN table, including its shadow UI. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-400, var(--ink-500, var(--ink-400, #7d8595)))
+    transparent;
+}
+
+/* Vertical scroll areas reserve room before their content starts overflowing. */
+:where(
+  .scroll-gutter,
+  .overflow-auto,
+  .overflow-y-auto,
+  .overflow-scroll,
+  .overflow-y-scroll
+) {
+  scrollbar-gutter: stable;
+}
+
+@media (forced-colors: active) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
