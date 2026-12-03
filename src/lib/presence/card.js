@@ -233,7 +233,7 @@ export class Card {
     close.appendChild(icon("x"));
     close.addEventListener("click", () => this.close());
     top.append(actions, close);
-    const body = el("div", "card-body");
+    const body = el("div", "card-body scroll-gutter");
     // An action's outcome; the live region says it too.
     const note = el("p", "card-note");
     note.hidden = true;

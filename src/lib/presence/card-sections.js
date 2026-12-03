@@ -207,7 +207,7 @@ defineCardSection("characters", {
     const heading = el("h3", "characters-title", "Characters");
     heading.id = "tp-characters";
     root.setAttribute("aria-labelledby", heading.id);
-    const list = el("ul", "characters-list");
+    const list = el("ul", "characters-list scroll-gutter");
     root.append(heading, list);
     return { list, rows: new Map(), api };
   },
