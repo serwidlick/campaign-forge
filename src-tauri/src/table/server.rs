@@ -601,8 +601,6 @@ struct ServerState<R: tauri::Runtime> {
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
     rooms: Option<Arc<discovery::Browser>>,
-    /// This table's own port, to mark it in that list.
-    port: u16,
     /// One-tap joins while the table is broadcast.
     easy: Arc<EasyJoin>,
     /// One-tap joins by address, to bound them.
@@ -672,16 +670,16 @@ fn room_url(address: &str) -> String {
     format!("http://{address}/")
 }
 
-/// The tables in `found`, the one on `port` at one of `own` (this table,
-/// when it is broadcasting) marked `here` and first.
-fn rooms_of(found: Vec<discovery::FoundTable>, own: &[IpAddr], port: u16) -> Vec<Room> {
+/// The tables in `found`, the one `here` says is this table (when it is
+/// broadcasting) marked and first.
+fn rooms_of(
+    found: Vec<discovery::FoundTable>,
+    here: impl Fn(&discovery::FoundTable) -> bool,
+) -> Vec<Room> {
     let mut rooms: Vec<Room> = found
         .into_iter()
         .filter_map(|t| {
-            let here = t
-                .endpoints
-                .iter()
-                .any(|e| e.port() == port && own.contains(&e.ip()));
+            let here = here(&t);
             let url = room_url(t.addresses.first()?);
             Some(Room {
                 name: t.name,
@@ -772,7 +770,6 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         roster: roster.clone(),
         messages: messages.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
-        port,
         easy: easy.clone(),
         easy_joins: Arc::default(),
     });
@@ -1296,11 +1293,7 @@ async fn rooms(State(s): State<Served>) -> Json<Vec<Room>> {
     let Some(browser) = &s.rooms else {
         return Json(Vec::new());
     };
-    let own: Vec<IpAddr> = discovery::lan_ipv4_addresses()
-        .into_iter()
-        .map(IpAddr::V4)
-        .collect();
-    Json(rooms_of(browser.tables(), &own, s.port))
+    Json(rooms_of(browser.tables(), discovery::FoundTable::is_ours))
 }
 
 async fn join<R: tauri::Runtime>(
@@ -1737,7 +1730,6 @@ mod tests {
             addresses: vec![addr.to_owned()],
             endpoints: vec![endpoint.parse().unwrap()],
         };
-        let own = [IpAddr::from([192, 168, 1, 20])];
         let rooms = rooms_of(
             vec![
                 table("Ours", "192.168.1.20:80", "192.168.1.20:80"),
@@ -1745,11 +1737,10 @@ mod tests {
                 table("Keep", "192.168.1.20:47530", "192.168.1.20:47530"),
                 table("Secure", "https://gm.lan", "192.168.1.40:443"),
             ],
-            &own,
-            80,
+            |t| t.name == "Ours",
         );
         let listed: Vec<_> = rooms.iter().map(|r| (r.url.as_str(), r.here)).collect();
-        // This table first; another on this machine, on another port, is not it.
+        // This table first; another on this machine's address is not it.
         assert_eq!(
             listed,
             [

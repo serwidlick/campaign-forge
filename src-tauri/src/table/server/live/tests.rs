@@ -188,7 +188,6 @@ async fn exercise_table(secure: bool) {
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
         rooms: None,
-        port: 0,
         easy: Arc::default(),
         easy_joins: Arc::default(),
     });
@@ -446,7 +445,6 @@ async fn plain_table() -> Table {
         roster: Arc::new(RosterHub::new(TEST_GRACE)),
         messages: Arc::new(MessageHub::default()),
         rooms: None,
-        port: 0,
         easy: Arc::default(),
         easy_joins: Arc::default(),
     });
