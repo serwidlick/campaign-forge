@@ -2,9 +2,11 @@
  * Tips, shared like scrollbars.css: the app, the LAN table's player page,
  * and the table's bubbles inside their shadow root (their name and status
  * tips). Each page places its own; this is how they look. Shown at once,
- * faded only on the way out.
+ * faded only on the way out. The bubbles' `.tip` and `.badge-tip` are
+ * matched only inside their shadow root (`:host`), so a page's own
+ * classes of those names (in a GM's handout, say) are left alone.
  */
-:where(.hover-tip, .tip, .badge-tip) {
+:where(.hover-tip, :host .tip, :host .badge-tip) {
   max-width: 280px;
   padding: 5px 9px;
   overflow: hidden;
@@ -35,12 +37,18 @@
 }
 
 /* A button's tip (src/lib/presence/hover-tip.js): placed by script, above
-   everything, the table's bubbles included. */
+   everything, the table's bubbles included. Long words wrap, as the
+   browser's own tooltip does, rather than being cut short. */
 .hover-tip {
   position: fixed;
   z-index: 2147483600;
   top: 0;
   left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 12px));
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .hover-tip.shown {

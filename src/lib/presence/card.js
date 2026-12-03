@@ -316,9 +316,6 @@ export class Card {
         // One section's trouble never takes the card down.
       }
     });
-    // A shown tip's words may have changed (make GM, revoke GM), or its
-    // button gone.
-    this.#host.tips?.refresh();
   }
 
   /**
@@ -522,6 +519,9 @@ export class Card {
     const spot = placeCard(area, rect, this.#host.side(), size);
     card.style.left = Math.round(spot.x) + "px";
     card.style.top = Math.round(spot.y) + "px";
+    // Once the card has settled: a shown tip's words may have changed
+    // (make GM, revoke GM), its button moved with the card, or gone.
+    this.#host.tips?.refresh();
     return bubble ? spot.origin : null;
   }
 
