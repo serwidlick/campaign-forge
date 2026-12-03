@@ -438,6 +438,9 @@ pub struct TableChange {
     pub delta: Option<PlayerDelta>,
     #[serde(default)]
     pub player_id: Option<String>,
+    /// The recipient's exact name for legacy ownership, sent on identity reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_name: Option<String>,
     /// Who is at the table. Present on a socket's first frame and whenever
     /// it changes; a frame without it leaves the client's copy alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,7 +21,7 @@
  * `ctx` is `{ you, me, now, offset, state(id) }`: your key and roster
  * entry, the clock, and whatever the page handed a section with
  * `el.setSectionState(id, value)`. `api` is `{ emit(name, detail),
- * state(id), announce(text), signal, motion }`: `emit` dispatches
+ * state(id), announce(text), signal, motion, body }`: `emit` dispatches
  * `table-presence:<name>` on the element for the page to act on. Sections
  * build their DOM with `textContent` only and style through the stylesheet,
  * which keeps the phone page's strict CSP happy.

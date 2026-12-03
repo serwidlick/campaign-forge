@@ -173,7 +173,10 @@ export function PlayerScreen({
   }, [selectedId, source]);
 
   const open = useCallback((id: string) => setSelectedId(id), []);
-  useTableCharacterShortcuts(tableCharacterShortcuts ? "player" : null, open);
+  const readerRef = useTableCharacterShortcuts<HTMLElement>(
+    tableCharacterShortcuts ? "player" : null,
+    open,
+  );
   const listed = elements.some((item) => item.id === selectedId);
   const element = listed
     ? opened?.id === selectedId
@@ -404,7 +407,12 @@ export function PlayerScreen({
       {narrow ? (
         selectedId ? (
           /* Phone, reading: the reader fills the screen, with a way back. */
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-ink-950">
+          <main
+            ref={readerRef}
+            aria-label="Shared element reader"
+            tabIndex={-1}
+            className="flex min-h-0 min-w-0 flex-1 flex-col bg-ink-950"
+          >
             <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-2 py-1.5">
               <Button
                 size="sm"
@@ -513,7 +521,12 @@ export function PlayerScreen({
           </section>
 
           {/* Reader */}
-          <main className="flex min-w-0 flex-1 flex-col bg-ink-950">
+          <main
+            ref={readerRef}
+            aria-label="Shared element reader"
+            tabIndex={-1}
+            className="flex min-w-0 flex-1 flex-col bg-ink-950"
+          >
             {reader}
           </main>
         </div>

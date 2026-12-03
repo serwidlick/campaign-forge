@@ -244,6 +244,7 @@ export class Card {
     return {
       signal,
       motion,
+      body: this.#body,
       state: (sid) => this.#host.state(sid),
       announce: (text) => this.announce(text),
       emit: (name, detail) =>

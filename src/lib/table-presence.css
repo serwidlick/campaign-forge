@@ -882,7 +882,6 @@
 
 .section-message {
   display: flex;
-  flex: 0 1 auto;
   flex-direction: column;
   min-height: 84px;
 }

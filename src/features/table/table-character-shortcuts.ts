@@ -1,4 +1,10 @@
-import { createContext, useContext, useLayoutEffect } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { characterCards, type TablePresence } from "@/lib/table-presence.js";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -53,11 +59,17 @@ function characterScope(view: CharacterView) {
 }
 
 /** The mounted reader owns the shortcuts and clears them when that view ends. */
-export function useTableCharacterShortcuts(
+export function useTableCharacterShortcuts<Reader extends HTMLElement>(
   view: CharacterView | null,
   open: (id: string) => void,
 ) {
   const bind = useContext(PresenceContext);
+  const readerRef = useRef<Reader>(null);
+  const [shortcutOpens, setShortcutOpens] = useState(0);
+
+  useLayoutEffect(() => {
+    if (shortcutOpens > 0) readerRef.current?.focus({ preventScroll: true });
+  }, [shortcutOpens]);
 
   useLayoutEffect(() => {
     if (!bind || !view) return;
@@ -116,6 +128,9 @@ export function useTableCharacterShortcuts(
         }
         bubbles.closeCard();
         open(id);
+        // The card's focused button is gone. Focus the reader after navigation
+        // commits, even if this character was already selected.
+        setShortcutOpens((count) => count + 1);
       };
       bubbles.addEventListener("table-presence:open-character", onOpen);
       update();
@@ -127,4 +142,6 @@ export function useTableCharacterShortcuts(
       };
     });
   }, [bind, view, open]);
+
+  return readerRef;
 }

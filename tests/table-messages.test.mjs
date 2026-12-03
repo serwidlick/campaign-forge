@@ -18,6 +18,7 @@ import {
 import { daysAgo, formatClock } from "../src/lib/presence/time.js";
 import { CARD_GAP, placeCard } from "../src/lib/presence/placement.js";
 import { setHapticDriver } from "../src/lib/presence/haptics.js";
+import { messageVisible } from "../src/lib/presence/messages.js";
 
 setHapticDriver(() => {});
 
@@ -31,6 +32,16 @@ function message(seq, from, text, extra = {}) {
 function snapshot(conversations, extra = {}) {
   return { epoch: 1, chats: { snapshot: true, conversations }, ...extra };
 }
+
+test("the newest message must be visible inside the thread and the card", () => {
+  const bounds = (top, bottom) => ({
+    getBoundingClientRect: () => ({ top, bottom }),
+  });
+  const body = bounds(12, 124);
+  assert.equal(messageVisible(bounds(160, 178), bounds(145, 185), body), false);
+  assert.equal(messageVisible(bounds(110, 128), bounds(95, 135), body), true);
+  assert.equal(messageVisible(bounds(65, 83), bounds(85, 135), body), false);
+});
 
 test("a snapshot replaces the whole set, and is never news", () => {
   const s = emptyChats();

@@ -182,13 +182,19 @@ defineCardSection("message", {
       { signal: api.signal },
     );
     box.addEventListener("blur", stopTyping, { signal: api.signal });
-    thread.addEventListener("scroll", () => markSeen(h), {
+    const checkSeen = () => scheduleSeen(h);
+    for (const scroller of [thread, api.body]) {
+      scroller.addEventListener("scroll", checkSeen, {
+        signal: api.signal,
+        passive: true,
+      });
+    }
+    document.addEventListener("visibilitychange", checkSeen, {
       signal: api.signal,
-      passive: true,
     });
-    document.addEventListener("visibilitychange", () => markSeen(h), {
-      signal: api.signal,
-    });
+    h.seenResize = new ResizeObserver(checkSeen);
+    h.seenResize.observe(thread);
+    h.seenResize.observe(api.body);
     return h;
   },
   update(h, entry, ctx) {
@@ -214,9 +220,11 @@ defineCardSection("message", {
     // own message always brings you down; theirs does if you were there.
     if (stick || sentNow) scrollToEnd(h, h.ready);
     h.ready = true;
-    markSeen(h);
+    scheduleSeen(h);
   },
   unmount(h) {
+    if (h.seenFrame != null) cancelAnimationFrame(h.seenFrame);
+    h.seenResize.disconnect();
     clearTimeout(h.seenTimer);
     h.stopTyping?.();
   },
@@ -228,6 +236,26 @@ function fit(box) {
   box.style.height = Math.min(box.scrollHeight, 120) + "px";
 }
 
+/** Checks after the card has been laid out and placed. */
+function scheduleSeen(h) {
+  if (h.seenFrame != null) return;
+  h.seenFrame = requestAnimationFrame(() => {
+    h.seenFrame = null;
+    markSeen(h);
+  });
+}
+
+/** The message text has to be visible in both scroll containers. */
+export function messageVisible(text, thread, body) {
+  const rect = text.getBoundingClientRect();
+  const threadRect = thread.getBoundingClientRect();
+  const bodyRect = body.getBoundingClientRect();
+  return (
+    Math.max(rect.top, threadRect.top, bodyRect.top) <
+    Math.min(rect.bottom, threadRect.bottom, bodyRect.bottom)
+  );
+}
+
 /** Tells the table you have read the newest message, when you can see it. */
 function markSeen(h) {
   clearTimeout(h.seenTimer);
@@ -235,18 +263,21 @@ function markSeen(h) {
   if (!v?.cid || !v.lastSeq) return;
   // Done once the host says so; until then it is sent again.
   if (v.lastSeq <= v.seenByMe) return;
-  if (document.visibilityState === "hidden") return;
+  if (document.visibilityState === "hidden" || h.api.body.inert) return;
   if (!atBottom(h.thread)) return;
+  const newest = v.items.find((item) => item.seq === v.lastSeq);
+  const text = h.nodes.get(newest?.id)?.querySelector(".msg-text");
+  if (!text || !messageVisible(text, h.thread, h.api.body)) return;
   const since = Date.now() - (h.seenAt ?? 0);
   if (since < SEEN_SPACING_MS) {
     // Too soon after the last report (the host would drop it): send this
     // one when it may go, and again later if it was not taken.
-    h.seenTimer = setTimeout(() => markSeen(h), SEEN_SPACING_MS - since);
+    h.seenTimer = setTimeout(() => scheduleSeen(h), SEEN_SPACING_MS - since);
     return;
   }
   h.seenAt = Date.now();
   h.api.emit("seen", { cid: v.cid, seq: v.lastSeq });
-  h.seenTimer = setTimeout(() => markSeen(h), SEEN_SPACING_MS * 2);
+  h.seenTimer = setTimeout(() => scheduleSeen(h), SEEN_SPACING_MS * 2);
 }
 
 function messageNode(item, h) {

@@ -1686,7 +1686,12 @@
         }
 
         function availableCharacters() {
-          if (!state.token || state.offline) return new Map();
+          if (
+            !state.token ||
+            state.offline ||
+            !state.roster.some((entry) => entry.key === state.you)
+          )
+            return new Map();
           return presenceModule.characterCards(state.elements, {
             you: state.you,
             playerId: state.playerId,
@@ -1799,8 +1804,21 @@
                 state.offline = false;
                 if (chat) chat.connected(true);
                 feedChat(v);
-                if (v.playerId !== undefined && v.playerId !== state.playerId) {
-                  state.playerId = v.playerId;
+                var playerId =
+                  v.playerId === undefined ? state.playerId : v.playerId;
+                var playerName = module.livePlayerName(
+                  state.name,
+                  state.playerId,
+                  v,
+                );
+                var identityChanged =
+                  playerId !== state.playerId || playerName !== state.name;
+                if (identityChanged) {
+                  state.playerId = playerId;
+                  state.name = playerName;
+                  $("player-name").textContent = playerName
+                    ? " · " + playerName
+                    : "";
                   deniedSheets.clear();
                 }
                 if (v.delta) {
@@ -1840,12 +1858,7 @@
                       : 0;
                   state.you = typeof v.you === "string" ? v.you : null;
                 }
-                if (
-                  v.roster ||
-                  v.delta ||
-                  v.playerId !== undefined ||
-                  wasOffline
-                )
+                if (v.roster || v.delta || identityChanged || wasOffline)
                   renderRoster();
                 if (
                   v.spotlightSeq !== state.event ||

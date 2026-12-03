@@ -20,6 +20,11 @@ export function applyDelta(
   elements: ElementSummary[],
   delta: NonNullable<TableChange["delta"]>,
 ): ElementSummary[];
+export function livePlayerName(
+  name: string,
+  playerId: string | null,
+  frame: TableChange,
+): string;
 
 /** Background colours for roster icons; each meets 4.5:1 with white text. */
 export const ROSTER_PALETTE: readonly string[];

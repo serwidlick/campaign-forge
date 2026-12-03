@@ -117,7 +117,7 @@ export function BibleScreen() {
     },
     [select],
   );
-  useTableCharacterShortcuts(
+  const readerRef = useTableCharacterShortcuts<HTMLDivElement>(
     campaign && !playerPreview ? "gm" : null,
     openCharacter,
   );
@@ -836,7 +836,14 @@ export function BibleScreen() {
               </button>
             </div>
             <Group orientation="horizontal" className="min-h-0 flex-1">
-              <Panel minSize={360} className="flex flex-col">
+              <Panel
+                elementRef={readerRef}
+                role="region"
+                aria-label="Element reader"
+                tabIndex={-1}
+                minSize={360}
+                className="flex flex-col"
+              >
                 {view === "table" ? (
                   <HostPanel
                     onClose={() => setView("elements")}
