@@ -53,6 +53,23 @@ export function withGm(
   return players.map((p) => (p.id === id ? { ...p, gm } : p));
 }
 
+/** The registry with one of player `id`'s devices unpaired; the player
+ *  stays. Built from the campaign as it is now, like `withGm`. */
+export function withoutDevice(
+  players: PlayerRecord[],
+  id: string,
+  fingerprint: string,
+): PlayerRecord[] {
+  return players.map((p) =>
+    p.id === id
+      ? {
+          ...p,
+          devices: p.devices.filter((d) => d.fingerprint !== fingerprint),
+        }
+      : p,
+  );
+}
+
 /** The `audience` list on an element: player ids, empty for everyone. */
 export function audienceOf(element: Record<string, unknown>): string[] {
   return Array.isArray(element.audience)
