@@ -5,6 +5,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSearch,
+  Radio,
   Shield,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
 } from "@/features/templates/rulesets";
 import { storage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useTableStore } from "@/stores/table-store";
 
 const GUIDE_URL = "https://serwidlick.github.io/campaign-forge/guide/";
 
@@ -61,7 +63,9 @@ export function WelcomeScreen() {
   const busy = useCampaignStore((s) => s.busy);
   const openCampaign = useCampaignStore((s) => s.openCampaign);
   const createCampaign = useCampaignStore((s) => s.createCampaign);
+  const setLanding = useCampaignStore((s) => s.setLanding);
   const setError = useCampaignStore((s) => s.setError);
+  const startHosting = useTableStore((s) => s.startHosting);
 
   const [recent, setRecent] = useState<RecentCampaign[] | null>(null);
   /** Recent paths whose folder no longer holds a campaign (moved or deleted). */
@@ -96,6 +100,21 @@ export function WelcomeScreen() {
   async function handleOpen() {
     const path = await pickFolder("Open a campaign folder");
     if (path) await openCampaign(path);
+  }
+
+  /**
+   * Continue a campaign and host a table for it in one go: the bible screen
+   * opens on the Table panel, where the join code appears as soon as the
+   * table is up. Hosting failures show there too, so this stays quiet.
+   */
+  async function handleContinueHosting(path: string) {
+    setLanding("table");
+    const opened = await openCampaign(path);
+    if (!opened) {
+      setLanding(null);
+      return;
+    }
+    await startHosting();
   }
 
   /** The folder behind a recent entry moved: pick where it lives now. */
@@ -361,7 +380,7 @@ export function WelcomeScreen() {
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
                           onClick={() => void openCampaign(latest.path)}
@@ -369,6 +388,17 @@ export function WelcomeScreen() {
                           className="inline-flex h-[42px] items-center gap-2 rounded-lg bg-ember-500 px-[18px] text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:opacity-50 wide:h-10 wide:px-4"
                         >
                           Continue <ArrowRight size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleContinueHosting(latest.path)
+                          }
+                          disabled={busy}
+                          title="Open this campaign and start hosting a table for it"
+                          className="inline-flex h-[42px] items-center gap-2 rounded-lg border border-ink-700 px-3.5 text-sm text-ink-200 transition hover:border-ink-500 hover:bg-ink-800 disabled:opacity-50 wide:h-10"
+                        >
+                          <Radio size={15} /> Continue &amp; host
                         </button>
                         <button
                           type="button"
@@ -446,6 +476,18 @@ export function WelcomeScreen() {
                           >
                             {gone ? "not found" : relativeOpened(c.openedAt)}
                           </span>
+                          {!gone && (
+                            <button
+                              type="button"
+                              onClick={() => void handleContinueHosting(c.path)}
+                              disabled={busy}
+                              aria-label={`Continue ${c.name} and host a table`}
+                              title="Continue and host a table"
+                              className="flex h-8 w-8 items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ember-300 disabled:opacity-50"
+                            >
+                              <Radio size={15} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleLocate(c)}
