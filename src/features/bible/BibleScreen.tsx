@@ -99,9 +99,14 @@ export function BibleScreen() {
   /** The name the charactermancer opened with; null while it is closed. */
   const [mancerName, setMancerName] = useState<string | null>(null);
   const rules = rulesOf(campaign);
+  // Opens on the table panel when the welcome screen asked for it
+  // ("Continue and host"); the request is consumed here so a later campaign
+  // opens on its elements as usual.
   const [view, setView] = useState<
     "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
-  >("elements");
+  >(() => useCampaignStore.getState().landing ?? "elements");
+  const setLanding = useCampaignStore((s) => s.setLanding);
+  useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
   const stopHosting = useTableStore((s) => s.stopHosting);
   // A GM working from a second machine: the table is hosted elsewhere.

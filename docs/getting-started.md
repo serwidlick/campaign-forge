@@ -19,7 +19,7 @@ Players install the same app, or the Android app on a phone. They do not need a 
 
 To work on a campaign someone else made, or one you moved, press **Open campaign folder** and pick the folder that contains `campaign.json`.
 
-The welcome screen remembers recent campaigns. The most recent one has a **Continue** button; **Show folder** opens it in Explorer or Finder.
+The welcome screen remembers recent campaigns. The most recent one has a **Continue** button; **Show folder** opens it in Explorer or Finder. **Continue & host** (the radio icon on older entries) opens the campaign and starts hosting a table for it in one step, landing on the Table panel with the join code. See [Playing at the table](playing-at-the-table.md).
 
 ## The window
 
