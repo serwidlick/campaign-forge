@@ -61,9 +61,15 @@ tauri-plugin-process = "2.4.0"
 keyring = "4"
 
 # Android: the device model, read from the system properties, names this
-# phone in the GM's pairing list.
-[target.'cfg(target_os = "android")'.dependencies]
+# phone in the GM's pairing list. macOS and Linux: statfs, to tell whether
+# the campaign folder is on a network share (see watcher.rs).
+[target.'cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))'.dependencies]
 libc = "0.2"
+
+# Windows: GetDriveTypeW, to tell whether the campaign folder is on a network
+# or removable drive (see watcher.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
