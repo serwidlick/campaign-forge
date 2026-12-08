@@ -69,6 +69,8 @@ Pull requests:
 - Target `development`. The title is a Conventional Commit subject, since pull requests are squash-merged and the title becomes the commit.
 - Never merge a pull request, enable auto-merge, or approve one.
 - Never run the Release or Pages workflows (`workflow_dispatch`), create tags, or create releases. Promotion to `master` and tagging are done by a human.
+- Screenshot in the description. When the change is visible in the app (desktop or Android player), run it as described under "Running the app", capture a screenshot of the changed screen, and put it in the PR description under a `## Screenshot` heading with a one-line caption of what it shows. Take it after the final change, so it matches the diff. GitHub only hosts images uploaded through its web editor; if the agent cannot upload it, save the image outside the repo (never commit it), reference its full path in a `<!-- screenshot: <path> -->` comment in the description, and tell the user to drag it into the description. Skip the screenshot when there is nothing to show (Rust-only, docs, CI, tests, pure refactors) and say so in the description.
+- Developers can override this when asking for the PR: "no screenshot" skips it, and a screenshot they supply or describe is used instead of a fresh capture. Follow that instruction for that PR only.
 
 Always ask first:
 
