@@ -201,8 +201,9 @@ fn publish<R: tauri::Runtime>(s: &Served<R>) -> Option<Instant> {
     let (roster, expiry) =
         share::build_roster(&seats, &registry, host, s.roster.grace, s.roster.now());
     // Before anyone sees this roster, end the conversations of everyone it
-    // no longer lists.
+    // no longer lists, and take them out of their games.
     s.messages.set_present(&roster);
+    s.games.set_present(&roster, Instant::now(), unix_ms());
     drop(seats_guard);
     let changed = s.roster.tx.send_if_modified(|current| {
         if *current == roster {

@@ -48,7 +48,9 @@ pub const SNAPSHOT_BUDGET: usize = 256 * 1024;
 
 const _: () = assert!(DEDUPE_CAP >= SEND_BURST * (180 / 5));
 
-/// A command a device sends on its socket.
+/// A command a device sends on its socket: a message command, or one for
+/// the minigames (`super::games`), which share the socket and the identity
+/// epoch.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
@@ -65,6 +67,61 @@ pub enum Command {
     Typing { epoch: u64, to: String, on: bool },
     #[serde(rename_all = "camelCase")]
     Seen { epoch: u64, cid: String, seq: u64 },
+    /// Ask someone to a waiting game room: a message with an invitation
+    /// in it. The host writes the words; the room must be the sender's.
+    #[serde(rename_all = "camelCase")]
+    Invite {
+        epoch: u64,
+        to: String,
+        client_id: String,
+        room: String,
+    },
+    /// Open a room for a game and take its first seat.
+    #[serde(rename_all = "camelCase")]
+    GameCreate {
+        epoch: u64,
+        client_id: String,
+        game: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GameJoin {
+        epoch: u64,
+        client_id: String,
+        room: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GameStart {
+        epoch: u64,
+        client_id: String,
+        room: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GameLeave {
+        epoch: u64,
+        client_id: String,
+        room: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GameClose {
+        epoch: u64,
+        client_id: String,
+        room: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GameMove {
+        epoch: u64,
+        client_id: String,
+        room: String,
+        #[serde(rename = "move")]
+        action: serde_json::Value,
+    },
+    /// Which room this socket is looking at, for the watcher count.
+    #[serde(rename_all = "camelCase")]
+    GameWatch {
+        epoch: u64,
+        #[serde(default)]
+        room: Option<String>,
+    },
 }
 
 impl Command {
@@ -72,7 +129,15 @@ impl Command {
         match self {
             Command::Send { epoch, .. }
             | Command::Typing { epoch, .. }
-            | Command::Seen { epoch, .. } => *epoch,
+            | Command::Seen { epoch, .. }
+            | Command::Invite { epoch, .. }
+            | Command::GameCreate { epoch, .. }
+            | Command::GameJoin { epoch, .. }
+            | Command::GameStart { epoch, .. }
+            | Command::GameLeave { epoch, .. }
+            | Command::GameClose { epoch, .. }
+            | Command::GameMove { epoch, .. }
+            | Command::GameWatch { epoch, .. } => *epoch,
         }
     }
 }
@@ -89,6 +154,17 @@ pub struct ChatMessage {
     /// Only on the sender's own copies, so a pending send can be matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    /// An invitation to a game room, shown with a Join button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<GameInvite>,
+}
+
+/// An invitation to a game room (`super::games`), carried by a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameInvite {
+    pub room: String,
+    pub game: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -157,12 +233,14 @@ impl Default for MessageRules {
 
 /// A message on its way in: who it is for, the conversation it continues
 /// (if the sender knew one), the sender's own id for it, and its text.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Outgoing<'a> {
     pub to: &'a str,
     pub cid: Option<&'a str>,
     pub client_id: &'a str,
     pub text: &'a str,
+    /// A game invitation to carry with the words.
+    pub invite: Option<GameInvite>,
 }
 
 /// Why a command was refused. Sends report it in their ack; typing and seen
@@ -564,6 +642,7 @@ impl MessageHub {
             cid,
             client_id,
             text,
+            invite,
         } = message;
         if !valid_client_id(client_id) || to.len() > 128 {
             return Refusal::Invalid.ack(client_id);
@@ -572,7 +651,8 @@ impl MessageHub {
             return Refusal::Invalid.ack(client_id);
         };
         let mut hub = self.hub();
-        let hash: [u8; 32] = Sha256::digest(format!("{to}\n{text}").as_bytes()).into();
+        let room = invite.as_ref().map(|i| i.room.as_str()).unwrap_or("");
+        let hash: [u8; 32] = Sha256::digest(format!("{to}\n{text}\n{room}").as_bytes()).into();
         // A resend of something already posted gets the same answer.
         if let Some(records) = hub.dedupe.get_mut(from) {
             records.retain(|r| now.saturating_duration_since(r.at) < DEDUPE_TTL);
@@ -639,6 +719,7 @@ impl MessageHub {
             text,
             at,
             client_id: Some(client_id.to_owned()),
+            invite,
         });
         // Writing in a conversation means having read it: everything up to
         // your own message is seen by you, dropped messages included.
@@ -1035,6 +1116,7 @@ mod tests {
                     cid,
                     client_id,
                     text,
+                    invite: None,
                 },
                 now,
                 at,

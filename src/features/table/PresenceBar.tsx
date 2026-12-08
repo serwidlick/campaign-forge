@@ -28,6 +28,7 @@ import {
   useRosterOffset,
   useRosterYou,
   useTableChat,
+  useTableGames,
   useTableOffline,
   useTableRoster,
   useTableStore,
@@ -57,6 +58,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
   const you = useRosterYou();
   const offline = useTableOffline();
   const chat = useTableChat();
+  const games = useTableGames();
   const tools = useGmTools();
   const bubbles = useRef<TablePresence | null>(null);
   const activeReader = useRef<{
@@ -131,6 +133,15 @@ export function PresenceBar({ children }: PropsWithChildren) {
     chat.attach(node);
     return () => chat.detach();
   }, [chat]);
+
+  // Game invitations go through the cards too: an Invite action on a
+  // person, and Join on an invitation they sent.
+  useEffect(() => {
+    const node = bubbles.current;
+    if (!node || !games) return;
+    games.bindPresence(node);
+    return () => games.unbindPresence();
+  }, [games]);
 
   // While at a table, tell it when this window goes idle and comes back.
   // A failed report is not worth an error: the next change tries again.

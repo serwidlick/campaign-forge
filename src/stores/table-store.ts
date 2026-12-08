@@ -2,6 +2,7 @@ import { applyDelta, livePlayerName } from "@/lib/table-live.js";
 import { create } from "zustand";
 
 import { inTauri, isMobile } from "@/lib/platform";
+import { TableGames } from "@/lib/table-games.js";
 import { TableChat } from "@/lib/table-presence.js";
 import {
   errorMessage,
@@ -55,6 +56,18 @@ interface TableState {
    *  GM's own. Lives with the connection, so nothing is missed before the
    *  bubbles mount; PresenceBar attaches it to them. */
   chat: TableChat | null;
+  /** The joined table's minigames: the GM's switches, the rooms and this
+   *  seat's commands. Lives with the connection, like the chat, so the
+   *  games screen can be opened and closed without losing a board. */
+  games: TableGames | null;
+  /** Whether the joined table's GM has the games on, and how many of this
+   *  person's games wait for their move: for the Games button. Kept here so
+   *  React re-renders when the controller changes. */
+  gamesEnabled: boolean;
+  gamesTurns: number;
+  /** Grows when the games should come into view (an invitation taken up
+   *  from someone's card). */
+  gamesShow: number;
 
   error: string | null;
 
@@ -156,9 +169,12 @@ export const useTableStore = create<TableState>((set, get) => {
         }
         set({ connection: "connected" });
         // A frame came through: the socket is up, and its frames (the first
-        // one carries the whole set of conversations) go to the chat.
+        // one carries the whole set of conversations) go to the chat, and
+        // the games likewise.
         get().chat?.connected(true);
         get().chat?.receive(next);
+        get().games?.connected(true);
+        get().games?.receive(next);
         const session = get().session;
         if (session) {
           const playerId =
@@ -231,6 +247,7 @@ export const useTableStore = create<TableState>((set, get) => {
         subscribe = true;
         set({ connection: "reconnecting" });
         get().chat?.connected(false);
+        get().games?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
@@ -240,7 +257,8 @@ export const useTableStore = create<TableState>((set, get) => {
   async function detach(notice: string | null) {
     loopGeneration += 1;
     get().chat?.dispose();
-    set({ chat: null });
+    get().games?.dispose();
+    set({ chat: null, games: null, gamesEnabled: false, gamesTurns: 0 });
     if (get().session?.gm) exitGm();
     set({
       session: null,
@@ -261,11 +279,30 @@ export const useTableStore = create<TableState>((set, get) => {
   async function attach(session: TableSession) {
     const generation = ++loopGeneration;
     get().chat?.dispose();
-    // Message commands go out on the joined table's live socket.
+    get().games?.dispose();
+    // Message and game commands go out on the joined table's live socket.
+    const games = new TableGames({
+      send: (command: TableCommand) => table.liveSend(command),
+    });
+    games.onChange((g) => {
+      if (get().games !== g) return;
+      const { enabled } = g;
+      const { turns } = g.attention;
+      if (enabled !== get().gamesEnabled || turns !== get().gamesTurns) {
+        set({ gamesEnabled: enabled, gamesTurns: turns });
+      }
+    });
+    games.onShow((g) => {
+      if (get().games === g) set({ gamesShow: get().gamesShow + 1 });
+    });
     set({
       chat: new TableChat({
         send: (command: TableCommand) => table.liveSend(command),
       }),
+      games,
+      gamesEnabled: false,
+      gamesTurns: 0,
+      gamesShow: 0,
     });
     set({
       session,
@@ -288,6 +325,10 @@ export const useTableStore = create<TableState>((set, get) => {
 
   return {
     chat: null,
+    games: null,
+    gamesEnabled: false,
+    gamesTurns: 0,
+    gamesShow: 0,
     hosting: null,
     hostBusy: false,
     found: [],
@@ -499,6 +540,11 @@ export function useTableChat(): TableChat | null {
   return useTableStore((s) => s.chat);
 }
 
+/** The joined table's minigames, while seated as a player. */
+export function useTableGames(): TableGames | null {
+  return useTableStore((s) => s.games);
+}
+
 /** Hands a message command to the hosting machine's own message hub. */
 function hostSend(command: TableCommand): Promise<ChatAck | void> {
   switch (command.t) {
@@ -513,6 +559,9 @@ function hostSend(command: TableCommand): Promise<ChatAck | void> {
       return table.setTyping(command.to, command.on);
     case "seen":
       return table.markSeen(command.cid, command.seq);
+    default:
+      // The hosting GM does not play from this window.
+      return Promise.resolve();
   }
 }
 

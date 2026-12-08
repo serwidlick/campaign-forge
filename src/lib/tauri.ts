@@ -27,6 +27,7 @@ import type {
   Element,
   ElementSummary,
   FoundTable,
+  GameRules,
   HostStatus,
   MessageRules,
   PlayerRecord,
@@ -542,6 +543,15 @@ export const table = {
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {
     return ipc<MessageRules>("table_message_rules", { playersMayMessage });
+  },
+  /** Hosting: switch the minigames on or off and choose which are
+   *  offered. Saved with the campaign for the next table. */
+  setGameRules(enabled: boolean, games: string[]) {
+    return ipc<GameRules>("table_game_rules", { enabled, games });
+  },
+  /** Hosting: close a game room, whatever its state. */
+  closeGameRoom(room: string) {
+    return ipc<HostStatus>("table_game_close", { room });
   },
   /** Hosting: the GM's conversations as they are now. */
   chats() {

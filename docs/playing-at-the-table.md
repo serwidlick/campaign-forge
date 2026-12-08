@@ -105,6 +105,16 @@ Messages are for the session only. They are kept in the GM's app while both of y
 
 The GM's machine passes every message on, so it holds them while the table runs, and a GM who pairs a device as a player can read that player's conversations from it. On an ordinary home network without secure table connections, other devices on the network could read the traffic, messages included.
 
+### Minigames
+
+While the GM sorts their notes or sets up a scene, players can play a quick game with each other. The GM switches this on in the host panel under **Minigames**, and chooses which games are offered: Noughts & Crosses, Connect Four, Reversi (two players each), Dots & Boxes (two to four), Pig (two to six, one die, first to 50) and Minesweeper (one player). Each game says how many players it takes. Off, players see nothing of this.
+
+When the games are on, players get a **Games** button in the banner at the top of their table view (in the phone browser, in the header). It opens the lobby over the table: the games open right now, with who is seated and whose move it is, and the games on offer. **New game** opens a room with you in the first seat; others press **Join** and the game starts when the seats are full, or the opener presses **Start now** once enough people are in. Anyone can press **Watch** to look at a game they are not in; a room says how many are watching. A badge on the Games button counts the games waiting for your move.
+
+To ask someone to your game while your room waits for players, press **Invite** under the board and pick them from the list, or open their bubble and use the card's **Invite to your game** button. Either way they get a message with a **Join the game** button in it, and you see "Invited." (or why not) beside their name. **Play again** after a finished game opens a fresh room and sends that invitation to everyone who was in the last one.
+
+Games are made to be dropped: **Back to the table** keeps everything where it was, and the GM showing you something brings you back and opens it. Leaving a game under way ends it for everyone in it, and leaving the table does the same. If the person who opened a room leaves before it starts, the room passes to whoever has been seated longest, and it closes once the last person leaves. You can be in one game at a time, and watch any. Rooms that go quiet close on their own after a while, finished ones within a couple of minutes, and the GM can close any room from the host panel or switch the games off, which closes them all. Nothing about a game is written to the campaign folder.
+
 ## Players and devices
 
 Players need no account. Every copy of the app makes itself a key the first time it runs and keeps it in the operating system's credential store. When someone joins your table, from the app or from the phone page, their row in **At the table** shows their device and a **Pair as new player** button (or a dropdown to attach the device to a player you already have). Pairing writes the player, with their device, into `campaign.json`, so it travels with the folder.
