@@ -1,0 +1,221 @@
+/**
+ * The player view's areas and what each one lists, plus the pure pieces of
+ * the Home screen: which shared things are worth a card and in what order.
+ * Everything here works on the summaries the player already holds, so the
+ * Home screen costs no extra reads except the last session's recap.
+ */
+import {
+  bySessionNumber,
+  readSession,
+} from "@/features/sessions/session-model";
+import { readSheet5e } from "@/features/templates/dnd5e-model";
+import { characterRoleOf, type ElementSummary } from "@/lib/types";
+
+import { ownsCharacter } from "./player-model";
+
+export type PlayerView =
+  "home" | "character" | "map" | "story" | "lore" | "notes";
+
+/** Who the player is, for "yours first" ordering and ownership checks. */
+export interface Me {
+  playerName?: string;
+  playerId?: string | null;
+}
+
+export interface PlayerViewInfo {
+  id: PlayerView;
+  label: string;
+  /** Shown in the phone's tab bar; the rest are reached from Home. */
+  tab: boolean;
+}
+
+export const PLAYER_VIEWS: readonly PlayerViewInfo[] = [
+  { id: "home", label: "Home", tab: true },
+  { id: "character", label: "My character", tab: true },
+  { id: "map", label: "Map", tab: true },
+  { id: "story", label: "Story", tab: false },
+  { id: "lore", label: "Lore", tab: true },
+  { id: "notes", label: "My notes", tab: true },
+];
+
+export const STORY_KINDS: readonly string[] = [
+  "session",
+  "arc",
+  "journal",
+  "quest",
+  "event",
+];
+
+/** The kinds a view's list may hold; null means every kind, with the kinds sidebar. */
+export function kindsOfView(view: PlayerView): readonly string[] | null {
+  switch (view) {
+    case "character":
+      return ["character"];
+    case "map":
+      return ["map"];
+    case "story":
+      return STORY_KINDS;
+    case "notes":
+      return ["note"];
+    case "home":
+      return [];
+    case "lore":
+      return null;
+  }
+}
+
+/** Whether a view lists this element. Characters: player characters only. */
+export function inView(view: PlayerView, e: ElementSummary): boolean {
+  switch (view) {
+    case "home":
+      return false;
+    case "lore":
+      return true;
+    case "character":
+      return e.type === "character" && characterRoleOf(e) === "pc";
+    default:
+      return (kindsOfView(view) ?? []).includes(e.type);
+  }
+}
+
+/** The view that lists an element, for opening it from somewhere else. */
+export function viewForElement(e: ElementSummary): PlayerView {
+  if (inView("character", e)) return "character";
+  if (e.type === "map") return "map";
+  if (e.type === "note") return "notes";
+  if (STORY_KINDS.includes(e.type)) return "story";
+  return "lore";
+}
+
+/** On the phone, which tab stands for a view that has no tab of its own. */
+export function tabForView(view: PlayerView): PlayerView {
+  return PLAYER_VIEWS.find((v) => v.id === view)?.tab ? view : "lore";
+}
+
+/** The character the GM handed to this player, if any. */
+export function ownCharacter(
+  elements: ElementSummary[],
+  me: Me,
+): ElementSummary | null {
+  return (
+    elements.find((e) => ownsCharacter(e, me.playerName, me.playerId)) ?? null
+  );
+}
+
+/** Shared player characters, the player's own first, then by name. */
+export function partyCharacters(
+  elements: ElementSummary[],
+  me: Me,
+): ElementSummary[] {
+  return elements
+    .filter((e) => inView("character", e))
+    .sort((a, b) => {
+      const am = ownsCharacter(a, me.playerName, me.playerId) ? 0 : 1;
+      const bm = ownsCharacter(b, me.playerName, me.playerId) ? 0 : 1;
+      return am - bm || a.name.localeCompare(b.name);
+    });
+}
+
+/** Shared maps, the most recently changed first. */
+export function sharedMaps(elements: ElementSummary[]): ElementSummary[] {
+  return elements.filter((e) => e.type === "map").sort(byUpdatedDesc);
+}
+
+/**
+ * What a view opens on arrival: your own character (else the first of the
+ * party), the newest map, and nothing elsewhere so the list is the page.
+ */
+export function defaultSelection(
+  view: PlayerView,
+  elements: ElementSummary[],
+  me: Me,
+): string | null {
+  if (view === "character") {
+    return (
+      ownCharacter(elements, me)?.id ??
+      partyCharacters(elements, me)[0]?.id ??
+      null
+    );
+  }
+  if (view === "map") return sharedMaps(elements)[0]?.id ?? null;
+  return null;
+}
+
+/** The most recent played session: highest number, else latest date. */
+export function latestPlayedSession(
+  elements: ElementSummary[],
+): ElementSummary | null {
+  const played = elements.filter(
+    (e) => e.type === "session" && readSession(e).status === "played",
+  );
+  if (played.length === 0) return null;
+  const numbered = played.filter((e) => readSession(e).number !== null);
+  if (numbered.length > 0) {
+    return numbered.sort(bySessionNumber)[numbered.length - 1] ?? null;
+  }
+  return (
+    played.sort((a, b) =>
+      (readSession(b).date ?? "").localeCompare(readSession(a).date ?? ""),
+    )[0] ?? null
+  );
+}
+
+export function sharedQuests(elements: ElementSummary[]): ElementSummary[] {
+  return elements
+    .filter((e) => e.type === "quest")
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Whatever the GM shared or changed last. */
+export function recentlyShared(
+  elements: ElementSummary[],
+  limit: number,
+): ElementSummary[] {
+  return elements.slice().sort(byUpdatedDesc).slice(0, limit);
+}
+
+function byUpdatedDesc(a: ElementSummary, b: ElementSummary): number {
+  return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+}
+
+/** "Good evening, Priya" by the local clock; just the time of day without a name. */
+export function greeting(name: string | undefined, now = new Date()): string {
+  const hour = now.getHours();
+  const part =
+    hour < 5
+      ? "evening"
+      : hour < 12
+        ? "morning"
+        : hour < 18
+          ? "afternoon"
+          : "evening";
+  const trimmed = name?.trim();
+  return trimmed ? `Good ${part}, ${trimmed}` : `Good ${part}`;
+}
+
+/**
+ * The first words of a Markdown body as plain text, for a recap card:
+ * headings, emphasis and link syntax stripped, cut at a word boundary.
+ */
+export function snippet(markdown: string, max = 320): string {
+  const text = markdown
+    .replace(/^#{1,6}\s+[^\n]*$/gm, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return `${cut.slice(0, space > max / 2 ? space : max).trimEnd()}…`;
+}
+
+/** Hit points for a bar: current over max, when the sheet has both. */
+export function hitPoints(
+  e: ElementSummary,
+): { current: number; max: number } | null {
+  const sheet = readSheet5e(e.sheet);
+  if (!sheet || sheet.hp.max === null) return null;
+  return { current: sheet.hp.current ?? sheet.hp.max, max: sheet.hp.max };
+}
