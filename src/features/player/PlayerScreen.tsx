@@ -54,7 +54,9 @@ import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
 import { StatBlockView } from "@/features/templates/StatBlockView";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 
+import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
+import { PlayerRail, PlayerTabs } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
 import {
   noteAuthorLabel,
@@ -63,6 +65,16 @@ import {
   ownsNote,
 } from "./player-model";
 import type { PlayerSource } from "./player-model";
+import {
+  PLAYER_VIEWS,
+  defaultSelection,
+  hitPoints,
+  inView,
+  kindsOfView,
+  ownCharacter,
+  viewForElement,
+  type PlayerView,
+} from "./player-views";
 
 interface Props {
   source: PlayerSource;
@@ -82,13 +94,16 @@ interface Props {
 }
 
 /**
- * What a player sees: a read-only bible of shared elements. Fed by a
- * `PlayerSource`, so the same screen serves the GM's preview today and a
- * table joined over the network later.
+ * What a player sees. Fed by a `PlayerSource`, so the same screen serves
+ * the GM's preview and a table joined over the network.
  *
- * Wide screens show kinds, list and reader side by side. A phone shows one
- * at a time: the list with the kinds as a strip of chips above it, and the
- * reader in its place once something is picked, with a way back.
+ * Home comes first: what the GM is showing, your character, the map, the
+ * party and last session. The other areas each list part of what is
+ * shared beside a reader; Lore is all of it, with the kinds down the side.
+ * Wide screens show the areas as a labelled rail with list and reader
+ * beside it. A phone shows one pane at a time over a tab bar: the list
+ * with the kinds as a strip of chips above it, and the reader in its place
+ * once something is picked, with a way back.
  */
 export function PlayerScreen({
   source,
@@ -102,8 +117,12 @@ export function PlayerScreen({
   bannerExtra,
   tableCharacterShortcuts = false,
 }: Props) {
+  const [view, setView] = useState<PlayerView>("home");
   const [kindFilter, setKindFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  // Typing on Home carries the words into Lore's search box, which then
+  // takes the focus so the next keystroke lands there.
+  const [searchFocus, setSearchFocus] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // The GM's spotlight: adopt it once per nonce, during render, so it does
   // not fight the player's own clicks afterwards.
@@ -124,6 +143,9 @@ export function PlayerScreen({
   const offered = offer
     ? (source.elements.find((e) => e.id === offer.id) ?? null)
     : null;
+  const showing = focus
+    ? (source.elements.find((e) => e.id === focus.id) ?? null)
+    : null;
   const [opened, setOpened] = useState<{
     id: string;
     element: Element | null;
@@ -135,6 +157,10 @@ export function PlayerScreen({
   const [noteError, setNoteError] = useState<string | null>(null);
 
   const elements = source.elements;
+  const me = useMemo(
+    () => ({ playerName: source.playerName, playerId: source.playerId }),
+    [source.playerName, source.playerId],
+  );
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -142,9 +168,14 @@ export function PlayerScreen({
     return map;
   }, [elements]);
 
+  const inScope = useMemo(
+    () => elements.filter((e) => inView(view, e)),
+    [elements, view],
+  );
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = elements.filter(
+    const filtered = inScope.filter(
       (e) =>
         (!kindFilter || e.type === kindFilter) &&
         (!q ||
@@ -152,7 +183,7 @@ export function PlayerScreen({
           e.tags.some((t) => t.toLowerCase().includes(q))),
     );
     return sortForList(filtered, kindFilter);
-  }, [elements, kindFilter, query]);
+  }, [inScope, kindFilter, query]);
 
   // Re-read whenever the source changes too, so a GM un-sharing something
   // while previewing sees it vanish.
@@ -172,7 +203,41 @@ export function PlayerScreen({
     };
   }, [selectedId, source]);
 
-  const open = useCallback((id: string) => setSelectedId(id), []);
+  /** Go to an area: its default selection, the filters cleared. */
+  const go = useCallback(
+    (next: PlayerView) => {
+      setView(next);
+      setKindFilter(null);
+      setQuery("");
+      setSearchFocus(false);
+      setSelectedId(defaultSelection(next, elements, me));
+    },
+    [elements, me],
+  );
+
+  /** Open an element wherever it lives, switching area when needed. */
+  const open = useCallback(
+    (id: string) => {
+      const e = elements.find((item) => item.id === id);
+      const target = e ? viewForElement(e) : view;
+      if (target !== view) {
+        setView(target);
+        setKindFilter(null);
+        setQuery("");
+      }
+      setSelectedId(id);
+    },
+    [elements, view],
+  );
+
+  const search = useCallback((q: string) => {
+    setView("lore");
+    setKindFilter(null);
+    setSelectedId(null);
+    setQuery(q);
+    setSearchFocus(true);
+  }, []);
+
   const readerRef = useTableCharacterShortcuts<HTMLElement>(
     tableCharacterShortcuts ? "player" : null,
     open,
@@ -184,8 +249,10 @@ export function PlayerScreen({
       : undefined
     : null;
   const narrow = useNarrow();
+  const kinds = kindsOfView(view);
 
   const createNote = source.createNote;
+  const canWriteNote = !!createNote && (view === "notes" || view === "lore");
   async function submitNote() {
     if (!createNote || creatingNote) return;
     const name = (noteTitle ?? "").trim();
@@ -223,13 +290,14 @@ export function PlayerScreen({
     </>
   );
 
-  const search = (
+  const searchBox = (
     <div className="border-b border-ink-800 px-3 py-2">
       <div className="flex items-center gap-2">
         <div className="flex flex-1 items-center gap-2 rounded-md border border-ink-700 bg-ink-900 px-2 py-1">
           <Search size={13} className="text-ink-500" />
           <input
             value={query}
+            autoFocus={searchFocus}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
             className="w-full bg-transparent text-sm outline-none placeholder:text-ink-600"
@@ -245,7 +313,7 @@ export function PlayerScreen({
             </button>
           )}
         </div>
-        {createNote && noteTitle === null && (
+        {canWriteNote && noteTitle === null && (
           <Button
             size="sm"
             variant="ghost"
@@ -256,7 +324,7 @@ export function PlayerScreen({
           </Button>
         )}
       </div>
-      {createNote && noteTitle !== null && (
+      {canWriteNote && noteTitle !== null && (
         <form
           className="mt-2 flex items-center gap-2"
           onSubmit={(e) => {
@@ -293,13 +361,24 @@ export function PlayerScreen({
     </div>
   );
 
+  const emptyList =
+    elements.length === 0
+      ? "Nothing has been shared yet."
+      : inScope.length === 0
+        ? view === "notes"
+          ? "No notes yet. Write one with the button above."
+          : view === "character"
+            ? "No player characters have been shared."
+            : view === "map"
+              ? "No map has been shared."
+              : "Nothing here yet."
+        : "No matches.";
+
   const list = (
     <ul className="flex-1 overflow-y-auto py-1">
       {visible.length === 0 && (
         <li className="px-4 py-6 text-center text-sm text-ink-500">
-          {elements.length === 0
-            ? "Nothing has been shared yet."
-            : "No matches."}
+          {emptyList}
         </li>
       )}
       {visible.map((e) => (
@@ -324,7 +403,7 @@ export function PlayerScreen({
                 {displayName(e)}
               </div>
               <div className="truncate text-[11px] text-ink-500">
-                {rowSubtitle(e)}
+                {rowSubtitle(e, source)}
               </div>
             </div>
           </button>
@@ -334,12 +413,12 @@ export function PlayerScreen({
   );
 
   const reader = !selectedId ? (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-ink-500">
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-ink-500">
       <Eye size={28} className="text-ink-700" />
       <p>
-        {elements.length === 0
-          ? "The GM has not shared anything yet."
-          : `${elements.length} shared ${elements.length === 1 ? "thing" : "things"}. Pick one from the list.`}
+        {inScope.length === 0
+          ? emptyList
+          : `${inScope.length} shared ${inScope.length === 1 ? "thing" : "things"}. Pick one from the list.`}
       </p>
     </div>
   ) : element === undefined ? (
@@ -365,9 +444,91 @@ export function PlayerScreen({
   const families = ELEMENT_FAMILIES.map((family) => ({
     family,
     kinds: ELEMENT_KINDS.filter(
-      (k) => k.family === family.id && (counts.get(k.id) ?? 0) > 0,
+      (k) =>
+        k.family === family.id &&
+        (kinds === null || kinds.includes(k.id)) &&
+        (counts.get(k.id) ?? 0) > 0,
     ),
   })).filter(({ kinds }) => kinds.length > 0);
+  // One kind needs no filter strip; Lore's kinds live in their own column.
+  const chips = view !== "lore" && families.flatMap((f) => f.kinds).length > 1;
+
+  const home = (
+    <PlayerHome
+      source={source}
+      title={title}
+      subtitle={subtitle}
+      showing={showing}
+      narrow={narrow}
+      onOpen={open}
+      onView={go}
+      onSearch={search}
+    />
+  );
+
+  const viewLabel =
+    PLAYER_VIEWS.find((v) => v.id === view)?.label ?? "Player view";
+  const myHp = useMemo(() => {
+    const mine = ownCharacter(elements, me);
+    const hp = mine ? hitPoints(mine) : null;
+    return hp ? `${hp.current}/${hp.max}` : undefined;
+  }, [elements, me]);
+  const railCounts: Partial<Record<PlayerView, string>> = {
+    character: myHp,
+    lore: elements.length > 0 ? String(elements.length) : undefined,
+    notes:
+      (counts.get("note") ?? 0) > 0 ? String(counts.get("note")) : undefined,
+  };
+
+  const offerBar = offer && offered && view !== "home" && (
+    <div className="flex items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
+      <Eye size={14} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate">
+        The GM is showing <strong>{offered.name}</strong>
+        <span className="text-amber-200/70">
+          {" "}
+          · {kindById(offered.type).label}
+        </span>
+      </span>
+      <Button
+        size="sm"
+        onClick={() => {
+          open(offer.id);
+          setOffer(null);
+        }}
+      >
+        Look
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setOffer(null)}>
+        Not now
+      </Button>
+    </div>
+  );
+
+  const kindChips = (
+    <nav
+      aria-label="Kinds"
+      className="flex gap-1.5 overflow-x-auto border-b border-ink-800 bg-ink-900 px-3 py-2"
+    >
+      <KindChip
+        label="Everything"
+        count={inScope.length}
+        active={kindFilter === null}
+        onClick={() => setKindFilter(null)}
+      />
+      {families.flatMap(({ kinds }) =>
+        kinds.map((k) => (
+          <KindChip
+            key={k.id}
+            label={k.plural}
+            count={counts.get(k.id) ?? 0}
+            active={kindFilter === k.id}
+            onClick={() => setKindFilter(k.id)}
+          />
+        )),
+      )}
+    </nav>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -379,156 +540,146 @@ export function PlayerScreen({
           {exitControls}
         </div>
       )}
-      {offer && offered && (
-        <div className="flex items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
-          <Eye size={14} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">
-            The GM is showing <strong>{offered.name}</strong>
-            <span className="text-amber-200/70">
-              {" "}
-              · {kindById(offered.type).label}
-            </span>
-          </span>
-          <Button
-            size="sm"
-            onClick={() => {
-              setSelectedId(offer.id);
-              setKindFilter(null);
-              setOffer(null);
-            }}
-          >
-            Look
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setOffer(null)}>
-            Not now
-          </Button>
-        </div>
-      )}
+      {offerBar}
       {narrow ? (
-        selectedId ? (
-          /* Phone, reading: the reader fills the screen, with a way back. */
-          <main
-            ref={readerRef}
-            aria-label="Shared element reader"
-            tabIndex={-1}
-            className="flex min-h-0 min-w-0 flex-1 flex-col bg-ink-950"
-          >
-            <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-2 py-1.5">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setSelectedId(null)}
-              >
-                <ArrowLeft size={13} /> Back
-              </Button>
-              <span className="min-w-0 flex-1 truncate text-sm text-ink-400">
-                {title}
-              </span>
-            </div>
-            {reader}
-          </main>
-        ) : (
-          /* Phone, browsing: title, kind chips, search and the list. */
-          <div className="flex min-h-0 flex-1 flex-col bg-ink-850">
-            <header className="flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-                  Player view
+        <>
+          {view === "home" ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-ink-950">
+              {!banner && (
+                <div className="flex items-center justify-end gap-1 border-b border-ink-800 bg-ink-900 px-2 py-1">
+                  {exitControls}
                 </div>
-                <h1 className="truncate font-serif text-lg font-semibold">
-                  {title}
-                </h1>
-                {subtitle && (
-                  <p className="truncate text-xs text-ink-400">{subtitle}</p>
-                )}
-              </div>
-              {!banner && exitControls}
-            </header>
-            <nav
-              aria-label="Kinds"
-              className="flex gap-1.5 overflow-x-auto border-b border-ink-800 bg-ink-900 px-3 py-2"
-            >
-              <KindChip
-                label="Everything"
-                count={elements.length}
-                active={kindFilter === null}
-                onClick={() => setKindFilter(null)}
-              />
-              {families.flatMap(({ kinds }) =>
-                kinds.map((k) => (
-                  <KindChip
-                    key={k.id}
-                    label={k.plural}
-                    count={counts.get(k.id) ?? 0}
-                    active={kindFilter === k.id}
-                    onClick={() => setKindFilter(k.id)}
-                  />
-                )),
               )}
-            </nav>
-            {search}
-            {list}
-          </div>
-        )
+              {home}
+            </div>
+          ) : selectedId ? (
+            /* Phone, reading: the reader fills the screen, with a way back. */
+            <main
+              ref={readerRef}
+              aria-label="Shared element reader"
+              tabIndex={-1}
+              className="flex min-h-0 min-w-0 flex-1 flex-col bg-ink-950"
+            >
+              <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-2 py-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedId(null)}
+                >
+                  <ArrowLeft size={13} /> {viewLabel}
+                </Button>
+                <span className="min-w-0 flex-1 truncate text-sm text-ink-400">
+                  {title}
+                </span>
+              </div>
+              {reader}
+            </main>
+          ) : (
+            /* Phone, browsing: the area's name, kind chips, search and the list. */
+            <div className="flex min-h-0 flex-1 flex-col bg-ink-850">
+              <header className="flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+                    {title}
+                  </div>
+                  <h1 className="truncate font-serif text-lg font-semibold">
+                    {viewLabel}
+                  </h1>
+                </div>
+                {!banner && exitControls}
+              </header>
+              {(chips || view === "lore") && kindChips}
+              {searchBox}
+              {list}
+            </div>
+          )}
+          <PlayerTabs view={view} onView={go} />
+        </>
       ) : (
         <div className="flex min-h-0 flex-1">
-          {/* Kinds */}
-          <aside className="flex w-[220px] shrink-0 flex-col border-r border-ink-800 bg-ink-900">
-            <header className="border-b border-ink-800 px-3 py-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-                Player view
-              </div>
-              <h1 className="mt-1 truncate font-serif text-lg font-semibold">
-                {title}
-              </h1>
-              {subtitle && <p className="text-xs text-ink-400">{subtitle}</p>}
-            </header>
-            <nav className="flex-1 overflow-y-auto px-2 py-2">
-              <KindRow
-                label="Everything"
-                count={elements.length}
-                active={kindFilter === null}
-                onClick={() => setKindFilter(null)}
-              />
-              {families.map(({ family, kinds }) => (
-                <div key={family.id} className="mt-3">
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
-                    {family.label}
-                  </div>
-                  {kinds.map((k) => (
-                    <KindRow
-                      key={k.id}
-                      label={k.plural}
-                      count={counts.get(k.id) ?? 0}
-                      active={kindFilter === k.id}
-                      onClick={() => setKindFilter(k.id)}
-                    />
-                  ))}
-                </div>
-              ))}
-            </nav>
-            {!banner && (
-              <div className="flex items-center gap-1 border-t border-ink-800 p-2">
-                {exitControls}
-              </div>
-            )}
-          </aside>
-
-          {/* List */}
-          <section className="flex w-[300px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
-            {search}
-            {list}
-          </section>
-
-          {/* Reader */}
-          <main
-            ref={readerRef}
-            aria-label="Shared element reader"
-            tabIndex={-1}
-            className="flex min-w-0 flex-1 flex-col bg-ink-950"
+          <PlayerRail
+            view={view}
+            counts={railCounts}
+            title={title}
+            subtitle={subtitle}
+            status={
+              source.playerName && !banner ? (
+                <span className="flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 shrink-0 rounded-full bg-green-400"
+                  />
+                  <span className="min-w-0 truncate">
+                    At the table as{" "}
+                    <span className="text-ink-200">{source.playerName}</span>
+                  </span>
+                </span>
+              ) : undefined
+            }
+            onView={go}
           >
-            {reader}
-          </main>
+            {!banner && exitControls}
+          </PlayerRail>
+
+          {view === "home" ? (
+            <main
+              aria-label="Home"
+              className="flex min-w-0 flex-1 flex-col bg-ink-950"
+            >
+              {home}
+            </main>
+          ) : (
+            <>
+              {view === "lore" && (
+                <aside className="flex w-[180px] shrink-0 flex-col border-r border-ink-800 bg-ink-900">
+                  <nav
+                    aria-label="Kinds"
+                    className="flex-1 overflow-y-auto px-2 py-2"
+                  >
+                    <KindRow
+                      label="Everything"
+                      count={inScope.length}
+                      active={kindFilter === null}
+                      onClick={() => setKindFilter(null)}
+                    />
+                    {families.map(({ family, kinds }) => (
+                      <div key={family.id} className="mt-3">
+                        <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
+                          {family.label}
+                        </div>
+                        {kinds.map((k) => (
+                          <KindRow
+                            key={k.id}
+                            label={k.plural}
+                            count={counts.get(k.id) ?? 0}
+                            active={kindFilter === k.id}
+                            onClick={() => setKindFilter(k.id)}
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </nav>
+                </aside>
+              )}
+
+              {/* List */}
+              <section className="flex w-[300px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
+                {chips && kindChips}
+                {searchBox}
+                {list}
+              </section>
+
+              {/* Reader */}
+              <main
+                ref={readerRef}
+                aria-label="Shared element reader"
+                tabIndex={-1}
+                className="flex min-w-0 flex-1 flex-col bg-ink-950"
+              >
+                {reader}
+              </main>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -538,16 +689,25 @@ export function PlayerScreen({
 /**
  * The line under a name in the list. A character with a sheet shows what
  * it is ("Level 3 Half-elf Bard (College of Lore)"), so a change the GM
- * makes to the sheet is visible without opening it; anything else shows
- * its kind. Tags follow either.
+ * makes to the sheet is visible without opening it, and whose it is when
+ * another player plays it; anything else shows its kind. Tags follow either.
  */
-function rowSubtitle(e: ElementSummary): string {
+function rowSubtitle(e: ElementSummary, source: PlayerSource): string {
   const sheet = e.type === "character" ? readSheet5e(e.sheet) : null;
   const what =
     sheet && (sheet.class || sheet.species)
       ? sheetSummary(sheet)
       : kindById(e.type).label;
-  return e.tags.length > 0 ? `${what} · ${e.tags.join(", ")}` : what;
+  const parts = [what];
+  if (sheet?.owner && characterRoleOf(e) === "pc") {
+    parts.push(
+      ownsCharacter(e, source.playerName, source.playerId)
+        ? "yours"
+        : ownerLabel(sheet.owner, source.players ?? []),
+    );
+  }
+  if (e.tags.length > 0) parts.push(e.tags.join(", "));
+  return parts.join(" · ");
 }
 
 /** A kind filter in the phone layout's strip: "Characters 4". */
