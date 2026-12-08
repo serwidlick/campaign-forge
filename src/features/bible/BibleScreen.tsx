@@ -149,6 +149,25 @@ export function BibleScreen() {
     () => localPreviewSource(sharedElements, previewPlayer, registry),
     [sharedElements, previewPlayer, registry],
   );
+  // While hosting, the preview follows Show to players as a seated player
+  // would: the spotlight meant for everyone, or for the player previewed
+  // as. The host status carries no sequence, so count changes here.
+  const spotlightFor = hosting?.spotlightTo ?? null;
+  const spotlightId =
+    hosting?.spotlight &&
+    (!spotlightFor || (previewAs && spotlightFor === `player:${previewAs}`))
+      ? hosting.spotlight
+      : null;
+  const [spotlightSeen, setSpotlightSeen] = useState<{
+    id: string | null;
+    nonce: number;
+  }>({ id: null, nonce: 0 });
+  if (spotlightSeen.id !== spotlightId) {
+    setSpotlightSeen({ id: spotlightId, nonce: spotlightSeen.nonce + 1 });
+  }
+  const previewFocus = spotlightId
+    ? { id: spotlightId, nonce: spotlightSeen.nonce }
+    : undefined;
   const calendar = useMemo(() => calendarOf(campaign), [campaign]);
   const sharedCount = useMemo(
     () => elements.filter(isShared).length,
@@ -327,6 +346,7 @@ export function BibleScreen() {
           banner="Previewing as a player: only shared elements, and only what is shared on them."
           exitLabel="Back to GM view"
           onExit={() => setPlayerPreview(false)}
+          focus={previewFocus}
           bannerExtra={
             <label className="flex items-center gap-1.5 text-xs">
               Previewing as
