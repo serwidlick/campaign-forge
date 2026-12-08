@@ -321,6 +321,11 @@ export function conversationView(state, withKey, you) {
     mine: m.from === you,
     text: m.text,
     at: m.at,
+    // An invitation to a game room: the card shows it with a Join button.
+    invite:
+      m.invite && typeof m.invite.room === "string"
+        ? { room: m.invite.room, game: String(m.invite.game ?? "") }
+        : null,
   }));
   for (const p of state.pending.values()) {
     if (p.to !== withKey) continue;

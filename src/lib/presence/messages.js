@@ -309,6 +309,22 @@ function messageNode(item, h) {
   const text = el("p", "msg-text", item.text);
   node.appendChild(text);
   node.dataset.id = item.id;
+  // Someone asking you to their game: a Join button takes you there (the
+  // page answers `table-presence:game-join`). Your own invitations just
+  // read as sent.
+  if (item.invite && !item.mine) {
+    node.classList.add("invite");
+    const join = el("button", "msg-join", "Join the game");
+    join.type = "button";
+    join.addEventListener("click", () =>
+      h.api.emit("game-join", {
+        room: item.invite.room,
+        game: item.invite.game,
+        from: h.entry.key,
+      }),
+    );
+    node.appendChild(join);
+  }
   paintMessage(node, item, h);
   return node;
 }

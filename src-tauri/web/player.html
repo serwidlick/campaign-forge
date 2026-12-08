@@ -636,6 +636,57 @@
         display: inline-flex;
         padding: 6px 8px;
       }
+      /* Minigames: the header button (only while the GM offers them) and
+         the view's own bar. The lobby and boards are the shared component. */
+      header.bar .games-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--ember-200);
+        border-color: rgba(var(--ember-rgb), 0.5);
+      }
+      header.bar .games-btn[hidden] {
+        display: none;
+      }
+      header.bar .games-btn .badge {
+        min-width: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--ember-500);
+        color: var(--ink-950);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 18px;
+        text-align: center;
+      }
+      header.bar .games-btn .badge[hidden] {
+        display: none;
+      }
+      .games-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--ink-800);
+        color: var(--ink-300);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .games-bar .hint {
+        margin-left: auto;
+        color: var(--ink-500);
+        font-size: 12px;
+        font-weight: 400;
+      }
+      .games-bar button {
+        border: 1px solid var(--ink-700);
+        background: transparent;
+        color: var(--ink-200);
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 13px;
+        cursor: pointer;
+      }
       .theme-menu {
         position: fixed;
         top: 54px;
@@ -1224,6 +1275,9 @@
             />
           </svg>
         </button>
+        <button id="games-btn" type="button" class="games-btn" hidden>
+          Games<span id="games-badge" class="badge" hidden></span>
+        </button>
         <button id="leave" type="button">Leave</button>
       </header>
       <div id="notice" class="notice" hidden></div>
@@ -1252,6 +1306,14 @@
         <ul class="list" id="list"></ul>
       </div>
       <article id="reader" hidden></article>
+      <div id="games-view" hidden>
+        <div class="games-bar">
+          <button id="games-back" type="button">‹ Table</button>
+          <span>Games</span>
+          <span class="hint">Drop a game whenever the GM is ready.</span>
+        </div>
+        <div id="games-host"></div>
+      </div>
     </section>
 
     <div
@@ -1770,6 +1832,7 @@
           state.offline = false;
           stopWatchingIdle();
           stopChat();
+          stopGames();
           renderRoster();
           note.denied = {};
           note.id = null;
@@ -1854,6 +1917,139 @@
           chatBacklog = [];
         }
 
+        // ---- Minigames ----------------------------------------------------
+        // The games lobby and boards are the app's own component
+        // (src/lib/table-games.js), served by the host and loaded the first
+        // time the GM switches the games on. Its controller keeps the rooms
+        // while the view is closed; this page hands it every frame and the
+        // socket to send on, and shows or hides the view. Frames that come
+        // before the component has loaded wait here.
+        var games = null;
+        var gamesModule = null;
+        var gamesLoading = false;
+        var gamesBacklog = [];
+        var gamesEl = null;
+        var gamesOpen = false;
+        function gamesFrame(v) {
+          return {
+            you: v.you,
+            epoch: v.epoch,
+            roster: v.roster,
+            games: v.games,
+            gameAcks: v.gameAcks,
+          };
+        }
+        function feedGames(v) {
+          if (!v.games && !v.gameAcks && !v.roster && !v.you) return;
+          if (games) {
+            games.receive(gamesFrame(v));
+            return;
+          }
+          if (gamesBacklog.length < 64) gamesBacklog.push(gamesFrame(v));
+          else {
+            // Too much waited for the component: start clean. A fresh
+            // socket brings the whole picture again.
+            gamesBacklog = [];
+            if (state.live) state.live.close();
+          }
+          // Nothing loads until the GM switches the games on.
+          if (v.games && v.games.rules && v.games.rules.enabled) loadGames();
+        }
+        function loadGames() {
+          if (games || gamesLoading) return;
+          if (gamesModule) {
+            startGames(gamesModule);
+            return;
+          }
+          gamesLoading = true;
+          import("/table-games.js")
+            .then(function (module) {
+              gamesModule = module;
+              startGames(module);
+            })
+            .catch(function () {})
+            .finally(function () {
+              gamesLoading = false;
+            });
+        }
+        function startGames(module) {
+          if (games || !module.TableGames || !state.token) return;
+          games = new module.TableGames({
+            send: function (command) {
+              return state.live ? state.live.send(command) : false;
+            },
+          });
+          games.connected(!state.offline);
+          gamesBacklog.forEach(function (frame) {
+            games.receive(frame);
+          });
+          gamesBacklog = [];
+          games.onChange(renderGamesButton);
+          games.onShow(openGames);
+          if (presence) games.bindPresence(presence);
+          renderGamesButton(games);
+          if (gamesOpen) attachGames();
+        }
+        function renderGamesButton(g) {
+          var btn = $("games-btn");
+          var enabled = !!(g && g.enabled);
+          btn.hidden = !enabled;
+          var turns = enabled ? g.attention.turns : 0;
+          var badge = $("games-badge");
+          badge.textContent = turns ? String(turns) : "";
+          badge.hidden = !turns;
+          btn.setAttribute(
+            "aria-label",
+            turns ? "Games, " + turns + " waiting for your move" : "Games",
+          );
+          // The GM switched the games off: back to the table.
+          if (!enabled && gamesOpen) closeGames();
+        }
+        function attachGames() {
+          if (!games || !gamesModule) return;
+          if (!gamesEl) {
+            gamesEl = gamesModule.mountTableGames({
+              stylesheet: "/table-games.css",
+              parent: $("games-host"),
+            });
+          }
+          games.attach(gamesEl);
+        }
+        function openGames() {
+          if (!games) return;
+          gamesOpen = true;
+          flushNote();
+          $("list-view").hidden = true;
+          $("reader").hidden = true;
+          $("back").hidden = true;
+          $("games-view").hidden = false;
+          attachGames();
+          window.scrollTo(0, 0);
+        }
+        function closeGames() {
+          if (!gamesOpen) return;
+          gamesOpen = false;
+          if (games) games.detach();
+          $("games-view").hidden = true;
+          if (state.openId) {
+            $("reader").hidden = false;
+            $("back").hidden = false;
+          } else {
+            $("list-view").hidden = false;
+          }
+        }
+        function stopGames() {
+          closeGames();
+          if (games) games.dispose();
+          games = null;
+          gamesBacklog = [];
+          if (gamesEl) gamesEl.remove();
+          gamesEl = null;
+          renderGamesButton(null);
+        }
+        $("games-btn").addEventListener("click", openGames);
+        $("games-back").addEventListener("click", closeGames);
+
         function availableCharacters() {
           if (
             !state.token ||
@@ -1904,6 +2100,7 @@
                 openCharacter,
               );
               startChat(module);
+              if (games) games.bindPresence(presence);
               renderRoster();
             })
             .catch(function () {})
@@ -1937,7 +2134,7 @@
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
-          $("list-view").hidden = false;
+          $("list-view").hidden = gamesOpen;
           $("back").hidden = true;
         }
 
@@ -1973,6 +2170,8 @@
                 state.offline = false;
                 if (chat) chat.connected(true);
                 feedChat(v);
+                if (games) games.connected(true);
+                feedGames(v);
                 var playerId =
                   v.playerId === undefined ? state.playerId : v.playerId;
                 var playerName = module.livePlayerName(
@@ -2057,6 +2256,7 @@
                 renderRoster();
               }
               if (chat) chat.connected(false);
+              if (games) games.connected(false);
             } finally {
               if (socket) socket.close();
               if (state.live === socket) state.live = null;
@@ -2258,6 +2458,7 @@
           json("/api/elements/" + id)
             .then(function (el) {
               if (!current()) return;
+              closeGames();
               $("reader").hidden = false;
               renderElement(el);
               $("list-view").hidden = true;

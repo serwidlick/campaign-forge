@@ -1,0 +1,733 @@
+/*
+ * <table-games>: the minigames lobby and boards. Loaded into the element's
+ * shadow root, so nothing here leaks into the page and nothing from the
+ * page reaches in, except the theme's colour variables (the app's
+ * --color-ink-* or the phone page's --ink-*), which custom properties
+ * inherit through the shadow boundary.
+ */
+
+:host {
+  --tg-surface: var(--color-ink-900, var(--ink-900, #15171d));
+  --tg-raised: var(--color-ink-800, var(--ink-800, #22262f));
+  --tg-line: var(--color-ink-700, var(--ink-700, #2e333e));
+  --tg-text: var(--color-ink-100, var(--ink-100, #eceef2));
+  --tg-muted: var(--color-ink-400, var(--ink-400, #a3abba));
+  --tg-faint: var(--color-ink-600, var(--ink-600, #5c6474));
+  --tg-accent: var(--color-ember-400, var(--ember-400, #e69a57));
+  --tg-accent-ink: #1a1206;
+  --tg-good: #22c55e;
+  --tg-bad: #ef4444;
+  --tg-radius: 10px;
+
+  display: block;
+  color: var(--tg-text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:host([hidden]) {
+  display: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.games {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.games[hidden] {
+  display: none;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tg-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+h2 .count {
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--tg-faint);
+}
+
+ul,
+ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--tg-muted);
+}
+
+.centred {
+  text-align: center;
+  padding: 24px 0;
+}
+
+.empty {
+  color: var(--tg-muted);
+  text-align: center;
+  padding: 32px 16px;
+}
+
+.banner {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--tg-raised);
+  color: var(--tg-muted);
+  font-size: 13px;
+}
+
+.banner.error {
+  color: #fecaca;
+  background: color-mix(in srgb, var(--tg-bad) 18%, var(--tg-raised));
+}
+
+/* ---- Buttons ------------------------------------------------------------- */
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.action {
+  border: 1px solid var(--tg-line);
+  background: transparent;
+  color: var(--tg-text);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  min-height: 34px;
+}
+
+.action:hover:not(:disabled) {
+  background: var(--tg-raised);
+}
+
+.action.primary {
+  background: var(--tg-accent);
+  border-color: var(--tg-accent);
+  color: var(--tg-accent-ink);
+  font-weight: 600;
+}
+
+.action.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.action:focus-visible,
+.cell:focus-visible,
+.back:focus-visible {
+  outline: 2px solid var(--tg-accent);
+  outline-offset: 2px;
+}
+
+.back {
+  border: 1px solid var(--tg-line);
+  background: transparent;
+  color: var(--tg-text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+/* ---- Cards (rooms and the catalogue) ------------------------------------- */
+
+.room-list,
+.game-list {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.room-card,
+.game-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: var(--tg-radius);
+  background: var(--tg-surface);
+}
+
+.room-card.your-turn {
+  border-color: var(--tg-accent);
+  box-shadow: 0 0 0 1px var(--tg-accent) inset;
+}
+
+.room-card.phase-over {
+  opacity: 0.8;
+}
+
+.room-head,
+.game-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.game-name {
+  font-weight: 600;
+}
+
+.status,
+.players {
+  font-size: 12px;
+  color: var(--tg-muted);
+  white-space: nowrap;
+}
+
+.room-card.your-turn .status {
+  color: var(--tg-accent);
+  font-weight: 600;
+}
+
+.blurb {
+  color: var(--tg-muted);
+  font-size: 13px;
+  flex: 1;
+}
+
+.room-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.watching {
+  font-size: 12px;
+  color: var(--tg-faint);
+}
+
+.buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.game-card .action {
+  align-self: flex-start;
+}
+
+/* ---- Seats ---------------------------------------------------------------- */
+
+.seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+}
+
+.seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  background: var(--tg-raised);
+}
+
+.seat.current {
+  box-shadow: 0 0 0 1.5px var(--seat, var(--tg-accent));
+}
+
+.seat.you {
+  font-weight: 600;
+}
+
+.seat.open {
+  color: var(--tg-faint);
+  font-style: italic;
+  padding-left: 8px;
+  border: 1px dashed var(--tg-line);
+  background: transparent;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--seat, var(--tg-accent));
+  flex: none;
+}
+
+/* ---- The board view ------------------------------------------------------ */
+
+.board-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.board-head h2 {
+  margin: 0;
+  flex: 1;
+  font-size: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--tg-text);
+}
+
+.status-line {
+  font-size: 14px;
+  color: var(--tg-muted);
+}
+
+.status-line.yours {
+  color: var(--tg-accent);
+  font-weight: 600;
+}
+
+.status-line.over {
+  color: var(--tg-text);
+  font-weight: 600;
+}
+
+.board {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.board-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.raw {
+  font-size: 12px;
+  white-space: pre-wrap;
+  color: var(--tg-muted);
+}
+
+/* ---- Inviting from the board --------------------------------------------- */
+
+.action.pressed {
+  background: var(--tg-raised);
+  border-color: var(--tg-muted);
+}
+
+.invite-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: var(--tg-radius);
+  background: var(--tg-surface);
+}
+
+.invite-panel h2 {
+  margin: 0;
+}
+
+.invite-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.invite-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.invite-note {
+  font-size: 12px;
+  color: var(--tg-muted);
+}
+
+/* ---- Grids (noughts, connect, reversi, mines) ---------------------------- */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), 1fr);
+  gap: 4px;
+  width: 100%;
+  max-width: min(100%, calc(var(--cols, 3) * 56px));
+  padding: 6px;
+  border-radius: var(--tg-radius);
+  background: var(--tg-raised);
+  touch-action: manipulation;
+}
+
+.grid.mines {
+  gap: 2px;
+  max-width: min(100%, calc(var(--cols, 9) * 44px));
+}
+
+.cell {
+  position: relative;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tg-surface);
+  color: var(--tg-text);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(18px, 6vw, 32px);
+  line-height: 1;
+}
+
+.cell:disabled {
+  opacity: 1;
+}
+
+.cell.playable:hover {
+  background: color-mix(in srgb, var(--tg-accent) 18%, var(--tg-surface));
+}
+
+.cell.last::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 5px;
+  border: 1.5px solid var(--tg-muted);
+  pointer-events: none;
+}
+
+.cell.win {
+  background: color-mix(in srgb, var(--tg-good) 28%, var(--tg-surface));
+}
+
+.noughts .cell {
+  font-weight: 700;
+}
+
+/* Discs (connect, reversi). */
+.grid.connect {
+  background: #1d4ed8;
+}
+
+.grid.connect .cell {
+  background: #1e40af;
+  border-radius: 50%;
+}
+
+.grid.connect .cell.playable:hover {
+  background: #2563eb;
+}
+
+.grid.reversi {
+  background: #14532d;
+  gap: 2px;
+}
+
+.grid.reversi .cell {
+  background: #166534;
+  border-radius: 3px;
+}
+
+.grid.reversi .cell.legal::before {
+  content: "";
+  width: 28%;
+  height: 28%;
+  border-radius: 50%;
+  border: 2px dashed rgba(255, 255, 255, 0.55);
+}
+
+.grid.reversi .cell.legal:hover {
+  background: #15803d;
+}
+
+.disc .dot {
+  width: 82%;
+  height: 82%;
+  border-radius: 50%;
+  background: var(--disc, var(--tg-accent));
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.disc.last .dot {
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.25),
+    0 0 0 2px var(--tg-text);
+}
+
+.disc.win .dot {
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.25),
+    0 0 0 3px var(--tg-good);
+}
+
+/* Minesweeper cells. */
+.mine-cell {
+  font-size: clamp(13px, 4vw, 18px);
+  font-weight: 700;
+}
+
+.mine-cell.hidden {
+  background: var(--tg-line);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}
+
+.mine-cell.open {
+  background: var(--tg-surface);
+}
+
+.mine-cell.flag {
+  color: var(--tg-accent);
+}
+
+.mine-cell.mine {
+  color: var(--tg-text);
+  background: var(--tg-raised);
+}
+
+.mine-cell.exploded {
+  background: var(--tg-bad);
+}
+
+.mines.flagging .mine-cell.playable {
+  cursor: cell;
+}
+
+.mine-cell.n1 {
+  color: #60a5fa;
+}
+.mine-cell.n2 {
+  color: #4ade80;
+}
+.mine-cell.n3 {
+  color: #f87171;
+}
+.mine-cell.n4 {
+  color: #c084fc;
+}
+.mine-cell.n5 {
+  color: #fb923c;
+}
+.mine-cell.n6 {
+  color: #2dd4bf;
+}
+.mine-cell.n7 {
+  color: #f472b6;
+}
+.mine-cell.n8 {
+  color: var(--tg-muted);
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--tg-muted);
+}
+
+.switch input {
+  accent-color: var(--tg-accent);
+  width: 16px;
+  height: 16px;
+}
+
+/* ---- Tallies and scoreboards --------------------------------------------- */
+
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--tg-muted);
+}
+
+.tally .score {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tally .score.current {
+  color: var(--tg-text);
+  font-weight: 600;
+}
+
+.tally .note {
+  font-style: italic;
+}
+
+.scoreboard {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.score-row {
+  display: grid;
+  grid-template-columns: 12px 1fr 2fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tg-raised);
+  font-size: 13px;
+}
+
+.score-row.current {
+  box-shadow: 0 0 0 1.5px var(--seat, var(--tg-accent)) inset;
+  font-weight: 600;
+}
+
+.score-row .who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.score-row .bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--tg-surface);
+  overflow: hidden;
+}
+
+.score-row .fill {
+  display: block;
+  height: 100%;
+  background: var(--seat, var(--tg-accent));
+  transition: width 240ms ease;
+}
+
+.score-row .points {
+  font-variant-numeric: tabular-nums;
+  color: var(--tg-muted);
+}
+
+/* ---- Pig ----------------------------------------------------------------- */
+
+.pig-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.die {
+  font-size: 72px;
+  line-height: 1;
+  color: var(--tg-text);
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.die.rolled {
+  animation: roll 320ms ease-out;
+}
+
+.die.bust {
+  color: var(--tg-bad);
+}
+
+@keyframes roll {
+  from {
+    transform: rotate(-30deg) scale(0.8);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.turn-line {
+  color: var(--tg-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.actions .action {
+  min-width: 96px;
+  min-height: 42px;
+  font-size: 15px;
+}
+
+/* ---- Dots and boxes ------------------------------------------------------ */
+
+svg.boxes {
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+  touch-action: manipulation;
+}
+
+svg.boxes .dot {
+  fill: var(--tg-text);
+}
+
+svg.boxes .edge.open {
+  stroke: transparent;
+}
+
+svg.boxes .edge.open.playable {
+  stroke: color-mix(in srgb, var(--tg-text) 12%, transparent);
+  cursor: pointer;
+}
+
+svg.boxes .edge.open.playable:hover,
+svg.boxes .edge.open.playable:focus-visible {
+  stroke: color-mix(in srgb, var(--tg-accent) 55%, transparent);
+  outline: none;
+}
+
+svg.boxes .edge.drawn.last {
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .die.rolled {
+    animation: none;
+  }
+  .score-row .fill {
+    transition: none;
+  }
+}

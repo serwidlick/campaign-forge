@@ -1020,6 +1020,25 @@
   height: 12px;
 }
 
+/* An invitation to a game: the message, and a button to take it up. */
+.msg.invite {
+  border: 1px solid color-mix(in srgb, var(--tp-accent) 45%, transparent);
+}
+
+.msg-join {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tp-accent);
+  color: #1a1206;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 /* "Sending…", "Sent", "Seen", under your newest message. */
 .msg-status {
   align-self: flex-end;

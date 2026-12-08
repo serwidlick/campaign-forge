@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { TableGames } from "../src/lib/games/controller.js";
+import {
+  invitable,
+  nameOf,
+  outcomeText,
+  playerCount,
+  roomActions,
+  roomStatus,
+  seatIndex,
+  sortedRooms,
+  yourTurn,
+} from "../src/lib/games/lobby.js";
+
+const ME = "guest:me";
+const BO = "player:bo";
+const CY = "player:cy";
+const ROSTER = [
+  { key: "host", name: "Dana", role: "host", state: "active" },
+  { key: ME, name: "Me", role: "guest", state: "active" },
+  { key: BO, name: "Bo", role: "player", state: "active" },
+  { key: CY, name: "Cy", role: "player", state: "active" },
+];
+const NOUGHTS = {
+  id: "noughts",
+  name: "Noughts & Crosses",
+  blurb: "",
+  min: 2,
+  max: 2,
+};
+const BOXES = { id: "boxes", name: "Dots & Boxes", blurb: "", min: 2, max: 4 };
+const MINES = { id: "mines", name: "Minesweeper", blurb: "", min: 1, max: 1 };
+const CATALOGUE = [NOUGHTS, BOXES, MINES];
+
+function room(over = {}) {
+  return {
+    id: "r1",
+    game: "noughts",
+    creator: ME,
+    seats: [ME],
+    phase: "waiting",
+    watching: 0,
+    seq: 1,
+    updatedAt: 1,
+    ...over,
+  };
+}
+
+function frame(
+  rooms,
+  rules = { enabled: true, games: ["noughts", "boxes", "mines"] },
+) {
+  return {
+    you: ME,
+    epoch: 3,
+    roster: ROSTER,
+    games: { rules, catalogue: CATALOGUE, rooms },
+  };
+}
+
+test("player counts read as people do", () => {
+  assert.equal(playerCount(NOUGHTS), "2 players");
+  assert.equal(playerCount(BOXES), "2–4 players");
+  assert.equal(playerCount(MINES), "1 player");
+  assert.equal(playerCount(null), "");
+});
+
+test("seats, turns and names", () => {
+  const r = room({ seats: [ME, BO], phase: "playing", turn: 1 });
+  assert.equal(seatIndex(r, ME), 0);
+  assert.equal(seatIndex(r, CY), -1);
+  assert.equal(seatIndex(r, null), -1);
+  assert.equal(yourTurn(r, ME), false);
+  assert.equal(yourTurn(r, BO), true);
+  assert.equal(yourTurn(room({ seats: [ME, BO] }), ME), false, "not started");
+  assert.equal(nameOf(ROSTER, ME, ME), "You");
+  assert.equal(nameOf(ROSTER, BO, ME), "Bo");
+  assert.equal(nameOf(ROSTER, "host", ME), "Dana");
+  assert.equal(nameOf([], "host", ME), "GM");
+  assert.equal(nameOf([], "guest:gone", ME), "Someone");
+});
+
+test("a room's status says what it is waiting for", () => {
+  assert.equal(
+    roomStatus(room(), NOUGHTS, ROSTER, ME),
+    "Waiting for 1 more player",
+  );
+  assert.equal(
+    roomStatus(room({ game: "boxes", seats: [ME, BO] }), BOXES, ROSTER, ME),
+    "Ready: 2 of 4 seated",
+  );
+  assert.equal(
+    roomStatus(room({ seats: [ME, BO] }), NOUGHTS, ROSTER, ME),
+    "Ready to start",
+  );
+  const playing = room({ seats: [ME, BO], phase: "playing", turn: 0 });
+  assert.equal(roomStatus(playing, NOUGHTS, ROSTER, ME), "Your move");
+  assert.equal(roomStatus(playing, NOUGHTS, ROSTER, BO), "Me to move");
+  assert.equal(roomStatus(playing, NOUGHTS, ROSTER, CY), "Me to move");
+});
+
+test("outcomes are told from each seat's point of view", () => {
+  const won = room({
+    seats: [ME, BO],
+    phase: "over",
+    outcome: { kind: "win", seat: 1 },
+  });
+  assert.equal(outcomeText(won, ROSTER, ME), "Bo won");
+  assert.equal(outcomeText(won, ROSTER, BO), "You won");
+  assert.equal(
+    outcomeText(room({ phase: "over", outcome: { kind: "draw" } }), ROSTER, ME),
+    "A draw",
+  );
+  const lost = room({
+    game: "mines",
+    phase: "over",
+    outcome: { kind: "lost" },
+  });
+  assert.equal(outcomeText(lost, ROSTER, ME), "You lost");
+  assert.equal(outcomeText(lost, ROSTER, CY), "Me lost");
+  const gone = room({
+    seats: [ME, BO],
+    phase: "over",
+    outcome: { kind: "abandoned", by: BO },
+  });
+  assert.equal(outcomeText(gone, ROSTER, ME), "Bo left");
+  assert.equal(outcomeText(gone, ROSTER, BO), "You left");
+  assert.equal(roomStatus(gone, NOUGHTS, ROSTER, ME), "Bo left");
+});
+
+test("what a person may do with a room", () => {
+  const waiting = room();
+  assert.deepEqual(roomActions(waiting, NOUGHTS, BO), {
+    join: true,
+    start: false,
+    leave: false,
+    close: false,
+    invite: false,
+    watch: true,
+  });
+  // Seated elsewhere: no joining a second game.
+  assert.equal(roomActions(waiting, NOUGHTS, BO, true).join, false);
+  // Nobody (no identity yet) cannot join.
+  assert.equal(roomActions(waiting, NOUGHTS, null).join, false);
+  // The opener may leave while waiting (the host hands the room on, or
+  // closes it when nobody is left), and start once enough are in but
+  // seats are still open. Nobody closes a waiting room from here.
+  assert.deepEqual(roomActions(waiting, NOUGHTS, ME), {
+    join: false,
+    start: false,
+    leave: true,
+    close: false,
+    invite: true,
+    watch: true,
+  });
+  const boxes = room({ game: "boxes", seats: [ME, BO] });
+  assert.equal(roomActions(boxes, BOXES, ME).start, true);
+  assert.equal(roomActions(boxes, BOXES, BO).start, false, "not the opener");
+  assert.equal(roomActions(boxes, BOXES, BO).invite, true, "anyone seated");
+  const full = room({ seats: [ME, BO] });
+  assert.equal(roomActions(full, NOUGHTS, CY).join, false, "full");
+  assert.equal(roomActions(full, NOUGHTS, ME).start, false, "starts itself");
+  assert.equal(roomActions(full, NOUGHTS, ME).invite, false, "no seat left");
+  const playing = room({ seats: [ME, BO], phase: "playing", turn: 0 });
+  assert.equal(roomActions(playing, BOXES, ME).invite, false, "under way");
+  assert.equal(roomActions(playing, NOUGHTS, ME).leave, true, "give up");
+  assert.equal(roomActions(playing, NOUGHTS, ME).close, false);
+  assert.equal(roomActions(playing, NOUGHTS, CY).join, false);
+  const over = room({
+    seats: [ME, BO],
+    phase: "over",
+    outcome: { kind: "draw" },
+  });
+  assert.equal(
+    roomActions(over, NOUGHTS, BO).close,
+    true,
+    "seated may clear it",
+  );
+  assert.equal(
+    roomActions(over, NOUGHTS, CY).close,
+    false,
+    "a watcher may not",
+  );
+  assert.equal(roomActions(over, NOUGHTS, BO).leave, false);
+});
+
+test("the lobby lists your games first, then waiting, playing, over", () => {
+  const rooms = [
+    room({ id: "over", phase: "over", seats: [BO, CY], updatedAt: 9 }),
+    room({ id: "theirs", phase: "playing", seats: [BO, CY], updatedAt: 5 }),
+    room({ id: "waiting-old", seats: [BO], creator: BO, updatedAt: 1 }),
+    room({ id: "waiting-new", seats: [CY], creator: CY, updatedAt: 2 }),
+    room({ id: "mine", phase: "playing", seats: [ME, BO], updatedAt: 3 }),
+  ];
+  assert.deepEqual(
+    sortedRooms(rooms, ME).map((r) => r.id),
+    ["mine", "waiting-new", "waiting-old", "theirs", "over"],
+  );
+  assert.equal(rooms[0].id, "over", "the input is left alone");
+});
+
+test("the controller sends commands with the seat's epoch and follows acks", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  assert.equal(games.enabled, false);
+  assert.deepEqual(games.attention, { turns: 0, open: 0 });
+  games.receive(frame([]));
+  assert.equal(games.enabled, true);
+  assert.equal(games.you, ME);
+  assert.deepEqual(
+    games.view().catalogue.map((g) => g.id),
+    ["noughts", "boxes", "mines"],
+  );
+
+  const id = games.create("noughts");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].t, "gameCreate");
+  assert.equal(sent[0].epoch, 3);
+  assert.equal(sent[0].clientId, id);
+  assert.equal(sent[0].game, "noughts");
+  assert.equal(games.busy, true);
+
+  // The room arrives with its ack: the controller opens it and tells the
+  // host what this socket is looking at.
+  games.receive({
+    games: {
+      rules: { enabled: true, games: ["noughts"] },
+      catalogue: CATALOGUE,
+      rooms: [room()],
+    },
+    gameAcks: [{ clientId: id, room: "r1" }],
+  });
+  assert.equal(games.busy, false);
+  assert.equal(games.openRoom, "r1");
+  assert.deepEqual(sent[1], { t: "gameWatch", epoch: 3, room: "r1" });
+  assert.equal(games.view().open.id, "r1");
+  assert.equal(games.view().mine.id, "r1");
+
+  // A refusal is shown and nothing opens.
+  const bad = games.join("nowhere");
+  games.receive({ gameAcks: [{ clientId: bad, error: "that game is gone" }] });
+  assert.equal(games.view().error, "that game is gone");
+  assert.equal(games.openRoom, "r1");
+
+  // The room starts and it is this person's move: attention says so.
+  games.receive(
+    frame([room({ seats: [ME, BO], phase: "playing", turn: 0, seq: 2 })]),
+  );
+  assert.deepEqual(games.attention, { turns: 1, open: 1 });
+  assert.equal(games.view().error, null, "news clears the last refusal");
+  games.move("r1", { cell: 4 });
+  const move = sent.at(-1);
+  assert.equal(move.t, "gameMove");
+  assert.deepEqual(move.move, { cell: 4 });
+
+  // The room goes away: back to the lobby, and the host is told.
+  games.receive(frame([]));
+  assert.equal(games.openRoom, null);
+  assert.deepEqual(sent.at(-1), { t: "gameWatch", epoch: 3, room: null });
+  assert.deepEqual(games.attention, { turns: 0, open: 0 });
+});
+
+test("the controller copes with no socket and a reconnect", () => {
+  let online = true;
+  const sent = [];
+  const games = new TableGames({
+    send: (c) => {
+      if (!online) return false;
+      sent.push(c);
+      return true;
+    },
+  });
+  games.receive(frame([room({ seats: [BO], creator: BO })]));
+  online = false;
+  assert.equal(games.join("r1"), null);
+  assert.equal(games.view().error, "The table cannot be reached right now.");
+  assert.equal(games.busy, false);
+  games.connected(false);
+  assert.equal(games.view().online, false);
+  online = true;
+  games.open("r1");
+  assert.equal(sent.length, 0, "nothing goes out while offline");
+  // Back: the new socket is told what this device is looking at.
+  games.connected(true);
+  assert.deepEqual(sent.at(-1), { t: "gameWatch", epoch: 3, room: "r1" });
+  assert.equal(games.view().online, true);
+});
+
+test("the controller tells listeners when its picture changes, until disposed", () => {
+  let calls = 0;
+  const games = new TableGames({ send: () => true });
+  const stop = games.onChange(() => calls++);
+  games.receive(frame([]));
+  assert.equal(calls, 1);
+  games.receive({ version: 1 });
+  assert.equal(calls, 1, "a frame without games or roster changes nothing");
+  stop();
+  games.receive(frame([]));
+  assert.equal(calls, 1);
+  games.onChange(() => calls++);
+  games.dispose();
+  games.receive(frame([]));
+  assert.equal(calls, 1, "nothing after dispose");
+});
+
+test("the games switched off hide the lobby and turn the attention off", () => {
+  const games = new TableGames({ send: () => true });
+  games.receive(frame([room({ seats: [ME, BO], phase: "playing", turn: 0 })]));
+  assert.deepEqual(games.attention, { turns: 1, open: 1 });
+  games.receive(frame([], { enabled: false, games: [] }));
+  assert.equal(games.enabled, false);
+  assert.deepEqual(games.attention, { turns: 0, open: 0 });
+  assert.deepEqual(games.view().catalogue, []);
+});
+
+test("who can be invited to your game", async () => {
+  const { canInvite } = await import("../src/lib/games/card.js");
+  const waiting = room({ seats: [ME] });
+  assert.equal(canInvite({ key: BO, role: "player" }, waiting), true);
+  assert.equal(canInvite({ key: CY, role: "guest" }, waiting), true);
+  assert.equal(
+    canInvite({ key: ME, role: "guest", self: true }, waiting),
+    false,
+  );
+  assert.equal(
+    canInvite({ key: BO, role: "player", stale: true }, waiting),
+    false,
+  );
+  assert.equal(canInvite({ key: "host", role: "host" }, waiting), false);
+  assert.equal(canInvite({ key: BO, role: "gm" }, waiting), false);
+  assert.equal(
+    canInvite({ key: BO, role: "player" }, room({ seats: [ME, BO] })),
+    false,
+    "already in",
+  );
+  assert.equal(canInvite({ key: BO, role: "player" }, null), false);
+});
+
+test("who the board's Invite button lists", () => {
+  const names = (people) => people.map((e) => e.name);
+  // Players and guests not yet in: never you, never the GM.
+  assert.deepEqual(names(invitable(room({ seats: [ME] }), ROSTER, ME)), [
+    "Bo",
+    "Cy",
+  ]);
+  assert.deepEqual(names(invitable(room({ seats: [ME, BO] }), ROSTER, ME)), [
+    "Cy",
+  ]);
+  // Someone the table has lost touch with is not asked.
+  const gone = ROSTER.map((e) => (e.key === CY ? { ...e, stale: true } : e));
+  assert.deepEqual(names(invitable(room({ seats: [ME] }), gone, ME)), ["Bo"]);
+  // Only a room waiting for players.
+  assert.deepEqual(
+    invitable(room({ seats: [ME, BO], phase: "playing", turn: 0 }), ROSTER, ME),
+    [],
+  );
+  assert.deepEqual(invitable(null, ROSTER, ME), []);
+  assert.deepEqual(invitable(room(), undefined, ME), []);
+});
+
+test("invitations go out as message commands and answer on the card", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  games.receive(frame([]));
+  const replies = [];
+  const reply = (text) => replies.push(text);
+  assert.equal(games.invite(BO, null, reply), null, "no room yet");
+  assert.equal(replies.at(-1), "Open a game first, then invite people to it.");
+  assert.equal(games.inviteRoom(), null);
+
+  games.receive(frame([room({ game: "boxes", seats: [ME] })]));
+  assert.equal(games.inviteRoom().id, "r1");
+  const id = games.invite(BO, null, reply);
+  const command = sent.at(-1);
+  assert.equal(command.t, "invite");
+  assert.equal(command.to, BO);
+  assert.equal(command.room, "r1");
+  assert.equal(command.clientId, id);
+  // Answered among the chat's acks, never shown on the lobby.
+  games.receive({
+    acks: [
+      { clientId: "someone-elses" },
+      { clientId: id, error: "that game is full" },
+    ],
+  });
+  assert.equal(replies.at(-1), "that game is full");
+  assert.equal(games.view().error, null);
+  const ok = games.invite(CY, null, reply);
+  games.receive({ acks: [{ clientId: ok, id: "m1", cid: "c1", seq: 1 }] });
+  assert.equal(replies.at(-1), "Invited.");
+
+  // A full room has nobody to invite.
+  games.receive(frame([room({ game: "noughts", seats: [ME, BO] })]));
+  assert.equal(games.inviteRoom(), null);
+});
+
+test("taking up an invitation joins the room and asks the page to show the games", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  let shown = 0;
+  games.onShow(() => shown++);
+  games.receive(frame([room({ seats: [BO], creator: BO })]));
+  const id = games.joinInvite("r1");
+  assert.equal(sent.at(-1).t, "gameJoin");
+  games.receive({
+    games: {
+      rules: { enabled: true, games: ["noughts"] },
+      catalogue: CATALOGUE,
+      rooms: [
+        room({ seats: [BO, ME], creator: BO, phase: "playing", turn: 0 }),
+      ],
+    },
+    gameAcks: [{ clientId: id, room: "r1" }],
+  });
+  assert.equal(shown, 1);
+  assert.equal(games.openRoom, "r1");
+});
+
+test("play again opens a fresh room and invites everyone from the last one", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  const over = room({
+    game: "boxes",
+    seats: [ME, BO, "guest:gone"],
+    phase: "over",
+    outcome: { kind: "win", seat: 1 },
+  });
+  games.receive(frame([over]));
+  const id = games.again("r1");
+  assert.deepEqual(
+    sent.map((c) => c.t),
+    ["gameClose", "gameCreate"],
+  );
+  assert.equal(sent[1].game, "boxes");
+  assert.equal(sent[1].clientId, id);
+  games.receive({
+    games: {
+      rules: { enabled: true, games: ["boxes"] },
+      catalogue: CATALOGUE,
+      rooms: [room({ id: "r2", game: "boxes", seats: [ME] })],
+    },
+    gameAcks: [{ clientId: id, room: "r2" }],
+  });
+  // Bo is asked; the guest who left the table is not.
+  const invites = sent.filter((c) => c.t === "invite");
+  assert.deepEqual(
+    invites.map((c) => [c.to, c.room]),
+    [[BO, "r2"]],
+  );
+  assert.equal(games.openRoom, "r2");
+  assert.equal(games.again("nowhere"), null);
+});
