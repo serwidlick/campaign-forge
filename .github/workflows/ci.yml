@@ -59,7 +59,7 @@ jobs:
               # Already-published squash commits with invalid messages. GitHub
               # writes a squash body from the PR description, so its lines can
               # run past 100 characters. Keep these tied to their exact hashes.
-              d48c3705e26cd704733bba53c699bbce68058032|49c86e5b51e3bf8f585c0275158f808ed16e23d8|775f8a79bf762542ad10564f8639269181ab90f4|2e7ae5121cb7d70c8f47c6e820be75d88503751d)
+              d48c3705e26cd704733bba53c699bbce68058032|49c86e5b51e3bf8f585c0275158f808ed16e23d8|775f8a79bf762542ad10564f8639269181ab90f4|2e7ae5121cb7d70c8f47c6e820be75d88503751d|636ebdc061b8552a49923c9e54db1e823f3df4b1)
                 echo "Skipping historical commit $commit"
                 continue
                 ;;
