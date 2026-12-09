@@ -10,9 +10,19 @@
  *   ended?, trimmed? }`;
  * - `acks`: answers to this socket's sends, by `clientId`;
  * - `typing`: who is typing to this person now;
+ * - `generalTyping`: who else is writing in the general conversation;
  * - `messageRules`: `{ playersMayMessage }`;
  * - `epoch` (with `you`): the seat's identity epoch.
+ *
+ * One conversation is with `GENERAL` rather than a person: everyone at the
+ * table is in it. It is in every snapshot from a host that has it, so a
+ * device knows the table offers one. A `muted` conversation is this
+ * person's own choice (kept by the host, so their devices agree): its
+ * messages still arrive and show, but count for nothing and make no noise.
  */
+
+/** The key of the general conversation, in place of a person's. */
+export const GENERAL = "general";
 
 /** How long a send is retried before it is shown as "may not have been
  *  sent". The host remembers client ids for longer. */
@@ -42,6 +52,7 @@ export function emptyChats() {
     /** Sends not yet seen through, by clientId. */
     pending: new Map(),
     typing: [],
+    generalTyping: [],
     rules: { playersMayMessage: true },
     /** A snapshot has been applied on the current connection. */
     synced: false,
@@ -56,6 +67,7 @@ function conversationFrom(c) {
     seenByMe: c.seenByMe ?? 0,
     seenByThem: c.seenByThem ?? 0,
     unread: c.unread ?? 0,
+    muted: Boolean(c.muted),
     trimmed: Boolean(c.trimmed),
   };
   trim(conversation);
@@ -150,12 +162,25 @@ export function applyFrame(state, frame) {
         conversation.messages.push(...fresh);
         conversation.messages.sort((a, b) => a.seq - b.seq);
         trim(conversation);
-        const theirs = fresh.filter((m) => m.from === c.with);
-        if (theirs.length) arrived.push({ with: c.with, messages: theirs });
+        // News is what others wrote: in the general conversation, anyone
+        // but you (your own echo carries your client id).
+        const theirs = fresh.filter((m) =>
+          c.with === GENERAL ? !m.clientId : m.from === c.with,
+        );
+        if (c.muted !== undefined) conversation.muted = Boolean(c.muted);
+        if (theirs.length) {
+          arrived.push({
+            with: c.with,
+            messages: theirs,
+            muted: conversation.muted,
+          });
+        }
       }
       conversation.seenByMe = c.seenByMe ?? conversation.seenByMe;
       conversation.seenByThem = c.seenByThem ?? conversation.seenByThem;
       conversation.unread = c.unread ?? conversation.unread;
+      // A host older than muting says nothing of it: it stays as it was.
+      if (c.muted !== undefined) conversation.muted = Boolean(c.muted);
       reconcile(state, conversation);
       changed = true;
     }
@@ -165,6 +190,10 @@ export function applyFrame(state, frame) {
   }
   if (frame.typing) {
     state.typing = [...frame.typing];
+    changed = true;
+  }
+  if (frame.generalTyping) {
+    state.generalTyping = [...frame.generalTyping];
     changed = true;
   }
   if (frame.messageRules) {
@@ -264,17 +293,24 @@ export function dueSends(state, connection, now = Date.now()) {
 export function disconnected(state) {
   state.synced = false;
   state.typing = [];
+  state.generalTyping = [];
 }
 
 /** People no longer at the table: first messages to them (no conversation
- *  yet) go nowhere. */
+ *  yet) go nowhere. The general conversation is nobody, and never leaves. */
 export function rosterChanged(state, keys) {
   const here = new Set(keys);
+  here.add(GENERAL);
   for (const p of state.pending.values()) {
     if (!p.cid && !here.has(p.to) && p.status === "sending") {
       fail(p, "not at the table");
     }
   }
+}
+
+/** Whether `withKey` is a conversation this device knows and could mute. */
+export function conversationId(state, withKey) {
+  return state.byWith.get(withKey)?.cid ?? null;
 }
 
 /** Retries a failed send with a fresh id. */
@@ -295,17 +331,23 @@ export function discardSend(state, clientId) {
   return state.pending.delete(clientId);
 }
 
-/** Total unread, and per person. */
+/** Total unread, and per person (the general conversation under `GENERAL`).
+ *  A muted conversation counts for nothing; `muted` lists those. */
 export function unreadCounts(state) {
   const per = {};
+  const muted = [];
   let total = 0;
   for (const c of state.byWith.values()) {
+    if (c.muted) {
+      muted.push(c.with);
+      continue;
+    }
     if (c.unread) {
       per[c.with] = c.unread;
       total += c.unread;
     }
   }
-  return { per, total };
+  return { per, total, muted };
 }
 
 /**
@@ -315,9 +357,11 @@ export function unreadCounts(state) {
  */
 export function conversationView(state, withKey, you) {
   const c = state.byWith.get(withKey);
+  const general = withKey === GENERAL;
   const items = (c?.messages ?? []).map((m) => ({
     id: m.id,
     seq: m.seq,
+    from: m.from,
     mine: m.from === you,
     text: m.text,
     at: m.at,
@@ -332,6 +376,7 @@ export function conversationView(state, withKey, you) {
     items.push({
       id: "pending:" + p.clientId,
       clientId: p.clientId,
+      from: you,
       mine: true,
       text: p.text,
       at: p.createdAt,
@@ -356,14 +401,24 @@ export function conversationView(state, withKey, you) {
           .reverse()
           .find((m) => m.mine && m.seq && m.seq <= c.seenByThem)?.id ?? null)
       : null;
+  // Who is writing here now: them, or in the general conversation, anyone
+  // else at the table.
+  const typers = general
+    ? [...state.generalTyping]
+    : state.typing.includes(withKey)
+      ? [withKey]
+      : [];
   return {
     cid: c?.cid ?? null,
+    general,
+    muted: Boolean(c?.muted),
     items,
     trimmed: Boolean(c?.trimmed),
     status,
     statusFor: lastMine?.id ?? null,
     seenId,
-    typing: state.typing.includes(withKey),
+    typing: typers.length > 0,
+    typers,
     unread: c?.unread ?? 0,
     lastSeq: c?.messages.at(-1)?.seq ?? 0,
     seenByMe: c?.seenByMe ?? 0,

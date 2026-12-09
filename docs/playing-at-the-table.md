@@ -103,6 +103,14 @@ On a touch screen, tap the message box when you're ready to type. The keyboard s
 
 Messages are for the session only. They are kept in the GM's app while both of you are at the table, and nowhere else: when either of you leaves (or the GM stops hosting), the conversation is gone. Nothing is written to the campaign folder. If the GM pairs a guest's device as a player, the guest's conversations end too, as if they had left. Each conversation keeps its last 100 messages.
 
+#### The table chat
+
+The first bubble after the eye is **Table**: one conversation that everyone at the table is in, the GM included. Press it and its card opens like a person's. Every message from someone else carries their name, and the card says who is writing. Anyone may write there, whatever the GM's switch says about players messaging each other, and nothing there is marked **Seen**. It lasts as long as the table does: someone who sits down sees what is kept of it (the last 100 messages), with none of it counted as unread.
+
+#### Muting a conversation
+
+Any conversation you are in, the table chat included, has a **Mute** button in its card's header (a crossed bell). Muted, its messages still arrive and show in the card, but they make no noise: no buzz, no envelope, no count on the bubble, and the bubble wears a small crossed bell instead. **Unmute** is in the same place. The choice is yours alone, applies on all your devices, and lasts while you are at the table; it ends when the conversation does, or when you leave.
+
 The GM's machine passes every message on, so it holds them while the table runs, and a GM who pairs a device as a player can read that player's conversations from it. On an ordinary home network without secure table connections, other devices on the network could read the traffic, messages included.
 
 ### Minigames

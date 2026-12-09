@@ -91,25 +91,18 @@ export function paintPerson(bubble, entry, ctx) {
     face.appendChild(el("span", "activity")).appendChild(icon(activity.badge));
   }
   if (entry.self) face.appendChild(el("span", "you", "You"));
-  // Unread messages from them, top left; it pops when the count grows.
-  if (ctx.unread > 0) {
-    const count = el(
-      "span",
-      ctx.grew ? "unread pop" : "unread",
-      ctx.unread > 99 ? "99+" : String(ctx.unread),
-    );
-    count.setAttribute("aria-hidden", "true");
-    face.appendChild(count);
-  }
+  // Muted: a crossed bell, bottom left (you cannot mute yourself, so it
+  // never meets the "You" tag).
+  if (ctx.muted) mutedBadge(face);
+  unreadBadge(face, ctx);
   const detail = status.detail(entry, ctx);
   const label = [
     entry.self ? entry.name + " (you)" : entry.name,
     roleOf(entry),
     entry.stale ? detail + " when last seen" : detail,
     activity?.label ?? "",
-    ctx.unread > 0
-      ? ctx.unread + (ctx.unread === 1 ? " unread message" : " unread messages")
-      : "",
+    ctx.muted ? "muted" : "",
+    unreadWords(ctx.unread),
   ]
     .filter(Boolean)
     .join(", ");
@@ -118,6 +111,54 @@ export function paintPerson(bubble, entry, ctx) {
   bubble.dataset.state = entry.state;
   bubble.classList.toggle("me", Boolean(entry.self));
   bubble.classList.toggle("stale", Boolean(entry.stale));
+  bubble.removeAttribute("aria-expanded");
+  bubble.removeAttribute("aria-pressed");
+}
+
+/** Unread messages, top left; it pops when the count grows. */
+function unreadBadge(face, ctx) {
+  if (!(ctx.unread > 0)) return;
+  const count = el(
+    "span",
+    ctx.grew ? "unread pop" : "unread",
+    ctx.unread > 99 ? "99+" : String(ctx.unread),
+  );
+  count.setAttribute("aria-hidden", "true");
+  face.appendChild(count);
+}
+
+function unreadWords(unread) {
+  if (!(unread > 0)) return "";
+  return unread + (unread === 1 ? " unread message" : " unread messages");
+}
+
+function mutedBadge(face) {
+  const badge = el("span", "muted-badge");
+  badge.appendChild(icon("bell-off"));
+  face.appendChild(badge);
+}
+
+/**
+ * The general conversation: everyone at the table, as one bubble ahead of
+ * the people. `ctx` is `{ unread, grew, muted }`.
+ */
+export function paintGeneral(bubble, entry, ctx) {
+  const face = faceOf(bubble);
+  face.className = "face general";
+  face.replaceChildren(icon("users", "general-icon"));
+  if (ctx.muted) mutedBadge(face);
+  unreadBadge(face, ctx);
+  const label = [
+    "Table chat, everyone at the table",
+    ctx.muted ? "muted" : "",
+    unreadWords(ctx.unread),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  setTip(bubble, label);
+  bubble.setAttribute("aria-label", label);
+  bubble.dataset.state = entry.state;
+  bubble.classList.remove("me", "stale");
   bubble.removeAttribute("aria-expanded");
   bubble.removeAttribute("aria-pressed");
 }

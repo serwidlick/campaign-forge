@@ -1090,6 +1090,61 @@ async fn messages_travel_the_socket_to_the_two_people_only() {
 }
 
 #[tokio::test]
+async fn the_general_conversation_reaches_everyone_and_a_mute_only_its_owner() {
+    let table = plain_table().await;
+    let (ava, bo, cy) = (
+        table.seat("Ava").await,
+        table.seat("Bo").await,
+        table.seat("Cy").await,
+    );
+    let all = ["Ava", "Bo", "Cy"];
+    let (mut a, _, a_epoch) = open(&table, &ava.token).await;
+    let (mut b, _, b_epoch) = open(&table, &bo.token).await;
+    let (mut c, _, _) = open(&table, &cy.token).await;
+    settle(&table, &all, &mut [&mut a, &mut b, &mut c]).await;
+
+    command(
+        &mut a,
+        json!({"t": "send", "epoch": a_epoch, "to": "general", "clientId": "g1", "text": "hello table"}),
+    )
+    .await;
+    let general = |f: &TableChange| {
+        f.chats.as_ref().and_then(|c| {
+            c.conversations
+                .iter()
+                .find(|c| c.with == "general" && !c.messages.is_empty())
+                .cloned()
+        })
+    };
+    let to_b = general(&frame_until(&mut b, |f| general(f).is_some()).await).unwrap();
+    assert_eq!(to_b.messages[0].text, "hello table");
+    assert_eq!(to_b.messages[0].client_id, None);
+    assert_eq!(to_b.unread, 1);
+    let to_c = general(&frame_until(&mut c, |f| general(f).is_some()).await).unwrap();
+    assert_eq!(to_c.cid, to_b.cid);
+    let ack = frame_until(&mut a, |f| f.acks.is_some()).await;
+    assert_eq!(ack.acks.unwrap()[0].cid.as_deref(), Some(to_b.cid.as_str()));
+    drain(&mut a).await;
+
+    // Bo mutes it: Bo's next frame says so, and nobody else hears of it.
+    command(
+        &mut b,
+        json!({"t": "mute", "epoch": b_epoch, "cid": to_b.cid, "on": true}),
+    )
+    .await;
+    let muted = frame_until(&mut b, |f| {
+        f.chats
+            .as_ref()
+            .is_some_and(|c| c.conversations.iter().any(|c| c.muted))
+    })
+    .await;
+    assert!(muted.chats.unwrap().conversations.iter().all(|c| c.muted));
+    silent(&mut a).await;
+    silent(&mut c).await;
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_re_paired_device_cannot_send_as_who_it_was() {
     let table = plain_table().await;
     let (ava, bo) = (table.seat("Ava").await, table.seat("Bo").await);

@@ -91,6 +91,7 @@ pub fn run() {
             table::table_send_message,
             table::table_set_typing,
             table::table_mark_seen,
+            table::table_mute_chat,
             table::table_message_rules,
             table::table_game_rules,
             table::table_game_close,

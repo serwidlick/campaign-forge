@@ -24,8 +24,12 @@ export class TablePresence extends HTMLElement {
   setActivity(key: string, activity: string | null): void;
   /** Hands a card section its state (`TableChat` does this for messages). */
   setSectionState(id: string, value: unknown): void;
-  /** Unread messages by person key, and in all. */
+  /** Unread messages by person key (the general conversation under
+   *  `"general"`), and in all. */
   setUnread(per: Record<string, number>, total?: number): void;
+  /** Conversations this person has muted, by person key or `"general"`:
+   *  their bubbles say so. */
+  setMuted(keys: string[]): void;
   /** Messages arrived live from `from`: an envelope travels to your bubble
    *  unless their card is open. */
   messageArrived(from: string, count?: number): void;
@@ -53,6 +57,10 @@ export class TableChat {
   /** The socket dropped (false) or a new one is up (true). */
   connected(on: boolean): void;
   sendMessage(to: string, text: string): string | null;
+  /** Mutes (or unmutes) a conversation for this person on all their
+   *  devices: `cid` is its id, or the key it is with (`"general"` for the
+   *  table's). False when nothing could be sent. */
+  mute(cid: string, on: boolean): boolean;
   attach(element: TablePresence | null): void;
   detach(): void;
   dispose(): void;

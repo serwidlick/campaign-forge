@@ -559,6 +559,8 @@ function hostSend(command: TableCommand): Promise<ChatAck | void> {
       return table.setTyping(command.to, command.on);
     case "seen":
       return table.markSeen(command.cid, command.seq);
+    case "mute":
+      return table.muteChat(command.cid, command.on);
     default:
       // The hosting GM does not play from this window.
       return Promise.resolve();
