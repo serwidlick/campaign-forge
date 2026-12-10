@@ -33,6 +33,8 @@
 
 mod live;
 use live::{Tickets, issue_ticket, load_tls, upgrade};
+pub mod games;
+pub use games::GamesHub;
 pub mod messages;
 pub use messages::MessageHub;
 mod roster;
@@ -565,9 +567,20 @@ pub struct TableChange {
     /// Who is typing to this person now, whenever that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typing: Option<Vec<String>>,
+    /// Who else is writing in the general conversation, whenever that
+    /// changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub general_typing: Option<Vec<String>>,
     /// Whether players may message each other, whenever that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_rules: Option<messages::MessageRules>,
+    /// The minigames: the GM's switches and every open room, whenever any
+    /// of it changes (the whole picture each time, it is small).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<games::GamesFrame>,
+    /// Answers to this socket's game commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_acks: Option<Vec<games::GameAck>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -597,6 +610,8 @@ struct ServerState<R: tauri::Runtime> {
     roster: Arc<RosterHub>,
     /// Table messages, in memory for the session.
     messages: Arc<MessageHub>,
+    /// Minigames, in memory for the session.
+    games: Arc<GamesHub>,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -703,6 +718,7 @@ pub struct Running {
     pub spotlight: watch::Sender<Spotlight>,
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
+    pub games: Arc<GamesHub>,
     pub easy: Arc<EasyJoin>,
 }
 
@@ -720,8 +736,13 @@ const PREFERRED_PORTS: [u16; 2] = [80, 47530];
 const BODY_LIMIT: usize = MAX_DOCUMENT_BYTES as usize + 16 * 1024 * 1024;
 
 /// Binds the first free preferred port (or any free one) on every
-/// interface and serves until `stop` is sent.
-pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
+/// interface and serves until `stop` is sent. `game_rules` are the GM's
+/// minigame switches as saved with the campaign.
+pub async fn start(
+    app: AppHandle,
+    code: String,
+    game_rules: games::GameRules,
+) -> Result<Running, String> {
     let tls = load_tls().await?;
     let ports = if tls.is_some() {
         [443, 47531]
@@ -747,6 +768,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
     let (spotlight, spotlight_rx) = watch::channel(Spotlight::default());
     let roster = Arc::new(RosterHub::new(ROSTER_GRACE));
     let messages = Arc::new(MessageHub::default());
+    let games = Arc::new(GamesHub::new(game_rules));
     let easy = Arc::new(EasyJoin::default());
 
     let origin = tls.as_ref().map(|(host, _)| {
@@ -769,6 +791,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         failures: Arc::default(),
         roster: roster.clone(),
         messages: messages.clone(),
+        games: games.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
@@ -779,6 +802,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         messages.clone(),
         stop_rx.clone(),
     ));
+    tauri::async_runtime::spawn(games::run(games.clone(), stop_rx.clone()));
     let mut reconcile_stop = stop.subscribe();
     let reconcile_app = served.app.clone();
     tauri::async_runtime::spawn(async move {
@@ -817,6 +841,9 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         .route("/table-presence.js", get(presence_script))
         .route("/table-presence.css", get(presence_style))
         .route("/presence/{file}", get(presence_module))
+        .route("/table-games.js", get(games_script))
+        .route("/table-games.css", get(games_style))
+        .route("/games/{file}", get(games_module))
         .route("/api/gm/call", post(gm_call))
         .route("/api/gm/assets/{*path}", get(gm_asset))
         .route("/api/gm/upload/{kind}", post(gm_upload))
@@ -850,6 +877,7 @@ pub async fn start(app: AppHandle, code: String) -> Result<Running, String> {
         spotlight,
         roster,
         messages,
+        games,
         easy,
     })
 }
@@ -1053,6 +1081,56 @@ const PRESENCE_MODULES: &[(&str, &str)] = &[
 
 async fn presence_module(Path(file): Path<String>) -> Response {
     match PRESENCE_MODULES.iter().find(|(name, _)| *name == file) {
+        Some((_, body)) => served(JS, *body, None),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// The minigames lobby and boards, shared with the app the same way: the
+/// entry module, its stylesheet and one module per game.
+async fn games_script() -> Response {
+    served(JS, include_str!("../../../src/lib/table-games.js"), None)
+}
+
+async fn games_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/table-games.css"), None)
+}
+
+const GAMES_MODULES: &[(&str, &str)] = &[
+    ("boxes.js", include_str!("../../../src/lib/games/boxes.js")),
+    ("card.js", include_str!("../../../src/lib/games/card.js")),
+    (
+        "catalogue.js",
+        include_str!("../../../src/lib/games/catalogue.js"),
+    ),
+    (
+        "connect.js",
+        include_str!("../../../src/lib/games/connect.js"),
+    ),
+    (
+        "controller.js",
+        include_str!("../../../src/lib/games/controller.js"),
+    ),
+    ("dom.js", include_str!("../../../src/lib/games/dom.js")),
+    (
+        "element.js",
+        include_str!("../../../src/lib/games/element.js"),
+    ),
+    ("lobby.js", include_str!("../../../src/lib/games/lobby.js")),
+    ("mines.js", include_str!("../../../src/lib/games/mines.js")),
+    (
+        "noughts.js",
+        include_str!("../../../src/lib/games/noughts.js"),
+    ),
+    ("pig.js", include_str!("../../../src/lib/games/pig.js")),
+    (
+        "reversi.js",
+        include_str!("../../../src/lib/games/reversi.js"),
+    ),
+];
+
+async fn games_module(Path(file): Path<String>) -> Response {
+    match GAMES_MODULES.iter().find(|(name, _)| *name == file) {
         Some((_, body)) => served(JS, *body, None),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -2076,6 +2154,23 @@ mod tests {
             .collect();
         on_disk.sort();
         let mut served: Vec<String> = PRESENCE_MODULES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        served.sort();
+        assert_eq!(served, on_disk);
+    }
+
+    #[test]
+    fn every_games_module_is_served() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/games");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".js"))
+            .collect();
+        on_disk.sort();
+        let mut served: Vec<String> = GAMES_MODULES
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect();

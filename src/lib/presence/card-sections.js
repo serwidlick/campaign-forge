@@ -36,6 +36,7 @@
  */
 
 import { rosterColour, rosterInitials } from "../table-live.js";
+import { icon } from "./icons.js";
 import { statusOf } from "./statuses.js";
 
 const SECTIONS = new Map();
@@ -159,6 +160,19 @@ defineCardSection("header", {
     return { face, name, detail };
   },
   update(h, entry, ctx) {
+    // The general conversation's card: everyone, not someone.
+    if (entry.general) {
+      h.face.classList.add("general");
+      h.face.style.removeProperty("--tp-colour");
+      h.face.replaceChildren(icon("users"));
+      h.name.textContent = entry.name;
+      const n = entry.people ?? 0;
+      h.detail.textContent = n
+        ? `Everyone at the table · ${n} ${n === 1 ? "person" : "people"}`
+        : "Everyone at the table";
+      return;
+    }
+    h.face.classList.remove("general");
     h.face.style.setProperty("--tp-colour", rosterColour(entry.key));
     h.face.textContent = rosterInitials(entry.name);
     h.name.textContent = entry.self ? entry.name + " (you)" : entry.name;

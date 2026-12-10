@@ -46,6 +46,10 @@ interface CampaignState {
   conflicts: Record<string, true>;
   busy: boolean;
   error: string | null;
+  /** Which view the bible screen opens on next time it mounts. The welcome
+   *  screen's "Continue and host" sets it to "table" so the GM lands on the
+   *  join code; the bible screen reads it once and clears it. */
+  landing: "table" | null;
 
   /** Re-attach to a campaign the Rust side already has open (dev reloads). */
   restore: () => Promise<void>;
@@ -54,9 +58,13 @@ interface CampaignState {
   /**
    * Open the campaign at `path`. `replacing` is the stale path of a recent
    * entry whose folder was moved: it is dropped from the recent list once the
-   * new folder opens, so the campaign keeps a single row there.
+   * new folder opens, so the campaign keeps a single row there. Resolves
+   * true once the campaign is open; false when it could not be (the error
+   * banner says why).
    */
-  openCampaign: (path: string, replacing?: string) => Promise<void>;
+  openCampaign: (path: string, replacing?: string) => Promise<boolean>;
+  /** Choose the view the bible screen opens on when it next mounts. */
+  setLanding: (landing: "table" | null) => void;
   createCampaign: (
     path: string,
     name: string,
@@ -278,6 +286,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     conflicts: {},
     busy: false,
     error: null,
+    landing: null,
 
     async restore() {
       try {
@@ -320,11 +329,17 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         await get().refreshElements();
         await get().refreshTrash();
         await restoreLayout(campaign);
+        return true;
       } catch (err) {
         set({ error: errorMessage(err) });
+        return false;
       } finally {
         set({ busy: false });
       }
+    },
+
+    setLanding(landing) {
+      set({ landing });
     },
 
     async createCampaign(path, name, system, rules) {

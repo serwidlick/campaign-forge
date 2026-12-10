@@ -5,7 +5,8 @@ use axum_server::tls_rustls::RustlsConfig;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::messages::{ChatAck, ChatView, Command, Outgoing, Refusal};
+use super::games::{self, GameAck};
+use super::messages::{ChatAck, ChatView, Command, GameInvite, Outgoing, Refusal};
 
 /// Largest frame a device may send: a maximum message after JSON escaping,
 /// with room for its fields.
@@ -219,11 +220,16 @@ async fn live<R: tauri::Runtime>(
     let mut closed = s.closing.clone();
     let mut roster = s.roster.subscribe();
     let mut chat_revision = s.messages.subscribe();
+    let mut games_revision = s.games.subscribe();
     let socket_id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
     // What this socket has been told about its person's conversations, and
     // answers to its sends still to go out.
     let mut chat_view = ChatView::default();
     let mut acks: Vec<ChatAck> = Vec::new();
+    // The games revision this socket last saw, and answers to its game
+    // commands still to go out.
+    let mut games_seen = 0;
+    let mut game_acks: Vec<GameAck> = Vec::new();
     // The first frame always carries the roster.
     let mut roster_due = true;
     let mut view = PlayerView::default();
@@ -276,10 +282,18 @@ async fn live<R: tauri::Runtime>(
         // frame carries the new person's whole set.
         if reset {
             chat_view.reset();
+            games_seen = 0;
         }
         let chat = s
             .messages
             .frame_for(&who.roster_key, &mut chat_view, Instant::now());
+        // A GM's device runs the GM screen, which has no lobby; the host
+        // panel reads the rooms from the status instead.
+        let games_frame = if who.gm {
+            None
+        } else {
+            s.games.frame_since(&mut games_seen)
+        };
         if reset
             || delta.is_some()
             || (who.gm && changed)
@@ -287,6 +301,8 @@ async fn live<R: tauri::Runtime>(
             || send_roster
             || !chat.is_empty()
             || !acks.is_empty()
+            || games_frame.is_some()
+            || !game_acks.is_empty()
         {
             let response = TableChange {
                 version: current,
@@ -313,7 +329,10 @@ async fn live<R: tauri::Runtime>(
                 chats: chat.chats,
                 acks: (!acks.is_empty()).then(|| std::mem::take(&mut acks)),
                 typing: chat.typing,
+                general_typing: chat.general_typing,
                 message_rules: chat.rules,
+                games: games_frame,
+                game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
             };
             let Ok(json) = serde_json::to_string(&response) else {
                 break;
@@ -338,6 +357,11 @@ async fn live<R: tauri::Runtime>(
                 if let Some(pending) = response.acks {
                     acks = pending;
                 }
+                if let Some(pending) = response.game_acks {
+                    game_acks = pending;
+                }
+                // The games picture goes out again with the rebuilt frame.
+                games_seen = 0;
                 continue;
             }
             if !send(&mut socket, Message::Text(json.into())).await {
@@ -358,6 +382,7 @@ async fn live<R: tauri::Runtime>(
                 roster_due = true;
             }
             result = chat_revision.changed() => { if result.is_err() { break; } }
+            result = games_revision.changed() => { if result.is_err() { break; } }
             _ = closed.changed() => {}
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Pong(_))) => {
@@ -368,8 +393,10 @@ async fn live<R: tauri::Runtime>(
                     // Anything that is not a command ends the socket, as any
                     // stray message always has.
                     let Ok(command) = serde_json::from_str::<Command>(&text) else { break; };
-                    if let Some(ack) = handle_command(&s, &token, socket_id, &mut chat_view, command) {
-                        acks.push(ack);
+                    match handle_command(&s, &token, socket_id, &mut chat_view, command) {
+                        Some(Ack::Chat(ack)) => acks.push(ack),
+                        Some(Ack::Game(ack)) => game_acks.push(ack),
+                        None => {}
                     }
                 }
                 _ => break,
@@ -384,12 +411,19 @@ async fn live<R: tauri::Runtime>(
             }
         }
     }
-    // Whatever this socket was typing ends with it.
+    // Whatever this socket was typing, or watching, ends with it.
     s.messages.drop_socket(socket_id);
+    s.games.drop_socket(socket_id);
 }
 
-/// Runs one message command from a socket, under its seat's identity right
-/// now. The seats lock is held across the hub call (seats, then hub), so a
+/// The answer to a command, for the socket that sent it.
+enum Ack {
+    Chat(ChatAck),
+    Game(GameAck),
+}
+
+/// Runs one command from a socket, under its seat's identity right now.
+/// The seats lock is held across the hub call (seats, then hub), so a
 /// pairing cannot slip in between the epoch check and the change it guards.
 fn handle_command<R: tauri::Runtime>(
     s: &Served<R>,
@@ -397,13 +431,25 @@ fn handle_command<R: tauri::Runtime>(
     socket: u64,
     view: &mut ChatView,
     command: Command,
-) -> Option<ChatAck> {
+) -> Option<Ack> {
     let seats = s.players.lock().unwrap_or_else(PoisonError::into_inner);
     // A seat removed meanwhile: the socket closes on its next check.
     let seat = seats.get(token)?;
     let key = share::roster::person_key(seat.player_id.as_deref(), &seat.roster_key);
     let stale = command.epoch() != seat.epoch;
     let now = Instant::now();
+    let at = super::unix_ms();
+    // A game command's answer: the room it touched, or why not.
+    let game = |client_id: &str, room: Option<&str>, result: Result<(), games::Refusal>| {
+        Some(Ack::Game(match result {
+            Ok(()) => GameAck {
+                client_id: client_id.to_owned(),
+                room: room.map(str::to_owned),
+                error: None,
+            },
+            Err(why) => why.ack(client_id, room),
+        }))
+    };
     match command {
         Command::Send {
             to,
@@ -411,7 +457,7 @@ fn handle_command<R: tauri::Runtime>(
             client_id,
             text,
             ..
-        } => Some(if stale {
+        } => Some(Ack::Chat(if stale {
             Refusal::IdentityChanged.ack(&client_id)
         } else {
             s.messages.send(
@@ -422,11 +468,44 @@ fn handle_command<R: tauri::Runtime>(
                     cid: cid.as_deref(),
                     client_id: &client_id,
                     text: &text,
+                    invite: None,
                 },
                 now,
-                super::unix_ms(),
+                at,
             )
-        }),
+        })),
+        Command::Invite {
+            to,
+            client_id,
+            room,
+            ..
+        } => Some(Ack::Chat(if stale {
+            Refusal::IdentityChanged.ack(&client_id)
+        } else {
+            match s.games.invite(&key, &room) {
+                Err(why) => ChatAck {
+                    client_id,
+                    error: Some(why.message()),
+                    ..Default::default()
+                },
+                Ok(info) => s.messages.send(
+                    socket,
+                    &key,
+                    Outgoing {
+                        to: &to,
+                        cid: None,
+                        client_id: &client_id,
+                        text: &format!("Come and play {}", info.name),
+                        invite: Some(GameInvite {
+                            room,
+                            game: info.id.to_owned(),
+                        }),
+                    },
+                    now,
+                    at,
+                ),
+            }
+        })),
         Command::Typing { to, on, .. } => {
             // Stopping is always allowed: the lease belongs to the socket.
             if !on || !stale {
@@ -438,6 +517,91 @@ fn handle_command<R: tauri::Runtime>(
             if !stale {
                 s.messages.seen(view, &key, &cid, seq, now);
             }
+            None
+        }
+        Command::Mute { cid, on, .. } => {
+            // A choice, not a message: it shows up in the next frame, so it
+            // needs no answer.
+            if !stale {
+                s.messages.mute(&key, &cid, on);
+            }
+            None
+        }
+        Command::GameCreate {
+            client_id,
+            game: id,
+            ..
+        } => {
+            if stale {
+                return game(&client_id, None, Err(games::Refusal::IdentityChanged));
+            }
+            match s.games.create(&key, &id, now, at) {
+                Ok(room) => game(&client_id, Some(&room), Ok(())),
+                Err(why) => game(&client_id, None, Err(why)),
+            }
+        }
+        Command::GameJoin {
+            client_id, room, ..
+        } => game(
+            &client_id,
+            Some(&room),
+            if stale {
+                Err(games::Refusal::IdentityChanged)
+            } else {
+                s.games.join(&key, &room, now, at)
+            },
+        ),
+        Command::GameStart {
+            client_id, room, ..
+        } => game(
+            &client_id,
+            Some(&room),
+            if stale {
+                Err(games::Refusal::IdentityChanged)
+            } else {
+                s.games.start(&key, &room, now, at)
+            },
+        ),
+        Command::GameLeave {
+            client_id, room, ..
+        } => game(
+            &client_id,
+            Some(&room),
+            if stale {
+                Err(games::Refusal::IdentityChanged)
+            } else {
+                s.games.leave(&key, &room, now, at)
+            },
+        ),
+        Command::GameClose {
+            client_id, room, ..
+        } => game(
+            &client_id,
+            Some(&room),
+            if stale {
+                Err(games::Refusal::IdentityChanged)
+            } else {
+                s.games.close(Some(&key), &room, now, at)
+            },
+        ),
+        Command::GameMove {
+            client_id,
+            room,
+            action,
+            ..
+        } => game(
+            &client_id,
+            Some(&room),
+            if stale {
+                Err(games::Refusal::IdentityChanged)
+            } else {
+                s.games.play(&key, &room, &action, now, at)
+            },
+        ),
+        Command::GameWatch { room, .. } => {
+            // Looking is never anyone else's business: no identity needed,
+            // and no answer.
+            s.games.watch(socket, room.as_deref());
             None
         }
     }

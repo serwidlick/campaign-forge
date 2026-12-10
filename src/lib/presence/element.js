@@ -28,11 +28,13 @@ import {
   createBubble,
   paintCounter,
   paintEye,
+  paintGeneral,
   paintInbox,
   paintPerson,
 } from "./bubble.js";
 import { Card } from "./card.js";
 import { envelope } from "./card-motion.js";
+import { GENERAL } from "./conversation.js";
 import { icon } from "./icons.js";
 import "./messages.js";
 import { DragController } from "./drag.js";
@@ -109,6 +111,8 @@ export class TablePresence extends HTMLElement {
   /** Unread messages by person, and those counts as last painted. */
   #unread = {};
   #unreadShown = {};
+  /** Conversations this person has muted, by key. */
+  #muted = new Set();
   /** The roster as last painted (with `self` and `stale`), by key. */
   #entries = new Map();
   /** People who wrote to you, moved up the row, and how recently. */
@@ -194,6 +198,20 @@ export class TablePresence extends HTMLElement {
     promoteUnread(this.#priority, this.#unread, next);
     this.#unread = next;
     this.#unreadTotal = total;
+    this.#update();
+  }
+
+  /** Conversations this person has muted (by person key, or `general`):
+   *  their bubbles say so. chat.js keeps this current. */
+  setMuted(keys) {
+    const next = new Set(Array.isArray(keys) ? keys : []);
+    if (
+      next.size === this.#muted.size &&
+      [...next].every((k) => this.#muted.has(k))
+    ) {
+      return;
+    }
+    this.#muted = next;
     this.#update();
   }
 
@@ -394,6 +412,20 @@ export class TablePresence extends HTMLElement {
     const shown = shownEntries(roster, max, this.#expanded);
     const ctx = { now: Date.now(), offset: this.#clockOffset };
     this.#entries = new Map(roster.map((e) => [e.key, e]));
+    // The general conversation, everyone's, as a bubble of its own ahead
+    // of the people, while the table has one (chat.js says so). It opens a
+    // card like a person's, and is never folded away.
+    const general = this.#sectionState.get("message")?.general
+      ? {
+          key: GENERAL,
+          name: "Table",
+          role: "table",
+          state: "general",
+          general: true,
+          people: roster.length,
+        }
+      : null;
+    if (general) this.#entries.set(GENERAL, general);
 
     const people = shown.map((entry) => {
       let bubble = this.#bubbles.get(entry.key);
@@ -405,11 +437,28 @@ export class TablePresence extends HTMLElement {
         this.#activities.get(entry.key) ?? entry.activity ?? null;
       const unread = this.#unread[entry.key] ?? 0;
       const grew = unread > (this.#unreadShown[entry.key] ?? 0);
-      paintPerson(bubble, entry, { ...ctx, activity, unread, grew });
+      const muted = this.#muted.has(entry.key);
+      paintPerson(bubble, entry, { ...ctx, activity, unread, grew, muted });
       this.#animate(entry.key, bubble, activity, entry.self === true);
       return bubble;
     });
-    this.#forget(new Set(shown.map((e) => e.key)));
+    let table = null;
+    if (general) {
+      table = this.#bubbles.get(GENERAL);
+      if (!table) {
+        table = createBubble("general");
+        this.#bubbles.set(GENERAL, table);
+      }
+      const unread = this.#unread[GENERAL] ?? 0;
+      paintGeneral(table, general, {
+        unread,
+        grew: unread > (this.#unreadShown[GENERAL] ?? 0),
+        muted: this.#muted.has(GENERAL),
+      });
+    }
+    this.#forget(
+      new Set([...shown.map((e) => e.key), ...(general ? [GENERAL] : [])]),
+    );
 
     if (folds) {
       this.#more ??= createBubble("more");
@@ -440,7 +489,12 @@ export class TablePresence extends HTMLElement {
     // (and are kept, to come back as they were).
     const order = this.#concealed
       ? [this.#eye, ...(this.#inbox ? [this.#inbox] : [])]
-      : [this.#eye, ...people, ...(this.#more ? [this.#more] : [])];
+      : [
+          this.#eye,
+          ...(table ? [table] : []),
+          ...people,
+          ...(this.#more ? [this.#more] : []),
+        ];
     const leaving = this.#arrange(order);
     // The bubble being carried may have just gone (its person left, or was
     // folded into "+N"): end the drag there, as if dropped.
@@ -459,7 +513,8 @@ export class TablePresence extends HTMLElement {
       const key = this.#card.key;
       // Hidden, a card opened from the inbox stays open while you read and
       // reply, even once nothing is unread.
-      const shownNow = this.#concealed || shown.some((e) => e.key === key);
+      const shownNow =
+        this.#concealed || key === GENERAL || shown.some((e) => e.key === key);
       if (!this.#entries.has(key)) this.#card.refresh(null);
       else if (!shownNow) this.#card.close({ focus: "none" });
       else this.#card.refresh(this.#entries.get(key));

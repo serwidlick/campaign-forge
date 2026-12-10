@@ -30,6 +30,7 @@ Early scaffold. What works today:
 - Play at a table over the local network: the GM presses Host a table and reads out a six-digit code; players open Campaign Forge on their own laptops, pick the table from the list (or type the GM address) and get the player view live, updating within a second of the GM sharing or editing something. Nothing leaves the network and there are no accounts.
 
 - Notes from the table: players write their own notes, from the app or the phone page, and each one is a Markdown file in the GM's campaign folder, private to its author and the GM until they share it
+- Minigames while the GM gets set up: the GM switches them on from the host panel and picks which are offered (Noughts & Crosses, Connect Four, Reversi, Dots & Boxes, Pig, Minesweeper); players open, join or watch a game from the app or the phone page, each game says how many it takes, and a game is dropped in a tap when the GM is ready
 
 Planned: table tools (map reveal, dice).
 

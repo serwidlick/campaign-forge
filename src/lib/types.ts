@@ -436,6 +436,11 @@ export interface HostStatus {
   /** Whether the table is listed on the network (the host panel's switch).
    *  Absent from hosts older than the switch, which always list it. */
   broadcast?: boolean;
+  /** The minigames switches, what is on offer and every open room. Absent
+   *  from hosts older than minigames. */
+  gameRules?: GameRules;
+  gameCatalogue?: GameInfo[];
+  gameRooms?: GameRoom[];
 }
 
 export interface FoundTable {
@@ -496,10 +501,77 @@ export interface TableChange {
   acks?: ChatAck[];
   /** Who is typing to this person now. */
   typing?: string[];
+  /** Who else is writing in the general conversation (`with: "general"`,
+   *  everyone at the table). Absent from hosts older than it. */
+  generalTyping?: string[];
   /** Whether players may message each other. */
   messageRules?: MessageRules;
   /** The hosting window's message frames: the hub revision they show. */
   revision?: number;
+  /** The minigames: the GM's switches and every open room, whenever any
+   *  of it changed. Players only. */
+  games?: GamesFrame;
+  /** Answers to this socket's game commands. */
+  gameAcks?: GameAck[];
+}
+
+// ---- Minigames at the table ------------------------------------------------
+// Mirrors src-tauri/src/table/server/games.rs.
+
+/** The GM's switches: minigames on or off, and which games are offered. */
+export interface GameRules {
+  enabled: boolean;
+  games: string[];
+}
+
+/** A game on offer. */
+export interface GameInfo {
+  id: string;
+  name: string;
+  blurb: string;
+  /** Players it takes: `min..=max`. One and one is a solo game. */
+  min: number;
+  max: number;
+}
+
+export type GameOutcome =
+  | { kind: "win"; seat: number }
+  | { kind: "draw" }
+  | { kind: "lost" }
+  | { kind: "abandoned"; by: string };
+
+/** A room as every device sees it. */
+export interface GameRoom {
+  id: string;
+  game: string;
+  /** Who opened it (a roster key). */
+  creator: string;
+  /** Roster keys in seat order. */
+  seats: string[];
+  phase: "waiting" | "playing" | "over";
+  /** Whose move, by seat, while playing. */
+  turn?: number;
+  outcome?: GameOutcome;
+  /** The board, once started; its shape is the game's own. */
+  state?: unknown;
+  /** Sockets looking at this room right now. */
+  watching: number;
+  /** Grows on every change. */
+  seq: number;
+  /** Unix ms, host clock. */
+  updatedAt: number;
+}
+
+export interface GamesFrame {
+  rules: GameRules;
+  catalogue: GameInfo[];
+  rooms: GameRoom[];
+}
+
+export interface GameAck {
+  clientId: string;
+  room?: string;
+  error?: string;
 }
 
 /** One message. Mirrors `ChatMessage` in src-tauri/src/table/server/messages.rs. */
@@ -513,6 +585,8 @@ export interface ChatMessage {
   at: number;
   /** Only on the sender's own copies. */
   clientId?: string;
+  /** An invitation to a game room, shown with a Join button. */
+  invite?: { room: string; game: string };
 }
 
 export interface ChatConversation {
@@ -523,6 +597,8 @@ export interface ChatConversation {
   seenByThem: number;
   /** Messages from them not yet seen, counted by the host. */
   unread: number;
+  /** This person has muted it, on all their devices. */
+  muted?: boolean;
   ended?: boolean;
   trimmed?: boolean;
 }
@@ -545,7 +621,7 @@ export interface MessageRules {
   playersMayMessage: boolean;
 }
 
-/** A message command a device sends on its live socket. */
+/** A message or game command a device sends on its live socket. */
 export type TableCommand =
   | {
       t: "send";
@@ -556,7 +632,22 @@ export type TableCommand =
       text: string;
     }
   | { t: "typing"; epoch: number; to: string; on: boolean }
-  | { t: "seen"; epoch: number; cid: string; seq: number };
+  | { t: "seen"; epoch: number; cid: string; seq: number }
+  | { t: "mute"; epoch: number; cid: string; on: boolean }
+  | { t: "invite"; epoch: number; clientId: string; to: string; room: string }
+  | { t: "gameCreate"; epoch: number; clientId: string; game: string }
+  | { t: "gameJoin"; epoch: number; clientId: string; room: string }
+  | { t: "gameStart"; epoch: number; clientId: string; room: string }
+  | { t: "gameLeave"; epoch: number; clientId: string; room: string }
+  | { t: "gameClose"; epoch: number; clientId: string; room: string }
+  | {
+      t: "gameMove";
+      epoch: number;
+      clientId: string;
+      room: string;
+      move: unknown;
+    }
+  | { t: "gameWatch"; epoch: number; room: string | null };
 
 /**
  * What a player sends to write or change a note of their own at the table.

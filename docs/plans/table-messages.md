@@ -325,7 +325,7 @@ Steps 1 and 2 are independent and could land as separate PRs. Steps 3 to 5 depen
 ## Out of scope
 
 - Keeping messages after someone leaves, or across tables.
-- Messages to everyone or to a group.
+- Messages to a chosen group (messages to everyone are the general conversation, below).
 - A setting to turn seen receipts off.
 - GM actions in the card header.
 - Opaque identity for guest notes. Notes are still authorized by name, and that is unchanged.
@@ -368,3 +368,10 @@ Steps 1 and 2 are independent and could land as separate PRs. Steps 3 to 5 depen
 - Pending sends and resends live in one shared JavaScript controller (`src/lib/presence/chat.js`) used by the phone page, the browser GM page and the app, rather than in the Rust client. The Rust client only gained a split socket, so it can send while it waits for frames (`Session::send_live`).
 - Writing a message counts as having read the conversation up to it.
 - The same device rejoining under its own name sits straight down and keeps its place on the roster (`seat_guest`), rather than waiting out the name hold.
+
+## Added later: the general conversation and muting
+
+- **One general conversation per table**, `with: "general"` (`GENERAL_KEY` in `messages.rs`, `GENERAL` in `conversation.js`), that everyone present is in. Its `cid` is fixed for the hosting run and it never ends. It is in every snapshot, even empty, which is how a device learns the table has one; a host from before it sends none, and the bubbles then show no **Table** bubble. Sends, typing and seen reports to it need only that the sender is present: the players' switch does not apply, and `seenByThem` is always 0 (nobody is "them"). Who else is writing there goes out as `generalTyping`, a separate list from `typing`.
+- **Arrivals and departures.** Someone arriving has their seen mark set to the latest seq, so nothing said before counts as unread; someone leaving takes their seen mark, evicted count and mutes with them. Dropped general messages add to the evicted-unread count of everyone present who had not read them.
+- **Muting** is a `{"t":"mute","epoch":n,"cid":"…","on":bool}` command (and `table_mute_chat` for the hosting window), kept by the host per person and per conversation, so a person's devices agree. The host only records it: every conversation goes out with `muted` (always sent, so an unmute reads as one), and the devices decide what it silences: no buzz, no envelope, no announcement, no count on the bubble or in the total, a crossed bell on the bubble instead. A mute ends with its conversation, or when the person leaves. Mute and Unmute are header actions (`defineCardAction`) registered by `messages.js`.
+- **The Table bubble** is synthesised by the element (`element.js`) from the message section's state, ahead of the people and never folded into "+N"; its card uses the same message section, with the writer's name above each message from someone else and the typers named.

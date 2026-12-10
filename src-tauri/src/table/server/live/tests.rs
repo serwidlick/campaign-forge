@@ -187,6 +187,7 @@ async fn exercise_table(secure: bool) {
         spotlight,
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
+        games: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -444,6 +445,10 @@ async fn plain_table() -> Table {
         spotlight,
         roster: Arc::new(RosterHub::new(TEST_GRACE)),
         messages: Arc::new(MessageHub::default()),
+        games: Arc::new(GamesHub::new(games::GameRules {
+            enabled: true,
+            ..games::GameRules::default()
+        })),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -1085,6 +1090,61 @@ async fn messages_travel_the_socket_to_the_two_people_only() {
 }
 
 #[tokio::test]
+async fn the_general_conversation_reaches_everyone_and_a_mute_only_its_owner() {
+    let table = plain_table().await;
+    let (ava, bo, cy) = (
+        table.seat("Ava").await,
+        table.seat("Bo").await,
+        table.seat("Cy").await,
+    );
+    let all = ["Ava", "Bo", "Cy"];
+    let (mut a, _, a_epoch) = open(&table, &ava.token).await;
+    let (mut b, _, b_epoch) = open(&table, &bo.token).await;
+    let (mut c, _, _) = open(&table, &cy.token).await;
+    settle(&table, &all, &mut [&mut a, &mut b, &mut c]).await;
+
+    command(
+        &mut a,
+        json!({"t": "send", "epoch": a_epoch, "to": "general", "clientId": "g1", "text": "hello table"}),
+    )
+    .await;
+    let general = |f: &TableChange| {
+        f.chats.as_ref().and_then(|c| {
+            c.conversations
+                .iter()
+                .find(|c| c.with == "general" && !c.messages.is_empty())
+                .cloned()
+        })
+    };
+    let to_b = general(&frame_until(&mut b, |f| general(f).is_some()).await).unwrap();
+    assert_eq!(to_b.messages[0].text, "hello table");
+    assert_eq!(to_b.messages[0].client_id, None);
+    assert_eq!(to_b.unread, 1);
+    let to_c = general(&frame_until(&mut c, |f| general(f).is_some()).await).unwrap();
+    assert_eq!(to_c.cid, to_b.cid);
+    let ack = frame_until(&mut a, |f| f.acks.is_some()).await;
+    assert_eq!(ack.acks.unwrap()[0].cid.as_deref(), Some(to_b.cid.as_str()));
+    drain(&mut a).await;
+
+    // Bo mutes it: Bo's next frame says so, and nobody else hears of it.
+    command(
+        &mut b,
+        json!({"t": "mute", "epoch": b_epoch, "cid": to_b.cid, "on": true}),
+    )
+    .await;
+    let muted = frame_until(&mut b, |f| {
+        f.chats
+            .as_ref()
+            .is_some_and(|c| c.conversations.iter().any(|c| c.muted))
+    })
+    .await;
+    assert!(muted.chats.unwrap().conversations.iter().all(|c| c.muted));
+    silent(&mut a).await;
+    silent(&mut c).await;
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_re_paired_device_cannot_send_as_who_it_was() {
     let table = plain_table().await;
     let (ava, bo) = (table.seat("Ava").await, table.seat("Bo").await);
@@ -1348,5 +1408,103 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
     );
     let code = table.served.code.clone();
     join_with(Some(&dee), "Dee", Some(&code)).await.unwrap();
+    table.close().await;
+}
+
+#[tokio::test]
+async fn game_commands_change_every_players_picture_and_answer_the_sender() {
+    let table = plain_table().await;
+    let (ava, bo, cy) = (
+        table.seat("Ava").await,
+        table.seat("Bo").await,
+        table.seat("Cy").await,
+    );
+    let all = ["Ava", "Bo", "Cy"];
+    let (mut a, a_key, a_epoch) = open(&table, &ava.token).await;
+    let (mut b, b_key, b_epoch) = open(&table, &bo.token).await;
+    let (mut c, _, _) = open(&table, &cy.token).await;
+    settle(&table, &all, &mut [&mut a, &mut b, &mut c]).await;
+
+    // Ava opens a room; she is told which, and everyone sees it waiting.
+    command(
+        &mut a,
+        json!({"t": "gameCreate", "epoch": a_epoch, "clientId": "g1", "game": "noughts"}),
+    )
+    .await;
+    let ack = frame_until(&mut a, |f| f.game_acks.is_some()).await;
+    let ack = &ack.game_acks.unwrap()[0];
+    assert_eq!(ack.client_id, "g1");
+    assert_eq!(ack.error, None, "{ack:?}");
+    let room = ack.room.clone().expect("the new room's id");
+    let seen = frame_until(&mut c, |f| {
+        f.games.as_ref().is_some_and(|g| !g.rooms.is_empty())
+    })
+    .await;
+    let view = &seen.games.unwrap().rooms[0];
+    assert_eq!(view.id, room);
+    assert_eq!(view.seats, vec![a_key.clone()]);
+    assert_eq!(view.phase, crate::table::server::games::Phase::Waiting);
+
+    // Bo takes the other seat: the game starts for everyone.
+    command(
+        &mut b,
+        json!({"t": "gameJoin", "epoch": b_epoch, "clientId": "g2", "room": room}),
+    )
+    .await;
+    let joined = frame_until(&mut b, |f| f.game_acks.is_some()).await;
+    let joined = &joined.game_acks.unwrap()[0];
+    assert_eq!(joined.client_id, "g2");
+    assert_eq!(joined.error, None, "{joined:?}");
+    let started = frame_until(&mut c, |f| {
+        f.games.as_ref().is_some_and(|g| {
+            g.rooms
+                .first()
+                .is_some_and(|r| r.phase == crate::table::server::games::Phase::Playing)
+        })
+    })
+    .await;
+    let view = &started.games.unwrap().rooms[0];
+    assert_eq!(view.seats, vec![a_key.clone(), b_key.clone()]);
+    assert_eq!(view.turn, Some(0));
+
+    // Bo moves out of turn and is told so; Ava's move is taken.
+    command(
+        &mut b,
+        json!({"t": "gameMove", "epoch": b_epoch, "clientId": "g3", "room": room, "move": {"cell": 4}}),
+    )
+    .await;
+    let refused = frame_until(&mut b, |f| f.game_acks.is_some()).await;
+    let refused = &refused.game_acks.unwrap()[0];
+    assert_eq!(refused.client_id, "g3");
+    assert_eq!(refused.error.as_deref(), Some("not your turn"));
+    command(
+        &mut a,
+        json!({"t": "gameMove", "epoch": a_epoch, "clientId": "g4", "room": room, "move": {"cell": 4}}),
+    )
+    .await;
+    let moved = frame_until(&mut c, |f| {
+        f.games
+            .as_ref()
+            .is_some_and(|g| g.rooms.first().is_some_and(|r| r.turn == Some(1)))
+    })
+    .await;
+    let state = moved.games.unwrap().rooms[0].state.clone().unwrap();
+    assert_eq!(state["board"][4], json!(0));
+    let taken = frame_until(&mut a, |f| f.game_acks.is_some()).await;
+    let taken = &taken.game_acks.unwrap()[0];
+    assert_eq!(taken.client_id, "g4");
+    assert_eq!(taken.error, None, "{taken:?}");
+
+    // A stale epoch cannot play as anyone.
+    command(
+        &mut a,
+        json!({"t": "gameMove", "epoch": a_epoch + 7, "clientId": "g5", "room": room, "move": {"cell": 0}}),
+    )
+    .await;
+    let stale = frame_until(&mut a, |f| f.game_acks.is_some()).await;
+    assert_eq!(
+        stale.game_acks.unwrap()[0].error.as_deref(),
+        Some("identity changed")
+    );
     table.close().await;
 }

@@ -47,6 +47,7 @@ struct Host {
     spotlight: watch::Sender<server::Spotlight>,
     roster: std::sync::Arc<server::RosterHub>,
     messages: std::sync::Arc<server::MessageHub>,
+    games: std::sync::Arc<server::GamesHub>,
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
@@ -82,6 +83,11 @@ pub struct HostStatus {
     /// Whether the table is listed on the network for players' rooms lists
     /// and Find tables (the host panel's switch).
     pub broadcast: bool,
+    /// The minigame switches (the host panel's), the games the host knows,
+    /// and every open room.
+    pub game_rules: server::games::GameRules,
+    pub game_catalogue: &'static [server::games::GameInfo],
+    pub game_rooms: Vec<server::games::RoomView>,
 }
 
 impl Host {
@@ -92,6 +98,7 @@ impl Host {
             .map(|m| m.values().cloned().collect())
             .unwrap_or_default();
         players.sort_by(|a, b| a.joined_at.cmp(&b.joined_at));
+        let games = self.games.frame();
         HostStatus {
             port: self.port,
             code: self.code.clone(),
@@ -104,6 +111,9 @@ impl Host {
             roster: self.roster.current(),
             message_rules: self.messages.rules(),
             broadcast: self.broadcast,
+            game_rules: games.rules,
+            game_catalogue: games.catalogue,
+            game_rooms: games.rooms,
         }
     }
 }
@@ -153,7 +163,8 @@ pub async fn table_start_hosting(
     }
     let code = join_code();
     let ips = discovery::lan_ipv4_addresses();
-    let running = server::start(app.clone(), code.clone()).await?;
+    let game_rules = server::games::GameRules::from_meta(&meta.extra);
+    let running = server::start(app.clone(), code.clone(), game_rules).await?;
     let addresses = if let Some(origin) = &running.origin {
         vec![origin.clone()]
     } else {
@@ -187,6 +198,7 @@ pub async fn table_start_hosting(
         spotlight: running.spotlight,
         roster: running.roster,
         messages: running.messages,
+        games: running.games,
         host_seen: Mutex::default(),
         registration,
         announce_error,
@@ -476,6 +488,7 @@ pub fn table_send_message(
             cid: cid.as_deref(),
             client_id: &client_id,
             text: &text,
+            invite: None,
         },
         std::time::Instant::now(),
         server::messages::unix_now(),
@@ -509,6 +522,58 @@ pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> C
         std::time::Instant::now(),
     );
     Ok(())
+}
+
+/// The hosting GM mutes (or unmutes) one of their conversations.
+#[tauri::command]
+pub fn table_mute_chat(table: State<'_, TableState>, cid: String, on: bool) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.messages
+        .mute(server::messages::HOST_KEY, &cid, on)
+        .then_some(())
+        .ok_or_else(|| "not in that conversation".to_owned())
+}
+
+/// The GM's minigame switches: whether games are on, and which. Saved with
+/// the campaign so next session starts the same way. Rooms of games no
+/// longer offered close at once. The hosting window only.
+#[tauri::command]
+pub fn table_game_rules(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    enabled: bool,
+    games: Vec<String>,
+) -> CommandResult<server::games::GameRules> {
+    let rules = {
+        let guard = hosting(&table)?;
+        let host = guard.as_ref().expect("checked");
+        host.games
+            .set_rules(server::games::GameRules { enabled, games })
+    };
+    let state = app.state::<AppState>();
+    if let Some(meta) = state.current_campaign() {
+        let mut extra = meta.extra;
+        extra.insert(
+            server::games::RULES_KEY.to_owned(),
+            serde_json::to_value(&rules).unwrap_or_default(),
+        );
+        state
+            .update_campaign(None, None, Some(extra))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(rules)
+}
+
+/// Closes a game room, whatever its state. The hosting window only.
+#[tauri::command]
+pub fn table_game_close(table: State<'_, TableState>, room: String) -> CommandResult<HostStatus> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.games
+        .close(None, &room, std::time::Instant::now(), server::unix_ms())
+        .map_err(|why| why.message())?;
+    Ok(host.status())
 }
 
 /// Whether players may message each other (the GM always may, and may

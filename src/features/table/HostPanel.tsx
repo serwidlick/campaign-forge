@@ -1,12 +1,26 @@
-import { Eye, Presentation, Radio, Square, Users, X } from "lucide-react";
+import {
+  Dices,
+  Eye,
+  Presentation,
+  Radio,
+  Square,
+  Users,
+  X,
+} from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { isShared } from "@/features/player/player-model";
 import { inTauri } from "@/lib/platform";
-import { table } from "@/lib/tauri";
-import type { PlayerRecord, TablePlayer } from "@/lib/types";
+import { errorMessage, table } from "@/lib/tauri";
+import type {
+  GameRoom,
+  GameRules,
+  PlayerRecord,
+  RosterEntry,
+  TablePlayer,
+} from "@/lib/types";
 
 import {
   playersOf,
@@ -398,6 +412,8 @@ export function HostPanel({
               )}
             </section>
 
+            <MinigamesSection />
+
             <PlayersSection
               players={registry}
               onSetGm={(id, gm) =>
@@ -774,6 +790,157 @@ function PlayerMessagesToggle() {
     </label>
   );
 }
+
+/**
+ * Minigames for players while the GM gets set up: one switch for all of
+ * them, one per game on offer, and the rooms open right now with a way to
+ * close any. Only the hosting machine decides it; the choice is saved with
+ * the campaign for the next table.
+ */
+function MinigamesSection() {
+  const hostingHere = useTableStore((s) => inTauri && s.session === null);
+  const rules = useTableStore((s) => s.hosting?.gameRules);
+  const catalogue = useTableStore((s) => s.hosting?.gameCatalogue);
+  const rooms = useTableStore((s) => s.hosting?.gameRooms ?? NO_ROOMS);
+  const roster = useTableStore((s) => s.hosting?.roster ?? NO_ONE);
+  const refreshHost = useTableStore((s) => s.refreshHost);
+  const [pending, setPending] = useState<GameRules | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!hostingHere || !rules || !catalogue) return null;
+  const shown = pending ?? rules;
+
+  function save(next: GameRules) {
+    setPending(next);
+    setError(null);
+    void table
+      .setGameRules(next.enabled, next.games)
+      .then(() => refreshHost())
+      .catch((err: unknown) => setError(errorMessage(err)))
+      .finally(() => setPending(null));
+  }
+
+  const nameOf = (key: string) =>
+    roster.find((r) => r.key === key)?.name ?? (key === "host" ? "GM" : "?");
+
+  return (
+    <section>
+      <SectionTitle>
+        <Dices size={12} className="mr-1 inline" />
+        Minigames
+        {rooms.length > 0 && (
+          <span className="ml-2 font-normal normal-case tracking-normal text-ink-600">
+            {rooms.length} open
+          </span>
+        )}
+      </SectionTitle>
+      <label className="flex items-center gap-2 text-sm text-ink-300">
+        <input
+          type="checkbox"
+          checked={shown.enabled}
+          disabled={pending !== null}
+          onChange={(e) => save({ ...shown, enabled: e.target.checked })}
+          className="accent-ember-400"
+        />
+        Offer players games while they wait
+      </label>
+      <p className="mt-1 text-xs text-ink-500">
+        {shown.enabled
+          ? "Players see a Games button. Games are quick to pick up and drop: switching this off closes every room at once."
+          : "Off: players see nothing of this. Switch it on while you set up a scene or sort your notes."}
+      </p>
+      {shown.enabled && (
+        <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
+          {catalogue.map((game) => {
+            const on = shown.games.includes(game.id);
+            const players =
+              game.min === game.max
+                ? `${game.min} player${game.min === 1 ? "" : "s"}`
+                : `${game.min}–${game.max} players`;
+            return (
+              <li key={game.id}>
+                <label className="flex items-start gap-2 text-sm text-ink-300">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={pending !== null}
+                    onChange={(e) =>
+                      save({
+                        ...shown,
+                        games: e.target.checked
+                          ? catalogue
+                              .map((g) => g.id)
+                              .filter(
+                                (id) =>
+                                  id === game.id || shown.games.includes(id),
+                              )
+                          : shown.games.filter((id) => id !== game.id),
+                      })
+                    }
+                    className="mt-0.5 accent-ember-400"
+                  />
+                  <span className="min-w-0">
+                    {game.name}
+                    <span className="ml-1.5 text-xs text-ink-500">
+                      {players}
+                    </span>
+                    <span className="block text-xs text-ink-500">
+                      {game.blurb}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {shown.enabled && rooms.length > 0 && (
+        <ul className="mt-3 divide-y divide-ink-800 rounded-md border border-ink-800 bg-ink-900">
+          {rooms.map((room) => {
+            const game = catalogue.find((g) => g.id === room.game);
+            const status =
+              room.phase === "waiting"
+                ? "waiting for players"
+                : room.phase === "playing"
+                  ? "being played"
+                  : "over";
+            return (
+              <li
+                key={room.id}
+                className="flex items-center gap-3 px-3 py-2 text-sm"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="text-ink-200">
+                    {game?.name ?? room.game}
+                  </span>
+                  <span className="ml-2 text-xs text-ink-500">
+                    {room.seats.map(nameOf).join(", ")} · {status}
+                    {room.watching > 0 && ` · ${room.watching} watching`}
+                  </span>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    void table
+                      .closeGameRoom(room.id)
+                      .then(() => refreshHost())
+                      .catch((err: unknown) => setError(errorMessage(err)))
+                  }
+                >
+                  <X size={12} /> Close
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p className="mt-1 text-xs text-amber-300/90">{error}</p>}
+    </section>
+  );
+}
+
+const NO_ROOMS: GameRoom[] = [];
+const NO_ONE: RosterEntry[] = [];
 
 /**
  * Whether the table is listed on the network, for players' rooms lists and

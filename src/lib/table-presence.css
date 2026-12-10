@@ -1020,6 +1020,25 @@
   height: 12px;
 }
 
+/* An invitation to a game: the message, and a button to take it up. */
+.msg.invite {
+  border: 1px solid color-mix(in srgb, var(--tp-accent) 45%, transparent);
+}
+
+.msg-join {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tp-accent);
+  color: #1a1206;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 /* "Sending…", "Sent", "Seen", under your newest message. */
 .msg-status {
   align-self: flex-end;
@@ -1164,6 +1183,80 @@
   margin: -2px 14px 10px;
   color: var(--tp-muted);
   font-size: 12px;
+}
+
+/* ---- The general conversation: one bubble for everyone ----------------- */
+
+/* Frosted like the controls, not coloured like a person: it is nobody. */
+.face.general {
+  background: color-mix(in srgb, var(--tp-surface) 72%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.6);
+  color: var(--tp-text);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--tp-line) 80%, transparent),
+    0 10px 24px -8px rgb(0 0 0 / 0.6),
+    0 2px 5px rgb(0 0 0 / 0.25);
+}
+
+.general-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.card-face.general {
+  background: var(--tp-raised);
+  color: var(--tp-text);
+}
+
+.card-face.general svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Who said it, above a message from someone else in the general
+   conversation; hidden while the same person goes on. */
+.msg-from {
+  display: block;
+  margin: 0 0 2px;
+  color: var(--tp-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.msg-from[hidden] {
+  display: none;
+}
+
+/* ---- Muted conversations ------------------------------------------------- */
+
+/* A crossed bell, bottom left of the bubble (you cannot mute yourself, so
+   it never meets the "You" tag). */
+.muted-badge {
+  position: absolute;
+  bottom: -4px;
+  left: -5px;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  padding: 2.5px;
+  border-radius: 50%;
+  background: var(--tp-surface);
+  box-shadow: 0 0 0 1.5px var(--tp-surface);
+  color: var(--tp-muted);
+}
+
+.muted-badge svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.thread-muted {
+  margin: 0 0 8px;
+  color: var(--tp-muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 @media (prefers-reduced-motion: reduce) {
