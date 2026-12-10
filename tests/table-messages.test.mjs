@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { TableChat } from "../src/lib/presence/chat.js";
 import {
+  GENERAL,
   RESEND_FOR,
   applyAck,
   applyFrame,
@@ -18,7 +19,11 @@ import {
 import { daysAgo, formatClock } from "../src/lib/presence/time.js";
 import { CARD_GAP, placeCard } from "../src/lib/presence/placement.js";
 import { setHapticDriver } from "../src/lib/presence/haptics.js";
-import { messageVisible } from "../src/lib/presence/messages.js";
+import {
+  composerBlocked,
+  messageVisible,
+  typingWords,
+} from "../src/lib/presence/messages.js";
 
 setHapticDriver(() => {});
 
@@ -454,6 +459,231 @@ test("the hosting window's chat takes acks straight from its commands", async ()
   const view = shown.at(-1).view(BO);
   assert.equal(view.items.length, 1);
   assert.equal(view.status, "sent");
+  chat.dispose();
+});
+
+test("the general conversation is everyone's: others' words are news, nothing is Seen, typers are named", () => {
+  const s = emptyChats();
+  applyFrame(
+    s,
+    snapshot([
+      {
+        cid: "g",
+        with: GENERAL,
+        messages: [],
+        seenByMe: 0,
+        seenByThem: 0,
+        unread: 0,
+        muted: false,
+      },
+    ]),
+  );
+  assert.ok(s.byWith.has(GENERAL), "the table has a general conversation");
+  const { arrived } = applyFrame(s, {
+    chats: {
+      conversations: [
+        {
+          cid: "g",
+          with: GENERAL,
+          messages: [
+            message(1, BO, "hi all"),
+            message(2, ME, "hey", { clientId: "mine" }),
+          ],
+          unread: 1,
+          muted: false,
+        },
+      ],
+    },
+  });
+  assert.deepEqual(
+    arrived.map((a) => [a.with, a.messages.map((m) => m.text), a.muted]),
+    [[GENERAL, ["hi all"], false]],
+  );
+  applyFrame(s, { generalTyping: [BO, "player:cy"] });
+  const view = conversationView(s, GENERAL, ME);
+  assert.equal(view.general, true);
+  assert.equal(view.typing, true);
+  assert.deepEqual(view.typers, [BO, "player:cy"]);
+  assert.equal(view.items[0].from, BO);
+  assert.equal(view.items[1].mine, true);
+  assert.equal(view.status, "sent", "nothing there is ever Seen");
+  assert.equal(conversationView(s, BO, ME).typing, false);
+  // A first message to the table is never "not at the table".
+  queueSend(s, { to: GENERAL, text: "x", clientId: "q", now: 0 });
+  s.pending.get("q").cid = null;
+  rosterChanged(s, [BO]);
+  assert.equal(s.pending.get("q").status, "sending");
+  disconnected(s);
+  assert.deepEqual(s.generalTyping, []);
+  assert.equal(typingWords([]), "");
+  assert.equal(typingWords(["Bo"]), "Bo is typing");
+  assert.equal(typingWords(["Ava", "Bo"]), "Ava and Bo are typing");
+  assert.equal(
+    typingWords(["Ava", "Bo", "Cy"]),
+    "Ava, Bo and 1 other is typing",
+  );
+  assert.equal(
+    typingWords(["Ava", "Bo", "Cy", "Di"]),
+    "Ava, Bo and 2 others are typing",
+  );
+  // Everyone may write there, whatever the players' switch says.
+  const state = {
+    online: true,
+    synced: true,
+    rules: { playersMayMessage: false },
+  };
+  const me = { key: ME, role: "guest" };
+  assert.equal(
+    composerBlocked(state, me, { key: GENERAL, general: true }),
+    null,
+  );
+  assert.match(
+    composerBlocked(state, me, { key: BO, role: "player", name: "Bo" }),
+    /turned off/,
+  );
+});
+
+test("a muted conversation counts for nothing and its news is quiet", () => {
+  const s = emptyChats();
+  applyFrame(
+    s,
+    snapshot([
+      {
+        cid: "c1",
+        with: BO,
+        messages: [message(1, BO, "psst")],
+        seenByMe: 0,
+        seenByThem: 0,
+        unread: 1,
+        muted: true,
+      },
+    ]),
+  );
+  assert.deepEqual(unreadCounts(s), { per: {}, total: 0, muted: [BO] });
+  assert.equal(conversationView(s, BO, ME).muted, true);
+  const { arrived } = applyFrame(s, {
+    chats: {
+      conversations: [
+        {
+          cid: "c1",
+          with: BO,
+          messages: [message(2, BO, "again")],
+          unread: 2,
+          muted: true,
+        },
+      ],
+    },
+  });
+  assert.equal(arrived[0].muted, true);
+  // Unmuting reads as one, and the count is back.
+  applyFrame(s, {
+    chats: {
+      conversations: [
+        { cid: "c1", with: BO, messages: [], unread: 2, muted: false },
+      ],
+    },
+  });
+  assert.deepEqual(unreadCounts(s), { per: { [BO]: 2 }, total: 2, muted: [] });
+  // A host older than muting says nothing of it: it stays as it was.
+  applyFrame(s, {
+    chats: {
+      conversations: [{ cid: "c1", with: BO, messages: [], unread: 3 }],
+    },
+  });
+  assert.equal(conversationView(s, BO, ME).muted, false);
+  assert.equal(conversationView(s, BO, ME).unread, 3);
+});
+
+test("the chat controller mutes by key or id, and muted arrivals make no noise", () => {
+  const sent = [];
+  const chat = new TableChat({
+    send: (command) => {
+      sent.push(command);
+      return true;
+    },
+    now: () => 0,
+  });
+  let envelopes = 0;
+  const states = [];
+  const fake = {
+    roster: [{ key: BO, name: "Bo" }],
+    muted: null,
+    setSectionState: (_, state) => states.push(state),
+    setUnread() {},
+    setMuted(keys) {
+      fake.muted = keys;
+    },
+    setActivity() {},
+    messageArrived() {
+      envelopes += 1;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  chat.attach(fake);
+  chat.receive({
+    you: ME,
+    epoch: 1,
+    chats: {
+      snapshot: true,
+      conversations: [
+        { cid: "g", with: GENERAL, messages: [], unread: 0, muted: true },
+        { cid: "c1", with: BO, messages: [], unread: 0 },
+      ],
+    },
+  });
+  assert.deepEqual(fake.muted, [GENERAL]);
+  const state = states.at(-1);
+  assert.equal(state.general, true);
+  assert.equal(state.nameOf(BO), "Bo");
+  assert.equal(state.nameOf("player:zed"), "Someone");
+  assert.equal(chat.mute(GENERAL, false), true);
+  assert.equal(chat.mute("c1", true), true);
+  assert.deepEqual(
+    sent.map((c) => [c.t, c.epoch, c.cid, c.on]),
+    [
+      ["mute", 1, "g", false],
+      ["mute", 1, "c1", true],
+    ],
+  );
+  // Words in the muted general conversation come without an envelope;
+  // Bo's come with one.
+  chat.receive({
+    chats: {
+      conversations: [
+        {
+          cid: "g",
+          with: GENERAL,
+          messages: [message(1, BO, "all")],
+          unread: 1,
+          muted: true,
+        },
+        { cid: "c1", with: BO, messages: [message(1, BO, "you")], unread: 1 },
+      ],
+    },
+  });
+  assert.equal(envelopes, 1);
+  chat.dispose();
+});
+
+test("a host without a general conversation shows none", () => {
+  const chat = new TableChat({ send: () => true, now: () => 0 });
+  const states = [];
+  const fake = {
+    setSectionState: (_, state) => states.push(state),
+    setUnread() {},
+    setMuted() {},
+    setActivity() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  chat.attach(fake);
+  chat.receive({
+    you: ME,
+    epoch: 1,
+    chats: { snapshot: true, conversations: [] },
+  });
+  assert.equal(states.at(-1).general, false);
   chat.dispose();
 });
 

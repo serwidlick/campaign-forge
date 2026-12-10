@@ -567,6 +567,10 @@ pub struct TableChange {
     /// Who is typing to this person now, whenever that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typing: Option<Vec<String>>,
+    /// Who else is writing in the general conversation, whenever that
+    /// changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub general_typing: Option<Vec<String>>,
     /// Whether players may message each other, whenever that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_rules: Option<messages::MessageRules>,

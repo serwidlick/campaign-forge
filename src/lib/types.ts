@@ -501,6 +501,9 @@ export interface TableChange {
   acks?: ChatAck[];
   /** Who is typing to this person now. */
   typing?: string[];
+  /** Who else is writing in the general conversation (`with: "general"`,
+   *  everyone at the table). Absent from hosts older than it. */
+  generalTyping?: string[];
   /** Whether players may message each other. */
   messageRules?: MessageRules;
   /** The hosting window's message frames: the hub revision they show. */
@@ -594,6 +597,8 @@ export interface ChatConversation {
   seenByThem: number;
   /** Messages from them not yet seen, counted by the host. */
   unread: number;
+  /** This person has muted it, on all their devices. */
+  muted?: boolean;
   ended?: boolean;
   trimmed?: boolean;
 }
@@ -628,6 +633,7 @@ export type TableCommand =
     }
   | { t: "typing"; epoch: number; to: string; on: boolean }
   | { t: "seen"; epoch: number; cid: string; seq: number }
+  | { t: "mute"; epoch: number; cid: string; on: boolean }
   | { t: "invite"; epoch: number; clientId: string; to: string; room: string }
   | { t: "gameCreate"; epoch: number; clientId: string; game: string }
   | { t: "gameJoin"; epoch: number; clientId: string; room: string }

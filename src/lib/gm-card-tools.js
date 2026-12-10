@@ -52,8 +52,9 @@ export function gmToolsFor(entry, tools) {
   if (!entry || !tools || (tools.host !== true && tools.remote !== true)) {
     return [];
   }
-  // Nothing for yourself, the host, or someone only last known (offline).
-  if (entry.self || entry.stale) return [];
+  // Nothing for yourself, the host, someone only last known (offline), or
+  // the general conversation, which is nobody.
+  if (entry.self || entry.stale || entry.general) return [];
   if (entry.key === "host" || entry.role === "host") return [];
   const out = [];
   // A GM already sees everything; Show to is for the people playing.

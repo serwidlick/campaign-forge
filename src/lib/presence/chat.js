@@ -22,8 +22,10 @@
  */
 
 import {
+  GENERAL,
   applyAck,
   applyFrame,
+  conversationId,
   conversationView,
   disconnected,
   discardSend,
@@ -83,6 +85,7 @@ export class TableChat {
     on("seen", ({ cid, seq }) =>
       this.#command({ t: "seen", epoch: this.#epoch(), cid, seq }),
     );
+    on("mute", ({ cid, on: muted }) => this.mute(cid, muted));
     on("retry", ({ clientId }) => {
       retrySend(this.#state, clientId, newId(), this.#now());
       this.#flush();
@@ -102,6 +105,7 @@ export class TableChat {
     if (this.#el) {
       for (const key of this.#typing) this.#el.setActivity?.(key, null);
       this.#el.setUnread?.({}, 0);
+      this.#el.setMuted?.([]);
       this.#el.setSectionState?.("message", undefined);
     }
     this.#el = null;
@@ -140,15 +144,30 @@ export class TableChat {
       );
     }
     const { arrived } = applyFrame(this.#state, frame);
-    for (const a of arrived) {
+    // A muted conversation makes no noise: no envelope, no buzz.
+    const loud = arrived.filter((a) => !a.muted);
+    for (const a of loud) {
       this.#el?.messageArrived?.(a.with, a.messages.length);
     }
     // A buzz for messages from someone whose card is not open: an open card
     // already shows them.
-    if (arrived.some((a) => this.#el?.openCardKey !== a.with)) {
+    if (loud.some((a) => this.#el?.openCardKey !== a.with)) {
       haptic("notice");
     }
     this.#flush();
+  }
+
+  /** Mutes (or unmutes) a conversation for this person, on all their
+   *  devices. `cid` is the conversation's id, or the key it is with. */
+  mute(cid, on) {
+    const id = conversationId(this.#state, cid) ?? cid;
+    if (typeof id !== "string" || !id) return false;
+    return this.#command({
+      t: "mute",
+      epoch: this.#epoch(),
+      cid: id,
+      on: Boolean(on),
+    });
   }
 
   /** The socket dropped (false) or a new one is up (true). Sends wait for
@@ -259,13 +278,24 @@ export class TableChat {
       if (!this.#typing.has(key)) el.setActivity?.(key, "messaging");
     }
     this.#typing = typing;
-    const { per, total } = unreadCounts(state);
+    const { per, total, muted } = unreadCounts(state);
     el.setUnread?.(per, total);
+    el.setMuted?.(muted);
+    // The bubbles know the roster; names for the general conversation
+    // (who wrote, who is typing) come from there.
+    const nameOf = (key) => {
+      const roster = Array.isArray(el.roster) ? el.roster : [];
+      return roster.find((e) => e?.key === key)?.name ?? "Someone";
+    };
     el.setSectionState?.("message", {
       you,
       online: this.#online,
       synced: state.synced,
       rules: state.rules,
+      // The table has a general conversation (a host older than it has
+      // none in its snapshots): the bubbles then show it.
+      general: state.byWith.has(GENERAL),
+      nameOf,
       view: (withKey) => conversationView(state, withKey, you),
     });
   }

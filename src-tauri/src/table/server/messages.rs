@@ -3,6 +3,13 @@
 //! conversations, seen marks, typing leases, the send limiter and the
 //! de-duplication records. Nothing is written to disk.
 //!
+//! Besides the conversations between two people there is one general
+//! conversation (`GENERAL_KEY`) that everyone at the table is in: it lasts
+//! as long as the table does, and someone who sits down sees what is kept
+//! of it with nothing counted as unread. Anyone may mute any conversation
+//! they are in; the host keeps the choice per person, so their devices
+//! agree, and the devices decide what a mute silences.
+//!
 //! Locking: a command takes the seats lock (to check the sender's identity
 //! epoch and read their person key), then this hub's lock, and releases
 //! both. The roster task takes the hub lock on its own, after its seats
@@ -21,6 +28,10 @@ use super::super::share::{RosterEntry, roster::RosterRole};
 
 /// The hosting GM's person key.
 pub const HOST_KEY: &str = "host";
+/// The general conversation's key, in place of a person's: everyone at the
+/// table is in it. Person keys are `host`, `player:…` or `guest:…`, so it
+/// can never be someone.
+pub const GENERAL_KEY: &str = "general";
 
 /// Longest message, in Unicode scalar values and in UTF-8 bytes.
 pub const TEXT_MAX_CHARS: usize = 500;
@@ -67,6 +78,10 @@ pub enum Command {
     Typing { epoch: u64, to: String, on: bool },
     #[serde(rename_all = "camelCase")]
     Seen { epoch: u64, cid: String, seq: u64 },
+    /// Mute (or unmute) a conversation this person is in, on all their
+    /// devices.
+    #[serde(rename_all = "camelCase")]
+    Mute { epoch: u64, cid: String, on: bool },
     /// Ask someone to a waiting game room: a message with an invitation
     /// in it. The host writes the words; the room must be the sender's.
     #[serde(rename_all = "camelCase")]
@@ -130,6 +145,7 @@ impl Command {
             Command::Send { epoch, .. }
             | Command::Typing { epoch, .. }
             | Command::Seen { epoch, .. }
+            | Command::Mute { epoch, .. }
             | Command::Invite { epoch, .. }
             | Command::GameCreate { epoch, .. }
             | Command::GameJoin { epoch, .. }
@@ -182,6 +198,10 @@ pub struct ChatConversation {
     /// so it stays right when old messages have been dropped.
     #[serde(default)]
     pub unread: u64,
+    /// This person has muted it (their choice, on all their devices). Always
+    /// sent, so an unmute reads as one.
+    #[serde(default)]
+    pub muted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ended: bool,
     /// Older messages were left out to keep a snapshot within budget.
@@ -280,6 +300,7 @@ impl Refusal {
 
 struct Conversation {
     cid: String,
+    /// The two people, or `GENERAL_KEY` twice for the general conversation.
     a: String,
     b: String,
     messages: VecDeque<ChatMessage>,
@@ -290,11 +311,32 @@ struct Conversation {
 }
 
 impl Conversation {
+    fn new(cid: String, a: String, b: String) -> Self {
+        Conversation {
+            cid,
+            a,
+            b,
+            messages: VecDeque::new(),
+            next_seq: 1,
+            seen: HashMap::new(),
+            evicted_unread: HashMap::new(),
+        }
+    }
+    /// The general conversation: everyone present is in it.
+    fn general(cid: String) -> Self {
+        Conversation::new(cid, GENERAL_KEY.to_owned(), GENERAL_KEY.to_owned())
+    }
+    fn is_general(&self) -> bool {
+        self.a == GENERAL_KEY
+    }
+    /// Who `key` is talking to: the other person, or the general key.
     fn other(&self, key: &str) -> &str {
         if self.a == key { &self.b } else { &self.a }
     }
+    /// Whether `key` is in it. The general conversation holds everyone, so
+    /// callers that need `key` present check the present set themselves.
     fn has(&self, key: &str) -> bool {
-        self.a == key || self.b == key
+        self.is_general() || self.a == key || self.b == key
     }
     fn last_seq(&self) -> u64 {
         self.next_seq - 1
@@ -312,12 +354,19 @@ impl Conversation {
             .count() as u64;
         kept + self.evicted_unread.get(key).copied().unwrap_or(0)
     }
-    /// Drops the oldest message, keeping its reader's unread count.
-    fn drop_oldest(&mut self) -> Option<ChatMessage> {
+    /// Drops the oldest message, keeping its readers' unread counts: the
+    /// other person's, or everyone present's in the general conversation.
+    fn drop_oldest(&mut self, present: &HashMap<String, RosterRole>) -> Option<ChatMessage> {
         let m = self.messages.pop_front()?;
-        let reader = self.other(&m.from).to_owned();
-        if m.seq > self.seen_by(&reader) {
-            *self.evicted_unread.entry(reader).or_default() += 1;
+        let readers: Vec<String> = if self.is_general() {
+            present.keys().filter(|k| **k != m.from).cloned().collect()
+        } else {
+            vec![self.other(&m.from).to_owned()]
+        };
+        for reader in readers {
+            if m.seq > self.seen_by(&reader) {
+                *self.evicted_unread.entry(reader).or_default() += 1;
+            }
         }
         Some(m)
     }
@@ -346,7 +395,6 @@ struct Lease {
     refreshed: Instant,
 }
 
-#[derive(Default)]
 struct Hub {
     /// Moves with every change, under this lock, so a frame and the state
     /// it describes always agree on it.
@@ -357,6 +405,10 @@ struct Hub {
     conversations: HashMap<String, Conversation>,
     /// The live conversation between two people, by their sorted pair.
     by_pair: HashMap<(String, String), String>,
+    /// The general conversation's id: one per table, never ended.
+    general: String,
+    /// Per person, the conversations they have muted.
+    muted: HashMap<String, HashSet<String>>,
     /// Every retained message, oldest first, for table-wide eviction.
     order: VecDeque<(String, u64)>,
     total_messages: usize,
@@ -368,6 +420,30 @@ struct Hub {
     /// When each socket last started (or retargeted) a lease: at most one a
     /// second, so a device toggling typing cannot flood the table.
     typing_starts: HashMap<u64, Instant>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        let general = uuid::Uuid::new_v4().to_string();
+        let mut conversations = HashMap::new();
+        conversations.insert(general.clone(), Conversation::general(general.clone()));
+        Hub {
+            revision: 0,
+            present: HashMap::new(),
+            rules: MessageRules::default(),
+            conversations,
+            by_pair: HashMap::new(),
+            general,
+            muted: HashMap::new(),
+            order: VecDeque::new(),
+            total_messages: 0,
+            total_bytes: 0,
+            sends: HashMap::new(),
+            dedupe: HashMap::new(),
+            leases: HashMap::new(),
+            typing_starts: HashMap::new(),
+        }
+    }
 }
 
 fn pair(a: &str, b: &str) -> (String, String) {
@@ -382,6 +458,20 @@ fn pair(a: &str, b: &str) -> (String, String) {
 fn allowed(from: RosterRole, to: RosterRole, rules: MessageRules) -> bool {
     let gm = |r| matches!(r, RosterRole::Host | RosterRole::Gm);
     gm(from) || gm(to) || rules.players_may_message
+}
+
+/// Whether a typing lease still stands: both present, and the pair allowed
+/// (the general conversation asks only that the writer is present).
+fn lease_allowed(lease: &Lease, roles: &HashMap<String, RosterRole>, rules: MessageRules) -> bool {
+    let Some(&from) = roles.get(&lease.from) else {
+        return false;
+    };
+    if lease.to == GENERAL_KEY {
+        return true;
+    }
+    roles
+        .get(&lease.to)
+        .is_some_and(|&to| allowed(from, to, rules))
 }
 
 /// Trims and checks a message's text.
@@ -409,6 +499,7 @@ struct Sent {
     me: u64,
     them: u64,
     unread: u64,
+    muted: bool,
 }
 
 /// What one socket (or the hosting window) has been told so far, so each
@@ -416,9 +507,10 @@ struct Sent {
 #[derive(Default)]
 pub struct ChatView {
     started: bool,
-    /// Per conversation: last seq, seen marks and unread count sent.
+    /// Per conversation: last seq, seen marks, unread count and mute sent.
     sent: HashMap<String, Sent>,
     typing: Option<Vec<String>>,
+    general_typing: Option<Vec<String>>,
     rules: Option<MessageRules>,
     last_seen_report: Option<Instant>,
 }
@@ -495,13 +587,19 @@ pub struct ChatFrame {
     pub chats: Option<Chats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typing: Option<Vec<String>>,
+    /// Who else is writing in the general conversation now.
+    #[serde(rename = "generalTyping", skip_serializing_if = "Option::is_none")]
+    pub general_typing: Option<Vec<String>>,
     #[serde(rename = "messageRules", skip_serializing_if = "Option::is_none")]
     pub rules: Option<MessageRules>,
 }
 
 impl ChatFrame {
     pub fn is_empty(&self) -> bool {
-        self.chats.is_none() && self.typing.is_none() && self.rules.is_none()
+        self.chats.is_none()
+            && self.typing.is_none()
+            && self.general_typing.is_none()
+            && self.rules.is_none()
     }
 }
 
@@ -585,24 +683,49 @@ impl MessageHub {
         let gone: Vec<String> = hub
             .conversations
             .values()
-            .filter(|c| !present.contains_key(&c.a) || !present.contains_key(&c.b))
+            .filter(|c| {
+                !c.is_general() && (!present.contains_key(&c.a) || !present.contains_key(&c.b))
+            })
             .map(|c| c.cid.clone())
             .collect();
         for cid in gone {
             hub.end(&cid);
         }
-        hub.leases
-            .retain(|_, l| present.contains_key(&l.from) && present.contains_key(&l.to));
+        // The general conversation goes on: someone leaving takes their
+        // marks and mutes with them, and someone arriving starts reading
+        // from here, so nothing said before they sat down counts as unread.
+        let left: Vec<String> = hub
+            .present
+            .keys()
+            .filter(|k| !present.contains_key(*k))
+            .cloned()
+            .collect();
+        let arrived: Vec<String> = present
+            .keys()
+            .filter(|k| !hub.present.contains_key(*k))
+            .cloned()
+            .collect();
+        for key in &left {
+            hub.muted.remove(key);
+        }
+        let general = hub.general.clone();
+        if let Some(c) = hub.conversations.get_mut(&general) {
+            for key in &left {
+                c.seen.remove(key);
+                c.evicted_unread.remove(key);
+            }
+            let last = c.last_seq();
+            for key in arrived {
+                c.seen.insert(key.clone(), last);
+                c.evicted_unread.remove(&key);
+            }
+        }
         hub.present = present;
         // Roles may have changed (a player made GM): drop typing the rules no
-        // longer allow.
+        // longer allow, and whatever people who left were writing.
         let rules = hub.rules;
         let roles = hub.present.clone();
-        hub.leases
-            .retain(|_, l| match (roles.get(&l.from), roles.get(&l.to)) {
-                (Some(f), Some(t)) => allowed(*f, *t, rules),
-                _ => false,
-            });
+        hub.leases.retain(|_, l| lease_allowed(l, &roles, rules));
         self.commit(hub);
     }
 
@@ -618,11 +741,7 @@ impl MessageHub {
         }
         hub.rules = rules;
         let roles = hub.present.clone();
-        hub.leases
-            .retain(|_, l| match (roles.get(&l.from), roles.get(&l.to)) {
-                (Some(f), Some(t)) => allowed(*f, *t, rules),
-                _ => false,
-            });
+        hub.leases.retain(|_, l| lease_allowed(l, &roles, rules));
         self.commit(hub);
     }
 
@@ -670,14 +789,19 @@ impl MessageHub {
         if to == from {
             return Refusal::Invalid.ack(client_id);
         }
-        let Some(&to_role) = hub.present.get(to) else {
-            return Refusal::NotAtTable.ack(client_id);
+        // The conversation this continues: the general one, or the pair's
+        // (which may not exist yet).
+        let current = if to == GENERAL_KEY {
+            Some(hub.general.clone())
+        } else {
+            let Some(&to_role) = hub.present.get(to) else {
+                return Refusal::NotAtTable.ack(client_id);
+            };
+            if !allowed(from_role, to_role, hub.rules) {
+                return Refusal::NotAllowed.ack(client_id);
+            }
+            hub.by_pair.get(&pair(from, to)).cloned()
         };
-        if !allowed(from_role, to_role, hub.rules) {
-            return Refusal::NotAllowed.ack(client_id);
-        }
-        let key = pair(from, to);
-        let current = hub.by_pair.get(&key).cloned();
         if let Some(cid) = cid
             && current.as_deref() != Some(cid)
         {
@@ -691,18 +815,11 @@ impl MessageHub {
         }
         sends.push_back(now);
         let cid = current.unwrap_or_else(|| {
+            let key = pair(from, to);
             let cid = uuid::Uuid::new_v4().to_string();
             hub.conversations.insert(
                 cid.clone(),
-                Conversation {
-                    cid: cid.clone(),
-                    a: key.0.clone(),
-                    b: key.1.clone(),
-                    messages: VecDeque::new(),
-                    next_seq: 1,
-                    seen: HashMap::new(),
-                    evicted_unread: HashMap::new(),
-                },
+                Conversation::new(cid.clone(), key.0.clone(), key.1.clone()),
             );
             hub.by_pair.insert(key, cid.clone());
             cid
@@ -762,11 +879,16 @@ impl MessageHub {
             }
             return;
         }
-        let (Some(&f), Some(&t)) = (hub.present.get(from), hub.present.get(to)) else {
+        let Some(&f) = hub.present.get(from) else {
             return;
         };
-        if from == to || !allowed(f, t, hub.rules) {
-            return;
+        if to != GENERAL_KEY {
+            let Some(&t) = hub.present.get(to) else {
+                return;
+            };
+            if from == to || !allowed(f, t, hub.rules) {
+                return;
+            }
         }
         let changed = match hub.leases.get_mut(&socket) {
             Some(l) if l.to == to && l.from == from => {
@@ -824,13 +946,15 @@ impl MessageHub {
         let Some(c) = hub.conversations.get_mut(cid) else {
             return;
         };
-        if !c.has(from) {
+        if !c.has(from) || !roles.contains_key(from) {
             return;
         }
-        let other = c.other(from).to_owned();
-        match (roles.get(from), roles.get(&other)) {
-            (Some(f), Some(t)) if allowed(*f, *t, rules) => {}
-            _ => return,
+        if !c.is_general() {
+            let other = c.other(from).to_owned();
+            match (roles.get(from), roles.get(&other)) {
+                (Some(f), Some(t)) if allowed(*f, *t, rules) => {}
+                _ => return,
+            }
         }
         let seq = seq.min(c.last_seq());
         if seq <= c.seen_by(from) {
@@ -843,6 +967,38 @@ impl MessageHub {
             c.evicted_unread.remove(from);
         }
         self.commit(hub);
+    }
+
+    /// Mutes (or unmutes) conversation `cid` for `from`, who must be in it
+    /// and at the table. Returns whether the choice was taken.
+    pub fn mute(&self, from: &str, cid: &str, on: bool) -> bool {
+        let mut hub = self.hub();
+        if !hub.present.contains_key(from)
+            || !hub.conversations.get(cid).is_some_and(|c| c.has(from))
+        {
+            return false;
+        }
+        let changed = if on {
+            hub.muted
+                .entry(from.to_owned())
+                .or_default()
+                .insert(cid.to_owned())
+        } else {
+            match hub.muted.get_mut(from) {
+                Some(set) => {
+                    let removed = set.remove(cid);
+                    if set.is_empty() {
+                        hub.muted.remove(from);
+                    }
+                    removed
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.commit(hub);
+        }
+        true
     }
 
     /// Drops expired typing leases; returns when the next one expires.
@@ -901,10 +1057,10 @@ impl MessageHub {
             hub.conversations.values().filter(|c| c.has(key)).collect();
         mine.sort_by(|a, b| a.cid.cmp(&b.cid));
         if snapshot {
-            let conversations = snapshot_within_budget(&mine, key, SNAPSHOT_BUDGET);
+            let conversations = snapshot_within_budget(&hub, &mine, key, SNAPSHOT_BUDGET);
             view.sent = mine
                 .iter()
-                .map(|c| (c.cid.clone(), sent_of(c, key)))
+                .map(|c| (c.cid.clone(), sent_of(&hub, c, key)))
                 .collect();
             frame.chats = Some(Chats {
                 snapshot: true,
@@ -914,7 +1070,7 @@ impl MessageHub {
             let mut changed = Vec::new();
             let live: HashSet<&str> = mine.iter().map(|c| c.cid.as_str()).collect();
             for c in &mine {
-                let now_sent = sent_of(c, key);
+                let now_sent = sent_of(&hub, c, key);
                 let before = view.sent.get(&c.cid).copied();
                 if before == Some(now_sent) {
                     continue;
@@ -932,6 +1088,7 @@ impl MessageHub {
                     seen_by_me: now_sent.me,
                     seen_by_them: now_sent.them,
                     unread: now_sent.unread,
+                    muted: now_sent.muted,
                     ..Default::default()
                 });
                 view.sent.insert(c.cid.clone(), now_sent);
@@ -970,6 +1127,19 @@ impl MessageHub {
             view.typing = Some(typing.clone());
             frame.typing = Some(typing);
         }
+        // Everyone else writing in the general conversation.
+        let mut general_typing: Vec<String> = hub
+            .leases
+            .values()
+            .filter(|l| l.to == GENERAL_KEY && l.from != key && l.expires > now)
+            .map(|l| l.from.clone())
+            .collect();
+        general_typing.sort();
+        general_typing.dedup();
+        if view.general_typing.as_ref() != Some(&general_typing) {
+            view.general_typing = Some(general_typing.clone());
+            frame.general_typing = Some(general_typing);
+        }
         if view.rules != Some(hub.rules) {
             view.rules = Some(hub.rules);
             frame.rules = Some(hub.rules);
@@ -978,30 +1148,46 @@ impl MessageHub {
     }
 }
 
-fn sent_of(c: &Conversation, key: &str) -> Sent {
+/// What `key` is told of `c`: in the general conversation nobody is "them",
+/// so nothing there is ever marked Seen.
+fn sent_of(hub: &Hub, c: &Conversation, key: &str) -> Sent {
     Sent {
         seq: c.last_seq(),
         me: c.seen_by(key),
-        them: c.seen_by(c.other(key)),
+        them: if c.is_general() {
+            0
+        } else {
+            c.seen_by(c.other(key))
+        },
         unread: c.unread_for(key),
+        muted: hub.is_muted(key, &c.cid),
     }
 }
 
 impl Hub {
+    fn is_muted(&self, key: &str, cid: &str) -> bool {
+        self.muted.get(key).is_some_and(|set| set.contains(cid))
+    }
+
     fn end(&mut self, cid: &str) {
         if let Some(c) = self.conversations.remove(cid) {
             self.by_pair.remove(&pair(&c.a, &c.b));
             self.total_messages -= c.messages.len();
             self.total_bytes -= c.messages.iter().map(|m| m.text.len()).sum::<usize>();
+            for set in self.muted.values_mut() {
+                set.remove(cid);
+            }
+            self.muted.retain(|_, set| !set.is_empty());
         }
     }
 
     /// Keeps the conversation at its cap and the table within its totals,
     /// the oldest message anywhere going first.
     fn evict(&mut self, cid: &str) {
+        let present = &self.present;
         if let Some(c) = self.conversations.get_mut(cid) {
             while c.messages.len() > PER_CONVERSATION {
-                let m = c.drop_oldest().expect("over the cap");
+                let m = c.drop_oldest(present).expect("over the cap");
                 self.total_messages -= 1;
                 self.total_bytes -= m.text.len();
             }
@@ -1014,7 +1200,7 @@ impl Hub {
                 continue;
             };
             if c.messages.front().is_some_and(|m| m.seq == seq) {
-                let m = c.drop_oldest().expect("checked");
+                let m = c.drop_oldest(present).expect("checked");
                 self.total_messages -= 1;
                 self.total_bytes -= m.text.len();
             }
@@ -1035,24 +1221,29 @@ impl Hub {
 /// A person's whole set of conversations, newest messages kept first when
 /// the serialized whole would pass `budget`.
 fn snapshot_within_budget(
+    hub: &Hub,
     mine: &[&Conversation],
     key: &str,
     budget: usize,
 ) -> Vec<ChatConversation> {
     let mut out: Vec<ChatConversation> = mine
         .iter()
-        .map(|c| ChatConversation {
-            cid: c.cid.clone(),
-            with: c.other(key).to_owned(),
-            messages: c
-                .messages
-                .iter()
-                .map(|m| Conversation::copy_for(m, key))
-                .collect(),
-            seen_by_me: c.seen_by(key),
-            seen_by_them: c.seen_by(c.other(key)),
-            unread: c.unread_for(key),
-            ..Default::default()
+        .map(|c| {
+            let sent = sent_of(hub, c, key);
+            ChatConversation {
+                cid: c.cid.clone(),
+                with: c.other(key).to_owned(),
+                messages: c
+                    .messages
+                    .iter()
+                    .map(|m| Conversation::copy_for(m, key))
+                    .collect(),
+                seen_by_me: sent.me,
+                seen_by_them: sent.them,
+                unread: sent.unread,
+                muted: sent.muted,
+                ..Default::default()
+            }
         })
         .collect();
     let size = |m: &ChatMessage| serde_json::to_string(m).map_or(0, |s| s.len() + 1);
@@ -1149,6 +1340,26 @@ mod tests {
         hub.post(1, from, to, None, id, text, Instant::now(), 1)
     }
 
+    /// The conversations with people, the general one left out.
+    fn people(chats: Chats) -> Vec<ChatConversation> {
+        chats
+            .conversations
+            .into_iter()
+            .filter(|c| c.with != GENERAL_KEY)
+            .collect()
+    }
+
+    /// The general conversation as a fresh snapshot shows it to `key`.
+    fn general_for(hub: &MessageHub, key: &str, now: Instant) -> ChatConversation {
+        hub.frame_for(key, &mut ChatView::default(), now)
+            .chats
+            .expect("a snapshot")
+            .conversations
+            .into_iter()
+            .find(|c| c.with == GENERAL_KEY)
+            .expect("the general conversation is in every snapshot")
+    }
+
     #[test]
     fn text_is_trimmed_and_bounded() {
         assert_eq!(clean_text("  hi \n").as_deref(), Some("hi"));
@@ -1180,16 +1391,16 @@ mod tests {
         let fa = hub.frame_for("player:a", &mut a, now);
         let fb = hub.frame_for("player:b", &mut b, now);
         let fc = hub.frame_for("guest:c", &mut c, now);
-        let mine = &fa.chats.unwrap().conversations[0];
+        let mine = people(fa.chats.unwrap()).remove(0);
         assert_eq!(mine.with, "player:b");
         assert_eq!(mine.messages[0].client_id.as_deref(), Some("m1"));
-        let theirs = &fb.chats.unwrap().conversations[0];
+        let theirs = people(fb.chats.unwrap()).remove(0);
         assert_eq!(theirs.messages[0].text, "hello");
         assert_eq!(
             theirs.messages[0].client_id, None,
             "only the sender sees its client id"
         );
-        assert!(fc.chats.unwrap().conversations.is_empty());
+        assert!(people(fc.chats.unwrap()).is_empty());
         // Nothing changed for c: its next frame is empty.
         send(&hub, "player:a", "player:b", "m2", "again");
         assert!(hub.frame_for("guest:c", &mut c, now).is_empty());
@@ -1289,7 +1500,7 @@ mod tests {
         let cid = send(&hub, "player:a", HOST_KEY, "m1", "hi").cid.unwrap();
         let snap = hub.host_snapshot(now).chats.unwrap();
         assert!(snap.snapshot);
-        assert_eq!(snap.conversations[0].cid, cid);
+        assert!(snap.conversations.iter().any(|c| c.cid == cid));
         // ...and ends before the change publisher has looked: its end is
         // still announced, because both share one cursor.
         hub.set_present(&[entry(HOST_KEY, RosterRole::Host)]);
@@ -1318,7 +1529,7 @@ mod tests {
         send(&hub, "player:a", HOST_KEY, "m1", "hi");
         let after = hub.frame_for(HOST_KEY, &mut ChatView::default(), Instant::now());
         assert!(after.revision > before.revision);
-        assert_eq!(after.chats.unwrap().conversations[0].messages.len(), 1);
+        assert_eq!(people(after.chats.unwrap())[0].messages.len(), 1);
     }
 
     #[test]
@@ -1427,8 +1638,14 @@ mod tests {
         let first = hub.frame_for("player:a", &mut v, Instant::now());
         let chats = first.chats.unwrap();
         assert!(chats.snapshot);
-        assert!(chats.conversations.is_empty());
+        // Only the general conversation, with nothing said in it yet: the
+        // device learns its id, and that this table has one.
+        assert_eq!(chats.conversations.len(), 1);
+        assert_eq!(chats.conversations[0].with, GENERAL_KEY);
+        assert!(chats.conversations[0].messages.is_empty());
+        assert!(!chats.conversations[0].muted);
         assert_eq!(first.typing, Some(vec![]));
+        assert_eq!(first.general_typing, Some(vec![]));
         assert_eq!(first.rules, Some(MessageRules::default()));
         assert!(hub.frame_for("player:a", &mut v, Instant::now()).is_empty());
     }
@@ -1482,7 +1699,7 @@ mod tests {
         let mut a = ChatView::default();
         let mut b = ChatView::default();
         let snap = hub.frame_for("player:b", &mut b, now).chats.unwrap();
-        assert_eq!(snap.conversations[0].seen_by_me, 0);
+        assert_eq!(people(snap)[0].seen_by_me, 0);
         hub.frame_for("player:a", &mut a, now);
         let mut reader = ChatView::default();
         hub.seen(&mut reader, "player:b", &cid, 99, now);
@@ -1522,11 +1739,12 @@ mod tests {
             cid = from_b(&hub, t, &format!("b{i}")).cid.unwrap();
         }
         let unread = |hub: &MessageHub, t| {
-            hub.frame_for("player:a", &mut ChatView::default(), t)
-                .chats
-                .unwrap()
-                .conversations[0]
-                .clone()
+            people(
+                hub.frame_for("player:a", &mut ChatView::default(), t)
+                    .chats
+                    .unwrap(),
+            )
+            .remove(0)
         };
         let c = unread(&hub, t);
         assert_eq!(c.messages.len(), PER_CONVERSATION);
@@ -1588,5 +1806,191 @@ mod tests {
         let size = serde_json::to_string(&snap).unwrap().len();
         assert!(size <= SNAPSHOT_BUDGET, "{size}");
         assert!(snap.conversations.iter().any(|c| c.trimmed));
+    }
+
+    #[test]
+    fn the_general_conversation_reaches_everyone_and_nobody_is_shown_seen() {
+        let hub = table();
+        let now = Instant::now();
+        let ack = send(&hub, "player:a", GENERAL_KEY, "g1", "hello all");
+        assert!(ack.error.is_none(), "{ack:?}");
+        let cid = ack.cid.clone().unwrap();
+        for key in [HOST_KEY, "player:b", "guest:c"] {
+            let general = general_for(&hub, key, now);
+            assert_eq!(general.cid, cid);
+            assert_eq!(general.messages[0].text, "hello all");
+            assert_eq!(general.messages[0].client_id, None);
+            assert_eq!(general.unread, 1, "{key}");
+        }
+        // The writer has read their own words, and sees their client id.
+        let mine = general_for(&hub, "player:a", now);
+        assert_eq!(mine.unread, 0);
+        assert_eq!(mine.messages[0].client_id.as_deref(), Some("g1"));
+        // Reading is per person, and the writer is never told "Seen".
+        let mut a = ChatView::default();
+        hub.frame_for("player:a", &mut a, now);
+        hub.seen(&mut ChatView::default(), "player:b", &cid, 1, now);
+        assert!(hub.frame_for("player:a", &mut a, now).is_empty());
+        let b = general_for(&hub, "player:b", now);
+        assert_eq!(b.seen_by_me, 1);
+        assert_eq!(b.seen_by_them, 0);
+        assert_eq!(b.unread, 0);
+        // The switch is about players writing to each other, not the table.
+        hub.set_rules(MessageRules {
+            players_may_message: false,
+        });
+        assert!(
+            send(&hub, "guest:c", GENERAL_KEY, "g2", "still here")
+                .error
+                .is_none()
+        );
+        // Someone not at the table is not in it.
+        assert_eq!(
+            send(&hub, "player:z", GENERAL_KEY, "g3", "hi")
+                .error
+                .as_deref(),
+            Some("not ready")
+        );
+        hub.seen(&mut ChatView::default(), "player:z", &cid, 2, now);
+        assert!(!hub.mute("player:z", &cid, true));
+    }
+
+    #[test]
+    fn arriving_starts_the_general_conversation_read_and_leaving_takes_your_marks() {
+        let hub = table();
+        let now = Instant::now();
+        send(&hub, HOST_KEY, GENERAL_KEY, "g1", "welcome");
+        let cid = send(&hub, HOST_KEY, GENERAL_KEY, "g2", "sit down")
+            .cid
+            .unwrap();
+        // d arrives: the words are there to read, none of them unread.
+        let mut roster = vec![
+            entry(HOST_KEY, RosterRole::Host),
+            entry("player:a", RosterRole::Player),
+            entry("player:b", RosterRole::Player),
+            entry("guest:c", RosterRole::Guest),
+            entry("player:d", RosterRole::Player),
+        ];
+        hub.set_present(&roster);
+        let d = general_for(&hub, "player:d", now);
+        assert_eq!(d.messages.len(), 2);
+        assert_eq!(d.unread, 0);
+        assert_eq!(d.seen_by_me, 2);
+        // a was there for both, has read neither, and mutes it: their own
+        // affair.
+        assert!(hub.mute("player:a", &cid, true));
+        let a = general_for(&hub, "player:a", now);
+        assert!(a.muted);
+        assert_eq!(a.unread, 2);
+        assert!(!general_for(&hub, "player:b", now).muted);
+        // a leaves and comes back: reading from here, no longer muted, and
+        // it is the same conversation, which never ends.
+        roster.retain(|e| e.key != "player:a");
+        hub.set_present(&roster);
+        send(&hub, HOST_KEY, GENERAL_KEY, "g3", "where did a go");
+        roster.push(entry("player:a", RosterRole::Player));
+        hub.set_present(&roster);
+        let a = general_for(&hub, "player:a", now);
+        assert_eq!(a.cid, cid);
+        assert_eq!(a.messages.len(), 3);
+        assert_eq!(a.unread, 0);
+        assert!(!a.muted);
+    }
+
+    #[test]
+    fn muting_is_per_person_shows_in_frames_and_ends_with_the_conversation() {
+        let hub = table();
+        let now = Instant::now();
+        let cid = send(&hub, "player:a", "player:b", "m1", "hi").cid.unwrap();
+        let mut a = ChatView::default();
+        let mut b = ChatView::default();
+        hub.frame_for("player:a", &mut a, now);
+        hub.frame_for("player:b", &mut b, now);
+        // A stranger to the conversation cannot mute it; b can, and only b
+        // hears of it.
+        assert!(!hub.mute("guest:c", &cid, true));
+        assert!(!hub.mute("player:b", "no-such-conversation", true));
+        assert!(hub.mute("player:b", &cid, true));
+        assert!(hub.frame_for("player:a", &mut a, now).is_empty());
+        let change = hub.frame_for("player:b", &mut b, now).chats.unwrap();
+        assert!(!change.snapshot);
+        assert_eq!(change.conversations.len(), 1);
+        assert!(change.conversations[0].muted);
+        assert!(change.conversations[0].messages.is_empty());
+        // Muting again is nothing new; unmuting shows.
+        assert!(hub.mute("player:b", &cid, true));
+        assert!(hub.frame_for("player:b", &mut b, now).is_empty());
+        assert!(hub.mute("player:b", &cid, false));
+        let change = hub.frame_for("player:b", &mut b, now).chats.unwrap();
+        assert!(!change.conversations[0].muted);
+        // A mute goes with its conversation when that ends.
+        assert!(hub.mute("player:b", &cid, true));
+        hub.set_present(&[
+            entry(HOST_KEY, RosterRole::Host),
+            entry("player:b", RosterRole::Player),
+            entry("guest:c", RosterRole::Guest),
+        ]);
+        assert!(
+            hub.hub().muted.is_empty(),
+            "a mute outlived its conversation"
+        );
+    }
+
+    #[test]
+    fn general_typing_reaches_everyone_but_the_writer() {
+        let hub = table();
+        let now = Instant::now();
+        hub.typing(1, "player:a", GENERAL_KEY, true, now);
+        hub.typing(2, "player:z", GENERAL_KEY, true, now);
+        let mut a = ChatView::default();
+        let mut b = ChatView::default();
+        let fb = hub.frame_for("player:b", &mut b, now);
+        assert_eq!(fb.general_typing, Some(vec!["player:a".to_owned()]));
+        assert_eq!(fb.typing, Some(vec![]), "not to b in particular");
+        assert_eq!(
+            hub.frame_for("player:a", &mut a, now).general_typing,
+            Some(vec![])
+        );
+        // Turning the players' switch off ends nothing here.
+        hub.set_rules(MessageRules {
+            players_may_message: false,
+        });
+        let after_switch = hub.frame_for("player:b", &mut b, now);
+        assert!(after_switch.rules.is_some());
+        assert!(after_switch.general_typing.is_none());
+        // Leaving the table does.
+        hub.set_present(&[
+            entry(HOST_KEY, RosterRole::Host),
+            entry("player:b", RosterRole::Player),
+        ]);
+        assert_eq!(
+            hub.frame_for("player:b", &mut b, now).general_typing,
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn dropped_general_messages_stay_unread_for_everyone_who_missed_them() {
+        let hub = table();
+        let mut t = Instant::now();
+        for i in 0..110 {
+            t += Duration::from_secs(2);
+            let ack = hub.post(
+                1,
+                HOST_KEY,
+                GENERAL_KEY,
+                None,
+                &format!("g{i}"),
+                "news",
+                t,
+                1,
+            );
+            assert!(ack.error.is_none(), "{ack:?}");
+        }
+        let b = general_for(&hub, "player:b", t);
+        assert_eq!(b.messages.len(), PER_CONVERSATION);
+        assert_eq!(b.unread, 110);
+        assert_eq!(general_for(&hub, "guest:c", t).unread, 110);
+        assert_eq!(general_for(&hub, HOST_KEY, t).unread, 0);
     }
 }

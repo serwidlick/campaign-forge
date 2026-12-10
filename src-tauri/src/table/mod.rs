@@ -524,6 +524,17 @@ pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> C
     Ok(())
 }
 
+/// The hosting GM mutes (or unmutes) one of their conversations.
+#[tauri::command]
+pub fn table_mute_chat(table: State<'_, TableState>, cid: String, on: bool) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.messages
+        .mute(server::messages::HOST_KEY, &cid, on)
+        .then_some(())
+        .ok_or_else(|| "not in that conversation".to_owned())
+}
+
 /// The GM's minigame switches: whether games are on, and which. Saved with
 /// the campaign so next session starts the same way. Rooms of games no
 /// longer offered close at once. The hosting window only.

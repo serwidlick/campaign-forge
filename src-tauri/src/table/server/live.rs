@@ -329,6 +329,7 @@ async fn live<R: tauri::Runtime>(
                 chats: chat.chats,
                 acks: (!acks.is_empty()).then(|| std::mem::take(&mut acks)),
                 typing: chat.typing,
+                general_typing: chat.general_typing,
                 message_rules: chat.rules,
                 games: games_frame,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
@@ -515,6 +516,14 @@ fn handle_command<R: tauri::Runtime>(
         Command::Seen { cid, seq, .. } => {
             if !stale {
                 s.messages.seen(view, &key, &cid, seq, now);
+            }
+            None
+        }
+        Command::Mute { cid, on, .. } => {
+            // A choice, not a message: it shows up in the next frame, so it
+            // needs no answer.
+            if !stale {
+                s.messages.mute(&key, &cid, on);
             }
             None
         }

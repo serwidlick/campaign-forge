@@ -4,10 +4,15 @@
  * "Seen") and the message box. It reads its state from the page
  * (`el.setSectionState("message", …)`, which chat.js keeps up to date) and
  * says what the person did through events: `send`, `typing`, `seen`,
- * `retry` and `discard`. It does no networking itself.
+ * `retry`, `discard` and `mute`. It does no networking itself.
+ *
+ * The same section serves the general conversation's card (an entry with
+ * `general: true`): there every message from someone else carries their
+ * name, and whoever is writing is named too. Mute and Unmute are header
+ * actions on every conversation that exists.
  */
 
-import { defineCardSection } from "./card-sections.js";
+import { defineCardAction, defineCardSection } from "./card-sections.js";
 import { withTimeBreaks } from "./conversation.js";
 import { icon } from "./icons.js";
 import { formatClock } from "./time.js";
@@ -39,10 +44,32 @@ function isGm(role) {
   return role === "host" || role === "gm";
 }
 
-/** Whether you may write to `them` under `rules`. */
+/** Whether you may write to `them` under `rules`. Everyone may write in
+ *  the general conversation. */
 export function mayMessage(me, them, rules) {
   return (
-    isGm(me?.role) || isGm(them?.role) || rules?.playersMayMessage !== false
+    Boolean(them?.general) ||
+    isGm(me?.role) ||
+    isGm(them?.role) ||
+    rules?.playersMayMessage !== false
+  );
+}
+
+/** "Bo is typing", "Ava and Bo are typing", "Ava, Bo and 2 others are
+ *  typing"; "" for nobody. */
+export function typingWords(names) {
+  const shown = names.filter(Boolean);
+  if (shown.length === 0) return "";
+  if (shown.length === 1) return shown[0] + " is typing";
+  if (shown.length === 2) return shown[0] + " and " + shown[1] + " are typing";
+  const others = shown.length - 2;
+  return (
+    shown[0] +
+    ", " +
+    shown[1] +
+    " and " +
+    others +
+    (others === 1 ? " other is typing" : " others are typing")
   );
 }
 
@@ -51,6 +78,7 @@ export function composerBlocked(state, me, them) {
   if (!state) return "Messages are not available here.";
   if (!state.online) return "Offline. Messages wait until the table is back.";
   if (!state.synced) return "Connecting…";
+  if (them.general) return null;
   if (!mayMessage(me, them, state.rules)) {
     return "The GM has turned off messages between players.";
   }
@@ -68,23 +96,41 @@ defineCardSection("message", {
   order: 100,
   when: (entry) => !entry.self,
   mount(root, entry, api) {
+    const everyone = Boolean(entry.general);
     const thread = el("div", "thread");
     thread.setAttribute("role", "log");
-    thread.setAttribute("aria-label", "Messages with " + entry.name);
+    thread.setAttribute(
+      "aria-label",
+      everyone
+        ? "Messages with everyone at the table"
+        : "Messages with " + entry.name,
+    );
     thread.tabIndex = 0;
     const note = el("p", "thread-note", "Earlier messages are no longer kept.");
     note.hidden = true;
-    const empty = el("p", "thread-empty", "Say hello to " + entry.name + ".");
+    const muted = el(
+      "p",
+      "thread-muted",
+      "Muted: messages here arrive quietly, with no buzz or badge.",
+    );
+    muted.hidden = true;
+    const empty = el(
+      "p",
+      "thread-empty",
+      everyone
+        ? "Say something to everyone at the table."
+        : "Say hello to " + entry.name + ".",
+    );
     const list = el("div", "thread-list");
-    thread.append(note, empty, list);
+    thread.append(note, muted, empty, list);
 
     const typing = el("div", "typing");
     typing.hidden = true;
     const dots = el("span", "dots");
     dots.setAttribute("aria-hidden", "true");
     dots.append(el("span"), el("span"), el("span"));
-    const typingWords = el("span", "typing-words", entry.name + " is typing");
-    typing.append(dots, typingWords);
+    const typingText = el("span", "typing-words");
+    typing.append(dots, typingText);
 
     const status = el("p", "msg-status");
     status.hidden = true;
@@ -94,8 +140,9 @@ defineCardSection("message", {
     const box = el("textarea", "composer-box");
     box.rows = 1;
     box.maxLength = 500;
-    box.placeholder = "Message " + entry.name;
-    box.setAttribute("aria-label", "Message " + entry.name);
+    const prompt = everyone ? "Message the table" : "Message " + entry.name;
+    box.placeholder = prompt;
+    box.setAttribute("aria-label", prompt);
     box.setAttribute("enterkeyhint", "send");
     box.dataset.autofocus = "";
     const send = el("button", "composer-send");
@@ -114,18 +161,21 @@ defineCardSection("message", {
       thread,
       list,
       note,
+      muted,
       empty,
       typing,
+      typingText,
       status,
       box,
       send,
       reason,
       nodes: new Map(),
+      nameOf: (key) => key,
       ready: false,
       typingOn: false,
       typingSent: 0,
       seenSent: 0,
-      wasTyping: false,
+      typingWords: "",
       atEnd: true,
       statusFor: null,
       statusWord: null,
@@ -218,6 +268,7 @@ defineCardSection("message", {
     const view = state?.view?.(entry.key) ?? null;
     h.view = view;
     h.offset = ctx.offset ?? 0;
+    if (typeof state?.nameOf === "function") h.nameOf = state.nameOf;
     h.blocked = composerBlocked(state, ctx.me, entry);
     h.box.disabled = Boolean(h.blocked);
     h.send.disabled = Boolean(h.blocked);
@@ -227,6 +278,7 @@ defineCardSection("message", {
     // The host drops seen reports where the two may not message: none sent.
     h.canReport = mayMessage(ctx.me, entry, state?.rules);
     if (!view) return;
+    h.muted.hidden = !view.muted;
     // A new snapshot (a reconnect, a new identity) is history: render it as
     // a first look, with nothing announced or animated.
     if (view.generation !== h.generation) {
@@ -306,6 +358,11 @@ function markSeen(h) {
 
 function messageNode(item, h) {
   const node = el("div", "msg " + (item.mine ? "mine" : "theirs"));
+  // In the general conversation, who said it (renderThread hides the name
+  // when the same person goes on).
+  if (h.entry.general && !item.mine) {
+    node.appendChild(el("span", "msg-from", h.nameOf(item.from)));
+  }
   const text = el("p", "msg-text", item.text);
   node.appendChild(text);
   node.dataset.id = item.id;
@@ -422,6 +479,9 @@ function renderThread(h, view, entry) {
   }
   const fresh = [];
   const now = Date.now();
+  // Who wrote the message before, so a run of messages from one person in
+  // the general conversation is named once (and again after a pause).
+  let previous = null;
   items.forEach((item, index) => {
     let node = h.nodes.get(item.id);
     if (item.kind === "time") {
@@ -431,12 +491,18 @@ function renderThread(h, view, entry) {
       }
       // Kept current: "4:32 PM" becomes "Yesterday 4:32 PM" overnight.
       node.textContent = formatClock(item.at, now);
-    } else if (!node) {
-      node = messageNode(item, h);
-      h.nodes.set(item.id, node);
-      fresh.push([node, item]);
+      previous = null;
     } else {
-      paintMessage(node, item, h);
+      if (!node) {
+        node = messageNode(item, h);
+        h.nodes.set(item.id, node);
+        fresh.push([node, item]);
+      } else {
+        paintMessage(node, item, h);
+      }
+      const from = node.querySelector(".msg-from");
+      if (from) from.hidden = previous === item.from;
+      previous = item.from;
     }
     if (h.list.children[index] !== node) {
       h.list.insertBefore(node, h.list.children[index] ?? null);
@@ -457,22 +523,73 @@ function renderThread(h, view, entry) {
     } else {
       h.api.motion.emergeMessage(node);
     }
-    if (!item.mine) h.api.announce(entry.name + ": " + item.text);
-    else if (item.pending === "failed") h.api.announce("Message not sent.");
+    if (!item.mine) {
+      const who = entry.general ? h.nameOf(item.from) : entry.name;
+      h.api.announce(who + ": " + item.text);
+    } else if (item.pending === "failed") h.api.announce("Message not sent.");
   }
   return sentNow;
 }
 
 function renderTyping(h, view, entry) {
-  const on = view.typing;
-  if (on === h.wasTyping) return;
-  h.wasTyping = on;
-  h.typing.hidden = !on;
-  if (on) {
-    h.api.motion.emergeMessage(h.typing);
-    h.api.announce(entry.name + " is typing");
+  const names = entry.general
+    ? (view.typers ?? []).map((key) => h.nameOf(key))
+    : view.typing
+      ? [entry.name]
+      : [];
+  const words = typingWords(names);
+  if (words === h.typingWords) return;
+  const was = Boolean(h.typingWords);
+  h.typingWords = words;
+  h.typing.hidden = !words;
+  h.typingText.textContent = words;
+  if (words) {
+    if (!was) h.api.motion.emergeMessage(h.typing);
+    h.api.announce(words);
   }
 }
+
+/* ---- Mute and Unmute, in the card's header ------------------------------ */
+
+/** The conversation's view, when there is one to mute: it exists (the
+ *  general one always does; a person's once something was said), and the
+ *  table can be reached to tell it. */
+function mutable(entry, ctx) {
+  if (entry.self) return null;
+  const state = ctx.state("message");
+  if (!state?.online || !state.synced) return null;
+  const view = state.view?.(entry.key);
+  return view?.cid ? view : null;
+}
+
+function setMuted(entry, api, on) {
+  const cid = api.state("message")?.view?.(entry.key)?.cid;
+  if (!cid) return;
+  api.emit("mute", { cid, on });
+  api.note(
+    on
+      ? "Muted. Messages here arrive quietly, with no buzz or badge."
+      : "Unmuted.",
+  );
+}
+
+defineCardAction("mute", {
+  label: (entry) =>
+    entry.general ? "Mute the table chat" : "Mute messages from " + entry.name,
+  icon: "bell-off",
+  when: (entry, ctx) => mutable(entry, ctx)?.muted === false,
+  run: (entry, api) => setMuted(entry, api, true),
+});
+
+defineCardAction("unmute", {
+  label: (entry) =>
+    entry.general
+      ? "Unmute the table chat"
+      : "Unmute messages from " + entry.name,
+  icon: "bell",
+  when: (entry, ctx) => mutable(entry, ctx)?.muted === true,
+  run: (entry, api) => setMuted(entry, api, false),
+});
 
 function renderStatus(h, view) {
   const word = view.status ? STATUS_WORDS[view.status] : null;

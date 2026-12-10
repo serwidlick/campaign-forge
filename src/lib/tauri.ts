@@ -535,6 +535,10 @@ export const table = {
   markSeen(cid: string, seq: number) {
     return ipc<void>("table_mark_seen", { cid, seq });
   },
+  /** Hosting: the GM mutes (or unmutes) one of their conversations. */
+  muteChat(cid: string, on: boolean) {
+    return ipc<void>("table_mute_chat", { cid, on });
+  },
   /** Hosting: list the table on the network, or take it off the lists.
    *  Never sent over the table, so a GM's device cannot do it. */
   setBroadcast(on: boolean) {

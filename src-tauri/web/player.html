@@ -1878,11 +1878,19 @@
             chats: v.chats,
             acks: v.acks,
             typing: v.typing,
+            generalTyping: v.generalTyping,
             messageRules: v.messageRules,
           };
         }
         function feedChat(v) {
-          if (!v.you && !v.chats && !v.acks && !v.typing && !v.messageRules) {
+          if (
+            !v.you &&
+            !v.chats &&
+            !v.acks &&
+            !v.typing &&
+            !v.generalTyping &&
+            !v.messageRules
+          ) {
             if (!v.roster) return;
           }
           // Back at a table after leaving: the component is already loaded,
