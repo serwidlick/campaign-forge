@@ -44,6 +44,7 @@ interface CampaignState {
   /** Elements whose file changed elsewhere while the GM was editing them.
    *  Saves to them pause until `resolveConflict` picks a side. */
   conflicts: Record<string, true>;
+  saveStates: Record<string, "saving" | "failed" | undefined>;
   busy: boolean;
   error: string | null;
   /** Which view the bible screen opens on next time it mounts. The welcome
@@ -208,6 +209,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   const writeShown = (id: string, force = false): Promise<void> => {
     savesInFlight.set(id, (savesInFlight.get(id) ?? 0) + 1);
     const run = async () => {
+      set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
       try {
         const current = shown(id);
         if (!current) return;
@@ -230,12 +232,23 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         if (isConflictError(message)) {
           set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
         } else {
-          set({ error: message });
+          set((s) => ({
+            error: message,
+            saveStates: { ...s.saveStates, [id]: "failed" },
+          }));
         }
       } finally {
         const left = (savesInFlight.get(id) ?? 1) - 1;
         if (left > 0) savesInFlight.set(id, left);
-        else savesInFlight.delete(id);
+        else {
+          savesInFlight.delete(id);
+          if (get().saveStates[id] === "saving")
+            set((s) => {
+              const saveStates = { ...s.saveStates };
+              delete saveStates[id];
+              return { saveStates };
+            });
+        }
       }
     };
     const next = (saveChains.get(id) ?? Promise.resolve()).then(run);
@@ -305,6 +318,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     loaded: {},
     revisions: {},
     conflicts: {},
+    saveStates: {},
     busy: false,
     error: null,
     landing: null,
@@ -399,6 +413,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         paneIds: [],
         loaded: {},
         conflicts: {},
+        saveStates: {},
       });
     },
 
@@ -562,7 +577,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         set((s) => {
           const loaded = { ...s.loaded };
           delete loaded[id];
+          const saveStates = { ...s.saveStates };
+          const conflicts = { ...s.conflicts };
+          delete saveStates[id];
+          delete conflicts[id];
           return {
+            saveStates,
+            conflicts,
             selectedId: s.selectedId === id ? null : s.selectedId,
             selected: s.selectedId === id ? null : s.selected,
             paneIds: s.paneIds.filter((p) => p !== id),
@@ -681,7 +702,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         if (version !== undefined && shown(id)?.version === version) continue;
         // Untouched here: show the new version. Being edited here: the next
         // save meets the version check and raises the conflict instead.
-        if (!busyWith(id) && !get().conflicts[id])
+        if (!busyWith(id) && !get().conflicts[id] && !get().saveStates[id])
           await get().reloadElement(id);
       }
     },
