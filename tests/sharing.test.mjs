@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadModule } from "./load-module.mjs";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { Markdown } from "@tiptap/markdown";
+const { appendPlayerSection, shareDraft } = await loadModule(
+  "/src/features/bible/player-section.ts",
+);
+test("the new section comes after every existing paragraph and is published with the draft", async () => {
+  const editor = new Editor({
+    element: null,
+    extensions: [StarterKit, Markdown],
+    contentType: "markdown",
+    content: "Secret opening.\n\n## Lore\n\nMore secrets.",
+  });
+  appendPlayerSection(editor);
+  const body = editor.getMarkdown();
+  assert.match(
+    body,
+    /More secrets\.\s+## Players know\s+What the party has learned so far\.$/,
+  );
+  const pending = { current: { body, name: "Updated" } };
+  const writes = [];
+  await shareDraft(pending, true, async () => {
+    writes.push(pending.current);
+  });
+  assert.deepEqual(writes, [{ name: "Updated", body, shared: true }]);
+  editor.destroy();
+});
+test("the section indicator matches the host's heading rules", async () => {
+  const { hasPlayersSection } = await loadModule(
+    "/src/features/player/player-model.ts",
+  );
+  assert.ok(hasPlayersSection("## Players know: ##"));
+  assert.equal(hasPlayersSection("##\tPlayers know"), false);
+});

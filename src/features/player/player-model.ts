@@ -53,7 +53,7 @@ export function isShared(e: Record<string, unknown>): boolean {
 export const PLAYERS_HEADING = "Players know";
 
 const PLAYERS_HEADING_LINE =
-  /^#{1,6}[ \t]+(players know|what players know|what the players know|player-facing|player facing)[ \t]*#*[ \t]*[:.]?[ \t]*$/im;
+  /^#{1,6} [^\S\r\n]*(players know|what players know|what the players know|player-facing|player facing)[:.]*[^\S\r\n]*#*[^\S\r\n]*$/im;
 
 /**
  * Mirrors the Rust rule in `table/share.rs`: when a body has a "Players

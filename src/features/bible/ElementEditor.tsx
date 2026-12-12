@@ -37,6 +37,8 @@ import {
   type MentionKeyHandler,
   type MentionState,
 } from "./element-mention";
+import { storage, errorMessage } from "@/lib/tauri";
+import { appendPlayerSection, shareDraft } from "./player-section";
 import { MentionPopup } from "./MentionPopup";
 
 const AUTOSAVE_MS = 600;
@@ -92,15 +94,34 @@ export function ElementEditor({ element, panel }: Props) {
       ? (hosting.roster.find((r) => r.key === hosting.spotlightTo)?.name ??
         "one person")
       : null;
-  const playersSection = hasPlayersSection(element.body);
+  const [playersSection, setPlayersSection] = useState(() =>
+    hasPlayersSection(element.body),
+  );
 
   async function handleShow() {
     if (showing) {
       await showToPlayers(null);
       return;
     }
-    if (!shared) await saveElement(element.id, { shared: true });
-    await showToPlayers(element.id);
+    const body = pending.current.body ?? element.body;
+    await shareDraft(pending, true, flush);
+    const state = useCampaignStore.getState();
+    if (state.conflicts[element.id]) return;
+    try {
+      const saved = await storage.readElement(element.id);
+      // The file writer adds a blank line after frontmatter and a final newline.
+      const content = (value: string) =>
+        value.replace(/^[\r\n]+|[\r\n]+$/g, "");
+      if (saved.shared !== true || content(saved.body) !== content(body)) {
+        state.setError(
+          "The latest draft has not been shared. Check the saved page before showing it.",
+        );
+        return;
+      }
+      await showToPlayers(element.id);
+    } catch (error) {
+      state.setError(errorMessage(error));
+    }
   }
 
   // A plain mutable holder, not a React ref: it is handed to the Tiptap
@@ -133,6 +154,8 @@ export function ElementEditor({ element, panel }: Props) {
 
   const queue = useCallback(
     (patch: ElementPatch) => {
+      if (patch.body !== undefined)
+        setPlayersSection(hasPlayersSection(patch.body));
       pending.current = { ...pending.current, ...patch };
       setEditing(element.id, true);
       setStatus("dirty");
@@ -228,26 +251,11 @@ export function ElementEditor({ element, panel }: Props) {
     queue({ tags });
   }
 
-  /** Puts a "Players know" heading at the top with a placeholder line. */
+  /** Existing prose must stay outside the new player section. */
   function insertPlayersSection() {
     if (!editor) return;
-    editor
-      .chain()
-      .focus("start")
-      .insertContentAt(0, [
-        {
-          type: "heading",
-          attrs: { level: 2 },
-          content: [{ type: "text", text: PLAYERS_HEADING }],
-        },
-        {
-          type: "paragraph",
-          content: [
-            { type: "text", text: "What the party has learned so far." },
-          ],
-        },
-      ])
-      .run();
+    appendPlayerSection(editor);
+    editor.commands.focus("end");
   }
 
   async function handleDelete() {
@@ -294,7 +302,7 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void saveElement(element.id, { shared: !shared })}
+            onClick={() => void shareDraft(pending, !shared, flush)}
             aria-pressed={shared}
             title={
               shared
@@ -405,6 +413,18 @@ export function ElementEditor({ element, panel }: Props) {
         </div>
       )}
 
+      {!shared && !playersSection && (
+        <div className="border-b border-ink-800 px-6 py-1.5 text-xs text-ink-400">
+          Sharing will reveal the whole body.{" "}
+          <button
+            type="button"
+            onClick={insertPlayersSection}
+            className="text-ember-300 underline"
+          >
+            Add a {PLAYERS_HEADING} section
+          </button>
+        </div>
+      )}
       {shared && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ember-500/20 bg-ember-500/5 px-6 py-1.5 text-[11px] text-ember-200/90">
           <AudiencePicker

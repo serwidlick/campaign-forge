@@ -30,7 +30,7 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Shared elements show a strip under the header saying which case applies, with a button that adds the heading for you. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
+To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Before sharing, use **Add a Players know section** to append a separate section after your existing notes. Replace the placeholder with what the party knows. The strip under the header explains what players receive. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
 
 Backlinks on the player side are computed from the player-facing part only.
 
