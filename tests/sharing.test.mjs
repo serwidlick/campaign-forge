@@ -38,4 +38,13 @@ test("the section indicator matches the host's heading rules", async () => {
   );
   assert.ok(hasPlayersSection("## Players know: ##"));
   assert.equal(hasPlayersSection("##\tPlayers know"), false);
+  assert.ok(hasPlayersSection("Notes\r\n## \u0085PLAYERS KNOW. ##\r\nPublic"));
+  for (const body of [
+    "GM secret\n\n## \uFEFFPlayers know\n\nPublic",
+    "GM secret\u2028## Players know\nPublic",
+    "## Players know\u2029GM secret",
+    "## Players \u212Anow",
+    "GM secret\r## Players know",
+  ])
+    assert.equal(hasPlayersSection(body), false, JSON.stringify(body));
 });
