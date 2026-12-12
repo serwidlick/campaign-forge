@@ -59,6 +59,7 @@ function getMentionItems(query: string): ElementSummary[] {
 export function ElementEditor({ element, panel }: Props) {
   const saveElement = useCampaignStore((s) => s.saveElement);
   const setEditing = useCampaignStore((s) => s.setEditing);
+  const saveState = useCampaignStore((s) => s.saveStates[element.id]);
   const conflict = useCampaignStore((s) => s.conflicts[element.id] === true);
   const resolveConflict = useCampaignStore((s) => s.resolveConflict);
   const deleteElement = useCampaignStore((s) => s.deleteElement);
@@ -341,11 +342,23 @@ export function ElementEditor({ element, panel }: Props) {
             </button>
           )}
           <span className="text-[11px] text-ink-500">
-            {status === "saved"
-              ? "Saved"
-              : status === "saving"
-                ? "Saving…"
-                : "Unsaved"}
+            {conflict ? (
+              "Unsaved"
+            ) : saveState === "failed" ? (
+              <button
+                type="button"
+                className="text-red-300 underline"
+                onClick={() => void saveElement(element.id, {})}
+              >
+                Save failed · Retry
+              </button>
+            ) : status === "dirty" ? (
+              "Unsaved"
+            ) : status === "saving" || saveState === "saving" ? (
+              "Saving…"
+            ) : (
+              "Saved"
+            )}
           </span>
           {confirmingDelete ? (
             <span
