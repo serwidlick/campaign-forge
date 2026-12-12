@@ -22,9 +22,13 @@ test("the new section comes after every existing paragraph and is published with
   );
   const pending = { current: { body, name: "Updated" } };
   const writes = [];
-  await shareDraft(pending, true, async () => {
-    writes.push(pending.current);
-  });
+  await shareDraft(
+    (patch) => Object.assign(pending.current, patch),
+    true,
+    async () => {
+      writes.push(pending.current);
+    },
+  );
   assert.deepEqual(writes, [{ name: "Updated", body, shared: true }]);
   editor.destroy();
 });

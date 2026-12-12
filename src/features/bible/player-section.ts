@@ -5,11 +5,11 @@ import { PLAYERS_HEADING } from "@/features/player/player-model";
 // Publish the typed body and visibility in one write. A separate visibility
 // save could expose the old, unrestricted body before the autosave fires.
 export function shareDraft(
-  pending: { current: ElementPatch },
+  queue: (patch: ElementPatch) => void,
   shared: boolean,
   flush: () => Promise<void>,
 ) {
-  pending.current = { ...pending.current, shared };
+  queue({ shared });
   return flush();
 }
 

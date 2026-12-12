@@ -98,32 +98,6 @@ export function ElementEditor({ element, panel }: Props) {
     hasPlayersSection(element.body),
   );
 
-  async function handleShow() {
-    if (showing) {
-      await showToPlayers(null);
-      return;
-    }
-    const body = pending.current.body ?? element.body;
-    await shareDraft(pending, true, flush);
-    const state = useCampaignStore.getState();
-    if (state.conflicts[element.id]) return;
-    try {
-      const saved = await storage.readElement(element.id);
-      // The file writer adds a blank line after frontmatter and a final newline.
-      const content = (value: string) =>
-        value.replace(/^[\r\n]+|[\r\n]+$/g, "");
-      if (saved.shared !== true || content(saved.body) !== content(body)) {
-        state.setError(
-          "The latest draft has not been shared. Check the saved page before showing it.",
-        );
-        return;
-      }
-      await showToPlayers(element.id);
-    } catch (error) {
-      state.setError(errorMessage(error));
-    }
-  }
-
   // A plain mutable holder, not a React ref: it is handed to the Tiptap
   // extension at construction time, which the hooks lint forbids for refs.
   const [mentionKeysRef] = useState<{ current: MentionKeyHandler | null }>(
@@ -164,6 +138,32 @@ export function ElementEditor({ element, panel }: Props) {
     },
     [flush, setEditing, element.id],
   );
+
+  async function handleShow() {
+    if (showing) {
+      await showToPlayers(null);
+      return;
+    }
+    const body = pending.current.body ?? element.body;
+    await shareDraft(queue, true, flush);
+    const state = useCampaignStore.getState();
+    if (state.conflicts[element.id]) return;
+    try {
+      const saved = await storage.readElement(element.id);
+      // The file writer adds a blank line after frontmatter and a final newline.
+      const content = (value: string) =>
+        value.replace(/^[\r\n]+|[\r\n]+$/g, "");
+      if (saved.shared !== true || content(saved.body) !== content(body)) {
+        state.setError(
+          "The latest draft has not been shared. Check the saved page before showing it.",
+        );
+        return;
+      }
+      await showToPlayers(element.id);
+    } catch (error) {
+      state.setError(errorMessage(error));
+    }
+  }
 
   /** Throw away typing not yet saved, then load the other version. */
   async function takeTheirs() {
@@ -302,7 +302,7 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void shareDraft(pending, !shared, flush)}
+            onClick={() => void shareDraft(queue, !shared, flush)}
             aria-pressed={shared}
             title={
               shared
