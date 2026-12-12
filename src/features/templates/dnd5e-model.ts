@@ -121,6 +121,13 @@ export interface Spellcasting {
   spells: Spell[];
 }
 
+export function inventoryWeight(items: InventoryItem[]): number {
+  return items.reduce((total, item) => {
+    const weight = parseFloat(item.weight);
+    return Number.isFinite(weight) ? total + weight * item.qty : total;
+  }, 0);
+}
+
 export interface InventoryItem {
   id: string;
   name: string;

@@ -6,6 +6,7 @@ import {
   CONDITIONS,
   attackRoll,
   formatRoll,
+  inventoryWeight,
   modifier,
   newId,
   proficiencyBonus,
@@ -664,10 +665,7 @@ function Inventory({ sheet, update }: { sheet: Sheet5e; update: Update }) {
       ...s,
       inventory: s.inventory.map((i) => (i.id === id ? { ...i, ...patch } : i)),
     }));
-  const totalWeight = sheet.inventory.reduce((n, i) => {
-    const w = parseFloat(i.weight);
-    return Number.isFinite(w) ? n + w * (i.qty || 1) : n;
-  }, 0);
+  const totalWeight = inventoryWeight(sheet.inventory);
   return (
     <Section
       title="Inventory and coin"
