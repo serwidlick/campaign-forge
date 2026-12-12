@@ -36,3 +36,39 @@ test("shorter or removed months identify every affected date without changing th
   assert.equal(last.day, 30);
   assert.ok(compareDates({ months }, { ...last, day: 28 }, other) < 0);
 });
+test("clearing a date releases the calendar edit without reopening", async () => {
+  const { store, storage } = await loadModule("/tests/store-fixture.mjs");
+  const calendar = { months: [{ name: "Dawn", days: 28 }] };
+  for (const [type, field] of [
+    ["event", "when"],
+    ["event", "until"],
+    ["session", "worldDate"],
+    ["journal", "worldDate"],
+  ]) {
+    const summary = {
+      id: type,
+      type,
+      name: type,
+      tags: [],
+      links: [],
+      [field]: { year: 1, month: 1, day: 30 },
+    };
+    const selected = { ...summary, body: "Notes", version: "one" };
+    store.setState({ selectedId: type, selected, elements: [summary] });
+    storage.saveElement = async ({ extra }) => {
+      assert.equal(field in extra, false);
+      const next = { ...selected, version: "two" };
+      delete next[field];
+      return next;
+    };
+    assert.equal(
+      invalidCalendarDates(calendar, store.getState().elements).length,
+      1,
+    );
+    await store.getState().saveElement(type, { [field]: undefined });
+    const elements = store.getState().elements;
+    assert.equal(invalidCalendarDates(calendar, elements).length, 0);
+    assert.equal("body" in elements[0], false);
+    assert.equal("version" in elements[0], false);
+  }
+});
