@@ -15,6 +15,7 @@ export interface Beat {
   notes: string;
   role: BeatRole;
   done: boolean;
+  encounterId?: string;
 }
 
 export type SessionStatus = "planned" | "played";
@@ -60,6 +61,7 @@ function asBeat(v: unknown): Beat | null {
     notes: typeof o.notes === "string" ? o.notes : "",
     role,
     done: o.done === true,
+    ...(asString(o.encounterId) ? { encounterId: String(o.encounterId) } : {}),
   };
 }
 
