@@ -5,7 +5,7 @@ import { templateFor } from "@/features/templates/templates";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
 import { errorMessage, storage } from "@/lib/tauri";
 import {
-  campaignSettingsOf,
+  RESERVED_CAMPAIGN_KEYS,
   extraOf,
   isConflictError,
   type CampaignMeta,
@@ -94,7 +94,7 @@ interface CampaignState {
   /** Shorthand for saving the main column's element. */
   saveSelected: (patch: ElementPatch) => Promise<void>;
   /** Move an element to Recently deleted, where it can be restored. */
-  deleteElement: (id: string) => Promise<void>;
+  deleteElement: (id: string) => Promise<boolean>;
   /** Re-read the Recently deleted list from disk. */
   refreshTrash: () => Promise<void>;
   /** Bring a deleted element back, with its id, and open it. */
@@ -104,7 +104,7 @@ interface CampaignState {
   /** Make an open element another kind; its id, body and fields stay. */
   changeElementKind: (id: string, kind: string) => Promise<void>;
   /** Re-read an element from disk after an external change. */
-  reloadElement: (id: string) => Promise<void>;
+  reloadElement: (id: string, background?: boolean) => Promise<void>;
   /** An editor has typed changes it has not handed to `saveElement` yet. */
   setEditing: (id: string, editing: boolean) => void;
   /** React to files changed outside this window (the folder watcher). */
@@ -114,7 +114,10 @@ interface CampaignState {
 
   /** Merge a patch into the campaign's settings (e.g. `{ calendar }`).
    *  Resolves true once saved; a failure lands in `error` and gives false. */
-  updateCampaignSettings: (patch: Record<string, unknown>) => Promise<boolean>;
+  updateCampaignSettings: (
+    patch: Record<string, unknown>,
+    base?: CampaignMeta | null,
+  ) => Promise<boolean>;
 
   clearError: () => void;
   setError: (message: string) => void;
@@ -156,8 +159,6 @@ function writeLayout(campaign: CampaignMeta | null, layout: Layout): void {
  * check against each other.
  */
 const saveChains = new Map<string, Promise<void>>();
-/** Saves queued or running, per element. */
-const savesInFlight = new Map<string, number>();
 /** Editors holding typed changes not yet handed to `saveElement`. */
 const editing = new Set<string>();
 
@@ -176,7 +177,7 @@ export function registerEditorFlush(flush: () => void) {
 export async function flushOpenEditors(): Promise<boolean> {
   for (;;) {
     for (const flush of editorFlushes) flush();
-    const writes = Array.from(savesInFlight.keys(), (id) => saveChains.get(id));
+    const writes = Array.from(saveChains.values());
     if (!writes.length) break;
     await Promise.all(writes);
   }
@@ -187,10 +188,14 @@ export async function flushOpenEditors(): Promise<boolean> {
 }
 
 function busyWith(id: string): boolean {
-  return editing.has(id) || (savesInFlight.get(id) ?? 0) > 0;
+  return editing.has(id) || saveChains.has(id);
 }
 
 export const useCampaignStore = create<CampaignState>((set, get) => {
+  let settingsWrites = Promise.resolve(true);
+  const settingsBatches = new WeakMap<CampaignMeta, { saved: CampaignMeta }>();
+  const backgroundReads = new Map<string, symbol>();
+  let metadataRead = 0;
   const persistLayout = () => {
     const { campaign, selectedId, paneIds } = get();
     writeLayout(campaign, { selectedId, paneIds });
@@ -202,13 +207,29 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     return s.selected && s.selected.id === id ? s.selected : s.loaded[id];
   };
 
-  /**
-   * Writes the element as currently shown. `force` skips the version check
-   * (the GM chose "keep mine" after a conflict).
-   */
-  const writeShown = (id: string, force = false): Promise<void> => {
-    savesInFlight.set(id, (savesInFlight.get(id) ?? 0) + 1);
-    const run = async () => {
+  // A move and an autosave both change the version. Keep the tail of each
+  // queue available to navigation until every operation has completed.
+  const queueWrite = (id: string, run: () => Promise<void>) => {
+    const next = (saveChains.get(id) ?? Promise.resolve())
+      .then(run)
+      .finally(() => {
+        if (saveChains.get(id) !== next) return;
+        saveChains.delete(id);
+        if (get().saveStates[id] === "saving") {
+          set((s) => {
+            const saveStates = { ...s.saveStates };
+            delete saveStates[id];
+            return { saveStates };
+          });
+        }
+      });
+    saveChains.set(id, next);
+    return next;
+  };
+
+  /** Only "keep mine" may skip the version check. */
+  const writeShown = (id: string, force = false): Promise<void> =>
+    queueWrite(id, async () => {
       set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
       try {
         const current = shown(id);
@@ -237,24 +258,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             saveStates: { ...s.saveStates, [id]: "failed" },
           }));
         }
-      } finally {
-        const left = (savesInFlight.get(id) ?? 1) - 1;
-        if (left > 0) savesInFlight.set(id, left);
-        else {
-          savesInFlight.delete(id);
-          if (get().saveStates[id] === "saving")
-            set((s) => {
-              const saveStates = { ...s.saveStates };
-              delete saveStates[id];
-              return { saveStates };
-            });
-        }
       }
-    };
-    const next = (saveChains.get(id) ?? Promise.resolve()).then(run);
-    saveChains.set(id, next);
-    return next;
-  };
+    });
 
   /** Apply a saved element's metadata to every place it is shown. */
   const applySaved = (saved: Element) => {
@@ -337,9 +342,17 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async reloadCampaignMeta() {
+      const current = get().campaign;
+      const revision = ++metadataRead;
       try {
         const campaign = await storage.getCampaign();
-        if (campaign) set({ campaign });
+        if (
+          campaign &&
+          current?.id === campaign.id &&
+          current === get().campaign &&
+          revision === metadataRead
+        )
+          set({ campaign });
       } catch {
         /* keep what we have */
       }
@@ -570,6 +583,20 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     async deleteElement(id) {
       set({ error: null });
       try {
+        // Trash contains the file on disk. Keep failed and conflicted drafts
+        // open until the GM can save them or explicitly resolve a conflict.
+        if (shown(id)) await flushOpenEditors();
+        if (
+          failedWrites.has(id) ||
+          get().conflicts[id] ||
+          get().saveStates[id] === "failed"
+        ) {
+          set({
+            error:
+              "Save this element or resolve its conflict before deleting it.",
+          });
+          return false;
+        }
         await storage.deleteElement(id);
         failedWrites.delete(id);
         await get().refreshElements();
@@ -591,8 +618,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           };
         });
         persistLayout();
+        return true;
       } catch (err) {
         set({ error: errorMessage(err) });
+        return false;
       }
     },
 
@@ -634,9 +663,18 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       // Queued behind any save in flight for this element, so the move
       // starts from the version that save wrote and the next save starts
       // from the version the move wrote.
-      const run = async () => {
+      await queueWrite(id, async () => {
         try {
-          const changed = await storage.changeElementKind(id, kind);
+          if (get().conflicts[id] || failedWrites.has(id)) return;
+          const current = shown(id);
+          if (!current) return;
+          if (!current.version)
+            throw new Error("Reload the page before changing its kind.");
+          const changed = await storage.changeElementKind(
+            id,
+            kind,
+            current.version,
+          );
           const patch = {
             type: changed.type,
             path: changed.path,
@@ -654,17 +692,38 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           }));
           await get().refreshElements();
         } catch (err) {
-          set({ error: errorMessage(err) });
+          const error = errorMessage(err);
+          if (isConflictError(error)) {
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+          } else set({ error });
         }
-      };
-      const next = (saveChains.get(id) ?? Promise.resolve()).then(run);
-      saveChains.set(id, next);
-      await next;
+      });
     },
 
-    async reloadElement(id) {
+    async reloadElement(id, background = false) {
+      const before = shown(id);
+      // A reconnect snapshot and a subsequent delta can both start reads
+      // against the same old page. Only the newest request may update it.
+      const request = Symbol();
+      if (background) backgroundReads.set(id, request);
       try {
         const element = await storage.readElement(id);
+        if (background) {
+          if (backgroundReads.get(id) !== request) return;
+          if (element.version && before?.version === element.version) return;
+          // A slow read can race a keystroke, a save or another refresh.
+          // Flush local panel drafts against their original version before
+          // remounting the editor, so a real conflict can be resolved.
+          if (before !== shown(id) || busyWith(id)) return;
+          for (const flush of editorFlushes) flush();
+          if (
+            before !== shown(id) ||
+            busyWith(id) ||
+            get().conflicts[id] ||
+            get().saveStates[id]
+          )
+            return;
+        }
         set((s) => {
           const shownInMain = s.selectedId === id;
           const shownInPane = s.paneIds.includes(id);
@@ -676,7 +735,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           };
         });
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (!background || backgroundReads.get(id) === request)
+          set({ error: errorMessage(err) });
+      } finally {
+        if (backgroundReads.get(id) === request) backgroundReads.delete(id);
       }
     },
 
@@ -695,15 +757,21 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       // A deletion or a restore elsewhere moves a file in or out of .trash/.
       if (changes.listChanged) await get().refreshTrash();
       const { selectedId, paneIds } = get();
-      for (const id of changes.elementIds) {
+      // A new socket or an expired change log sends DiskChanges::everything()
+      // with no per-page IDs. Revalidate the main page and every side pane.
+      const full = changes.listChanged && changes.campaignChanged;
+      const ids = full ? [selectedId, ...paneIds] : changes.elementIds;
+      for (const id of ids) {
+        if (!id) continue;
         if (id !== selectedId && !paneIds.includes(id)) continue;
         // Our own save, echoed back by the host we work from: already shown.
         const version = changes.versions?.[id];
-        if (version !== undefined && shown(id)?.version === version) continue;
+        if (!full && version !== undefined && shown(id)?.version === version)
+          continue;
         // Untouched here: show the new version. Being edited here: the next
         // save meets the version check and raises the conflict instead.
         if (!busyWith(id) && !get().conflicts[id] && !get().saveStates[id])
-          await get().reloadElement(id);
+          await get().reloadElement(id, true);
       }
     },
 
@@ -722,26 +790,49 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }
     },
 
-    async updateCampaignSettings(patch) {
+    updateCampaignSettings(patch, base = get().campaign) {
       const current = get().campaign;
-      if (!current) return false;
-      const extra: Record<string, unknown> = {
-        ...campaignSettingsOf(current),
-      };
+      if (!base || current?.id !== base.id) return Promise.resolve(false);
+      const extra: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(patch)) {
-        if (v === null || v === undefined) delete extra[k];
-        else extra[k] = v;
+        if (RESERVED_CAMPAIGN_KEYS.has(k)) continue;
+        extra[k] = v ?? null;
+        expected[k] = base[k] ?? null;
       }
-      // Optimistic, so the UI follows immediately.
-      set({ campaign: { ...current, ...patch } });
-      try {
-        const campaign = await storage.updateCampaign({ extra });
-        set({ campaign });
-        return true;
-      } catch (err) {
-        set({ error: errorMessage(err) });
-        return false;
-      }
+      // An immediate second edit must be based on the first edit. Never
+      // replace newer local changes with an earlier write's response.
+      const optimistic = { ...current, ...extra };
+      // Overlapping edits share the last successful snapshot for rollback,
+      // even if the host goes offline and cannot answer a metadata reload.
+      const batch = settingsBatches.get(current) ?? { saved: current };
+      settingsBatches.set(optimistic, batch);
+      set({ campaign: optimistic });
+      const save = async () => {
+        if (get().campaign?.id !== base.id) return false;
+        try {
+          const campaign = await storage.updateCampaign({
+            campaignId: base.id,
+            extra,
+            expected,
+          });
+          batch.saved = campaign;
+          if (get().campaign === optimistic) set({ campaign });
+          else if (get().campaign?.id === base.id && settingsWrites === result)
+            await get().reloadCampaignMeta();
+          return true;
+        } catch (err) {
+          if (get().campaign?.id === base.id) {
+            if (get().campaign === optimistic) set({ campaign: batch.saved });
+            set({ error: errorMessage(err) });
+            if (settingsWrites === result) await get().reloadCampaignMeta();
+          }
+          return false;
+        }
+      };
+      const result: Promise<boolean> = settingsWrites.then(save);
+      settingsWrites = result;
+      return result;
     },
 
     clearError() {

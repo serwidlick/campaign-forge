@@ -2,6 +2,7 @@ import { Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { useSettingWriter } from "@/features/campaign/use-setting-writer";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
@@ -29,17 +30,17 @@ export function TravelSettingsPanel({
   onClose: () => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign);
-  const updateCampaignSettings = useCampaignStore(
-    (s) => s.updateCampaignSettings,
-  );
+  const saveTravel = useSettingWriter("travel", campaign);
   const initial = useMemo(() => travelOf(campaign), [campaign]);
 
   const [draft, setDraft] = useState<TravelSettings>(initial);
+  const latest = useRef(initial);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef(false);
 
   function update(fn: (t: TravelSettings) => TravelSettings) {
-    setDraft(fn);
+    latest.current = fn(latest.current);
+    setDraft(latest.current);
     dirty.current = true;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flush, AUTOSAVE_MS);
@@ -52,10 +53,7 @@ export function TravelSettingsPanel({
     }
     if (!dirty.current) return;
     dirty.current = false;
-    setDraft((t) => {
-      void updateCampaignSettings({ travel: t });
-      return t;
-    });
+    saveTravel(latest.current);
   }
 
   // Flush on unmount so closing the panel never loses an edit.

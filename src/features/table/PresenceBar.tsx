@@ -230,9 +230,6 @@ async function setGm(detail: GmSetGmDetail) {
     detail.reply(
       useCampaignStore.getState().error ?? "That could not be saved.",
     );
-    // The save was optimistic: read back what the campaign really holds,
-    // so the card offers Make or Revoke again.
-    await useCampaignStore.getState().reloadCampaignMeta();
     return;
   }
   detail.reply(

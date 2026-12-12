@@ -237,15 +237,16 @@ export const storage = {
 
   /** Change name, system and/or settings. `system: null` clears it. */
   updateCampaign(patch: {
+    campaignId: string;
     name?: string;
     system?: string | null;
-    extra?: Record<string, unknown>;
+    extra: Record<string, unknown>;
+    expected: Record<string, unknown>;
   }) {
-    return call<CampaignMeta>("update_campaign", {
-      name: patch.name ?? null,
-      system: patch.system ?? null,
-      clearSystem: patch.system === null,
-      extra: patch.extra ?? null,
+    // Older hosts treat update_campaign as a wholesale replacement. Never
+    // send a sparse patch to that command, even when joining over the LAN.
+    return call<CampaignMeta>("patch_campaign", {
+      input: { ...patch, clearSystem: patch.system === null },
     });
   },
 
@@ -289,8 +290,13 @@ export const storage = {
   },
 
   /** Rewrites an element's `type` and moves its file to that kind's folder. */
-  changeElementKind(id: string, kind: string) {
-    return call<Element>("change_element_kind", { id, kind });
+  changeElementKind(id: string, kind: string, baseVersion: string) {
+    // Hosts predating the version check must not silently ignore the token.
+    return call<Element>("change_element_kind_checked", {
+      id,
+      kind,
+      baseVersion,
+    });
   },
 
   /** Moves an element to the campaign's `.trash/` folder. */

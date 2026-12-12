@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Editor } from "@tiptap/core";
+import { Markdown } from "@tiptap/markdown";
+import StarterKit from "@tiptap/starter-kit";
 import { loadModule } from "./load-module.mjs";
 const { needsMarkdownSource } = await loadModule(
   "/src/features/bible/markdown-source.ts",
@@ -23,4 +26,44 @@ test("ordinary prose, element links and literal code stay rich text", () => {
     "\`\`\`md\n- [x] test\n\`\`\`",
   ])
     assert.equal(needsMarkdownSource(body), false, body);
+});
+
+test("editing another paragraph preserves spaced links and nested code fences on reopen", () => {
+  const open = (content) =>
+    new Editor({
+      element: null,
+      extensions: [StarterKit, Markdown],
+      contentType: "markdown",
+      content,
+    });
+  for (const [block, source] of [
+    ["[map](<assets/Red Keep.pdf>)", true],
+    ["~~~md\n```\nexample\n```\n~~~", true],
+    ["````md\n```ts\nexample\n```\n````", true],
+    ["> ````md\n>   ```\n> example\n>   ```\n> ````", true],
+    ["[map](assets/Red%20Keep.pdf)", false],
+    ["```md\nUse ``` for code.\n```", false],
+  ]) {
+    const body = block + "\n\nLater";
+    const original = open(body);
+    const expected = original.getJSON().content[0];
+    const useSource = needsMarkdownSource(body);
+    assert.equal(useSource, source, block);
+    let saved;
+    if (useSource) {
+      saved = body + " edit";
+    } else {
+      original.commands.insertContentAt(original.state.doc.content.size - 1, {
+        type: "text",
+        text: " edit",
+      });
+      saved = original.getMarkdown();
+    }
+    const reopened = open(saved);
+    assert.deepEqual(reopened.getJSON().content[0], expected, block);
+    assert.equal(reopened.state.doc.childCount, 2, block);
+    assert.equal(reopened.state.doc.lastChild.textContent, "Later edit");
+    original.destroy();
+    reopened.destroy();
+  }
 });

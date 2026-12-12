@@ -3,14 +3,16 @@ import { ChevronDown, Users } from "lucide-react";
 import type { PlayerRecord } from "@/lib/types";
 
 /**
- * Who a shared element is for: everyone at the table, or only the players
- * ticked here. Shows as a small dropdown in the shared strip of an editor.
+ * A private page can have an audience ready for its first publication.
+ * Only the explicit Everyone choice can remove the last restriction.
  */
 export function AudiencePicker({
+  shared,
   players,
   value,
   onChange,
 }: {
+  shared: boolean;
   players: PlayerRecord[];
   /** Player ids; empty means everyone. */
   value: string[];
@@ -29,7 +31,7 @@ export function AudiencePicker({
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded px-1.5 py-0.5 hover:bg-ember-500/15 [&::-webkit-details-marker]:hidden">
         <Users size={12} />
         <span>
-          Visible to <strong>{label}</strong>
+          {shared ? "Visible to" : "Share with"} <strong>{label}</strong>
         </span>
         <ChevronDown size={11} className="opacity-70" />
       </summary>
@@ -57,6 +59,7 @@ export function AudiencePicker({
               <input
                 type="checkbox"
                 checked={value.includes(p.id)}
+                disabled={value.length > 0 && value.every((id) => id === p.id)}
                 onChange={(e) =>
                   onChange(
                     e.target.checked
@@ -70,7 +73,7 @@ export function AudiencePicker({
             </label>
           ))
         )}
-        {stale.length > 0 && (
+        {stale.length > 0 && chosen.length > 0 && (
           <button
             type="button"
             onClick={() => onChange(value.filter((id) => !stale.includes(id)))}
@@ -78,6 +81,11 @@ export function AudiencePicker({
           >
             Drop {stale.length} removed player{stale.length === 1 ? "" : "s"}
           </button>
+        )}
+        {value.length > 0 && (
+          <p className="px-1.5 py-1 text-ink-400">
+            Keep at least one recipient or choose Everyone at the table.
+          </p>
         )}
       </div>
     </details>

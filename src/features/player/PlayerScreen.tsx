@@ -65,6 +65,7 @@ import {
   ownsNote,
 } from "./player-model";
 import type { PlayerSource } from "./player-model";
+import { afterPlayerSaves, flushPlayerEditors } from "./player-saves";
 import {
   PLAYER_VIEWS,
   defaultSelection,
@@ -205,38 +206,44 @@ export function PlayerScreen({
 
   /** Go to an area: its default selection, the filters cleared. */
   const go = useCallback(
-    (next: PlayerView) => {
-      setView(next);
-      setKindFilter(null);
-      setQuery("");
-      setSearchFocus(false);
-      setSelectedId(defaultSelection(next, elements, me));
-    },
+    (next: PlayerView) =>
+      afterPlayerSaves(() => {
+        setView(next);
+        setKindFilter(null);
+        setQuery("");
+        setSearchFocus(false);
+        setSelectedId(defaultSelection(next, elements, me));
+      }),
     [elements, me],
   );
 
   /** Open an element wherever it lives, switching area when needed. */
   const open = useCallback(
-    (id: string) => {
-      const e = elements.find((item) => item.id === id);
-      const target = e ? viewForElement(e) : view;
-      if (target !== view) {
-        setView(target);
-        setKindFilter(null);
-        setQuery("");
-      }
-      setSelectedId(id);
-    },
+    (id: string) =>
+      afterPlayerSaves(() => {
+        const e = elements.find((item) => item.id === id);
+        const target = e ? viewForElement(e) : view;
+        if (target !== view) {
+          setView(target);
+          setKindFilter(null);
+          setQuery("");
+        }
+        setSelectedId(id);
+      }),
     [elements, view],
   );
 
-  const search = useCallback((q: string) => {
-    setView("lore");
-    setKindFilter(null);
-    setSelectedId(null);
-    setQuery(q);
-    setSearchFocus(true);
-  }, []);
+  const search = useCallback(
+    (q: string) =>
+      afterPlayerSaves(() => {
+        setView("lore");
+        setKindFilter(null);
+        setSelectedId(null);
+        setQuery(q);
+        setSearchFocus(true);
+      }),
+    [],
+  );
 
   const readerRef = useTableCharacterShortcuts<HTMLElement>(
     tableCharacterShortcuts ? "player" : null,
@@ -260,8 +267,11 @@ export function PlayerScreen({
     setCreatingNote(true);
     setNoteError(null);
     try {
+      if (!(await flushPlayerEditors())) return;
       const created = await createNote({ name, body: "" });
       setNoteTitle(null);
+      // The player might have continued typing while the host created it.
+      if (!(await flushPlayerEditors())) return;
       // Open it at once; the list catches up with the next refresh.
       setOpened({ id: created.id, element: created });
       setSelectedId(created.id);
@@ -492,9 +502,8 @@ export function PlayerScreen({
       </span>
       <Button
         size="sm"
-        onClick={() => {
-          open(offer.id);
-          setOffer(null);
+        onClick={async () => {
+          if (await open(offer.id)) setOffer(null);
         }}
       >
         Look
@@ -564,7 +573,9 @@ export function PlayerScreen({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => setSelectedId(null)}
+                  onClick={() =>
+                    void afterPlayerSaves(() => setSelectedId(null))
+                  }
                 >
                   <ArrowLeft size={13} /> {viewLabel}
                 </Button>

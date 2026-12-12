@@ -552,8 +552,8 @@ pub fn table_game_rules(
             .set_rules(server::games::GameRules { enabled, games })
     };
     let state = app.state::<AppState>();
-    if let Some(meta) = state.current_campaign() {
-        let mut extra = meta.extra;
+    if state.current_campaign().is_some() {
+        let mut extra = crate::storage::Extra::new();
         extra.insert(
             server::games::RULES_KEY.to_owned(),
             serde_json::to_value(&rules).unwrap_or_default(),

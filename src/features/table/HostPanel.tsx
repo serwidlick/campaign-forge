@@ -55,6 +55,9 @@ export function HostPanel({
   );
   const bindDevice = useTableStore((s) => s.bindDevice);
   const registry = playersOf(campaign);
+  // Use exactly the registry rendered here as the base for permission edits.
+  const savePlayers = (players: PlayerRecord[]) =>
+    updateCampaignSettings({ players }, campaign);
   const hosting = useTableStore((s) => s.hosting);
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
@@ -339,7 +342,10 @@ export function HostPanel({
                     typeof campaign?.gmName === "string" ? campaign.gmName : ""
                   }
                   onSave={(gmName) =>
-                    void updateCampaignSettings({ gmName: gmName || null })
+                    void updateCampaignSettings(
+                      { gmName: gmName || null },
+                      campaign,
+                    )
                   }
                 />
                 <PlayerMessagesToggle />
@@ -361,13 +367,9 @@ export function HostPanel({
                         await reloadCampaignMeta();
                       }}
                       onUnpair={(playerId, fingerprint) =>
-                        updateCampaignSettings({
-                          players: withoutDevice(
-                            registry,
-                            playerId,
-                            fingerprint,
-                          ),
-                        })
+                        savePlayers(
+                          withoutDevice(registry, playerId, fingerprint),
+                        )
                       }
                     />
                   ))}
@@ -416,20 +418,12 @@ export function HostPanel({
 
             <PlayersSection
               players={registry}
-              onSetGm={(id, gm) =>
-                void updateCampaignSettings({
-                  players: withGm(registry, id, gm),
-                })
-              }
+              onSetGm={(id, gm) => void savePlayers(withGm(registry, id, gm))}
               onRemovePlayer={(id) =>
-                void updateCampaignSettings({
-                  players: registry.filter((p) => p.id !== id),
-                })
+                void savePlayers(registry.filter((p) => p.id !== id))
               }
               onRemoveDevice={(id, fingerprint) =>
-                void updateCampaignSettings({
-                  players: withoutDevice(registry, id, fingerprint),
-                })
+                void savePlayers(withoutDevice(registry, id, fingerprint))
               }
             />
 

@@ -87,7 +87,7 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 
 Back up the folder like any other. Because every change is a small text file, it also suits git.
 
-Putting the folder in Dropbox, OneDrive, iCloud Drive or Google Drive works and is the simplest way to use the same campaign on two machines. Only edit on one machine at a time; sync clients that see two edits to the same file make a "conflicted copy" next to it, which the app ignores.
+You can keep the campaign folder in Dropbox, OneDrive, iCloud Drive or Google Drive. Edit on one machine at a time and let it finish syncing before switching. If a sync client creates a [conflicted copy](troubleshooting.md#the-folder-is-in-a-cloud-drive-and-i-see-a-conflicted-copy-file), reconcile the files before deleting or restoring that page.
 
 ## Editing files by hand
 

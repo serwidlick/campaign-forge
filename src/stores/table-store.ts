@@ -1,6 +1,7 @@
 import { applyDelta, livePlayerName } from "@/lib/table-live.js";
 import { create } from "zustand";
 
+import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { TableGames } from "@/lib/table-games.js";
 import { TableChat } from "@/lib/table-presence.js";
@@ -20,7 +21,7 @@ import type {
   TableCommand,
   TableSession,
 } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
 
 type Connection = "connected" | "reconnecting";
 
@@ -490,7 +491,13 @@ export const useTableStore = create<TableState>((set, get) => {
     },
 
     async leave() {
-      await detach(null);
+      // Only voluntary departures can wait. The host may close the table
+      // or revoke access while a save is still in flight.
+      const generation = loopGeneration;
+      const gm = get().session?.gm;
+      const saved = await (gm ? flushOpenEditors() : flushPlayerEditors());
+      if (saved && generation === loopGeneration && gm === get().session?.gm)
+        await detach(null);
     },
 
     clearError() {

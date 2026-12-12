@@ -11,15 +11,14 @@ use super::links::extract_links;
 use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rfc3339};
 use super::slug::slugify;
 
-/// Walks `elements/` and returns every element's metadata plus an id -> path index.
-pub fn scan(
+/// Visit the same set of live Markdown files for indexing and duplicate checks.
+fn visit(
     root: &Path,
-) -> Result<(Vec<super::TableEntry>, HashMap<String, PathBuf>), StorageError> {
+    mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
+) -> Result<(), StorageError> {
     let dir = root.join(ELEMENTS_DIR);
-    let mut summaries = Vec::new();
-    let mut index = HashMap::new();
     if !dir.is_dir() {
-        return Ok((summaries, index));
+        return Ok(());
     }
 
     for entry in WalkDir::new(&dir)
@@ -34,19 +33,7 @@ pub fn scan(
             continue;
         }
         match read(root, path) {
-            Ok(element) => {
-                // Two files with one id: a sync client's conflict copy
-                // ("npc (1).md", "npc-LAPTOP.md"). Keep the shorter name,
-                // which is the original in every client's naming scheme.
-                if let Some(other) = index.get(&element.meta.id) {
-                    if file_name_len(other) <= file_name_len(path) {
-                        continue;
-                    }
-                    summaries.retain(|s: &super::TableEntry| s.summary.meta.id != element.meta.id);
-                }
-                index.insert(element.meta.id.clone(), path.to_path_buf());
-                summaries.push(super::TableEntry::from(&element));
-            }
+            Ok(element) => inspect(path, element)?,
             Err(StorageError::InvalidFrontmatter { .. }) => {
                 // Skip files we cannot parse rather than failing the whole scan.
                 // The user may have a stray Markdown file in the folder.
@@ -55,6 +42,45 @@ pub fn scan(
             Err(other) => return Err(other),
         }
     }
+
+    Ok(())
+}
+
+/// The index only shows one path per ID. Before moving a file to or from
+/// trash, look for a second live copy even if the watcher hasn't run yet.
+pub fn check_unique(root: &Path, id: &str, current: Option<&Path>) -> Result<(), StorageError> {
+    visit(root, |path, element| {
+        if element.meta.id == id && current != Some(path) {
+            return Err(StorageError::InvalidInput(format!(
+                "Another file has this element's ID ({}). Reconcile the copies before deleting or restoring.",
+                element.meta.path
+            )));
+        }
+        if current == Some(path) && element.meta.id != id {
+            return Err(StorageError::Conflict(id.to_owned()));
+        }
+        Ok(())
+    })
+}
+
+/// Walks `elements/` and returns every element's metadata plus an id -> path index.
+pub fn scan(
+    root: &Path,
+) -> Result<(Vec<super::TableEntry>, HashMap<String, PathBuf>), StorageError> {
+    let mut summaries = Vec::new();
+    let mut index = HashMap::<String, PathBuf>::new();
+    visit(root, |path, element| {
+        // Prefer the shorter filename over a sync client's conflict copy.
+        if let Some(other) = index.get(&element.meta.id) {
+            if file_name_len(other) <= file_name_len(path) {
+                return Ok(());
+            }
+            summaries.retain(|s: &super::TableEntry| s.summary.meta.id != element.meta.id);
+        }
+        index.insert(element.meta.id.clone(), path.to_path_buf());
+        summaries.push(super::TableEntry::from(&element));
+        Ok(())
+    })?;
 
     summaries.sort_by(|a, b| {
         a.summary
@@ -205,12 +231,21 @@ pub fn save(root: &Path, path: &Path, input: SaveElementInput) -> Result<Element
 /// into that kind's folder, keeping its file name where free. Every other
 /// frontmatter key survives, so nothing is lost if the change is undone.
 /// Returns the element at its new path.
-pub fn change_kind(root: &Path, path: &Path, kind: &str) -> Result<Element, StorageError> {
+pub fn change_kind(
+    root: &Path,
+    path: &Path,
+    kind: &str,
+    base_version: &str,
+) -> Result<Element, StorageError> {
     let kind_slug = slugify(kind);
     if kind_slug.is_empty() {
         return Err(StorageError::InvalidInput("element kind is empty".into()));
     }
     let existing = read(root, path)?;
+    // Even a no-op returns a version the editor will use for its next save.
+    if existing.version != base_version {
+        return Err(StorageError::Conflict(existing.meta.id));
+    }
     if existing.meta.kind == kind_slug {
         return Ok(existing);
     }

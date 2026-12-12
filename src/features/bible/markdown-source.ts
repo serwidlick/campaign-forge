@@ -13,6 +13,10 @@ export function needsMarkdownSource(body: string): boolean {
       token.type === "table" ||
       token.type === "image" ||
       token.type === "html" ||
+      // The rich serializer strips <...> around destinations and always
+      // uses a three-backtick fence, even when the code contains one.
+      (token.type === "link" && /\s/.test(token.href)) ||
+      (token.type === "code" && /^[ \t]*`{3,}[ \t]*$/m.test(token.text)) ||
       (token.type === "list_item" && token.task)
     )
       source = true;

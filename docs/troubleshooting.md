@@ -45,7 +45,7 @@ Links point at ids, so a rename never breaks them. A link does break if the targ
 
 ## The folder is in a cloud drive and I see a "conflicted copy" file
 
-Two machines edited the same file before the sync finished. The app ignores the copy. Open both files in a text editor, merge by hand, and delete the copy.
+Two machines edited the same file before the sync finished. Campaign Forge shows one file per ID. It blocks deletion or restoration if another file with the same ID would remain in the campaign. Back up both files, compare their contents and sharing settings, then move the extra copy outside the campaign folder before retrying.
 
 ## Something else
 

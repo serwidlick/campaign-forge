@@ -4,9 +4,10 @@ import { loadModule } from "./load-module.mjs";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
-const { appendPlayerSection, shareDraft } = await loadModule(
-  "/src/features/bible/player-section.ts",
-);
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+const { appendPlayerSection, matchesSharedDraft, shareDraft } =
+  await loadModule("/src/features/bible/player-section.ts");
 test("the new section comes after every existing paragraph and is published with the draft", async () => {
   const editor = new Editor({
     element: null,
@@ -25,12 +26,82 @@ test("the new section comes after every existing paragraph and is published with
   await shareDraft(
     (patch) => Object.assign(pending.current, patch),
     true,
+    ["a"],
     async () => {
       writes.push(pending.current);
     },
   );
-  assert.deepEqual(writes, [{ name: "Updated", body, shared: true }]);
+  assert.deepEqual(writes, [
+    { name: "Updated", body, shared: true, audience: ["a"] },
+  ]);
   editor.destroy();
+});
+
+test("first publication includes the private page's recipients and the latest text", async () => {
+  const { storage, store } = await loadModule("/tests/store-fixture.mjs");
+  const page = {
+    id: "letter",
+    name: "Letter",
+    tags: [],
+    links: [],
+    body: "Draft",
+    version: "v1",
+  };
+  store.setState({ selected: page, selectedId: page.id });
+  const writes = [];
+  storage.saveElement = async ({ body, extra }) => {
+    const saved = { ...page, body, ...extra };
+    writes.push(saved);
+    return saved;
+  };
+  let pending = {};
+  const publish = (shared, ids) =>
+    shareDraft(
+      (patch) => Object.assign(pending, patch),
+      shared,
+      ids,
+      () => store.getState().saveElement(page.id, pending),
+    );
+  await publish(false, ["a"]);
+  assert.equal(writes[0].shared, false);
+  pending = { body: "For A alone" };
+  await publish(true, store.getState().selected.audience);
+  assert.deepEqual(
+    writes.filter((w) => w.shared),
+    [{ ...page, body: "For A alone", shared: true, audience: ["a"] }],
+  );
+  assert.ok(matchesSharedDraft(writes[1], "\nFor A alone\n", ["a"]));
+  assert.ok(!matchesSharedDraft(writes[1], "Draft", ["a"]));
+  for (const audience of [[], ["b"], ["a", "b"], undefined]) {
+    assert.ok(
+      !matchesSharedDraft({ ...writes[1], audience }, "For A alone", ["a"]),
+    );
+  }
+  await publish(true, []);
+  assert.ok(!("audience" in writes.at(-1)));
+});
+
+test("the picker allows private selection and never removes the last restriction implicitly", async () => {
+  const { AudiencePicker } = await loadModule(
+    "/src/features/table/AudiencePicker.tsx",
+  );
+  const render = (shared, value) =>
+    renderToStaticMarkup(
+      createElement(AudiencePicker, {
+        shared,
+        players: [
+          { id: "a", name: "Alice" },
+          { id: "b", name: "Bob" },
+        ],
+        value,
+        onChange: () => {},
+      }),
+    );
+  assert.match(render(false, ["a"]), /Share with <strong>Alice<\/strong>/);
+  assert.match(render(true, ["a"]), /<input[^>]*disabled[^>]*>Alice/);
+  assert.doesNotMatch(render(true, ["a", "b"]), /disabled/);
+  assert.doesNotMatch(render(true, ["removed"]), /Drop 1 removed/);
+  assert.match(render(true, ["a", "removed"]), /Drop 1 removed/);
 });
 test("the section indicator matches the host's heading rules", async () => {
   const { hasPlayersSection } = await loadModule(
