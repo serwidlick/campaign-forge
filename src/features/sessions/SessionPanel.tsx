@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 
 import {
   moveBeat,
@@ -98,6 +98,7 @@ export function SessionPanel({ element }: { element: Element }) {
     [flush],
   );
 
+  useEffect(() => registerEditorFlush(flush), [flush]);
   useEffect(() => () => flush(), [flush]);
 
   const [numberText, setNumberText] = useState(

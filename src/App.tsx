@@ -13,7 +13,8 @@ import { WebJoinScreen } from "@/features/table/WebJoinScreen";
 import { UpdateBanner } from "@/features/updates/UpdateBanner";
 import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 export default function App() {
@@ -31,6 +32,23 @@ export default function App() {
       if (!isMobile && !useTableStore.getState().session?.gm) void restore();
     });
   }, [restore, restoreTable]);
+
+  useEffect(() => {
+    if (!inTauri || isMobile) return;
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      // Fields such as tags and initiative commit their drafts on blur.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement) focused.blur();
+      if (
+        !(await flushOpenEditors()) &&
+        !window.confirm(
+          "Some edits could not be saved. Close and discard them?",
+        )
+      )
+        event.preventDefault();
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, []);
 
   // Edits to the campaign folder made elsewhere: a sync client (OneDrive,
   // Google Drive...), another program, a player at the table, or, for a GM

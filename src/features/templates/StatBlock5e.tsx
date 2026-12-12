@@ -2,7 +2,7 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { Element } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 
 import {
   ABILITIES,
@@ -71,6 +71,7 @@ export function StatBlock5e({ element }: { element: Element }) {
   useEffect(() => {
     flushRef.current = flush;
   });
+  useEffect(() => registerEditorFlush(() => flushRef.current()), []);
   useEffect(() => () => flushRef.current(), []);
 
   const cr = crInfo(sb.cr);

@@ -30,7 +30,7 @@ import { portraitOf } from "@/features/images/portrait-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 
 import {
   addCombatant,
@@ -75,6 +75,7 @@ export function EncounterPanel({ element }: { element: Element }) {
   const [data, setData] = useState<EncounterData>(() => readEncounter(element));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef(false);
+  const latest = useRef(data);
 
   const flush = useCallback(() => {
     if (timer.current) {
@@ -83,20 +84,19 @@ export function EncounterPanel({ element }: { element: Element }) {
     }
     if (!dirty.current) return;
     dirty.current = false;
-    setData((current) => {
-      void saveElement(element.id, {
-        status: current.status,
-        round: current.round,
-        turn: current.turn,
-        combatants: current.combatants,
-      });
-      return current;
+    const current = latest.current;
+    void saveElement(element.id, {
+      status: current.status,
+      round: current.round,
+      turn: current.turn,
+      combatants: current.combatants,
     });
   }, [saveElement, element.id]);
 
   const update = useCallback(
     (fn: (data: EncounterData) => EncounterData, immediate = false) => {
-      setData((current) => fn(current));
+      latest.current = fn(latest.current);
+      setData(latest.current);
       dirty.current = true;
       if (timer.current) clearTimeout(timer.current);
       if (immediate) flush();
@@ -105,6 +105,7 @@ export function EncounterPanel({ element }: { element: Element }) {
     [flush],
   );
 
+  useEffect(() => registerEditorFlush(flush), [flush]);
   useEffect(() => () => flush(), [flush]);
 
   // ---- Adding combatants ---------------------------------------------------
@@ -167,13 +168,14 @@ export function EncounterPanel({ element }: { element: Element }) {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     // Reorder live as the pointer passes rows; the save waits for the drop.
+    const current = latest.current;
+    const from = current.combatants.findIndex((c) => c.id === dragging);
+    const to = current.combatants.findIndex((c) => c.id === overId);
+    if (from < 0 || to < 0 || from === to) return;
+    if (timer.current) clearTimeout(timer.current);
+    latest.current = moveCombatant(current, from, to);
+    setData(latest.current);
     dirty.current = true;
-    setData((d) => {
-      const from = d.combatants.findIndex((c) => c.id === dragging);
-      const to = d.combatants.findIndex((c) => c.id === overId);
-      if (from < 0 || to < 0 || from === to) return d;
-      return moveCombatant(d, from, to);
-    });
   }
 
   function onDragEnd() {
