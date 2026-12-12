@@ -11,6 +11,8 @@ Most settings do not run on the Gregorian calendar, so Campaign Forge lets you d
 
 Every year has the same length. There are no leap years, which keeps date arithmetic exact and matches how most fantasy calendars are written.
 
+If a change would invalidate an event start or end date, a session or a journal date, the editor pauses saving and lists the affected entries. Adjust the month, choose **Cancel edit**, or open a listed entry to discard the pending change and correct its date before trying again.
+
 The calendar is stored in `campaign.json`, so it travels with the folder.
 
 ## In-world dates

@@ -245,6 +245,11 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
 
   /** Apply a saved element's metadata to every place it is shown. */
   const applySaved = (saved: Element) => {
+    // A cleared date is absent from the saved frontmatter. Reusing the old
+    // summary would bring that date back into validation and the timeline.
+    const summary: ElementSummary = { ...saved };
+    delete summary.body;
+    delete summary.version;
     const meta = {
       updatedAt: saved.updatedAt,
       links: saved.links,
@@ -261,18 +266,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             [saved.id]: { ...s.loaded[saved.id]!, ...meta },
           }
         : s.loaded,
-      elements: s.elements.map((e) =>
-        e.id === saved.id
-          ? {
-              ...e,
-              ...extraOf(saved),
-              name: saved.name,
-              tags: saved.tags,
-              updatedAt: saved.updatedAt,
-              links: saved.links,
-            }
-          : e,
-      ),
+      elements: s.elements.map((e) => (e.id === saved.id ? summary : e)),
     }));
   };
 
