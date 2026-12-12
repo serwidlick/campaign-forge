@@ -36,6 +36,9 @@ export default function App() {
   useEffect(() => {
     if (!inTauri || isMobile) return;
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      // Fields such as tags and initiative commit their drafts on blur.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement) focused.blur();
       if (
         !(await flushOpenEditors()) &&
         !window.confirm(

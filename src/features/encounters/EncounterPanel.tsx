@@ -168,13 +168,14 @@ export function EncounterPanel({ element }: { element: Element }) {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     // Reorder live as the pointer passes rows; the save waits for the drop.
+    const current = latest.current;
+    const from = current.combatants.findIndex((c) => c.id === dragging);
+    const to = current.combatants.findIndex((c) => c.id === overId);
+    if (from < 0 || to < 0 || from === to) return;
+    if (timer.current) clearTimeout(timer.current);
+    latest.current = moveCombatant(current, from, to);
+    setData(latest.current);
     dirty.current = true;
-    setData((d) => {
-      const from = d.combatants.findIndex((c) => c.id === dragging);
-      const to = d.combatants.findIndex((c) => c.id === overId);
-      if (from < 0 || to < 0 || from === to) return d;
-      return moveCombatant(d, from, to);
-    });
   }
 
   function onDragEnd() {

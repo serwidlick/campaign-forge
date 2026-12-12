@@ -44,4 +44,11 @@ test("drain drafts while the old main and side editors can still save", async (t
   await actions.select("a");
   assert.equal(store.getState().selected.id, "b");
   assert.equal(store.getState().selected.body, "draft");
+  storage.deleteElement = async () => {};
+  storage.listElements = storage.listTrash = async () => [];
+  storage.restoreElement = async (id) => make(id);
+  await actions.deleteElement("b");
+  await actions.restoreElement("b");
+  await actions.select("a");
+  assert.equal(store.getState().selected.id, "a");
 });

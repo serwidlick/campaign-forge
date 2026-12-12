@@ -562,6 +562,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       set({ error: null });
       try {
         await storage.deleteElement(id);
+        failedWrites.delete(id);
         await get().refreshElements();
         await get().refreshTrash();
         set((s) => {
