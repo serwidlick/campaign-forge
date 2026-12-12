@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * A D&D 5e character sheet, stored on a character element as `sheet`.
  * Derived numbers (modifiers, proficiency bonus, skill and save totals) are
@@ -171,7 +173,7 @@ export const CONDITIONS = [
 ];
 
 export function newId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 /** Levels taken in one class, and the subclass chosen for it (if any yet). */

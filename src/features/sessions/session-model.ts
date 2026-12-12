@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * Sessions and arcs are ordinary elements (kinds `session` and `arc`). Their
  * structured fields live in frontmatter next to `name` and `tags`; this module
@@ -78,7 +80,7 @@ export function readArc(e: Record<string, unknown>): ArcData {
 }
 
 export function newBeatId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 export function newBeat(role: BeatRole = "beat"): Beat {
