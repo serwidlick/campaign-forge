@@ -45,6 +45,13 @@ export function SessionPanel({ element }: { element: Element }) {
   const navigate = useCampaignStore((s) => s.navigate);
 
   const session = useMemo(() => readSession(element), [element]);
+  const encounters = useMemo(
+    () =>
+      elements
+        .filter((e) => e.type === "encounter")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [elements],
+  );
   const arcs = useMemo(
     () => elements.filter((e) => e.type === "arc"),
     [elements],
@@ -64,6 +71,7 @@ export function SessionPanel({ element }: { element: Element }) {
   const [beats, setBeats] = useState<Beat[]>(session.beats);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef(false);
+  const latest = useRef(beats);
 
   const flush = useCallback(() => {
     if (timer.current) {
@@ -72,15 +80,13 @@ export function SessionPanel({ element }: { element: Element }) {
     }
     if (!dirty.current) return;
     dirty.current = false;
-    setBeats((current) => {
-      void saveElement(element.id, { beats: current });
-      return current;
-    });
+    void saveElement(element.id, { beats: latest.current });
   }, [saveElement, element.id]);
 
   const update = useCallback(
     (fn: (beats: Beat[]) => Beat[], immediate = false) => {
-      setBeats((current) => fn(current));
+      latest.current = fn(latest.current);
+      setBeats(latest.current);
       dirty.current = true;
       if (timer.current) clearTimeout(timer.current);
       if (immediate) {
@@ -217,6 +223,20 @@ export function SessionPanel({ element }: { element: Element }) {
             <BeatRow
               key={beat.id}
               beat={beat}
+              encounters={encounters}
+              onOpen={(id, pane) => {
+                flush();
+                void navigate(id, { pane });
+              }}
+              onLink={(encounterId) =>
+                update(
+                  (list) =>
+                    list.map((b) =>
+                      b.id === beat.id ? { ...b, encounterId } : b,
+                    ),
+                  true,
+                )
+              }
               index={i}
               isFirst={i === 0}
               isLast={i === beats.length - 1}
@@ -244,6 +264,9 @@ export function SessionPanel({ element }: { element: Element }) {
 }
 
 function BeatRow({
+  encounters,
+  onOpen,
+  onLink,
   beat,
   index,
   isFirst,
@@ -254,6 +277,9 @@ function BeatRow({
   onDelete,
 }: {
   beat: Beat;
+  encounters: { id: string; name: string }[];
+  onOpen: (id: string, pane: boolean) => void;
+  onLink: (id: string | undefined) => void;
   index: number;
   isFirst: boolean;
   isLast: boolean;
@@ -262,6 +288,7 @@ function BeatRow({
   onMove: (delta: -1 | 1) => void;
   onDelete: () => void;
 }) {
+  const linked = encounters.find((e) => e.id === beat.encounterId);
   const accent =
     beat.role === "encounter"
       ? "border-l-red-400/70"
@@ -346,6 +373,37 @@ function BeatRow({
           <Trash2 size={13} />
         </button>
       </div>
+      {(encounters.length > 0 || beat.encounterId) && (
+        <div className="ml-9 mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label={`Encounter for beat ${index + 1}`}
+            className="max-w-full rounded border border-ink-700 bg-ink-900 px-1 py-1 text-ink-300"
+            value={beat.encounterId ?? ""}
+            onChange={(e) => onLink(e.target.value || undefined)}
+          >
+            <option value="">No linked encounter</option>
+            {beat.encounterId && !linked && (
+              <option disabled value={beat.encounterId}>
+                Encounter unavailable
+              </option>
+            )}
+            {encounters.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
+          {linked && (
+            <button
+              type="button"
+              className="text-ember-400 hover:underline"
+              onClick={(e) => onOpen(linked.id, e.ctrlKey || e.metaKey)}
+            >
+              Open encounter →
+            </button>
+          )}
+        </div>
+      )}
       <textarea
         value={beat.notes}
         onChange={(e) => onChange({ notes: e.target.value })}
