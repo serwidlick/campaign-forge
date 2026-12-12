@@ -541,7 +541,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         set((s) => {
           const loaded = { ...s.loaded };
           delete loaded[id];
+          const saveStates = { ...s.saveStates };
+          const conflicts = { ...s.conflicts };
+          delete saveStates[id];
+          delete conflicts[id];
           return {
+            saveStates,
+            conflicts,
             selectedId: s.selectedId === id ? null : s.selectedId,
             selected: s.selectedId === id ? null : s.selected,
             paneIds: s.paneIds.filter((p) => p !== id),

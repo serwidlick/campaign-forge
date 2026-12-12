@@ -27,3 +27,16 @@ test("a failed save stays unsaved until a successful retry", async () => {
   await store.getState().saveElement("a", {});
   assert.equal(store.getState().saveStates.a, undefined);
 });
+test("a restored page does not inherit failed or conflicted draft status", async () => {
+  store.setState({
+    saveStates: { a: "failed", b: "failed" },
+    conflicts: { a: true, b: true },
+  });
+  storage.deleteElement = async () => {};
+  storage.listElements = storage.listTrash = async () => [];
+  storage.restoreElement = async (id) => ({ id });
+  await store.getState().deleteElement("a");
+  await store.getState().restoreElement("a");
+  assert.deepEqual(store.getState().saveStates, { b: "failed" });
+  assert.deepEqual(store.getState().conflicts, { b: true });
+});
