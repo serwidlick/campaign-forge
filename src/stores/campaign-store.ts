@@ -79,7 +79,7 @@ interface CampaignState {
   /** Open in a side column (`pane: true`) or the main column. */
   navigate: (id: string, opts?: { pane?: boolean }) => Promise<void>;
   openInPane: (id: string) => Promise<void>;
-  closePane: (id: string) => void;
+  closePane: (id: string) => Promise<void>;
   /** Swap a side column with the main column. */
   promotePane: (id: string) => Promise<void>;
 
@@ -160,6 +160,31 @@ const savesInFlight = new Map<string, number>();
 /** Editors holding typed changes not yet handed to `saveElement`. */
 const editing = new Set<string>();
 
+const editorFlushes = new Set<() => void>();
+const failedWrites = new Set<string>();
+
+export function registerEditorFlush(flush: () => void) {
+  editorFlushes.add(flush);
+  return () => {
+    editorFlushes.delete(flush);
+  };
+}
+
+/** Flush synchronously while each panel still owns its element, then wait for
+ * queued writes. A slow disk can leave time for another edit during the wait. */
+export async function flushOpenEditors(): Promise<boolean> {
+  for (;;) {
+    for (const flush of editorFlushes) flush();
+    const writes = Array.from(savesInFlight.keys(), (id) => saveChains.get(id));
+    if (!writes.length) break;
+    await Promise.all(writes);
+  }
+  const state = useCampaignStore.getState();
+  return [state.selected?.id, ...state.paneIds].every(
+    (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
+  );
+}
+
 function busyWith(id: string): boolean {
   return editing.has(id) || (savesInFlight.get(id) ?? 0) > 0;
 }
@@ -197,8 +222,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         });
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
+        failedWrites.delete(id);
         applySaved(saved);
       } catch (err) {
+        failedWrites.add(id);
         const message = errorMessage(err);
         if (isConflictError(message)) {
           set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
@@ -368,6 +395,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     closeCampaign() {
       // The Rust side keeps its state until another campaign is opened; that
       // is fine because every command checks the open campaign explicitly.
+      failedWrites.clear();
       set({
         campaign: null,
         elements: [],
@@ -390,6 +418,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async select(id) {
+      if (!(await flushOpenEditors())) return;
       if (!id) {
         set({ selectedId: null, selected: null });
         persistLayout();
@@ -404,6 +433,12 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       try {
         const selected = await storage.readElement(id);
         // Ignore a stale response if the user has already moved on.
+        if (get().selectedId !== id) return;
+        if (!(await flushOpenEditors())) {
+          if (get().selectedId === id)
+            set({ selectedId: get().selected?.id ?? null });
+          return;
+        }
         if (get().selectedId === id) set({ selected });
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -416,6 +451,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async openInPane(id) {
+      if (!(await flushOpenEditors())) return;
       const { selectedId, paneIds } = get();
       // Already the main column, or already open beside: nothing to do.
       if (selectedId === id || paneIds.includes(id)) return;
@@ -429,7 +465,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       await loadPane(id);
     },
 
-    closePane(id) {
+    async closePane(id) {
+      if (!(await flushOpenEditors())) return;
       set((s) => {
         const loaded = { ...s.loaded };
         delete loaded[id];
@@ -439,6 +476,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async promotePane(id) {
+      if (!(await flushOpenEditors())) return;
       const { selectedId, paneIds, loaded, selected } = get();
       if (!paneIds.includes(id)) return;
       const promoted = loaded[id];
@@ -467,6 +505,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async createElement(kind, name, extra) {
+      if (!(await flushOpenEditors())) return null;
       set({ error: null });
       try {
         // New elements start from the ruleset's template for their kind:
@@ -487,8 +526,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        set({ selectedId: element.id, selected: element });
-        persistLayout();
+        if (await flushOpenEditors()) {
+          set({ selectedId: element.id, selected: element });
+          persistLayout();
+        }
         return element;
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -554,6 +595,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         const element = await storage.restoreElement(id);
         await get().refreshElements();
         await get().refreshTrash();
+        if (!(await flushOpenEditors())) return;
         set({ selectedId: element.id, selected: element });
         persistLayout();
       } catch (err) {
@@ -657,6 +699,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       });
       if (keep === "theirs") {
         await get().reloadElement(id);
+        failedWrites.delete(id);
       } else {
         await writeShown(id, true);
         await get().refreshElements();

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { characterRoleOf, type Element } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 import { playersOf } from "@/features/table/players-model";
 
 import {
@@ -146,6 +146,10 @@ export function CharacterSheet5e({
   useEffect(() => {
     flushRef.current = flush;
   });
+  useEffect(
+    () => (onSave ? undefined : registerEditorFlush(() => flushRef.current())),
+    [onSave],
+  );
   useEffect(() => () => flushRef.current(), []);
 
   /** Replaces one class row, keeping the mirrors and slots in step. */

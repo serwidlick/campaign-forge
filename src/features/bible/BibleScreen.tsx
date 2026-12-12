@@ -64,7 +64,7 @@ import {
   type ListFilter,
   type SearchHit,
 } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementEditorFor } from "./ElementEditorFor";
@@ -467,7 +467,8 @@ export function BibleScreen() {
             <header className="border-b border-ink-800 px-3 py-3">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (!(await flushOpenEditors())) return;
                   if (remoteGm) {
                     void leaveTable();
                     return;

@@ -21,7 +21,11 @@ import {
   type Element,
   type ElementSummary,
 } from "@/lib/types";
-import { useCampaignStore, type ElementPatch } from "@/stores/campaign-store";
+import {
+  registerEditorFlush,
+  useCampaignStore,
+  type ElementPatch,
+} from "@/stores/campaign-store";
 import {
   PLAYERS_HEADING,
   hasPlayersSection,
@@ -157,7 +161,8 @@ export function ElementEditor({ element, panel }: Props) {
     setStatus("saved");
   }
 
-  // Flush on unmount (element switch, campaign close, window close).
+  useEffect(() => registerEditorFlush(flush), [flush]);
+  // Also flush when switching views without changing selection.
   useEffect(() => () => void flush(), [flush]);
 
   // Ctrl/Cmd held turns element links into clickable links.

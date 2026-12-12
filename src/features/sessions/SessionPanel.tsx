@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 
 import {
   moveBeat,
@@ -64,6 +64,7 @@ export function SessionPanel({ element }: { element: Element }) {
   const [beats, setBeats] = useState<Beat[]>(session.beats);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef(false);
+  const latest = useRef(beats);
 
   const flush = useCallback(() => {
     if (timer.current) {
@@ -72,15 +73,13 @@ export function SessionPanel({ element }: { element: Element }) {
     }
     if (!dirty.current) return;
     dirty.current = false;
-    setBeats((current) => {
-      void saveElement(element.id, { beats: current });
-      return current;
-    });
+    void saveElement(element.id, { beats: latest.current });
   }, [saveElement, element.id]);
 
   const update = useCallback(
     (fn: (beats: Beat[]) => Beat[], immediate = false) => {
-      setBeats((current) => fn(current));
+      latest.current = fn(latest.current);
+      setBeats(latest.current);
       dirty.current = true;
       if (timer.current) clearTimeout(timer.current);
       if (immediate) {
@@ -92,6 +91,7 @@ export function SessionPanel({ element }: { element: Element }) {
     [flush],
   );
 
+  useEffect(() => registerEditorFlush(flush), [flush]);
   useEffect(() => () => flush(), [flush]);
 
   const [numberText, setNumberText] = useState(
