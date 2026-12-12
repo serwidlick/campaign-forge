@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { useSettingWriter } from "@/features/campaign/use-setting-writer";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { WorldDatePicker } from "./WorldDatePicker";
@@ -27,9 +28,7 @@ const AUTOSAVE_MS = 500;
  */
 export function CalendarSettings({ onClose }: { onClose: () => void }) {
   const campaign = useCampaignStore((s) => s.campaign);
-  const updateCampaignSettings = useCampaignStore(
-    (s) => s.updateCampaignSettings,
-  );
+  const saveCalendar = useSettingWriter("calendar", campaign);
   const initial = useMemo(() => calendarOf(campaign), [campaign]);
 
   const [draft, setDraft] = useState<Calendar>(initial);
@@ -57,8 +56,8 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
       return;
     if (invalidCalendarDates(next, useCampaignStore.getState().elements).length)
       return;
-    void updateCampaignSettings({ calendar: next });
-  }, [updateCampaignSettings]);
+    saveCalendar(next);
+  }, [saveCalendar]);
 
   function update(fn: (c: Calendar) => Calendar) {
     const next = fn(latest.current);

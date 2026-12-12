@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { characterRoleOf, type Element } from "@/lib/types";
 import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 import { playersOf } from "@/features/table/players-model";
+import { createPlayerSave } from "@/features/player/player-saves";
 
 import {
   hitDiceText,
@@ -68,9 +69,12 @@ export function CharacterSheet5e({
   const saveElement = useCampaignStore((s) => s.saveElement);
   const campaign = useCampaignStore((s) => s.campaign);
   const registry = playersOf(campaign);
-  const [sheet, setSheet] = useState<Sheet5e>(
+  const [draft, setSheet] = useState<Sheet5e>(
     () => readSheet5e(element.sheet) ?? EMPTY_SHEET,
   );
+  // A spectator has no draft. Follow host changes even when the same
+  // character stays open across several updates.
+  const sheet = readOnly ? (readSheet5e(element.sheet) ?? EMPTY_SHEET) : draft;
   // The newest sheet, kept outside React state so a flush can read it at any
   // moment, including while the component unmounts: a state update there is
   // ignored, and a save routed through one would be lost. The editor remounts
@@ -81,7 +85,7 @@ export function CharacterSheet5e({
   const dirty = useRef(false);
 
   const baseVersion = useRef(element.version ?? "");
-  const inFlight = useRef(false);
+  const [playerSave] = useState(() => createPlayerSave(AUTOSAVE_MS));
   const acknowledgedFrom = useRef<string | undefined | null>(null);
   const [saveError, setSaveError] = useState("");
   const [pending, setPending] = useState(false);
@@ -92,15 +96,31 @@ export function CharacterSheet5e({
   }
 
   function update(fn: (s: Sheet5e) => Sheet5e) {
-    if (onSave && !dirty.current && !inFlight.current) {
+    if (onSave && !playerSave.busy()) {
       // The rendered host copy is the base for a new editing session.
       if (acknowledgedFrom.current !== element.version)
         baseVersion.current = element.version ?? "";
       latest.current = sheet;
     }
     latest.current = fn(latest.current);
-    if (onSave) setPending(true);
     setSheet(latest.current);
+    if (onSave) {
+      setPending(true);
+      playerSave.queue(async () => {
+        try {
+          const saved = await onSave(latest.current, baseVersion.current);
+          acknowledgedFrom.current = element.version;
+          baseVersion.current = saved.version ?? "";
+          setSaveError("");
+          if (!playerSave.queued()) setPending(false);
+          return true;
+        } catch (err) {
+          setSaveError(String(err));
+          return false;
+        }
+      });
+      return;
+    }
     dirty.current = true;
     if (timer.current) clearTimeout(timer.current);
     // Through the ref so the save sees the element as it is at flush time.
@@ -112,44 +132,25 @@ export function CharacterSheet5e({
       clearTimeout(timer.current);
       timer.current = null;
     }
-    if (!dirty.current || inFlight.current) return;
+    if (!dirty.current) return;
     dirty.current = false;
-    const s = latest.current;
-    if (onSave) {
-      inFlight.current = true;
-      void onSave(s, baseVersion.current)
-        .then((saved) => {
-          acknowledgedFrom.current = element.version;
-          baseVersion.current = saved.version ?? "";
-          inFlight.current = false;
-          setSaveError("");
-          if (dirty.current) flushRef.current();
-          else setPending(false);
-        })
-        .catch((err: unknown) => {
-          inFlight.current = false;
-          dirty.current = true;
-          setSaveError(String(err));
-        });
-    } else {
-      // The role used to live inside the sheet. Writing it at the top level
-      // here means a pre-split character keeps its role once its sheet is
-      // saved without the old nested field.
-      void saveElement(element.id, {
-        sheet: s,
-        role: characterRoleOf(element),
-      });
-    }
+    // Preserve the role of older characters whose role lived inside the sheet.
+    void saveElement(element.id, {
+      sheet: latest.current,
+      role: characterRoleOf(element),
+    });
   }
 
   const flushRef = useRef(flush);
   useEffect(() => {
     flushRef.current = flush;
   });
-  useEffect(
-    () => (onSave ? undefined : registerEditorFlush(() => flushRef.current())),
-    [onSave],
-  );
+  const owned = !!onSave;
+  useEffect(() => {
+    if (readOnly) return;
+    if (owned) return playerSave.register();
+    return registerEditorFlush(() => flushRef.current());
+  }, [owned, playerSave, readOnly]);
   useEffect(() => () => flushRef.current(), []);
 
   /** Replaces one class row, keeping the mirrors and slots in step. */
@@ -383,13 +384,13 @@ export function CharacterSheet5e({
       {saveError && (
         <div role="alert" className="text-sm text-ember-300">
           Sheet not saved. {saveError}{" "}
-          <button type="button" onClick={() => flushRef.current()}>
+          <button type="button" onClick={playerSave.retry}>
             Retry
           </button>{" "}
           <button
             type="button"
             onClick={() => {
-              dirty.current = false;
+              playerSave.discard();
               latest.current = readSheet5e(element.sheet) ?? EMPTY_SHEET;
               setSheet(latest.current);
               baseVersion.current = element.version ?? "";

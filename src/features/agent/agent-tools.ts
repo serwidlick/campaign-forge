@@ -432,7 +432,13 @@ const deleteElement: AgentTool = {
     const parsed = DeleteInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const name = nameOf(parsed.data.id);
-    await useCampaignStore.getState().deleteElement(parsed.data.id);
+    const deleted = await useCampaignStore
+      .getState()
+      .deleteElement(parsed.data.id);
+    if (!deleted)
+      return (
+        useCampaignStore.getState().error ?? "The element was not deleted."
+      );
     return `Deleted "${name}" (${parsed.data.id}). It can be restored from Recently deleted.`;
   },
 };

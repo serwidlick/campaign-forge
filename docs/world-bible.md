@@ -29,7 +29,7 @@ Everything saves itself a moment after you stop typing. The small word next to t
 
 The body is a rich-text editor that reads and writes Markdown. Headings, lists, bold, italics, quotes, code and links all round-trip to the file, so you can also edit the file in any text editor and the app picks the change up.
 
-Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**. Edit the text directly to keep those parts intact. The following shortcuts apply to the rich editor.
+Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact. The following shortcuts apply to the rich editor.
 
 - Type **@** and start typing a name to link another element. The link is stored as `[Name](cf://element/<id>)`.
 - Ctrl+click a link to open it beside the current element, Alt+click to open it here.

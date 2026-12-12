@@ -137,7 +137,9 @@ The **Players** section of the hosting panel lists everyone with their devices. 
 
 ## Only for some players
 
-A shared element normally goes to everyone at the table. The shared strip under its header has a **Visible to** dropdown: tick players and only they receive it; the rest never see it exists. That makes private letters, a secret the rogue found, or a faction briefing straightforward. The player preview has a **Previewing as** selector so you can check each person's view.
+A shared element normally goes to everyone at the table. For a private letter, choose the recipients under **Share with** while the page is still private. Then click **Private** to share it or **Share and show** to offer it to those players straight away. Only the selected players receive the page.
+
+Once shared, the dropdown reads **Visible to** and changes apply immediately. To remove the last recipient, make the page private or select another player first. Choose **Everyone at the table** explicitly to share with everyone. The player preview has a **Previewing as** selector so you can check each person's view.
 
 ## Your own character
 

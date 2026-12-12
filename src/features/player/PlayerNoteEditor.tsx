@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import type { Element, NoteInput } from "@/lib/types";
 
+import { afterPlayerSaves, createPlayerSave } from "./player-saves";
+
 const AUTOSAVE_MS = 600;
 
 const FIELD =
@@ -53,45 +55,32 @@ export function PlayerNoteEditor({
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // The newest draft lives outside React state too, so a flush can read it
-  // at any moment, including while the component unmounts.
-  const latest = useRef(draft);
-  const dirty = useRef(false);
-  const saving = useRef(false);
+  const [save] = useState(() => createPlayerSave(AUTOSAVE_MS));
   const version = useRef(element.version);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => save.register(), [save]);
 
   // The GM's copy arriving (after our own save, or an edit of theirs) is
   // adopted only while nothing is typed here, so a draft is never lost.
+  const [seen, setSeen] = useState(element);
+  if (seen !== element) {
+    setSeen(element);
+    if (status === "saved") setDraft(draftOf(element));
+  }
   useEffect(() => {
-    version.current = element.version;
-    if (dirty.current || saving.current) return;
-    const next = draftOf(element);
-    latest.current = next;
-    setDraft(next);
-  }, [element]);
+    if (!save.busy()) version.current = element.version;
+  }, [element, save]);
 
   function update(patch: Partial<Draft>) {
-    latest.current = { ...latest.current, ...patch };
-    setDraft(latest.current);
-    dirty.current = true;
+    const next = { ...draft, ...patch };
+    setDraft(next);
     setStatus("unsaved");
     if (patch.name !== undefined) onNameChange?.(patch.name);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => flushRef.current(), AUTOSAVE_MS);
+    save.queue(() => flush(next));
   }
 
-  async function flush() {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current || saving.current) return;
-    dirty.current = false;
-    saving.current = true;
+  async function flush(d: Draft) {
     setStatus("saving");
     setError(null);
-    const d = latest.current;
     try {
       const saved = await onSave({
         name: d.name,
@@ -100,12 +89,9 @@ export function PlayerNoteEditor({
         baseVersion: version.current,
       });
       version.current = saved.version;
-      saving.current = false;
-      if (dirty.current) void flushRef.current();
-      else setStatus("saved");
+      if (!save.queued()) setStatus("saved");
+      return true;
     } catch (err) {
-      saving.current = false;
-      dirty.current = true;
       setStatus("failed");
       const text = err instanceof Error ? err.message : String(err);
       setError(
@@ -113,22 +99,16 @@ export function PlayerNoteEditor({
           ? "The note changed on the GM's side. Retry to save your version over it."
           : `Could not save: ${text}`,
       );
+      return false;
     }
   }
-
-  const flushRef = useRef(flush);
-  useEffect(() => {
-    flushRef.current = flush;
-  });
-  useEffect(() => () => void flushRef.current(), []);
 
   async function handleDelete() {
     setConfirming(false);
     setDeleting(true);
-    dirty.current = false;
     try {
-      await onDelete();
-      onDeleted();
+      if (await afterPlayerSaves(onDelete)) onDeleted();
+      else setDeleting(false);
     } catch (err) {
       setDeleting(false);
       setError(
@@ -154,17 +134,37 @@ export function PlayerNoteEditor({
                 : "Unsaved"}
         </span>
         {status === "failed" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void flushRef.current()}
-          >
-            Retry
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                version.current = element.version;
+                save.retry();
+              }}
+            >
+              Retry
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                save.discard();
+                version.current = element.version;
+                setDraft(draftOf(element));
+                onNameChange?.(element.name);
+                setStatus("saved");
+                setError(null);
+              }}
+            >
+              Discard draft and use host copy
+            </Button>
+          </>
         )}
       </div>
 
       <input
+        disabled={deleting}
         value={draft.name}
         onChange={(e) => update({ name: e.target.value })}
         placeholder="Title"
@@ -172,6 +172,7 @@ export function PlayerNoteEditor({
         className={`${FIELD} font-serif text-lg font-semibold`}
       />
       <textarea
+        disabled={deleting}
         value={draft.body}
         onChange={(e) => update({ body: e.target.value })}
         placeholder="Write here. Markdown works: # headings, - lists, **bold**."
@@ -183,6 +184,7 @@ export function PlayerNoteEditor({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          disabled={deleting}
           onClick={() => update({ shared: !draft.shared })}
           aria-pressed={draft.shared}
           className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${

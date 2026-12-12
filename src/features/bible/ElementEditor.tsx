@@ -43,7 +43,11 @@ import {
   type MentionState,
 } from "./element-mention";
 import { storage, errorMessage } from "@/lib/tauri";
-import { appendPlayerSection, shareDraft } from "./player-section";
+import {
+  appendPlayerSection,
+  matchesSharedDraft,
+  shareDraft,
+} from "./player-section";
 import { MentionPopup } from "./MentionPopup";
 
 const AUTOSAVE_MS = 600;
@@ -86,6 +90,7 @@ export function ElementEditor({ element, panel }: Props) {
    * so switching elements drops the question on its own.
    */
   const [confirmingFor, setConfirmingFor] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const confirmingDelete = confirmingFor === element.id;
   const setConfirmingDelete = (on: boolean) =>
     setConfirmingFor(on ? element.id : null);
@@ -151,17 +156,18 @@ export function ElementEditor({ element, panel }: Props) {
       return;
     }
     const body = pending.current.body ?? element.body;
-    await shareDraft(queue, true, flush);
+    await shareDraft(queue, true, audience, flush);
     const state = useCampaignStore.getState();
-    if (state.conflicts[element.id]) return;
+    if (
+      state.conflicts[element.id] ||
+      state.saveStates[element.id] === "failed"
+    )
+      return;
     try {
       const saved = await storage.readElement(element.id);
-      // The file writer adds a blank line after frontmatter and a final newline.
-      const content = (value: string) =>
-        value.replace(/^[\r\n]+|[\r\n]+$/g, "");
-      if (saved.shared !== true || content(saved.body) !== content(body)) {
+      if (!matchesSharedDraft(saved, body, audience)) {
         state.setError(
-          "The latest draft has not been shared. Check the saved page before showing it.",
+          "Check the saved page and recipients before showing it. They differ from the latest draft.",
         );
         return;
       }
@@ -284,8 +290,13 @@ export function ElementEditor({ element, panel }: Props) {
 
   async function handleDelete() {
     setConfirmingDelete(false);
-    pending.current = {};
-    await deleteElement(element.id);
+    // Don't accept fresh typing after the final flush on a slow host.
+    setDeleting(true);
+    try {
+      await deleteElement(element.id);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   // Clicking anywhere else drops the question.
@@ -297,7 +308,7 @@ export function ElementEditor({ element, panel }: Props) {
   }, [confirmingDelete]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" inert={deleting} aria-busy={deleting}>
       <header className="flex items-start gap-4 border-b border-ink-800 px-6 py-4">
         <PortraitPicker element={element} />
         <div className="min-w-0 flex-1">
@@ -326,7 +337,7 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void shareDraft(queue, !shared, flush)}
+            onClick={() => void shareDraft(queue, !shared, audience, flush)}
             aria-pressed={shared}
             title={
               shared
@@ -353,8 +364,8 @@ export function ElementEditor({ element, panel }: Props) {
                   : showing
                     ? "Players have been offered this. Click to stop showing it."
                     : shared
-                      ? "Offer this to every player: they get a bar with Look and Not now"
-                      : "Share this and open it on every player's screen"
+                      ? "Offer this page to its audience"
+                      : "Share this page and offer it to its audience"
               }
               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
                 showing
@@ -449,52 +460,39 @@ export function ElementEditor({ element, panel }: Props) {
         </div>
       )}
 
-      {!shared && !playersSection && (
-        <div className="border-b border-ink-800 px-6 py-1.5 text-xs text-ink-400">
-          Sharing will reveal the whole body.{" "}
-          <button
-            type="button"
-            onClick={insertPlayersSection}
-            className="text-ember-300 underline"
-          >
-            Add a {PLAYERS_HEADING} section
-          </button>
-        </div>
-      )}
-      {shared && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ember-500/20 bg-ember-500/5 px-6 py-1.5 text-[11px] text-ember-200/90">
-          <AudiencePicker
-            players={registry}
-            value={audience}
-            onChange={(ids) =>
-              void saveElement(element.id, {
-                audience: ids.length ? ids : undefined,
-              })
-            }
-          />
-          <span className="text-ember-500/50">·</span>
-          {playersSection ? (
-            <>
-              Players see only the <strong>{PLAYERS_HEADING}</strong> section.
-              Everything else here is yours.
-            </>
-          ) : (
-            <>
-              Players see everything in this element.
-              <button
-                type="button"
-                onClick={insertPlayersSection}
-                className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
-              >
-                Add a {PLAYERS_HEADING} section
-              </button>
-              <span className="text-ember-200/60">
-                and only that part goes to them.
-              </span>
-            </>
-          )}
-        </div>
-      )}
+      <div
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
+      >
+        <AudiencePicker
+          shared={shared}
+          players={registry}
+          value={audience}
+          onChange={(ids) => void shareDraft(queue, shared, ids, flush)}
+        />
+        <span className="text-ember-500/50">·</span>
+        {playersSection ? (
+          <>
+            {shared ? "Players see" : "Sharing will reveal"} only the{" "}
+            <strong>{PLAYERS_HEADING}</strong> section.
+          </>
+        ) : (
+          <>
+            {shared
+              ? "Players see the whole body."
+              : "Sharing will reveal the whole body."}
+            <button
+              type="button"
+              onClick={insertPlayersSection}
+              className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
+            >
+              Add a {PLAYERS_HEADING} section
+            </button>
+            <span className="text-ember-200/60">
+              and only that part goes to them.
+            </span>
+          </>
+        )}
+      </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
         {panel && <div className="mx-auto mb-8 max-w-3xl">{panel}</div>}

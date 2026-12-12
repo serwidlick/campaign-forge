@@ -8,9 +8,9 @@ use tauri::{AppHandle, State};
 
 use crate::pdf::{self, PdfText};
 use crate::storage::{
-    AppState, CampaignMeta, Conversation, ConversationSummary, Element, ElementSummary, Extra,
-    ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, SaveElementInput,
-    SearchHit, StorageError, TrashedElement,
+    AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
+    ElementSummary, Extra, ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES,
+    SaveElementInput, SearchHit, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -64,24 +64,12 @@ pub fn get_campaign(state: State<'_, AppState>) -> CommandResult<Option<Campaign
     Ok(state.current_campaign())
 }
 
-/// `system` keeps the current value when omitted; `clear_system: true`
-/// removes it (JSON cannot express a nested option).
 #[tauri::command]
-pub fn update_campaign(
+pub fn patch_campaign(
     state: State<'_, AppState>,
-    name: Option<String>,
-    system: Option<String>,
-    clear_system: Option<bool>,
-    extra: Option<Extra>,
+    input: CampaignPatch,
 ) -> CommandResult<CampaignMeta> {
-    let system = if clear_system == Some(true) {
-        Some(None)
-    } else {
-        system.map(Some)
-    };
-    state
-        .update_campaign(name, system, extra)
-        .map_err(to_command_error)
+    state.patch_campaign(input).map_err(to_command_error)
 }
 
 #[tauri::command]
@@ -137,13 +125,14 @@ pub fn save_element(state: State<'_, AppState>, input: SaveElementInput) -> Comm
 }
 
 #[tauri::command]
-pub fn change_element_kind(
+pub fn change_element_kind_checked(
     state: State<'_, AppState>,
     id: String,
     kind: String,
+    base_version: String,
 ) -> CommandResult<Element> {
     state
-        .change_element_kind(&id, &kind)
+        .change_element_kind(&id, &kind, &base_version)
         .map_err(to_command_error)
 }
 
