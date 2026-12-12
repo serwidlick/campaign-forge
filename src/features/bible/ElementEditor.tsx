@@ -26,6 +26,7 @@ import {
   PLAYERS_HEADING,
   hasPlayersSection,
 } from "@/features/player/player-model";
+import { needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
@@ -174,6 +175,14 @@ export function ElementEditor({ element, panel }: Props) {
     };
   }, []);
 
+  const [source, setSource] = useState(() =>
+    needsMarkdownSource(element.body) ? element.body : null,
+  );
+  function updateSource(body: string) {
+    setSource(body);
+    queue({ body });
+  }
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -190,7 +199,7 @@ export function ElementEditor({ element, panel }: Props) {
         keyHandler: mentionKeysRef,
       }),
     ],
-    content: element.body,
+    content: source === null ? element.body : "",
     contentType: "markdown",
     editorProps: {
       attributes: { class: "tiptap", spellcheck: "true" },
@@ -230,6 +239,15 @@ export function ElementEditor({ element, panel }: Props) {
 
   /** Puts a "Players know" heading at the top with a placeholder line. */
   function insertPlayersSection() {
+    if (source !== null) {
+      updateSource(
+        source +
+          "\n\n## " +
+          PLAYERS_HEADING +
+          "\n\nWhat the party has learned so far.\n",
+      );
+      return;
+    }
     if (!editor) return;
     editor
       .chain()
@@ -443,7 +461,23 @@ export function ElementEditor({ element, panel }: Props) {
       <div className="flex-1 overflow-y-auto px-8 py-6">
         {panel && <div className="mx-auto mb-8 max-w-3xl">{panel}</div>}
         <div className={`mx-auto max-w-3xl ${linkMode ? "link-mode" : ""}`}>
-          <EditorContent editor={editor} />
+          {source === null ? (
+            <EditorContent editor={editor} />
+          ) : (
+            <label className="block space-y-2">
+              <span className="block text-xs text-ink-400">
+                Markdown source preserves formatting the rich editor cannot
+                display.
+              </span>
+              <textarea
+                value={source}
+                aria-label="Markdown source"
+                onChange={(event) => updateSource(event.target.value)}
+                rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
+                className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
+              />
+            </label>
+          )}
         </div>
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (
