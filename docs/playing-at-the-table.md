@@ -53,19 +53,19 @@ The table is announced on the local network with mDNS, the same mechanism printe
 
 ## Controlling TVs and projectors
 
-Connect up to eight TVs or projectors on the same network. Each needs a browser. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
+Connect up to eight TVs or projectors on the same network. Use the installed app on a computer or compatible Android TV, or open a browser on the display. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
 
 ### Pair each screen
 
 1. Open **Scenes** and choose **Connect a screen** below the canvas. If you haven’t started a table, confirm hosting here. The table starts unlisted unless you choose to broadcast it. Your scene stays private and your draft stays open. If you’re already hosting, you can also start pairing from **Manage screens** in the Table panel.
-2. On the TV, open the displayed address or scan the screen QR code. It ends in `/screen`, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. The regular address is for players and `/gm` opens the private GM workspace. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
+2. On the TV, open Campaign Forge and choose **Join as screen** on the welcome page. Select the GM’s table or enter the address shown by the GM. If the table is unlisted, enter the address. In a browser, scan the QR code or open the full screen address, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
 3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow screen**. Pairing closes after two minutes. If you close the dialog early, choose **Finish pairing** or **Check phrase** below the canvas.
-4. Choose **Full screen** on the TV if the browser supports it. A small label such as **Screen 1 connected** identifies a blank display.
+4. A small label such as **Screen 1 connected** identifies a blank display. On a computer or supported browser, choose **Full screen**. On Android TV, the app hides the system bars automatically.
 5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
 
 ### Show a clue or handout
 
-1. Open **Scenes** to prepare content. Use **Manage screens** to pair, check, blank or disconnect displays.
+1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.
 2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
 3. Choose **Preview** to see the scene as a picture. For longer text, make the handout the only visible item and choose **Preview as pages** instead.
 4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
@@ -75,11 +75,21 @@ The paged handout shows plain text from the public section of the saved page. **
 
 ### Show a map or picture
 
-1. Open a shared map or a page with a portrait and choose **Show on screen…**. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
-2. Choose **Fit** to see the whole image or **Fill** to crop it. Use **Move map**, zoom and **Reset view** to frame the map. Only eligible shared annotations can appear. Sharing the whole page with everyone is required for page images. Maps with fog are blocked until a safe reveal is available.
+1. Open a map or a page with a portrait and choose **Show on screen…**. The page must be shared with everyone. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
+2. Use **Arrange** to move and resize layers. Choose **Fit** to see the whole image or **Fill** to crop it. Switch to **Interact** above the canvas to explore a map without moving its frame.
 3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
 
 For loose artwork, open **Pictures** in Scenes and choose **Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
+
+### Explore a map in a scene
+
+In **Interact**, drag to pan and scroll to zoom around the pointer. You can also use the arrow keys and **+** or **−**. **Reset view** fits the whole map again.
+
+- Click a pin, territory or route to select it. Choose **Focus** to frame an unlinked area. You can also browse **Map locations** in the Inspector.
+- Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
+- Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
+
+New maps show shared details by default. Use **Shared pins, routes and territories** in the Inspector to change this. Existing scenes keep their saved setting. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. Maps with fog stay blocked until a safe reveal is available.
 
 **If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
 
@@ -103,6 +113,8 @@ If a TV is slower than your edits, the host sends the latest view once the TV co
 A different GM taking over, a changed audience or an unconfirmed update stops the live link. Check the screen before you start it again. Handouts that would show their entire body still require a private preview and an explicit **Show**.
 
 ### Clear or replace a display
+
+In the installed app, press a direction on the remote, tap the display or move the mouse to reveal **Leave screen**. This clears that display and releases its place at the table. Use Back to choose another table. A display uses a separate approval each time and never takes a player seat.
 
 **Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
 
@@ -221,7 +233,9 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-There is an Android app for players. It is the player side of Campaign Forge and nothing else: it opens on the **Join your GM's table** card, finds the table on the Wi-Fi or takes the GM's address, and once seated shows the same player view as the desktop app, one pane at a time on a phone. Your character, the map, shared pages and what to roll all work the same way, and the phone pairs with the GM like any other device, so after the first evening it joins with your name alone. The app cannot open a campaign folder, host a table or run the assistant; those stay on a computer. It is installed from an APK rather than a store: open the [download page](https://serwidlick.github.io/campaign-forge/) on the phone, download the APK it offers, open it, allow installing from that source when Android asks, and you are done. It does not update itself; when a new version is out, install its APK the same way over the old one.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer.
+
+To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
 For anyone without the app, the hosting panel also shows a QR code and a web address. Anyone on the same Wi-Fi can scan it or type it into a browser and join with their name and the code, with nothing installed. The page makes itself a key like the app does, so you can pair the browser with a player; after that it joins with the name alone, receives that player's private pages, and shows as them in the hosting panel. The table keeps the same port from one evening to the next so the browser is recognised again. The page shows the shared elements with their pictures, opens maps with their shared pins, opens PDFs, follows Show to players, and leaves when the GM ends the table. Everything on it is read-only except your own notes and your own character. Notes work as in the app: **＋ Note** above the list asks for a title, and your own notes open with an editable title and body, a sharing switch and a Delete button. For your character, once the GM has paired the browser with you and handed you a character, opening it shows editable hit points, slots, conditions, item counts and coins that save straight to the GM's copy (see Your own character above). Open a character the GM has not handed to you and it stays a read-only summary.
 

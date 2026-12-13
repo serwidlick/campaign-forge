@@ -109,27 +109,25 @@ pub(super) fn draw(tile: &mut Pixmap, text: &str) -> Result<Layout, String> {
     Err(OVERFLOW.into())
 }
 
+pub(super) const MAX_CAPTION_BYTES: usize = 128;
+
 pub(super) fn valid_caption(label: &str) -> bool {
-    !label.is_empty()
-        && label.len() <= 128
+    label.len() <= MAX_CAPTION_BYTES
+        && !label.trim().is_empty()
         && super::handout::plain(label)
         && !label
             .chars()
             .any(|c| c.is_control() || FONT.glyph_id(c).0 == 0)
 }
 
-pub(super) fn caption(tile: &mut Pixmap, label: &str, x: f32, y: f32) {
+pub(super) fn caption(tile: &mut Pixmap, label: &str, x: f32, top: f32) {
     let size = 24.0;
-    if !valid_caption(label) {
-        return;
-    }
     let width = measure(label, size) + 14.0;
     let height = size + 8.0;
-    if width > tile.width() as f32 || y + height + 13.0 > tile.height() as f32 {
+    if width > tile.width() as f32 || top < 0.0 || top + height > tile.height() as f32 {
         return;
     }
     let left = (x - width / 2.0).clamp(0.0, tile.width() as f32 - width);
-    let top = y + 13.0;
     if let Some(rect) = Rect::from_xywh(left, top, width, height) {
         let mut bg = Paint::default();
         bg.set_color_rgba8(16, 18, 24, 224);

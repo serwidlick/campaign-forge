@@ -11,6 +11,7 @@ mod client;
 mod discovery;
 mod gm;
 pub mod players;
+mod receiver;
 mod server;
 pub mod share;
 
@@ -32,6 +33,7 @@ pub use server::{Player, TableChange};
 pub struct TableState {
     host: Mutex<Option<Host>>,
     client: Mutex<Option<client::Session>>,
+    receiver: receiver::Receiver,
     browser: Mutex<Option<discovery::Browser>>,
 }
 
@@ -648,6 +650,29 @@ pub fn table_discover_stop(table: State<'_, TableState>) -> CommandResult<()> {
 }
 
 // ---- Joining --------------------------------------------------------------
+
+/// A display uses its own approval and never joins as a player or GM.
+#[tauri::command]
+pub async fn table_screen_request(
+    table: State<'_, TableState>,
+    address: String,
+    endpoints: Option<Vec<std::net::SocketAddr>>,
+    action: receiver::Action,
+    body: Value,
+    token: Option<String>,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = table
+        .receiver
+        .request(
+            &address,
+            endpoints.as_deref().unwrap_or_default(),
+            action,
+            body,
+            token.as_deref(),
+        )
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
 
 #[tauri::command]
 pub async fn table_join(

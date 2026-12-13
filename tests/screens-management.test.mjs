@@ -49,20 +49,42 @@ function management(screen, preview = null, target = 1) {
     ...screen,
   };
   const second = { target: 2, phase: "connected", display: "blank" };
+  return renderControls(
+    { ...first, target, screens: [first, second] },
+    { preview, embedded: true },
+  );
+}
+
+function renderControls(status, { preview = null, embedded = false } = {}) {
   const state = createStore(() => ({
-    status: { ...first, target, screens: [first, second] },
+    status,
     preview,
     preserved: [],
   }));
   return renderToStaticMarkup(
     createElement(ScreenControls, {
       open: true,
-      embedded: true,
+      embedded,
       controller: { state },
       host: { code: "000714" },
     }),
   );
 }
+
+test("a paired screen offers a shortcut to the scene editor after approval", () => {
+  function dialog(phase) {
+    const tv = { target: 1, phase, display: "blank" };
+    return renderControls({ ...tv, screens: [tv] });
+  }
+  for (const phase of ["pairing", "pending", "closing"])
+    assert.doesNotMatch(dialog(phase), /Go to scene editor/);
+
+  const connected = dialog("connected");
+  assert.match(connected, /Add screen/);
+  assert.match(connected, /Go to scene editor/);
+  assert.match(management({}), /Back to scene editor/);
+  assert.match(management({}, null, 0), /Back to scene editor/);
+});
 
 test("screen management keeps TV controls and live copy recovery without a presentation composer", () => {
   const dialog = management({

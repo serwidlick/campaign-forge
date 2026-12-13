@@ -80,7 +80,7 @@ export function newItem(
     fit: "contain",
     hidden: false,
     locked: false,
-    annotations: false,
+    annotations: kind === "map",
   };
 }
 
@@ -129,7 +129,9 @@ export function swap(
     sourceId,
     fit: "contain",
     view: null,
-    annotations: false,
+    annotations:
+      kind === "map" &&
+      (item.kind !== "map" || !item.sourceId || item.annotations),
     text: null,
   };
 }
@@ -155,7 +157,7 @@ export function pan(
   dy: number,
   frameAspect = 1,
   sourceAspect = frameAspect,
-): SceneItem {
+) {
   const {
     center: [x, y],
     zoom,
@@ -172,7 +174,31 @@ export function pan(
       center: [clamp(x - (dx * ratio) / scale, 1), clamp(y - dy / scale, 1)],
       zoom,
     },
-  };
+  } satisfies SceneItem;
+}
+
+// Keep the map coordinate under the cursor stationary as the view scales.
+// The frame, keyboard and inspector controls zoom about the centre by default.
+export function zoomMap(
+  item: SceneItem,
+  requested: number,
+  x = 0.5,
+  y = 0.5,
+  frameAspect = 1,
+  sourceAspect = frameAspect,
+): SceneItem {
+  const zoom = clamp(requested, 8, 1);
+  const current = item.view?.zoom ?? 1;
+  if (current === zoom || item.locked || item.kind !== "map") return item;
+  const offset = current / zoom - 1;
+  const moved = pan(
+    item,
+    (x - 0.5) * offset,
+    (y - 0.5) * offset,
+    frameAspect,
+    sourceAspect,
+  );
+  return { ...item, view: { ...moved.view, zoom } };
 }
 
 export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {

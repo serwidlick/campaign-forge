@@ -1,8 +1,10 @@
-import { Radio, Search, Wifi, X } from "lucide-react";
+import { Monitor, Radio, Search, Wifi, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { isMobile } from "@/lib/platform";
 import { deviceIdentity } from "@/lib/tauri";
 import type { DeviceIdentity } from "@/lib/types";
+import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { NAME_KEY, rememberedName } from "./player-name";
@@ -26,12 +28,15 @@ const PRIMARY =
 export function JoinTable({
   title,
   description,
+  onJoinScreen,
 }: {
   title: string;
   description: string;
+  onJoinScreen: () => void;
 }) {
   const found = useTableStore((s) => s.found);
   const joining = useTableStore((s) => s.joining);
+  const campaignBusy = useCampaignStore((s) => s.busy);
   const error = useTableStore((s) => s.error);
   const notice = useTableStore((s) => s.notice);
   const clearNotice = useTableStore((s) => s.clearNotice);
@@ -40,6 +45,32 @@ export function JoinTable({
   const stopDiscovery = useTableStore((s) => s.stopDiscovery);
   const join = useTableStore((s) => s.join);
   const clearError = useTableStore((s) => s.clearError);
+  const actions = useRef<HTMLDivElement>(null);
+
+  // Android TV remotes may send arrows to the body before anything has
+  // focus. Start on Find tables, with the screen shortcut one step right.
+  useEffect(() => {
+    if (!isMobile) return;
+    function navigate(event: KeyboardEvent) {
+      if (event.defaultPrevented || !event.key.startsWith("Arrow")) return;
+      const buttons = actions.current?.querySelectorAll("button");
+      if (!buttons) return;
+      let next: HTMLButtonElement | undefined;
+      if (event.target === document.body) next = buttons[1];
+      else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        const index = Array.from(buttons).indexOf(
+          event.target as HTMLButtonElement,
+        );
+        if (index >= 0)
+          next = buttons[index + (event.key === "ArrowRight" ? 1 : -1)];
+      }
+      if (!next || next.disabled) return;
+      event.preventDefault();
+      next.focus();
+    }
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, []);
 
   const [name, setName] = useState(rememberedName);
   const [code, setCode] = useState("");
@@ -147,7 +178,10 @@ export function JoinTable({
           <h2 className="text-[15px] font-semibold text-ink-100">{title}</h2>
           <p className="text-[13px] text-ink-400">{description}</p>
         </div>
-        <div className="flex items-center gap-3.5">
+        <div
+          ref={actions}
+          className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+        >
           <button
             type="button"
             onClick={() => {
@@ -169,6 +203,15 @@ export function JoinTable({
               <Search size={16} />
             )}
             {searching ? "Stop" : searched ? "Search again" : "Find tables"}
+          </button>
+          <button
+            type="button"
+            disabled={joining || campaignBusy}
+            onClick={onJoinScreen}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md text-[13px] text-ink-300 hover:text-ember-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember-400 disabled:opacity-50"
+          >
+            <Monitor size={15} aria-hidden />
+            Join as screen
           </button>
         </div>
       </div>

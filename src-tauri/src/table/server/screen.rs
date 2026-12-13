@@ -706,7 +706,18 @@ impl Controller {
     }
 }
 
-const SCREEN: &str = include_str!("../../../web/screen.html");
+// Keep /screen self-contained and hash the exact module the browser receives.
+// The installed app loads the same markup and starts the module with native I/O.
+static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    include_str!("../../../web/screen.html").replace(
+        "<!-- screen-receiver -->",
+        concat!(
+            "<script type=\"module\">\n",
+            include_str!("../../../web/screen.js"),
+            "\nstartScreen(window);\n</script>",
+        ),
+    )
+});
 
 pub(super) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
     Router::new()
@@ -721,14 +732,14 @@ pub(super) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
 async fn page() -> Response {
     static CSP: OnceLock<String> = OnceLock::new();
     let csp = CSP.get_or_init(|| {
-        let scripts = inline_hashes(SCREEN, "<script>", "</script>");
-        let styles = inline_hashes(SCREEN, "<style>", "</style>");
+        let scripts = inline_hashes(&SCREEN, "<script type=\"module\">", "</script>");
+        let styles = inline_hashes(&SCREEN, "<style>", "</style>");
         format!(
             "default-src 'none'; script-src{scripts}; style-src{styles}; \
              connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )
     });
-    let mut response = served("text/html; charset=utf-8", SCREEN, Some(csp));
+    let mut response = served("text/html; charset=utf-8", SCREEN.as_str(), Some(csp));
     response.headers_mut().insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
@@ -821,6 +832,8 @@ async fn pair<R: tauri::Runtime>(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct Poll {
+    #[serde(default)]
+    leave: bool,
     dimensions: Option<[u32; 2]>,
     #[serde(default)]
     motion: bool,
@@ -848,6 +861,14 @@ impl Session {
                 return Ok(false);
             }
             return Err(ENDED.into());
+        }
+        // An explicit leave confirms the TV has already cleared itself,
+        // including when a GM disconnect raced the local exit. A retired
+        // token may only read its closed frame, never evict its successor.
+        if req.leave {
+            self.expired = false;
+            self.retire("Screen disconnected.");
+            return Ok(false);
         }
         self.last_seen = now;
         self.dimensions = req

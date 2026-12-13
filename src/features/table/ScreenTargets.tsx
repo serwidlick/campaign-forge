@@ -1,5 +1,5 @@
 import { Monitor, PanelsTopLeft, Plus } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
@@ -27,11 +27,13 @@ export function ScreenTargets({
   disabled,
   connect,
   compact = false,
+  children,
 }: {
   controller: Controller;
   disabled: boolean;
   connect?: () => void;
   compact?: boolean;
+  children?: ReactNode;
 }) {
   const { status, uncertain } = useStore(controller.state);
   const list = useRef<HTMLDivElement>(null);
@@ -67,7 +69,13 @@ export function ScreenTargets({
     (compact ? "w-40 shrink-0 py-1" : "py-1.5");
   return (
     <div className="min-w-0 space-y-1">
-      <div className={compact ? "flex items-center gap-2" : "space-y-2"}>
+      <div
+        className={
+          compact
+            ? "flex items-center gap-2"
+            : "flex flex-wrap items-center gap-2"
+        }
+      >
         <div
           ref={list}
           role="group"
@@ -75,7 +83,7 @@ export function ScreenTargets({
           className={
             compact
               ? "flex min-w-0 gap-1.5 overflow-x-auto"
-              : "grid grid-cols-2 gap-2 sm:grid-cols-3"
+              : "grid w-full grid-cols-2 gap-2 sm:grid-cols-3"
           }
         >
           {row.map((s) => {
@@ -174,6 +182,7 @@ export function ScreenTargets({
                 : "Connect a screen"}
           </Button>
         )}
+        {children}
       </div>
       {!compact && screens.length === maxScreens && !waiting && (
         <p className="text-xs text-ink-300">

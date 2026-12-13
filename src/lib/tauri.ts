@@ -485,6 +485,22 @@ export const table = {
   screen(input: ScreenRequest) {
     return call<ScreenStatus>("table_screen", { input });
   },
+  /** The installed display talks only to the host's screen endpoints. */
+  screenRequest(
+    address: string,
+    endpoints: string[] | undefined,
+    action: "pair" | "poll" | "frame",
+    body: Record<string, unknown>,
+    token?: string,
+  ) {
+    return ipc<ArrayBuffer | number[]>("table_screen_request", {
+      address,
+      endpoints,
+      action,
+      body,
+      token,
+    });
+  },
   /** Starts browsing if needed and returns the tables seen so far. */
   discover() {
     return ipc<FoundTable[]>("table_discover");

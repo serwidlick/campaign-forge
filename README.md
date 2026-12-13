@@ -83,7 +83,7 @@ Send people to the download page: **https://serwidlick.github.io/campaign-forge/
 - **Windows:** run `Campaign Forge_<version>_x64-setup.exe`. It installs for the current user only, so no admin rights are needed. Windows SmartScreen may warn that the publisher is unknown because the build is not code-signed; choose _More info → Run anyway_.
 - **macOS (Apple Silicon):** open the `.dmg` and drag Campaign Forge to Applications. Releases are signed and notarised when the Apple secrets below are set; an unsigned build makes macOS call the app "damaged", which `xattr -cr "/Applications/Campaign Forge.app"` clears.
 - **Linux:** the `.AppImage` runs on any distribution (`chmod +x` it first); the `.deb` is for Debian and Ubuntu.
-- **Android (players only):** open `Campaign.Forge_<version>_arm64.apk` on the phone and allow installing from that source when Android asks. It is the player side of the app: it joins a table and cannot host one. It is not on the Play Store and does not update itself; install the next version's APK over it.
+- **Android** supports players and shared screens. Open `Campaign.Forge_<version>_arm64.apk` on a compatible phone, tablet or Android TV and allow installation from that source. Use **Join as screen** on the welcome page to [pair a display](docs/playing-at-the-table.md#controlling-tvs-and-projectors). Hosting requires a computer. Install the next version's APK over the existing app to update.
 
 Players only need the same installer, or the Android app on a phone. They do not need a campaign folder; they join a table from the welcome screen.
 
@@ -93,7 +93,7 @@ Players only need the same installer, or the Android app on a phone. They do not
 
 ### Making a release
 
-Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android player APK. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`. Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
+Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`. Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
 
 ```bash
 git fetch origin

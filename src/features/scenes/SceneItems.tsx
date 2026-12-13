@@ -14,7 +14,6 @@ import {
   Lock,
   LockOpen,
   Map,
-  Move,
   Replace,
   Trash2,
   Type,
@@ -38,6 +37,7 @@ import {
 } from "./model";
 import { choice, field, icon, title } from "./scene-style";
 import { SceneDialog } from "./SceneDialog";
+import type { MapNavigation } from "./use-scene-map";
 
 const kinds: Record<Kind, LucideIcon> = {
   map: Map,
@@ -245,24 +245,24 @@ function Position({
 
 export function Inspector({
   items,
+  navigation,
+  interacting,
   selected,
   sources,
   select,
   update,
   replace,
   arrange,
-  panning,
-  togglePan,
 }: {
   items: SceneItem[];
+  navigation: MapNavigation;
+  interacting: boolean;
   selected?: string;
   sources: Sources;
   select: (id?: string) => void;
   update: (item: SceneItem, merge?: boolean) => void;
   replace: (item: SceneItem) => void;
   arrange: (items: SceneItem[]) => void;
-  panning: boolean;
-  togglePan: () => void;
 }) {
   const index = items.findIndex((i) => i.id === selected);
   const item = items[index];
@@ -433,22 +433,11 @@ export function Inspector({
             )}
             {item.kind === "map" && (
               <>
-                <div className="flex items-center justify-between">
-                  <button
-                    className={choice}
-                    aria-pressed={panning}
-                    onClick={togglePan}
-                  >
-                    <Move size={14} />
-                    Move map
-                  </button>
-                  <button
-                    className={choice}
-                    onClick={() => change({ view: null, fit: "contain" })}
-                  >
-                    Reset view
-                  </button>
-                </div>
+                <p className="text-ink-300">
+                  {interacting
+                    ? "Click a pin or area to select it. Double-click to open its link or focus the area."
+                    : "Choose Interact above the canvas to explore this map."}
+                </p>
                 <label className="flex items-center gap-2">
                   Zoom
                   <input
@@ -473,11 +462,35 @@ export function Inspector({
                     checked={item.annotations}
                     onChange={(e) => change({ annotations: e.target.checked })}
                   />
-                  Shared annotations
+                  Shared pins, routes and territories
                 </label>
+                {interacting && !!navigation.marks.length && (
+                  <details>
+                    <summary className="cursor-pointer py-1 text-ink-200">
+                      Map locations ({navigation.marks.length})
+                    </summary>
+                    <div className="max-h-40 overflow-auto">
+                      {navigation.marks.map((mark) => (
+                        <button
+                          type="button"
+                          key={mark.key}
+                          className={choice + " w-full justify-between"}
+                          onClick={() => navigation.open(mark)}
+                        >
+                          <span className="truncate">{mark.label}</span>
+                          <span className="shrink-0 text-ember-300">
+                            {mark.action}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </>
             )}
-            <Position key={item.id} item={item} change={change} />
+            {!interacting && (
+              <Position key={item.id} item={item} change={change} />
+            )}
           </fieldset>
         </>
       )}

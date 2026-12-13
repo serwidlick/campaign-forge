@@ -59,7 +59,7 @@ function initialOf(name: string): string {
  * Wide windows show two columns; narrow ones a single column in the order
  * identity, recents, join, footer.
  */
-export function WelcomeScreen() {
+export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
   const busy = useCampaignStore((s) => s.busy);
   const openCampaign = useCampaignStore((s) => s.openCampaign);
   const createCampaign = useCampaignStore((s) => s.createCampaign);
@@ -522,6 +522,7 @@ export function WelcomeScreen() {
           {/* ---- Join a table ---------------------------------------------- */}
           <section className="order-3 min-w-0 wide:col-start-1 wide:row-start-2">
             <JoinTable
+              onJoinScreen={onJoinScreen}
               title={firstRun ? "Here to play?" : "Join a table"}
               description={
                 firstRun

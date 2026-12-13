@@ -20,6 +20,50 @@ fn expired_pairings_never_authorise_a_late_approval() {
 }
 
 #[test]
+fn explicit_leave_wakes_pending_polls_and_releases_a_closing_screen() {
+    let now = Instant::now();
+    let mut screen = Session::new(now);
+    screen.phase = Phase::Pending;
+    screen.token = Some("tv".into());
+    screen.apply(Action::Allow, None, now).unwrap();
+    screen.lease = Some(now + LEASE);
+    screen.apply(Action::Disconnect, None, now).unwrap();
+    let waiting = screen.changed.subscribe();
+    let leave = Poll {
+        leave: true,
+        pages: 1,
+        ..Default::default()
+    };
+    assert!(screen.acknowledge("unknown", &leave, now).is_err());
+    assert!(!waiting.has_changed().unwrap());
+    assert!(!screen.acknowledge("tv", &leave, now).unwrap());
+    assert!(waiting.has_changed().unwrap());
+    assert!(screen.lease.is_none());
+    screen.apply(Action::Open, None, now).unwrap();
+}
+
+#[test]
+fn only_the_active_display_can_confirm_a_clear_after_lease_expiry() {
+    let now = Instant::now();
+    let mut screen = Session::new(now);
+    screen.phase = Phase::Pending;
+    screen.token = Some("tv".into());
+    screen.apply(Action::Allow, None, now).unwrap();
+    screen.lease = Some(now + LEASE);
+    screen.expire(now + LEASE);
+    let leave = Poll {
+        leave: true,
+        pages: 1,
+        ..Default::default()
+    };
+    assert!(screen.acknowledge("other", &leave, now + LEASE).is_err());
+    assert!(screen.expired);
+    assert!(!screen.acknowledge("tv", &leave, now + LEASE).unwrap());
+    assert!(screen.phase == Phase::Idle);
+    assert!(!screen.expired);
+}
+
+#[test]
 fn no_clear_receipt_means_no_replacement_until_expiry() {
     let now = Instant::now();
     let mut screen = Session::new(now);

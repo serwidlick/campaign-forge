@@ -54,6 +54,11 @@ function measure(font: string) {
     (ctx ? ctx.measureText(word).width / 100 : word.length * 0.52) * unit;
 }
 
+// The host adds seven reference pixels of padding on each side.
+export function mapCaptionWidth(font: string, label: string) {
+  return measure(font)(label) * 24 + 14;
+}
+
 // Mirror the host's discrete type sizes, paragraph breaks, and alignment.
 // Measure each word once per edit. There is no IPC on the typing path.
 export function wrapLayerText(

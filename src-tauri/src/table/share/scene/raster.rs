@@ -9,13 +9,13 @@ use image::{
     DynamicImage, ImageEncoder,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tiny_skia::{
     Color, FillRule, FilterQuality, IntRect, IntSize, Paint, PathBuilder, Pixmap, PixmapPaint,
     Stroke, Transform,
 };
 
-use super::{Annotations, SceneItem, scenes, text};
+use super::{Annotation, Annotations, SceneItem, scenes, text};
 
 const INVALID_SIZE: &str = "Enlarge the frame before presenting it.";
 
@@ -253,23 +253,27 @@ impl Viewport {
         ))
     }
 
+    fn path(&self, item: &Value, minimum: usize) -> Option<Vec<(f32, f32)>> {
+        let points = item.get("points")?.as_array()?;
+        if points.len() < minimum {
+            return None;
+        }
+        points.iter().map(|p| self.point(p)).collect()
+    }
+
     fn annotate(&self, tile: &mut Pixmap, annotations: Annotations<'_>) {
         let identity = Transform::identity();
+        let mut captions = Vec::new();
         for (items, closed) in [(annotations.territories, true), (annotations.routes, false)] {
-            for item in items {
-                let Some(points) = item.get("points").and_then(Value::as_array) else {
+            for Annotation {
+                source: item,
+                label,
+                ..
+            } in items
+            {
+                let Some(points) = self.path(item, if closed { 3 } else { 2 }) else {
                     continue;
                 };
-                let Some(points) = points
-                    .iter()
-                    .map(|p| self.point(p))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                if points.len() < if closed { 3 } else { 2 } {
-                    continue;
-                }
                 let mut outline = PathBuilder::new();
                 outline.move_to(points[0].0, points[0].1);
                 for &(x, y) in &points[1..] {
@@ -283,6 +287,12 @@ impl Viewport {
                 };
                 if closed {
                     tile.fill_path(&path, &paint(item, 55), FillRule::EvenOdd, identity, None);
+                    if let Some(label) = label
+                        && let Some((x, y)) = centroid(&points)
+                        && (0.0..tile.width() as f32).contains(&x)
+                    {
+                        captions.push((label, x, y));
+                    }
                 }
                 let stroke = Stroke {
                     width: 4.0,
@@ -291,7 +301,13 @@ impl Viewport {
                 tile.stroke_path(&path, &paint(item, 255), &stroke, identity, None);
             }
         }
-        for pin in annotations.pins {
+        for (label, x, y) in captions {
+            text::caption(tile, label, x, y - 16.0);
+        }
+        for Annotation {
+            source: pin, label, ..
+        } in annotations.pins
+        {
             let Some((x, y)) = self.point(pin) else {
                 continue;
             };
@@ -307,11 +323,31 @@ impl Viewport {
                 };
                 tile.stroke_path(&path, &Paint::default(), &stroke, identity, None);
             }
-            if let Some(label) = pin.get("label").and_then(Value::as_str) {
-                text::caption(tile, label, x, y);
+            if let Some(label) = label {
+                text::caption(tile, label, x, y + 13.0);
             }
         }
     }
+}
+
+// Match the map's polygon centre. Weighting by signed area keeps the
+// caption in place when a GM adds extra vertices along an existing edge.
+fn centroid(points: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let (mut x, mut y, mut area) = (0.0, 0.0, 0.0);
+    let &(last_x, last_y) = points.last()?;
+    let (mut ax, mut ay) = (f64::from(last_x), f64::from(last_y));
+    for &(px, py) in points {
+        let (bx, by) = (f64::from(px), f64::from(py));
+        let cross = ax * by - bx * ay;
+        x += (ax + bx) * cross;
+        y += (ay + by) * cross;
+        area += cross;
+        (ax, ay) = (bx, by);
+    }
+    if area.abs() < f64::EPSILON {
+        return None;
+    }
+    Some(((x / (3.0 * area)) as f32, (y / (3.0 * area)) as f32))
 }
 
 fn color(item: &Value) -> u32 {
@@ -330,9 +366,12 @@ fn paint(item: &Value, alpha: u8) -> Paint<'static> {
     paint
 }
 
-/// Just the geometry and captions the host painter understands. Never send
-/// linked element IDs, GM notes or arbitrary map frontmatter in this DTO.
-pub(super) fn overlay(source: &Pixmap, annotations: Annotations<'_>) -> Value {
+/// Keep links separate from the public geometry. Use the final shape indexes,
+/// since both permissions and invalid coordinates can remove earlier marks.
+pub(super) fn editor_overlay(
+    source: &Pixmap,
+    annotations: Annotations<'_>,
+) -> (Value, Map<String, Value>) {
     let view = Viewport {
         x: 0.,
         y: 0.,
@@ -340,40 +379,58 @@ pub(super) fn overlay(source: &Pixmap, annotations: Annotations<'_>) -> Value {
         width: source.width().into(),
         height: source.height().into(),
     };
-    let pins: Vec<_> = annotations
-        .pins
-        .into_iter()
-        .filter_map(|pin| {
-            let (x, y) = view.point(pin)?;
-            let mut point = json!({"x":x, "y":y, "color":format!("#{:06x}",color(pin))});
-            if let Some(label) = pin
-                .get("label")
-                .and_then(Value::as_str)
-                .filter(|label| text::valid_caption(label))
-            {
-                point["label"] = json!(label);
-            }
-            Some(point)
-        })
-        .collect();
-    let paths = |items: Vec<&Value>, minimum| {
-        items
-            .into_iter()
-            .filter_map(|path| {
-                let points = path.get("points")?.as_array()?;
-                if points.len() < minimum {
-                    return None;
+    let mut navigation = Map::new();
+    let mut pins = Vec::new();
+    for pin in annotations.pins {
+        let Some((x, y)) = view.point(pin.source) else {
+            continue;
+        };
+        let mut point = json!({"x":x, "y":y, "color":format!("#{:06x}",color(pin.source))});
+        if let Some(label) = pin.label {
+            point["label"] = json!(label);
+        }
+        if let Some(id) = pin.element_id {
+            navigation.insert(format!("pin:{}", pins.len()), json!({"elementId":id}));
+        }
+        pins.push(point);
+    }
+    let mut paths = |items: Vec<Annotation<'_>>, territory: bool| {
+        let mut shapes = Vec::new();
+        for path in items {
+            let Some(points) = view.path(path.source, if territory { 3 } else { 2 }) else {
+                continue;
+            };
+            let vertices: Vec<_> = points.iter().map(|(x, y)| json!({"x":x, "y":y})).collect();
+            let mut shape =
+                json!({"points":vertices,"color":format!("#{:06x}",color(path.source))});
+            if territory {
+                if let Some((x, y)) = centroid(&points) {
+                    if let Some(label) = path.label {
+                        shape["label"] = json!(label);
+                        shape["x"] = json!(x);
+                        shape["y"] = json!(y);
+                    }
+                    if let Some(id) = path.element_id {
+                        navigation.insert(
+                            format!("territory:{}", shapes.len()),
+                            json!({"elementId":id}),
+                        );
+                    }
                 }
-                let points = points
-                    .iter()
-                    .map(|point| {
-                        let (x, y) = view.point(point)?;
-                        Some(json!({"x":x, "y":y}))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some(json!({"points":points,"color":format!("#{:06x}",color(path))}))
-            })
-            .collect::<Vec<_>>()
+            } else if let Some(name) = path.source.get("name").and_then(Value::as_str)
+                && text::valid_caption(name)
+                && points.iter().any(|p| *p != points[0])
+            {
+                navigation.insert(format!("route:{}", shapes.len()), json!({"label":name}));
+            }
+            shapes.push(shape);
+        }
+        shapes
     };
-    json!({"pins":pins,"routes":paths(annotations.routes,2),"territories":paths(annotations.territories,3)})
+    let routes = paths(annotations.routes, false);
+    let territories = paths(annotations.territories, true);
+    (
+        json!({"pins":pins,"routes":routes,"territories":territories}),
+        navigation,
+    )
 }

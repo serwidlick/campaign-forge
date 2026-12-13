@@ -55,7 +55,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 pdf-extract = "0.12.1"
 notify-debouncer-mini = "0.7.0"
 
-# Desktop only. The Android build is for players at a table: no campaign
+# Desktop only. Android joins as a player or display. No campaign
 # folder to pick, nothing to update in place, no assistant and so no API
 # key, and no credential store to keep one in.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

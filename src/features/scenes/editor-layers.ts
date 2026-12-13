@@ -7,7 +7,7 @@ type Point = { x: number; y: number };
 type Path = { points: Point[]; color: string };
 export type Annotations = {
   routes: Path[];
-  territories: Path[];
+  territories: (Path & Partial<Point & { label: string }>)[];
   pins: (Point & { label?: string; color: string })[];
 };
 
@@ -17,6 +17,9 @@ type Picture = {
   width: number;
   height: number;
   annotations?: Annotations;
+  // Only the GM's selected layer can follow these links. The public picture
+  // and the editable scene contain no navigation table.
+  navigation?: Record<string, { elementId?: string; label?: string }>;
   annotationError?: string;
 };
 type Page = { text: string; wholeBody: boolean };
@@ -53,12 +56,10 @@ async function project({
   kind,
   sourceId,
 }: Request): Promise<Layer> {
-  const item = newItem(kind, sourceId);
-  item.annotations = kind === "map";
   const layer = await sceneCommand<Picture | Page>({
     action: "layer",
     campaignId,
-    item,
+    item: newItem(kind, sourceId),
   });
   if ("text" in layer) return layer;
   const { data, mime, ...rest } = layer;
@@ -151,7 +152,11 @@ export function createLayerReader(read = project) {
     }
     void drain();
   }
-  return { subscribe, invalidate };
+  return {
+    subscribe,
+    invalidate,
+    peek: (key: string) => entries.get(key)?.result,
+  };
 }
 
 // Use the same reference pixel boundaries as the public rasterizer, even

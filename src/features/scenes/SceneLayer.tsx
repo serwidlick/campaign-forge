@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useState } from "react";
 
 import {
   type Annotations,
@@ -8,11 +8,14 @@ import {
 } from "./editor-layers";
 import type { SceneItem } from "./model";
 import { LayerText } from "./LayerText";
+import { mapCaptionWidth, unit } from "./layer-type";
 
 interface Frame {
   width: number;
   height: number;
   font: string;
+  selectedMark?: string;
+  interactive?: boolean;
 }
 
 type Appearance = Pick<SceneItem, "view" | "fit" | "annotations">;
@@ -21,27 +24,77 @@ type Appearance = Pick<SceneItem, "view" | "fit" | "annotations">;
 // Pan and zoom change one SVG transform, without rebuilding a points string.
 const MapPaths = memo(function MapPaths({
   annotations,
+  selectedMark,
+  interactive,
 }: {
   annotations: Annotations;
+  selectedMark?: string;
+  interactive?: boolean;
 }) {
   return (
     <>
       {[annotations.territories, annotations.routes].map((paths, index) => {
         const Shape = index ? "polyline" : "polygon";
-        return paths.map(({ points, color }, i) => (
-          <Shape
-            key={i}
-            points={points.map(({ x, y }) => x + "," + y).join(" ")}
-            stroke={color}
-            fill={index ? "none" : color}
-            fillRule="evenodd"
-            fillOpacity={55 / 255}
-          />
-        ));
+        return paths.map(({ points, color }, i) => {
+          const key = (index ? "route:" : "territory:") + i;
+          const vertices = points.map(({ x, y }) => x + "," + y).join(" ");
+          return (
+            <g
+              key={key}
+              data-map-mark={interactive ? key : undefined}
+              className={
+                interactive
+                  ? "pointer-events-auto cursor-pointer hover:brightness-125"
+                  : undefined
+              }
+            >
+              <Shape
+                points={vertices}
+                stroke={selectedMark === key ? "#fff" : color}
+                fill={index ? "none" : color}
+                fillRule="evenodd"
+                fillOpacity={selectedMark === key ? 0.4 : 55 / 255}
+              />
+              {interactive && index === 1 && (
+                <polyline
+                  points={vertices}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={10}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </g>
+          );
+        });
       })}
     </>
   );
 });
+
+function MapCaption({
+  label,
+  font,
+  width,
+  x,
+  top,
+}: Pick<Frame, "font" | "width"> & {
+  label: string;
+  x: number;
+  top: number;
+}) {
+  const size = useMemo(() => mapCaptionWidth(font, label), [font, label]);
+  if (size > width) return null;
+  const left = Math.min(width - size, Math.max(0, x - size / 2));
+  return (
+    <g transform={`translate(${left} ${top})`}>
+      <rect width={size} height={32} fill="#101218" fillOpacity={224 / 255} />
+      <text x={7} y={24} fill="#f9f9f9" style={{ fontKerning: "none" }}>
+        {label}
+      </text>
+    </g>
+  );
+}
 
 function Overlays({
   annotations,
@@ -49,6 +102,8 @@ function Overlays({
   width,
   height,
   font,
+  selectedMark,
+  interactive,
 }: Frame & {
   annotations: Annotations;
   view: ReturnType<typeof viewport>;
@@ -61,41 +116,83 @@ function Overlays({
       className="pointer-events-none absolute inset-0 size-full"
       viewBox={"0 0 " + width + " " + height}
       preserveAspectRatio="none"
+      fontFamily={font}
+      fontSize={24 * unit}
     >
       <g
         transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}
         strokeWidth={4 / view.scale}
       >
-        <MapPaths annotations={annotations} />
+        <MapPaths
+          annotations={annotations}
+          selectedMark={selectedMark}
+          interactive={interactive}
+        />
       </g>
+      {annotations.territories.map((area, i) => {
+        if (!area.label || area.x == null || area.y == null) return null;
+        const left = x(area.x);
+        const top = y(area.y);
+        if (left < 0 || left >= width || top < 16 || top + 16 > height)
+          return null;
+        return (
+          <g
+            key={i}
+            data-map-mark={interactive ? "territory:" + i : undefined}
+            className={
+              interactive ? "pointer-events-auto cursor-pointer" : undefined
+            }
+          >
+            <MapCaption
+              x={left}
+              top={top - 16}
+              font={font}
+              label={area.label}
+              width={width}
+            />
+          </g>
+        );
+      })}
       {annotations.pins.map((pin, i) => {
         const left = x(pin.x),
           top = y(pin.y);
         if (left < 0 || left >= width || top < 0 || top >= height) return null;
         return (
-          <g key={i}>
+          <g
+            key={i}
+            data-map-mark={interactive ? "pin:" + i : undefined}
+            className={
+              interactive
+                ? "pointer-events-auto cursor-pointer hover:brightness-125"
+                : undefined
+            }
+          >
+            {interactive && (
+              <path
+                d={`M${left} ${top}h0.01`}
+                fill="none"
+                stroke="transparent"
+                strokeLinecap="round"
+                strokeWidth={20}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             <circle
               cx={left}
               cy={top}
               r={9}
               fill={pin.color}
-              stroke="#000"
+              stroke={selectedMark === "pin:" + i ? "#fff" : "#000"}
               strokeWidth={2.5}
             />
             {pin.label && top + 45 <= height && (
-              <text
+              <MapCaption
                 x={left}
-                y={top + 37}
-                textAnchor="middle"
-                fontFamily={font}
-                fontSize={21.4}
-                fill="#f9f9f9"
-                stroke="#101218"
-                strokeWidth={5}
-                paintOrder="stroke"
-              >
-                {pin.label}
-              </text>
+                top={top + 13}
+                font={font}
+                label={pin.label}
+                width={width}
+              />
             )}
           </g>
         );

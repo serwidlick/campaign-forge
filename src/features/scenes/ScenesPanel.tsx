@@ -1,7 +1,9 @@
 import {
   ArrowRight,
   Copy,
+  Hand,
   LayoutTemplate,
+  MousePointer2,
   Plus,
   Redo2,
   Save,
@@ -24,6 +26,7 @@ import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
   catalog,
+  describe,
   maxItems,
   newItem,
   pagedHandout,
@@ -38,14 +41,16 @@ import { PictureLibrary } from "./PictureLibrary";
 import { SceneAlert } from "./SceneAlert";
 import { SceneCanvas } from "./SceneCanvas";
 import { SceneDialog } from "./SceneDialog";
+import { SceneMapPage } from "./SceneMapPage";
 import { Inspector, ItemPicker } from "./SceneItems";
 import { NewScene, SceneLibrary } from "./SceneLibrary";
 import { SceneMode, SceneOutput } from "./SceneOutput";
 import { choice, field, icon } from "./scene-style";
 import { SceneScreens } from "./screen-context";
 import { useScenes } from "./use-scenes";
+import { useSceneMap } from "./use-scene-map";
 
-type Modal = "create" | "add" | "pictures" | "import";
+type Modal = "create" | "add" | "pictures" | "import" | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
 const noScreen = () => () => {};
 
@@ -99,8 +104,15 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   const [replacement, setReplacement] = useState<SceneItem>();
   const dragging = useRef<[keyof Sources, string] | undefined>(undefined);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Prepare");
-  const [panId, setPanId] = useState<string>();
-  const panning = !!selected && selected === panId;
+  const [interacting, setInteracting] = useState(false);
+  const maps = scene.items.filter(
+    (item) =>
+      item.kind === "map" &&
+      !item.locked &&
+      !item.hidden &&
+      !describe(item, sources).warning,
+  );
+  const explore = interacting && maps.length > 0;
   const next = library.scenes[editor.index + 1];
   const portrait = scene.canvas[1] > scene.canvas[0];
   const canSave = !!scene.name.trim() && !editor.conflict && !editor.saved;
@@ -111,7 +123,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   ) {
     if (mode !== "live") setModal(undefined);
     if (!(await editor.navigate(nextScene, mode))) return false;
-    setPanId(undefined);
+    setInteracting(false);
     setTab("Prepare");
     return true;
   }
@@ -134,6 +146,24 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     );
   }
 
+  const navigation = useSceneMap(
+    scene,
+    explore ? selected : undefined,
+    sources,
+    (item) => {
+      update(item);
+      setTab("Prepare");
+    },
+    (pageId) => setModal({ pageId }),
+  );
+
+  function changeMode(next: boolean) {
+    navigation.select();
+    if (next && !maps.some((item) => item.id === selected))
+      setSelected(maps.at(-1)?.id);
+    setInteracting(next);
+  }
+
   function place(
     kind: Kind,
     id?: string,
@@ -153,7 +183,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         );
     if (replace) update(item);
     else patch({ items: [...scene.items, item] });
-    setPanId(undefined);
+    setInteracting(false);
     setSelected(item.id);
     setModal(undefined);
     setTab(kind === "text" ? "Inspector" : "Prepare");
@@ -321,6 +351,36 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+            <div
+              role="group"
+              aria-label="Canvas mode"
+              className="flex shrink-0 items-center rounded-lg border border-ink-700 bg-ink-900 p-0.5"
+            >
+              <button
+                type="button"
+                className={choice}
+                aria-pressed={!explore}
+                title="Move and resize scene layers"
+                onClick={() => changeMode(false)}
+              >
+                <MousePointer2 size={13} className="@max-[28rem]:hidden" />{" "}
+                Arrange
+              </button>
+              <button
+                type="button"
+                className={choice}
+                aria-pressed={explore}
+                title={
+                  maps.length
+                    ? "Pan, zoom and follow map links"
+                    : "Add or unlock a visible map to interact"
+                }
+                disabled={!maps.length}
+                onClick={() => changeMode(true)}
+              >
+                <Hand size={13} className="@max-[28rem]:hidden" /> Interact
+              </button>
+            </div>
             <Button
               size="sm"
               variant="ghost"
@@ -333,11 +393,14 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             </Button>
             <button
               className={choice + " @min-[56rem]:hidden"}
+              aria-label="New from template"
               title="Start with a template"
               onClick={() => setModal("create")}
             >
               <LayoutTemplate size={14} />
-              New from template
+              <span className="hidden @min-[36rem]:inline">
+                New from template
+              </span>
             </button>
             <select
               className="ml-auto min-w-0 rounded bg-ink-900 px-1.5 py-1 text-xs text-ink-200"
@@ -356,6 +419,8 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           <div className="flex min-h-52 flex-1 flex-col px-3">
             <SceneCanvas
               scene={scene}
+              navigation={navigation}
+              interacting={explore}
               onPoint={point}
               selected={selected}
               select={setSelected}
@@ -367,7 +432,6 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
                 if (source) place(source[0], source[1], undefined, x, y);
                 dragging.current = undefined;
               }}
-              panning={panning}
               sources={sources}
             />
           </div>
@@ -423,16 +487,13 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         >
           <Inspector
             items={scene.items}
+            navigation={navigation}
+            interacting={explore}
             selected={selected}
             select={setSelected}
             sources={sources}
             update={update}
             replace={pick}
-            panning={panning}
-            togglePan={() => {
-              setPanId(panning ? undefined : selected);
-              setTab("Prepare");
-            }}
             arrange={(items) => patch({ items })}
           />
         </aside>
@@ -450,6 +511,13 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         onStatus={reportLive}
         onSaveCopy={editor.saveCopy}
       />
+      {typeof modal === "object" && (
+        <SceneMapPage
+          key={modal.pageId}
+          id={modal.pageId}
+          close={() => setModal(undefined)}
+        />
+      )}
       {modal === "create" && (
         <NewScene
           order={editor.endOrder}

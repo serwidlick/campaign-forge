@@ -47,7 +47,7 @@ test("live comparisons ignore private metadata but detect public geometry, crops
   );
   for (const patch of [
     { view: { center: [0, 0], zoom: 1 } },
-    { annotations: true },
+    { annotations: !map.annotations },
     { sourceId: "city" },
     { fit: "cover" },
     { rect: [0.1, 0, 0.9, 1] },
@@ -329,6 +329,23 @@ test("templates and copies have independent UUIDs on a LAN HTTP origin", (t) => 
   assert.equal(newScene().items.length, 0);
   assert.deepEqual(newScene("full").items[0].rect, [0, 0, 1, 1]);
   assert.deepEqual(newScene("split").items[1].rect, [0.5, 0, 0.5, 1]);
+});
+
+test("new map layers include shared details, while stored opt-outs survive reopening and relinking", () => {
+  const map = newItem("map", "harbour");
+  assert.equal(map.annotations, true);
+  const placeholder = { ...newScene("side").items[0], annotations: false };
+  assert.equal(swap(placeholder, "map", "harbour").annotations, true);
+  assert.equal(
+    swap(newItem("portrait", "innkeeper"), "map", "harbour").annotations,
+    true,
+  );
+  const previous = { ...map, annotations: false };
+  const saved = { ...newScene(), items: [previous] };
+  assert.equal(openDraft(saved).scene.items[0].annotations, false);
+  assert.equal(duplicate(saved, 10).items[0].annotations, false);
+  assert.equal(swap(previous, "map", "port").annotations, false);
+  assert.equal(swap(map, "image", "ship").annotations, false);
 });
 
 test("swapping an item keeps the frame and stacking, clearing crop, text and map settings", () => {

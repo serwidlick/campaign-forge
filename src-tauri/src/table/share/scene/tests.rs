@@ -381,6 +381,211 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
 }
 
 #[test]
+fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private_links() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let town = page(&state, "location", json!({"shared":true}));
+    let region = page(&state, "faction", json!({"shared":true}));
+    let hidden = page(
+        &state,
+        "location",
+        json!({"shared":true,"audience":["mira"]}),
+    );
+    let points = json!([{"x":10,"y":10},{"x":40,"y":10},{"x":20,"y":30}]);
+    let invalid = json!([{"x":10,"y":10},{"x":110,"y":15},{"x":25,"y":30}]);
+    let flat = json!([{"x":5,"y":5},{"x":5,"y":5},{"x":5,"y":5}]);
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,
+            "pins":[
+                {"shared":false,"x":7,"y":10,"element":town.meta.id},
+                {"shared":true,"x":8,"y":10,"element":hidden.meta.id},
+                {"shared":true,"x":-1,"y":10,"element":region.meta.id},
+                {"shared":true,"x":20,"y":10},
+                {"shared":true,"x":20,"y":10,"element":town.meta.id,"notes":"secret"}
+            ],
+            "territories":[
+                {"shared":true,"points":points,"element":hidden.meta.id},
+                {"shared":true,"points":invalid,"element":town.meta.id},
+                {"shared":true,"points":points,"element":region.meta.id},
+                {"shared":true,"points":flat,"element":town.meta.id}
+            ],
+            "routes":[
+                {"shared":true,"points":invalid,"name":"Invalid"},
+                {"shared":true,"points":points,"name":"file:secret"},
+                {"shared":true,"points":points,"name":"Restricted","audience":["mira"]},
+                {"shared":true,"points":points,"name":"Road","element":town.meta.id},
+                {"shared":true,"points":points,"name":"Secret","element":hidden.meta.id},
+                {"shared":true,"points":flat,"name":"Empty"}
+            ]
+        }),
+    );
+    let mut frame = item("map", &map.meta.id);
+    assert!(layer(&state, &frame).unwrap().get("navigation").is_none());
+    frame.annotations = true;
+    let editor = layer(&state, &frame).unwrap();
+    assert_eq!(
+        editor["navigation"],
+        json!({
+            "pin:1":{"elementId":town.meta.id},
+            "territory:0":{"elementId":region.meta.id},
+            "route:1":{"label":"Road"}
+        })
+    );
+    let geometry = editor["annotations"].to_string();
+    for value in [&town.meta.id, &region.meta.id, &hidden.meta.id] {
+        assert!(!geometry.contains(value));
+    }
+    for value in ["secret", "Restricted", "Road", "Secret"] {
+        assert!(!geometry.contains(value));
+    }
+    let file = dir.path().join(town.meta.path);
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(file, text.replace("shared: true", "shared: false")).unwrap();
+    assert_eq!(
+        layer(&state, &frame).unwrap()["navigation"],
+        json!({"territory:0":{"elementId":region.meta.id}})
+    );
+}
+
+#[test]
+fn a_malformed_public_page_id_is_never_a_navigation_target() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let target = page(&state, "location", json!({"shared":true}));
+    let file = dir.path().join(target.meta.path);
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(file, text.replace(&target.meta.id, "assets/secret")).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,
+            "pins":[{"shared":true,"x":20,"y":10,"element":"assets/secret"}]
+        }),
+    );
+    let mut frame = item("map", &map.meta.id);
+    frame.annotations = true;
+    let editor = layer(&state, &frame).unwrap();
+    assert!(editor.get("navigation").is_none());
+    assert!(!editor.to_string().contains("assets/secret"));
+}
+
+#[test]
+fn map_captions_use_public_link_names_and_keep_explicit_labels() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let place = page(&state, "location", json!({"shared":true}));
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,
+            "pins":[
+                {"shared":true,"x":25,"y":10,"element":place.meta.id,"label":"  "},
+                {"shared":true,"x":75,"y":10,"element":place.meta.id,"label":"Gate"}
+            ],
+            "territories":[
+                {"shared":true,"element":place.meta.id,"notes":"secret","points":[
+                    {"x":0,"y":20},{"x":10,"y":20},{"x":50,"y":20},{"x":50,"y":50},{"x":0,"y":50}
+                ]},
+                {"shared":true,"element":place.meta.id,"name":"Town","points":[
+                    {"x":50,"y":20},{"x":50,"y":50},{"x":100,"y":50},{"x":100,"y":20}
+                ]}
+            ]
+        }),
+    );
+    let mut scene = layout(vec![item("map", &map.meta.id)]);
+    scene.items[0].annotations = true;
+    let overlay = || layer(&state, &scene.items[0]).unwrap()["annotations"].clone();
+    let projected = overlay();
+    assert_eq!(projected["pins"][0]["label"], "Inn");
+    assert_eq!(projected["pins"][1]["label"], "Gate");
+    let areas = &projected["territories"];
+    assert_eq!(areas[0]["label"], "Inn");
+    assert_eq!(areas[0]["x"], 25.0);
+    assert_eq!(areas[0]["y"], 35.0);
+    assert_eq!(areas[1]["label"], "Town");
+    assert_eq!(areas[1]["x"], 75.0);
+    assert!(!projected.to_string().contains(&place.meta.id));
+    assert!(!projected.to_string().contains("secret"));
+
+    let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
+    let proof = resolve(&state, &scene, Some(&mut canvas)).unwrap().0;
+    assert_eq!(proof, fingerprint(&state, &scene).unwrap());
+    // White glyphs on the red/blue map, below the pins and centred on the areas.
+    for x in [100, 300] {
+        for y in [69, 140] {
+            assert!((y - 15..y + 15).any(|row| {
+                (x - 25..x + 25).any(|col| {
+                    let p = canvas.pixel(col, row).unwrap();
+                    p.green() > 200 && p.red() > 200 && p.blue() > 200
+                })
+            }));
+        }
+    }
+    state
+        .save_element(SaveElementInput {
+            id: place.meta.id,
+            name: "Tavern".into(),
+            tags: vec![],
+            extra: Some(place.meta.extra),
+            body: String::new(),
+            base_version: Some(place.version),
+        })
+        .unwrap();
+    assert_ne!(proof, fingerprint(&state, &scene).unwrap());
+    let renamed = overlay();
+    assert_eq!(renamed["pins"][0]["label"], "Tavern");
+    assert_eq!(renamed["pins"][1]["label"], "Gate");
+    assert_eq!(renamed["territories"][0]["label"], "Tavern");
+    assert_eq!(renamed["territories"][1]["label"], "Town");
+}
+
+#[test]
+fn map_captions_reject_unsafe_text_and_never_expose_restricted_links() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let place = page(&state, "location", json!({"shared":true}));
+    let hidden = page(
+        &state,
+        "location",
+        json!({"shared":true,"audience":["mira"]}),
+    );
+    let points = json!([{"x":5,"y":5},{"x":40,"y":5},{"x":20,"y":40}]);
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,
+            "pins":[
+                {"shared":true,"x":5,"y":5,"label":"file:secret","element":place.meta.id},
+                {"shared":true,"x":7,"y":7,"element":hidden.meta.id}
+            ],
+            "territories":[
+                {"shared":true,"points":points,"name":"Hidden","element":hidden.meta.id},
+                {"shared":true,"points":points,"name":"x".repeat(129),"element":place.meta.id},
+                {"shared":true,"points":points,"name":"<script>"}
+            ]
+        }),
+    );
+    let mut frame = item("map", &map.meta.id);
+    frame.annotations = true;
+    let overlay = &layer(&state, &frame).unwrap()["annotations"];
+    assert_eq!(overlay["pins"].as_array().unwrap().len(), 1);
+    assert_eq!(overlay["territories"].as_array().unwrap().len(), 2);
+    for field in ["label", "Hidden", "secret", "script", "Inn"] {
+        assert!(!overlay.to_string().contains(field));
+    }
+}
+
+#[test]
 fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
@@ -649,6 +854,36 @@ fn motion_uses_tile_local_map_offsets_and_absolute_pixel_bounds() {
     assert!(movement(&original, &annotated).is_none());
     frame.view = None;
     assert!(movement(&annotated, &draw(&frame)).is_none());
+}
+
+#[test]
+fn map_pan_interpolates_when_no_annotations_are_public() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    for pins in [json!([]), json!([{"x":25,"y":25,"shared":false}])] {
+        let map = page(
+            &state,
+            "map",
+            json!({"image":path,"shared":true,"pins":pins}),
+        );
+        let mut frame = item("map", &map.meta.id);
+        frame.annotations = true;
+        let mut hidden = item("text", "");
+        hidden.hidden = true;
+        let mut scene = layout(vec![hidden, frame]);
+        let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
+        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        scene.items[1].view = Some(View {
+            center: [0.625, 0.5],
+            zoom: 1.0,
+        });
+        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        assert_eq!(
+            movement(&start, &end).unwrap()["pan"],
+            json!([-50., 0., 1.])
+        );
+    }
 }
 
 #[test]

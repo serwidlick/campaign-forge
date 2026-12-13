@@ -5,9 +5,8 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadModule } from "./load-module.mjs";
 
-const { catalog, newItem, newScene, edit, openDraft, undo } = await loadModule(
-  "/src/features/scenes/model.ts",
-);
+const { catalog, newItem, newScene, edit, openDraft, undo, zoomMap } =
+  await loadModule("/src/features/scenes/model.ts");
 const { createLayerReader, layerKey, frameSize, viewport } = await loadModule(
   "/src/features/scenes/editor-layers.ts",
 );
@@ -16,6 +15,9 @@ const { wrapLayerText } = await loadModule(
 );
 const { SceneCanvas } = await loadModule(
   "/src/features/scenes/SceneCanvas.tsx",
+);
+const { mapMarks, visitMap, parentView, focusMark } = await loadModule(
+  "/src/features/scenes/map-navigation.ts",
 );
 const source = { id: "bridge", name: "Bridge", available: true, revision: "1" };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -217,14 +219,139 @@ test("a busy host retries the projection without retrying permission denials", a
   assert.equal(calls, 2);
 });
 
+test("map zoom keeps the same source point under the pointer across fits and crops", () => {
+  for (const fit of ["contain", "cover"]) {
+    for (const picture of [
+      { width: 1200, height: 800 },
+      { width: 800, height: 1200 },
+    ]) {
+      const item = {
+        ...newItem("map", "bridge"),
+        fit,
+        view: { center: [0.4, 0.55], zoom: 2 },
+      };
+      const next = zoomMap(
+        item,
+        3.5,
+        0.65,
+        0.3,
+        16 / 9,
+        picture.width / picture.height,
+      );
+      function point(layer) {
+        const { x, y, scale } = viewport(layer, 960, 540, picture);
+        return [(960 * 0.65 - x) / scale, (540 * 0.3 - y) / scale];
+      }
+      const before = point(item);
+      assert.ok(
+        point(next).every((value, i) => Math.abs(value - before[i]) < 0.001),
+      );
+      assert.equal(next.rect, item.rect);
+      assert.equal(zoomMap(item, 20).view.zoom, 8);
+      assert.equal(zoomMap(item, 0).view.zoom, 1);
+      const locked = { ...item, locked: true };
+      assert.equal(zoomMap(locked, 3), locked);
+    }
+  }
+});
+
+test("map links follow the host's visible indexes, with no guesses for coincident pins", () => {
+  const sources = catalog(
+    [
+      {
+        id: "bridge",
+        type: "map",
+        name: "Bridge",
+        shared: true,
+        image: "bridge.png",
+      },
+      {
+        id: "room",
+        type: "map",
+        name: "Room",
+        shared: true,
+        image: "room.png",
+      },
+      { id: "keeper", type: "character", name: "Keeper", shared: true },
+      {
+        id: "vault",
+        type: "map",
+        name: "Vault",
+        shared: false,
+        image: "secret.png",
+      },
+    ],
+    [],
+  );
+  const pin = { x: 320, y: 120, label: "Gate" };
+  const path = {
+    points: [
+      { x: 320, y: 120 },
+      { x: 480, y: 120 },
+      { x: 400, y: 280 },
+    ],
+  };
+  const picture = {
+    width: 800,
+    height: 400,
+    annotations: { pins: [pin, pin, pin], territories: [path], routes: [path] },
+    navigation: {
+      "pin:1": { elementId: "room" },
+      "pin:2": { elementId: "vault" },
+      "territory:0": { elementId: "keeper" },
+      "route:0": { label: "River road" },
+    },
+  };
+  const marks = mapMarks(picture, sources, "bridge");
+  assert.deepEqual(
+    marks.map((m) => m.target),
+    [undefined, "room", undefined, "keeper", undefined],
+  );
+  assert.equal(marks[1].action, "Open map");
+  assert.equal(marks[3].action, "Open page");
+  assert.equal(marks[4].label, "River road");
+  const map = newItem("map", "bridge");
+  const focused = focusMark(map, [16, 9], picture, marks[4]);
+  assert.deepEqual(focused.view.center, [0.5, 0.5]);
+  assert.ok(focused.view.zoom > 1);
+  assert.equal(focused.rect, map.rect);
+  assert.ok(
+    mapMarks({ ...picture, navigation: undefined }, sources, "bridge").every(
+      (m) => !m.target,
+    ),
+  );
+});
+
+test("following nested maps preserves layer identity and Back restores the previous view only", () => {
+  const root = {
+    ...newItem("map", "world"),
+    view: { center: [0.2, 0.3], zoom: 2 },
+    fit: "cover",
+  };
+  const town = visitMap(root, [], "town");
+  assert.equal(town.item.id, root.id);
+  assert.equal(town.item.view, null);
+  const room = visitMap(town.item, town.trail, "room");
+  const moved = { ...room.item, rect: [0.2, 0.2, 0.6, 0.6] };
+  const back = { ...moved, ...parentView(moved, room.trail) };
+  assert.equal(back.sourceId, "town");
+  const home = { ...back, ...parentView(back, room.trail) };
+  assert.deepEqual(home, { ...root, rect: moved.rect });
+  assert.equal(parentView(home, room.trail), undefined);
+  const cycle = visitMap(room.item, room.trail, "world");
+  assert.deepEqual(cycle.item, root);
+  assert.equal(parentView(cycle.item, cycle.trail), undefined);
+});
+
 // Render the canvas handlers under React and drive a controlled frame clock.
-async function mountCanvas(t) {
+async function mountCanvas(t, map = false) {
+  let interacting = map;
   const frames = new Map();
   let seq = 0;
   const globals = {
     window: Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }),
     IS_REACT_ACT_ENVIRONMENT: true,
-    Element: class {},
+    Element: class extends EventTarget {},
     requestAnimationFrame: (fn) => {
       frames.set(++seq, fn);
       return seq;
@@ -250,7 +377,11 @@ async function mountCanvas(t) {
   });
   let draft = openDraft({
     ...newScene(),
-    items: [{ ...newItem("text", undefined, [0, 0, 0.5, 0.5]), text: "Live" }],
+    items: [
+      map
+        ? newItem("map", "bridge")
+        : { ...newItem("text", undefined, [0, 0, 0.5, 0.5]), text: "Live" },
+    ],
   });
   let canvas, button;
   let reads = 0;
@@ -263,6 +394,9 @@ async function mountCanvas(t) {
     },
   };
   const target = Object.assign(new Element(), {
+    querySelector: () => null,
+    matches: () => false,
+    getBoundingClientRect: surface.getBoundingClientRect,
     closest: () => null,
     focus() {},
     setPointerCapture() {},
@@ -277,7 +411,8 @@ async function mountCanvas(t) {
   function Probe() {
     const view = SceneCanvas({
       scene: draft.scene,
-      sources: catalog([], []),
+      interacting,
+      sources: { ...catalog([], []), map: [source] },
       selected: draft.scene.items[0].id,
       select: () => {},
       onPoint: (point) => points.push(point),
@@ -289,6 +424,7 @@ async function mountCanvas(t) {
     canvas = find(view, "onPointerMoveCapture");
     canvas.ref.current = surface;
     button = find(view, "onPointerMove");
+    if (button.ref) button.ref.current = target;
     return null;
   }
   const render = () => act(async () => root.render(createElement(Probe)));
@@ -297,6 +433,23 @@ async function mountCanvas(t) {
     points,
     updates,
     frames,
+    async changeMode(next) {
+      interacting = next;
+      await render();
+    },
+    wheel(deltaY, timeStamp, ctrlKey = false) {
+      const event = new Event("wheel", { cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: timeStamp });
+      Object.assign(event, {
+        deltaY,
+        deltaMode: 0,
+        clientX: 700,
+        clientY: 245,
+        ctrlKey,
+      });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
     get draft() {
       return draft;
     },
@@ -330,6 +483,64 @@ async function mountCanvas(t) {
     },
   };
 }
+
+test("selected map consumes wheel bursts as one undo, and navigation retires a queued zoom", async (t) => {
+  const c = await mountCanvas(t, true);
+  const original = c.draft;
+  assert.equal(c.wheel(-100, 0, true), false);
+  assert.equal(c.wheel(-200, 10), true);
+  assert.equal(c.wheel(-200, 20), true);
+  assert.equal(c.frames.size, 1);
+  await c.frame();
+  assert.deepEqual(c.draft.scene.items[0].view, {
+    center: [0.625, 0.5],
+    zoom: 2,
+  });
+  c.wheel(-400, 40);
+  await c.frame();
+  assert.deepEqual(c.updates, [false, true]);
+  assert.equal(undo(c.draft).scene, original.scene);
+  c.wheel(-200, 500);
+  await c.frame();
+  assert.equal(c.draft.past.length, 2);
+  c.wheel(-200, 510);
+  await c.replace(original);
+  await c.frame();
+  assert.equal(c.draft.scene, original.scene);
+});
+
+test("switching canvas mode retires queued gestures without editing the scene", async (t) => {
+  const c = await mountCanvas(t, true);
+  const frame = { ...c.draft.scene.items[0], rect: [0, 0, 0.5, 0.5] };
+  const initial = openDraft({ ...c.draft.scene, items: [frame] });
+  await c.replace(initial);
+  assert.equal(c.wheel(-100, 10), true);
+  await c.changeMode(false);
+  await c.frame();
+  assert.equal(c.draft, initial);
+  assert.equal(c.wheel(-100, 50), false);
+  c.pointer("Down", 200);
+  c.pointer("Move", 300);
+  await c.changeMode(true);
+  c.pointer("Up", 400);
+  await c.frame();
+  assert.equal(c.draft, initial);
+  await c.changeMode(false);
+  c.pointer("Down", 200);
+  c.pointer("Up", 400);
+  assert.deepEqual(c.draft.scene.items[0].rect, [0.25, 0, 0.5, 0.5]);
+  assert.equal(c.draft.scene.items[0].view, undefined);
+});
+
+test("interacting with a map pans without moving its scene frame", async (t) => {
+  const c = await mountCanvas(t, true);
+  c.pointer("Down", 200);
+  c.pointer("Move", 300);
+  c.pointer("Up", 400);
+  const [map] = c.draft.scene.items;
+  assert.deepEqual(map.rect, [0, 0, 1, 1]);
+  assert.deepEqual(map.view, { center: [0.25, 0.5], zoom: 1 });
+});
 
 test("drag updates coalesce per frame, preserve a distinct release, and undo together", async (t) => {
   const c = await mountCanvas(t);

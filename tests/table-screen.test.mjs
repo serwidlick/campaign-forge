@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { runInNewContext } from "node:vm";
+import { startScreen } from "../src-tauri/web/screen.js";
+import { loadModule } from "./load-module.mjs";
 
 const html = readFileSync(
   new URL("../src-tauri/web/screen.html", import.meta.url),
   "utf8",
 );
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the actual TV script. The browser supplies column measurements and
 // paint frames independently of network responses and timer callbacks.
-function television(media = false, reduced = false) {
+function television(media = false, reduced = false, send) {
   const elements = {};
   for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
     const classes = new Set();
@@ -69,7 +69,7 @@ function television(media = false, reduced = false) {
   const frames = [];
   const timers = new Set();
   let now = 0;
-  runInNewContext(script, {
+  Object.assign(window, {
     Image: media
       ? class {
           naturalWidth = 1600;
@@ -83,7 +83,6 @@ function television(media = false, reduced = false) {
       createObjectURL: () => "blob:" + ++urls,
       revokeObjectURL: (url) => revoked.push(url),
     },
-    window,
     document,
     navigator,
     AbortController,
@@ -124,7 +123,11 @@ function television(media = false, reduced = false) {
         });
       }),
   });
+  const views = [];
+  const stop = startScreen(window, send, (view) => views.push(view));
   return {
+    views,
+    stop,
     ...elements,
     window,
     draws,
@@ -182,6 +185,145 @@ const message = {
 
 const picture = { state: "present", revision: 4, frame: "opaque" };
 const png = { type: "image/png", size: 128 };
+
+test("stopping a receiver removes its handlers and releases an interrupted pairing just once", async () => {
+  const requests = [];
+  const tv = television(false, false, async (action, body, signal, token) => {
+    requests.push({ action, body, signal, token });
+    if (action === "pair")
+      return Response.json({ target: 1, token: "pending", phrase: "Ivy 0012" });
+    return new Promise(() => {});
+  });
+  tv.submit();
+  await setImmediate();
+  assert.equal(tv.phrase.textContent, "Ivy 0012");
+  const poll = requests.at(-1);
+  tv.event("pagehide");
+  assert.equal(poll.signal.aborted, true);
+  assert.equal(requests.at(-1).body.leave, true);
+  assert.equal(requests.at(-1).token, "pending");
+  tv.stop();
+  tv.stop();
+  tv.submit();
+  tv.event("online");
+  tv.advance(20000);
+  assert.deepEqual(
+    requests.map((request) => request.action),
+    ["pair", "poll", "poll"],
+  );
+  assert.deepEqual(tv.views, ["status", "join"]);
+});
+
+test("the receiver reports view changes once and returns to the code form on disconnect", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive({ state: "pending", revision: 1 });
+  await tv.receive({ state: "blank", revision: 2 });
+  await tv.receive(message);
+  await tv.receive({ ...message, revision: 4, text: "New clue" });
+  assert.equal(tv.text.textContent, "New clue");
+  await tv.receive({ state: "closed", revision: 5 });
+  assert.deepEqual(tv.views, ["status", "idle", "display", "join"]);
+});
+
+test("installed screen pairs without a seat, reports a confirmed frame and releases its own slot", async (t) => {
+  const requests = [];
+  const previous = globalThis.window;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke(command, input) {
+        const { promise, resolve, reject } = Promise.withResolvers();
+        requests.push({
+          command,
+          ...input,
+          reject,
+          reply(payload, frame, status = 200) {
+            const metadata = frame
+              ? Buffer.from(JSON.stringify(frame))
+              : Buffer.alloc(0);
+            const header = Buffer.alloc(7);
+            header.writeUInt16BE(status);
+            header[2] = frame ? 1 : 0;
+            header.writeUInt32BE(metadata.length, 3);
+            const data = frame ? payload : Buffer.from(JSON.stringify(payload));
+            const bytes = Buffer.concat([header, metadata, data]);
+            resolve(frame ? Uint8Array.from(bytes).buffer : Array.from(bytes));
+            return setImmediate();
+          },
+        });
+        return promise;
+      },
+    },
+  };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const { screenTransport } = await loadModule(
+    "/src/features/table/screen-transport.ts",
+  );
+  const host = { address: "https://gm.local", endpoints: ["192.168.1.20:443"] };
+  const tv = television(true, false, screenTransport(host));
+  tv.code.value = "012";
+  tv.event("offline");
+  assert.equal(tv.code.value, "012");
+  tv.submit("012345");
+  const last = () => requests.at(-1);
+  assert.equal(last().action, "pair");
+  assert.deepEqual(last().body, { code: "012345" });
+  await last().reply({ error: "Wrong room code" }, undefined, 403);
+  assert.equal(tv.error.textContent, "Wrong room code");
+  tv.submit();
+  await last().reply({ target: 2, token: "display-only", phrase: "Ivy 1234" });
+  assert.equal(tv.phrase.textContent, "Ivy 1234");
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(last().action, "poll");
+  tv.navigator.onLine = false;
+  last().reject(new Error("Brief interruption"));
+  await setImmediate();
+  const prior = last();
+  tv.advance(2000);
+  assert.notEqual(last(), prior, "a LAN display retries without internet");
+  await last().reply(Buffer.from([137, 80, 78, 71]), picture);
+  assert.equal(last().action, "frame");
+  assert.equal(last().body.confirm, true);
+  assert.equal(tv.picture.hidden, true);
+  await last().reply({ valid: true });
+  tv.paint();
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(last().body.ack, picture.revision);
+  const pending = last();
+  tv.event("offline");
+  tv.event("online");
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(last(), pending, "a healthy native LAN poll stays in flight");
+  tv.stop();
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(last().action, "poll");
+  assert.equal(last().body.leave, true);
+  await last().reply({ state: "closed" });
+  await pending.reply(message);
+  assert.equal(tv.display.hidden, true);
+  assert.equal(tv.calls.length, 0);
+  for (const request of requests) {
+    assert.equal(request.command, "table_screen_request");
+    assert.equal(request.address, host.address);
+    assert.deepEqual(request.endpoints, host.endpoints);
+    assert.equal(
+      request.token,
+      request.action === "pair" ? undefined : "display-only",
+    );
+  }
+  const leaving = television(true, false, screenTransport(host));
+  leaving.submit();
+  const pairing = last();
+  leaving.stop();
+  await pairing.reply({ target: 3, token: "late", phrase: "Maple 1818" });
+  assert.equal(last().token, "late");
+  assert.equal(last().body.leave, true);
+  assert.equal(leaving.phrase.textContent, "");
+});
 
 const from = [100, 100, 100, 80],
   to = [200, 100, 120, 80];

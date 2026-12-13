@@ -4,6 +4,7 @@ import {
   Monitor,
   MonitorOff,
   Copy,
+  PanelsTopLeft,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -38,6 +39,7 @@ function screenName(status: ScreenStatus | null) {
 export function ScreenControls({
   open,
   setOpen,
+  onOpenScenes,
   controller: shared,
   embedded = false,
   pairOnOpen = false,
@@ -48,6 +50,7 @@ export function ScreenControls({
   pairOnOpen?: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
+  onOpenScenes: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -194,9 +197,10 @@ export function ScreenControls({
         <dialog
           ref={dialog}
           onKeyDown={(event) => event.stopPropagation()}
-          onClose={() => {
+          onClose={(event) => {
             controller.closePanel();
             setOpen(false);
+            if (event.currentTarget.returnValue === "scenes") onOpenScenes();
           }}
           aria-labelledby="screen-heading"
           className="m-auto max-h-[90vh] w-[min(38rem,94vw)] rounded-xl border border-ink-700 bg-ink-900 text-sm text-ink-200 shadow-2xl backdrop:bg-black/60"
@@ -263,7 +267,21 @@ export function ScreenControls({
                     <ScreenTargets
                       controller={controller}
                       disabled={blocked && busy !== "preview"}
-                    />
+                    >
+                      {connected && (
+                        <Button
+                          size="sm"
+                          className="ml-auto"
+                          disabled={blocked}
+                          onClick={() => dialog.current?.close("scenes")}
+                        >
+                          <PanelsTopLeft size={14} aria-hidden />
+                          {embedded
+                            ? "Back to scene editor"
+                            : "Go to scene editor"}
+                        </Button>
+                      )}
+                    </ScreenTargets>
                   )}
                 {connected && status.display === "expired" && (
                   <p className="text-amber-200">
@@ -363,8 +381,8 @@ function Pairing({
   return (
     <>
       <p>
-        Connect a TV or projector on this network. Choose what to show from
-        Scenes.
+        On the TV, choose <strong>Join as screen</strong> in Campaign Forge or
+        open the screen address in a browser.
       </p>
       {pairing &&
         (screenUrl ? (
@@ -372,7 +390,7 @@ function Pairing({
             <TableQr url={screenUrl} alt="QR code for the screen address" />
             <div className="min-w-[13rem] flex-1 space-y-3">
               <label className="block text-xs text-ink-300">
-                1. Scan or open on the TV
+                1. Choose this table or enter its address
                 <input
                   readOnly
                   value={screenUrl}

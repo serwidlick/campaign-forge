@@ -12,7 +12,9 @@ use crate::storage::{
     scenes::{self, Scene, SceneItem},
 };
 
-use super::{ScreenHandout, Viewer, can_see, handout, project_handout, visible_to};
+use super::{
+    ScreenHandout, Viewer, can_see, handout, looks_like_uuid, project_handout, visible_to,
+};
 
 mod geometry;
 mod raster;
@@ -44,6 +46,7 @@ pub(crate) fn protected(extra: &Extra) -> bool {
 /// checks and the selected sources. Never index a conflict by picking a winner.
 struct Sources {
     pages: HashMap<String, Option<(String, bool)>>,
+    public_names: HashMap<String, String>,
     selected: HashMap<String, Element>,
     protected: HashSet<String>,
     campaign: (String, String),
@@ -54,6 +57,7 @@ impl Sources {
         let campaign = state.live_campaign_meta().map_err(|e| e.to_string())?;
         Ok(Self {
             pages: HashMap::new(),
+            public_names: HashMap::new(),
             selected: HashMap::new(),
             protected: HashSet::new(),
             campaign: (campaign.id, campaign.path),
@@ -66,6 +70,7 @@ impl Sources {
         selected: &HashSet<&str>,
     ) -> Result<Self, String> {
         let mut pages = HashMap::new();
+        let mut public_names = HashMap::new();
         let mut sources = HashMap::new();
         let mut assets = Vec::new();
         let campaign = state
@@ -74,6 +79,11 @@ impl Sources {
                 let id = meta.id.to_ascii_lowercase();
                 // Protection follows a file across a change of element kind.
                 let public = can_see(&meta.kind, &meta.extra, viewer) && !protected(&meta.extra);
+                // A map may link to a page outside the selected layers. Keep
+                // only bounded names, never its body, notes or frontmatter.
+                if !selected.is_empty() && public && meta.name.len() <= text::MAX_CAPTION_BYTES {
+                    public_names.insert(id.clone(), meta.name.clone());
+                }
                 pages
                     .entry(id.clone())
                     .and_modify(|entry| *entry = None)
@@ -111,6 +121,7 @@ impl Sources {
             .collect();
         Ok(Self {
             pages,
+            public_names,
             selected: sources,
             protected,
             campaign: (campaign.id, campaign.path),
@@ -175,11 +186,26 @@ pub(crate) fn check_player_asset(
     })
 }
 
+#[derive(Serialize)]
+struct Annotation<'a> {
+    source: &'a Value,
+    label: Option<&'a str>,
+    // Navigation is for the GM editor only, never part of a screen proof.
+    #[serde(skip)]
+    element_id: Option<&'a str>,
+}
+
 #[derive(Default, Serialize)]
 struct Annotations<'a> {
-    pins: Vec<&'a Value>,
-    routes: Vec<&'a Value>,
-    territories: Vec<&'a Value>,
+    pins: Vec<Annotation<'a>>,
+    routes: Vec<Annotation<'a>>,
+    territories: Vec<Annotation<'a>>,
+}
+
+impl Annotations<'_> {
+    fn is_empty(&self) -> bool {
+        self.pins.is_empty() && self.routes.is_empty() && self.territories.is_empty()
+    }
 }
 
 impl Sources {
@@ -190,10 +216,10 @@ impl Sources {
     ) -> Result<Annotations<'a>, String> {
         let mut result = Annotations::default();
         let mut count = 0;
-        for (key, group) in [
-            ("pins", &mut result.pins),
-            ("routes", &mut result.routes),
-            ("territories", &mut result.territories),
+        for (key, label_key, group) in [
+            ("pins", Some("label"), &mut result.pins),
+            ("routes", None, &mut result.routes),
+            ("territories", Some("name"), &mut result.territories),
         ] {
             let Some(items) = map.get(key).and_then(Value::as_array) else {
                 continue;
@@ -207,12 +233,21 @@ impl Sources {
                 }
                 // A marker label can be a hidden page's name. Omit the
                 // whole annotation if its link isn't independently public.
+                let mut linked_name = None;
+                let mut element_id = None;
                 if let Some(link) = fields.get("element").filter(|v| !v.is_null()) {
                     let Some(id) = link.as_str() else { continue };
                     let Some(version) = self.public_version(id)? else {
                         continue;
                     };
                     bind(hash, &(id, version))?;
+                    if key != "routes" && looks_like_uuid(id) {
+                        element_id = Some(id);
+                    }
+                    linked_name = self
+                        .public_names
+                        .get(&id.to_ascii_lowercase())
+                        .map(String::as_str);
                 }
                 count += 1 + fields
                     .get("points")
@@ -221,7 +256,21 @@ impl Sources {
                 if count > 4096 || group.len() >= 256 {
                     return Err("Simplify this map or turn off its screen annotations.".into());
                 }
-                group.push(item);
+                // An explicit caption takes precedence, even when it is
+                // unsafe to render. Never substitute a different name for it.
+                let label = label_key.and_then(|key| {
+                    fields
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|label| !label.trim().is_empty())
+                        .or(linked_name)
+                        .filter(|label| text::valid_caption(label))
+                });
+                group.push(Annotation {
+                    source: item,
+                    label,
+                    element_id,
+                });
             }
         }
         // Include the projected list: a newly visible link adds a marker even
@@ -328,7 +377,10 @@ fn resolve(
                 sources.picture(state, item, &mut hash).and_then(|picture| {
                     if let Some(t) = tile.as_mut() {
                         let source = picture.decode(&sources, state)?;
-                        projection = Some(t.picture(item, &source, picture.annotations?)?);
+                        let annotations = picture.annotations?;
+                        let plain_map = item.kind == "map" && annotations.is_empty();
+                        let transform = t.picture(item, &source, annotations)?;
+                        projection = plain_map.then_some(transform);
                     } else {
                         picture.annotations?;
                         inputs.insert(picture.digest, picture.bytes.len());
@@ -449,7 +501,13 @@ pub(crate) fn layer(state: &AppState, item: &SceneItem) -> Result<Value, String>
                 "mime":mime, "data":BASE64_STANDARD.encode(&picture.bytes)
             });
             match picture.annotations {
-                Ok(annotations) => result["annotations"] = raster::overlay(&source, annotations),
+                Ok(annotations) => {
+                    let (overlay, navigation) = raster::editor_overlay(&source, annotations);
+                    result["annotations"] = overlay;
+                    if !navigation.is_empty() {
+                        result["navigation"] = Value::Object(navigation);
+                    }
+                }
                 Err(error) => result["annotationError"] = Value::String(error),
             }
             Ok(result)

@@ -6,7 +6,7 @@ A few seconds after launch, and every few hours after that, the app asks GitHub 
 
 Updates are signed. The app installs a package only when its signature matches the key built into the app, so a tampered download is refused.
 
-On Windows and with the Linux AppImage the update installs itself. The `.deb` is reinstalled by hand from the download page, and so is the Android player app: open the new `.apk` from the download page and it installs over the old one, keeping its pairing.
+On Windows and with the Linux AppImage the update installs itself. The `.deb` is reinstalled by hand from the download page, and so is the Android app. Open the new `.apk` from the download page to install it over the old one. Player pairings carry over. Shared screens pair again each session.
 
 Copies of 0.1.0 predate the updater and need one last manual download.
 

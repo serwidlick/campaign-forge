@@ -23,12 +23,6 @@ struct Layer {
     projection: Option<[f64; 3]>,
 }
 
-// Pins, strokes and captions use fixed pixel sizes. Scaling those together
-// with the map would temporarily put markers or labels in the wrong place.
-fn plain_map(item: &SceneItem) -> bool {
-    item.kind == "map" && !item.annotations
-}
-
 impl Geometry {
     pub(super) fn record(
         &mut self,
@@ -37,17 +31,18 @@ impl Geometry {
         projection: Option<[f64; 3]>,
         text_layout: Option<text::Layout>,
     ) {
-        let map = plain_map(item);
+        // A projection is available when the map has no approved overlays.
+        // Never scale fixed-size pins, strokes or labels with the map.
         self.layers.push(Layer {
             bounds,
-            decorated_map: item.kind == "map" && item.annotations,
+            decorated_map: item.kind == "map" && projection.is_none(),
             text_layout,
-            view: map.then(|| {
+            view: projection.map(|_| {
                 item.view
                     .as_ref()
                     .map_or([0.5, 0.5, 1.0], |v| [v.center[0], v.center[1], v.zoom])
             }),
-            projection: projection.filter(|_| map),
+            projection,
         });
     }
 
@@ -58,7 +53,11 @@ impl Geometry {
         size: [u32; 2],
     ) -> Result<(), String> {
         let mut items = scene.items.clone();
-        for item in items.iter_mut().filter(|item| !item.hidden) {
+        for (item, layer) in items
+            .iter_mut()
+            .filter(|item| !item.hidden)
+            .zip(&self.layers)
+        {
             if matches!(item.kind.as_str(), "text" | "handout") {
                 // Keep logical text sizes fixed. Rounding both edges to
                 // pixels can change the measured tile size during a drag.
@@ -66,7 +65,7 @@ impl Geometry {
             } else {
                 item.rect = [0.; 4];
             }
-            if plain_map(item) {
+            if layer.projection.is_some() {
                 item.view = None;
             }
         }

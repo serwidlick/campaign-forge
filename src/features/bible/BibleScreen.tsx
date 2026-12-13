@@ -392,6 +392,7 @@ export function BibleScreen() {
       embedded={!!workspace}
       pairOnOpen={connecting}
       open={connecting || screenOpen === hosting.code}
+      onOpenScenes={() => void openScenes()}
       setOpen={(open) => {
         if (!open) setConnecting(false);
         setScreenOpen(open ? hosting.code : null);
