@@ -30,7 +30,7 @@ import {
   PLAYERS_HEADING,
   hasPlayersSection,
 } from "@/features/player/player-model";
-import { needsMarkdownSource } from "./markdown-source";
+import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
@@ -506,9 +506,11 @@ export function ElementEditor({ element, panel }: Props) {
                 display.
               </span>
               <textarea
-                value={source}
+                value={source.replace(/\r\n?/g, "\n")}
                 aria-label="Markdown source"
-                onChange={(event) => updateSource(event.target.value)}
+                onChange={(event) =>
+                  updateSource(applySourceEdit(source, event.target.value))
+                }
                 rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
                 className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
               />
