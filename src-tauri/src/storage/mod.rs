@@ -16,6 +16,8 @@
 //! whenever a campaign is opened and kept in sync by the mutating methods.
 
 mod assets;
+#[cfg(desktop)]
+mod backup;
 mod campaign;
 mod conversations;
 mod elements;

@@ -105,7 +105,7 @@ export function WelcomeScreen() {
   /**
    * Continue a campaign and host a table for it in one go: the bible screen
    * opens on the Table panel, where the join code appears as soon as the
-   * table is up. Hosting failures show there too, so this stays quiet.
+   * table is up. Backup reminders and hosting failures show there too.
    */
   async function handleContinueHosting(path: string) {
     setLanding("table");
@@ -114,7 +114,8 @@ export function WelcomeScreen() {
       setLanding(null);
       return;
     }
-    await startHosting();
+    if (useCampaignStore.getState().campaign?.path === path)
+      await startHosting();
   }
 
   /** The folder behind a recent entry moved: pick where it lives now. */

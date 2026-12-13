@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ChevronLeft,
   Eye,
+  FileArchive,
   FileUp,
   Library,
   Map as MapIcon,
@@ -49,6 +50,7 @@ import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
 import { displayName, sortForList } from "@/features/sessions/session-model";
+import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
@@ -91,6 +93,9 @@ export function BibleScreen() {
   const select = useCampaignStore((s) => s.select);
   const createElement = useCampaignStore((s) => s.createElement);
   const closeCampaign = useCampaignStore((s) => s.closeCampaign);
+  const backingUp = useCampaignStore((s) => s.backingUp);
+  const backUp = useCampaignStore((s) => s.backUp);
+  const backupNotice = useCampaignStore((s) => s.backupNotice);
 
   const [filter, setFilter] = useState<ListFilter | null>(null);
   const [query, setQuery] = useState("");
@@ -467,6 +472,7 @@ export function BibleScreen() {
             <header className="border-b border-ink-800 px-3 py-3">
               <button
                 type="button"
+                disabled={backingUp}
                 onClick={async () => {
                   if (remoteGm) {
                     void leaveTable();
@@ -530,6 +536,26 @@ export function BibleScreen() {
                 />
               </div>
             </nav>
+            {inTauri && !isMobile && !remoteGm && (
+              <div className="border-t border-ink-800 px-2 py-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={backingUp}
+                  onClick={() => void backUp()}
+                  title="Save a private ZIP of this campaign, including GM notes and deleted entries"
+                >
+                  <FileArchive size={14} />
+                  {backingUp ? "Backing up…" : "Back up now"}
+                </Button>
+                <div
+                  role="status"
+                  className="break-words px-2 text-xs text-ink-400"
+                >
+                  {backupNotice}
+                </div>
+              </div>
+            )}
           </Panel>
 
           <Separator className={SEPARATOR_CLASS} />
