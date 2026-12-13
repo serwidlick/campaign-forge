@@ -15,7 +15,7 @@ Above the body sits the encounter panel.
 - Each combatant row has an **initiative**, **HP** (current and maximum), **AC**, a set of **conditions**, a line of **notes**, and a skull button that marks it **out of the fight**.
 - Drag a row by its grip to reorder, or use the arrows. **Sort by initiative** puts the highest first, breaks ties on the better bonus, and leaves blanks at the end.
 
-In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. The app never rolls dice; you type the result.
+In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. Roll initiative and type the result for each combatant.
 
 Hit points are tracked in the encounter, not on the sheet. The sheet is never rewritten by a fight, so a character's HP in the bible stays whatever the player last set. To damage or heal quickly, type `-7` or `+5` into the HP box and press Enter; typing a plain number sets it.
 

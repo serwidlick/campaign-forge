@@ -253,6 +253,7 @@
           ["world-bible", "The world bible"],
           ["maps", "Maps"],
           ["sessions-and-journals", "Arcs, sessions and journals"],
+          ["encounters", "Encounters"],
           ["timeline-and-calendar", "Timeline and calendar"],
           ["playing-at-the-table", "Playing at the table"],
           ["assistant", "The assistant"],
@@ -299,6 +300,14 @@
         function rewriteLinks(root) {
           root.querySelectorAll("a[href]").forEach(function (a) {
             var href = a.getAttribute("href");
+            // Design notes live outside the guide's page list.
+            if (/^(plans\/[\w-]+|\.\.\/ROADMAP)\.md(#.*)?$/.test(href)) {
+              href = new URL(
+                href,
+                "https://github.com/" + REPO + "/blob/master/docs/",
+              ).href;
+              a.setAttribute("href", href);
+            }
             var m = /^([\w-]+)\.md(#.*)?$/.exec(href);
             if (m) {
               a.setAttribute("href", "?page=" + m[1] + (m[2] || ""));
