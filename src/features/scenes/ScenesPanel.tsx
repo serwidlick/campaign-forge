@@ -117,15 +117,14 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   const portrait = scene.canvas[1] > scene.canvas[0];
   const canSave = !!scene.name.trim() && !editor.conflict && !editor.saved;
 
-  async function open(
-    nextScene: Scene,
-    mode: "saved" | "live" | "new" = "saved",
-  ) {
-    if (mode !== "live") setModal(undefined);
-    if (!(await editor.navigate(nextScene, mode))) return false;
+  function resetView() {
     setInteracting(false);
     setTab("Prepare");
-    return true;
+  }
+
+  async function open(nextScene: Scene, mode: "saved" | "new" = "saved") {
+    setModal(undefined);
+    if (await editor.navigate(nextScene, mode)) resetView();
   }
 
   function pick(item?: SceneItem) {
@@ -244,10 +243,11 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
         >
           <span className="flex-1">
-            {editor.current
-              ? "The saved scene has changed."
-              : "This scene is missing."}{" "}
-            Your draft is still here.
+            {!editor.current
+              ? "This scene is missing. Your draft is still here."
+              : editor.liveOrigin
+                ? "The screen copy differs from the saved scene. Save as a new scene to keep both."
+                : "The saved scene has changed. Your draft is still here."}
           </span>
           {editor.current && (
             <Button
@@ -506,7 +506,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         liveOrigin={editor.liveOrigin}
         saved={editor.saved}
         liveOnly={editor.liveOnly}
-        onEditLive={(s) => open(s, "live")}
+        onEditLive={() => editor.prepareLive(resetView)}
         onConfirmed={editor.confirm}
         onStatus={reportLive}
         onSaveCopy={editor.saveCopy}

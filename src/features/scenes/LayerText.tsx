@@ -18,7 +18,7 @@ export const LayerText = memo(function LayerText({
   );
   if (!fit)
     return (
-      <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[#101218] p-2">
+      <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 p-2">
         <span className="line-clamp-3 whitespace-pre-wrap break-words">
           {text}
         </span>
@@ -34,7 +34,7 @@ export const LayerText = memo(function LayerText({
   return (
     <svg
       aria-hidden
-      className="pointer-events-none absolute inset-0 size-full bg-[#101218]"
+      className="pointer-events-none absolute inset-0 size-full"
       viewBox={"0 0 " + width + " " + height}
       preserveAspectRatio="none"
     >

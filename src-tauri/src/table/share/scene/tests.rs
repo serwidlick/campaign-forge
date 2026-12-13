@@ -32,6 +32,7 @@ fn item(kind: &str, id: &str) -> SceneItem {
         rect: [0., 0., 1., 1.],
         fit: "contain".into(),
         view: None,
+        transparent: false,
         hidden: false,
         locked: false,
         annotations: false,
@@ -320,6 +321,28 @@ fn pan_zoom_and_fill_clip_before_sampling_and_zero_alpha_contributes_no_colour()
             .iter()
             .all(|p| p.red() <= 16 && p.alpha() == 255)
     );
+}
+
+#[test]
+fn transparent_picture_blends_alpha_and_keeps_letterboxing_over_the_correct_region() {
+    let mut canvas = rendered_tile(&item("map", ""), 10, 5, scenes::decode(&bytes()).unwrap());
+    let mut frame = item("image", "");
+    frame.transparent = true;
+    frame.rect = [0.5, 0.2, 0.3, 0.6];
+    let overlay = RgbaImage::from_fn(3, 1, |x, _| Rgba([0, 255, 0, [0, 128, 255][x as usize]]));
+    let source = raster::premultiply(overlay.into()).unwrap();
+    let mut tile = raster::tile(&canvas, &frame).unwrap();
+    tile.picture(&frame, &source, Annotations::default())
+        .unwrap();
+    tile.composite(&mut canvas);
+
+    let pixel = |x, y| canvas.pixel(x, y).unwrap();
+    assert_eq!(pixel(6, 1).blue(), 255);
+    assert_eq!(pixel(5, 2).blue(), 255);
+    assert_eq!(pixel(6, 2).green(), 128);
+    assert_eq!(pixel(6, 2).blue(), 127);
+    assert_eq!(pixel(7, 2).green(), 255);
+    assert!(canvas.pixels().iter().all(|p| p.alpha() == 255));
 }
 
 #[test]
@@ -695,6 +718,30 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
 }
 
 #[test]
+fn transparent_text_preserves_only_visible_layers_and_invalidates_the_proof() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(&state, "map", json!({"image":path, "shared":true}));
+    let mut hidden = item("portrait", "private");
+    hidden.hidden = true;
+    let mut label = item("text", "");
+    label.text = Some("Inn".into());
+    let mut scene = layout(vec![item("map", &map.meta.id), hidden, label]);
+    let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
+    let (solid, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    assert_eq!(canvas.pixel(10, 10).unwrap().red(), 16);
+    scene.items[2].transparent = true;
+    let (clear, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    assert_ne!(clear, solid);
+    assert_eq!(clear, fingerprint(&state, &scene).unwrap());
+    assert_eq!(canvas.pixel(10, 10).unwrap().red(), 255);
+    assert!(canvas.pixels().iter().any(|p| p.green() > 200));
+    scene.items[1].hidden = false;
+    assert!(resolve(&state, &scene, Some(&mut canvas)).is_err());
+}
+
+#[test]
 fn motion_only_identifies_one_unobscured_public_tile_over_a_stationary_background() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
@@ -720,6 +767,12 @@ fn motion_only_identifies_one_unobscured_public_tile_over_a_stationary_backgroun
 
     // No content, IDs, layer metadata or hidden states accompany the move.
     let mut changed = scene.clone();
+    changed.items[1].transparent = true;
+    let overlay = render(&changed);
+    assert!(movement(&before, &overlay).is_none());
+    changed.items[1].rect[0] = 0.;
+    assert!(movement(&render(&changed), &overlay).is_none());
+    changed = scene.clone();
     changed.items[1].text = Some("New".into());
     assert!(movement(&before, &render(&changed)).is_none());
     changed = scene.clone();
@@ -869,7 +922,9 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
         );
         let mut frame = item("map", &map.meta.id);
         frame.annotations = true;
+        frame.transparent = true;
         let mut hidden = item("text", "");
+        hidden.text = Some("Inn".into());
         hidden.hidden = true;
         let mut scene = layout(vec![hidden, frame]);
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
@@ -883,6 +938,12 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
             movement(&start, &end).unwrap()["pan"],
             json!([-50., 0., 1.])
         );
+        // A visible layer behind this map must stay still during a pan.
+        scene.items[0].hidden = false;
+        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        scene.items[1].view = None;
+        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        assert!(movement(&start, &end).is_none());
     }
 }
 

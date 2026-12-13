@@ -50,6 +50,7 @@ test("live comparisons ignore private metadata but detect public geometry, crops
     { annotations: !map.annotations },
     { sourceId: "city" },
     { fit: "cover" },
+    { transparent: true },
     { rect: [0.1, 0, 0.9, 1] },
     { hidden: true },
   ])
@@ -125,6 +126,150 @@ function find(view, predicate) {
   }
 }
 
+test("a pending pages preview belongs to one draft, even when two drafts use the same handout", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const first = { ...newScene(), items: [newItem("handout", "door")] };
+  const second = { ...first, name: "Another scene" };
+  const library = { scenes: [], media: [] };
+  const status = { epoch: "host", target: 1, revision: 4, display: "blank" };
+  const slow = Promise.withResolvers();
+  const reply = (proof) => ({
+    ...status,
+    preview: { proof, text: "Door", title: "Gate" },
+  });
+  let attempts = 0;
+  const controller = createScreenController(
+    async ({ action }) => {
+      if (action === "status") return status;
+      assert.equal(action, "preview");
+      return ++attempts === 1 ? slow.promise : reply("current");
+    },
+    async () => true,
+  );
+  await controller.poll();
+  let useScenePreview, preview;
+  const render = await mount(
+    t,
+    ({ scene = first }) => {
+      preview = useScenePreview(controller, scene, library, "door");
+    },
+    async () => {
+      ({ useScenePreview } = await loadModule(
+        "/src/features/scenes/use-scene-preview.ts",
+      ));
+    },
+  );
+  let pending;
+  await act(async () => {
+    pending = preview.request(status, true);
+  });
+  assert.equal(controller.state.getState().busy, "preview");
+  assert.equal(preview.preparing, "pages");
+  await render({ scene: second });
+  assert.equal(controller.state.getState().busy, null);
+  assert.equal(preview.preparing, null);
+  await act(() => preview.request(status, true));
+  assert.equal(preview.pages.proof, "current");
+  await act(async () => {
+    slow.resolve(reply("stale"));
+    await pending;
+  });
+  assert.equal(preview.pages.proof, "current");
+  await render({ scene: first });
+  assert.equal(controller.state.getState().preview, null);
+  await render({ scene: second });
+  assert.equal(preview.frame, undefined);
+});
+
+test("an abandoned private preview never reopens on undo and ordinary edits skip media scans", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const controller = createScreenController(async () =>
+    assert.fail("private preview contacted the host"),
+  );
+  const slow = Promise.withResolvers();
+  const original = { ...newScene(), items: [newItem("image", "cover")] };
+  const edited = { ...original, name: "After" };
+  let reads = 0;
+  const library = {
+    scenes: [],
+    get media() {
+      reads++;
+      return [];
+    },
+  };
+  let useScenePreview, preview;
+  const render = await mount(
+    t,
+    ({ scene = original }) => {
+      preview = useScenePreview(controller, scene, library, undefined);
+    },
+    async () => {
+      mockIPC(() => slow.promise, { shouldMockEvents: true });
+      ({ useScenePreview } = await loadModule(
+        "/src/features/scenes/use-scene-preview.ts",
+      ));
+    },
+  );
+  await render({ scene: edited });
+  await render({ scene: original });
+  assert.equal(reads, 0);
+  let pending;
+  await act(async () => {
+    pending = preview.request(null, false);
+  });
+  await render({ scene: edited });
+  assert.equal(preview.preparing, null);
+  await act(async () => {
+    slow.resolve({ data: "obsolete", wholeBody: false });
+    await pending;
+  });
+  await render({ scene: original });
+  assert.equal(preview.frame, undefined);
+});
+
+test("a preview survives an unrelated save but expires when its artwork changes", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const controller = createScreenController(async () =>
+    assert.fail("private preview contacted the host"),
+  );
+  const scene = { ...newScene(), items: [newItem("image", "cover")] };
+  let preview, useScenePreview;
+  const render = await mount(
+    t,
+    ({ revision = "first", scenes = [] }) => {
+      const media = [{ id: "cover", approved: true, revision }];
+      preview = useScenePreview(
+        controller,
+        scene,
+        { scenes, media },
+        undefined,
+      );
+    },
+    async () => {
+      mockIPC(() => ({ data: "cover", wholeBody: false }), {
+        shouldMockEvents: true,
+      });
+      ({ useScenePreview } = await loadModule(
+        "/src/features/scenes/use-scene-preview.ts",
+      ));
+    },
+  );
+  await act(() => preview.request(null, false));
+  await render({ scenes: [{ ...newScene(), id: "copy" }] });
+  assert.equal(preview.frame.data, "cover");
+  await render({ revision: "second" });
+  assert.equal(preview.frame, undefined);
+  assert.match(preview.problem, /preview this scene again/i);
+  await render({ revision: "first" });
+  assert.equal(preview.frame, undefined);
+});
+
 test("saving a scene keeps the conflict banner hidden until the library catches up", async (t) => {
   const initial = { ...newScene(), id: "inn", revision: "one" };
   const refreshed = Promise.withResolvers();
@@ -178,31 +323,167 @@ test("a delayed live copy cannot replace newer edits, an undo or a picker", asyn
   });
   const incoming = newScene("full", "Live copy");
   const original = editor.scene;
-  const stale = editor.navigate;
+  const stale = await editor.prepareLive(() => {});
   await act(() => editor.patch({ name: "Unfinished" }));
   await act(async () => {
-    assert.equal(await stale(incoming, "live"), false);
+    assert.equal(stale(incoming), false);
   });
   assert.equal(editor.scene.name, "Unfinished");
   assert.equal(editor.prompt, null);
   await act(() => editor.undo());
   assert.equal(editor.scene, original);
   await act(async () => {
-    assert.equal(await stale(incoming, "live"), false);
+    assert.equal(stale(incoming), false);
   });
-  const beforePicker = editor.navigate;
+  const beforePicker = await editor.prepareLive(() => {});
   await render({ modal: true });
   await act(async () => {
-    assert.equal(await beforePicker(incoming, "live"), false);
+    assert.equal(beforePicker(incoming), false);
   });
   assert.equal(editor.scene, original);
   await render({ modal: false });
   await act(async () => {
-    assert.equal(await editor.navigate(incoming, "live"), true);
+    const accept = await editor.prepareLive(() => {});
+    assert.equal(accept(incoming), true);
   });
   assert.equal(editor.scene, incoming);
+  const afterUnmount = await editor.prepareLive(() => {});
   await render(null);
-  assert.equal(await editor.navigate(original, "live"), false);
+  assert.equal(afterUnmount(original), false);
+});
+
+test("losing the last live copy while opening another TV protects the unsaved draft", async (t) => {
+  const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
+  let editor;
+  await mount(t, () => {
+    editor = useScenes();
+  });
+  await act(() => editor.patch({ name: "Only on Screen 1" }));
+  const original = editor.scene;
+  await act(() => editor.confirm(original));
+  assert.equal(editor.liveOnly, true);
+  const accept = await editor.prepareLive(() => {});
+
+  // Another GM blanks Screen 1 while Screen 2 is still answering.
+  await act(() => editor.confirm(null));
+  assert.equal(editor.dirty, true);
+  await act(() => {
+    assert.equal(accept(newScene("full", "Screen 2")), false);
+  });
+  assert.equal(editor.scene, original);
+  assert.equal(editor.dirty, true);
+  assert.match(editor.error, /choose edit live again/i);
+});
+
+test("discarding private edits resumes the confirmed picture without publishing the draft", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const incoming = {
+    ...newScene(),
+    id: "inn",
+    revision: "before-save",
+    items: [{ ...newItem("text"), text: "On screen" }],
+  };
+  const saved = { ...incoming, revision: "after-save" };
+  let disk = incoming;
+  const status = { epoch: "host", target: 1, revision: 8, display: "showing" };
+  const sent = [];
+  const controller = createScreenController(async (request) => {
+    sent.push(request);
+    if (request.action === "editLive")
+      return { ...status, live: incoming, liveProof: "eight" };
+    if (request.action === "updateLive")
+      return { ...status, revision: 9, liveProof: "nine" };
+    return status;
+  });
+  await controller.poll();
+  let editor, useScenes;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(incoming);
+    },
+    async () => {
+      mockIPC(() => ({ scenes: [disk], media: [] }), {
+        shouldMockEvents: true,
+      });
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  const change = (text) =>
+    editor.patch({ items: [{ ...incoming.items[0], text }] });
+  await act(() => change("Private draft"));
+  let pending;
+  await act(() => {
+    pending = controller.startLive(status, () => editor.prepareLive(() => {}));
+  });
+  assert.equal(editor.prompt.destructive, "Discard");
+  assert.equal(sent.at(-1).action, "status");
+  // A delayed library refresh can arrive during the prompt.
+  disk = saved;
+  await act(() => editor.refresh());
+  await controller.poll();
+  await act(async () => {
+    editor.prompt.resolve("discard");
+    await pending;
+  });
+  assert.equal(editor.scene.items[0].text, "On screen");
+  assert.equal(editor.scene.revision, saved.revision);
+  assert.equal(editor.conflict, false);
+  assert.equal(editor.past.length, 0);
+  assert.equal(editor.liveOrigin, incoming);
+  assert.equal(editor.live, incoming);
+  await controller.updateLive(editor.liveOrigin, editor.scene);
+  assert.equal(sent.at(-1).action, "editLive");
+  await act(() => change("New public edit"));
+  await controller.updateLive(editor.liveOrigin, editor.scene);
+  assert.equal(sent.at(-1).proof, "eight");
+  assert.equal(sent.at(-1).scene.items[0].text, "New public edit");
+  assert.equal(controller.state.getState().liveEdit.confirmed, editor.scene);
+  assert.equal(sent.filter((r) => r.action === "updateLive").length, 1);
+});
+
+test("Save before Edit live keeps private notes on disk and protects the newer version", async (t) => {
+  const incoming = { ...newScene(), id: "inn", revision: "old" };
+  let disk = incoming;
+  let editor, useScenes;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(incoming);
+    },
+    async () => {
+      mockIPC(
+        (_command, { input }) => {
+          if (input.action === "save") {
+            disk = { ...input.scene, revision: "new" };
+            return disk;
+          }
+          return { scenes: [disk], media: [] };
+        },
+        {
+          shouldMockEvents: true,
+        },
+      );
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  await act(() => editor.patch({ notes: "New private notes" }));
+  let pending;
+  await act(() => {
+    pending = editor.prepareLive(() => {});
+  });
+  await act(async () => {
+    editor.prompt.resolve("save");
+    const accept = await pending;
+    assert.equal(accept(incoming), true);
+  });
+  assert.equal(disk.notes, "New private notes");
+  assert.equal(editor.conflict, true);
+  assert.equal(editor.current, disk);
+  assert.equal(editor.scene, incoming);
+  assert.equal(editor.liveOnly, true);
 });
 
 test("saved scene actions have visible labels and deletion still requires confirmation", async (t) => {
@@ -268,6 +549,42 @@ test("Ctrl/Cmd+S sees focused percentage edits before blur and undo restores the
   await act(() => width.props.onBlur());
   await act(() => editor.undo());
   assert.deepEqual(editor.scene.items[0].rect, initial.items[0].rect);
+});
+
+test("background changes affect only the selected layer, support undo and survive a source swap", async (t) => {
+  const { ScenesPanel } = await loadModule(
+    "/src/features/scenes/ScenesPanel.tsx",
+  );
+  const initial = { ...newScene("side"), id: "inn", revision: "saved" };
+  let editor, controls;
+  await mount(t, () => {
+    const panel = ScenesPanel({ initial });
+    editor = find(panel, (props) => props.editor).props.editor;
+    const inspector = find(panel, (props) => props.arrange);
+    controls = inspector.type(inspector.props);
+  });
+  const option = (label) =>
+    find(
+      controls,
+      (props) =>
+        props.onClick && Children.toArray(props.children).includes(label),
+    ).props;
+  assert.equal(option("Solid")["aria-pressed"], true);
+  await act(() => option("Transparent").onClick());
+  assert.equal(option("Transparent")["aria-pressed"], true);
+  const [map, portrait] = editor.scene.items;
+  assert.equal(map.transparent, true);
+  assert.equal(portrait.transparent, false);
+  assert.equal(sameLayout(editor.scene, initial), false);
+  assert.equal(swap(map, "image", "river").transparent, true);
+  assert.equal(duplicate(editor.scene, 2).items[0].transparent, true);
+  await act(() => option("Transparent").onClick());
+  await act(() => editor.undo());
+  assert.equal(sameLayout(editor.scene, initial), true);
+  await act(() => editor.redo());
+  assert.equal(editor.scene.items[0].transparent, true);
+  await act(() => option("Solid").onClick());
+  assert.equal(sameLayout(editor.scene, initial), true);
 });
 
 test("a template's empty frames open the matching source picker in one click", async (t) => {

@@ -1,6 +1,9 @@
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
-import type { createScreenController } from "@/features/table/screen-controller";
+import {
+  screenAudience,
+  type createScreenController,
+} from "@/features/table/screen-controller";
 import { sceneCommand } from "@/lib/tauri";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -20,10 +23,7 @@ export function LiveCopies({
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const saving = useStore(controller.state, (s) => s.busy === "preserve");
   const saved = useStore(controller.state, (s) => s.preserved);
-  const screens = status.screens?.filter((s) => s.phase === "connected") ?? [];
-  const targets = screens.filter(
-    (s) => !status.target || status.target === s.target,
-  );
+  const { screens, targets } = screenAudience(status);
   // Offer one copy per disappearing layout, including a group replacement.
   const lost = targets.filter(
     (s, i) =>

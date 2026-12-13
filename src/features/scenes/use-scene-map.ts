@@ -1,15 +1,9 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { storage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
-import { createLayerReader, layerKey } from "./editor-layers";
+import { createLayerReader, useLayer } from "./editor-layers";
 import {
   focusMark,
   mapMarks,
@@ -39,16 +33,11 @@ export function useSceneMap(
     (i) => i.id === selectedId && i.kind === "map" && !i.locked && !i.hidden,
   );
   const source = item && sources.map.find((s) => s.id === item.sourceId);
-  const key =
-    source?.available && item?.annotations && campaignId
-      ? layerKey(campaignId, "map", source)
-      : undefined;
-  const subscribe = useCallback(
-    (notify: () => void) => (key ? reader.subscribe(key, notify) : () => {}),
-    [key, reader],
-  );
-  const layer = useSyncExternalStore(subscribe, () =>
-    key ? reader.peek(key) : undefined,
+  const { key, layer } = useLayer(
+    reader,
+    campaignId,
+    "map",
+    item?.annotations ? source : undefined,
   );
   const picture = layer && "src" in layer ? layer : undefined;
   const marks = useMemo(

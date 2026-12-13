@@ -422,6 +422,7 @@ export function BibleScreen() {
             <Button
               size="sm"
               variant="ghost"
+              className="shrink-0 whitespace-nowrap"
               onClick={() => {
                 session.controller.stopLive();
                 setScreenOpen(hosting.code);

@@ -20,6 +20,21 @@ export function mapMarks(
 ) {
   const { annotations, navigation } = picture;
   if (!annotations) return [];
+  // Index once for every pin and territory. A map also has a handout, so
+  // prefer opening its map view when both are available.
+  const destinations = new Map<
+    string,
+    { name: string; action: MapMark["action"] }
+  >();
+  if (navigation) {
+    for (const kind of ["handout", "map"] as const) {
+      const action = kind === "map" ? "Open map" : "Open page";
+      for (const { id, available, name } of sources[kind]) {
+        if (available && id !== currentId)
+          destinations.set(id, { name, action });
+      }
+    }
+  }
   const result: MapMark[] = [];
   const add = (
     kind: string,
@@ -30,13 +45,7 @@ export function mapMarks(
     const key = kind + ":" + index;
     const link = navigation?.[key];
     const target = link?.elementId;
-    const id = target === currentId ? undefined : target;
-    const map = id && sources.map.find((s) => s.id === id && s.available);
-    const destination =
-      map ||
-      (id
-        ? sources.handout.find((s) => s.id === id && s.available)
-        : undefined);
+    const destination = target ? destinations.get(target) : undefined;
     result.push({
       key,
       points,
@@ -45,8 +54,8 @@ export function mapMarks(
         link?.label ||
         destination?.name ||
         kind[0]!.toUpperCase() + kind.slice(1) + " " + (index + 1),
-      target: destination?.id,
-      action: map ? "Open map" : destination ? "Open page" : "Focus",
+      target: destination && target,
+      action: destination?.action ?? "Focus",
     });
   };
   annotations.pins.forEach((pin, i) => add("pin", i, [pin], pin.label));

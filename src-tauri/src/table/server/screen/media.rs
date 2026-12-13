@@ -47,14 +47,15 @@ impl Picture {
         live: bool,
     ) -> Result<(Self, bool, String), String> {
         let output = render(state, scene, live)?;
-        // Layout changes invalidate an uncommitted preview. Once shown, edits
-        // belong to Prepare, and only disappearance or a changed dependency
-        // retires the independent live copy.
+        // Preview and Show must still match the file revision. A live edit
+        // continues the TV's confirmed picture under its own proof. Reading
+        // the file checks it still exists and identifies unsaved variants,
+        // without replacing the revision needed to guard a later disk save.
         let saved = if scene.id.is_empty() {
             false
         } else {
             let disk = scenes::read_scene(state, &scene.id)?;
-            if disk.revision != scene.revision {
+            if !live && disk.revision != scene.revision {
                 return Err(
                     "The saved scene changed. Reopen it or save this as a new scene.".into(),
                 );

@@ -1,6 +1,7 @@
 //! Live editing can only continue the exact picture a GM chose to edit.
 //! The next approval is issued only after every selected TV paints this one.
 use super::*;
+use futures_util::future::select_all;
 
 impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
@@ -88,33 +89,51 @@ impl ScreenHub {
             .filter(|s| s.phase == Phase::Connected && (target == 0 || s.target == target))
             .map(|s| s.target - 1)
             .collect();
-        // Capture the next notification under the same lock as the receipt
-        // check. This covers an acknowledgement arriving before we subscribe,
-        // and leaves no mutex or worker parked while a TV downloads its PNG.
+        // Subscribe under the receipt lock. Any slot (even a new pairing)
+        // can invalidate the group while another TV is still painting.
         let wait = async {
+            let mut updates = Vec::new();
             loop {
-                let mut pending = None;
                 let status = self.change(|displays, _| {
-                    let mut status = displays.status(&self.epoch, target);
-                    if displays.stopped || status.current.revision != sent.current.revision {
+                    let revision = if target == 0 {
+                        displays.group_revision()
+                    } else {
+                        displays.slots[target - 1].revision
+                    };
+                    if displays.stopped || revision != sent.current.revision {
                         return Err(STALE.into());
                     }
-                    if let Some(screen) = slots
+                    if slots
                         .iter()
                         .map(|&i| &displays.slots[i])
-                        .find(|s| s.ack != Some(s.revision))
+                        .all(|s| s.ack == Some(s.revision))
                     {
-                        pending = Some(screen.changed.subscribe());
-                    } else {
                         let (_, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
+                        let mut status = displays.status(&self.epoch, target);
                         status.live_proof = Some(proof);
+                        return Ok(Some(status));
                     }
-                    Ok(status)
+                    if updates.is_empty() {
+                        if target == 0 {
+                            updates.extend(displays.slots.iter().map(|s| s.changed.subscribe()));
+                        } else {
+                            updates.push(displays.slots[target - 1].changed.subscribe());
+                        }
+                    }
+                    Ok(None)
                 })?;
-                let Some(mut changed) = pending else {
+                if let Some(status) = status {
                     return Ok(status);
-                };
-                changed.changed().await.map_err(|_| ENDED)?;
+                }
+                match updates.as_mut_slice() {
+                    [one] => one.changed().await,
+                    group => {
+                        select_all(group.iter_mut().map(|rx| Box::pin(rx.changed())))
+                            .await
+                            .0
+                    }
+                }
+                .map_err(|_| ENDED)?;
             }
         };
         tokio::time::timeout(Duration::from_secs(3), wait)

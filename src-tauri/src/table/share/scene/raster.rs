@@ -128,12 +128,18 @@ pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
     // Round each edge once so adjacent tiles meet at exactly the same pixel.
     let x = |n: f64| (n * canvas.width() as f64).round() as u32;
     let y = |n: f64| (n * canvas.height() as f64).round() as u32;
-    let image = matte(x(left + width) - x(left), y(top + height) - y(top))?;
-    Ok(Tile {
-        image,
-        x: x(left),
-        y: y(top),
-    })
+    let (right, bottom) = (x(left + width), y(top + height));
+    let (x, y) = (x(left), y(top));
+    let (w, h) = (right - x, bottom - y);
+    let image = if item.transparent {
+        // Blend glyphs and image alpha directly over the public pixels
+        // already drawn beneath this layer. The tile stays opaque.
+        let rect = IntRect::from_xywh(x as i32, y as i32, w, h).ok_or(INVALID_SIZE)?;
+        canvas.clone_rect(rect).ok_or(INVALID_SIZE)?
+    } else {
+        matte(w, h)?
+    };
+    Ok(Tile { image, x, y })
 }
 
 impl Tile {
@@ -142,7 +148,7 @@ impl Tile {
     }
 
     pub fn composite(self, canvas: &mut Pixmap) {
-        // Tiles include an opaque matte. A full-screen background can
+        // Each tile is already flattened. A full-screen tile can
         // become the canvas without copying every row into another buffer.
         if self.image.width() == canvas.width() && self.image.height() == canvas.height() {
             *canvas = self.image;

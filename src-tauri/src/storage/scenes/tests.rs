@@ -54,6 +54,22 @@ fn approve(state: &AppState, media: &Value, approved: bool) -> Result<Value, Str
 }
 
 #[test]
+fn layer_backgrounds_default_to_solid_and_round_trip_independently() {
+    let (_dir, state, _) = setup();
+    let mut scene = draft();
+    scene["items"][1]["transparent"] = true.into();
+    let mut saved = save_scene(&state, &scene).unwrap();
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let loaded = read_scene(&state, &id).unwrap();
+    assert!(!loaded.items[0].transparent);
+    assert!(loaded.items[1].transparent);
+
+    saved["items"][1]["transparent"] = false.into();
+    save_scene(&state, &saved).unwrap();
+    assert!(!read_scene(&state, &id).unwrap().items[1].transparent);
+}
+
+#[test]
 fn renames_reorders_and_conflicts_preserve_unknown_fields_and_notes() {
     let (_dir, state, root) = setup();
     let first = save_scene(&state, &draft()).unwrap();

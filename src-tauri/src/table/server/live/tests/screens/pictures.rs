@@ -490,7 +490,7 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
 }
 
 #[tokio::test]
-async fn a_disk_edit_invalidates_preview_but_only_deletion_clears_the_saved_scene() {
+async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion() {
     let table = plain_table().await;
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
@@ -499,17 +499,42 @@ async fn a_disk_edit_invalidates_preview_but_only_deletion_clears_the_saved_scen
     let scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
-    let a = poll_media(&table, &token, None).await;
+    let a = paint(&table, 1, &token).await;
     let (stale, _) = review(&table, &scene, 1).await;
     let mut updated = scene.clone();
     updated["name"] = json!("New private name");
     let updated = gm(json!({"action":"save","scene":updated})).await.unwrap();
     assert!(command(s, stale).await.is_err());
     assert!(frame(&table, &token, &a).await.status().is_success());
+
+    // Discard in Prepare resumes the TV's copy, even if the file has since
+    // changed. Its first edit must leave that newer file alone.
+    let linked = command(s, json!({"action":"editLive"})).await.unwrap();
+    let mut draft = linked["live"].clone();
+    assert_eq!(draft["revision"], scene["revision"]);
+    draft["items"][0]["text"] = json!("Meet at sunset");
+    let update = command(
+        s,
+        json!({"action":"updateLive","proof":linked["liveProof"],"scene":draft}),
+    );
+    let (receipt, painted) =
+        tokio::try_join!(update, async { Ok(paint(&table, 1, &token).await) }).unwrap();
+    assert_eq!(receipt["display"], "showing");
+    assert!(receipt["variant"].is_string());
+    assert_ne!(painted["frame"], a["frame"]);
+    assert!(
+        command(s, json!({"action":"preview","scene":draft}))
+            .await
+            .is_err()
+    );
+    assert!(gm(json!({"action":"save","scene":draft})).await.is_err());
+    let library = gm(json!({"action":"list"})).await.unwrap();
+    assert_eq!(library["scenes"][0], updated);
+
     gm(json!({"action":"delete","id":scene["id"],"revision":updated["revision"]}))
         .await
         .unwrap();
-    assert!(!frame(&table, &token, &a).await.status().is_success());
+    assert!(!frame(&table, &token, &painted).await.status().is_success());
     assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
     table.close().await;
 }

@@ -57,6 +57,9 @@ export function nextScreen(status: ScreenStatus) {
 }
 
 type Preview = NonNullable<ScreenStatus["preview"]> & { source: ScreenSource };
+export type PrepareLive = () => Promise<
+  ((scene: Scene) => boolean) | undefined
+>;
 type Command = Exclude<
   ScreenRequest,
   { action: "status" | "cancelShow" | "pointer" }
@@ -96,6 +99,54 @@ function sameTarget(a: ScreenStatus, b: ScreenStatus) {
 
 function sameRevision(a: ScreenStatus, b: ScreenStatus) {
   return sameTarget(a, b) && a.revision === b.revision;
+}
+
+/** Target zero includes all connected TVs. Older hosts default to TV one. */
+export function screenAudience(status: ScreenStatus | null) {
+  const screens = status?.screens?.filter((s) => s.phase === "connected") ?? [];
+  const target = status?.target ?? 1;
+  const targets =
+    target === 0 ? screens : screens.filter((s) => s.target === target);
+  return { screens, targets };
+}
+
+export type ScreenReceipt = { epoch: string; targets: ScreenSummary[] };
+
+// The same unsaved layout can survive on a different TV after a group
+// presentation. A receipt from another hosting session never matches.
+export function hasLiveCopy(status: ScreenStatus, receipt: ScreenReceipt) {
+  return (
+    status.epoch === receipt.epoch &&
+    !!status.screens?.some(
+      (s) =>
+        s.phase === "connected" &&
+        receipt.targets.some(
+          (t) =>
+            (s.target === t.target && s.revision === t.revision) ||
+            (!!s.variant && s.variant === t.variant),
+        ),
+    )
+  );
+}
+
+// Dimensions can change without a revision bump, including while the host
+// waits for paint. Match by TV so reordering the summaries is harmless.
+function sameDisplays(before: ScreenStatus, after: ScreenStatus) {
+  if (!before.screens || !after.screens)
+    return before.screens === after.screens;
+  const previous = screenAudience(before).targets;
+  const current = screenAudience(after).targets;
+  return (
+    previous.length === current.length &&
+    previous.every((a) =>
+      current.some(
+        (b) =>
+          a.target === b.target &&
+          a.dimensions?.[0] === b.dimensions?.[0] &&
+          a.dimensions?.[1] === b.dimensions?.[1],
+      ),
+    )
+  );
 }
 
 function previousScreenWarnings(current: ScreenState, status: ScreenStatus) {
@@ -159,6 +210,7 @@ export function createScreenController(
   let generation = 0;
   let polling = false;
   let replacing = false;
+  let previewing: ScreenSource | undefined;
   let queued: Scene | null = null;
   let cancelShow: Extract<ScreenRequest, { action: "cancelShow" }> | null =
     null;
@@ -248,7 +300,7 @@ export function createScreenController(
         !last ||
         !sameRevision(last, status) ||
         ((!!current.preview?.source.scene || !!current.liveEdit) &&
-          displaySizes(last) !== displaySizes(status));
+          !sameDisplays(last, status));
       const lostLink =
         current.liveEdit && (changed || status.display !== "showing");
       // Only reopen for the immediately following clear or expiry. A new
@@ -335,8 +387,20 @@ export function createScreenController(
     generation++;
     polling = false;
     replacing = false;
+    previewing = undefined;
     queued = null;
     if (state.getState().liveEdit) state.setState({ liveEdit: null });
+  }
+
+  // A draft can disappear during a render. Retire only its own request,
+  // never a newer preview, target selection or presentation.
+  function dismissPreview(source: ScreenSource) {
+    if (previewing === source) {
+      invalidate();
+      state.setState({ busy: null });
+    }
+    if (state.getState().preview?.source === source)
+      state.setState({ preview: null });
   }
 
   function closePanel() {
@@ -362,6 +426,7 @@ export function createScreenController(
     invalidate();
     const ticket = generation;
     let timer = watchdog();
+    if (action === "preview") previewing = intent.source;
     replacing = action === "disconnect" && !!intent.replace;
     state.setState({ busy: action, error: null, preview: null });
     try {
@@ -398,6 +463,7 @@ export function createScreenController(
       }
       const { preview: output, ...next } = await timer.wait(send(command));
       if (ticket !== generation) return;
+      previewing = undefined;
       if (!sameTarget(next, seen) || next.revision < seen.revision) {
         throw new Error("The screen changed. Check its status and try again.");
       }
@@ -418,6 +484,7 @@ export function createScreenController(
       return next;
     } catch (err) {
       if (ticket !== generation) return;
+      previewing = undefined;
       replacing = false;
       state.setState({ busy: null, error: errorMessage(err), uncertain: true });
       await poll();
@@ -464,7 +531,8 @@ export function createScreenController(
   // opening the same scene from the library never grants a live link.
   async function startLive(
     seen: ScreenStatus,
-    open: (scene: Scene) => Promise<boolean>,
+    prepare: PrepareLive,
+    protect?: ScreenReceipt,
   ) {
     const ticket = generation;
     function current() {
@@ -476,10 +544,17 @@ export function createScreenController(
         !uncertain &&
         status?.display === "showing" &&
         sameRevision(seen, status) &&
-        displaySizes(seen) === displaySizes(status)
+        sameDisplays(seen, status) &&
+        (!protect || hasLiveCopy(status, protect))
       );
     }
     if (!current()) return;
+    // A save or discard decision can take arbitrarily long. Ask first, then
+    // fetch a fresh, confirmed frame for the exact destination the GM chose.
+    const open = await prepare();
+    if (!open) return;
+    if (!current())
+      throw new Error("The screen changed. Choose Edit live again.");
     const timer = watchdog();
     try {
       const reply = await timer.wait(
@@ -493,15 +568,22 @@ export function createScreenController(
       if (
         !current() ||
         !sameRevision(seen, reply) ||
-        displaySizes(seen) !== displaySizes(reply) ||
+        reply.display !== "showing" ||
+        !sameDisplays(seen, reply) ||
         !reply.live
       )
         throw new Error("The screen changed while loading the live scene.");
       if (!reply.liveProof)
         throw new Error("Update the table host to enable live editing.");
-      if (!(await open(reply.live))) return;
-      if (!current())
-        throw new Error("The screen changed. This draft is private.");
+      // The other TV can lose the last copy before the next status poll.
+      if (protect && !hasLiveCopy(reply, protect)) {
+        void poll();
+        throw new Error(
+          "The previous live copy is gone. Save your draft before switching screens.",
+        );
+      }
+      // Adopt the frame and bind its proof together, without another await.
+      if (!open(reply.live)) return;
       invalidate();
       state.setState({
         liveEdit: {
@@ -576,6 +658,7 @@ export function createScreenController(
         !sameTarget(next, status) ||
         next.revision <= revision ||
         next.display !== "showing" ||
+        !sameDisplays(status, next) ||
         !liveProof
       )
         throw new Error("The screen did not confirm this edit. Check the TV.");
@@ -692,18 +775,7 @@ export function createScreenController(
     preserve,
     blank,
     invalidate,
+    dismissPreview,
     closePanel,
   };
-}
-
-function displaySizes(status: ScreenStatus) {
-  return JSON.stringify(
-    status.screens
-      ?.filter(
-        (s) =>
-          s.phase === "connected" &&
-          (!status.target || s.target === status.target),
-      )
-      .map((s) => s.dimensions),
-  );
 }

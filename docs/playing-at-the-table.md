@@ -99,6 +99,8 @@ New maps show shared details by default. Use **Shared pins, routes and territori
 
 Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Drag or resize the frames and use the inspector for exact placement, stacking and visibility. A scene can hold up to 16 items. Use the paged handout for text that will not fit.
 
+Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible.
+
 **Prepare** is private. You can move a map, resize a portrait and see captions change as you type. The private preview shows the exact public picture before you present it. The host sends one flattened picture with the visible items. Scene names, GM notes, hidden items, source files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, loose artwork under `assets/screen/` and its approval records under `screen-media/`. Private campaign backups include all three.
 
 1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the green indicator and the scene name. Display the letter on **Screen 2** independently.
@@ -106,11 +108,15 @@ Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** a
 3. Choose **Stop live** to keep the last picture on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display. A **Live only** version lasts while it is on screen. Save a copy to keep it.
 4. To show the cellar on both displays, open it in **Prepare**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
 
+If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps you in Prepare. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
+
 To point out a location, choose **Show pointer** during **Edit live**, then move over the canvas. A gold ring follows your pointer on the selected TV or on **All screens**. Only the position inside the scene is shared. Moving off the canvas or switching away hides the ring. Select **Pointer on** to turn it off. Each new live edit starts with the pointer off.
 
 If a TV is slower than your edits, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
 
-A different GM taking over, a changed audience or an unconfirmed update stops the live link. Check the screen before you start it again. Handouts that would show their entire body still require a private preview and an explicit **Show**.
+If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
+
+Switching drafts closes the previous preview, even if both scenes use the same handout. If the artwork changes, preview it again. Handouts that would show their entire body still require a private preview and an explicit **Show**.
 
 ### Clear or replace a display
 

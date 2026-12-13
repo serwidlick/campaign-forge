@@ -18,7 +18,7 @@ export function startScreen(window, send, onView) {
   const displayLimit = 15000;
   let session = null;
   let request = null;
-  let timeout, lease;
+  let timeout, lease, receiptFrame;
   let currentView;
 
   function show(view) {
@@ -31,7 +31,8 @@ export function startScreen(window, send, onView) {
       byId(id).hidden = view !== id;
     }
     if (picture.hidden && visibleUrl) {
-      tween = surface = visibleImage = null;
+      stopTween();
+      surface = visibleImage = null;
       hidePointer();
       pointerSeq = 0;
       picture.replaceChildren();
@@ -59,6 +60,8 @@ export function startScreen(window, send, onView) {
 
   function cancel() {
     window.clearTimeout(timeout);
+    if (receiptFrame != null) window.cancelAnimationFrame(receiptFrame);
+    receiptFrame = null;
     request?.abort();
     request = null;
     if (pendingUrl) URL.revokeObjectURL(pendingUrl);
@@ -125,6 +128,10 @@ export function startScreen(window, send, onView) {
 
   // A suspended browser can deliver the response before its timeout
   // callback. Check the original request clock again before drawing.
+  function expired(started) {
+    return document.hidden || performance.now() - started >= requestLimit;
+  }
+
   function begin() {
     cancel();
     request = new AbortController();
@@ -143,7 +150,7 @@ export function startScreen(window, send, onView) {
     try {
       const response = await post("pair", { code: value }, attempt.signal);
       const data = await response.json();
-      if (request !== attempt || performance.now() - started >= requestLimit) {
+      if (request !== attempt || expired(started)) {
         // A native pair can complete after the user has already left.
         if (response.ok) release(data.token);
         if (request === attempt) interrupted();
@@ -153,11 +160,17 @@ export function startScreen(window, send, onView) {
         return reset(
           data.error || "Pairing is closed. Ask the GM to try again.",
         );
-      if (!data.token || !data.phrase) return interrupted();
-      if (!Number.isSafeInteger(data.target) || data.target < 1)
+      if (
+        !data.token ||
+        !data.phrase ||
+        !Number.isSafeInteger(data.target) ||
+        data.target < 1
+      ) {
+        release(data.token);
         return reset(
           "Could not identify this screen. Ask the GM to pair again.",
         );
+      }
       session = {
         token: data.token,
         phrase: data.phrase,
@@ -220,6 +233,13 @@ export function startScreen(window, send, onView) {
   let interval = 0,
     jitter = 0;
   let visibleImage = null;
+
+  // A queued tick retains both decoded images and the drawing surface,
+  // even if a hidden display won't run another animation frame for hours.
+  function stopTween() {
+    if (tween) window.cancelAnimationFrame(tween.frame);
+    tween = null;
+  }
 
   function canAnimate() {
     return smooth.checked && !!window.CanvasRenderingContext2D;
@@ -387,7 +407,7 @@ export function startScreen(window, send, onView) {
       if (elapsed < duration && canAnimate()) {
         try {
           draw(elapsed);
-          window.requestAnimationFrame(tick);
+          run.frame = window.requestAnimationFrame(tick);
           return;
         } catch {
           surface = null;
@@ -398,7 +418,7 @@ export function startScreen(window, send, onView) {
     }
     draw(0);
     if (!previous) picture.replaceChildren(canvas);
-    window.requestAnimationFrame(tick);
+    run.frame = window.requestAnimationFrame(tick);
   }
 
   function present(image, hint) {
@@ -406,7 +426,7 @@ export function startScreen(window, send, onView) {
     const gap = now - lastFrame;
     lastFrame = now;
     const previous = tween;
-    tween = null;
+    stopTween();
     if (
       canAnimate() &&
       hint &&
@@ -474,7 +494,6 @@ export function startScreen(window, send, onView) {
   // Leave the previous frame on its original lease until the entire
   // replacement has decoded and the host confirms it is still current.
   async function renderPicture(data, started, attempt, inline) {
-    if (session.ack === data.revision && visibleUrl) return renew(started);
     const { frame, revision } = data;
     const { token } = session;
     const response =
@@ -485,6 +504,7 @@ export function startScreen(window, send, onView) {
     if (!response.ok) throw new Error("Picture unavailable");
     const blob = await response.blob();
     if (request !== attempt) return;
+    if (expired(started)) return interrupted();
     const image = new Image();
     // A failed receipt retires the scene on the host. Only send one for
     // an unusable picture. Transport errors retry from a fresh poll.
@@ -500,10 +520,11 @@ export function startScreen(window, send, onView) {
       image.src = pendingUrl;
       await image.decode();
     } catch (error) {
-      if (request === attempt) session.failed = revision;
+      if (request === attempt && !expired(started)) session.failed = revision;
       throw error;
     }
     if (request !== attempt) return;
+    if (expired(started)) return interrupted();
     const current = await post(
       "frame",
       { frame, revision, confirm: true },
@@ -512,12 +533,7 @@ export function startScreen(window, send, onView) {
     );
     if (request !== attempt) return;
     if (current.status === 409) return superseded();
-    if (
-      !current.ok ||
-      document.hidden ||
-      performance.now() - started >= requestLimit
-    )
-      throw new Error("Picture expired");
+    if (!current.ok || expired(started)) return interrupted();
     const old = visibleUrl;
     present(image, data.motion);
     visibleUrl = pendingUrl;
@@ -556,7 +572,6 @@ export function startScreen(window, send, onView) {
       throw new Error("Unknown screen state");
     }
     renew(started);
-    if (session.ack === data.revision) return;
     show("display");
     const message = data.message === true;
     display.classList.toggle("message", message);
@@ -565,6 +580,26 @@ export function startScreen(window, send, onView) {
     byId("text").textContent = data.text;
     session.page = Number.isInteger(data.page) ? data.page : 1;
     paginate();
+  }
+
+  // Allow a browser paint of the new frame before reporting it. During
+  // a move we may first need to finish drawing its predecessor.
+  function acknowledgeAfterPaint(attempt, started, revision) {
+    let painted = false;
+    function check() {
+      if (request !== attempt) return;
+      if (expired(started)) return interrupted();
+      if (!painted) {
+        painted = !tween || tween.painted;
+        receiptFrame = window.requestAnimationFrame(check);
+        return;
+      }
+      receiptFrame = null;
+      session.refreshing = false;
+      session.ack = revision;
+      poll();
+    }
+    receiptFrame = window.requestAnimationFrame(check);
   }
 
   async function poll() {
@@ -607,7 +642,7 @@ export function startScreen(window, send, onView) {
       if (request !== attempt) return;
       const revision = data.revision;
       if (
-        performance.now() - started >= requestLimit ||
+        expired(started) ||
         !Number.isSafeInteger(revision) ||
         revision < session.revision
       ) {
@@ -619,7 +654,8 @@ export function startScreen(window, send, onView) {
           return interrupted();
         receivePointer(data, receivedAt);
         // Pointer traffic never extends the lease or acknowledges a paint.
-        return poll();
+        poll();
+        return;
       }
       session.revision = revision;
       session.failed = undefined;
@@ -633,25 +669,26 @@ export function startScreen(window, send, onView) {
           .finally(() => window.clearTimeout(stop));
         return;
       }
-      if (data.state === "present" && typeof data.frame === "string") {
+      const isPicture =
+        data.state === "present" && typeof data.frame === "string";
+      // A source check can renew the already painted revision. Listen for
+      // the next change immediately, including a GM pointer on this frame.
+      if (data.state === "present" && revision === ack) {
+        if (isPicture) {
+          if (!visibleImage) return interrupted();
+          receivePointer(data.pointer, receivedAt);
+        } else if (display.hidden || typeof data.text !== "string")
+          return interrupted();
+        renew(started);
+        poll();
+        return;
+      }
+      if (isPicture) {
         await renderPicture(data, started, attempt, metadata ? response : null);
         if (request !== attempt) return;
         receivePointer(data.pointer, receivedAt);
       } else render(data, started);
-      // Wait for a paint of this pair, not the end of the previous
-      // move. Never send another ack while still drawing the old leg.
-      window.requestAnimationFrame(function confirmPaint() {
-        if (request !== attempt) return;
-        if (tween && !tween.painted)
-          return window.requestAnimationFrame(confirmPaint);
-        window.requestAnimationFrame(() => {
-          if (request !== attempt) return;
-          if (performance.now() - started >= displayLimit) return interrupted();
-          session.refreshing = false;
-          session.ack = revision;
-          poll();
-        });
-      });
+      acknowledgeAfterPaint(attempt, started, revision);
     } catch {
       if (request === attempt) interrupted();
     }
@@ -713,7 +750,9 @@ export function startScreen(window, send, onView) {
   });
   listen(window, "pagehide", leave);
   listen(document, "visibilitychange", () => {
-    if (session || request) document.hidden ? interrupted() : poll();
+    if (!session && !request) return;
+    if (document.hidden) interrupted();
+    else poll();
   });
   code.focus();
   return () => {
