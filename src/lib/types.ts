@@ -407,6 +407,51 @@ export interface DeviceIdentity {
   label: string;
 }
 
+export type ScreenSource =
+  { id: string; message?: never } | { message: string; id?: never };
+
+/** Target 0 addresses the approved set. A missing target is the first TV. */
+export type ScreenRequest = { target?: number } & (
+  | { action: "status" }
+  | { action: "cancelShow"; epoch: string; revision: number }
+  | ({ epoch: string; revision: number } & (
+      | {
+          action: "open" | "cancel" | "allow" | "deny" | "blank" | "disconnect";
+        }
+      | ({ action: "preview" } & ScreenSource)
+      | ({ action: "show"; proof: string } & ScreenSource)
+      | { action: "page"; page: number }
+    ))
+);
+
+export interface ScreenSummary {
+  target: number;
+  revision: number;
+  phase: "idle" | "pairing" | "pending" | "connected" | "closing";
+  display:
+    | "offline"
+    | "blank"
+    | "sending"
+    | "showing"
+    | "clearing"
+    | "expired"
+    | "mixed";
+  title: string | null;
+  page: number;
+  pages: number;
+}
+
+export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  epoch: string;
+  phrase: string | null;
+  /** Older hosts manage just one TV and do not advertise other targets. */
+  target?: number;
+  screens?: ScreenSummary[];
+  expiredTargets?: number[];
+  /** Only the controller asking for a preview gets its private copy. */
+  preview?: { title: string; text: string; wholeBody: boolean; proof: string };
+}
+
 export interface HostStatus {
   port: number;
   code: string;

@@ -1,13 +1,13 @@
 import {
   Dices,
   Eye,
+  Monitor,
   Presentation,
   Radio,
   Square,
   Users,
   X,
 } from "lucide-react";
-import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
@@ -30,6 +30,8 @@ import {
 } from "./players-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
+import { tableAddresses } from "./table-address";
+import { TableQr } from "./TableQr";
 
 /** Longest GM name the roster shows; it cuts longer ones short anyway. */
 const GM_NAME_LIMIT = 40;
@@ -43,9 +45,15 @@ const STATUS_POLL_MS = 3000;
 export function HostPanel({
   onClose,
   onPreview,
+  onScreen,
+  qrChoice,
+  setQrChoice,
 }: {
   onClose: () => void;
   onPreview: () => void;
+  onScreen: () => void;
+  qrChoice: string | null;
+  setQrChoice: (url: string) => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const campaign = useCampaignStore((s) => s.campaign);
@@ -79,43 +87,10 @@ export function HostPanel({
 
   const sharedCount = elements.filter(isShared).length;
 
-  // A QR for phones: the mDNS name when the table is announced (the same on
-  // every network, and the same origin next week so phones stay paired),
-  // else the most likely IP; or whichever the GM picks.
-  const [qrChoice, setQrChoice] = useState<string | null>(null);
-  const port = hosting?.port ?? 0;
-  const nameUrl = hosting?.hostName
-    ? browserUrlOf(hosting.hostName, port)
-    : null;
-  const ipUrls = (hosting?.addresses ?? []).map((a) =>
-    a.startsWith("https://")
-      ? a + "/"
-      : browserUrlOf(a.split(":")[0] ?? a, port),
+  const { nameUrl, browserUrls, browserUrl } = tableAddresses(
+    hosting,
+    qrChoice,
   );
-  const browserUrls = nameUrl ? [nameUrl, ...ipUrls] : ipUrls;
-  const browserUrl =
-    qrChoice && browserUrls.includes(qrChoice)
-      ? qrChoice
-      : (browserUrls[0] ?? null);
-  const [qr, setQr] = useState<{ url: string; data: string } | null>(null);
-  useEffect(() => {
-    if (!browserUrl) return;
-    let cancelled = false;
-    QRCode.toDataURL(browserUrl, {
-      margin: 1,
-      width: 168,
-      color: { dark: "#eceef2", light: "#15171d" },
-    })
-      .then((data) => {
-        if (!cancelled) setQr({ url: browserUrl, data });
-      })
-      .catch(() => {
-        /* no QR; the address is still shown */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [browserUrl]);
   const showing = hosting?.spotlight
     ? elements.find((e) => e.id === hosting.spotlight)
     : undefined;
@@ -152,6 +127,11 @@ export function HostPanel({
               : "Players on the same network join from their own Campaign Forge and see what you have shared, live."}
           </p>
         </div>
+        {hosting && (
+          <Button variant="ghost" size="sm" onClick={onScreen}>
+            <Monitor size={14} /> Screen
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
           <X size={14} />
         </Button>
@@ -273,7 +253,7 @@ export function HostPanel({
                   <div className="text-[11px] uppercase tracking-wider text-ink-500">
                     If the table does not show up for them
                   </div>
-                  {hosting.addresses.length > 0 ? (
+                  {hosting.addresses?.length > 0 ? (
                     <ul className="mt-1 space-y-0.5">
                       {hosting.addresses.map((a) => (
                         <li key={a} className="font-mono text-lg text-ink-100">
@@ -305,15 +285,10 @@ export function HostPanel({
               <section>
                 <SectionTitle>Phones and tablets</SectionTitle>
                 <div className="flex flex-wrap items-center gap-5 rounded-lg border border-ink-800 bg-ink-900 px-5 py-4">
-                  {qr?.url === browserUrl && (
-                    <img
-                      src={qr.data}
-                      alt="QR code for the table's web page"
-                      width={168}
-                      height={168}
-                      className="rounded-md"
-                    />
-                  )}
+                  <TableQr
+                    url={browserUrl}
+                    alt="QR code for the table's web page"
+                  />
                   <div className="min-w-0 flex-1 text-sm text-ink-300">
                     <p>
                       Anyone on this Wi-Fi can open the table in a browser, no
@@ -1023,11 +998,6 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
       {children}
     </h3>
   );
-}
-
-/** The phone page's address for a host name or IP; port 80 is left off. */
-function browserUrlOf(host: string, port: number): string {
-  return port === 80 ? `http://${host}/` : `http://${host}:${port}/`;
 }
 
 function ago(iso: string): string {

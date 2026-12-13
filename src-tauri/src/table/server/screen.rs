@@ -1,0 +1,847 @@
+//! Independently approved, memory-only displays. A display token is
+//! never registered as a seat. Only a GM can change the presentation.
+use super::*;
+use axum::http::Uri;
+use uuid::Uuid;
+
+mod displays;
+#[cfg(test)]
+mod tests;
+use displays::Displays;
+
+// Target 0 is the GM's group selection. The fixed slots keep the number of
+// active presentations, validation jobs and retired credentials bounded.
+const MAX_SCREENS: usize = 8;
+const PAIR_WINDOW: Duration = Duration::from_secs(120);
+const POLL: Duration = Duration::from_secs(4);
+// Leave time for the response before the controller's six-second watchdog.
+const SHOW_LIMIT: Duration = Duration::from_secs(5);
+const LEASE: Duration = Duration::from_secs(15);
+const RECONNECT: Duration = Duration::from_secs(60);
+const STALE: &str = "The screen changed. Check its status and try again.";
+const ENDED: &str = "The screen session has ended.";
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Action {
+    Status,
+    Open,
+    Cancel,
+    Allow,
+    Deny,
+    Preview,
+    Show,
+    CancelShow,
+    Page,
+    Blank,
+    Disconnect,
+}
+
+#[derive(Deserialize)]
+pub struct Command {
+    action: Action,
+    target: Option<usize>,
+    epoch: Option<String>,
+    revision: Option<u64>,
+    id: Option<String>,
+    message: Option<String>,
+    proof: Option<String>,
+    page: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    Idle,
+    Pairing,
+    Pending,
+    Connected,
+    Closing,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    epoch: String,
+    #[serde(flatten)]
+    current: Summary,
+    screens: Vec<Summary>,
+    expired_targets: Vec<usize>,
+    phrase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview: Option<Preview>,
+}
+
+#[derive(Serialize)]
+struct Summary {
+    target: usize,
+    revision: u64,
+    phase: Phase,
+    display: &'static str,
+    title: Option<String>,
+    page: u32,
+    pages: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Preview {
+    title: String,
+    text: String,
+    whole_body: bool,
+    proof: String,
+}
+
+// Capture the requesting seat as well as its identity. Never trust a controller
+// id supplied by a client. The host's own Tauri command has no remote seat.
+#[derive(Clone)]
+pub(in crate::table) struct Controller {
+    seats: Players,
+    token: String,
+    player: String,
+    epoch: u64,
+}
+
+impl Controller {
+    // As in the live command handler, lock the seat before the hub and
+    // retain the lock through the transition. Never hold it during disk IO.
+    fn authorise(
+        &self,
+        state: &AppState,
+        campaign: &(String, String),
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, Player>>, String> {
+        // Check the file even for quick messages. Then check the current seat
+        // and in-memory registry in case the host revoked access during IO.
+        let devices = state
+            .live_devices(&campaign.0, &campaign.1)
+            .map_err(|_| "Could not verify GM access.")?;
+        let seats = self.seats.lock().map_err(|_| ENDED)?;
+        let seat = seats.get(&self.token).ok_or(ENDED)?;
+        if seat.gm
+            && seat.epoch == self.epoch
+            && seat.player_id.as_ref() == Some(&self.player)
+            && seat.device.as_ref().is_some_and(|device| {
+                devices
+                    .identity(&device.fingerprint, &self.player)
+                    .is_some_and(|(_, gm)| gm)
+                    && state
+                        .paired_identity(&device.fingerprint, &self.player)
+                        .is_some_and(|(_, gm)| gm)
+            })
+        {
+            Ok(seats)
+        } else {
+            Err("GM access has been revoked.".to_owned())
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Presentation {
+    source: Option<String>,
+    fingerprint: String,
+    owner: Option<Controller>,
+    title: String,
+    text: String,
+}
+
+struct Session {
+    changed: watch::Sender<()>,
+    revision: u64,
+    phase: Phase,
+    // The same timer covers both the code entry and the GM's approval.
+    deadline: Instant,
+    token: Option<String>,
+    phrase: Option<String>,
+    approved_at: u64,
+    last_seen: Instant,
+    sent: Option<u64>,
+    ack: Option<u64>,
+    // An outstanding lease can outlive a Blank or Disconnect command.
+    lease: Option<Instant>,
+    next_check: Option<Instant>,
+    render_due: Option<Instant>,
+    expired: bool,
+    item: Option<Presentation>,
+    page: u32,
+    pages: u32,
+    retired: Option<(String, u64, &'static str)>,
+}
+
+impl Session {
+    fn new(now: Instant) -> Self {
+        Self {
+            changed: watch::channel(()).0,
+            revision: 0,
+            phase: Phase::Idle,
+            deadline: now,
+            token: None,
+            phrase: None,
+            approved_at: 0,
+            last_seen: now,
+            sent: None,
+            ack: None,
+            lease: None,
+            next_check: None,
+            render_due: None,
+            expired: false,
+            item: None,
+            page: 1,
+            pages: 1,
+            retired: None,
+        }
+    }
+
+    fn advance(&mut self) {
+        self.revision += 1;
+        self.sent = None;
+        self.ack = None;
+        self.changed.send_replace(());
+    }
+
+    fn clear(&mut self) {
+        self.item = None;
+        self.next_check = None;
+        self.render_due = None;
+        self.page = 1;
+        self.pages = 1;
+        self.advance();
+    }
+
+    fn retire(&mut self, reason: &'static str) {
+        self.phase = Phase::Idle;
+        self.phrase = None;
+        self.lease = None;
+        self.clear();
+        if let Some(token) = self.token.take() {
+            self.retired = Some((token, self.revision, reason));
+        }
+    }
+
+    fn expire(&mut self, now: Instant) {
+        match self.phase {
+            Phase::Pending | Phase::Pairing if now >= self.deadline => {
+                self.retire("Pairing expired. Ask the GM to connect again.");
+            }
+            Phase::Closing if now >= self.deadline => {
+                self.expired = true;
+                self.retire("Screen disconnected.");
+            }
+            Phase::Connected if now.duration_since(self.last_seen) >= RECONNECT => {
+                self.expired = true;
+                self.retire("Connection expired. Ask the GM to connect again.");
+            }
+            Phase::Connected if self.lease.is_some_and(|until| now >= until) => {
+                self.lease = None;
+                self.expired = true;
+                self.clear();
+            }
+            Phase::Connected if self.render_due.is_some_and(|until| now >= until) => {
+                // Repeated failed paints cannot keep the same item alive.
+                self.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn summary(&self, target: usize) -> Summary {
+        let display = match self.phase {
+            Phase::Closing => "clearing",
+            _ if self.expired => "expired",
+            Phase::Connected if self.ack == Some(self.revision) => {
+                if self.item.is_some() {
+                    "showing"
+                } else {
+                    "blank"
+                }
+            }
+            Phase::Connected if self.item.is_some() => "sending",
+            Phase::Connected if self.lease.is_some() => "clearing",
+            _ => "offline",
+        };
+        Summary {
+            target,
+            revision: self.revision,
+            phase: self.phase,
+            display,
+            title: self.item.as_ref().map(|p| p.title.clone()),
+            page: self.page,
+            pages: self.pages,
+        }
+    }
+
+    fn check(&self, epoch: &str, cmd: &Command) -> Result<(), String> {
+        // Blank must be able to interrupt another controller or a slow Show,
+        // but an action from an earlier pairing must never affect a new TV.
+        let can_blank = matches!(cmd.action, Action::Blank)
+            && self.phase == Phase::Connected
+            && cmd
+                .revision
+                .is_some_and(|r| r >= self.approved_at && r <= self.revision);
+        if cmd.epoch.as_deref() != Some(epoch)
+            || (!can_blank && cmd.revision != Some(self.revision))
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, action: Action, page: Option<u32>, now: Instant) -> Result<(), String> {
+        match (self.phase, action) {
+            (Phase::Idle, Action::Open) => {
+                self.deadline = now + PAIR_WINDOW;
+                self.phase = Phase::Pairing;
+                self.expired = false;
+                self.advance();
+            }
+            (Phase::Pairing, Action::Cancel) | (Phase::Pending, Action::Deny | Action::Cancel) => {
+                self.retire("Pairing declined. Ask the GM to try again.");
+            }
+            (Phase::Pending, Action::Allow) => {
+                self.phase = Phase::Connected;
+                self.phrase = None;
+                self.last_seen = now;
+                self.advance();
+                self.approved_at = self.revision;
+            }
+            (Phase::Connected, Action::Blank) => self.clear(),
+            (Phase::Connected, Action::Disconnect) => {
+                self.clear();
+                self.phase = Phase::Closing;
+                self.deadline = self.lease.unwrap_or(now + LEASE);
+            }
+            (Phase::Connected, Action::Page) if self.item.is_some() => {
+                self.page = page
+                    .filter(|v| (1..=self.pages).contains(v))
+                    .ok_or("Page unavailable.")?;
+                self.render_due = Some(now + LEASE);
+                self.advance();
+            }
+            _ => return Err(STALE.into()),
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::table) struct ScreenHub {
+    epoch: String,
+    campaign: (String, String),
+    displays: Mutex<Displays>,
+}
+
+impl ScreenHub {
+    pub(in crate::table) fn new(state: &AppState) -> Result<Self, String> {
+        let meta = state.current_campaign().ok_or(ENDED)?;
+        Ok(Self {
+            epoch: Uuid::new_v4().to_string(),
+            campaign: (meta.id, meta.path),
+            displays: Mutex::new(Displays::new(Instant::now())),
+        })
+    }
+
+    pub(in crate::table) fn stop(&self) {
+        if let Ok(mut displays) = self.displays.lock() {
+            displays.stopped = true;
+            for s in &mut displays.slots {
+                s.retire(CLOSED_MESSAGE);
+            }
+        }
+    }
+
+    fn check_campaign(&self, state: &AppState) -> Result<(), String> {
+        if state
+            .current_campaign()
+            .is_some_and(|c| (c.id, c.path) == self.campaign)
+        {
+            return Ok(());
+        }
+        self.stop();
+        Err(ENDED.into())
+    }
+
+    // No file reads, sleeps or network IO under the screen mutex.
+    fn change<T>(
+        &self,
+        f: impl FnOnce(&mut Displays, Instant) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut displays = self.displays.lock().map_err(|_| ENDED)?;
+        let now = Instant::now();
+        for screen in &mut displays.slots {
+            screen.expire(now);
+        }
+        f(&mut displays, now)
+    }
+
+    fn with_tv<T>(
+        &self,
+        token: &str,
+        f: impl FnOnce(&mut Session, Instant) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.change(|displays, now| f(displays.by_token(token)?, now))
+    }
+
+    fn command(
+        &self,
+        state: &AppState,
+        owner: Option<Controller>,
+        cmd: Command,
+        received: Instant,
+    ) -> Result<Status, String> {
+        self.check_campaign(state)?;
+        let target = cmd.target.unwrap_or(1);
+        if target > MAX_SCREENS {
+            return Err("Choose an available screen.".into());
+        }
+        let check_seat = || {
+            owner
+                .as_ref()
+                .map(|o| o.authorise(state, &self.campaign))
+                .transpose()
+        };
+        if !matches!(cmd.action, Action::Preview | Action::Show) {
+            let _seat = check_seat()?;
+            return self.change(|displays, now| displays.apply(&self.epoch, &cmd, target, now));
+        }
+
+        self.change(|displays, _| displays.recipients(&self.epoch, &cmd, target))?;
+        let version = state.version();
+        let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message) {
+            (Some(id), None) => {
+                let h = share::screen_handout(state, id)?;
+                (h.title, h.text, h.whole_body, h.fingerprint)
+            }
+            (None, Some(msg)) if !msg.trim().is_empty() && msg.chars().count() <= 2000 => (
+                "Quick message".to_string(),
+                msg.trim().to_string(),
+                false,
+                format!("{:x}", Sha256::digest(msg.as_bytes())),
+            ),
+            _ => {
+                return Err(
+                    "Choose a handout or enter a message of up to 2,000 characters.".into(),
+                );
+            }
+        };
+        self.check_campaign(state)?;
+        let _seat = check_seat()?;
+        self.change(|displays, now| {
+            if version != state.version() {
+                return Err(STALE.into());
+            }
+            let slots = displays.recipients(&self.epoch, &cmd, target)?;
+            // Bind the proof to the precise group, including each TV's current
+            // pairing and revision. A single-TV preview cannot be broadcast.
+            let audience: Vec<_> = slots
+                .iter()
+                .map(|&i| {
+                    let s = &displays.slots[i];
+                    (i, s.token.as_ref(), s.revision)
+                })
+                .collect();
+            let binding = serde_json::to_vec(&(
+                target,
+                cmd.revision,
+                audience,
+                owner.as_ref().map(|o| (&o.token, o.epoch, &o.player)),
+                &cmd.id,
+                &fingerprint,
+            ))
+            .map_err(|e| e.to_string())?;
+            let proof = format!("{:x}", Sha256::digest(binding));
+            if matches!(cmd.action, Action::Preview) {
+                let mut status = displays.status(&self.epoch, target);
+                status.preview = Some(Preview {
+                    title,
+                    text,
+                    whole_body,
+                    proof,
+                });
+                return Ok(status);
+            }
+            if cmd.proof.as_ref() != Some(&proof) {
+                return Err(
+                    "The source or screen changed. Preview again before showing it.".into(),
+                );
+            }
+            if now.duration_since(received) >= SHOW_LIMIT {
+                return Err("Showing the handout timed out. Preview it again.".into());
+            }
+            let item = Presentation {
+                source: cmd.id,
+                fingerprint,
+                owner: owner.clone(),
+                title,
+                text,
+            };
+            for i in slots {
+                let s = &mut displays.slots[i];
+                s.clear();
+                s.expired = false;
+                s.item = Some(item.clone());
+                s.render_due = Some(now + LEASE);
+            }
+            Ok(displays.status(&self.epoch, target))
+        })
+    }
+}
+
+pub(in crate::table) async fn control<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    hub: Arc<ScreenHub>,
+    owner: Option<Controller>,
+    cmd: Command,
+) -> Result<Status, String> {
+    let received = Instant::now();
+    tokio::task::spawn_blocking(move || hub.command(&app.state::<AppState>(), owner, cmd, received))
+        .await
+        .map_err(|_| "Could not update the screen.".to_owned())?
+}
+
+pub(super) async fn remote<R: tauri::Runtime>(
+    s: Served<R>,
+    headers: &HeaderMap,
+    who: Who,
+    args: Value,
+) -> Result<Json<Value>, ApiError> {
+    let owner = Controller {
+        seats: s.players.clone(),
+        token: bearer(headers).to_owned(),
+        epoch: who.epoch,
+        player: who
+            .player_id
+            .ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "Pair this GM device first.".into()))?,
+    };
+    let input = serde_json::from_value(args["input"].clone())
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid screen command.".into()))?;
+    let status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
+        .await
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    Ok(Json(json!(status)))
+}
+
+const SCREEN: &str = include_str!("../../../web/screen.html");
+
+pub(super) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
+    Router::new()
+        .route("/screen", get(page))
+        .route("/screen/", get(page))
+        .route("/api/screen/pair", post(pair::<R>))
+        .route("/api/screen/poll", post(poll::<R>))
+        .layer(DefaultBodyLimit::max(1024))
+}
+
+async fn page() -> Response {
+    static CSP: OnceLock<String> = OnceLock::new();
+    let csp = CSP.get_or_init(|| {
+        let scripts = inline_hashes(SCREEN, "<script>", "</script>");
+        let styles = inline_hashes(SCREEN, "<style>", "</style>");
+        format!(
+            "default-src 'none'; script-src{scripts}; style-src{styles}; \
+             connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+    });
+    let mut response = served("text/html; charset=utf-8", SCREEN, Some(csp));
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    response
+}
+
+fn private(value: Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
+}
+
+fn check_origin<R: tauri::Runtime>(
+    s: &Served<R>,
+    uri: &Uri,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    if *s.closing.borrow() {
+        return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
+    }
+    // HTTP/2 carries :authority on the URI instead of a Host header.
+    let origin = match uri.authority() {
+        Some(authority) => authority_origin(s.secure, authority.as_str()),
+        None => request_origin(s.secure, headers),
+    };
+    if origin.is_none_or(|expected| {
+        headers
+            .get(header::ORIGIN)
+            .is_none_or(|v| v.as_bytes() != expected.as_bytes())
+    }) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Open the screen address shown by the GM.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    code: String,
+}
+
+async fn pair<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<Pair>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    s.screen
+        .check_campaign(&s.app.state::<AppState>())
+        .map_err(|e| ApiError(StatusCode::GONE, e))?;
+    let response = s
+        .screen
+        .change(|displays, now| {
+            let (index, screen) = displays
+                .slots
+                .iter_mut()
+                .enumerate()
+                .find(|(_, s)| s.phase == Phase::Pairing)
+                .ok_or("Pairing is closed. Ask the GM to connect a screen.")?;
+            let mut failures = s.failures.lock().map_err(|_| ENDED)?;
+            match code_attempt(&mut failures, peer.ip(), req.code == s.code, now) {
+                Attempt::Wrong => return Err("Incorrect room code. Check the six digits.".into()),
+                Attempt::Locked(_) => {
+                    return Err("Too many attempts. Try again in a minute.".into());
+                }
+                Attempt::Allowed => {}
+            }
+            let token = Uuid::new_v4().to_string();
+            let nonce = Uuid::new_v4();
+            let phrase = format!(
+                "{} {:04}",
+                [
+                    "Amber", "Ember", "Willow", "Birch", "Ivy", "Cedar", "Rowan", "Maple"
+                ][usize::from(nonce.as_bytes()[0] % 8)],
+                nonce.as_u128() % 10000
+            );
+            screen.token = Some(token.clone());
+            screen.phrase = Some(phrase.clone());
+            screen.phase = Phase::Pending;
+            screen.advance();
+            Ok(json!({"token": token, "phrase": phrase, "target": index + 1}))
+        })
+        .map_err(|e| ApiError(StatusCode::FORBIDDEN, e))?;
+    Ok(private(response))
+}
+
+#[derive(Deserialize)]
+struct Poll {
+    ack: Option<u64>,
+    pages: u32,
+}
+
+impl Session {
+    // Count the scan, response and paint towards the polling interval. A
+    // 3.5s scan followed by a full 4s wait would miss the TV's 7s deadline.
+    fn poll_wait(&self, now: Instant) -> Duration {
+        self.next_check
+            .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
+    }
+
+    // Acknowledge only a frame this display was actually sent. A Blank
+    // or new item supersedes every outstanding acknowledgement.
+    fn acknowledge(&mut self, token: &str, req: &Poll, now: Instant) -> Result<bool, String> {
+        if self.token.as_deref() != Some(token) {
+            if self.retired.as_ref().is_some_and(|(t, ..)| t == token) {
+                return Ok(false);
+            }
+            return Err(ENDED.into());
+        }
+        self.last_seen = now;
+        if req.ack.is_none() && self.phase == Phase::Connected {
+            self.ack = None;
+            if self.item.is_some() {
+                self.render_due.get_or_insert(now + LEASE);
+            }
+        }
+        if req.ack != Some(self.revision) || self.sent != req.ack {
+            return Ok(false);
+        }
+        match self.phase {
+            Phase::Closing => {
+                self.retire("Screen disconnected.");
+                return Ok(false);
+            }
+            Phase::Connected => {
+                self.ack = req.ack;
+                self.render_due = None;
+                self.expired = false;
+                if self.item.is_some() {
+                    self.pages = req.pages.clamp(1, 10000);
+                    self.page = self.page.min(self.pages);
+                } else {
+                    self.lease = None;
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn frame(
+        &mut self,
+        token: &str,
+        verified: Option<u64>,
+        started: Instant,
+        now: Instant,
+    ) -> Result<Value, String> {
+        if self.token.as_deref() != Some(token) {
+            if let Some((old, revision, reason)) = &self.retired
+                && old == token
+            {
+                return Ok(json!({"state": "closed", "revision": revision, "reason": reason}));
+            }
+            return Err(ENDED.into());
+        }
+        if now.duration_since(started) >= LEASE {
+            return Err(ENDED.into());
+        }
+        let revision = self.revision;
+        let tv = match self.phase {
+            Phase::Pending => json!({"state": "pending", "revision": revision}),
+            Phase::Closing => {
+                json!({"state": "closed", "revision": revision, "reason": "The GM disconnected this screen."})
+            }
+            Phase::Connected => {
+                if let Some(item) = &self.item {
+                    // Never send the result of a read that raced a new Show.
+                    if verified != Some(revision) {
+                        return Err(STALE.into());
+                    }
+                    // Aborted and resized tabs can leave an older read in flight.
+                    self.lease = self.lease.max(Some(started + LEASE));
+                    json!({
+                        "state": "present",
+                        "revision": revision,
+                        "title": item.title,
+                        "text": item.text,
+                        "page": self.page,
+                        "message": item.source.is_none()
+                    })
+                } else {
+                    json!({"state": "blank", "revision": revision})
+                }
+            }
+            _ => return Err(ENDED.into()),
+        };
+        self.sent = Some(revision);
+        Ok(tv)
+    }
+}
+
+impl ScreenHub {
+    fn refresh(&self, state: &AppState, token: &str, started: Instant) -> Result<Value, String> {
+        // A campaign switch retires the token. Return its closed frame so
+        // the TV resets to the room-code form even if this host is still up.
+        if self.check_campaign(state).is_err() {
+            return self.with_tv(token, |s, now| s.frame(token, None, started, now));
+        }
+        // Snapshot under lock. Run the disk and authority checks without
+        // blocking Blank. Retry short races in this request. If another scan
+        // would exceed the polling interval, ask the TV for a fresh request
+        // instead of using up its remaining time on a second slow read.
+        let validation = Instant::now();
+        for _ in 0..3 {
+            let checking = Instant::now();
+            let candidate = self.with_tv(token, |s, _| {
+                Ok(if s.token.as_deref() == Some(token) {
+                    s.item.as_ref().map(|item| (s.revision, item.clone()))
+                } else {
+                    None
+                })
+            })?;
+            let version = state.version();
+            let valid = candidate.as_ref().is_none_or(|(_, item)| {
+                item.source.as_ref().is_none_or(|id| {
+                    share::screen_handout(state, id)
+                        .is_ok_and(|h| h.fingerprint == item.fingerprint)
+                })
+            });
+            let seat = candidate
+                .as_ref()
+                .and_then(|(_, item)| item.owner.as_ref())
+                .map(|o| o.authorise(state, &self.campaign))
+                .transpose();
+            let verified = candidate.as_ref().map(|(rev, _)| *rev);
+            let result = self.with_tv(token, |s, now| {
+                if verified == Some(s.revision) {
+                    if version != state.version() {
+                        return Err(STALE.to_owned());
+                    }
+                    if !valid || seat.is_err() {
+                        s.clear();
+                    } else {
+                        s.next_check = Some(checking + POLL);
+                    }
+                }
+                s.frame(token, verified, started, now)
+            });
+            if !matches!(&result, Err(e) if e == STALE)
+                || validation.elapsed() + checking.elapsed() >= POLL
+            {
+                return result;
+            }
+        }
+        Err(STALE.into())
+    }
+}
+
+/// Acknowledgement and the next request share one round trip. Waiting on
+/// the revision wakes the TV immediately on a GM action. A timeout still
+/// requires a fresh source check, even when the watcher missed an edit.
+async fn poll<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<Poll>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    let started = Instant::now();
+    let token = bearer(&headers).to_owned();
+    let unauthorized = |e| ApiError(StatusCode::UNAUTHORIZED, e);
+    let (wait, mut updates) = s
+        .screen
+        .with_tv(&token, |screen, now| {
+            let wait = screen.acknowledge(&token, &req, now)?;
+            let delay = if wait {
+                screen.poll_wait(now)
+            } else {
+                Duration::ZERO
+            };
+            Ok((delay, screen.changed.subscribe()))
+        })
+        .map_err(unauthorized)?;
+    if !wait.is_zero() {
+        let mut closed = s.closing.clone();
+        tokio::select! {
+            _ = closed.changed() => return Ok(private(json!({
+                "state": "closed", "revision": req.ack, "reason": CLOSED_MESSAGE
+            }))),
+            _ = updates.changed() => {},
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+    if *s.closing.borrow() {
+        return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
+    }
+    let frame = tokio::task::spawn_blocking(move || {
+        s.screen
+            .refresh(&s.app.state::<AppState>(), &token, started)
+    })
+    .await
+    .map_err(|_| poisoned())?
+    .map_err(|e| {
+        if e == STALE {
+            ApiError(StatusCode::CONFLICT, e)
+        } else {
+            unauthorized(e)
+        }
+    })?;
+    Ok(private(frame))
+}

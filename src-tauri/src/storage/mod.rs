@@ -333,6 +333,53 @@ impl AppState {
         self.scan_elements(true)
     }
 
+    /// A missed watcher event must not preserve a removed device or GM role.
+    /// Do not hold the storage lock while reading a potentially slow volume.
+    pub(crate) fn live_devices(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Result<crate::table::players::DeviceRegistry, StorageError> {
+        let root = {
+            let guard = self.lock()?;
+            let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+            if open.meta.id != id || open.meta.path != path {
+                return Err(StorageError::NotACampaign(open.root.clone()));
+            }
+            open.root.clone()
+        };
+        let meta = self.read_live_meta(root, id)?;
+        Ok(crate::table::players::DeviceRegistry::from_meta(&meta))
+    }
+
+    /// Publication needs every live copy before indexing picks a winner for
+    /// an ID. Slow disk reads must leave the host free to blank the display.
+    pub(crate) fn visit_live_elements(
+        &self,
+        mut inspect: impl FnMut(Element),
+    ) -> Result<CampaignMeta, StorageError> {
+        let (root, id) = {
+            let guard = self.lock()?;
+            let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+            (open.root.clone(), open.meta.id.clone())
+        };
+        elements::visit(&root, |_, element| {
+            inspect(element);
+            Ok(())
+        })?;
+        self.read_live_meta(root, &id)
+    }
+
+    fn read_live_meta(&self, root: PathBuf, id: &str) -> Result<CampaignMeta, StorageError> {
+        let campaign = campaign::read_meta(&root)?;
+        let guard = self.lock()?;
+        let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+        if campaign.id != id || open.meta.id != id || open.root != root {
+            return Err(StorageError::NotACampaign(root));
+        }
+        Ok(campaign)
+    }
+
     pub(crate) fn refresh_table(&self) -> Result<(), StorageError> {
         self.scan_elements(false).map(|_| ())
     }

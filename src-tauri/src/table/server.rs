@@ -12,6 +12,8 @@
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
+//! POST /api/screen/pair                 request GM approval for one display
+//! POST /api/screen/poll                 acknowledge and refresh the presentation
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -38,6 +40,7 @@ pub use games::GamesHub;
 pub mod messages;
 pub use messages::MessageHub;
 mod roster;
+pub(super) mod screen;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
 
@@ -593,6 +596,7 @@ pub struct PlayerDelta {
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
 
 struct ServerState<R: tauri::Runtime> {
+    screen: Arc<screen::ScreenHub>,
     secure: bool,
     tickets: Arc<Mutex<Tickets>>,
     handshakes: Arc<tokio::sync::Semaphore>,
@@ -711,6 +715,7 @@ fn rooms_of(
 
 /// A running server; dropping the stop sender ends it.
 pub struct Running {
+    pub(super) screen: Arc<screen::ScreenHub>,
     pub origin: Option<String>,
     pub port: u16,
     pub players: Players,
@@ -770,6 +775,7 @@ pub async fn start(
     let messages = Arc::new(MessageHub::default());
     let games = Arc::new(GamesHub::new(game_rules));
     let easy = Arc::new(EasyJoin::default());
+    let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
     let origin = tls.as_ref().map(|(host, _)| {
         if port == 443 {
@@ -779,6 +785,7 @@ pub async fn start(
         }
     });
     let served = Arc::new(ServerState {
+        screen: screen.clone(),
         secure: tls.is_some(),
         tickets: Arc::default(),
         handshakes: Arc::new(tokio::sync::Semaphore::new(32)),
@@ -817,6 +824,7 @@ pub async fn start(
         }
     });
     let router = Router::new()
+        .merge(screen::routes())
         .route("/", get(player_page))
         .route("/marked.umd.js", get(player_script))
         .route("/nacl-fast.min.js", get(player_nacl))
@@ -870,6 +878,7 @@ pub async fn start(
     }
 
     Ok(Running {
+        screen,
         port,
         origin,
         players,
@@ -964,6 +973,10 @@ fn served(content_type: &'static str, body: impl IntoResponse, csp: Option<&str>
 /// the listener scheme and a validated authority, including the effective port.
 fn request_origin(secure: bool, headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
+    authority_origin(secure, host)
+}
+
+fn authority_origin(secure: bool, host: &str) -> Option<String> {
     if !host
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
@@ -1680,7 +1693,11 @@ async fn gm_call(
     headers: HeaderMap,
     Json(req): Json<GmCall>,
 ) -> Result<Json<Value>, ApiError> {
-    authed(&s, &headers)?.require_gm()?;
+    let who = authed(&s, &headers)?;
+    who.require_gm()?;
+    if req.command == "table_screen" {
+        return screen::remote(s, &headers, who, req.args).await;
+    }
     gm::call(&s.app, &req.command, req.args).await.map(Json)
 }
 

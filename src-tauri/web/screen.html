@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0e0f13" />
+    <title>Campaign Forge screen</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        background: #0e0f13;
+        color: #eceef2;
+        font:
+          clamp(16px, 2.45vmin, 40px) / 1.5 system-ui,
+          sans-serif;
+        --gold: #f0b47d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body,
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      main {
+        display: grid;
+        min-height: 100vh;
+        min-height: 100dvh;
+        place-items: center;
+        padding: 5vmin;
+        background:
+          radial-gradient(ellipse at 50% 0, #d9833b11, transparent 75%),
+          radial-gradient(ellipse at 50% 50%, #1b1e26, #0e0f13);
+      }
+      #lobby {
+        width: min(100%, 26rem);
+        text-align: center;
+        color: #cfd4de;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        color: var(--gold);
+        font-size: 0.8rem;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+        margin-bottom: 1.25rem;
+      }
+      h1 {
+        margin-bottom: 0.6rem;
+        color: #fff7ee;
+        font:
+          2.3rem/1.15 Georgia,
+          serif;
+      }
+      form {
+        width: min(100%, 18rem);
+        margin: 1.7rem auto 0;
+      }
+      label {
+        display: block;
+        margin-bottom: 0.4rem;
+        font-weight: 600;
+      }
+      button,
+      input {
+        font: inherit;
+        border: 1px solid #586171;
+        border-radius: 0.55rem;
+        background: #15171d;
+        color: #eceef2;
+        padding: 0.7rem 1.5rem;
+        width: 100%;
+      }
+      input {
+        padding: 0.35em 0 0.35em 0.34em;
+        font:
+          600 2rem/1.3 ui-monospace,
+          monospace;
+        letter-spacing: 0.34em;
+        text-align: center;
+      }
+      button {
+        margin-top: 1rem;
+        width: auto;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button[type="submit"] {
+        width: 100%;
+        color: #20160d;
+        background: var(--gold);
+        border-color: var(--gold);
+      }
+      button:hover {
+        filter: brightness(1.15);
+      }
+      :focus-visible {
+        outline: 3px solid var(--gold);
+        outline-offset: 4px;
+      }
+      #error {
+        color: #ffb7ad;
+        margin-top: 1em;
+      }
+      #phrase {
+        color: var(--gold);
+        margin: 0.6em 0;
+        font:
+          2rem/1.2 Georgia,
+          serif;
+        overflow-wrap: anywhere;
+      }
+      #idle {
+        text-align: center;
+        color: #a3abba;
+      }
+      #screenName {
+        font-size: 0.85rem;
+        letter-spacing: 0.05em;
+      }
+      #display {
+        width: min(88vw, 36em);
+        color: #f8f1e6;
+        font:
+          clamp(20px, 4vmin, 90px) / 1.45 Georgia,
+          serif;
+      }
+      #display.message {
+        font-size: clamp(26px, 6.5vmin, 150px);
+        text-align: center;
+      }
+      /* Each overflow column is one page. Let the browser wrap text and
+         keep whole lines together, including on a change to full screen. */
+      #pages {
+        height: 76vh;
+        height: 76dvh;
+        column-count: 1;
+        column-fill: auto;
+        column-gap: 0;
+        overflow: hidden;
+      }
+      #pages > * {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      #display.single #pages {
+        height: auto;
+      }
+      h2 {
+        font:
+          1.42em/1.15 Georgia,
+          serif;
+        color: var(--gold);
+        margin-bottom: 0.55em;
+      }
+      #count {
+        position: fixed;
+        inset: auto 0 4vh;
+        text-align: center;
+        font:
+          500 1rem system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--gold);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="lobby">
+        <div class="brand">
+          <svg
+            width="2.3em"
+            height="2.3em"
+            viewBox="0 0 40 40"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            aria-hidden="true"
+          >
+            <path
+              d="M20 2 36 11v18L20 38 4 29V11Z M4 11l16 5 16-5 M20 16v22 M4 29 20 2l16 27Z"
+            />
+          </svg>
+          Campaign Forge
+        </div>
+        <div id="join">
+          <h1>Connect this screen</h1>
+          <p>Ask the GM to open screen pairing at the table.</p>
+          <form autocomplete="off">
+            <label for="code">Room code</label>
+            <input
+              id="code"
+              type="text"
+              inputmode="numeric"
+              placeholder="000000"
+              pattern="[0-9]{6}"
+              maxlength="6"
+              required
+              autofocus
+            />
+            <p id="error" role="alert" hidden></p>
+            <button type="submit">Connect</button>
+          </form>
+        </div>
+        <div id="status" role="status" hidden>
+          <h1 id="heading"></h1>
+          <p id="phrase" hidden></p>
+          <p id="hint"></p>
+          <button id="back" hidden>Back to room code</button>
+        </div>
+      </section>
+      <section id="idle" hidden>
+        <p id="screenName"></p>
+        <button id="expand" hidden>Full screen</button>
+      </section>
+      <article id="display" hidden>
+        <div id="pages">
+          <h2 id="title" dir="auto"></h2>
+          <p id="text" dir="auto"></p>
+        </div>
+        <div id="count"></div>
+      </article>
+    </main>
+    <script>
+      "use strict";
+      const byId = (id) => document.getElementById(id);
+      const code = byId("code");
+      const display = byId("display");
+      const pages = byId("pages");
+      const requestLimit = 7000;
+      const displayLimit = 15000;
+      let session = null;
+      let request = null;
+      let timeout, lease;
+
+      function show(view) {
+        byId("lobby").hidden = view !== "join" && view !== "status";
+        for (const id of ["join", "status", "idle", "display"]) {
+          byId(id).hidden = view !== id;
+        }
+        byId("screenName").textContent =
+          view === "idle" ? session.label + " connected" : "";
+        if (display.hidden) {
+          clearTimeout(lease);
+          byId("title").textContent = "";
+          byId("text").textContent = "";
+          byId("count").textContent = "";
+        }
+      }
+
+      function showStatus(heading, hint, phrase = "", retry = false) {
+        show("status");
+        byId("heading").textContent = heading;
+        byId("hint").textContent = hint;
+        byId("phrase").textContent = phrase;
+        byId("phrase").hidden = !phrase;
+        byId("back").hidden = !retry;
+      }
+
+      function cancel() {
+        clearTimeout(timeout);
+        request?.abort();
+        request = null;
+      }
+
+      function reset(message = "") {
+        cancel();
+        session = null;
+        show("join");
+        code.value = "";
+        byId("heading").textContent = "";
+        byId("phrase").textContent = "";
+        byId("error").hidden = !message;
+        byId("error").textContent = message;
+        code.focus();
+      }
+
+      function interrupted() {
+        cancel();
+        if (!session) return reset("Could not reach the table. Try again.");
+        session.ack = null;
+        showStatus(
+          "Reconnecting…",
+          "Check that this screen is on the same network as the GM.",
+          "",
+          true,
+        );
+        if (navigator.onLine && !document.hidden)
+          timeout = setTimeout(poll, 2000);
+      }
+
+      function post(action, body, signal, token) {
+        const headers = { "Content-Type": "application/json" };
+        if (token) headers.Authorization = "Bearer " + token;
+        return fetch("/api/screen/" + action, {
+          method: "POST",
+          credentials: "omit",
+          cache: "no-store",
+          referrerPolicy: "same-origin",
+          redirect: "error",
+          mode: "same-origin",
+          headers,
+          signal,
+          body: JSON.stringify(body),
+        });
+      }
+
+      // A suspended browser can deliver the response before its timeout
+      // callback. Check the original request clock again before drawing.
+      function begin() {
+        cancel();
+        request = new AbortController();
+        timeout = setTimeout(interrupted, requestLimit);
+        return request;
+      }
+
+      document
+        .querySelector("form")
+        .addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (request || session || !/^[0-9]{6}$/.test(code.value)) return;
+          const attempt = begin();
+          const started = performance.now();
+          const value = code.value;
+          code.value = "";
+          showStatus("Connecting…", "Checking the room code.");
+          try {
+            const response = await post(
+              "pair",
+              { code: value },
+              attempt.signal,
+            );
+            const data = await response.json();
+            if (request !== attempt) return;
+            if (performance.now() - started >= requestLimit)
+              return interrupted();
+            if (!response.ok)
+              return reset(
+                data.error || "Pairing is closed. Ask the GM to try again.",
+              );
+            if (!data.token || !data.phrase) return interrupted();
+            if (!Number.isSafeInteger(data.target) || data.target < 1)
+              return reset(
+                "Could not identify this screen. Ask the GM to pair again.",
+              );
+            session = {
+              token: data.token,
+              phrase: data.phrase,
+              label: "Screen " + data.target,
+              ack: null,
+              pages: 1,
+              revision: -1,
+            };
+            waiting();
+            poll();
+          } catch {
+            if (request === attempt) interrupted();
+          }
+        });
+
+      function waiting() {
+        showStatus(
+          session.label,
+          "Waiting for the GM to check this phrase and allow this screen.",
+          session.phrase,
+        );
+      }
+
+      function paginate() {
+        display.classList.remove("single");
+        const width = pages.getBoundingClientRect().width;
+        const total = Math.round(pages.scrollWidth / width);
+        if (!width || !pages.clientHeight || total < 1 || total > 10000) {
+          throw new Error("Cannot fit the presentation");
+        }
+        const page = Math.min(total, Math.max(1, session.page));
+        session.pages = total;
+        pages.scrollLeft = (page - 1) * width;
+        display.classList.toggle("single", total === 1);
+        byId("count").textContent = total > 1 ? page + " / " + total : "";
+      }
+
+      function render(data, started) {
+        if (data.state === "pending") {
+          session.pages = 1;
+          waiting();
+          return;
+        }
+        session.phrase = "";
+        byId("phrase").textContent = "";
+        if (data.state === "blank") {
+          session.pages = 1;
+          show("idle");
+          return;
+        }
+        if (data.state !== "present" || typeof data.text !== "string") {
+          throw new Error("Unknown screen state");
+        }
+        clearTimeout(lease);
+        lease = setTimeout(
+          interrupted,
+          started + displayLimit - performance.now(),
+        );
+        if (session.ack === data.revision) return;
+        show("display");
+        const message = data.message === true;
+        display.classList.toggle("message", message);
+        byId("title").hidden = message || !data.title;
+        byId("title").textContent = data.title || "";
+        byId("text").textContent = data.text;
+        session.page = Number.isInteger(data.page) ? data.page : 1;
+        paginate();
+      }
+
+      async function poll() {
+        if (!session || document.hidden) return;
+        const attempt = begin();
+        const started = performance.now();
+        try {
+          const { token, ack, pages } = session;
+          const response = await post(
+            "poll",
+            { ack, pages },
+            attempt.signal,
+            token,
+          );
+          if (request !== attempt) return;
+          if (response.status === 410)
+            return reset("Hosting ended. Ask the GM to connect again.");
+          if (response.status === 401)
+            return reset("Pairing expired. Ask the GM to connect again.");
+          // The handout changed during validation. Discard the old frame
+          // and retry once without an acknowledgement or long-poll wait.
+          if (response.status === 409 && ack !== null) {
+            session.ack = null;
+            show("idle");
+            return poll();
+          }
+          if (!response.ok) return interrupted();
+          const data = await response.json();
+          if (request !== attempt) return;
+          const revision = data.revision;
+          if (
+            performance.now() - started >= requestLimit ||
+            !Number.isSafeInteger(revision) ||
+            revision < session.revision
+          ) {
+            return interrupted();
+          }
+          session.revision = revision;
+          if (data.state === "closed") {
+            reset(data.reason || "Screen disconnected.");
+            // The display is already empty. Don't block pairing on this receipt.
+            const receipt = new AbortController();
+            const stop = setTimeout(() => receipt.abort(), requestLimit);
+            post("poll", { ack: revision, pages: 1 }, receipt.signal, token)
+              .catch(() => {})
+              .finally(() => clearTimeout(stop));
+            return;
+          }
+          render(data, started);
+          // Wait for a paint before confirming the GM's command.
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (request !== attempt) return;
+              if (performance.now() - started >= displayLimit)
+                return interrupted();
+              session.ack = revision;
+              poll();
+            }),
+          );
+        } catch {
+          if (request === attempt) interrupted();
+        }
+      }
+
+      byId("back").addEventListener("click", () => reset());
+      const expand = byId("expand");
+      expand.hidden = !document.fullscreenEnabled;
+      expand.addEventListener("click", async () => {
+        try {
+          await document.documentElement.requestFullscreen();
+        } catch {
+          expand.hidden = true;
+        }
+      });
+      document.addEventListener("fullscreenchange", () => {
+        expand.hidden = !!document.fullscreenElement;
+      });
+      window.addEventListener("resize", () => {
+        if (display.hidden) return;
+        cancel();
+        session.ack = null;
+        try {
+          paginate();
+          timeout = setTimeout(poll, 120);
+        } catch {
+          interrupted();
+        }
+      });
+      window.addEventListener("offline", interrupted);
+      window.addEventListener("online", poll);
+      window.addEventListener("pagehide", () => reset());
+      document.addEventListener("visibilitychange", () => {
+        if (session || request) document.hidden ? interrupted() : poll();
+      });
+    </script>
+  </body>
+</html>

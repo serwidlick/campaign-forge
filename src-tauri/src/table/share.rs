@@ -8,8 +8,8 @@
 //!   players. A viewer with no player id (a browser, or the GM previewing as
 //!   anyone) sees elements with no audience. A malformed audience never
 //!   grants access, even when part of the list looks valid.
-//! - Links to elements that are not visible are turned back into plain text,
-//!   in bodies and in the derived `links` list, so private names never leak.
+//! - The player API turns links to hidden elements into plain labels.
+//!   Public screen handouts also withhold the labels of hidden links.
 //! - Maps keep only pins, routes and territories that are themselves
 //!   `shared: true`; a kept item's `element` link is dropped unless visible.
 //! - Sessions lose their prep `beats`; an `arc` link is dropped unless visible.
@@ -30,13 +30,15 @@
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod handout;
 pub mod roster;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::storage::{
     AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, extract_links,
@@ -183,6 +185,79 @@ pub fn shared_element(
     }
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
     Ok(Some(sanitize_element(element, &visible, own)))
+}
+
+/// Only title and text may go to the display. The warning and approval
+/// fingerprint stay on the GM side.
+pub(crate) struct ScreenHandout {
+    pub title: String,
+    pub text: String,
+    pub whole_body: bool,
+    pub fingerprint: String,
+}
+
+/// Build a public handout directly from disk, even with the listener stopped.
+/// The player API has already stripped the targeting information we need.
+pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout, String> {
+    const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
+    let mut source = None;
+    let mut pages = HashMap::new();
+    let campaign = state
+        .visit_live_elements(|element| {
+            let public = visible_to(&element.meta.extra, None);
+            pages
+                .entry(element.meta.id.to_ascii_lowercase())
+                .and_modify(|entry| *entry = None)
+                .or_insert_with(|| Some((element.version.clone(), public)));
+            if element.meta.id == id && public {
+                source = Some(element);
+            }
+        })
+        .map_err(|_| "Could not verify the campaign files. Check the folder and try again.")?;
+    if matches!(pages.get(&id.to_ascii_lowercase()), Some(None)) {
+        return Err(DUPLICATE.into());
+    }
+    let source = source.ok_or("Choose a page shared with everyone.")?;
+    let title = source.meta.name;
+    if title.chars().count() > 160 {
+        return Err("Choose a page with a title of 160 characters or fewer.".into());
+    }
+    if title.trim().is_empty() || title.contains(char::is_control) || !handout::plain(&title) {
+        return Err("Choose a page with a plain text title.".into());
+    }
+    let mut references = BTreeMap::new();
+    let (text, whole_body) = handout::render(&source.body, |target| {
+        let page = match pages.get(target) {
+            Some(None) => return Err(DUPLICATE.into()),
+            Some(Some(page)) => Some(page),
+            None => None,
+        };
+        references.insert(target.to_owned(), page);
+        Ok(page.is_some_and(|(_, public)| *public))
+    })?;
+    if title.len() + text.len() > 64 * 1024 {
+        return Err("Choose a shorter handout. Screen text is limited to 64 KiB.".into());
+    }
+
+    // Storage versions cover the exact file, including all audience fields.
+    // Only targets in the selected section can invalidate this approval.
+    let approval = serde_json::to_vec(&(
+        campaign.id,
+        campaign.path,
+        id,
+        source.version,
+        references,
+        &title,
+        &text,
+        whole_body,
+    ))
+    .map_err(|_| "Could not verify this handout.")?;
+    Ok(ScreenHandout {
+        title,
+        text,
+        whole_body,
+        fingerprint: format!("{:x}", Sha256::digest(approval)),
+    })
 }
 
 /// What a player sends to create or change a note of their own.

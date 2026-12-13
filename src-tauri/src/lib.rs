@@ -74,6 +74,7 @@ pub fn run() {
             table::table_start_hosting,
             table::table_stop_hosting,
             table::table_host_status,
+            table::table_screen,
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,

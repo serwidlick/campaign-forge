@@ -80,6 +80,13 @@ pub fn exists(root: &Path) -> bool {
 }
 
 pub fn open(root: &Path) -> Result<CampaignMeta, StorageError> {
+    let meta = read_meta(root)?;
+    // Older campaigns may predate the elements dir; make sure it exists.
+    fs::create_dir_all(root.join(ELEMENTS_DIR)).map_err(|e| StorageError::io(root, e))?;
+    Ok(meta)
+}
+
+pub(super) fn read_meta(root: &Path) -> Result<CampaignMeta, StorageError> {
     let file = root.join(CAMPAIGN_FILE);
     if !file.is_file() {
         return Err(StorageError::NotACampaign(root.to_path_buf()));
@@ -87,8 +94,6 @@ pub fn open(root: &Path) -> Result<CampaignMeta, StorageError> {
     let text = fs::read_to_string(&file).map_err(|e| StorageError::io(&file, e))?;
     let mut meta: CampaignMeta = serde_json::from_str(&text)?;
     meta.path = root.to_string_lossy().into_owned();
-    // Older campaigns may predate the elements dir; make sure it exists.
-    fs::create_dir_all(root.join(ELEMENTS_DIR)).map_err(|e| StorageError::io(root, e))?;
     Ok(meta)
 }
 
