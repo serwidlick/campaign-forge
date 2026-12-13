@@ -36,6 +36,7 @@ pub struct TableState {
 }
 
 struct Host {
+    screen: std::sync::Arc<server::screen::ScreenHub>,
     port: u16,
     code: String,
     addresses: Vec<String>,
@@ -120,6 +121,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.screen.stop();
         let _ = self.stop.send(true);
     }
 }
@@ -188,6 +190,7 @@ pub async fn table_start_hosting(
     let easy = broadcast && registration.is_some();
     running.easy.set(easy);
     let host = Host {
+        screen: running.screen,
         port: running.port,
         code,
         addresses,
@@ -456,6 +459,20 @@ pub fn table_players(app: AppHandle) -> CommandResult<Vec<players::PlayerRecord>
 #[tauri::command]
 pub fn table_host_status(table: State<'_, TableState>) -> CommandResult<Option<HostStatus>> {
     table.host_status()
+}
+
+#[tauri::command]
+pub async fn table_screen(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: server::screen::Command,
+) -> CommandResult<server::screen::Status> {
+    let hub = lock(&table.host)?
+        .as_ref()
+        .ok_or("The table is no longer hosting.")?
+        .screen
+        .clone();
+    server::screen::control(app, hub, None, input).await
 }
 
 // ---- Messages (the hosting window) ------------------------------------------

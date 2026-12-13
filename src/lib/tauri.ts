@@ -38,6 +38,8 @@ import type {
   PdfText,
   RosterEntry,
   SaveElementInput,
+  ScreenRequest,
+  ScreenStatus,
   SearchHit,
   StoredConversation,
   TableChange,
@@ -462,6 +464,9 @@ export const table = {
   },
   hostStatus() {
     return call<HostStatus | null>("table_host_status");
+  },
+  screen(input: ScreenRequest) {
+    return call<ScreenStatus>("table_screen", { input });
   },
   /** Starts browsing if needed and returns the tables seen so far. */
   discover() {

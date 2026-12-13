@@ -12,7 +12,7 @@ use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rf
 use super::slug::slugify;
 
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
-fn visit(
+pub(super) fn visit(
     root: &Path,
     mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {

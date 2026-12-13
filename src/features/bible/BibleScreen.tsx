@@ -41,6 +41,7 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
 import { HostPanel } from "@/features/table/HostPanel";
+import { ScreenControls } from "@/features/table/ScreenControls";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { Charactermancer5e } from "@/features/templates/Charactermancer5e";
 import type { Sheet5e } from "@/features/templates/dnd5e-model";
@@ -113,6 +114,8 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const [screenOpen, setScreenOpen] = useState<string | null>(null);
+  const [qrChoice, setQrChoice] = useState<string | null>(null);
   const hostBusy = useTableStore((s) => s.hostBusy);
   const stopHosting = useTableStore((s) => s.stopHosting);
   // A GM working from a second machine: the table is hosted elsewhere.
@@ -340,10 +343,22 @@ export function BibleScreen() {
 
   if (!campaign) return null;
 
+  const screenControls = hosting && (
+    <ScreenControls
+      key={hosting.code}
+      open={screenOpen === hosting.code}
+      setOpen={(open) => setScreenOpen(open ? hosting.code : null)}
+      host={hosting}
+      qrChoice={qrChoice}
+      setQrChoice={setQrChoice}
+    />
+  );
+
   if (playerPreview) {
     return (
       <div className="flex h-full flex-col">
         <ErrorBanner />
+        {screenControls}
         <PlayerScreen
           source={previewSource}
           calendar={calendar}
@@ -386,6 +401,7 @@ export function BibleScreen() {
   return (
     <div className="flex h-full flex-col">
       <ErrorBanner />
+      {screenControls}
       <div className="flex min-h-0 flex-1">
         {/* ---- Rail ---------------------------------------------------- */}
         <Rail label="Workspace">
@@ -906,6 +922,9 @@ export function BibleScreen() {
                   <HostPanel
                     onClose={() => setView("elements")}
                     onPreview={() => setPlayerPreview(true)}
+                    onScreen={() => setScreenOpen(hosting?.code ?? null)}
+                    qrChoice={qrChoice}
+                    setQrChoice={setQrChoice}
                   />
                 ) : view === "graph" ? (
                   <GraphPanel />

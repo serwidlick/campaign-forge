@@ -51,6 +51,33 @@ While you host, every edit or share change reaches players within about a second
 
 The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
+## Controlling TVs and projectors
+
+Connect up to eight TVs or projectors on the same network. Each needs a browser. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
+
+### Pair each screen
+
+1. Start hosting. Open **Screen** in the Table panel or the bar at the top of the GM workspace. Choose **Connect a screen**.
+2. On the TV, open the displayed address or scan the screen QR code. It ends in `/screen`, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. The regular address is for players and `/gm` opens the private GM workspace. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
+3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow**. Pairing closes after two minutes.
+4. Choose **Full screen** on the TV if the browser supports it. A small label such as **Screen 1 connected** identifies a blank display.
+5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
+
+### Show a clue or handout
+
+1. Select a numbered screen or **All screens**. For example, you can show a riddle on **Screen 1** while **Screen 2** still shows a letter.
+2. Type a **Quick message** or choose a page shared with everyone. A message stays in memory and creates no page or chat entry.
+3. Preview the text and check the destination before pressing **Show on Screen 1** or **Show on all screens**. Wait for **On screen** to confirm display. A TV paired later starts blank. To include it, preview and show the item again.
+4. For longer handouts, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
+
+The screen shows plain text. It leaves out pictures, map images, PDFs and link destinations. A handout uses the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
+
+**Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. Select an individual screen to **Disconnect** it or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
+
+The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If the source changes or becomes private, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
+
+If you see **Clear unconfirmed** or **Expired**, check the physical display. A frozen browser may still be showing the last frame. After replacement, **Check previous TV** stays visible until you dismiss it or stop hosting.
+
 ## Joining a table
 
 On the welcome screen, in the **Join a table** card:

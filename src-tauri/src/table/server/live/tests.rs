@@ -1,4 +1,5 @@
 use super::*;
+mod screens;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -175,6 +176,7 @@ async fn exercise_table(secure: bool) {
         to: None,
     });
     let served = Arc::new(ServerState {
+        screen: Arc::new(screen::ScreenHub::new(&campaign).unwrap()),
         secure,
         app: app.handle().clone(),
         code: "123456".into(),
@@ -194,6 +196,7 @@ async fn exercise_table(secure: bool) {
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
+        .merge(screen::routes())
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
@@ -208,6 +211,7 @@ async fn exercise_table(secure: bool) {
         ),
         None => tokio::spawn(axum_server::from_tcp(listener).unwrap().serve(service)),
     };
+    screens::pair_display(&served, &http, &origin).await;
     let mut foreign = format!("{}/api/live", origin.replacen("http", "ws", 1))
         .into_client_request()
         .unwrap();
@@ -416,6 +420,10 @@ struct Table {
 const TEST_GRACE: Duration = Duration::from_secs(60);
 
 async fn plain_table() -> Table {
+    plain_table_with_code("123456").await
+}
+
+async fn plain_table_with_code(code: &str) -> Table {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -433,9 +441,10 @@ async fn plain_table() -> Table {
     let (stop, closing) = watch::channel(false);
     let (spotlight_tx, spotlight) = watch::channel(Spotlight::default());
     let served = Arc::new(ServerState {
+        screen: Arc::new(screen::ScreenHub::new(&app.state::<AppState>()).unwrap()),
         secure: false,
         app: app.handle().clone(),
-        code: "123456".into(),
+        code: code.into(),
         players: Arc::default(),
         nonces: Arc::default(),
         failures: Arc::default(),
@@ -455,6 +464,7 @@ async fn plain_table() -> Table {
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
+        .merge(screen::routes())
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
@@ -478,7 +488,7 @@ impl Table {
     async fn join(&self, name: &str) -> reqwest::Response {
         self.http
             .post(format!("{}/api/join", self.origin))
-            .json(&json!({"name": name, "code": "123456", "liveProtocol": LIVE_PROTOCOL}))
+            .json(&json!({"name": name, "code": self.served.code, "liveProtocol": LIVE_PROTOCOL}))
             .send()
             .await
             .unwrap()

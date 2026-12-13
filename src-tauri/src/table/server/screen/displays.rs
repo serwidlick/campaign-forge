@@ -1,0 +1,199 @@
+//! One lock covers all slots so a group command either commits to every
+//! approved screen in the preview or to none of them. Each TV still has
+//! independent credentials, acknowledgements, paging and display deadlines.
+use super::*;
+
+pub(super) struct Displays {
+    pub(super) slots: [Session; MAX_SCREENS],
+    pub(super) stopped: bool,
+    last_approval: u64,
+}
+
+impl Displays {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            slots: std::array::from_fn(|_| Session::new(now)),
+            stopped: false,
+            last_approval: 0,
+        }
+    }
+
+    // Only the bearer credential selects the TV. A retired credential may
+    // retrieve its closed frame, never the next occupant's presentation.
+    pub(super) fn by_token(&mut self, token: &str) -> Result<&mut Session, String> {
+        self.slots
+            .iter_mut()
+            .find(|s| {
+                s.token.as_deref() == Some(token)
+                    || s.retired.as_ref().is_some_and(|(old, ..)| old == token)
+            })
+            .ok_or_else(|| ENDED.to_owned())
+    }
+
+    // Slot revisions never reset, including across a disconnect and reuse.
+    fn group_revision(&self) -> u64 {
+        self.slots.iter().map(|s| s.revision).sum()
+    }
+
+    fn group_summary(&self, screens: &[Summary]) -> Summary {
+        let mut group = Summary {
+            target: 0,
+            revision: self.group_revision(),
+            phase: Phase::Idle,
+            display: "offline",
+            title: None,
+            page: 0,
+            pages: 0,
+        };
+        let mut connected = self.slots.iter().filter(|s| s.phase == Phase::Connected);
+        let Some(first) = connected.next() else {
+            return group;
+        };
+        group.phase = Phase::Connected;
+        let same_item = connected.all(|s| {
+            s.item.as_ref().map(|p| &p.fingerprint) == first.item.as_ref().map(|p| &p.fingerprint)
+        });
+        group.title = if same_item {
+            first.item.as_ref().map(|p| p.title.clone())
+        } else {
+            Some("Different items".to_owned())
+        };
+        let has = |state| {
+            screens
+                .iter()
+                .any(|s| s.phase == Phase::Connected && s.display == state)
+        };
+        // Never claim a successful clear or paint based on just one TV.
+        group.display = ["expired", "clearing", "offline", "sending"]
+            .into_iter()
+            .find(|state| has(*state))
+            .unwrap_or(if !same_item {
+                "mixed"
+            } else if first.item.is_some() {
+                "showing"
+            } else {
+                "blank"
+            });
+        group
+    }
+
+    pub(super) fn status(&self, epoch: &str, target: usize) -> Status {
+        let mut screens = Vec::new();
+        let mut expired_targets = Vec::new();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if slot.phase != Phase::Idle {
+                screens.push(slot.summary(index + 1));
+            } else if slot.expired {
+                expired_targets.push(index + 1);
+            }
+        }
+        let (current, phrase) = if target == 0 {
+            (self.group_summary(&screens), None)
+        } else {
+            let slot = &self.slots[target - 1];
+            (slot.summary(target), slot.phrase.clone())
+        };
+        Status {
+            epoch: epoch.to_owned(),
+            current,
+            screens,
+            expired_targets,
+            phrase,
+            preview: None,
+        }
+    }
+
+    // Commands validate the public one-based target before reaching here.
+    // Return only indexes of the sessions this particular command can affect.
+    pub(super) fn recipients(
+        &self,
+        epoch: &str,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Vec<usize>, String> {
+        if self.stopped {
+            return Err(ENDED.into());
+        }
+        if target != 0 {
+            let i = target - 1;
+            let slot = &self.slots[i];
+            slot.check(epoch, cmd)?;
+            if matches!(
+                cmd.action,
+                Action::Preview | Action::Show | Action::CancelShow
+            ) && slot.phase != Phase::Connected
+            {
+                return Err("Connect a screen first.".into());
+            }
+            return Ok(vec![i]);
+        }
+        if !matches!(
+            cmd.action,
+            Action::Preview | Action::Show | Action::Blank | Action::CancelShow
+        ) {
+            return Err("Choose an individual screen for this action.".into());
+        }
+        let revision = self.group_revision();
+        let can_blank = matches!(cmd.action, Action::Blank)
+            && cmd
+                .revision
+                .is_some_and(|r| (self.last_approval..=revision).contains(&r));
+        if cmd.epoch.as_deref() != Some(epoch) || (!can_blank && cmd.revision != Some(revision)) {
+            return Err(STALE.into());
+        }
+        let approved: Vec<_> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.phase == Phase::Connected)
+            .map(|(i, _)| i)
+            .collect();
+        if approved.is_empty() {
+            return Err("Connect a screen first.".into());
+        }
+        Ok(approved)
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        epoch: &str,
+        cmd: &Command,
+        target: usize,
+        now: Instant,
+    ) -> Result<Status, String> {
+        if self.stopped {
+            return Err(ENDED.into());
+        }
+        match cmd.action {
+            Action::Status => {}
+            Action::CancelShow => {
+                // Never retire a newer revision after a lost response.
+                if let Ok(slots) = self.recipients(epoch, cmd, target) {
+                    for i in slots {
+                        self.slots[i].advance();
+                    }
+                }
+            }
+            _ => {
+                let slots = self.recipients(epoch, cmd, target)?;
+                if matches!(cmd.action, Action::Open)
+                    && self
+                        .slots
+                        .iter()
+                        .any(|s| matches!(s.phase, Phase::Pairing | Phase::Pending))
+                {
+                    return Err("Finish the current pairing before adding a screen.".into());
+                }
+                // The only multi-recipient action here is Blank. Every slot
+                // was checked to be connected while holding this same lock.
+                for i in slots {
+                    self.slots[i].apply(cmd.action, cmd.page, now)?;
+                }
+                if matches!(cmd.action, Action::Allow) {
+                    self.last_approval = self.group_revision();
+                }
+            }
+        }
+        Ok(self.status(epoch, target))
+    }
+}
