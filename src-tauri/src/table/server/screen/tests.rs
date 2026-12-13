@@ -152,6 +152,34 @@ fn blank_wins_over_an_in_flight_render_and_a_delayed_receipt() {
     assert!(screen.check("host", &blank).is_err());
 }
 
+#[tokio::test]
+async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
+    let now = Instant::now();
+    let mut displays = Displays::new(now);
+    for screen in &mut displays.slots[..2] {
+        screen.phase = Phase::Pending;
+        screen.apply(Action::Allow, None, now).unwrap();
+    }
+    let sent = displays.status("host", 0);
+    let hub = ScreenHub {
+        epoch: "host".into(),
+        campaign: Default::default(),
+        displays: Mutex::new(displays),
+    };
+    let waiting = hub.confirm_update(sent, None);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+
+    // The first TV never replies. The second TV's Blank alone must wake
+    // the group and reject this update without waiting for the timeout.
+    hub.change(|displays, now| displays.slots[1].apply(Action::Blank, None, now))
+        .unwrap();
+    assert!(matches!(
+        futures_util::poll!(&mut waiting),
+        std::task::Poll::Ready(Err(error)) if error == STALE
+    ));
+}
+
 #[test]
 fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     let now = Instant::now();

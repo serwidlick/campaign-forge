@@ -82,7 +82,7 @@ export function ScreenTargets({
           aria-label={compact ? "Destination" : "Screens"}
           className={
             compact
-              ? "flex min-w-0 gap-1.5 overflow-x-auto"
+              ? "flex min-w-0 gap-1.5 overflow-x-auto empty:hidden"
               : "grid w-full grid-cols-2 gap-2 sm:grid-cols-3"
           }
         >

@@ -56,6 +56,8 @@ pub struct SceneItem {
     pub fit: String,
     pub view: Option<View>,
     #[serde(default)]
+    pub transparent: bool,
+    #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,

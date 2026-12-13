@@ -14,6 +14,7 @@ export interface SceneItem {
   text?: string | null;
   rect: Rect;
   fit: "contain" | "cover";
+  transparent: boolean;
   view?: { center: [number, number]; zoom: number } | null;
   hidden: boolean;
   locked: boolean;
@@ -78,6 +79,7 @@ export function newItem(
     sourceId,
     rect,
     fit: "contain",
+    transparent: false,
     hidden: false,
     locked: false,
     annotations: kind === "map",
@@ -346,6 +348,7 @@ function sameLayer(a: SceneItem, b: SceneItem) {
     (a.kind === b.kind &&
       a.rect.every((value, i) => value === b.rect[i]) &&
       a.fit === b.fit &&
+      a.transparent === b.transparent &&
       a.view?.zoom === b.view?.zoom &&
       a.view?.center[0] === b.view?.center[0] &&
       a.view?.center[1] === b.view?.center[1] &&

@@ -22,7 +22,7 @@ async function host(target = 1) {
   const commands = [];
   const pending = [];
   let revision = 8;
-  let dimensions = [1920, 1080];
+  const dimensions = new Map();
   const snapshot = () => ({
     target,
     epoch: "a",
@@ -35,7 +35,7 @@ async function host(target = 1) {
       display: "showing",
       revision,
       sceneId: "inn",
-      dimensions,
+      dimensions: dimensions.get(t) ?? [1920, 1080],
     })),
   });
   const controller = createScreenController(
@@ -76,10 +76,13 @@ async function host(target = 1) {
     // The initial status poll always addresses the first screen.
     await controller.select(controller.state.getState().status, 0);
   }
-  const open = async () => controller.startLive(snapshot(), async () => true);
-  const paint = () => {
+  const open = async () =>
+    controller.startLive(snapshot(), async () => () => true);
+  const paint = (change = (s) => s) => {
     revision++;
-    pending.shift().resolve({ ...snapshot(), liveProof: "proof" + revision });
+    pending
+      .shift()
+      .resolve({ ...change(snapshot()), liveProof: "proof" + revision });
   };
   const publish = (scene) => controller.updateLive(original, scene);
   return {
@@ -87,8 +90,8 @@ async function host(target = 1) {
     commands,
     open,
     publish,
-    resize() {
-      dimensions = [800, 600];
+    resize(tv = 1) {
+      dimensions.set(tv, [800, 600]);
     },
     paint,
     pending,
@@ -99,7 +102,88 @@ async function host(target = 1) {
   };
 }
 
+test("opening another TV checks the last live copy before the next status poll", async () => {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "showing",
+    revision: 5,
+    variant: "only-copy",
+  };
+  const second = {
+    target: 2,
+    phase: "connected",
+    display: "showing",
+    revision: 6,
+  };
+  const seen = { ...second, epoch: "host", screens: [first, second] };
+  const receipt = { epoch: seen.epoch, targets: [first] };
+  const mirror = { ...first, target: 3, revision: 3 };
+  for (const other of [null, mirror]) {
+    const reply = { ...seen, screens: other ? [second, other] : [second] };
+    const controller = createScreenController(async ({ action }) =>
+      action === "editLive"
+        ? { ...reply, live: original, liveProof: "proof" }
+        : reply,
+    );
+    controller.state.setState({ status: seen });
+    let opened = false;
+    const pending = controller.startLive(
+      seen,
+      async () => () => {
+        opened = true;
+        return true;
+      },
+      receipt,
+    );
+    if (other) {
+      assert.equal(await pending, original);
+      assert.equal(opened, true);
+    } else {
+      await assert.rejects(pending, /previous live copy/i);
+      assert.equal(opened, false);
+      assert.equal(controller.state.getState().liveEdit, null);
+    }
+  }
+});
+
+test("Stay or a screen change during Discard never replaces the private draft", async () => {
+  const { controller, commands, snapshot, otherGm } = await host();
+  assert.equal(
+    await controller.startLive(snapshot(), async () => undefined),
+    undefined,
+  );
+  const decision = Promise.withResolvers();
+  const opening = controller.startLive(snapshot(), () => decision.promise);
+  otherGm();
+  await controller.poll();
+  decision.resolve(() => assert.fail("must not replace the draft"));
+  await assert.rejects(opening, /screen changed/i);
+  assert.equal(controller.state.getState().liveEdit, null);
+  assert.ok(commands.every((c) => c.action === "status"));
+});
+
 for (const target of [1, 0]) {
+  test(
+    "resizing a selected TV mid-paint drops queued edits for target " + target,
+    async () => {
+      const { controller, commands, open, paint, publish, resize } =
+        await host(target);
+      await open();
+      const sending = publish(edit("sending"));
+      await publish(edit("keep private"));
+      resize(target || 2);
+      paint();
+      await sending;
+      const { liveEdit, busy, uncertain, error } = controller.state.getState();
+      assert.equal(liveEdit, null);
+      assert.equal(busy, null);
+      assert.equal(uncertain, false);
+      assert.match(error, /live editing stopped/i);
+      assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
+    },
+  );
+
   test(
     "live updates use one immediate request and one latest draft for " +
       (target ? "one TV" : "all matching TVs"),
@@ -139,6 +223,32 @@ for (const target of [1, 0]) {
     },
   );
 }
+
+test("a resize on an unselected TV leaves the current live link intact", async () => {
+  const { controller, open, paint, publish, resize } = await host();
+  await open();
+  const scene = edit("confirmed");
+  const sending = publish(scene);
+  resize(2);
+  paint();
+  await sending;
+  await controller.poll();
+  assert.equal(controller.state.getState().liveEdit.confirmed, scene);
+});
+
+test("a different TV of the same size cannot inherit a group live link", async () => {
+  const { controller, open, paint, publish } = await host(0);
+  await open();
+  const sending = publish(edit("sending"));
+  paint((status) => ({
+    ...status,
+    screens: status.screens.map((s) =>
+      s.target === 2 ? { ...s, target: 3 } : s,
+    ),
+  }));
+  await sending;
+  assert.equal(controller.state.getState().liveEdit, null);
+});
 
 test("metadata, hidden edits and another editor opening the same ID stay private", async () => {
   const { controller, commands, open, publish } = await host();

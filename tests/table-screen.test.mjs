@@ -66,7 +66,8 @@ function television(media = false, reduced = false, send) {
   });
   const navigator = { onLine: true };
   const calls = [];
-  const frames = [];
+  const frames = new Map();
+  let frameId = 0;
   const timers = new Set();
   let now = 0;
   Object.assign(window, {
@@ -87,7 +88,12 @@ function television(media = false, reduced = false, send) {
     navigator,
     AbortController,
     performance: { now: () => now },
-    requestAnimationFrame: (fn) => frames.push(fn),
+    requestAnimationFrame(fn) {
+      const id = frameId++;
+      frames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id) => frames.delete(id),
     setTimeout(fn, ms) {
       const timer = { fn, due: now + ms };
       timers.add(timer);
@@ -128,6 +134,7 @@ function television(media = false, reduced = false, send) {
   return {
     views,
     stop,
+    frames,
     ...elements,
     window,
     draws,
@@ -151,9 +158,11 @@ function television(media = false, reduced = false, send) {
       this.tick();
       this.tick();
     },
-    tick(ms = 0) {
-      this.advance(ms);
-      frames.splice(0).forEach((fn) => fn(now));
+    tick(ms = 0, runTimers = true) {
+      this.advance(ms, runTimers);
+      for (const [id, fn] of [...frames]) {
+        if (frames.delete(id)) fn(now);
+      }
     },
     async pictureFrame(data) {
       await calls.at(-1).respond(data);
@@ -479,6 +488,40 @@ test("a reduced-motion display can opt in locally at pairing", async () => {
   assert.ok(tv.draws.length > 0);
 });
 
+test("stopping during a live move cancels both the animation and its paint receipt", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(150);
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond({ valid: true });
+  tv.tick(16);
+  assert.equal(tv.frames.size, 2);
+  tv.stop();
+  assert.equal(tv.frames.size, 0);
+  assert.deepEqual(tv.revoked, ["blob:1", "blob:2"]);
+  assert.deepEqual(tv.picture.children, []);
+});
+
+test("a renewal keeps listening without a paint delay and still updates the pointer", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.receive(message);
+  const handoutPoll = tv.calls.at(-1);
+  await handoutPoll.respond(message);
+  assert.notEqual(tv.calls.at(-1), handoutPoll);
+  assert.equal(tv.calls.at(-1).body.ack, message.revision);
+  assert.equal(tv.frames.size, 0);
+  await tv.pictureFrame(picture);
+  const picturePoll = tv.calls.at(-1);
+  await picturePoll.respond({ ...picture, pointer: { seq: 1, point: [0, 1] } });
+  assert.notEqual(tv.calls.at(-1), picturePoll);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.calls.at(-1).body.pointerSeq, 1);
+  assert.equal(tv.pointer.hidden, false);
+  assert.equal(tv.frames.size, 0);
+});
+
 test("pointer uses the fitted image, clears on leave, timeout and Blank, and never requests another frame", async () => {
   const tv = television(true);
   tv.window.innerWidth = 900;
@@ -732,6 +775,23 @@ test("a TV cannot be paired as the All screens target", async () => {
   assert.equal(tv.phrase.textContent, "");
 });
 
+test("an unusable installed pairing immediately releases its pending slot", async () => {
+  const requests = [];
+  const tv = television(false, false, async (action, body, signal, token) => {
+    requests.push({ action, body, token });
+    return Response.json({ token: "pending", phrase: "Golden oak", target: 0 });
+  });
+  tv.submit();
+  await setImmediate();
+  assert.equal(tv.join.hidden, false);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], {
+    action: "poll",
+    body: { pages: 1, leave: true },
+    token: "pending",
+  });
+});
+
 test("TV paints literal messages before acknowledging and clears before closing", async () => {
   const tv = television();
   await tv.pair();
@@ -899,6 +959,35 @@ test("TV permission ends 15 seconds from request start even during a resize", as
   assert.equal(tv.text.textContent, "");
   await pending.respond(message);
   assert.equal(tv.text.textContent, "");
+});
+
+test("suspended timers cannot turn a late paint or decode into a receipt", async () => {
+  for (const stage of ["paint", "decode", "decode error"]) {
+    const tv = television(true);
+    await tv.pair();
+    const work = Promise.withResolvers();
+    tv.decode.work = work.promise;
+    await tv.calls.at(-1).respond(png, 200, picture);
+    if (stage === "paint") {
+      work.resolve();
+      await setImmediate();
+      await tv.calls.at(-1).respond({ valid: true });
+      tv.tick();
+    }
+    const last = tv.calls.at(-1);
+    tv.advance(7100, false);
+    if (stage === "paint") tv.tick(0, false);
+    else if (stage === "decode") work.resolve();
+    else work.reject(new Error("Decoder suspended"));
+    await setImmediate();
+    assert.equal(tv.calls.at(-1), last);
+    assert.equal(tv.heading.textContent, "Reconnecting…");
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    tv.advance(2000);
+    assert.notEqual(tv.calls.at(-1), last);
+    assert.equal(tv.calls.at(-1).body.ack, null);
+    assert.equal(tv.calls.at(-1).body.failed, undefined);
+  }
 });
 
 test("TV history restoration cannot replay an in-flight pairing or a queued paint", async () => {

@@ -20,6 +20,7 @@ import {
   redo,
   sameLayout,
   undo,
+  type Draft,
   type Library,
   type Scene,
 } from "./model";
@@ -65,11 +66,10 @@ export function useScenes(initial?: Scene, modalOpen = false) {
   const dirty = draft.saved !== scene && !saved && !liveOnly;
   const endOrder = (scenes.at(-1)?.order ?? 0) + 10;
 
-  // Edit live reads from the host before calling navigate. A response
-  // belongs to the draft and leave decision that were current at request time.
+  // A delayed live response belongs only to the draft that requested it.
   const origin = useMemo(
-    () => ({ campaignId, draft, dirty, conflict, modalOpen, prompt, pending }),
-    [campaignId, draft, dirty, conflict, modalOpen, prompt, pending],
+    () => ({ campaignId, draft, scenes, modalOpen, dirty }),
+    [campaignId, draft, scenes, modalOpen, dirty],
   );
   const mounted = useRef<typeof origin | null>(null);
   useLayoutEffect(() => {
@@ -106,15 +106,15 @@ export function useScenes(initial?: Scene, modalOpen = false) {
 
   // A failed write never substitutes the new disk revision into the draft.
   // In particular a GM may still save the rejected change as a separate scene.
-  async function write(job: () => Promise<void>) {
+  async function write<T>(job: () => Promise<T>): Promise<T | false> {
     if (busy.current) return false;
     busy.current = true;
     setWriting({ conflict });
     setError("");
     try {
-      await job();
+      const result = await job();
       await refresh();
-      return true;
+      return result;
     } catch (err) {
       setError(errorMessage(err));
       await refresh();
@@ -125,11 +125,13 @@ export function useScenes(initial?: Scene, modalOpen = false) {
     }
   }
 
-  function open(next: Scene, mode: "saved" | "new" | "live") {
+  function open(next: Scene, mode: "saved" | "new" | "live", source = next) {
     setDraft(openDraft(next, mode === "saved" ? next : null));
     setSelected(next.items[0]?.id);
-    setLive(mode === "live" ? next : null);
-    setLiveOrigin(mode === "live" ? next : null);
+    // The screen receipt and controller identify the exact host response,
+    // even when the editor can use a newer, otherwise identical disk copy.
+    setLive(mode === "live" ? source : null);
+    setLiveOrigin(mode === "live" ? source : null);
     setError("");
   }
 
@@ -140,8 +142,9 @@ export function useScenes(initial?: Scene, modalOpen = false) {
         campaignId,
         scene: next.id ? next : { ...next, order: endOrder },
       });
+      const saved = openDraft(updated);
       if (!background) {
-        setDraft(openDraft(updated));
+        setDraft(saved);
         setSelected(
           updated.items[scene.items.findIndex((item) => item.id === selected)]
             ?.id ?? updated.items[0]?.id,
@@ -151,6 +154,7 @@ export function useScenes(initial?: Scene, modalOpen = false) {
           setLiveOrigin(null);
         }
       }
+      return saved;
     });
   }
 
@@ -170,7 +174,7 @@ export function useScenes(initial?: Scene, modalOpen = false) {
     );
   }
 
-  async function leave(): Promise<boolean | "saved"> {
+  async function leave(): Promise<boolean | Draft> {
     if (busy.current || asking.current) return false;
     if (!dirty) return true;
     const answer = await ask({
@@ -182,10 +186,8 @@ export function useScenes(initial?: Scene, modalOpen = false) {
       destructive: "Discard",
       save: true,
     });
-    if (answer === "save") {
-      const ok = await save(conflict ? duplicate(scene, endOrder) : scene);
-      return ok ? "saved" : false;
-    }
+    if (answer === "save")
+      return save(conflict ? duplicate(scene, endOrder) : scene);
     return answer === "discard";
   }
 
@@ -200,21 +202,50 @@ export function useScenes(initial?: Scene, modalOpen = false) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, pending]);
 
-  async function navigate(
-    next: Scene,
-    mode: "saved" | "new" | "live" = "saved",
-  ) {
-    if (mode === "live" && mounted.current !== origin) {
-      if (mounted.current)
+  async function prepareLive(resetView: () => void) {
+    if (mounted.current !== origin || modalOpen) return;
+    const decision = await leave();
+    if (!decision) return;
+    const expected = decision === true ? draft : decision;
+    return (incoming: Scene) => {
+      const active = mounted.current;
+      if (!active || active.campaignId !== campaignId) return false;
+      if (
+        active.modalOpen ||
+        asking.current ||
+        busy.current ||
+        // Losing the last live copy makes this same draft unsaved. The
+        // original leave check didn't ask for permission to discard it.
+        (!dirty && active.dirty) ||
+        (active.draft !== expected && active.draft !== draft)
+      ) {
         setError("Prepare changed while loading. Choose Edit live again.");
-      return false;
-    }
+        return false;
+      }
+
+      // A save alone does not repaint the TV. Reuse a newer file revision
+      // only if everything, including private notes and hidden layers, matches.
+      const file =
+        decision !== true && decision.scene.id === incoming.id
+          ? decision.scene
+          : active.scenes.find((s) => s.id === incoming.id);
+      const matches =
+        file &&
+        file.revision !== incoming.revision &&
+        sameLayout({ ...incoming, revision: file.revision }, file);
+      open(matches ? file : incoming, "live", incoming);
+      resetView();
+      return true;
+    };
+  }
+
+  async function navigate(next: Scene, mode: "saved" | "new" = "saved") {
     const decision = await leave();
     if (!decision) return false;
     // Selecting the current file and choosing Save just replaced its revision.
     // Its pre-prompt library entry would immediately create a false conflict.
     if (
-      decision === "saved" &&
+      decision !== true &&
       mode === "saved" &&
       scene.id === next.id &&
       !conflict
@@ -243,6 +274,7 @@ export function useScenes(initial?: Scene, modalOpen = false) {
         revision: scene.revision,
       });
       open(newScene(), "saved");
+      return true;
     });
   }
 
@@ -277,12 +309,14 @@ export function useScenes(initial?: Scene, modalOpen = false) {
     endOrder,
     refresh,
     navigate,
+    prepareLive,
     remove,
     reorder,
     patch,
-    save: () => save(),
-    copy: () => save(duplicate(scene, endOrder)),
-    saveCopy: (variant: Scene) => save(duplicate(variant, endOrder), true),
+    save: async () => !!(await save()),
+    copy: async () => !!(await save(duplicate(scene, endOrder))),
+    saveCopy: async (variant: Scene) =>
+      !!(await save(duplicate(variant, endOrder), true)),
     confirm: setLive,
     undo: () => setDraft(undo),
     redo: () => setDraft(redo),

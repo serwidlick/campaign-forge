@@ -16,6 +16,7 @@ pub(crate) struct Geometry {
 #[derive(Clone, Debug, PartialEq)]
 struct Layer {
     bounds: Rect,
+    transparent: bool,
     decorated_map: bool,
     text_layout: Option<text::Layout>,
     // Map centre and zoom, then the actual raster transform in tile pixels.
@@ -35,6 +36,7 @@ impl Geometry {
         // Never scale fixed-size pins, strokes or labels with the map.
         self.layers.push(Layer {
             bounds,
+            transparent: item.transparent,
             decorated_map: item.kind == "map" && projection.is_none(),
             text_layout,
             view: projection.map(|_| {
@@ -98,11 +100,12 @@ pub(crate) fn movement(old: &Geometry, new: &Geometry) -> Option<Value> {
         .filter(|(_, (a, b))| a != b);
     let (index, (a, b)) = changes.next()?;
     let (from, to) = (a.bounds, b.bounds);
-    // A foreground layer might cover the start, the end or the path between.
+    // A foreground layer might cover the path. A transparent moving tile
+    // would also drag any lower pixels baked into the flattened picture.
+    let overlaps = |other: &Layer| crosses(from, to, other.bounds);
     if changes.next().is_some()
-        || old.layers[index + 1..]
-            .iter()
-            .any(|front| crosses(from, to, front.bounds))
+        || old.layers[index + 1..].iter().any(overlaps)
+        || (a.transparent && old.layers[..index].iter().any(overlaps))
     {
         return None;
     }

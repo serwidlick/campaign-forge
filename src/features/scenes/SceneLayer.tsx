@@ -1,12 +1,14 @@
-import { memo, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import {
   type Annotations,
   type createLayerReader,
+  type KindWithSource,
   type Layer,
+  useLayer,
   viewport,
 } from "./editor-layers";
-import type { SceneItem } from "./model";
+import type { SceneItem, Source } from "./model";
 import { LayerText } from "./LayerText";
 import { mapCaptionWidth, unit } from "./layer-type";
 
@@ -217,7 +219,7 @@ function PictureLayer({
   return (
     <span
       aria-hidden
-      className="pointer-events-none absolute inset-0 overflow-hidden bg-[#101218]"
+      className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <img
         alt=""
@@ -247,7 +249,9 @@ function PictureLayer({
 // decode survive all local pan, fit, zoom and resize operations.
 export const SceneLayer = memo(function SceneLayer({
   reader,
-  sourceKey,
+  campaignId,
+  kind,
+  source,
   fit,
   view,
   annotations,
@@ -255,13 +259,11 @@ export const SceneLayer = memo(function SceneLayer({
 }: Frame &
   Appearance & {
     reader: ReturnType<typeof createLayerReader>;
-    sourceKey: string;
+    campaignId: string;
+    kind: KindWithSource;
+    source: Source;
   }) {
-  const [layer, setLayer] = useState<Layer>();
-  useLayoutEffect(
-    () => reader.subscribe(sourceKey, setLayer),
-    [reader, sourceKey],
-  );
+  const { key, layer } = useLayer(reader, campaignId, kind, source);
   if (!layer)
     return (
       <span role="status" className="text-ink-300">
@@ -277,6 +279,7 @@ export const SceneLayer = memo(function SceneLayer({
   if ("text" in layer) return <LayerText text={layer.text} {...frame} />;
   return (
     <PictureLayer
+      key={key}
       item={{ fit, view, annotations }}
       picture={layer}
       {...frame}

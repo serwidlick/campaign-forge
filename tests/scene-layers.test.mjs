@@ -7,9 +7,8 @@ import { loadModule } from "./load-module.mjs";
 
 const { catalog, newItem, newScene, edit, openDraft, undo, zoomMap } =
   await loadModule("/src/features/scenes/model.ts");
-const { createLayerReader, layerKey, frameSize, viewport } = await loadModule(
-  "/src/features/scenes/editor-layers.ts",
-);
+const { createLayerReader, layerKey, frameSize, viewport, useLayer } =
+  await loadModule("/src/features/scenes/editor-layers.ts");
 const { wrapLayerText } = await loadModule(
   "/src/features/scenes/layer-type.ts",
 );
@@ -20,7 +19,7 @@ const { mapMarks, visitMap, parentView, focusMark } = await loadModule(
   "/src/features/scenes/map-navigation.ts",
 );
 const source = { id: "bridge", name: "Bridge", available: true, revision: "1" };
-const tick = () => new Promise((resolve) => setImmediate(resolve));
+const tick = () => new Promise((resolve) => globalThis.setImmediate(resolve));
 
 test("the first editor paint contains visible text with no renderer or timer", () => {
   const item = { ...newItem("text"), text: "The river <runs>" };
@@ -343,15 +342,16 @@ test("following nested maps preserves layer identity and Back restores the previ
   assert.equal(parentView(cycle.item, cycle.trail), undefined);
 });
 
-// Render the canvas handlers under React and drive a controlled frame clock.
-async function mountCanvas(t, map = false) {
-  let interacting = map;
+// Render the editor hooks under React and drive a controlled frame clock.
+function mountEditor(t) {
   const frames = new Map();
   let seq = 0;
   const globals = {
-    window: Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }),
+    window: Object.assign(new globalThis.EventTarget(), {
+      HTMLIFrameElement: class {},
+    }),
     IS_REACT_ACT_ENVIRONMENT: true,
-    Element: class extends EventTarget {},
+    Element: class extends globalThis.EventTarget {},
     requestAnimationFrame: (fn) => {
       frames.set(++seq, fn);
       return seq;
@@ -361,10 +361,10 @@ async function mountCanvas(t, map = false) {
   const original = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
   const root = createRoot(
-    Object.assign(new EventTarget(), {
+    Object.assign(new globalThis.EventTarget(), {
       nodeType: 1,
       tagName: "DIV",
-      ownerDocument: new EventTarget(),
+      ownerDocument: new globalThis.EventTarget(),
     }),
   );
   t.after(async () => {
@@ -375,6 +375,48 @@ async function mountCanvas(t, map = false) {
       else delete globalThis[name];
     }
   });
+  return { root, frames };
+}
+
+test("layer updates reuse source keys and never paint a previous or revoked map", async (t) => {
+  const { root } = mountEditor(t);
+  const reads = [];
+  const reader = createLayerReader(async ({ sourceId }) => {
+    reads.push(sourceId);
+    return { src: sourceId };
+  });
+  let serializations = 0;
+  const map = {
+    ...source,
+    get links() {
+      serializations++;
+      return ["town"];
+    },
+  };
+  const painted = [];
+  function Probe({ source }) {
+    const { layer } = useLayer(reader, "campaign", "map", source);
+    painted.push(layer?.src);
+    return null;
+  }
+  const render = (source) =>
+    act(async () => root.render(createElement(Probe, { source })));
+  await render(map);
+  assert.equal(painted.at(-1), "bridge");
+  await render(map);
+  assert.equal(serializations, 1);
+  painted.length = 0;
+  await render({ ...source, id: "town" });
+  assert.deepEqual(painted, [undefined, "town"]);
+  painted.length = 0;
+  await render({ ...source, id: "town", available: false });
+  assert.deepEqual(painted, [undefined]);
+  assert.deepEqual(reads, ["bridge", "town"]);
+});
+
+async function mountCanvas(t, map = false) {
+  let interacting = map;
+  const { root, frames } = mountEditor(t);
   let draft = openDraft({
     ...newScene(),
     items: [
@@ -393,7 +435,7 @@ async function mountCanvas(t, map = false) {
       return { left: 100, top: 20, width: 800, height: 450 };
     },
   };
-  const target = Object.assign(new Element(), {
+  const target = Object.assign(new globalThis.Element(), {
     querySelector: () => null,
     matches: () => false,
     getBoundingClientRect: surface.getBoundingClientRect,
@@ -438,7 +480,7 @@ async function mountCanvas(t, map = false) {
       await render();
     },
     wheel(deltaY, timeStamp, ctrlKey = false) {
-      const event = new Event("wheel", { cancelable: true });
+      const event = new globalThis.Event("wheel", { cancelable: true });
       Object.defineProperty(event, "timeStamp", { value: timeStamp });
       Object.assign(event, {
         deltaY,
@@ -465,6 +507,14 @@ async function mountCanvas(t, map = false) {
       frames.clear();
       for (const fn of snapshot) fn();
       await render();
+    },
+    key(key, options = {}) {
+      button.onKeyDown({
+        key,
+        currentTarget: target,
+        preventDefault() {},
+        ...options,
+      });
     },
     pointer(type, x, y = 20, pointerId = 1) {
       const e = {
@@ -507,6 +557,39 @@ test("selected map consumes wheel bursts as one undo, and navigation retires a q
   await c.replace(original);
   await c.frame();
   assert.equal(c.draft.scene, original.scene);
+});
+
+test("a new edit or mode change ends a map wheel undo group", async (t) => {
+  const c = await mountCanvas(t, true);
+  c.wheel(-200, 10);
+  await c.frame();
+  const renamed = edit(c.draft, { name: "Crossing" });
+  await c.replace(renamed);
+  c.wheel(-200, 20);
+  await c.frame();
+  assert.equal(undo(c.draft).scene, renamed.scene);
+
+  const beforeSwitch = c.draft.scene;
+  await c.changeMode(false);
+  await c.changeMode(true);
+  c.wheel(-200, 30);
+  await c.frame();
+  assert.equal(undo(c.draft).scene, beforeSwitch);
+});
+
+test("blocked arrow movements never create undo entries or live updates", async (t) => {
+  const c = await mountCanvas(t, true);
+  const map = { ...c.draft.scene.items[0], view: { center: [0, 0], zoom: 1 } };
+  await c.replace(openDraft({ ...c.draft.scene, items: [map] }));
+  c.key("ArrowRight");
+  c.key("ArrowDown");
+  await c.changeMode(false);
+  c.key("ArrowLeft");
+  c.key("ArrowRight", { altKey: true });
+  assert.deepEqual(c.updates, []);
+  c.key("ArrowLeft", { altKey: true });
+  assert.deepEqual(c.draft.scene.items[0].rect, [0, 0, 0.99, 1]);
+  assert.equal(c.draft.past.length, 1);
 });
 
 test("switching canvas mode retires queued gestures without editing the scene", async (t) => {

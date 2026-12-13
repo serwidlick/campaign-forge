@@ -413,6 +413,37 @@ export function Inspector({
               {placeholderAction(item) ??
                 (info.warning ? "Relink" : "Swap item")}
             </Button>
+            <fieldset className="min-w-0">
+              <legend className="mb-1 text-ink-300">Background</legend>
+              <div className="flex gap-1.5">
+                {[false, true].map((transparent) => {
+                  const label = transparent ? "Transparent" : "Solid";
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      className={choice + " flex-1"}
+                      aria-pressed={item.transparent === transparent}
+                      onClick={() => {
+                        if (item.transparent !== transparent)
+                          change({ transparent });
+                      }}
+                    >
+                      <span
+                        aria-hidden
+                        className={
+                          "size-3 shrink-0 rounded-xs ring-1 ring-ink-500 " +
+                          (transparent
+                            ? "bg-[repeating-conic-gradient(#a1a1aa_0_25%,#52525b_0_50%)] bg-size-[6px_6px]"
+                            : "bg-[#101218]")
+                        }
+                      />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
             {item.kind !== "text" && item.kind !== "handout" && (
               <div className="flex gap-1.5">
                 <button

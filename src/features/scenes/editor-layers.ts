@@ -1,3 +1,5 @@
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
@@ -25,7 +27,7 @@ type Picture = {
 type Page = { text: string; wholeBody: boolean };
 export type Layer =
   Page | (Omit<Picture, "data" | "mime"> & { src: string }) | { error: string };
-type KindWithSource = Exclude<Kind, "text">;
+export type KindWithSource = Exclude<Kind, "text">;
 
 interface Request {
   campaignId: string;
@@ -157,6 +159,31 @@ export function createLayerReader(read = project) {
     invalidate,
     peek: (key: string) => entries.get(key)?.result,
   };
+}
+
+// The canvas and its map controls must read the same projection. A geometry
+// change doesn't affect the source or require serializing its links again.
+export function useLayer(
+  reader: ReturnType<typeof createLayerReader>,
+  campaignId: string | undefined,
+  kind: KindWithSource,
+  source: Source | undefined,
+) {
+  const key = useMemo(
+    () =>
+      campaignId && source?.available
+        ? layerKey(campaignId, kind, source)
+        : undefined,
+    [campaignId, kind, source],
+  );
+  const subscribe = useCallback(
+    (notify: () => void) => (key ? reader.subscribe(key, notify) : () => {}),
+    [key, reader],
+  );
+  const layer = useSyncExternalStore(subscribe, () =>
+    key ? reader.peek(key) : undefined,
+  );
+  return { key, layer };
 }
 
 // Use the same reference pixel boundaries as the public rasterizer, even

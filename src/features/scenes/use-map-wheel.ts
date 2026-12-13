@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 
-import { zoomMap, type SceneItem } from "./model";
+import { zoomMap, type Scene, type SceneItem } from "./model";
 
 type Update = (item: SceneItem, merge?: boolean) => void;
 
@@ -33,22 +33,20 @@ export function zoomAtPointer(
 // React delegates wheel events passively. Only the selected map should consume
 // a scroll, leaving the rest of the editor and browser shortcuts alone.
 export function useMapWheel(
+  scene: Scene,
   item: SceneItem | undefined,
   aspect: number | undefined,
   update: Update,
 ) {
   const target = useRef<HTMLButtonElement>(null);
   const last = useRef<{ item: SceneItem; time: number } | null>(null);
-  const commit = useEffectEvent((next: SceneItem, time: number) => {
-    const previous = last.current;
-    update(
-      next,
-      !!previous && previous.item === item && time - previous.time < 300,
-    );
-    last.current = { item: next, time };
-  });
+  const commit = useEffectEvent(update);
 
   useLayoutEffect(() => {
+    // Only the scene immediately following a wheel edit can extend its undo
+    // group. A rename or other layer edit can keep the exact same map object.
+    const previous = last.current;
+    last.current = null;
     const node = target.current;
     if (!item || !node) return;
     let frame: number | undefined;
@@ -78,7 +76,10 @@ export function useMapWheel(
         const zoom = (item.view?.zoom ?? 1) * 2 ** turns;
         turns = 0;
         const next = zoomAtPointer(item, zoom, node, latest, aspect);
-        if (next !== item) commit(next, latest.timeStamp);
+        if (next === item) return;
+        const time = latest.timeStamp;
+        last.current = { item: next, time };
+        commit(next, previous?.item === item && time - previous.time < 300);
       });
     };
     node.addEventListener("wheel", wheel, { passive: false });
@@ -86,7 +87,7 @@ export function useMapWheel(
       node.removeEventListener("wheel", wheel);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [item, aspect]);
+  }, [scene, item, aspect]);
 
   return target;
 }

@@ -19,11 +19,18 @@ import {
 import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
-import { displayLabel } from "@/features/table/screen-controller";
-import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
+import {
+  displayLabel,
+  hasLiveCopy,
+  screenAudience,
+  type PrepareLive,
+  type ScreenReceipt,
+} from "@/features/table/screen-controller";
+import { errorMessage } from "@/lib/tauri";
 import type { ScreenSummary } from "@/lib/types";
 
-import { previewRevision, type Library, type Scene } from "./model";
+import type { Library, Scene } from "./model";
+import { useScenePreview } from "./use-scene-preview";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
@@ -40,14 +47,11 @@ type Props = {
   liveBase?: Scene | null;
   liveOrigin?: Scene | null;
   onStatus: (ids: string[]) => void;
-  onEditLive: (scene: Scene) => Promise<boolean>;
+  onEditLive: PrepareLive;
   onConfirmed: (scene: Scene | null) => void;
   onSaveCopy: (scene: Scene) => Promise<boolean>;
 };
-type Render = { data: string; wholeBody: boolean };
-type Receipt = {
-  epoch: string;
-  targets: ScreenSummary[];
+type Receipt = ScreenReceipt & {
   scene: Scene;
   editing?: boolean;
 };
@@ -104,52 +108,28 @@ function Output({
   const {
     status,
     liveEdit,
-    preview,
     busy,
     uncertain,
     error,
     checkPreviousScreen,
     previousTargets,
   } = useStore(controller.state);
-  const [privateCopy, setPrivateCopy] = useState<
-    (Render & { scene: Scene }) | null
-  >(null);
-  const [preparing, setPreparing] = useState<
-    "preview" | "pages" | "live" | null
-  >(null);
-  const [problem, setProblem] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [liveError, setLiveError] = useState("");
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const liveStatus = useRef<HTMLDivElement>(null);
-  const [reviewed, setReviewed] = useState<string>();
-  const revision = useMemo(
-    () => previewRevision(scene, library),
-    [scene, library],
-  );
+  const { request, dismiss, frame, approved, pages, preparing, problem } =
+    useScenePreview(controller, scene, library, handoutId);
   const [pending, setPending] = useState<Receipt | null>(null);
   const [base, setBase] = useState<Receipt | null>(null);
 
-  const screens = useMemo(
-    () => status?.screens?.filter((s) => s.phase === "connected") ?? [],
-    [status],
-  );
-  const targets = screens.filter(
-    (s) => status?.target === 0 || s.target === status?.target,
-  );
+  const { screens, targets } = useMemo(() => screenAudience(status), [status]);
   const label =
     status?.target === 0 ? "all screens" : "Screen " + status?.target;
-  const disabled = !!busy || uncertain || !!preparing;
+  const disabled = !!busy || uncertain || opening || !!preparing;
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
-  const pages =
-    connected && handoutId && preview?.source.id === handoutId ? preview : null;
-  const approved =
-    canSend && preview?.source.scene === scene && preview.data
-      ? preview
-      : pages;
-  const proposal =
-    approved ?? (privateCopy?.scene === scene ? privateCopy : null);
-  const frame = revision === reviewed ? proposal : null;
-  const failure = problem || error;
+  const failure = problem || liveError || error;
   const editing =
     base && liveBase === base.scene && base.epoch === status?.epoch;
   const stale =
@@ -162,9 +142,11 @@ function Output({
         base.targets.some((t) => t.target === s.target) &&
         !isCurrent(s, base),
     );
-  const sizes = Array.from(
-    new Set(targets.map((s) => s.dimensions?.join("/") ?? "")),
-  ).filter(Boolean);
+  const sizes = approved
+    ? Array.from(
+        new Set(targets.map((s) => s.dimensions?.join("/") ?? "")),
+      ).filter(Boolean)
+    : [];
 
   // A slow request can blur its disabled button before showModal runs.
   // Live replaces Edit live, so focus the new status when it succeeds.
@@ -224,12 +206,7 @@ function Output({
           previous.liveEdit?.confirmed === liveEdit.confirmed
         )
           return;
-        const painted =
-          status.screens?.filter(
-            (s) =>
-              s.phase === "connected" &&
-              (status.target === 0 || status.target === s.target),
-          ) ?? [];
+        const painted = screenAudience(status).targets;
         setBase({
           epoch: status.epoch,
           targets: painted,
@@ -246,27 +223,33 @@ function Output({
   }, [controller, liveOrigin, onConfirmed]);
 
   useEffect(() => {
-    if (liveOrigin) void controller.updateLive(liveOrigin, scene);
-  }, [controller, liveOrigin, scene]);
+    if (liveOrigin && liveEdit?.origin === liveOrigin)
+      void controller.updateLive(liveOrigin, scene);
+  }, [controller, liveEdit?.origin, liveOrigin, scene]);
 
-  // A successful Show response means queued. Only a matching paint receipt
-  // makes an unsaved copy recoverable from the host.
+  // Show usually returns before paint. Check the current status too, since
+  // a fast receipt can arrive before the subscription is installed.
   useEffect(() => {
     if (!pending) return;
-    return controller.state.subscribe(({ status, uncertain }) => {
+    const check = ({
+      status,
+      uncertain,
+    }: ReturnType<typeof controller.state.getState>) => {
       if (!status?.screens || uncertain) return;
       const remaining = status.screens.filter(
         (s) => status.epoch === pending.epoch && isCurrent(s, pending),
       );
-      if (remaining.some((s) => s.display === "showing")) {
-        if (scene === pending.scene) {
-          const variant = remaining.some((s) => s.variant);
-          setBase(variant ? pending : null);
-          onConfirmed(variant ? pending.scene : null);
-        }
-        setPending(null);
-      } else if (!remaining.length) setPending(null);
-    });
+      const painted = remaining.find((s) => s.display === "showing");
+      if (!painted && remaining.length) return;
+      if (painted && scene === pending.scene) {
+        setBase(painted.variant ? pending : null);
+        onConfirmed(painted.variant ? pending.scene : null);
+      }
+      setPending(null);
+    };
+    const unsubscribe = controller.state.subscribe(check);
+    check(controller.state.getState());
+    return unsubscribe;
   }, [controller, pending, scene, onConfirmed]);
 
   useEffect(() => {
@@ -275,18 +258,12 @@ function Output({
       base &&
       liveOnly &&
       base.scene === liveBase &&
-      (status.epoch !== base.epoch ||
-        !screens.some(
-          (s) =>
-            isCurrent(s, base) ||
-            (s.variant && base.targets.some((t) => s.variant === t.variant)),
-        ))
+      !hasLiveCopy(status, base)
     ) {
       onConfirmed(null);
     }
   }, [
     status,
-    screens,
     pending,
     uncertain,
     liveOnly,
@@ -296,66 +273,31 @@ function Output({
     onConfirmed,
   ]);
 
-  useEffect(() => {
-    if (!frame) return;
-    const unlisten = storage.onFilesChanged((changes) => {
-      // Showing still verifies the proof against the saved sources on the host.
-      if (
-        !changes.listChanged &&
-        !changes.campaignChanged &&
-        !scene.items.some(
-          (i) => i.sourceId && changes.elementIds.includes(i.sourceId),
-        )
-      )
-        return;
-      setPrivateCopy(null);
-      if (controller.state.getState().preview === frame)
-        controller.state.setState({
-          preview: null,
-          error:
-            "The campaign changed. Preview this scene again before showing it.",
-        });
-    });
-    return () => void unlisten.then((stop) => stop());
-  }, [controller, scene, frame]);
-
-  async function review(trigger: HTMLButtonElement, asPages = false) {
+  function review(trigger: HTMLButtonElement, asPages = false) {
     if (asPages && (!handoutId || !connected)) return;
     actionTrigger.current = trigger;
-    setProblem("");
-    setReviewed(revision);
-    setPrivateCopy(null);
-    setPreparing(asPages ? "pages" : "preview");
-    try {
-      if (connected && (asPages || canSend)) {
-        await controller.run(status, {
-          action: "preview",
-          source: asPages && handoutId ? { id: handoutId } : { scene },
-        });
-        return;
-      }
-      const result = await sceneCommand<Render>({ action: "render", scene });
-      setPrivateCopy({ ...result, scene });
-    } catch (err) {
-      setProblem(errorMessage(err));
-    } finally {
-      setPreparing(null);
-    }
+    setLiveError("");
+    void request(connected && (asPages || canSend) ? status : null, asPages);
   }
 
   async function edit(trigger: HTMLButtonElement) {
     if (!status) return;
     actionTrigger.current = trigger;
-    setProblem("");
-    setPreparing("live");
+    dismiss();
+    setLiveError("");
+    setOpening(true);
     try {
-      const copy = await controller.startLive(status, onEditLive);
+      const copy = await controller.startLive(
+        status,
+        onEditLive,
+        liveOnly && base && base.scene === liveBase ? base : undefined,
+      );
       if (copy)
         setBase({ epoch: status.epoch, targets, scene: copy, editing: true });
     } catch (err) {
-      setProblem(errorMessage(err));
+      setLiveError(errorMessage(err));
     } finally {
-      setPreparing(null);
+      setOpening(false);
     }
   }
 
@@ -363,7 +305,8 @@ function Output({
     if (
       !status ||
       !approved ||
-      revision !== reviewed ||
+      !(pages ? connected : canSend) ||
+      disabled ||
       stale ||
       controller.state.getState().preview !== approved
     )
@@ -426,11 +369,6 @@ function Output({
       )}
     </>
   );
-  function dismiss() {
-    setPrivateCopy(null);
-    if (controller.state.getState().preview === approved)
-      controller.state.setState({ preview: null });
-  }
   const warning = stale && (
     <p role="alert" className="text-amber-200">
       The live picture changed. Reopen its live copy or save this version as a
@@ -452,16 +390,9 @@ function Output({
       className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-700 bg-ink-900 text-xs text-ink-200"
     >
       <div className="flex flex-col gap-2 overflow-auto px-3">
-        {/* Size rows by workspace width, independent of the current receipt,
-          dialog or action label. The destination strip scrolls within its cell. */}
-        <div
-          className={
-            "grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 " +
-            (screens.length
-              ? "py-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]"
-              : "py-2 @min-[24rem]:grid-cols-[minmax(0,1fr)_auto]")
-          }
-        >
+        {/* Reserve the same destination and action rows through pairing,
+          selection and retries so the canvas above keeps its dimensions. */}
+        <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
           {liveEdit ? (
             <div
               ref={liveStatus}
@@ -484,13 +415,7 @@ function Output({
               </span>
             </div>
           ) : hosting && status && status.screens ? (
-            <div
-              className={
-                screens.length
-                  ? "grid min-h-14 min-w-0 items-center"
-                  : "min-w-0"
-              }
-            >
+            <div className="grid min-h-14 min-w-0 items-center">
               <ScreenTargets
                 compact
                 controller={controller}
@@ -499,7 +424,7 @@ function Output({
               />
             </div>
           ) : (
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-h-14 min-w-0 items-center gap-3">
               <Button
                 size="sm"
                 variant="ghost"
@@ -510,28 +435,53 @@ function Output({
                 <Monitor size={15} />{" "}
                 {hosting && !status ? "Checking screens…" : "Connect a screen"}
               </Button>
-              {!hosting && (
-                <span className="hidden text-ink-400 @min-[42rem]:inline">
-                  Prepare privately or pair a TV to present.
-                </span>
-              )}
             </div>
           )}
-          <div className="flex min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0">
-            <div
-              className={
-                screens.length
-                  ? "flex min-h-6 w-full items-center justify-end gap-1 @min-[38rem]:contents"
-                  : "contents"
-              }
-            >
+          <div
+            className={
+              "flex min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0 " +
+              (handoutId
+                ? "@min-[56rem]:min-w-[36rem]"
+                : "@min-[56rem]:min-w-[27rem]")
+            }
+          >
+            <div className="flex min-h-6 w-full items-center justify-end gap-1 @min-[38rem]:contents">
+              {uncertain && (
+                <span
+                  role="alert"
+                  className={
+                    screens.length && !liveEdit ? "sr-only" : "text-amber-200"
+                  }
+                >
+                  Cannot confirm the screen status. Retrying…
+                </span>
+              )}
+              {!uncertain && !connected && (
+                <span className="text-ink-400">
+                  {screens.length
+                    ? "Select a screen to present."
+                    : "Prepare privately or pair a TV to present."}
+                </span>
+              )}
+              {connected && !canSend && (
+                <span
+                  className="text-amber-200"
+                  title="Reconnect the selected screens to show pictures."
+                >
+                  Text only
+                  <span className={handoutId ? "sr-only" : undefined}>
+                    {" "}
+                    · reconnect for pictures
+                  </span>
+                </span>
+              )}
               {!liveEdit && handoutId && connected && (
                 <Button
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
                   aria-busy={preparing === "pages"}
-                  onClick={(event) => void review(event.currentTarget, true)}
+                  onClick={(event) => review(event.currentTarget, true)}
                 >
                   {preparing === "pages" ? (
                     <LoaderCircle
@@ -549,11 +499,11 @@ function Output({
                   size="sm"
                   variant="ghost"
                   disabled={disabled}
-                  aria-busy={preparing === "live"}
+                  aria-busy={opening}
                   title={"Start broadcasting visible edits to " + label}
                   onClick={(event) => void edit(event.currentTarget)}
                 >
-                  {preparing === "live" ? (
+                  {opening ? (
                     <LoaderCircle
                       size={14}
                       className="motion-safe:animate-spin"
@@ -591,14 +541,12 @@ function Output({
               </Button>
             ) : (
               <Button
-                className={
-                  screens.length ? "ml-1 min-w-42 justify-center" : "ml-1"
-                }
+                className="ml-1 min-w-42 justify-center"
                 size="sm"
                 variant={canSend ? "primary" : "ghost"}
                 aria-busy={preparing === "preview"}
                 disabled={disabled || !scene.items.some((i) => !i.hidden)}
-                onClick={(event) => void review(event.currentTarget)}
+                onClick={(event) => review(event.currentTarget)}
               >
                 {preparing === "preview" ? (
                   <LoaderCircle
@@ -613,57 +561,42 @@ function Output({
             )}
           </div>
         </div>
-        {screens.length > 0 && !targets.length && (
-          <p>Select a destination to present this scene.</p>
-        )}
-        {targets.some((s) => !s.dimensions) && (
-          <p className="text-amber-200">
-            Text only · reconnect the selected screens to show pictures.
-          </p>
-        )}
-        {uncertain && (
-          <p
-            role="alert"
-            className={
-              screens.length && !liveEdit ? "sr-only" : "text-amber-200"
-            }
-          >
-            Cannot confirm the screen status. Retrying…
-          </p>
-        )}
-        {checkPreviousScreen && (
-          <p role="alert" className="text-amber-200">
-            Check {previousTargets.map((t) => "Screen " + t).join(", ")}. The
-            previous TV may still show the last frame.
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                controller.state.setState({ checkPreviousScreen: false })
-              }
-            >
-              Dismiss
-            </Button>
-          </p>
-        )}
         {!frame && warning}
-        {!frame && proposal && (
-          <p role="alert" className="text-amber-200">
-            This scene or one of its pictures changed. Preview it again before
-            showing.
-          </p>
-        )}
       </div>
-      {!frame && failure && (
-        <SceneAlert
-          above
-          message={failure}
-          dismiss={() =>
-            problem
-              ? setProblem("")
-              : controller.state.setState({ error: null })
-          }
-        />
+      {!frame && (checkPreviousScreen || failure) && (
+        <div className="absolute right-3 bottom-full z-10 mb-2 flex max-h-[40dvh] max-w-[min(28rem,calc(100%-1.5rem))] flex-col items-end gap-2 overflow-auto overscroll-contain">
+          {checkPreviousScreen && (
+            <p
+              role="alert"
+              className="rounded-lg border border-amber-400/40 bg-ink-900 p-3 text-amber-200"
+            >
+              Check {previousTargets.map((t) => "Screen " + t).join(", ")}. The
+              previous TV may still show the last frame.
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  controller.state.setState({ checkPreviousScreen: false })
+                }
+              >
+                Dismiss
+              </Button>
+            </p>
+          )}
+          {failure && (
+            <SceneAlert
+              inline
+              message={failure}
+              dismiss={() =>
+                problem
+                  ? dismiss()
+                  : liveError
+                    ? setLiveError("")
+                    : controller.state.setState({ error: null })
+              }
+            />
+          )}
+        </div>
       )}
       {frame && (frame.data || pages) && (
         <SceneDialog

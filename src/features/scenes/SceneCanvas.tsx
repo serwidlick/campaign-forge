@@ -22,6 +22,7 @@ import {
   zoomMap,
   type Scene,
   type SceneItem,
+  type Source,
   type Sources,
 } from "./model";
 
@@ -62,6 +63,29 @@ const keys: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 };
 
+// Both input paths can hit a clamped edge. Skip identical positions so they
+// don't create undo entries or trigger a new live frame.
+function move(
+  item: SceneItem,
+  mode: Gesture["mode"],
+  dx: number,
+  dy: number,
+  frameAspect: number,
+  aspect?: number,
+  previous = item,
+) {
+  if (mode === "pan") {
+    const next = pan(item, dx, dy, frameAspect, aspect);
+    if (
+      next.view.center.some((n, i) => n !== (previous.view?.center[i] ?? 0.5))
+    )
+      return next;
+  } else {
+    const rect = transform(item.rect, mode, dx, dy);
+    if (rect.some((n, i) => n !== previous.rect[i])) return { ...item, rect };
+  }
+}
+
 export function SceneCanvas({
   scene,
   navigation,
@@ -91,6 +115,7 @@ export function SceneCanvas({
       !describe(item, sources).warning,
   );
   const wheelTarget = useMapWheel(
+    scene,
     activeMap,
     activeMap && sources.map.find((s) => s.id === activeMap.sourceId)?.aspect,
     (next, merge) => {
@@ -152,7 +177,7 @@ export function SceneCanvas({
     event: PointerEvent<HTMLButtonElement>,
     item: SceneItem,
     navigable: boolean,
-    sourceKey?: string,
+    source?: Source,
   ) {
     if (!event.isPrimary || event.button !== 0) return;
     cancelDrag();
@@ -169,14 +194,16 @@ export function SceneCanvas({
     // shape before capture takes effect, but never follow it after a drag.
     if (
       mode === "pan" &&
-      sourceKey &&
+      campaignId &&
+      source &&
       item.annotations &&
       event.target instanceof Element
     ) {
       const key = event.target
         .closest("[data-map-mark]")
         ?.getAttribute("data-map-mark");
-      const layer = navigation.reader.peek(sourceKey);
+      const layer =
+        key && navigation.reader.peek(layerKey(campaignId, "map", source));
       if (key && layer && "annotations" in layer && layer.annotations)
         pressedMark.current = { key, annotations: layer.annotations };
     }
@@ -211,20 +238,16 @@ export function SceneCanvas({
     const started = g.latest !== g.item;
     if (!started && Math.abs(dx) + Math.abs(dy) < 0.004) return;
     dragged.current = true;
-    const next =
-      g.mode === "pan"
-        ? pan(g.item, dx, dy, g.bounds.width / g.bounds.height, g.aspect)
-        : { ...g.item, rect: transform(g.item.rect, g.mode, dx, dy) };
-    // Pointerup often repeats the last move. A clamped edge also gives
-    // repeated coordinates that should not create history or live updates.
-    if (
-      g.mode === "pan"
-        ? next.view?.center.every(
-            (n, i) => n === (g.latest.view?.center[i] ?? 0.5),
-          )
-        : next.rect.every((n, i) => n === g.latest.rect[i])
-    )
-      return;
+    const next = move(
+      g.item,
+      g.mode,
+      dx,
+      dy,
+      g.bounds.width / g.bounds.height,
+      g.aspect,
+      g.latest,
+    );
+    if (!next) return;
     g.latest = next;
     update(next, started);
   }
@@ -303,10 +326,6 @@ export function SceneCanvas({
               item.kind === "text"
                 ? undefined
                 : sources[item.kind].find((s) => s.id === item.sourceId);
-            const key =
-              campaignId && source && item.kind !== "text" && !warning
-                ? layerKey(campaignId, item.kind, source)
-                : undefined;
             const active = selected === item.id;
             const navigable =
               interacting && item.kind === "map" && !item.locked && !warning;
@@ -326,7 +345,7 @@ export function SceneCanvas({
                 }
                 style={layout(item.rect)}
                 className={
-                  "group absolute flex touch-none select-none flex-col items-center justify-center gap-1 overflow-hidden p-1 text-xs focus-visible:outline-none disabled:pointer-events-none " +
+                  "group absolute flex touch-none select-none flex-col items-center justify-center gap-1 overflow-hidden p-1 text-xs text-ink-200 focus-visible:outline-none disabled:pointer-events-none " +
                   (item.locked
                     ? "cursor-default "
                     : choose
@@ -334,9 +353,9 @@ export function SceneCanvas({
                       : navigable
                         ? "cursor-grab active:cursor-grabbing "
                         : "cursor-move ") +
-                  (warning || key ? "bg-ink-800 text-ink-200" : "")
+                  (item.transparent ? "bg-transparent" : "bg-[#101218]")
                 }
-                onPointerDown={(event) => begin(event, item, navigable, key)}
+                onPointerDown={(event) => begin(event, item, navigable, source)}
                 onPointerMove={drag}
                 onPointerUp={(event) => drag(event, true)}
                 onPointerCancel={(event) => {
@@ -401,30 +420,17 @@ export function SceneCanvas({
                   event.preventDefault();
                   const step = event.shiftKey ? 0.05 : 0.01;
                   const [dx, dy] = [delta[0] * step, delta[1] * step];
-                  if (navigable) {
-                    update(
-                      pan(
-                        item,
-                        dx,
-                        dy,
-                        frame.width / frame.height,
-                        mapAspect(event.currentTarget, source?.aspect),
-                      ),
-                      event.repeat,
-                    );
-                  } else
-                    update(
-                      {
-                        ...item,
-                        rect: transform(
-                          item.rect,
-                          event.altKey ? "resize" : "move",
-                          dx,
-                          dy,
-                        ),
-                      },
-                      event.repeat,
-                    );
+                  const next = move(
+                    item,
+                    navigable ? "pan" : event.altKey ? "resize" : "move",
+                    dx,
+                    dy,
+                    frame.width / frame.height,
+                    navigable
+                      ? mapAspect(event.currentTarget, source?.aspect)
+                      : undefined,
+                  );
+                  if (next) update(next, event.repeat);
                 }}
               >
                 {choose ? (
@@ -432,10 +438,11 @@ export function SceneCanvas({
                     <Plus size={14} />
                     <span className="truncate">{choose}</span>
                   </span>
-                ) : key ? (
+                ) : campaignId && source && item.kind !== "text" && !warning ? (
                   <SceneLayer
-                    key={key}
-                    sourceKey={key}
+                    campaignId={campaignId}
+                    kind={item.kind}
+                    source={source}
                     reader={navigation.reader}
                     interactive={navigable}
                     selectedMark={active ? navigation.selected?.key : undefined}
