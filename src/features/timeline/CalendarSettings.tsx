@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { SettingSaveControls } from "@/features/campaign/SettingSaveControls";
 import { useSettingWriter } from "@/features/campaign/use-setting-writer";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -20,7 +21,18 @@ import {
 const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none focus:border-ember-500";
 
-const AUTOSAVE_MS = 500;
+function hasInvalidMonth(calendar: Calendar) {
+  return calendar.months.some(
+    (m) => !m.name.trim() || !Number.isSafeInteger(m.days) || m.days < 1,
+  );
+}
+
+function canSaveCalendar(next: Calendar) {
+  return (
+    !hasInvalidMonth(next) &&
+    !invalidCalendarDates(next, useCampaignStore.getState().elements).length
+  );
+}
 
 /**
  * Edits the campaign's calendar: months, weekdays, eras, the epoch weekday
@@ -28,7 +40,7 @@ const AUTOSAVE_MS = 500;
  */
 export function CalendarSettings({ onClose }: { onClose: () => void }) {
   const campaign = useCampaignStore((s) => s.campaign);
-  const saveCalendar = useSettingWriter("calendar", campaign);
+  const writer = useSettingWriter("calendar", campaign, canSaveCalendar);
   const initial = useMemo(() => calendarOf(campaign), [campaign]);
 
   const [draft, setDraft] = useState<Calendar>(initial);
@@ -38,26 +50,8 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
     () => invalidCalendarDates(draft, elements),
     [draft, elements],
   );
-  const invalidMonth = draft.months.some(
-    (m) => !m.name.trim() || !Number.isSafeInteger(m.days) || m.days < 1,
-  );
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const invalidMonth = hasInvalidMonth(draft);
   const latest = useRef(initial);
-  const flush = useCallback(() => {
-    if (!timer.current) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    const next = latest.current;
-    if (
-      next.months.some(
-        (m) => !m.name.trim() || !Number.isSafeInteger(m.days) || m.days < 1,
-      )
-    )
-      return;
-    if (invalidCalendarDates(next, useCampaignStore.getState().elements).length)
-      return;
-    saveCalendar(next);
-  }, [saveCalendar]);
 
   function update(fn: (c: Calendar) => Calendar) {
     const next = fn(latest.current);
@@ -65,14 +59,11 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
       ? { ...next, today: clampDate(next, next.today) }
       : next;
     setDraft(latest.current);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(flush, AUTOSAVE_MS);
+    writer.queue(latest.current);
   }
-  useEffect(() => () => flush(), [flush]);
 
   function cancel() {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
+    writer.cancel();
     onClose();
   }
 
@@ -96,9 +87,7 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
             {draft.weekdays.length}-day week
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-          <X size={14} />
-        </Button>
+        <SettingSaveControls writer={writer} onClose={onClose} />
       </header>
       {(invalidMonth || invalid.length > 0) && (
         <div

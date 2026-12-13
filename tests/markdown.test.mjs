@@ -28,7 +28,7 @@ test("ordinary prose, element links and literal code stay rich text", () => {
     assert.equal(needsMarkdownSource(body), false, body);
 });
 
-test("editing another paragraph preserves spaced links and nested code fences on reopen", () => {
+test("editing another paragraph preserves links and nested code fences on reopen", () => {
   const open = (content) =>
     new Editor({
       element: null,
@@ -38,10 +38,20 @@ test("editing another paragraph preserves spaced links and nested code fences on
     });
   for (const [block, source] of [
     ["[map](<assets/Red Keep.pdf>)", true],
+    ["[map](<assets/keep).pdf>)", true],
+    ["[map](<assets/keep(.pdf>)", true],
+    ["[map](assets/keep\\).pdf)", true],
+    ["[map](<assets/keep)(.pdf>)", true],
+    ["[map](<assets/keep\\\\(2).pdf>)", true],
+    ["[map](<assets/map.pdf> 'A \"B\" C')", true],
+    ['[map](assets/map.pdf "A \\"B\\" C")', true],
     ["~~~md\n```\nexample\n```\n~~~", true],
     ["````md\n```ts\nexample\n```\n````", true],
     ["> ````md\n>   ```\n> example\n>   ```\n> ````", true],
     ["[map](assets/Red%20Keep.pdf)", false],
+    ["[map](<assets/(keep).pdf> 'Castle map')", false],
+    ["[map](assets/(keep(2)).pdf)", false],
+    ["[Inn](cf://element/123)", false],
     ["```md\nUse ``` for code.\n```", false],
   ]) {
     const body = block + "\n\nLater";

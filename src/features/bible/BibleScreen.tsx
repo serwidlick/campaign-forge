@@ -64,7 +64,7 @@ import {
   type ListFilter,
   type SearchHit,
 } from "@/lib/types";
-import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
+import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementEditorFor } from "./ElementEditorFor";
@@ -468,11 +468,11 @@ export function BibleScreen() {
               <button
                 type="button"
                 onClick={async () => {
-                  if (!(await flushOpenEditors())) return;
                   if (remoteGm) {
                     void leaveTable();
                     return;
                   }
+                  if (!(await flushCampaignSaves())) return;
                   void stopHosting();
                   closeCampaign();
                 }}

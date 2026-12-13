@@ -1,25 +1,38 @@
 import { X } from "lucide-react";
 
+import { SettingRecovery } from "@/features/campaign/SettingSaveControls";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 export function ErrorBanner() {
   const error = useCampaignStore((s) => s.error);
   const clearError = useCampaignStore((s) => s.clearError);
-  if (!error) return null;
+  const draft = useCampaignStore((s) => s.unsavedSettings[0]);
+  const resolve = useCampaignStore((s) => s.resolveSetting);
+  if (!error && !draft) return null;
   return (
     <div
       role="alert"
       className="flex items-start gap-3 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-200"
     >
-      <span className="flex-1 break-words">{error}</span>
-      <button
-        type="button"
-        onClick={clearError}
-        aria-label="Dismiss"
-        className="rounded p-0.5 hover:bg-red-500/20"
-      >
-        <X size={16} />
-      </button>
+      <span className="flex-1 break-words">
+        {draft && `Unsaved ${draft.key} changes from a closed panel. `}
+        {error}
+      </span>
+      {draft ? (
+        <SettingRecovery
+          retry={() => resolve(draft, "retry")}
+          discard={() => void resolve(draft, "discard")}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={clearError}
+          aria-label="Dismiss"
+          className="rounded p-0.5 hover:bg-red-500/20"
+        >
+          <X size={16} />
+        </button>
+      )}
     </div>
   );
 }

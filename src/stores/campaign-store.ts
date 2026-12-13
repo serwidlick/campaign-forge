@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
 import { templateFor } from "@/features/templates/templates";
+import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
 import { errorMessage, storage } from "@/lib/tauri";
 import {
@@ -26,6 +27,11 @@ interface Layout {
   paneIds: string[];
 }
 
+interface UnsavedSetting {
+  key: string;
+  retry: DraftFlush;
+}
+
 interface CampaignState {
   campaign: CampaignMeta | null;
   elements: ElementSummary[];
@@ -45,6 +51,13 @@ interface CampaignState {
    *  Saves to them pause until `resolveConflict` picks a side. */
   conflicts: Record<string, true>;
   saveStates: Record<string, "saving" | "failed" | undefined>;
+  /** Settings still owned by this campaign after their panels unmounted. */
+  unsavedSettings: UnsavedSetting[];
+  retainSetting: (campaignId: string, draft: UnsavedSetting) => void;
+  resolveSetting: (
+    draft: UnsavedSetting,
+    action: "retry" | "discard",
+  ) => Promise<void>;
   busy: boolean;
   error: string | null;
   /** Which view the bible screen opens on next time it mounts. The welcome
@@ -164,6 +177,12 @@ const editing = new Set<string>();
 
 const editorFlushes = new Set<() => void>();
 const failedWrites = new Set<string>();
+const settingEditors = new Set<DraftFlush>();
+const pendingSettings = new Set<Promise<boolean>>();
+
+export function createSettingSave() {
+  return createDraftSave(500, settingEditors);
+}
 
 export function registerEditorFlush(flush: () => void) {
   editorFlushes.add(flush);
@@ -172,18 +191,42 @@ export function registerEditorFlush(flush: () => void) {
   };
 }
 
-/** Flush synchronously while each panel still owns its element, then wait for
- * queued writes. A slow disk can leave time for another edit during the wait. */
-export async function flushOpenEditors(): Promise<boolean> {
+export function flushOpenEditors() {
+  return drainSaves(false);
+}
+
+/** Campaign exit must also finish debounced settings and direct updates
+ * such as player registry changes. Ordinary page navigation can leave those
+ * running because the campaign stays open. */
+export function flushCampaignSaves() {
+  return drainSaves(true);
+}
+
+async function drainSaves(includeSettings: boolean): Promise<boolean> {
+  // Flush again after waiting. The GM can edit either a setting or an
+  // element while the other is still saving.
+  let saved = true;
   for (;;) {
     for (const flush of editorFlushes) flush();
-    const writes = Array.from(saveChains.values());
+    const writes: Promise<void | boolean>[] = Array.from(saveChains.values());
+    if (includeSettings) {
+      for (const flush of settingEditors) {
+        const result = flush();
+        if (typeof result === "boolean") saved &&= result;
+        else writes.push(result);
+      }
+      writes.push(...pendingSettings);
+    }
     if (!writes.length) break;
-    await Promise.all(writes);
+    if ((await Promise.all(writes)).includes(false)) saved = false;
   }
   const state = useCampaignStore.getState();
-  return [state.selected?.id, ...state.paneIds].every(
-    (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
+  return (
+    saved &&
+    (!includeSettings || !state.unsavedSettings.length) &&
+    [state.selected?.id, ...state.paneIds].every(
+      (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
+    )
   );
 }
 
@@ -324,6 +367,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     revisions: {},
     conflicts: {},
     saveStates: {},
+    unsavedSettings: [],
     busy: false,
     error: null,
     landing: null,
@@ -427,6 +471,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         loaded: {},
         conflicts: {},
         saveStates: {},
+        unsavedSettings: [],
       });
     },
 
@@ -790,6 +835,19 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }
     },
 
+    retainSetting(campaignId, draft) {
+      if (get().campaign?.id !== campaignId) return;
+      set((s) => ({ unsavedSettings: [...s.unsavedSettings, draft] }));
+    },
+
+    async resolveSetting(draft, action) {
+      if (!get().unsavedSettings.includes(draft)) return;
+      if (action === "retry" && !(await draft.retry())) return;
+      set((s) => ({
+        unsavedSettings: s.unsavedSettings.filter((item) => item !== draft),
+      }));
+    },
+
     updateCampaignSettings(patch, base = get().campaign) {
       const current = get().campaign;
       if (!base || current?.id !== base.id) return Promise.resolve(false);
@@ -832,6 +890,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       };
       const result: Promise<boolean> = settingsWrites.then(save);
       settingsWrites = result;
+      pendingSettings.add(result);
+      void result.finally(() => pendingSettings.delete(result));
       return result;
     },
 
