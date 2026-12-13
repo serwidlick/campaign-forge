@@ -1,4 +1,5 @@
 use super::*;
+mod pictures;
 
 async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Result<Value, String> {
     let send = |command| {
@@ -552,6 +553,20 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
         let who = authed(s, &headers).ok().unwrap();
         screen::remote(s.clone(), &headers, who, json!({"input":input}))
     };
+    let library = |input: Value| {
+        let who = authed(s, &headers).ok().unwrap();
+        screen::remote_library(s.clone(), &headers, who, json!({"input":input}))
+    };
+    let draft = json!({"name":"GM notes","version":1,"canvas":[9,16],"order":1,"notes":"secret","items":[]});
+    let saved = library(json!({"action":"save","scene":draft}))
+        .await
+        .ok()
+        .unwrap()
+        .0;
+    assert_eq!(
+        library(json!({"action":"list"})).await.ok().unwrap().0["scenes"][0],
+        saved
+    );
     let status = command(s, json!({"action":"status"})).await.unwrap();
     let mut input = json!({"action":"preview","epoch":status["epoch"],"revision":status["revision"],"message":"Wharf"});
     let preview = remote(input.clone()).await.ok().unwrap().0;
@@ -586,6 +601,13 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
         players::save(&state, &registry).unwrap();
     }
     assert!(remote(json!({"action":"status"})).await.is_err());
+    assert!(library(json!({"action":"list"})).await.is_err());
+    assert!(
+        library(json!({"action":"delete","id":saved["id"],"revision":saved["revision"]}))
+            .await
+            .is_err()
+    );
+    assert!(crate::storage::scenes::read_scene(&state, saved["id"].as_str().unwrap()).is_ok());
     assert_eq!(read(poll().await).await["state"], "blank");
     table.close().await;
 }

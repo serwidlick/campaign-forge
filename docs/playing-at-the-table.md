@@ -57,22 +57,54 @@ Connect up to eight TVs or projectors on the same network. Each needs a browser.
 
 ### Pair each screen
 
-1. Start hosting. Open **Screen** in the Table panel or the bar at the top of the GM workspace. Choose **Connect a screen**.
+1. Open **Scenes** and choose **Connect a screen** below the canvas. If you haven’t started a table, confirm hosting here. The table starts unlisted unless you choose to broadcast it. Your scene stays private and your draft stays open. If you’re already hosting, you can also start pairing from **Manage screens** in the Table panel.
 2. On the TV, open the displayed address or scan the screen QR code. It ends in `/screen`, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. The regular address is for players and `/gm` opens the private GM workspace. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
-3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow**. Pairing closes after two minutes.
+3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow screen**. Pairing closes after two minutes. If you close the dialog early, choose **Finish pairing** or **Check phrase** below the canvas.
 4. Choose **Full screen** on the TV if the browser supports it. A small label such as **Screen 1 connected** identifies a blank display.
 5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
 
 ### Show a clue or handout
 
-1. Select a numbered screen or **All screens**. For example, you can show a riddle on **Screen 1** while **Screen 2** still shows a letter.
-2. Type a **Quick message** or choose a page shared with everyone. A message stays in memory and creates no page or chat entry.
-3. Preview the text and check the destination before pressing **Show on Screen 1** or **Show on all screens**. Wait for **On screen** to confirm display. A TV paired later starts blank. To include it, preview and show the item again.
-4. For longer handouts, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
+1. Open **Scenes** to prepare content. Use **Manage screens** to pair, check, blank or disconnect displays.
+2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
+3. Choose **Preview** to see the scene as a picture. For longer text, make the handout the only visible item and choose **Preview as pages** instead.
+4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
+5. For a paged handout, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
 
-The screen shows plain text. It leaves out pictures, map images, PDFs and link destinations. A handout uses the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
+The paged handout shows plain text from the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
 
-**Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. Select an individual screen to **Disconnect** it or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
+### Show a map or picture
+
+1. Open a shared map or a page with a portrait and choose **Show on screen…**. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
+2. Choose **Fit** to see the whole image or **Fill** to crop it. Use **Move map**, zoom and **Reset view** to frame the map. Only eligible shared annotations can appear. Sharing the whole page with everyone is required for page images. Maps with fog are blocked until a safe reveal is available.
+3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
+
+For loose artwork, open **Pictures** in Scenes and choose **Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
+
+**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
+
+**Pictures** is for screen-only artwork. Importing a copy of a shared portrait there blocks player downloads of the matching file, even after screen approval. To use one image for both players and TVs, keep it on a shared page and choose **Portrait** or **Map** in the scene.
+
+### Prepare and switch scenes
+
+Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Drag or resize the frames and use the inspector for exact placement, stacking and visibility. A scene can hold up to 16 items. Use the paged handout for text that will not fit.
+
+**Prepare** is private. You can move a map, resize a portrait and see captions change as you type. The private preview shows the exact public picture before you present it. The host sends one flattened picture with the visible items. Scene names, GM notes, hidden items, source files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, loose artwork under `assets/screen/` and its approval records under `screen-media/`. Private campaign backups include all three.
+
+1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the green indicator and the scene name. Display the letter on **Screen 2** independently.
+2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
+3. Choose **Stop live** to keep the last picture on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display. A **Live only** version lasts while it is on screen. Save a copy to keep it.
+4. To show the cellar on both displays, open it in **Prepare**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
+
+To point out a location, choose **Show pointer** during **Edit live**, then move over the canvas. A gold ring follows your pointer on the selected TV or on **All screens**. Only the position inside the scene is shared. Moving off the canvas or switching away hides the ring. Select **Pointer on** to turn it off. Each new live edit starts with the pointer off.
+
+If a TV is slower than your edits, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
+
+A different GM taking over, a changed audience or an unconfirmed update stops the live link. Check the screen before you start it again. Handouts that would show their entire body still require a private preview and an explicit **Show**.
+
+### Clear or replace a display
+
+**Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
 
 The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If the source changes or becomes private, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
 

@@ -12,18 +12,22 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the actual TV script. The browser supplies column measurements and
 // paint frames independently of network responses and timer callbacks.
-function television() {
+function television(media = false, reduced = false) {
   const elements = {};
   for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
     const classes = new Set();
     elements[id] = Object.assign(new EventTarget(), {
       hidden: tag.includes("hidden"),
+      style: {},
       classList: {
         remove: (name) => classes.delete(name),
         toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
         contains: (name) => classes.has(name),
       },
       focus() {},
+      replaceChildren(...children) {
+        this.children = children;
+      },
     });
   }
   Object.assign(elements.pages, {
@@ -32,10 +36,32 @@ function television() {
     scrollWidth: 1126,
   });
   const window = new EventTarget();
+  window.innerWidth = 1280;
+  window.innerHeight = 720;
+  window.matchMedia = () => ({ matches: reduced });
+  window.CanvasRenderingContext2D = media;
+  const draws = [];
+  const revoked = [];
+  let urls = 0;
+  const decode = { work: Promise.resolve() };
   const form = new EventTarget();
   const document = Object.assign(new EventTarget(), {
     querySelector: (selector) => (selector === "form" ? form : null),
     getElementById: (id) => elements[id],
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      return {
+        getContext: () => ({
+          drawImage: (...args) => draws.push(args),
+          rect: (...args) => draws.push(["clip", ...args]),
+          fillRect: (...args) => draws.push(["matte", ...args]),
+          save() {},
+          restore() {},
+          beginPath() {},
+          clip() {},
+        }),
+      };
+    },
     hidden: false,
   });
   const navigator = { onLine: true };
@@ -44,6 +70,19 @@ function television() {
   const timers = new Set();
   let now = 0;
   runInNewContext(script, {
+    Image: media
+      ? class {
+          naturalWidth = 1600;
+          naturalHeight = 900;
+          decode() {
+            return decode.work;
+          }
+        }
+      : undefined,
+    URL: {
+      createObjectURL: () => "blob:" + ++urls,
+      revokeObjectURL: (url) => revoked.push(url),
+    },
     window,
     document,
     navigator,
@@ -63,8 +102,19 @@ function television() {
           ...options,
           body: JSON.parse(options.body),
           // Deliberately allow replies to aborted requests to exercise stale callbacks.
-          respond(data, status = 200) {
-            resolve({ ok: status === 200, status, json: async () => data });
+          respond(data, status = 200, frame) {
+            resolve({
+              ok: status === 200,
+              headers: {
+                get: (name) =>
+                  name === "X-Screen-Frame" && frame
+                    ? JSON.stringify(frame)
+                    : null,
+              },
+              status,
+              json: async () => data,
+              blob: async () => data,
+            });
             return setImmediate();
           },
           fail() {
@@ -76,6 +126,10 @@ function television() {
   });
   return {
     ...elements,
+    window,
+    draws,
+    revoked,
+    decode,
     calls,
     document,
     navigator,
@@ -91,7 +145,18 @@ function television() {
         .respond({ token: "tv-only", phrase: "Golden oak", target });
     },
     paint() {
-      for (let i = 0; i < 2; i++) frames.splice(0).forEach((fn) => fn());
+      this.tick();
+      this.tick();
+    },
+    tick(ms = 0) {
+      this.advance(ms);
+      frames.splice(0).forEach((fn) => fn(now));
+    },
+    async pictureFrame(data) {
+      await calls.at(-1).respond(data);
+      await calls.at(-1).respond(png);
+      await calls.at(-1).respond({ valid: true });
+      this.paint();
     },
     async receive(data) {
       await calls.at(-1).respond(data);
@@ -114,6 +179,351 @@ const message = {
   title: "Quick message",
   text: "The bell rings twice.",
 };
+
+const picture = { state: "present", revision: 4, frame: "opaque" };
+const png = { type: "image/png", size: 128 };
+
+const from = [100, 100, 100, 80],
+  to = [200, 100, 120, 80];
+const moving = { ...picture, revision: 5, motion: { previous: 4, from, to } };
+
+test("TV interpolates only consecutive approved moves, retargets mid-flight and lands exactly", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  assert.equal(tv.calls.at(-1).body.motion, true);
+  tv.advance(64);
+  await tv.pictureFrame(moving);
+  assert.equal(tv.calls.at(-1).body.ack, 5);
+  tv.tick(32);
+  assert.deepEqual(tv.draws.at(-1).slice(5), [150, 100, 110, 80]);
+  const next = [400, 100, 120, 80];
+  await tv.pictureFrame({
+    ...picture,
+    revision: 6,
+    motion: { previous: 5, from: to, to: next },
+  });
+  assert.deepEqual(tv.draws.at(-1).slice(5), [150, 100, 110, 80]);
+  tv.tick(16);
+  assert.ok(tv.draws.at(-1)[5] > 150 && tv.draws.at(-1)[5] < 400);
+  tv.tick(140);
+  assert.equal(tv.picture.children.length, 1);
+  assert.equal(tv.picture.children[0].src, "blob:3");
+  await tv.pictureFrame({ ...moving, revision: 7 });
+  assert.equal(
+    tv.picture.children.length,
+    1,
+    "a mismatched predecessor cuts immediately",
+  );
+});
+
+test("inline polls skip the image request but still require post-decode confirmation", async () => {
+  const tv = television(true);
+  await tv.pair();
+  const poll = tv.calls.at(-1);
+  assert.equal(poll.body.inlineFrame, true);
+  await poll.respond(png, 200, picture);
+  const confirm = tv.calls.at(-1);
+  assert.equal(confirm.url, "/api/screen/frame");
+  assert.deepEqual(confirm.body, {
+    frame: "opaque",
+    revision: 4,
+    confirm: true,
+  });
+  assert.equal(tv.picture.hidden, true);
+  await confirm.respond({ valid: true });
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.ack, 4);
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond({}, 409);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked.sort(), ["blob:1", "blob:2"]);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+});
+
+test("steady 300ms deliveries keep moving without repeatedly drawing the whole frame", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const rect = (x) => [x, 100, 100, 80];
+  for (let i = 0; i < 4; i++) {
+    if (!i) tv.advance(300);
+    await tv.pictureFrame({
+      ...picture,
+      revision: 5 + i,
+      motion: {
+        previous: 4 + i,
+        from: rect(100 + i * 90),
+        to: rect(190 + i * 90),
+      },
+    });
+    let x = 100 + i * 90;
+    for (let ms = 20; ms < 300; ms += 20) {
+      const count = tv.draws.length;
+      tv.tick(20);
+      assert.ok(tv.draws.length > count);
+      const now = tv.draws.at(-1)[5];
+      assert.ok(now > x && now - x < 7);
+      x = now;
+    }
+    tv.tick(20);
+  }
+  assert.equal(tv.draws.filter((call) => call.length === 3).length, 4);
+  assert.equal(tv.picture.children[0].src, "blob:5");
+});
+
+test("a faster update cannot be acknowledged while still drawing its predecessor", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(300);
+  await tv.pictureFrame(moving);
+  tv.tick(50);
+  await tv.pictureFrame({
+    ...picture,
+    revision: 6,
+    motion: { previous: 5, from: to, to: [230, 100, 120, 80] },
+  });
+  const confirm = tv.calls.at(-1);
+  assert.equal(confirm.body.confirm, true);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1).body.ack, 6);
+  await tv.receive({ state: "blank", revision: 7 });
+  assert.equal(tv.picture.hidden, true);
+});
+
+test("map motion is clipped, Blank wins over a queued paint, reduced motion cuts directly", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(64);
+  await tv.pictureFrame({
+    ...moving,
+    motion: { previous: 4, from, to: from, pan: [-50, -20, 2] },
+  });
+  tv.tick(32);
+  assert.deepEqual(tv.draws.at(-4), ["clip", ...from]);
+  assert.deepEqual(tv.draws.at(-3), ["matte", ...from]);
+  assert.deepEqual(tv.draws.at(-2).slice(5), [75, 90, 150, 120]);
+  assert.deepEqual(tv.draws.at(-1).slice(5), [112.5, 105, 75, 60]);
+  await tv.calls.at(-1).respond({ state: "blank", revision: 6 });
+  const count = tv.draws.length;
+  tv.tick(120);
+  assert.equal(tv.draws.length, count);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.picture.children, []);
+  const still = television(true, true);
+  assert.equal(still.motionChoice.hidden, false);
+  assert.equal(still.smooth.checked, false);
+  await still.pair();
+  await still.pictureFrame(picture);
+  assert.equal(still.calls.at(-1).body.motion, undefined);
+  await still.pictureFrame(moving);
+  assert.equal(still.draws.length, 0);
+});
+
+test("a reduced-motion display can opt in locally at pairing", async () => {
+  const tv = television(true, true);
+  tv.smooth.checked = true;
+  await tv.pair();
+  assert.equal(tv.calls.at(-1).body.motion, true);
+  await tv.pictureFrame(picture);
+  await tv.pictureFrame(moving);
+  tv.tick(16);
+  assert.ok(tv.draws.length > 0);
+});
+
+test("pointer uses the fitted image, clears on leave, timeout and Blank, and never requests another frame", async () => {
+  const tv = television(true);
+  tv.window.innerWidth = 900;
+  tv.window.innerHeight = 1600;
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, pointer: { seq: 1, point: [0.25, 0] } });
+  assert.match(tv.pointer.style.transform, /^translate\(225px,546.875px\)/);
+  tv.window.innerWidth = 1600;
+  tv.window.innerHeight = 900;
+  tv.event("resize");
+  assert.match(tv.pointer.style.transform, /^translate\(400px,0px\)/);
+  const send = (seq, point) =>
+    tv.calls.at(-1).respond({ state: "pointer", revision: 4, seq, point });
+  const count = tv.calls.length;
+  await send(2, null);
+  assert.equal(tv.pointer.hidden, true);
+  await send(3, [0.25, 0.5]);
+  assert.equal(tv.pointer.hidden, false);
+  assert.deepEqual(
+    tv.calls.slice(count).map((c) => [c.url, c.body.ack, c.body.pointerSeq]),
+    [
+      ["/api/screen/poll", 4, 2],
+      ["/api/screen/poll", 4, 3],
+    ],
+  );
+  tv.advance(2001);
+  assert.equal(tv.pointer.hidden, true);
+  await send(4, [0.5, 0.5]);
+  assert.equal(tv.pointer.hidden, false);
+  await send(5, [1.1, 0.5]);
+  assert.equal(tv.pointer.hidden, true);
+  await send(6, [0.5, 0.5]);
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(tv.pointer.hidden, true);
+});
+
+test("pointer heartbeats do not renew a TV's picture lease", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  for (let i = 1; i <= 14; i++) {
+    tv.advance(1000);
+    await tv.calls
+      .at(-1)
+      .respond({ state: "pointer", revision: 4, seq: i, point: [0, 0] });
+    assert.equal(tv.picture.hidden, false);
+  }
+  tv.advance(1001);
+  assert.equal(tv.pointer.hidden, true);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.heading.textContent, "Reconnecting…");
+});
+
+test("TV downloads a private approved frame once, confirms after paint and releases it on blank", async () => {
+  const tv = television(true);
+  await tv.pair();
+  assert.deepEqual(tv.calls.at(-1).body.dimensions, [1280, 720]);
+  await tv.receive(message);
+  await tv.receive(picture);
+  const download = tv.calls.at(-1);
+  assert.equal(download.url, "/api/screen/frame");
+  assert.equal(download.headers.Authorization, "Bearer tv-only");
+  assert.equal(download.cache, "no-store");
+  assert.equal(download.mode, "same-origin");
+  assert.deepEqual(download.body, { frame: "opaque", revision: 4 });
+  await download.respond(png);
+  assert.equal(tv.text.textContent, message.text);
+  const confirm = tv.calls.at(-1);
+  assert.deepEqual(confirm.body, {
+    frame: "opaque",
+    revision: 4,
+    confirm: true,
+  });
+  await confirm.respond({ valid: true });
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.ack, 4);
+  const count = tv.calls.length;
+  await tv.receive(picture);
+  assert.equal(tv.calls.length, count + 1);
+  assert.equal(tv.calls.at(-1).url, "/api/screen/poll");
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.calls.at(-1).body.ack, 5);
+});
+
+test("a dropped frame download or confirmation retries from a fresh poll without discarding the scene", async () => {
+  for (const stage of ["download", "confirm"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    if (stage === "confirm") await tv.calls.at(-1).respond(png);
+    await tv.calls.at(-1).fail();
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.deepEqual(tv.revoked, stage === "confirm" ? ["blob:1"] : []);
+
+    tv.advance(2000);
+    const retry = tv.calls.at(-1);
+    assert.equal(retry.url, "/api/screen/poll");
+    assert.equal(retry.body.ack, null);
+    assert.equal(retry.body.failed, undefined);
+    await retry.respond(picture);
+    await tv.calls.at(-1).respond(png);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.calls.at(-1).body.confirm, true);
+    await tv.receive({ valid: true });
+    assert.equal(tv.picture.hidden, false);
+    assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  }
+});
+
+test("Blank racing a frame download or confirmation clears and repolls without a reconnect notice", async () => {
+  for (const stage of ["download", "confirm"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    if (stage === "confirm") await tv.calls.at(-1).respond(png);
+    await tv.calls.at(-1).respond({}, 409);
+    assert.equal(tv.status.hidden, true);
+    assert.equal(tv.idle.hidden, false);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.deepEqual(tv.revoked, stage === "confirm" ? ["blob:1"] : []);
+    const refresh = tv.calls.at(-1);
+    assert.equal(refresh.url, "/api/screen/poll");
+    assert.equal(refresh.body.ack, null);
+    assert.equal(refresh.body.failed, undefined);
+    await tv.receive({ state: "blank", revision: 5 });
+    assert.equal(tv.calls.at(-1).body.ack, 5);
+  }
+});
+
+test("a late or unapproved decode cannot restore pixels after disconnection or Blank", async () => {
+  for (const interrupt of ["offline", "expired", "blank", "decode"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    const work = Promise.withResolvers();
+    tv.decode.work = work.promise;
+    await tv.calls.at(-1).respond(png);
+    if (interrupt === "offline") tv.event("offline");
+    if (interrupt === "expired") tv.advance(15001);
+    if (interrupt === "decode") work.reject(new Error("bad PNG"));
+    else work.resolve();
+    await setImmediate();
+    if (interrupt === "blank") await tv.calls.at(-1).respond({}, 409);
+    tv.paint();
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.equal(
+      tv.calls.some((c) => c.body.ack === 4),
+      false,
+    );
+    if (interrupt === "decode" || interrupt === "blank") {
+      tv.advance(2000);
+      assert.equal(
+        tv.calls.at(-1).body.failed,
+        interrupt === "decode" ? 4 : undefined,
+      );
+    }
+  }
+});
+
+test("switching pictures releases the old URL and page hide revokes both visible and pending frames", async () => {
+  const tv = television(true);
+  await tv.pair();
+  for (const revision of [1, 2, 3]) {
+    await tv.receive({ ...picture, revision });
+    await tv.calls.at(-1).respond(png);
+    if (revision < 3) await tv.receive({ valid: true });
+  }
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(tv.picture.children[0].src, "blob:2");
+  tv.event("pagehide");
+  await tv.receive({ valid: true });
+  assert.deepEqual(tv.revoked, ["blob:1", "blob:3", "blob:2"]);
+  assert.equal(tv.picture.hidden, true);
+});
 
 test("TV pairs by six-digit room code and waits for approval before displaying anything", async () => {
   const tv = television();

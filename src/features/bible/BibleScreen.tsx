@@ -7,6 +7,8 @@ import {
   FileArchive,
   FileUp,
   Library,
+  PanelsTopLeft,
+  MonitorPlay,
   Map as MapIcon,
   Radio,
   Waypoints,
@@ -40,8 +42,16 @@ import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
-import { HostPanel } from "@/features/table/HostPanel";
+import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
+import { ScenesPanel } from "@/features/scenes/ScenesPanel";
+import { newItem, newScene, type Scene } from "@/features/scenes/model";
+import { leaveSceneEditor } from "@/features/scenes/leave";
+import {
+  makeScreenController,
+  SceneScreens,
+} from "@/features/scenes/screen-context";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { Charactermancer5e } from "@/features/templates/Charactermancer5e";
 import type { Sheet5e } from "@/features/templates/dnd5e-model";
@@ -114,7 +124,19 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const [connecting, setConnecting] = useState(false);
   const [screenOpen, setScreenOpen] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<{
+    initial?: Scene;
+  } | null>(null);
+  const screenSession = hosting?.code;
+  const session = useMemo(
+    () => ({ code: screenSession, controller: makeScreenController() }),
+    [screenSession],
+  );
+  // Scene and campaign views share this session. Retire pending requests
+  // only when the session itself ends, not when its controls move.
+  useEffect(() => () => session.controller.invalidate(), [session]);
   const [qrChoice, setQrChoice] = useState<string | null>(null);
   const hostBusy = useTableStore((s) => s.hostBusy);
   const stopHosting = useTableStore((s) => s.stopHosting);
@@ -341,18 +363,97 @@ export function BibleScreen() {
     setMancerName(null);
   }
 
+  async function openScenes(kind?: "map" | "portrait") {
+    if (workspace) return;
+    if (!(await leaveSceneEditor()) || !(await flushCampaignSaves())) return;
+    const initial =
+      kind && selected
+        ? {
+            ...newScene("blank", selected.name || "New scene"),
+            items: [newItem(kind, selected.id)],
+          }
+        : undefined;
+    setWorkspace({ initial });
+  }
+
+  async function leaveWorkspace() {
+    if (!(await leaveSceneEditor())) return;
+    session.controller.closePanel();
+    setWorkspace(null);
+    setConnecting(false);
+  }
+
   if (!campaign) return null;
 
   const screenControls = hosting && (
     <ScreenControls
       key={hosting.code}
-      open={screenOpen === hosting.code}
-      setOpen={(open) => setScreenOpen(open ? hosting.code : null)}
+      controller={session.controller}
+      embedded={!!workspace}
+      pairOnOpen={connecting}
+      open={connecting || screenOpen === hosting.code}
+      setOpen={(open) => {
+        if (!open) setConnecting(false);
+        setScreenOpen(open ? hosting.code : null);
+      }}
       host={hosting}
       qrChoice={qrChoice}
       setQrChoice={setQrChoice}
     />
   );
+
+  if (workspace) {
+    return (
+      <div className="flex h-full flex-col">
+        <ErrorBanner />
+        {screenControls}
+        <div className="flex items-center gap-3 border-b border-ink-800 bg-ink-900 px-3 py-1 text-xs text-ink-300">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void leaveWorkspace()}
+          >
+            <ChevronLeft size={14} /> Back
+          </Button>
+          <span className="truncate">{campaign.name} / Scenes</span>
+          <span className="flex-1" />
+          {hosting && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                session.controller.stopLive();
+                setScreenOpen(hosting.code);
+              }}
+            >
+              <MonitorPlay size={14} /> Manage screens
+            </Button>
+          )}
+        </div>
+        <SceneScreens.Provider
+          value={{
+            controller: session.controller,
+            hosting: !!hosting,
+            connect: () => setConnecting(true),
+          }}
+        >
+          <ScenesPanel initial={workspace.initial} />
+        </SceneScreens.Provider>
+        {connecting && !hosting && (
+          <SceneDialog
+            title="Connect a screen"
+            close={() => setConnecting(false)}
+          >
+            <p>
+              Host a table on this network to pair a TV or projector. Your scene
+              stays private until you choose Show.
+            </p>
+            <StartHosting />
+          </SceneDialog>
+        )}
+      </div>
+    );
+  }
 
   if (playerPreview) {
     return (
@@ -443,6 +544,12 @@ export function BibleScreen() {
             onClick={() => showList({ kind: "encounter" })}
           />
           <RailDivider />
+          <RailButton
+            label="Scenes"
+            icon={<PanelsTopLeft size={18} />}
+            active={false}
+            onClick={() => void openScenes()}
+          />
           <RailButton
             label="Table"
             icon={<Radio size={18} />}
@@ -869,6 +976,21 @@ export function BibleScreen() {
                               : "Everything"}
               </span>
               <span className="flex-1" />
+              {view === "elements" &&
+                selected &&
+                (selected.type === "map" || portraitOf(selected)) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      void openScenes(
+                        selected.type === "map" ? "map" : "portrait",
+                      )
+                    }
+                  >
+                    <MonitorPlay size={14} /> Show on screen…
+                  </Button>
+                )}
               {hosting ? (
                 <button
                   type="button"

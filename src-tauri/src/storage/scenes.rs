@@ -1,0 +1,603 @@
+//! GM-only layouts. Never index these files as elements. The disk revision
+//! covers the complete document, including hand-edited Markdown and unknown
+//! frontmatter. Screen assignments and live frames stay in the table host.
+
+mod media;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use serde_yaml_ng as yaml;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+use super::{AppState, DiskChanges, frontmatter, slug::slugify};
+
+pub use media::{
+    asset_digest, decode, matches_screen_media, read_media, read_player_asset, read_source,
+};
+
+const SCENES: &str = "scenes";
+const RECORDS: &str = "screen-media";
+const ORIGINALS: &str = "assets/screen";
+const MAX_DOCUMENT: usize = 1024 * 1024;
+const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scene {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub order: f64,
+    pub canvas: [u32; 2],
+    pub items: Vec<SceneItem>,
+    #[serde(default)]
+    pub notes: String,
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneItem {
+    pub id: String,
+    pub kind: String,
+    pub source_id: Option<String>,
+    pub text: Option<String>,
+    pub rect: [f64; 4],
+    pub fit: String,
+    pub view: Option<View>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub annotations: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub center: [f64; 2],
+    pub zoom: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum Action {
+    List,
+    Save {
+        scene: Scene,
+    },
+    Delete {
+        id: String,
+        revision: String,
+    },
+    Import {
+        name: String,
+        data: String,
+    },
+    Inspect {
+        id: String,
+    },
+    Approve {
+        id: String,
+        revision: String,
+        approved: bool,
+    },
+    Remove {
+        id: String,
+        revision: String,
+        references: Vec<(String, String)>,
+    },
+}
+
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+fn check_id(id: &str) -> Result<(), String> {
+    if Uuid::try_parse(id).is_ok_and(|uuid| uuid.to_string() == id) {
+        Ok(())
+    } else {
+        Err("Invalid ID. Use a lowercase UUID.".into())
+    }
+}
+
+fn check_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.chars().count() > 160 || name.contains(char::is_control) {
+        return Err("Use a name between 1 and 160 characters.".into());
+    }
+    Ok(())
+}
+
+/// Validate the layout independently of source availability. A GM can
+/// always save a draft with missing or private items for later repair.
+pub fn validate(scene: &Scene) -> Result<(), String> {
+    if !scene.id.is_empty() {
+        check_id(&scene.id)?;
+    }
+    check_name(&scene.name)?;
+    if scene.version != 1 {
+        return Err("Unsupported scene version.".into());
+    }
+    let [width, height] = scene.canvas;
+    if !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
+        || width > height * 8
+        || height > width * 8
+        || !scene.order.is_finite()
+    {
+        return Err("Invalid canvas dimensions or scene order.".into());
+    }
+    if scene.items.len() > 16 || scene.notes.len() > 256 * 1024 {
+        return Err("Use at most 16 layers and 256 KiB of scene notes.".into());
+    }
+    let mut ids = HashSet::new();
+    for item in &scene.items {
+        check_id(&item.id)?;
+        if !ids.insert(&item.id) {
+            return Err("Two layers have the same ID.".into());
+        }
+        if !matches!(
+            item.kind.as_str(),
+            "map" | "portrait" | "image" | "text" | "handout"
+        ) || !matches!(item.fit.as_str(), "contain" | "cover")
+        {
+            return Err("Unknown layer type or fit mode.".into());
+        }
+        let [x, y, w, h] = item.rect;
+        if !item.rect.iter().all(|n| (0.0..=1.0).contains(n))
+            || w == 0.0
+            || h == 0.0
+            || x + w > 1.0 + 1e-9
+            || y + h > 1.0 + 1e-9
+        {
+            return Err("Keep every layer inside the canvas.".into());
+        }
+        if let Some(view) = &item.view
+            && (!(1.0..=8.0).contains(&view.zoom)
+                || !view.center.iter().all(|n| (0.0..=1.0).contains(n)))
+        {
+            return Err("Invalid view. Centre the map and zoom between 1× and 8×.".into());
+        }
+        if item.text.as_ref().is_some_and(|s| s.chars().count() > 4096) {
+            return Err("Use at most 4,096 characters per text layer.".into());
+        }
+        if let Some(id) = &item.source_id {
+            if id.len() > 256 || id.contains(['/', '\\', '\0']) {
+                return Err("Choose a campaign source by ID.".into());
+            }
+            if item.kind == "image" && !id.is_empty() {
+                check_id(id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn is_private_file(root: &Path, path: &Path) -> bool {
+    [SCENES, RECORDS, ORIGINALS]
+        .iter()
+        .any(|dir| path.starts_with(root.join(dir)))
+}
+
+#[cfg(any(windows, test))]
+fn cloud_tag(tag: u32) -> bool {
+    // MS-FSCC 2.1.2.1: IO_REPARSE_TAG_CLOUD and CLOUD_1 through CLOUD_F.
+    // Only the variant nibble may differ. Never accept a name surrogate.
+    tag & !0x0000_f000 == 0x9000_001a
+}
+
+#[cfg(windows)]
+fn cloud_placeholder(path: &Path) -> Result<bool, String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+
+    // Open the reparse point itself, including for directory placeholders.
+    let file = File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(error)?;
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: file owns the handle throughout the call. The output buffer
+    // has the type and byte length required by FileAttributeTagInfo.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(error(std::io::Error::last_os_error()));
+    }
+    Ok(cloud_tag(info.ReparseTag))
+}
+
+// Reject links in every component, including junctions on Windows. The
+// campaign root itself is a folder selected by the GM and may be an alias.
+fn real_path(path: &Path, directory: bool) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(error(e)),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 && !cloud_placeholder(path)? {
+            return Err("Screen files cannot use links or unsupported reparse points.".into());
+        }
+    }
+    if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
+        return Err("Screen files cannot use links or special files.".into());
+    }
+    Ok(true)
+}
+
+/// Only called with a fixed folder name or normalised asset components.
+fn folder(root: &Path, rel: &str, create: bool) -> Result<PathBuf, String> {
+    let mut path = root.to_path_buf();
+    for part in rel.split('/') {
+        path.push(part);
+        if !real_path(&path, true)? && create {
+            fs::create_dir(&path).map_err(error)?;
+        }
+    }
+    Ok(path)
+}
+
+fn files(root: &Path, dir: &str) -> Result<Vec<PathBuf>, String> {
+    let dir = folder(root, dir, false)?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(error(e)),
+    };
+    let mut paths = vec![];
+    for entry in entries {
+        let path = entry.map_err(error)?.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+/// Include a sentinel byte so an oversized document's header can still
+/// identify which scene it belongs to without reading its entire body.
+fn prefix(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    if !real_path(path, false)? {
+        return Err("File missing from the campaign.".into());
+    }
+    let mut data = vec![];
+    File::open(path)
+        .map_err(error)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(error)?;
+    Ok(data)
+}
+
+fn check_size(data: &[u8], limit: usize) -> Result<(), String> {
+    if data.len() > limit {
+        return Err(format!(
+            "File exceeds the {} MiB limit.",
+            limit / 1024 / 1024
+        ));
+    }
+    Ok(())
+}
+
+fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let data = prefix(path, limit)?;
+    check_size(&data, limit)?;
+    Ok(data)
+}
+
+/// Recheck the base immediately before the atomic replace. A new document
+/// must never claim an existing filename even if another process raced us.
+fn write(path: &Path, data: &[u8], base: Option<&str>) -> Result<(), String> {
+    let mut tmp = NamedTempFile::new_in(path.parent().ok_or("Missing folder.")?).map_err(error)?;
+    tmp.write_all(data).map_err(error)?;
+    tmp.as_file().sync_all().map_err(error)?;
+    if let Some(base) = base {
+        if digest(&bytes(path, MAX_DOCUMENT)?) != base {
+            return Err(CONFLICT.into());
+        }
+        tmp.persist(path).map_err(error)?;
+    } else {
+        tmp.persist_noclobber(path).map_err(error)?;
+    }
+    Ok(())
+}
+
+fn document(meta: &impl Serialize, body: &str) -> Result<String, String> {
+    // Preserve even the leading blank lines and final newline of GM notes.
+    let header = yaml::to_string(meta).map_err(error)?;
+    let text = format!("---\n{}---\n{body}", header);
+    if text.len() > MAX_DOCUMENT {
+        return Err("Layout or media record exceeds 1 MiB.".into());
+    }
+    Ok(text)
+}
+
+struct Layout {
+    path: PathBuf,
+    header: yaml::Value,
+    scene: Scene,
+}
+
+fn layout(path: PathBuf, requested: Option<&str>) -> Result<Option<Layout>, String> {
+    let data = prefix(&path, MAX_DOCUMENT)?;
+    let text = std::str::from_utf8(&data);
+    // A malformed body must not hide a valid ID. Only use the valid prefix
+    // for identification, never to display or rewrite a damaged document.
+    let readable = match text {
+        Ok(s) => s,
+        Err(e) => std::str::from_utf8(&data[..e.valid_up_to()]).map_err(error)?,
+    };
+    let parsed = frontmatter::split(readable)
+        .ok_or_else(|| "Scene frontmatter is missing.".to_string())
+        .and_then(|(yaml, notes)| {
+            yaml::from_str::<yaml::Value>(yaml)
+                .map(|header| (header, notes))
+                .map_err(error)
+        });
+    // Revalidate a live scene independently of unrelated drafts. An ID on
+    // a newer version still counts, preventing accidental replacement.
+    if let Some(id) = requested
+        && parsed
+            .as_ref()
+            .ok()
+            .and_then(|(header, _)| header["id"].as_str())
+            != Some(id)
+    {
+        return Ok(None);
+    }
+    check_size(&data, MAX_DOCUMENT)?;
+    text.map_err(error)?;
+    let (header, notes) = parsed?;
+    let mut scene: Scene = yaml::from_value(header.clone()).map_err(error)?;
+    scene.notes = notes.to_owned();
+    scene.revision = Some(digest(&data));
+    check_id(&scene.id)?;
+    validate(&scene)?;
+    Ok(Some(Layout {
+        path,
+        header,
+        scene,
+    }))
+}
+
+/// Compare the exact scenes the GM confirmed under the same lock as save.
+/// Hidden layers count too. An unreadable scene might still need the picture.
+fn check_references(
+    root: &Path,
+    id: &str,
+    mut confirmed: Vec<(String, String)>,
+) -> Result<(), String> {
+    let mut current = vec![];
+    for path in files(root, SCENES)? {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some(entry) = layout(path.clone(), None).map_err(|_| {
+            format!("Could not check picture use in {name}. Repair the scene before deleting this picture.")
+        })? else {
+            continue;
+        };
+        let scene = entry.scene;
+        if scene
+            .items
+            .iter()
+            .any(|item| item.kind == "image" && item.source_id.as_deref() == Some(id))
+        {
+            current.push((scene.id, scene.revision.ok_or(CONFLICT)?));
+        }
+    }
+    current.sort_unstable();
+    confirmed.sort_unstable();
+    if current != confirmed {
+        return Err(
+            "Saved scenes using this picture changed. Review the updated list before deleting it."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn find(root: &Path, id: &str) -> Result<Option<Layout>, String> {
+    check_id(id)?;
+    let mut found = None;
+    for path in files(root, SCENES)? {
+        if let Some(layout) = layout(path, Some(id))?
+            && found.replace(layout).is_some()
+        {
+            return Err("Two scenes have the same ID. Resolve the duplicate files first.".into());
+        }
+    }
+    Ok(found)
+}
+
+pub fn read_scene(state: &AppState, id: &str) -> Result<Scene, String> {
+    find(&state.root().map_err(error)?, id)?
+        .map(|entry| entry.scene)
+        .ok_or_else(|| "Scene is missing.".into())
+}
+
+/// Preserve future keys on the same layer even after a reorder. Recognised
+/// fields always come from the draft, never from another item's position.
+fn preserve_unknown(current: &mut yaml::Value, old: &yaml::Value) {
+    if let (Some(current), Some(old)) = (current.as_mapping_mut(), old.as_mapping()) {
+        for (key, value) in old {
+            if !current.contains_key(key) {
+                current.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
+    if scene.id.is_empty() {
+        scene.id = Uuid::new_v4().to_string();
+    }
+    validate(&scene)?;
+    let old = find(root, &scene.id)?;
+    if old.as_ref().and_then(|l| l.scene.revision.as_ref()) != scene.revision.as_ref() {
+        return Err(CONFLICT.into());
+    }
+    let mut header = yaml::to_value(&scene).map_err(error)?;
+    let path = if let Some(old) = old {
+        preserve_unknown(&mut header, &old.header);
+        for (index, item) in scene.items.iter().enumerate() {
+            if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
+                let current = &mut header["items"][index];
+                let previous = &old.header["items"][i];
+                preserve_unknown(current, previous);
+                if item.view.is_some() {
+                    preserve_unknown(&mut current["view"], &previous["view"]);
+                }
+            }
+        }
+        old.path
+    } else {
+        let mut slug = slugify(&scene.name);
+        slug.truncate(80);
+        folder(root, SCENES, true)?.join(format!("{slug}-{}.md", scene.id))
+    };
+    let mapping = header.as_mapping_mut().ok_or("Invalid scene metadata.")?;
+    mapping.remove("notes");
+    mapping.remove("revision");
+    let text = document(&header, &scene.notes)?;
+    write(&path, text.as_bytes(), scene.revision.as_deref())?;
+    scene.revision = Some(digest(text.as_bytes()));
+    serde_json::to_value(scene).map_err(error)
+}
+
+fn list(root: &Path) -> Result<Value, String> {
+    let mut warnings = vec![];
+    let mut scenes = vec![];
+    let mut ids = HashSet::new();
+    for path in files(root, SCENES)? {
+        match layout(path.clone(), None) {
+            Ok(Some(entry)) => {
+                if !ids.insert(entry.scene.id.clone()) {
+                    return Err(
+                        "Two scenes have the same ID. Resolve the duplicate files first.".into(),
+                    );
+                }
+                scenes.push(entry.scene);
+            }
+            Ok(None) => continue,
+            Err(e) => warnings.push(format!(
+                "{}: {e}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )),
+        }
+    }
+    scenes.sort_by(|a, b| {
+        a.order
+            .total_cmp(&b.order)
+            .then(a.name.cmp(&b.name))
+            .then(a.id.cmp(&b.id))
+    });
+    let media = media::list(root, &mut warnings)?;
+    Ok(json!({ "scenes": scenes, "media": media, "warnings": warnings }))
+}
+
+#[cfg(test)]
+pub fn command(state: &AppState, input: Value) -> Result<Value, String> {
+    command_with_guard(state, input, || Ok(()))
+}
+
+/// Re-authorise remote writers after any expensive image work. Retain the
+/// seat guard through the file commit, always before the campaign lock.
+pub fn command_with_guard<G>(
+    state: &AppState,
+    input: Value,
+    authorise: impl FnOnce() -> Result<G, String>,
+) -> Result<Value, String> {
+    let campaign = state.current_campaign().ok_or("No campaign is open.")?;
+    if let Some(id) = input.get("campaignId")
+        && id.as_str() != Some(&campaign.id)
+    {
+        return Err("The open campaign changed.".into());
+    }
+    let action: Action = serde_json::from_value(input).map_err(error)?;
+    let root = Path::new(&campaign.path);
+    // Read-only work and expensive image validation need no campaign lock.
+    let import = match &action {
+        Action::List => return list(root),
+        Action::Inspect { id } => return media::inspect(root, id),
+        Action::Import { name, data } => Some(media::prepare(name, data)?),
+        Action::Approve {
+            id,
+            revision,
+            approved: true,
+        } => {
+            media::validate_approval(root, id, revision)?;
+            None
+        }
+        _ => None,
+    };
+    let _seat = authorise()?;
+    let guard = state.lock().map_err(error)?;
+    if !guard
+        .as_ref()
+        .is_some_and(|open| open.root == root && open.meta.id == campaign.id)
+    {
+        return Err("The open campaign changed.".into());
+    }
+    let output = match action {
+        Action::Save { scene } => save(root, scene)?,
+        Action::Delete { id, revision } => {
+            let layout = find(root, &id)?.ok_or(CONFLICT)?;
+            if layout.scene.revision.as_deref() != Some(&revision) {
+                return Err(CONFLICT.into());
+            }
+            fs::remove_file(layout.path).map_err(error)?;
+            Value::Null
+        }
+        Action::Import { name, .. } => media::import(root, name, import.ok_or("Missing image.")?)?,
+        Action::Approve {
+            id,
+            revision,
+            approved,
+        } => media::approve(root, &id, &revision, approved)?,
+        Action::Remove {
+            id,
+            revision,
+            references,
+        } => {
+            check_references(root, &id, references)?;
+            media::remove(root, &id, &revision)?
+        }
+        Action::List | Action::Inspect { .. } => unreachable!(),
+    };
+    drop(guard);
+    state.bump_with(DiskChanges {
+        scenes_changed: true,
+        ..Default::default()
+    });
+    Ok(output)
+}

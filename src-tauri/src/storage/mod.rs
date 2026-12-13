@@ -8,6 +8,9 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
+//!   scenes/<slug>.md           prepared layouts and notes (GM-only)
+//!   screen-media/<id>.md       GM approval bound to an original image
+//!   assets/screen/<id>.*       private original images for screen mode
 //!   .trash/<kind>/<slug>.md    recently deleted elements, kept for 30 days
 //! ```
 //!
@@ -25,6 +28,7 @@ mod error;
 mod frontmatter;
 mod links;
 mod model;
+pub(crate) mod scenes;
 mod search;
 mod slug;
 mod trash;
@@ -99,6 +103,9 @@ pub struct DiskChanges {
     pub list_changed: bool,
     /// `campaign.json` changed outside this window.
     pub campaign_changed: bool,
+    /// Private scene layouts, picture records or originals changed. Only
+    /// GM windows receive this hint. Never surface their IDs as elements.
+    pub scenes_changed: bool,
     /// The file version each changed element now has, by id. A reader that
     /// already shows that version (it made the change) can skip the reload.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -107,7 +114,10 @@ pub struct DiskChanges {
 
 impl DiskChanges {
     pub fn is_empty(&self) -> bool {
-        self.element_ids.is_empty() && !self.list_changed && !self.campaign_changed
+        self.element_ids.is_empty()
+            && !self.list_changed
+            && !self.campaign_changed
+            && !self.scenes_changed
     }
 
     pub fn element(id: &str, version: &str) -> Self {
@@ -137,6 +147,7 @@ impl DiskChanges {
         DiskChanges {
             list_changed: true,
             campaign_changed: true,
+            scenes_changed: true,
             ..Default::default()
         }
     }
@@ -152,6 +163,7 @@ impl DiskChanges {
         }
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
+        self.scenes_changed |= other.scenes_changed;
     }
 }
 
@@ -161,6 +173,8 @@ const CHANGE_LOG_LEN: usize = 512;
 /// Tauri-managed application state.
 pub struct AppState {
     inner: Mutex<Option<OpenCampaign>>,
+    /// Bound simultaneous image decodes on this host across local and remote GMs.
+    pub(crate) scene_renders: tokio::sync::Semaphore,
     /// Bumped after every write so long-lived readers (the table server) can
     /// wait for "something changed" instead of polling the disk.
     changes: watch::Sender<u64>,
@@ -173,6 +187,7 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             inner: Mutex::new(None),
+            scene_renders: tokio::sync::Semaphore::new(2),
             changes: watch::channel(0).0,
             log: Mutex::new(VecDeque::new()),
         }
@@ -352,17 +367,26 @@ impl AppState {
         Ok(crate::table::players::DeviceRegistry::from_meta(&meta))
     }
 
+    fn live_identity(&self) -> Result<(PathBuf, String), StorageError> {
+        let guard = self.lock()?;
+        let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+        Ok((open.root.clone(), open.meta.id.clone()))
+    }
+
+    /// Literal screen text has no element dependencies, but still needs to
+    /// verify the open campaign against the current folder on disk.
+    pub(crate) fn live_campaign_meta(&self) -> Result<CampaignMeta, StorageError> {
+        let (root, id) = self.live_identity()?;
+        self.read_live_meta(root, &id)
+    }
+
     /// Publication needs every live copy before indexing picks a winner for
     /// an ID. Slow disk reads must leave the host free to blank the display.
     pub(crate) fn visit_live_elements(
         &self,
         mut inspect: impl FnMut(Element),
     ) -> Result<CampaignMeta, StorageError> {
-        let (root, id) = {
-            let guard = self.lock()?;
-            let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
-            (open.root.clone(), open.meta.id.clone())
-        };
+        let (root, id) = self.live_identity()?;
         elements::visit(&root, |_, element| {
             inspect(element);
             Ok(())
@@ -756,6 +780,10 @@ impl AppState {
         let elements_dir = open.root.join(campaign::ELEMENTS_DIR);
 
         for path in paths {
+            if scenes::is_private_file(&open.root, path) {
+                changes.scenes_changed = true;
+                continue;
+            }
             if path == &open.root.join(campaign::CAMPAIGN_FILE) {
                 // A half-synced or hand-broken file is ignored until it parses.
                 if let Ok(meta) = campaign::open(&open.root)

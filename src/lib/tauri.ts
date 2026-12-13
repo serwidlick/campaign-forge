@@ -139,6 +139,11 @@ async function webCommand(
       return web.gmCall(args.command as string, args.args);
     case "table_gm_asset":
       return web.gmAsset(args.path as string);
+    case "read_shared_asset":
+      return web.gmPreviewAsset(
+        args.path as string,
+        args.playerId as string | null,
+      );
     case "table_host_status":
       // Not a GM yet: this browser hosts nothing. (As a GM the call is
       // routed to the hosting machine before it gets here.)
@@ -173,6 +178,10 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     return ipc<T>("table_gm_call", { command, args: args ?? {} });
   }
   return ipc<T>(command, args);
+}
+
+export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
+  return call<T>("scene_command", { input });
 }
 
 /**
@@ -425,6 +434,14 @@ export const storage = {
     return remoteGm
       ? ipc<ArrayBuffer>("table_gm_asset", { path })
       : ipc<ArrayBuffer>("read_asset", { path });
+  },
+
+  readSharedAsset(path: string, playerId?: string) {
+    return ipc<ArrayBuffer>("read_shared_asset", {
+      path,
+      playerId: playerId ?? null,
+      remote: remoteGm,
+    });
   },
 
   /** Shared elements exactly as players receive them; `playerId` previews

@@ -314,11 +314,23 @@ export const web = {
   // ---- A GM's browser -------------------------------------------------------
 
   gmCall<T>(command: string, args: unknown): Promise<T> {
-    return json("/api/gm/call", postJson({ command, args }));
+    const request = postJson({ command, args });
+    if (command === "scene_command")
+      request.signal = AbortSignal.timeout(30000);
+    return json("/api/gm/call", request);
   },
 
   async gmAsset(path: string): Promise<ArrayBuffer> {
     return (await request(`/api/gm/assets/${path}`)).arrayBuffer();
+  },
+
+  async gmPreviewAsset(
+    path: string,
+    playerId: string | null,
+  ): Promise<ArrayBuffer> {
+    return (
+      await request("/api/gm/preview-asset", postJson({ path, playerId }))
+    ).arrayBuffer();
   },
 
   /** Sends a file the user picked in this browser to the hosting machine. */

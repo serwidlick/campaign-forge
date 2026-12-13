@@ -31,12 +31,17 @@ impl Displays {
     }
 
     // Slot revisions never reset, including across a disconnect and reuse.
-    fn group_revision(&self) -> u64 {
+    pub(super) fn group_revision(&self) -> u64 {
         self.slots.iter().map(|s| s.revision).sum()
     }
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
+            dimensions: None,
+            scene_id: None,
+            variant: None,
+            last_confirmed: None,
+            failed: false,
             target: 0,
             revision: self.group_revision(),
             phase: Phase::Idle,
@@ -94,12 +99,16 @@ impl Displays {
             (slot.summary(target), slot.phrase.clone())
         };
         Status {
+            group_revision: self.group_revision(),
             epoch: epoch.to_owned(),
             current,
             screens,
             expired_targets,
             phrase,
             preview: None,
+            live: None,
+            live_proof: None,
+            cancelled_revision: None,
         }
     }
 
@@ -118,9 +127,19 @@ impl Displays {
             let i = target - 1;
             let slot = &self.slots[i];
             slot.check(epoch, cmd)?;
+            if cmd.scene.is_some() && slot.dimensions.is_none() {
+                return Err(format!(
+                    "Screen {target} cannot display pictures. Update or reconnect its browser."
+                ));
+            }
             if matches!(
                 cmd.action,
-                Action::Preview | Action::Show | Action::CancelShow
+                Action::Preview
+                    | Action::Show
+                    | Action::CancelShow
+                    | Action::EditLive
+                    | Action::UpdateLive
+                    | Action::Pointer
             ) && slot.phase != Phase::Connected
             {
                 return Err("Connect a screen first.".into());
@@ -129,7 +148,13 @@ impl Displays {
         }
         if !matches!(
             cmd.action,
-            Action::Preview | Action::Show | Action::Blank | Action::CancelShow
+            Action::Preview
+                | Action::Show
+                | Action::Blank
+                | Action::CancelShow
+                | Action::EditLive
+                | Action::UpdateLive
+                | Action::Pointer
         ) {
             return Err("Choose an individual screen for this action.".into());
         }
@@ -150,6 +175,16 @@ impl Displays {
             .collect();
         if approved.is_empty() {
             return Err("Connect a screen first.".into());
+        }
+        if cmd.scene.is_some()
+            && let Some(&i) = approved
+                .iter()
+                .find(|&&i| self.slots[i].dimensions.is_none())
+        {
+            return Err(format!(
+                "Screen {} cannot display pictures. Choose a compatible screen.",
+                i + 1
+            ));
         }
         Ok(approved)
     }
@@ -172,6 +207,11 @@ impl Displays {
                     for i in slots {
                         self.slots[i].advance();
                     }
+                    // Retiring a command changes its revision but keeps the
+                    // picture. Let its editor distinguish this from a new Show.
+                    let mut status = self.status(epoch, target);
+                    status.cancelled_revision = cmd.revision;
+                    return Ok(status);
                 }
             }
             _ => {

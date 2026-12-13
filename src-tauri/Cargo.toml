@@ -32,6 +32,10 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 imagesize = "0.15.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+ab_glyph = "0.2"
+epaint_default_fonts = "0.33"
 base64 = "0.23.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 axum = { version = "0.8", features = ["ws"] }
@@ -72,6 +76,22 @@ libc = "0.2"
 # or removable drive (see watcher.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+# Live editing draws and encodes full HD frames on the host. Keep the
+# renderer and PNG checksums fast in tauri:dev without optimizing the app.
+[profile.dev.package]
+tiny-skia = { opt-level = 2 }
+tiny-skia-path = { opt-level = 2 }
+image = { opt-level = 2 }
+zune-jpeg = { opt-level = 2 }
+png = { opt-level = 2 }
+fdeflate = { opt-level = 2 }
+flate2 = { opt-level = 2 }
+miniz_oxide = { opt-level = 2 }
+crc32fast = { opt-level = 2 }
+simd-adler32 = { opt-level = 2 }
+adler2 = { opt-level = 2 }
+sha2 = { opt-level = 2 }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

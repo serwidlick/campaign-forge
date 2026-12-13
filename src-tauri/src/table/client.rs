@@ -259,11 +259,11 @@ impl Session {
     }
 
     pub async fn asset(&self, path: &str) -> Result<Vec<u8>, String> {
-        let resp = self
-            .get(&format!("/api/assets/{path}"))
-            .send()
-            .await
-            .map_err(connection_error)?;
+        Self::download(self.get(&format!("/api/assets/{path}"))).await
+    }
+
+    async fn download(request: reqwest::RequestBuilder) -> Result<Vec<u8>, String> {
+        let resp = request.send().await.map_err(connection_error)?;
         if !resp.status().is_success() {
             return Err(describe(resp).await);
         }
@@ -382,18 +382,21 @@ impl Session {
 
     /// Any asset of the hosted campaign.
     pub async fn gm_asset(&self, path: &str) -> Result<Vec<u8>, String> {
-        let resp = self
-            .get(&format!("/api/gm/assets/{path}"))
-            .send()
-            .await
-            .map_err(connection_error)?;
-        if !resp.status().is_success() {
-            return Err(describe(resp).await);
-        }
-        resp.bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| e.to_string())
+        Self::download(self.get(&format!("/api/gm/assets/{path}"))).await
+    }
+
+    pub async fn gm_preview_asset(
+        &self,
+        path: &str,
+        player_id: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        Self::download(
+            self.http
+                .post(format!("{}/api/gm/preview-asset", self.base))
+                .bearer_auth(&self.token)
+                .json(&serde_json::json!({ "path": path, "playerId": player_id })),
+        )
+        .await
     }
 
     /// Reads a file on this machine and imports it into the hosted

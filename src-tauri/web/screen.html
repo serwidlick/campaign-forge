@@ -138,6 +138,51 @@
         font-size: clamp(26px, 6.5vmin, 150px);
         text-align: center;
       }
+      #picture,
+      #picture img,
+      #picture canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #0e0f13;
+      }
+      #pointer {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: clamp(22px, 3.2vmin, 52px);
+        aspect-ratio: 1;
+        border: max(3px, 0.38vmin) solid #ffca50;
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 2px #17120b,
+          inset 0 0 0 2px #17120b,
+          0 0 12px #0008;
+        pointer-events: none;
+        z-index: 1;
+      }
+      #pointer.smooth {
+        transition: transform 38ms linear;
+      }
+      #motionChoice {
+        display: flex;
+        align-items: center;
+        gap: 0.5em;
+        margin: 1em 0 0;
+        font-size: 0.85rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      #smooth {
+        width: 1.15em;
+        height: 1.15em;
+        padding: 0;
+        margin: 0;
+        accent-color: var(--gold);
+        font: inherit;
+      }
       /* Each overflow column is one page. Let the browser wrap text and
          keep whole lines together, including on a change to full screen. */
       #pages {
@@ -209,6 +254,10 @@
               autofocus
             />
             <p id="error" role="alert" hidden></p>
+            <label id="motionChoice" hidden>
+              <input id="smooth" type="checkbox" />
+              Smooth live movement
+            </label>
             <button type="submit">Connect</button>
           </form>
         </div>
@@ -230,6 +279,8 @@
         </div>
         <div id="count"></div>
       </article>
+      <div id="picture" hidden></div>
+      <div id="pointer" aria-hidden="true" hidden></div>
     </main>
     <script>
       "use strict";
@@ -237,6 +288,9 @@
       const code = byId("code");
       const display = byId("display");
       const pages = byId("pages");
+      const picture = byId("picture");
+      let visibleUrl = null;
+      let pendingUrl = null;
       const requestLimit = 7000;
       const displayLimit = 15000;
       let session = null;
@@ -245,13 +299,21 @@
 
       function show(view) {
         byId("lobby").hidden = view !== "join" && view !== "status";
-        for (const id of ["join", "status", "idle", "display"]) {
+        for (const id of ["join", "status", "idle", "display", "picture"]) {
           byId(id).hidden = view !== id;
+        }
+        if (picture.hidden && visibleUrl) {
+          tween = surface = visibleImage = null;
+          hidePointer();
+          pointerSeq = 0;
+          picture.replaceChildren();
+          URL.revokeObjectURL(visibleUrl);
+          visibleUrl = null;
         }
         byId("screenName").textContent =
           view === "idle" ? session.label + " connected" : "";
         if (display.hidden) {
-          clearTimeout(lease);
+          if (picture.hidden) clearTimeout(lease);
           byId("title").textContent = "";
           byId("text").textContent = "";
           byId("count").textContent = "";
@@ -271,6 +333,8 @@
         clearTimeout(timeout);
         request?.abort();
         request = null;
+        if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+        pendingUrl = null;
       }
 
       function reset(message = "") {
@@ -297,6 +361,20 @@
         );
         if (navigator.onLine && !document.hidden)
           timeout = setTimeout(poll, 2000);
+      }
+
+      // Blank or a newer Show won a race with a read. The connection is
+      // healthy. Clear both frames and request the current revision once
+      // immediately, then space out retries if the host keeps changing.
+      function superseded() {
+        cancel();
+        session.ack = null;
+        show("idle");
+        if (session.refreshing) timeout = setTimeout(poll, 2000);
+        else {
+          session.refreshing = true;
+          poll();
+        }
       }
 
       function post(action, body, signal, token) {
@@ -390,6 +468,350 @@
         byId("count").textContent = total > 1 ? page + " / " + total : "";
       }
 
+      function renew(started) {
+        clearTimeout(lease);
+        lease = setTimeout(
+          interrupted,
+          started + displayLimit - performance.now(),
+        );
+      }
+
+      // The host sends only rectangles from two already approved pictures.
+      // Never interpolate an unconfirmed replacement or any scene contents.
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+      const smooth = byId("smooth");
+      function motionPreference() {
+        smooth.checked = !reduced?.matches;
+        byId("motionChoice").hidden =
+          smooth.checked || !window.CanvasRenderingContext2D;
+      }
+      motionPreference();
+      reduced?.addEventListener?.("change", motionPreference);
+      let tween = null;
+      let surface = null;
+      let lastFrame = 0;
+      let interval = 0,
+        jitter = 0;
+      let visibleImage = null;
+
+      function canAnimate() {
+        return smooth.checked && !!window.CanvasRenderingContext2D;
+      }
+
+      function validRect(rect, image) {
+        return (
+          Array.isArray(rect) &&
+          rect.length === 4 &&
+          rect.every((n) => Number.isSafeInteger(n) && n >= 0) &&
+          rect[2] &&
+          rect[3] &&
+          rect[0] + rect[2] <= image.naturalWidth &&
+          rect[1] + rect[3] <= image.naturalHeight
+        );
+      }
+
+      function same(a, b) {
+        return a.every((n, i) => n === b[i]);
+      }
+
+      // These two images are public, opaque rasters. Keep layer contents,
+      // occluded pixels and map areas outside both crops on the host.
+      function paintBetween(ctx, run, p) {
+        const {
+          before,
+          after,
+          hint: { from, to, pan },
+        } = run;
+        // Initialise once per pair. On later paints only the last position
+        // of the moving tile needs restoring. Pans replace their whole crop.
+        if (!run.painted) {
+          ctx.drawImage(after, 0, 0);
+          run.painted = true;
+        } else if (run.dirty) {
+          ctx.drawImage(after, ...run.dirty, ...run.dirty);
+        }
+        if (!pan) {
+          // Restore the background at the destination. The overlap of both
+          // endpoints stays covered by the interpolated rectangle.
+          ctx.drawImage(before, ...to, ...to);
+          const rect = from.map((n, i) => n + (to[i] - n) * p);
+          const left = Math.floor(rect[0]),
+            top = Math.floor(rect[1]);
+          run.dirty = [
+            left,
+            top,
+            Math.ceil(rect[0] + rect[2]) - left,
+            Math.ceil(rect[1] + rect[3]) - top,
+          ];
+          ctx.drawImage(before, ...from, ...rect);
+          if (from[2] !== to[2] || from[3] !== to[3]) {
+            // A change of aspect ratio may have changed the source crop.
+            ctx.globalAlpha = p;
+            ctx.drawImage(after, ...to, ...rect);
+            ctx.globalAlpha = 1;
+          }
+          return;
+        }
+        const [x, y, w, h] = to;
+        const [dx, dy, scale] = pan;
+        const s = 1 + (scale - 1) * p;
+        const k = s / scale;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(...to);
+        ctx.clip();
+        // Diagonal pans can leave a corner outside both approved crops.
+        ctx.fillStyle = "#101218";
+        ctx.fillRect(...to);
+        ctx.drawImage(before, ...from, x + p * dx, y + p * dy, w * s, h * s);
+        ctx.drawImage(
+          after,
+          ...to,
+          x + dx * (p - k),
+          y + dy * (p - k),
+          w * k,
+          h * k,
+        );
+        if (scale < 1) {
+          // Preserve sharp detail until the wider view reaches its native scale.
+          ctx.globalAlpha = 1 - p;
+          ctx.drawImage(before, ...from, x + p * dx, y + p * dy, w * s, h * s);
+        }
+        ctx.restore();
+      }
+
+      // Measure delivery, including decode/confirmation, rather than imposing
+      // a fixed frame rate. A little extra time absorbs irregular LAN delays.
+      function frameDuration(gap) {
+        if (gap > 700) {
+          interval = 0;
+          jitter = 0;
+          return 90;
+        }
+        const sample = Math.max(32, Math.min(300, gap));
+        if (!interval) interval = sample;
+        jitter = 0.65 * jitter + 0.35 * Math.abs(sample - interval);
+        interval += 0.35 * (sample - interval);
+        return Math.min(300, interval + 1.2 * jitter);
+      }
+
+      function animate(image, hint, start, gap, previous) {
+        const { from, to, pan } = hint;
+        if (!validRect(from, image) || !validRect(to, image)) return;
+        if (
+          pan &&
+          (!same(from, to) ||
+            !Array.isArray(pan) ||
+            pan.length !== 3 ||
+            !pan.every(Number.isFinite) ||
+            pan[2] <= 0)
+        )
+          return;
+        const canvas = (surface ??= document.createElement("canvas"));
+        if (
+          canvas.width !== image.naturalWidth ||
+          canvas.height !== image.naturalHeight
+        ) {
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+        }
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (!ctx) return;
+        const duration = frameDuration(gap);
+        const run = {
+          before: visibleImage,
+          after: image,
+          hint,
+          progress: 0,
+          duration,
+        };
+        tween = run;
+        // Finish an interrupted leg at a proportional speed. Compress only
+        // the remaining path, without cutting a corner across another item.
+        const remaining = previous
+          ? (1 - previous.progress) * previous.duration
+          : 0;
+        const bridge = remaining
+          ? Math.min(
+              40,
+              gap / 2,
+              duration * 0.65,
+              (duration * remaining) / (gap + remaining),
+            )
+          : 0;
+        const priorProgress = previous?.progress;
+        run.duration -= bridge;
+        function draw(elapsed) {
+          if (elapsed < bridge) {
+            paintBetween(
+              ctx,
+              previous,
+              priorProgress + ((1 - priorProgress) * elapsed) / bridge,
+            );
+          } else {
+            previous = null;
+            run.progress = (elapsed - bridge) / run.duration;
+            paintBetween(ctx, run, run.progress);
+          }
+        }
+        function tick(now) {
+          if (tween !== run) return;
+          const elapsed = Math.max(0, now - start);
+          if (elapsed < duration && canAnimate()) {
+            try {
+              draw(elapsed);
+              requestAnimationFrame(tick);
+              return;
+            } catch {
+              surface = null;
+            }
+          }
+          tween = null;
+          picture.replaceChildren(image);
+        }
+        draw(0);
+        if (!previous) picture.replaceChildren(canvas);
+        requestAnimationFrame(tick);
+      }
+
+      function present(image, hint) {
+        const now = performance.now();
+        const gap = now - lastFrame;
+        lastFrame = now;
+        const previous = tween;
+        tween = null;
+        if (
+          canAnimate() &&
+          hint &&
+          hint.previous === session.ack &&
+          visibleImage &&
+          image.naturalWidth === visibleImage.naturalWidth &&
+          image.naturalHeight === visibleImage.naturalHeight
+        ) {
+          try {
+            animate(image, hint, now, gap, previous);
+          } catch {
+            tween = surface = null;
+          }
+        }
+        if (!tween) {
+          interval = jitter = 0;
+          picture.replaceChildren(image);
+        }
+        visibleImage = image;
+      }
+
+      const pointer = byId("pointer");
+      let pointerTimer, position;
+      let pointerSeq = 0;
+
+      function hidePointer() {
+        clearTimeout(pointerTimer);
+        pointer.hidden = true;
+        position = null;
+      }
+
+      function placePointer() {
+        if (!position || !visibleImage || picture.hidden) return;
+        pointer.classList.toggle("smooth", smooth.checked);
+        // The picture uses object-fit: contain, including portrait screens.
+        const { naturalWidth: w, naturalHeight: h } = visibleImage;
+        const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
+        const x = window.innerWidth / 2 + (position[0] - 0.5) * w * scale;
+        const y = window.innerHeight / 2 + (position[1] - 0.5) * h * scale;
+        pointer.style.transform =
+          "translate(" + x + "px," + y + "px) translate(-50%,-50%)";
+        pointer.hidden = false;
+      }
+
+      function receivePointer(sample, started) {
+        if (!sample || !Number.isSafeInteger(sample.seq) || sample.seq < 0)
+          return hidePointer();
+        const { seq, point } = sample;
+        const remaining = 2000 - (performance.now() - started);
+        if (seq === pointerSeq) return placePointer();
+        pointerSeq = seq;
+        if (
+          remaining <= 0 ||
+          !Array.isArray(point) ||
+          point.length !== 2 ||
+          !point.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+        )
+          return hidePointer();
+        position = point;
+        placePointer();
+        clearTimeout(pointerTimer);
+        pointerTimer = setTimeout(hidePointer, remaining);
+      }
+
+      // Leave the previous frame on its original lease until the entire
+      // replacement has decoded and the host confirms it is still current.
+      async function renderPicture(data, started, attempt, inline) {
+        if (session.ack === data.revision && visibleUrl) return renew(started);
+        const { frame, revision } = data;
+        const { token } = session;
+        const response =
+          inline ??
+          (await post("frame", { frame, revision }, attempt.signal, token));
+        if (request !== attempt) return;
+        if (response.status === 409) return superseded();
+        if (!response.ok) throw new Error("Picture unavailable");
+        const blob = await response.blob();
+        if (request !== attempt) return;
+        const image = new Image();
+        // A failed receipt retires the scene on the host. Only send one for
+        // an unusable picture. Transport errors retry from a fresh poll.
+        try {
+          if (
+            blob.type !== "image/png" ||
+            !blob.size ||
+            blob.size > 10 * 1024 * 1024
+          )
+            throw new Error("Invalid picture");
+          image.alt = "";
+          pendingUrl = URL.createObjectURL(blob);
+          image.src = pendingUrl;
+          await image.decode();
+        } catch (error) {
+          if (request === attempt) session.failed = revision;
+          throw error;
+        }
+        if (request !== attempt) return;
+        const current = await post(
+          "frame",
+          { frame, revision, confirm: true },
+          attempt.signal,
+          token,
+        );
+        if (request !== attempt) return;
+        if (current.status === 409) return superseded();
+        if (
+          !current.ok ||
+          document.hidden ||
+          performance.now() - started >= requestLimit
+        )
+          throw new Error("Picture expired");
+        const old = visibleUrl;
+        present(image, data.motion);
+        visibleUrl = pendingUrl;
+        pendingUrl = null;
+        if (old) URL.revokeObjectURL(old);
+        session.pages = 1;
+        show("picture");
+        renew(started);
+      }
+
+      function dimensions() {
+        if (
+          typeof Image === "undefined" ||
+          typeof Image.prototype.decode !== "function" ||
+          typeof URL === "undefined" ||
+          !URL.createObjectURL
+        )
+          return undefined;
+        return [window.innerWidth, window.innerHeight];
+      }
+
       function render(data, started) {
         if (data.state === "pending") {
           session.pages = 1;
@@ -406,11 +828,7 @@
         if (data.state !== "present" || typeof data.text !== "string") {
           throw new Error("Unknown screen state");
         }
-        clearTimeout(lease);
-        lease = setTimeout(
-          interrupted,
-          started + displayLimit - performance.now(),
-        );
+        renew(started);
         if (session.ack === data.revision) return;
         show("display");
         const message = data.message === true;
@@ -428,9 +846,18 @@
         const started = performance.now();
         try {
           const { token, ack, pages } = session;
+          const size = dimensions();
           const response = await post(
             "poll",
-            { ack, pages },
+            {
+              ack,
+              pages,
+              dimensions: size,
+              failed: session.failed,
+              inlineFrame: size ? true : undefined,
+              motion: size && canAnimate() ? true : undefined,
+              pointerSeq: size ? pointerSeq : undefined,
+            },
             attempt.signal,
             token,
           );
@@ -439,15 +866,17 @@
             return reset("Hosting ended. Ask the GM to connect again.");
           if (response.status === 401)
             return reset("Pairing expired. Ask the GM to connect again.");
-          // The handout changed during validation. Discard the old frame
-          // and retry once without an acknowledgement or long-poll wait.
-          if (response.status === 409 && ack !== null) {
-            session.ack = null;
-            show("idle");
-            return poll();
-          }
+          if (response.status === 409) return superseded();
           if (!response.ok) return interrupted();
-          const data = await response.json();
+          // New hosts can return the approved PNG in this poll. Older
+          // hosts and same-revision renewals still return ordinary JSON.
+          const metadata = response.headers?.get("X-Screen-Frame");
+          const data = metadata ? JSON.parse(metadata) : await response.json();
+          if (
+            metadata &&
+            (data.state !== "present" || typeof data.frame !== "string")
+          )
+            return interrupted();
           if (request !== attempt) return;
           const revision = data.revision;
           if (
@@ -457,7 +886,16 @@
           ) {
             return interrupted();
           }
+          const receivedAt = performance.now();
+          if (data.state === "pointer") {
+            if (revision !== ack || !visibleImage || picture.hidden)
+              return interrupted();
+            receivePointer(data, receivedAt);
+            // Pointer traffic never extends the lease or acknowledges a paint.
+            return poll();
+          }
           session.revision = revision;
+          session.failed = undefined;
           if (data.state === "closed") {
             reset(data.reason || "Screen disconnected.");
             // The display is already empty. Don't block pairing on this receipt.
@@ -468,17 +906,31 @@
               .finally(() => clearTimeout(stop));
             return;
           }
-          render(data, started);
-          // Wait for a paint before confirming the GM's command.
-          requestAnimationFrame(() =>
+          if (data.state === "present" && typeof data.frame === "string") {
+            await renderPicture(
+              data,
+              started,
+              attempt,
+              metadata ? response : null,
+            );
+            if (request !== attempt) return;
+            receivePointer(data.pointer, receivedAt);
+          } else render(data, started);
+          // Wait for a paint of this pair, not the end of the previous
+          // move. Never send another ack while still drawing the old leg.
+          requestAnimationFrame(function confirmPaint() {
+            if (request !== attempt) return;
+            if (tween && !tween.painted)
+              return requestAnimationFrame(confirmPaint);
             requestAnimationFrame(() => {
               if (request !== attempt) return;
               if (performance.now() - started >= displayLimit)
                 return interrupted();
+              session.refreshing = false;
               session.ack = revision;
               poll();
-            }),
-          );
+            });
+          });
         } catch {
           if (request === attempt) interrupted();
         }
@@ -498,6 +950,12 @@
         expand.hidden = !!document.fullscreenElement;
       });
       window.addEventListener("resize", () => {
+        if (!picture.hidden) {
+          placePointer();
+          // Keep fitting the approved pixels. Report the new aspect ratio
+          // on the next poll without restarting a download or the lease.
+          return;
+        }
         if (display.hidden) return;
         cancel();
         session.ack = null;

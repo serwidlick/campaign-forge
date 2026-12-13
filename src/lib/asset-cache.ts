@@ -1,22 +1,32 @@
 /**
  * Blob URLs for images read through Rust (campaign assets, or a GM's assets
- * over the network). Each key is loaded once per session; replaced images get
- * a new file name on disk, so a key never goes stale.
+ * over the network). Player permission can change without a path changing.
+ * Only reuse player URLs within the same player source or GM preview.
  */
-const urls = new Map<string, Promise<string>>();
+type Reader = (path: string) => Promise<ArrayBuffer>;
+const urls = new Map<string, { reader: Reader | null; url: Promise<string> }>();
 
 export function cachedAssetUrl(
-  key: string,
-  load: () => Promise<ArrayBuffer>,
+  scope: string,
+  path: string,
+  load: Reader,
   type?: string,
 ): Promise<string> {
-  let pending = urls.get(key);
-  if (!pending) {
-    pending = load().then((buf) =>
-      URL.createObjectURL(new Blob([buf], type ? { type } : undefined)),
+  const key = `${scope}:${path}`;
+  const reader = scope === "player" ? load : null;
+  const previous = urls.get(key);
+  if (previous?.reader === reader) return previous.url;
+  if (previous)
+    void previous.url.then(
+      (url) => URL.revokeObjectURL(url),
+      () => {},
     );
-    pending.catch(() => urls.delete(key));
-    urls.set(key, pending);
-  }
-  return pending;
+  const url = load(path).then((buf) =>
+    URL.createObjectURL(new Blob([buf], type ? { type } : undefined)),
+  );
+  url.catch(() => {
+    if (urls.get(key)?.url === url) urls.delete(key);
+  });
+  urls.set(key, { reader, url });
+  return url;
 }

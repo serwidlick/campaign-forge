@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createStore } from "zustand/vanilla";
+import { loadModule } from "./load-module.mjs";
+
+const { ScreenControls } = await loadModule(
+  "/src/features/table/ScreenControls.tsx",
+);
+
+test("scene destinations keep sending and page details inside the screen button", async () => {
+  const { ScreenTargets } = await loadModule(
+    "/src/features/table/ScreenTargets.tsx",
+  );
+  function compact(screen, uncertain = false) {
+    const first = { target: 1, phase: "connected", ...screen };
+    const state = createStore(() => ({
+      uncertain,
+      status: { ...first, screens: [first] },
+    }));
+    return renderToStaticMarkup(
+      createElement(ScreenTargets, { controller: { state }, compact: true }),
+    );
+  }
+  const sending = { display: "sending", lastConfirmed: "Tavern" };
+  const row = compact(sending);
+  assert.match(row, /Sending… · Last confirmed · Tavern/);
+  assert.doesNotMatch(row, /<p\b/);
+  assert.match(management(sending), /Last confirmed · Tavern/);
+  const retry = compact(sending, true);
+  assert.match(retry, /Unconfirmed · Retrying…/);
+  assert.doesNotMatch(retry, /Tavern/);
+  const pages = compact({
+    display: "showing",
+    title: "Letter",
+    page: 2,
+    pages: 4,
+  });
+  assert.match(pages, /Letter · Turn pages in Manage screens/);
+  assert.match(pages, /2\/4/);
+});
+
+function management(screen, preview = null, target = 1) {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "showing",
+    ...screen,
+  };
+  const second = { target: 2, phase: "connected", display: "blank" };
+  const state = createStore(() => ({
+    status: { ...first, target, screens: [first, second] },
+    preview,
+    preserved: [],
+  }));
+  return renderToStaticMarkup(
+    createElement(ScreenControls, {
+      open: true,
+      embedded: true,
+      controller: { state },
+      host: { code: "000714" },
+    }),
+  );
+}
+
+test("screen management keeps TV controls and live copy recovery without a presentation composer", () => {
+  const dialog = management({
+    sceneId: "lake",
+    title: "Lake",
+    variant: "live",
+  });
+  for (const label of [
+    "All screens",
+    "Add screen",
+    "Blank",
+    "Replace screen",
+    "Disconnect",
+    "Save as new scene",
+  ])
+    assert.ok(dialog.includes(label), label);
+  assert.doesNotMatch(
+    dialog,
+    /<textarea|<select|Prepare a scene|Quick message|Preview for screen/,
+  );
+});
+
+test("replace and disconnect are visible immediately for individual screens only", () => {
+  const single = management({ display: "blank" });
+  assert.match(single, /Replace screen/);
+  assert.match(single, /Disconnect/);
+  const disclosures = single.match(/<details\b.*?<\/details>/gs) ?? [];
+  assert.doesNotMatch(disclosures.join(""), /Replace screen|Disconnect/);
+  assert.doesNotMatch(management({}, null, 0), /Replace screen|Disconnect/);
+});
+
+test("the current handout can be paged without exposing the next private preview", () => {
+  const dialog = management(
+    { title: "Letter", page: 2, pages: 3 },
+    { source: { id: "door" }, title: "Door", text: "Private clue" },
+  );
+  assert.match(dialog, /Previous/);
+  assert.match(dialog, /Page 2 of 3/);
+  assert.match(dialog, /Next/);
+  assert.doesNotMatch(dialog, /Private clue|Private preview|Replace on Screen/);
+});
