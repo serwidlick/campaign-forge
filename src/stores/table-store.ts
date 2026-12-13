@@ -30,6 +30,8 @@ interface TableState {
   /** The table this machine hosts, or, as a GM at someone's table, theirs. */
   hosting: HostStatus | null;
   hostBusy: boolean;
+  remindBeforeHosting: boolean;
+  setBackupReminder: (enabled: boolean) => void;
 
   // ---- Player side ----
   found: FoundTable[];
@@ -75,7 +77,10 @@ interface TableState {
   /** Re-attach to a hosted or joined table after a reload. */
   restore: () => Promise<void>;
   /** Starts hosting, listed on the network unless `broadcast` is false. */
-  startHosting: (broadcast?: boolean) => Promise<void>;
+  startHosting: (
+    broadcast?: boolean,
+    backup?: "save" | "skip",
+  ) => Promise<void>;
   stopHosting: () => Promise<void>;
   refreshHost: () => Promise<void>;
   /** GM: show an element to every player, or clear with null. */
@@ -113,6 +118,16 @@ interface TableState {
 
   clearError: () => void;
   clearNotice: () => void;
+}
+
+const REMINDER_KEY = "cf.remindBeforeHosting";
+
+function loadBackupReminder() {
+  try {
+    return localStorage.getItem(REMINDER_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 const RETRY_MS = 3000;
@@ -332,6 +347,15 @@ export const useTableStore = create<TableState>((set, get) => {
     gamesShow: 0,
     hosting: null,
     hostBusy: false,
+    remindBeforeHosting: loadBackupReminder(),
+    setBackupReminder(enabled) {
+      set({ remindBeforeHosting: enabled });
+      try {
+        localStorage.setItem(REMINDER_KEY, enabled ? "1" : "0");
+      } catch {
+        // Keep the preference for this session if local storage is unavailable.
+      }
+    },
     found: [],
     pickedRoom: null,
     session: null,
@@ -359,9 +383,17 @@ export const useTableStore = create<TableState>((set, get) => {
       }
     },
 
-    async startHosting(broadcast = true) {
+    async startHosting(broadcast = true, backup) {
+      const { session, hosting, hostBusy, remindBeforeHosting } = get();
+      const { campaign, busy, backingUp, backUp } = useCampaignStore.getState();
+      if (session || hosting || hostBusy || !campaign || busy || backingUp)
+        return;
+      // "Continue & host" opens the Table panel. When reminders are on,
+      // wait there for an explicit choice before opening the LAN table.
+      if (remindBeforeHosting && !backup) return;
       set({ hostBusy: true, error: null });
       try {
+        if (backup === "save" && !(await backUp())) return;
         const hosting = await table.startHosting(broadcast);
         set({ hosting });
       } catch (err) {

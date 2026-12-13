@@ -59,6 +59,10 @@ interface CampaignState {
     action: "retry" | "discard",
   ) => Promise<void>;
   busy: boolean;
+  backingUp: boolean;
+  backupNotice: string | null;
+  /** True only after the ZIP has been saved for the current campaign. */
+  backUp: () => Promise<boolean>;
   error: string | null;
   /** Which view the bible screen opens on next time it mounts. The welcome
    *  screen's "Continue and host" sets it to "table" so the GM lands on the
@@ -369,6 +373,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     saveStates: {},
     unsavedSettings: [],
     busy: false,
+    backingUp: false,
+    backupNotice: null,
     error: null,
     landing: null,
 
@@ -457,12 +463,45 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }
     },
 
+    async backUp() {
+      const { campaign, busy, backingUp } = get();
+      if (!campaign || busy || backingUp) return false;
+      const stillOpen = () => {
+        const current = get().campaign;
+        return current?.id === campaign.id && current.path === campaign.path;
+      };
+      set({ backingUp: true, backupNotice: null });
+      try {
+        // Some platforms don't move focus when a button is clicked. Commit
+        // blur-only fields before draining the editor and settings queues.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) focused.blur();
+        if (!(await flushCampaignSaves())) {
+          set({ backupNotice: "Backup stopped. Resolve unsaved edits first." });
+          return false;
+        }
+        if (!stillOpen()) return false;
+        const path = await storage.backupCampaign();
+        if (!stillOpen()) return false;
+        set({
+          backupNotice: path ? `Backup saved to ${path}` : "Backup cancelled.",
+        });
+        return path !== null;
+      } catch (err) {
+        set({ backupNotice: `Backup failed. ${errorMessage(err)}` });
+        return false;
+      } finally {
+        set({ backingUp: false });
+      }
+    },
+
     closeCampaign() {
       // The Rust side keeps its state until another campaign is opened; that
       // is fine because every command checks the open campaign explicitly.
       failedWrites.clear();
       set({
         campaign: null,
+        backupNotice: null,
         elements: [],
         trash: [],
         selectedId: null,

@@ -7,6 +7,7 @@ Campaign Forge has two faces. The GM's is everything in this guide. The **player
 Nothing, until you share it.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
+- Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
 - On a shared **map**, each pin, route and territory has its own **Shared** checkbox, so a world map can go out without the hidden places on it.
 - Links are filtered. If a shared element mentions a private one, players see plain text where the link was, and the private element's name appears nowhere else.
 - Session **beats** stay private even when the session is shared.
@@ -40,7 +41,7 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 ## Hosting a table
 
-1. Press the **Table** tile (the radio) at the bottom of the sidebar and then **Start hosting**. Or, from the welcome screen, press **Continue & host** on a recent campaign: it opens the campaign and starts hosting (broadcast on the network) in one click.
+1. Press the **Table** tile (the radio) in the sidebar and then **Start hosting**. Or press **Continue & host** on a recent campaign to open it and start hosting with network broadcast enabled. If you enable [backup reminders](your-files.md#backups-and-cloud-drives), both routes let you choose **Back up and host** or **Host without backup** before anyone can join.
 2. Windows asks once whether to allow Campaign Forge on private networks. Say yes, or nobody can reach you.
 3. The panel shows a six-digit **join code** and your machine's addresses. Read the code out.
 4. **At the table** lists who has joined, with a green dot while they are connected.

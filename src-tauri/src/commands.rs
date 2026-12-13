@@ -49,6 +49,46 @@ pub fn open_campaign(
     Ok(meta)
 }
 
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn backup_campaign(app: AppHandle) -> CommandResult<Option<String>> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+
+    // The desktop host chooses a destination. No path comes from the webview
+    // and this command isn't available through the remote GM dispatcher.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let campaign = state.current_campaign().ok_or("No campaign is open")?;
+        let Some(file) = app
+            .dialog()
+            .file()
+            .set_title("Back up campaign")
+            .add_filter("ZIP archive", &["zip"])
+            .set_file_name(campaign.backup_file_name())
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut path = file.into_path().map_err(|e| e.to_string())?;
+        if path.extension().is_none() {
+            path.set_extension("zip");
+        }
+        state
+            .backup_campaign(&campaign, &path)
+            .map_err(to_command_error)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| format!("Backup was interrupted: {e}"))?
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn backup_campaign() -> CommandResult<Option<String>> {
+    Err("Back up on the computer that holds the campaign.".into())
+}
+
 /// For each path, whether a campaign still lives there. Aligned with the
 /// input so the welcome screen can flag moved or deleted folders.
 #[tauri::command]

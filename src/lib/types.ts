@@ -184,11 +184,16 @@ export const RESERVED_ELEMENT_KEYS = new Set([
   "version",
 ]);
 
-/** The kind-specific fields of an element, minus nulls and undefineds. */
+/** Keep a malformed null audience. Dropping it would publish a shared
+ * page to everyone on the next unrelated edit. */
 export function extraOf(e: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(e)) {
-    if (!RESERVED_ELEMENT_KEYS.has(k) && v !== undefined && v !== null) {
+    if (
+      !RESERVED_ELEMENT_KEYS.has(k) &&
+      v !== undefined &&
+      (v !== null || k === "audience")
+    ) {
       out[k] = v;
     }
   }

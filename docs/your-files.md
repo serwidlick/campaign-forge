@@ -85,7 +85,13 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 
 ## Backups and cloud drives
 
-Back up the folder like any other. Because every change is a small text file, it also suits git.
+On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
+
+Keep this archive private. It includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+
+To restore, extract the ZIP to a **new, empty folder**. From the welcome screen, open the folder containing `campaign.json`. Check your notes and assets there before replacing any files in the original. To recover one overwritten note, you can copy its text from the extracted Markdown file.
+
+For a reminder before each session, enable **Remind me to back up before hosting on this computer** in **Table**. This applies to all campaigns on that computer. **Continue & host** will pause at the Table panel. Choose **Back up and host** or **Host without backup**. If you cancel the save dialog or the backup fails, the table stays closed.
 
 You can keep the campaign folder in Dropbox, OneDrive, iCloud Drive or Google Drive. Edit on one machine at a time and let it finish syncing before switching. If a sync client creates a [conflicted copy](troubleshooting.md#the-folder-is-in-a-cloud-drive-and-i-see-a-conflicted-copy-file), reconcile the files before deleting or restoring that page.
 

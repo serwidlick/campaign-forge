@@ -26,6 +26,7 @@ export function matchesSharedDraft(
   const recipients = audienceOf(saved);
   return (
     saved.shared === true &&
+    recipients !== null &&
     content(saved.body) === content(body) &&
     recipients.length === audience.length &&
     recipients.every((id, index) => id === audience[index])

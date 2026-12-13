@@ -40,6 +40,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::create_campaign,
             commands::open_campaign,
+            commands::backup_campaign,
             commands::probe_campaigns,
             commands::get_campaign,
             commands::patch_campaign,

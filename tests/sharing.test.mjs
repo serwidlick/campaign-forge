@@ -81,6 +81,64 @@ test("first publication includes the private page's recipients and the latest te
   assert.ok(!("audience" in writes.at(-1)));
 });
 
+test("invalid audience fields block sharing and survive unrelated edits", async () => {
+  const { audienceOf } = await loadModule(
+    "/src/features/table/players-model.ts",
+  );
+  const { isShared } = await loadModule("/src/features/player/player-model.ts");
+  const { storage, store } = await loadModule("/tests/store-fixture.mjs");
+  const page = {
+    id: "letter",
+    name: "Letter",
+    tags: [],
+    links: [],
+    body: "Draft",
+    version: "v1",
+    shared: true,
+  };
+  const writes = [];
+  storage.saveElement = async ({ body, extra }) => {
+    const saved = { ...page, body, ...extra };
+    writes.push(saved);
+    return saved;
+  };
+  assert.deepEqual(audienceOf(page), []);
+  assert.deepEqual(audienceOf({ audience: [] }), []);
+  assert.deepEqual(audienceOf({ audience: ["a", "b"] }), ["a", "b"]);
+  for (const audience of [
+    null,
+    "a",
+    { id: "a" },
+    [false],
+    ["a", null],
+    ["a", 3],
+    ["a", ""],
+    [" ", "a"],
+    ["a", "two words"],
+  ]) {
+    const selected = { ...page, audience };
+    store.setState({ selected, selectedId: page.id });
+    await store.getState().saveElement(page.id, { body: "Updated" });
+    const saved = writes.at(-1);
+    assert.deepEqual(saved.audience, audience);
+    assert.equal(audienceOf(saved), null);
+    assert.equal(isShared(saved), false);
+    assert.equal(matchesSharedDraft(saved, "Updated", []), false);
+    assert.equal(matchesSharedDraft(saved, "Updated", ["a"]), false);
+  }
+  let repair;
+  await shareDraft(
+    (patch) => {
+      repair = patch;
+    },
+    isShared(store.getState().selected),
+    ["b"],
+    () => store.getState().saveElement(page.id, repair),
+  );
+  assert.equal(writes.at(-1).shared, false);
+  assert.deepEqual(writes.at(-1).audience, ["b"]);
+});
+
 test("the picker allows private selection and never removes the last restriction implicitly", async () => {
   const { AudiencePicker } = await loadModule(
     "/src/features/table/AudiencePicker.tsx",
@@ -102,6 +160,9 @@ test("the picker allows private selection and never removes the last restriction
   assert.doesNotMatch(render(true, ["a", "b"]), /disabled/);
   assert.doesNotMatch(render(true, ["removed"]), /Drop 1 removed/);
   assert.match(render(true, ["a", "removed"]), /Drop 1 removed/);
+  const invalid = render(false, null);
+  assert.match(invalid, /Invalid audience/);
+  assert.doesNotMatch(invalid, /checked|<strong>Everyone/);
 });
 test("the section indicator matches the host's heading rules", async () => {
   const { hasPlayersSection } = await loadModule(
