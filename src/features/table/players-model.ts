@@ -70,11 +70,20 @@ export function withoutDevice(
   );
 }
 
-/** The `audience` list on an element: player ids, empty for everyone. */
-export function audienceOf(element: Record<string, unknown>): string[] {
-  return Array.isArray(element.audience)
-    ? element.audience.filter((a): a is string => typeof a === "string")
-    : [];
+/** Match visible_to in table/share.rs. An empty list means everyone.
+ * A malformed restriction must be repaired before sharing. */
+export function audienceOf(element: Record<string, unknown>): string[] | null {
+  const ids = element.audience;
+  if (ids === undefined) return [];
+  if (!Array.isArray(ids)) return null;
+  return ids.every(
+    (id) =>
+      typeof id === "string" &&
+      id.length > 0 &&
+      !/[\p{White_Space}\p{Cc}]/u.test(id),
+  )
+    ? ids
+    : null;
 }
 
 /** "ab12-cd34-…", enough to tell devices apart by eye. */

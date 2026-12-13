@@ -95,7 +95,7 @@ export function ElementEditor({ element, panel }: Props) {
   const setConfirmingDelete = (on: boolean) =>
     setConfirmingFor(on ? element.id : null);
   const [linkMode, setLinkMode] = useState(false);
-  const shared = element.shared === true;
+  const shared = element.shared === true && audience !== null;
   const hosting = useTableStore((s) => s.hosting);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const showing = hosting?.spotlight === element.id;
@@ -155,6 +155,7 @@ export function ElementEditor({ element, panel }: Props) {
       await showToPlayers(null);
       return;
     }
+    if (audience === null) return;
     const body = pending.current.body ?? element.body;
     await shareDraft(queue, true, audience, flush);
     const state = useCampaignStore.getState();
@@ -337,12 +338,18 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void shareDraft(queue, !shared, audience, flush)}
+            disabled={audience === null}
+            onClick={() => {
+              if (audience !== null)
+                void shareDraft(queue, !shared, audience, flush);
+            }}
             aria-pressed={shared}
             title={
-              shared
-                ? "Players can see this. Click to make it private."
-                : "Private to you. Click to share it with players."
+              audience === null
+                ? "Choose recipients below before sharing."
+                : shared
+                  ? "Players can see this. Click to make it private."
+                  : "Private to you. Click to share it with players."
             }
             className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
               shared
@@ -353,7 +360,7 @@ export function ElementEditor({ element, panel }: Props) {
             {shared ? <Eye size={13} /> : <EyeOff size={13} />}
             {shared ? "Shared" : "Private"}
           </button>
-          {hosting && (
+          {hosting && (audience !== null || showing) && (
             <button
               type="button"
               onClick={() => void handleShow()}

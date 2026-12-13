@@ -11,6 +11,7 @@
  * comes from: the GM's own files (preview) or a GM's machine over the network.
  */
 import { storage, table } from "@/lib/tauri";
+import { audienceOf } from "@/features/table/players-model";
 import type {
   Element,
   ElementSummary,
@@ -46,7 +47,7 @@ export interface PlayerSource {
 }
 
 export function isShared(e: Record<string, unknown>): boolean {
-  return e.shared === true;
+  return e.shared === true && audienceOf(e) !== null;
 }
 
 /** The heading that marks the player-facing part of a body. */
