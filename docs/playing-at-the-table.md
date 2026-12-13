@@ -7,6 +7,7 @@ Campaign Forge has two faces. The GM's is everything in this guide. The **player
 Nothing, until you share it.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
+- Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
 - On a shared **map**, each pin, route and territory has its own **Shared** checkbox, so a world map can go out without the hidden places on it.
 - Links are filtered. If a shared element mentions a private one, players see plain text where the link was, and the private element's name appears nowhere else.
 - Session **beats** stay private even when the session is shared.

@@ -6,7 +6,8 @@
 //! - An element is visible only when its frontmatter has `shared: true`,
 //!   and, when it also lists an `audience` of player ids, only to those
 //!   players. A viewer with no player id (a browser, or the GM previewing as
-//!   anyone) sees elements with no audience.
+//!   anyone) sees elements with no audience. A malformed audience never
+//!   grants access, even when part of the list looks valid.
 //! - Links to elements that are not visible are turned back into plain text,
 //!   in bodies and in the derived `links` list, so private names never leak.
 //! - Maps keep only pins, routes and territories that are themselves
@@ -67,18 +68,31 @@ pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     if !is_shared(extra) {
         return false;
     }
-    let audience: Vec<&str> = extra
-        .get("audience")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    // Only a missing field or an explicitly empty list means everyone.
+    // Filtering malformed entries could turn a restriction into a broadcast.
+    let Some(value) = extra.get("audience") else {
+        return true;
+    };
+    let Some(audience) = value.as_array() else {
+        return false;
+    };
     if audience.is_empty() {
         return true;
     }
-    match viewer.and_then(|v| v.player_id) {
-        Some(id) => audience.contains(&id),
-        None => false,
+    let Some(player) = viewer.and_then(|v| v.player_id) else {
+        return false;
+    };
+    let mut included = false;
+    for entry in audience {
+        let Some(id) = entry.as_str() else {
+            return false;
+        };
+        if id.is_empty() || id.contains(char::is_whitespace) || id.contains(char::is_control) {
+            return false;
+        }
+        included |= id == player;
     }
+    included
 }
 
 /// Whether `extra` names the viewer as its `author`: their player id since
@@ -542,6 +556,83 @@ mod tests {
 
     fn visible(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn only_a_missing_or_empty_audience_shares_with_everyone() {
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let tam = Viewer {
+            name: "Tam",
+            player_id: Some(B),
+        };
+        let guest = Viewer {
+            name: "Mira",
+            player_id: None,
+        };
+        let mut extra = Extra::new();
+        extra.insert("shared".into(), json!(true));
+        assert!(visible_to(&extra, None));
+        extra.insert("audience".into(), json!([]));
+        assert!(visible_to(&extra, Some(&guest)));
+        extra.insert("audience".into(), json!([A]));
+        assert!(visible_to(&extra, Some(&mira)));
+        assert!(!visible_to(&extra, Some(&tam)));
+        assert!(!visible_to(&extra, Some(&guest)));
+        assert!(!visible_to(&extra, None));
+        extra.insert("audience".into(), json!([A, B]));
+        assert!(visible_to(&extra, Some(&tam)));
+
+        for invalid in [
+            json!(null),
+            json!(A),
+            json!({"id": A}),
+            json!([false]),
+            json!([A, null]),
+            json!([A, 3]),
+            json!([A, ""]),
+            json!([" ", A]),
+            json!([A, "two words"]),
+        ] {
+            extra.insert("audience".into(), invalid);
+            for viewer in [None, Some(&guest), Some(&mira), Some(&tam)] {
+                assert!(!visible_to(&extra, viewer), "{extra:?} {viewer:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_malformed_restriction_withdraws_the_handout_and_its_pdf() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = folder.path().to_str().unwrap().to_owned();
+        state.create_campaign(root, "Table".into(), None).unwrap();
+        let file = "assets/docs/letter.pdf";
+        let extra = json!({"shared": true, "audience": [A], "file": file});
+        let fields = serde_json::from_value(extra).unwrap();
+        let page = state
+            .create_element("document", "Letter", Some(fields))
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let viewer = Some(&mira);
+        assert!(shared_asset_paths(&state, viewer).unwrap().contains(file));
+        assert!(shared_asset_paths(&state, None).unwrap().is_empty());
+
+        // Simulate a hand edit before the watcher has sent a notification.
+        let path = folder.path().join(&page.meta.path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace(A, "null")).unwrap();
+        let edited = state.read_element(&page.meta.id).unwrap();
+        assert_eq!(edited.meta.extra["audience"], json!([null]));
+        assert!(shared_asset_paths(&state, viewer).unwrap().is_empty());
+        assert!(shared_summaries(&state, viewer).unwrap().is_empty());
+        let body = shared_element(&state, &page.meta.id, viewer).unwrap();
+        assert!(body.is_none());
     }
 
     #[test]
