@@ -192,6 +192,7 @@ export function HostPanel({
                   <input
                     type="checkbox"
                     checked={broadcast}
+                    disabled={hostBusy}
                     onChange={(e) => setBroadcast(e.target.checked)}
                     className="accent-ember-400"
                   />

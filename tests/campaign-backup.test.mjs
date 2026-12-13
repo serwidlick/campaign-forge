@@ -120,13 +120,20 @@ test("save conflicts, cancellation and archive errors stop hosting until an expl
 
 test("a pending backup never starts a table for another campaign", async (t) => {
   const host = t.mock.method(table, "startHosting", async () => ({}));
-  const archive = Promise.withResolvers();
-  t.mock.method(storage, "backupCampaign", () => archive.promise);
-  const running = rooms.getState().startHosting(true, "save");
-  await setImmediate();
-  campaign.setState({ campaign: { id: "a", path: "/restored" } });
-  archive.resolve("/backups/original.zip");
-  await running;
-  assert.equal(host.mock.callCount(), 0);
-  assert.equal(campaign.getState().backupNotice, null);
+  const save = t.mock.method(storage, "backupCampaign");
+  for (const other of [
+    { id: "a", path: "/restored" },
+    { id: "b", path: "/world" },
+  ]) {
+    campaign.setState({ campaign: { id: "a", path: "/world" } });
+    const archive = Promise.withResolvers();
+    save.mock.mockImplementation(() => archive.promise);
+    const running = rooms.getState().startHosting(true, "save");
+    await setImmediate();
+    campaign.setState({ campaign: other });
+    archive.resolve("/backups/original.zip");
+    await running;
+    assert.equal(host.mock.callCount(), 0);
+    assert.equal(campaign.getState().backupNotice, null);
+  }
 });

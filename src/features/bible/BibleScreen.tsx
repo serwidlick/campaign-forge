@@ -113,6 +113,7 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const hostBusy = useTableStore((s) => s.hostBusy);
   const stopHosting = useTableStore((s) => s.stopHosting);
   // A GM working from a second machine: the table is hosted elsewhere.
   const remoteGm = useTableStore((s) => s.session?.gm === true);
@@ -472,13 +473,18 @@ export function BibleScreen() {
             <header className="border-b border-ink-800 px-3 py-3">
               <button
                 type="button"
-                disabled={backingUp}
+                disabled={backingUp || hostBusy}
                 onClick={async () => {
                   if (remoteGm) {
                     void leaveTable();
                     return;
                   }
                   if (!(await flushCampaignSaves())) return;
+                  if (
+                    useTableStore.getState().hostBusy ||
+                    useCampaignStore.getState().backingUp
+                  )
+                    return;
                   void stopHosting();
                   closeCampaign();
                 }}
@@ -541,7 +547,7 @@ export function BibleScreen() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={backingUp}
+                  disabled={backingUp || hostBusy}
                   onClick={() => void backUp()}
                   title="Save a private ZIP of this campaign, including GM notes and deleted entries"
                 >

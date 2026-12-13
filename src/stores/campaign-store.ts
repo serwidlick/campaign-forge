@@ -466,6 +466,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     async backUp() {
       const { campaign, busy, backingUp } = get();
       if (!campaign || busy || backingUp) return false;
+      const stillOpen = () => {
+        const current = get().campaign;
+        return current?.id === campaign.id && current.path === campaign.path;
+      };
       set({ backingUp: true, backupNotice: null });
       try {
         // Some platforms don't move focus when a button is clicked. Commit
@@ -476,9 +480,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           set({ backupNotice: "Backup stopped. Resolve unsaved edits first." });
           return false;
         }
-        if (get().campaign?.path !== campaign.path) return false;
+        if (!stillOpen()) return false;
         const path = await storage.backupCampaign();
-        if (get().campaign?.path !== campaign.path) return false;
+        if (!stillOpen()) return false;
         set({
           backupNotice: path ? `Backup saved to ${path}` : "Backup cancelled.",
         });
