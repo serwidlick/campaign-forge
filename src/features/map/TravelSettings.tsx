@@ -1,7 +1,8 @@
-import { Plus, RotateCcw, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { SettingSaveControls } from "@/features/campaign/SettingSaveControls";
 import { useSettingWriter } from "@/features/campaign/use-setting-writer";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -14,8 +15,6 @@ import {
 
 const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none focus:border-ember-500";
-
-const AUTOSAVE_MS = 500;
 
 /**
  * Edits the campaign's travel paces. Lives under a map's toolbar but the
@@ -30,38 +29,17 @@ export function TravelSettingsPanel({
   onClose: () => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign);
-  const saveTravel = useSettingWriter("travel", campaign);
+  const writer = useSettingWriter<TravelSettings>("travel", campaign);
   const initial = useMemo(() => travelOf(campaign), [campaign]);
 
   const [draft, setDraft] = useState<TravelSettings>(initial);
   const latest = useRef(initial);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirty = useRef(false);
 
   function update(fn: (t: TravelSettings) => TravelSettings) {
     latest.current = fn(latest.current);
     setDraft(latest.current);
-    dirty.current = true;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(flush, AUTOSAVE_MS);
+    writer.queue(latest.current);
   }
-
-  function flush() {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current) return;
-    dirty.current = false;
-    saveTravel(latest.current);
-  }
-
-  // Flush on unmount so closing the panel never loses an edit.
-  const flushRef = useRef(flush);
-  useEffect(() => {
-    flushRef.current = flush;
-  });
-  useEffect(() => () => flushRef.current(), []);
 
   return (
     <div className="border-t border-ink-800 px-3 py-3">
@@ -78,9 +56,7 @@ export function TravelSettingsPanel({
             maps are scaled in ({unit}). Every measurement and route uses these.
           </p>
         </div>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-          <X size={14} />
-        </Button>
+        <SettingSaveControls writer={writer} onClose={onClose} />
       </div>
 
       <ul className="space-y-1">
