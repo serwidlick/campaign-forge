@@ -3,8 +3,6 @@ dist
 src-tauri/target
 src-tauri/gen
 pnpm-lock.yaml
-# vendored by `graphify install --project`, overwritten on upgrade
-.claude/skills/graphify
 src-tauri/web/marked.umd.js
 src-tauri/web/nacl-fast.min.js
 src-tauri/web/purify.min.js
