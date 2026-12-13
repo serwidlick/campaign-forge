@@ -62,6 +62,9 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const startHosting = useTableStore((s) => s.startHosting);
+  const remind = useTableStore((s) => s.remindBeforeHosting);
+  const setReminder = useTableStore((s) => s.setBackupReminder);
+  const backingUp = useCampaignStore((s) => s.backingUp);
   // Whether the next table is listed on the network from the start.
   const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
@@ -189,6 +192,7 @@ export function HostPanel({
                   <input
                     type="checkbox"
                     checked={broadcast}
+                    disabled={hostBusy}
                     onChange={(e) => setBroadcast(e.target.checked)}
                     className="accent-ember-400"
                   />
@@ -201,13 +205,43 @@ export function HostPanel({
                 </p>
               </div>
             )}
+            {!remote && inTauri && (
+              <label className="flex items-center gap-2 text-sm text-ink-300">
+                <input
+                  type="checkbox"
+                  checked={remind}
+                  disabled={hostBusy || backingUp}
+                  onChange={(e) => setReminder(e.target.checked)}
+                  className="accent-ember-400"
+                />
+                Remind me to back up before hosting on this computer
+              </label>
+            )}
             <div className="flex flex-wrap gap-2">
               {!remote && (
                 <Button
-                  onClick={() => void startHosting(broadcast)}
-                  disabled={hostBusy}
+                  onClick={() =>
+                    void startHosting(broadcast, remind ? "save" : undefined)
+                  }
+                  disabled={hostBusy || backingUp}
                 >
-                  <Radio size={16} /> {hostBusy ? "Starting…" : "Start hosting"}
+                  <Radio size={16} />
+                  {hostBusy
+                    ? backingUp
+                      ? "Backing up…"
+                      : "Starting…"
+                    : remind
+                      ? "Back up and host"
+                      : "Start hosting"}
+                </Button>
+              )}
+              {!remote && remind && (
+                <Button
+                  variant="ghost"
+                  onClick={() => void startHosting(broadcast, "skip")}
+                  disabled={hostBusy || backingUp}
+                >
+                  Host without backup
                 </Button>
               )}
               <Button variant="ghost" onClick={onPreview}>

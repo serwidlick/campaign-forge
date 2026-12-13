@@ -1,0 +1,226 @@
+//! Private desktop backups. Keep the ZIP outside the campaign and publish
+//! it only after the whole folder has been copied successfully.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use tempfile::NamedTempFile;
+use walkdir::WalkDir;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+use super::{AppState, CampaignMeta, StorageError, campaign::CAMPAIGN_FILE, slug::slugify};
+
+impl CampaignMeta {
+    pub fn backup_file_name(&self) -> String {
+        let name = slugify(&self.name);
+        let date = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+        format!("{name}-{date}.zip")
+    }
+}
+
+impl AppState {
+    pub fn backup_campaign(
+        &self,
+        campaign: &CampaignMeta,
+        destination: &Path,
+    ) -> Result<(), StorageError> {
+        let current = self
+            .current_campaign()
+            .ok_or(StorageError::NoCampaignOpen)?;
+        if current.id != campaign.id || current.path != campaign.path {
+            return Err(StorageError::InvalidInput(
+                "The open campaign changed.".into(),
+            ));
+        }
+        let version = self.version();
+        let root = Path::new(&campaign.path);
+        let archive = build_archive(root, destination, &campaign.id)
+            .map_err(|e| StorageError::io(destination, e))?;
+        // Don't block the editor or a live table on a large asset copy.
+        if self.version() != version {
+            return Err(StorageError::InvalidInput(
+                "Campaign changed during backup. Try again.".into(),
+            ));
+        }
+        archive
+            .persist_noclobber(destination)
+            .map_err(|e| StorageError::io(destination, e.error))?;
+        Ok(())
+    }
+}
+
+#[derive(PartialEq)]
+struct Entry {
+    directory: bool,
+    size: u64,
+    modified: SystemTime,
+}
+
+// Check the file list twice to catch edits by other apps as well as our own.
+fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
+    let mut entries = BTreeMap::new();
+    for item in WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| e.file_name() != ".git")
+    {
+        let item = item?;
+        let path = item.path();
+        let meta = fs::symlink_metadata(path)?;
+        // A directory junction on Windows may look like a regular folder.
+        if !(meta.is_file() || meta.is_dir()) || path.canonicalize()? != path {
+            return Err(io::Error::other(format!(
+                "Cannot back up a link or special file: {}",
+                path.display()
+            )));
+        }
+        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+        if relative.to_str().is_none()
+            || (cfg!(unix) && item.file_name().to_string_lossy().contains('\\'))
+        {
+            return Err(io::Error::other(format!(
+                "Cannot store this name in a ZIP: {}",
+                path.display()
+            )));
+        }
+        entries.insert(
+            relative.to_owned(),
+            Entry {
+                directory: meta.is_dir(),
+                size: meta.len(),
+                modified: meta.modified()?,
+            },
+        );
+    }
+    Ok(entries)
+}
+
+fn build_archive(root: &Path, destination: &Path, campaign_id: &str) -> io::Result<NamedTempFile> {
+    let root = root.canonicalize()?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| io::Error::other("Choose a folder."))?
+        .canonicalize()?;
+    if parent.starts_with(&root) {
+        return Err(io::Error::other("Choose a folder outside the campaign."));
+    }
+    if !destination
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+        || destination.try_exists()?
+    {
+        return Err(io::Error::other("Choose a new .zip filename."));
+    }
+
+    let entries = contents(&root)?;
+    let meta: CampaignMeta = serde_json::from_reader(File::open(root.join(CAMPAIGN_FILE))?)?;
+    if meta.id != campaign_id {
+        return Err(io::Error::other("The campaign folder changed."));
+    }
+    let mut temp = NamedTempFile::new_in(parent)?;
+    let mut zip = ZipWriter::new(temp.as_file_mut());
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (path, entry) in &entries {
+        if entry.directory {
+            zip.add_directory_from_path(path, options)?;
+        } else {
+            let mut file = File::open(root.join(path))?;
+            zip.start_file_from_path(path, options.large_file(entry.size >= u32::MAX as u64))?;
+            if io::copy(&mut file, &mut zip)? != entry.size {
+                return Err(io::Error::other("File changed during backup. Try again."));
+            }
+        }
+    }
+    zip.finish()?.sync_all()?;
+    if contents(&root)? != entries {
+        return Err(io::Error::other(
+            "Campaign files changed during backup. Try again.",
+        ));
+    }
+    Ok(temp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (tempfile::TempDir, AppState, CampaignMeta) {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = temp.path().join("original");
+        let campaign = state
+            .create_campaign(root.to_str().unwrap().into(), "The Sea".into(), None)
+            .unwrap();
+        (temp, state, campaign)
+    }
+
+    #[test]
+    fn extracted_archive_opens_as_a_campaign_with_private_files_and_stable_ids() {
+        let (temp, state, campaign) = setup();
+        let root = Path::new(&campaign.path);
+        let page = state.create_element("note", "GM notes", None).unwrap();
+        for name in [
+            "assets/maps/coast.png",
+            "conversations/chat.json",
+            ".trash/note/gone.md",
+            ".git/config",
+        ] {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, [0, 1, 255]).unwrap();
+        }
+        let path = temp.path().join(campaign.backup_file_name());
+        state.backup_campaign(&campaign, &path).unwrap();
+        let restored = temp.path().join("restored");
+        let mut archive = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        archive.extract(&restored).unwrap();
+        assert!(!restored.join(".git").exists());
+        for name in [
+            "assets/maps/coast.png",
+            "conversations/chat.json",
+            ".trash/note/gone.md",
+        ] {
+            assert_eq!(fs::read(restored.join(name)).unwrap(), [0, 1, 255]);
+        }
+        let opened = state
+            .open_campaign(restored.to_str().unwrap().into())
+            .unwrap();
+        assert_eq!(opened.id, campaign.id);
+        let original = state.read_element(&page.meta.id).unwrap();
+        assert_eq!(original.meta.name, "GM notes");
+    }
+
+    #[test]
+    fn rejects_nested_or_existing_files_and_campaign_switches() {
+        let (temp, state, campaign) = setup();
+        let nested = Path::new(&campaign.path).join("elements/backup.zip");
+        assert!(state.backup_campaign(&campaign, &nested).is_err());
+        assert!(!nested.exists());
+        let existing = temp.path().join("existing.zip");
+        fs::write(&existing, "old backup").unwrap();
+        assert!(state.backup_campaign(&campaign, &existing).is_err());
+        assert_eq!(fs::read_to_string(existing).unwrap(), "old backup");
+        let other = temp.path().join("other");
+        state
+            .create_campaign(other.to_str().unwrap().into(), "Other".into(), None)
+            .unwrap();
+        let output = temp.path().join("new.zip");
+        assert!(state.backup_campaign(&campaign, &output).is_err());
+        assert!(!output.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_links_to_files_outside_the_campaign() {
+        let (temp, state, campaign) = setup();
+        let private = temp.path().join("private");
+        fs::write(&private, "outside").unwrap();
+        std::os::unix::fs::symlink(private, Path::new(&campaign.path).join("link")).unwrap();
+        let output = temp.path().join("backup.zip");
+        assert!(state.backup_campaign(&campaign, &output).is_err());
+        assert!(!output.exists());
+    }
+}

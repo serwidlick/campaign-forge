@@ -41,7 +41,7 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 ## Hosting a table
 
-1. Press the **Table** tile (the radio) at the bottom of the sidebar and then **Start hosting**. Or, from the welcome screen, press **Continue & host** on a recent campaign: it opens the campaign and starts hosting (broadcast on the network) in one click.
+1. Press the **Table** tile (the radio) in the sidebar and then **Start hosting**. Or press **Continue & host** on a recent campaign to open it and start hosting with network broadcast enabled. If you enable [backup reminders](your-files.md#backups-and-cloud-drives), both routes let you choose **Back up and host** or **Host without backup** before anyone can join.
 2. Windows asks once whether to allow Campaign Forge on private networks. Say yes, or nobody can reach you.
 3. The panel shows a six-digit **join code** and your machine's addresses. Read the code out.
 4. **At the table** lists who has joined, with a green dot while they are connected.

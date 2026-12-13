@@ -17,7 +17,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import { inTauri, type PickedFile } from "./platform";
+import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
   ChatAck,
@@ -224,6 +224,13 @@ export const storage = {
 
   openCampaign(path: string) {
     return call<CampaignMeta>("open_campaign", { path });
+  },
+
+  /** The native save dialog and the archive both belong to this computer. */
+  async backupCampaign() {
+    if (!inTauri || isMobile || remoteGm)
+      throw new Error("Back up on the computer that holds the campaign.");
+    return ipc<string | null>("backup_campaign");
   },
 
   /** For each path, whether a campaign folder still exists there. */
