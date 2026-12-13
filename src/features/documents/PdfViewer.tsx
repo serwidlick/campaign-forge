@@ -27,6 +27,7 @@ export function PdfViewer({
   const key = `${scope}:${path}`;
   const [state, setState] = useState<{
     key: string;
+    load: AssetLoader;
     url: string | null;
     error: string | null;
   } | null>(null);
@@ -34,14 +35,15 @@ export function PdfViewer({
 
   useEffect(() => {
     let cancelled = false;
-    cachedAssetUrl(key, () => load(path), "application/pdf")
+    cachedAssetUrl(scope, path, load, "application/pdf")
       .then((url) => {
-        if (!cancelled) setState({ key, url, error: null });
+        if (!cancelled) setState({ key, load, url, error: null });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setState({
             key,
+            load,
             url: null,
             error: err instanceof Error ? err.message : String(err),
           });
@@ -50,7 +52,7 @@ export function PdfViewer({
     return () => {
       cancelled = true;
     };
-  }, [key, path, load]);
+  }, [key, scope, path, load]);
 
   // Escape leaves full screen. Keys pressed while the PDF itself has focus
   // stay inside the viewer's frame, so the exit button is always shown too.
@@ -63,7 +65,7 @@ export function PdfViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen]);
 
-  const current = state?.key === key ? state : null;
+  const current = state?.key === key && state.load === load ? state : null;
 
   return (
     // The outer box keeps its place in the layout while the viewer is away.

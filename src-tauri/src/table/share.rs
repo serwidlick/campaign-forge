@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod handout;
 pub mod roster;
+pub(crate) mod scene;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ pub struct Viewer<'a> {
 
 /// Shared, and either for everyone or for this viewer's player.
 pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
-    if !is_shared(extra) {
+    if !is_shared(extra) || scene::protected(extra) {
         return false;
     }
     // Only a missing field or an explicitly empty list means everyone.
@@ -218,7 +219,18 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
         return Err(DUPLICATE.into());
     }
     let source = source.ok_or("Choose a page shared with everyone.")?;
-    let title = source.meta.name;
+    project_handout(&(campaign.id, campaign.path), &source, &pages)
+}
+
+/// Scene layers share one live scan. Use the identical redactions, link
+/// visibility rules and proof as a standalone handout.
+fn project_handout(
+    campaign: &(String, String),
+    source: &Element,
+    pages: &HashMap<String, Option<(String, bool)>>,
+) -> Result<ScreenHandout, String> {
+    const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
+    let title = source.meta.name.clone();
     if title.chars().count() > 160 {
         return Err("Choose a page with a title of 160 characters or fewer.".into());
     }
@@ -242,10 +254,10 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     // Storage versions cover the exact file, including all audience fields.
     // Only targets in the selected section can invalidate this approval.
     let approval = serde_json::to_vec(&(
-        campaign.id,
-        campaign.path,
-        id,
-        source.version,
+        &campaign.0,
+        &campaign.1,
+        &source.meta.id,
+        &source.version,
         references,
         &title,
         &text,
@@ -520,6 +532,23 @@ fn is_players_heading(text: &str) -> bool {
 }
 
 fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
+    if kind != "map" {
+        for key in ["image", "pins", "routes", "territories"] {
+            extra.remove(key);
+        }
+    }
+    if kind != "document" {
+        extra.remove("file");
+    }
+    for key in ["file", "image", "portrait"] {
+        if extra.get(key).and_then(Value::as_str).is_some_and(|path| {
+            path.replace('\\', "/")
+                .to_ascii_lowercase()
+                .starts_with("assets/screen/")
+        }) {
+            extra.remove(key);
+        }
+    }
     match kind {
         "map" => {
             for key in ["pins", "routes", "territories"] {

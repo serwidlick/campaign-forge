@@ -14,6 +14,7 @@
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
 //! POST /api/screen/pair                 request GM approval for one display
 //! POST /api/screen/poll                 acknowledge and refresh the presentation
+//! POST /api/screen/frame                fetch only this TV's approved pixels
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -21,6 +22,7 @@
 //!
 //! POST /api/gm/call {command, args}     a GM's device: run any storage command
 //! GET  /api/gm/assets/{*path}           a GM's device: any asset
+//! POST /api/gm/preview-asset            a GM's device: an asset as seen by a player
 //! POST /api/gm/upload/{kind}?id&name    a GM's device: import a file's bytes
 //! ```
 //!
@@ -854,6 +856,7 @@ pub async fn start(
         .route("/games/{file}", get(games_module))
         .route("/api/gm/call", post(gm_call))
         .route("/api/gm/assets/{*path}", get(gm_asset))
+        .route("/api/gm/preview-asset", post(gm_preview_asset))
         .route("/api/gm/upload/{kind}", post(gm_upload))
         .route("/gm", get(gm_page))
         .route("/gm/", get(gm_page))
@@ -1644,19 +1647,110 @@ async fn element(
     }
 }
 
+/// Keep the permission, byte-alias and post-read checks identical for
+/// seated players and both local and remote GM previews.
+fn shared_asset(
+    state: &AppState,
+    path: &str,
+    viewer: Option<&Viewer<'_>>,
+) -> Result<Vec<u8>, ApiError> {
+    let denied = || ApiError(StatusCode::NOT_FOUND, "not shared".to_owned());
+    let allowed = || {
+        share::shared_asset_paths(state, viewer)
+            .map(|paths| paths.contains(path))
+            .map_err(storage_error)
+    };
+    if !allowed()? {
+        return Err(denied());
+    }
+    let bytes = crate::storage::scenes::read_player_asset(state, path).map_err(|_| denied())?;
+    share::scene::check_player_asset(state, viewer, &bytes).map_err(|_| denied())?;
+    if !allowed()? {
+        return Err(denied());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn preview_asset(
+    state: &AppState,
+    path: &str,
+    player_id: Option<&str>,
+) -> Result<Vec<u8>, ApiError> {
+    let registry = players::load(state);
+    let viewer = player_id
+        .and_then(|id| players::find_by_id(&registry, id))
+        .map(|p| Viewer {
+            name: &p.name,
+            player_id: Some(&p.id),
+        });
+    shared_asset(state, path, viewer.as_ref())
+}
+
 async fn asset(
     State(s): State<Served>,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
+    serve_asset(s, headers, AssetRequest::Seat(path)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssetPreview {
+    path: String,
+    player_id: Option<String>,
+}
+
+async fn gm_preview_asset(
+    State(s): State<Served>,
+    headers: HeaderMap,
+    Json(input): Json<AssetPreview>,
+) -> Result<Response, ApiError> {
+    serve_asset(s, headers, AssetRequest::Preview(input)).await
+}
+
+enum AssetRequest {
+    Seat(String),
+    Preview(AssetPreview),
+}
+
+async fn serve_asset(
+    s: Served,
+    headers: HeaderMap,
+    request: AssetRequest,
+) -> Result<Response, ApiError> {
     let who = authed(&s, &headers)?;
-    let state = s.app.state::<AppState>();
-    let allowed = share::shared_asset_paths(&state, Some(&who.viewer())).map_err(storage_error)?;
-    if !allowed.contains(&path) {
-        return Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned()));
+    let preview = matches!(request, AssetRequest::Preview(_));
+    if preview {
+        who.require_gm()?;
     }
-    let bytes = state.read_asset(&path).map_err(storage_error)?;
-    Ok(([(header::CONTENT_TYPE, content_type_of(&path))], bytes).into_response())
+    tokio::task::spawn_blocking(move || {
+        let state = s.app.state::<AppState>();
+        let (path, bytes) = match &request {
+            AssetRequest::Preview(input) => (
+                &input.path,
+                preview_asset(&state, &input.path, input.player_id.as_deref())?,
+            ),
+            AssetRequest::Seat(path) => (path, shared_asset(&state, path, Some(&who.viewer()))?),
+        };
+        let current = authorize(&s, bearer(&headers), false)?;
+        if preview {
+            current.require_gm()?;
+        }
+        if current.epoch != who.epoch {
+            return Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned()));
+        }
+        Ok((
+            [
+                (header::CONTENT_TYPE, content_type_of(path)),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response())
+    })
+    .await
+    .map_err(|_| poisoned())?
 }
 
 fn content_type_of(path: &str) -> &'static str {
@@ -1697,6 +1791,9 @@ async fn gm_call(
     who.require_gm()?;
     if req.command == "table_screen" {
         return screen::remote(s, &headers, who, req.args).await;
+    }
+    if req.command == "scene_command" {
+        return screen::remote_library(s, &headers, who, req.args).await;
     }
     gm::call(&s.app, &req.command, req.args).await.map(Json)
 }
@@ -1814,6 +1911,50 @@ mod tests {
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, last))
+    }
+
+    #[test]
+    fn asset_preview_uses_the_selected_player_and_checks_private_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(dir.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let registry = serde_json::from_value::<Vec<players::PlayerRecord>>(json!([
+            { "id":id, "name":"Mira" }
+        ]))
+        .unwrap();
+        players::save(&state, &registry).unwrap();
+        let path = "assets/portrait.png";
+        let original = dir.path().join(path);
+        std::fs::create_dir_all(dir.path().join("assets/screen")).unwrap();
+        std::fs::write(&original, b"portrait").unwrap();
+        let extra = json!({"shared": true, "audience": [id], "portrait": path});
+        state
+            .create_element(
+                "character",
+                "Mira",
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap();
+
+        assert!(preview_asset(&state, path, None).is_err());
+        assert!(preview_asset(&state, path, Some("unknown")).is_err());
+        assert_eq!(
+            preview_asset(&state, path, Some(id)).ok(),
+            Some(b"portrait".to_vec())
+        );
+        let viewer = Viewer {
+            name: "Mira",
+            player_id: Some(id),
+        };
+        assert!(shared_asset(&state, path, Some(&viewer)).is_ok());
+
+        std::fs::copy(&original, dir.path().join("assets/screen/private.png")).unwrap();
+        assert!(state.read_asset(path).is_ok()); // The GM's unrestricted view still works.
+        assert!(preview_asset(&state, path, Some(id)).is_err());
+        assert!(shared_asset(&state, path, Some(&viewer)).is_err());
     }
 
     #[test]

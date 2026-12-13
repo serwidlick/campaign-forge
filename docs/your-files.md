@@ -21,11 +21,18 @@ my-campaign/
     maps/sword-coast.png      map images
     images/ivel.png           element pictures
     docs/players-handbook.pdf documents
+    screen/<id>.png           private originals for screens (PNG or JPEG)
+  screen-media/
+    <id>.md                   picture name and screen approval
+  scenes/
+    lantern-inn-<id>.md       private layout and GM notes
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
     location/old-mill.md      recently deleted elements, kept 30 days
 ```
+
+[Scenes](playing-at-the-table.md#prepare-and-switch-scenes) reference campaign pages and screen pictures by ID. Keep all three screen folders together when moving a campaign. Pairings, rendered frames and unsaved live versions exist only while hosting. Save a live layout if you want to use it next time.
 
 File names come from the element's name when it is created and do not change on rename; links use the id, not the name, so nothing breaks. The kind comes from the `type` line in the file, not from the folder it sits in: to turn a journal entry into an encounter, change its kind in the app (the kind label above the name), which rewrites `type` and moves the file, or edit the `type` line yourself.
 

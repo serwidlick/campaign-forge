@@ -6,12 +6,22 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+declare global {
+  interface Window {
+    /** Available only on Android, for immersive display mode and remote Back. */
+    campaignForgeDisplay?: {
+      postMessage(mode: "pairing" | "display" | "lobby" | "exit"): void;
+      onmessage: (() => void) | null;
+    };
+  }
+}
+
 export const inTauri: boolean =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /**
  * The phone and tablet build, decided when the bundle is made. It is the
- * player app only: it joins a GM's table and shows the player view. There
+ * companion app, joining a GM's table as a player or display. There
  * is no campaign folder to open, no hosting, no assistant and no updater.
  */
 export const isMobile: boolean =

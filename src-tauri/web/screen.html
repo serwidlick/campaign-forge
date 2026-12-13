@@ -138,6 +138,51 @@
         font-size: clamp(26px, 6.5vmin, 150px);
         text-align: center;
       }
+      #picture,
+      #picture img,
+      #picture canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #0e0f13;
+      }
+      #pointer {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: clamp(22px, 3.2vmin, 52px);
+        aspect-ratio: 1;
+        border: max(3px, 0.38vmin) solid #ffca50;
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 2px #17120b,
+          inset 0 0 0 2px #17120b,
+          0 0 12px #0008;
+        pointer-events: none;
+        z-index: 1;
+      }
+      #pointer.smooth {
+        transition: transform 38ms linear;
+      }
+      #motionChoice {
+        display: flex;
+        align-items: center;
+        gap: 0.5em;
+        margin: 1em 0 0;
+        font-size: 0.85rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      #smooth {
+        width: 1.15em;
+        height: 1.15em;
+        padding: 0;
+        margin: 0;
+        accent-color: var(--gold);
+        font: inherit;
+      }
       /* Each overflow column is one page. Let the browser wrap text and
          keep whole lines together, including on a change to full screen. */
       #pages {
@@ -206,9 +251,12 @@
               pattern="[0-9]{6}"
               maxlength="6"
               required
-              autofocus
             />
             <p id="error" role="alert" hidden></p>
+            <label id="motionChoice" hidden>
+              <input id="smooth" type="checkbox" />
+              Smooth live movement
+            </label>
             <button type="submit">Connect</button>
           </form>
         </div>
@@ -230,290 +278,9 @@
         </div>
         <div id="count"></div>
       </article>
+      <div id="picture" hidden></div>
+      <div id="pointer" aria-hidden="true" hidden></div>
     </main>
-    <script>
-      "use strict";
-      const byId = (id) => document.getElementById(id);
-      const code = byId("code");
-      const display = byId("display");
-      const pages = byId("pages");
-      const requestLimit = 7000;
-      const displayLimit = 15000;
-      let session = null;
-      let request = null;
-      let timeout, lease;
-
-      function show(view) {
-        byId("lobby").hidden = view !== "join" && view !== "status";
-        for (const id of ["join", "status", "idle", "display"]) {
-          byId(id).hidden = view !== id;
-        }
-        byId("screenName").textContent =
-          view === "idle" ? session.label + " connected" : "";
-        if (display.hidden) {
-          clearTimeout(lease);
-          byId("title").textContent = "";
-          byId("text").textContent = "";
-          byId("count").textContent = "";
-        }
-      }
-
-      function showStatus(heading, hint, phrase = "", retry = false) {
-        show("status");
-        byId("heading").textContent = heading;
-        byId("hint").textContent = hint;
-        byId("phrase").textContent = phrase;
-        byId("phrase").hidden = !phrase;
-        byId("back").hidden = !retry;
-      }
-
-      function cancel() {
-        clearTimeout(timeout);
-        request?.abort();
-        request = null;
-      }
-
-      function reset(message = "") {
-        cancel();
-        session = null;
-        show("join");
-        code.value = "";
-        byId("heading").textContent = "";
-        byId("phrase").textContent = "";
-        byId("error").hidden = !message;
-        byId("error").textContent = message;
-        code.focus();
-      }
-
-      function interrupted() {
-        cancel();
-        if (!session) return reset("Could not reach the table. Try again.");
-        session.ack = null;
-        showStatus(
-          "Reconnecting…",
-          "Check that this screen is on the same network as the GM.",
-          "",
-          true,
-        );
-        if (navigator.onLine && !document.hidden)
-          timeout = setTimeout(poll, 2000);
-      }
-
-      function post(action, body, signal, token) {
-        const headers = { "Content-Type": "application/json" };
-        if (token) headers.Authorization = "Bearer " + token;
-        return fetch("/api/screen/" + action, {
-          method: "POST",
-          credentials: "omit",
-          cache: "no-store",
-          referrerPolicy: "same-origin",
-          redirect: "error",
-          mode: "same-origin",
-          headers,
-          signal,
-          body: JSON.stringify(body),
-        });
-      }
-
-      // A suspended browser can deliver the response before its timeout
-      // callback. Check the original request clock again before drawing.
-      function begin() {
-        cancel();
-        request = new AbortController();
-        timeout = setTimeout(interrupted, requestLimit);
-        return request;
-      }
-
-      document
-        .querySelector("form")
-        .addEventListener("submit", async (event) => {
-          event.preventDefault();
-          if (request || session || !/^[0-9]{6}$/.test(code.value)) return;
-          const attempt = begin();
-          const started = performance.now();
-          const value = code.value;
-          code.value = "";
-          showStatus("Connecting…", "Checking the room code.");
-          try {
-            const response = await post(
-              "pair",
-              { code: value },
-              attempt.signal,
-            );
-            const data = await response.json();
-            if (request !== attempt) return;
-            if (performance.now() - started >= requestLimit)
-              return interrupted();
-            if (!response.ok)
-              return reset(
-                data.error || "Pairing is closed. Ask the GM to try again.",
-              );
-            if (!data.token || !data.phrase) return interrupted();
-            if (!Number.isSafeInteger(data.target) || data.target < 1)
-              return reset(
-                "Could not identify this screen. Ask the GM to pair again.",
-              );
-            session = {
-              token: data.token,
-              phrase: data.phrase,
-              label: "Screen " + data.target,
-              ack: null,
-              pages: 1,
-              revision: -1,
-            };
-            waiting();
-            poll();
-          } catch {
-            if (request === attempt) interrupted();
-          }
-        });
-
-      function waiting() {
-        showStatus(
-          session.label,
-          "Waiting for the GM to check this phrase and allow this screen.",
-          session.phrase,
-        );
-      }
-
-      function paginate() {
-        display.classList.remove("single");
-        const width = pages.getBoundingClientRect().width;
-        const total = Math.round(pages.scrollWidth / width);
-        if (!width || !pages.clientHeight || total < 1 || total > 10000) {
-          throw new Error("Cannot fit the presentation");
-        }
-        const page = Math.min(total, Math.max(1, session.page));
-        session.pages = total;
-        pages.scrollLeft = (page - 1) * width;
-        display.classList.toggle("single", total === 1);
-        byId("count").textContent = total > 1 ? page + " / " + total : "";
-      }
-
-      function render(data, started) {
-        if (data.state === "pending") {
-          session.pages = 1;
-          waiting();
-          return;
-        }
-        session.phrase = "";
-        byId("phrase").textContent = "";
-        if (data.state === "blank") {
-          session.pages = 1;
-          show("idle");
-          return;
-        }
-        if (data.state !== "present" || typeof data.text !== "string") {
-          throw new Error("Unknown screen state");
-        }
-        clearTimeout(lease);
-        lease = setTimeout(
-          interrupted,
-          started + displayLimit - performance.now(),
-        );
-        if (session.ack === data.revision) return;
-        show("display");
-        const message = data.message === true;
-        display.classList.toggle("message", message);
-        byId("title").hidden = message || !data.title;
-        byId("title").textContent = data.title || "";
-        byId("text").textContent = data.text;
-        session.page = Number.isInteger(data.page) ? data.page : 1;
-        paginate();
-      }
-
-      async function poll() {
-        if (!session || document.hidden) return;
-        const attempt = begin();
-        const started = performance.now();
-        try {
-          const { token, ack, pages } = session;
-          const response = await post(
-            "poll",
-            { ack, pages },
-            attempt.signal,
-            token,
-          );
-          if (request !== attempt) return;
-          if (response.status === 410)
-            return reset("Hosting ended. Ask the GM to connect again.");
-          if (response.status === 401)
-            return reset("Pairing expired. Ask the GM to connect again.");
-          // The handout changed during validation. Discard the old frame
-          // and retry once without an acknowledgement or long-poll wait.
-          if (response.status === 409 && ack !== null) {
-            session.ack = null;
-            show("idle");
-            return poll();
-          }
-          if (!response.ok) return interrupted();
-          const data = await response.json();
-          if (request !== attempt) return;
-          const revision = data.revision;
-          if (
-            performance.now() - started >= requestLimit ||
-            !Number.isSafeInteger(revision) ||
-            revision < session.revision
-          ) {
-            return interrupted();
-          }
-          session.revision = revision;
-          if (data.state === "closed") {
-            reset(data.reason || "Screen disconnected.");
-            // The display is already empty. Don't block pairing on this receipt.
-            const receipt = new AbortController();
-            const stop = setTimeout(() => receipt.abort(), requestLimit);
-            post("poll", { ack: revision, pages: 1 }, receipt.signal, token)
-              .catch(() => {})
-              .finally(() => clearTimeout(stop));
-            return;
-          }
-          render(data, started);
-          // Wait for a paint before confirming the GM's command.
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              if (request !== attempt) return;
-              if (performance.now() - started >= displayLimit)
-                return interrupted();
-              session.ack = revision;
-              poll();
-            }),
-          );
-        } catch {
-          if (request === attempt) interrupted();
-        }
-      }
-
-      byId("back").addEventListener("click", () => reset());
-      const expand = byId("expand");
-      expand.hidden = !document.fullscreenEnabled;
-      expand.addEventListener("click", async () => {
-        try {
-          await document.documentElement.requestFullscreen();
-        } catch {
-          expand.hidden = true;
-        }
-      });
-      document.addEventListener("fullscreenchange", () => {
-        expand.hidden = !!document.fullscreenElement;
-      });
-      window.addEventListener("resize", () => {
-        if (display.hidden) return;
-        cancel();
-        session.ack = null;
-        try {
-          paginate();
-          timeout = setTimeout(poll, 120);
-        } catch {
-          interrupted();
-        }
-      });
-      window.addEventListener("offline", interrupted);
-      window.addEventListener("online", poll);
-      window.addEventListener("pagehide", () => reset());
-      document.addEventListener("visibilitychange", () => {
-        if (session || request) document.hidden ? interrupted() : poll();
-      });
-    </script>
+    <!-- screen-receiver -->
   </body>
 </html>

@@ -20,6 +20,50 @@ fn expired_pairings_never_authorise_a_late_approval() {
 }
 
 #[test]
+fn explicit_leave_wakes_pending_polls_and_releases_a_closing_screen() {
+    let now = Instant::now();
+    let mut screen = Session::new(now);
+    screen.phase = Phase::Pending;
+    screen.token = Some("tv".into());
+    screen.apply(Action::Allow, None, now).unwrap();
+    screen.lease = Some(now + LEASE);
+    screen.apply(Action::Disconnect, None, now).unwrap();
+    let waiting = screen.changed.subscribe();
+    let leave = Poll {
+        leave: true,
+        pages: 1,
+        ..Default::default()
+    };
+    assert!(screen.acknowledge("unknown", &leave, now).is_err());
+    assert!(!waiting.has_changed().unwrap());
+    assert!(!screen.acknowledge("tv", &leave, now).unwrap());
+    assert!(waiting.has_changed().unwrap());
+    assert!(screen.lease.is_none());
+    screen.apply(Action::Open, None, now).unwrap();
+}
+
+#[test]
+fn only_the_active_display_can_confirm_a_clear_after_lease_expiry() {
+    let now = Instant::now();
+    let mut screen = Session::new(now);
+    screen.phase = Phase::Pending;
+    screen.token = Some("tv".into());
+    screen.apply(Action::Allow, None, now).unwrap();
+    screen.lease = Some(now + LEASE);
+    screen.expire(now + LEASE);
+    let leave = Poll {
+        leave: true,
+        pages: 1,
+        ..Default::default()
+    };
+    assert!(screen.acknowledge("other", &leave, now + LEASE).is_err());
+    assert!(screen.expired);
+    assert!(!screen.acknowledge("tv", &leave, now + LEASE).unwrap());
+    assert!(screen.phase == Phase::Idle);
+    assert!(!screen.expired);
+}
+
+#[test]
 fn no_clear_receipt_means_no_replacement_until_expiry() {
     let now = Instant::now();
     let mut screen = Session::new(now);
@@ -36,6 +80,7 @@ fn no_clear_receipt_means_no_replacement_until_expiry() {
             &Poll {
                 ack: Some(old),
                 pages: 1,
+                ..Default::default()
             },
             now,
         )
@@ -74,7 +119,8 @@ fn blank_wins_over_an_in_flight_render_and_a_delayed_receipt() {
                 "tv",
                 &Poll {
                     ack: Some(old),
-                    pages: 10
+                    pages: 10,
+                    ..Default::default()
                 },
                 now
             )
@@ -91,7 +137,8 @@ fn blank_wins_over_an_in_flight_render_and_a_delayed_receipt() {
                 "tv",
                 &Poll {
                     ack: Some(screen.revision),
-                    pages: 1
+                    pages: 1,
+                    ..Default::default()
                 },
                 now
             )
@@ -113,6 +160,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     screen.phase = Phase::Connected;
     screen.token = Some("tv".into());
     screen.item = Some(Presentation {
+        picture: None,
         source: None,
         fingerprint: "one".into(),
         owner: None,
@@ -129,6 +177,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
             &Poll {
                 ack: Some(rev),
                 pages: 2,
+                ..Default::default()
             },
             later,
         )
@@ -142,6 +191,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
                 &Poll {
                     ack: None,
                     pages: 1,
+                    ..Default::default()
                 },
                 retry,
             )
@@ -154,6 +204,64 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     assert_eq!(screen.summary(1).display, "clearing");
     screen.expire(later + LEASE + Duration::from_secs(12));
     assert_eq!(screen.summary(1).display, "expired");
+}
+
+#[test]
+fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    tv.token = Some("tv".into());
+    let picture = Presentation {
+        picture: Some(Arc::new(Picture {
+            geometry: share::scene::Geometry::default(),
+            thumbnail: String::new(),
+            scene: serde_json::from_value(json!({
+                "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
+            }))
+            .unwrap(),
+            variant: None,
+            digest: String::new(),
+            png: Bytes::new(),
+        })),
+        source: None,
+        fingerprint: String::new(),
+        owner: None,
+        title: String::new(),
+        text: String::new(),
+    };
+    tv.present(&picture, false, now);
+    tv.sent = Some(tv.revision);
+    tv.ack = tv.sent;
+    tv.lease = Some(now + LEASE);
+    tv.next_check = Some(now + POLL);
+    let mut request = Poll {
+        ack: tv.ack,
+        pointer_seq: Some(0),
+        dimensions: Some([1280, 720]),
+        ..Default::default()
+    };
+    tv.set_pointer(Some([0.25, 0.75]), now);
+    assert_eq!(tv.pointer_wait(&request, now), Duration::ZERO);
+    assert!(tv.pointer_reply("other", &request, now).is_none());
+    assert!(tv.pointer_reply("tv", &request, now).is_some());
+    assert!(tv.pointer_reply("tv", &request, now + POLL).is_none());
+    assert_eq!(tv.next_check, Some(now + POLL));
+    assert_eq!(tv.lease, Some(now + LEASE));
+    tv.next_check = Some(now + LEASE + POLL);
+    assert!(tv.pointer_reply("tv", &request, now + LEASE).is_none());
+    request.pointer_seq = Some(1);
+    assert!(tv.pointer_reply("tv", &request, now).is_none());
+    assert_eq!(tv.pointer_wait(&request, now), Duration::from_secs(2));
+
+    tv.present(&picture, true, now + Duration::from_secs(1));
+    assert_eq!(tv.pointer.json(), json!({"seq":1,"point":[0.25,0.75]}));
+    assert!(tv.pointer_reply("tv", &request, now).is_none());
+    tv.expire(now + Duration::from_secs(2));
+    assert_eq!(tv.pointer.json(), json!({"seq":2,"point":null}));
+    tv.set_pointer(Some([0.2, 0.1]), now);
+    tv.present(&picture, false, now);
+    assert_eq!(tv.pointer.json(), json!({"seq":0,"point":null}));
 }
 
 #[test]
@@ -207,6 +315,7 @@ fn a_late_show_cannot_commit_after_its_deadline_or_a_recovery_read() {
     assert!(hub.displays.lock().unwrap().slots[0].item.is_none());
     let cancel = || send("cancelShow", revision, None, Instant::now()).unwrap();
     let recovered = cancel();
+    assert_eq!(recovered.cancelled_revision, Some(revision));
     assert_eq!(recovered.current.revision, revision + 1);
     assert!(send("show", revision, Some(&proof), Instant::now()).is_err());
     assert!(hub.displays.lock().unwrap().slots[0].item.is_none());
@@ -221,8 +330,20 @@ fn a_late_show_cannot_commit_after_its_deadline_or_a_recovery_read() {
     )
     .unwrap();
     assert_eq!(cancel().current.revision, fresh.current.revision);
-    let frame = hub.refresh(&state, "tv", Instant::now()).unwrap();
+    assert_eq!(cancel().cancelled_revision, None);
+    let (frame, png) = hub
+        .refresh(
+            &state,
+            "tv",
+            Instant::now(),
+            &Poll {
+                inline_frame: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert_eq!(frame["text"], "A clue");
+    assert!(png.is_none());
     assert!(hub.displays.lock().unwrap().slots[0].next_check.is_some());
 }
 

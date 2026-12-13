@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
 
+import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type {
   ScreenRequest,
@@ -8,11 +9,7 @@ import type {
   ScreenSummary,
 } from "@/lib/types";
 
-import { audienceOf } from "./players-model";
-
-export function publicHandout(element: Record<string, unknown>): boolean {
-  return element.shared === true && audienceOf(element)?.length === 0;
-}
+import { createLivePointer } from "./live-pointer";
 
 export function displayLabel(
   status: Pick<ScreenSummary, "phase" | "display">,
@@ -60,21 +57,36 @@ export function nextScreen(status: ScreenStatus) {
 }
 
 type Preview = NonNullable<ScreenStatus["preview"]> & { source: ScreenSource };
-type Command = Exclude<ScreenRequest, { action: "status" | "cancelShow" }>;
+type Command = Exclude<
+  ScreenRequest,
+  { action: "status" | "cancelShow" | "pointer" }
+>;
 type Intent =
-  | { action: Exclude<Command["action"], "preview" | "page" | "disconnect"> }
+  | {
+      action: Exclude<
+        Command["action"],
+        "preview" | "page" | "disconnect" | "editLive" | "updateLive"
+      >;
+    }
   | { action: "disconnect"; replace?: boolean }
   | { action: "preview"; source: ScreenSource }
   | { action: "page"; page: number };
 
 interface ScreenState {
   status: ScreenStatus | null;
-  draft: ScreenSource | null;
+  liveEdit: {
+    origin: Scene;
+    confirmed: Scene;
+    proof: string;
+    pointer: boolean;
+  } | null;
   preview: Preview | null;
-  busy: Command["action"] | "select" | null;
+  busy: Command["action"] | "select" | "preserve" | null;
   uncertain: boolean;
   checkPreviousScreen: boolean;
   previousTargets: number[];
+  /** Live copies already saved from Scenes or Manage screens. */
+  preserved: string[];
   error: string | null;
 }
 
@@ -113,18 +125,13 @@ function previousScreenWarnings(current: ScreenState, status: ScreenStatus) {
 
 // Release the polling and command guards even when the browser never gets a
 // response. A late result cannot win the race or start a deferred Show.
-function watchdog() {
+function watchdog(
+  message = "The host was slow to respond. Check the screen before trying again.",
+  timeout = 6000,
+) {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            "The host was slow to respond. Check the screen before trying again.",
-          ),
-        ),
-      6000,
-    );
+    timer = setTimeout(() => reject(new Error(message)), timeout);
   });
   return {
     wait: <T>(work: Promise<T>) => Promise.race([work, deadline]),
@@ -140,19 +147,43 @@ export function createScreenController(
 ) {
   const state = createStore<ScreenState>(() => ({
     status: null,
-    draft: null,
+    liveEdit: null,
     preview: null,
     busy: null,
     uncertain: false,
     checkPreviousScreen: false,
     previousTargets: [],
+    preserved: [],
     error: null,
   }));
   let generation = 0;
   let polling = false;
   let replacing = false;
+  let queued: Scene | null = null;
   let cancelShow: Extract<ScreenRequest, { action: "cancelShow" }> | null =
     null;
+
+  const pointer = createLivePointer(send);
+  state.subscribe(({ liveEdit, status }, previous) => {
+    if (liveEdit === previous.liveEdit) return;
+    pointer.bind(
+      liveEdit && status
+        ? {
+            epoch: status.epoch,
+            target: status.target,
+            revision: status.revision,
+            proof: liveEdit.proof,
+          }
+        : null,
+      !!liveEdit?.pointer,
+    );
+  });
+
+  function togglePointer() {
+    const { liveEdit } = state.getState();
+    if (liveEdit)
+      state.setState({ liveEdit: { ...liveEdit, pointer: !liveEdit.pointer } });
+  }
 
   async function select(seen: ScreenStatus, choice: number | "add") {
     const { status, busy, uncertain } = state.getState();
@@ -174,7 +205,7 @@ export function createScreenController(
     )
       return;
     invalidate();
-    state.setState({ busy: "select", preview: null, draft: null, error: null });
+    state.setState({ busy: "select", preview: null, error: null });
     await read({ target, add: choice === "add" });
   }
 
@@ -213,7 +244,13 @@ export function createScreenController(
       const last = current.status;
       if (last && sameTarget(last, status) && last.revision > status.revision)
         throw new Error("Screen status is out of date.");
-      const changed = !last || !sameRevision(last, status);
+      const changed =
+        !last ||
+        !sameRevision(last, status) ||
+        ((!!current.preview?.source.scene || !!current.liveEdit) &&
+          displaySizes(last) !== displaySizes(status));
+      const lostLink =
+        current.liveEdit && (changed || status.display !== "showing");
       // Only reopen for the immediately following clear or expiry. A new
       // session, another GM's action or a failed poll cancels replacement.
       const reopen =
@@ -228,14 +265,20 @@ export function createScreenController(
         busy: null,
         uncertain: false,
         ...previousScreenWarnings(current, status),
+        preserved:
+          last?.epoch === status.epoch
+            ? current.preserved.filter((id) =>
+                status.screens?.some((s) => s.variant === id),
+              )
+            : [],
         ...(changed && {
           preview: null,
           error: recovering ? current.error : null,
         }),
-        // A changed roster or another GM's action invalidates approval,
-        // but it must not discard the message still being composed here.
-        ...((status.phase !== "connected" || status.epoch !== last?.epoch) && {
-          draft: null,
+        ...(lostLink && {
+          liveEdit: null,
+          error:
+            "Live editing stopped because the screen changed. Your draft is private.",
         }),
       });
       if (
@@ -248,7 +291,16 @@ export function createScreenController(
     } catch {
       if (ticket === generation) {
         replacing = false;
-        state.setState({ busy: null, uncertain: true, preview: null });
+        state.setState({
+          busy: null,
+          uncertain: true,
+          preview: null,
+          liveEdit: null,
+          ...(state.getState().liveEdit && {
+            error:
+              "Live editing stopped because the connection was interrupted. Check the screen before editing live again.",
+          }),
+        });
       }
     } finally {
       timer.stop();
@@ -261,10 +313,30 @@ export function createScreenController(
     await read();
   }
 
+  // A pairing request may already be waiting on another slot. Resume that
+  // handshake instead of issuing another code or replacing a connected TV.
+  async function connect() {
+    const { status } = state.getState();
+    if (!status) return;
+    const waiting = status.screens?.find(
+      (s) => s.phase === "pairing" || s.phase === "pending",
+    );
+    if (waiting) {
+      if (waiting.target !== status.target)
+        await select(status, waiting.target);
+    } else if (status.phase === "idle" && status.target !== 0) {
+      await run(status, { action: "open" });
+    } else {
+      await select(status, "add");
+    }
+  }
+
   function invalidate() {
     generation++;
     polling = false;
     replacing = false;
+    queued = null;
+    if (state.getState().liveEdit) state.setState({ liveEdit: null });
   }
 
   function closePanel() {
@@ -276,7 +348,7 @@ export function createScreenController(
       invalidate();
       state.setState({ busy: null });
     }
-    state.setState({ preview: null, draft: null });
+    state.setState({ preview: null });
   }
 
   async function run(seen: ScreenStatus, intent: Intent) {
@@ -338,14 +410,12 @@ export function createScreenController(
         ...previousScreenWarnings(state.getState(), next),
         busy: null,
         uncertain: false,
-        ...((action === "show" ||
-          action === "blank" ||
-          action === "disconnect") && { draft: null }),
         preview:
           action === "preview" && output
             ? { ...output, source: intent.source }
             : null,
       });
+      return next;
     } catch (err) {
       if (ticket !== generation) return;
       replacing = false;
@@ -356,5 +426,284 @@ export function createScreenController(
     }
   }
 
-  return { state, poll, select, run, invalidate, closePanel };
+  async function live(seen: ScreenStatus, screen: ScreenSummary) {
+    const timer = watchdog();
+    try {
+      const reply = await timer.wait(
+        send({
+          action: "editLive",
+          epoch: seen.epoch,
+          target: screen.target,
+          revision: screen.revision,
+        }),
+      );
+      const latest = state.getState().status;
+      if (
+        !reply.live ||
+        reply.epoch !== seen.epoch ||
+        reply.target !== screen.target ||
+        reply.revision !== screen.revision ||
+        latest?.epoch !== seen.epoch ||
+        !latest.screens?.some(
+          (s) =>
+            s.target === screen.target &&
+            s.revision === screen.revision &&
+            s.display === "showing",
+        )
+      )
+        throw new Error(
+          "The live picture changed. Check the screen and try again.",
+        );
+      return reply.live;
+    } finally {
+      timer.stop();
+    }
+  }
+
+  // The GM must explicitly enter live editing on a confirmed screen. Merely
+  // opening the same scene from the library never grants a live link.
+  async function startLive(
+    seen: ScreenStatus,
+    open: (scene: Scene) => Promise<boolean>,
+  ) {
+    const ticket = generation;
+    function current() {
+      const { status, busy, uncertain, liveEdit } = state.getState();
+      return (
+        ticket === generation &&
+        !busy &&
+        !liveEdit &&
+        !uncertain &&
+        status?.display === "showing" &&
+        sameRevision(seen, status) &&
+        displaySizes(seen) === displaySizes(status)
+      );
+    }
+    if (!current()) return;
+    const timer = watchdog();
+    try {
+      const reply = await timer.wait(
+        send({
+          action: "editLive",
+          epoch: seen.epoch,
+          target: seen.target,
+          revision: seen.revision,
+        }),
+      );
+      if (
+        !current() ||
+        !sameRevision(seen, reply) ||
+        displaySizes(seen) !== displaySizes(reply) ||
+        !reply.live
+      )
+        throw new Error("The screen changed while loading the live scene.");
+      if (!reply.liveProof)
+        throw new Error("Update the table host to enable live editing.");
+      if (!(await open(reply.live))) return;
+      if (!current())
+        throw new Error("The screen changed. This draft is private.");
+      invalidate();
+      state.setState({
+        liveEdit: {
+          origin: reply.live,
+          confirmed: reply.live,
+          proof: reply.liveProof,
+          pointer: false,
+        },
+        error: null,
+        preview: null,
+      });
+      return reply.live;
+    } finally {
+      timer.stop();
+    }
+  }
+
+  function stopLive(origin?: Scene) {
+    const { liveEdit, busy } = state.getState();
+    if (!liveEdit || (origin && liveEdit.origin !== origin)) return;
+    invalidate();
+    if (busy === "updateLive") {
+      // The host may already have sent the last frame. Reconcile its revision
+      // before another command and retire any render still racing this stop.
+      state.setState({ busy: null, uncertain: true });
+      void poll();
+    }
+  }
+
+  // One request in flight, one replaceable draft. Send the first pointer
+  // movement immediately and the latest as soon as the TV confirms paint.
+  // Never flush/blur the text input or trail a long drag with a frame backlog.
+  async function updateLive(origin: Scene, scene: Scene) {
+    const { liveEdit, status, busy, uncertain } = state.getState();
+    if (!liveEdit || liveEdit.origin !== origin || !status || uncertain) return;
+    if (scene.id !== origin.id) {
+      stopLive(origin);
+      return;
+    }
+    if (busy === "updateLive") {
+      queued = scene;
+      return;
+    }
+    if (busy || samePicture(scene, liveEdit.confirmed)) return;
+    // A scene name is GM-only. An unfinished rename must not interrupt a
+    // drag or mark the blank name in the editor as saved on the host.
+    const outgoing = scene.name.trim()
+      ? scene
+      : { ...scene, name: liveEdit.confirmed.name };
+    const ticket = ++generation;
+    polling = false;
+    const { epoch, target, revision } = status;
+    const timer = watchdog(
+      "Live edit unconfirmed. Check the TV before resuming.",
+      9000,
+    );
+    cancelShow = { action: "cancelShow", epoch, target, revision };
+    state.setState({ busy: "updateLive", error: null, preview: null });
+    try {
+      const { liveProof, ...next } = await timer.wait(
+        send({
+          action: "updateLive",
+          epoch,
+          target,
+          revision,
+          proof: liveEdit.proof,
+          scene: outgoing,
+        }),
+      );
+      if (ticket !== generation) return;
+      if (
+        !sameTarget(next, status) ||
+        next.revision <= revision ||
+        next.display !== "showing" ||
+        !liveProof
+      )
+        throw new Error("The screen did not confirm this edit. Check the TV.");
+      cancelShow = null;
+      const latest = queued;
+      queued = null;
+      state.setState({
+        busy: null,
+        status: next,
+        liveEdit: {
+          origin,
+          confirmed: outgoing,
+          proof: liveProof,
+          pointer: !!state.getState().liveEdit?.pointer,
+        },
+        ...previousScreenWarnings(state.getState(), next),
+      });
+      if (latest) void updateLive(origin, latest);
+    } catch (err) {
+      if (ticket !== generation) return;
+      queued = null;
+      state.setState({
+        busy: null,
+        liveEdit: null,
+        uncertain: true,
+        error: "Live editing stopped. " + errorMessage(err),
+      });
+      await poll();
+    } finally {
+      timer.stop();
+    }
+  }
+
+  // The scene editor and screen controls can both replace this frame.
+  // Hold their shared command guard through the read AND the disk write.
+  async function preserve(
+    seen: ScreenStatus,
+    screen: ScreenSummary,
+    save: (scene: NonNullable<ScreenStatus["live"]>) => Promise<boolean>,
+  ) {
+    const { status, busy, uncertain } = state.getState();
+    const variant = screen.variant;
+    if (!status || busy || uncertain || !variant || !sameRevision(seen, status))
+      return;
+    invalidate();
+    const ticket = generation;
+    state.setState({ busy: "preserve", error: null });
+    let timer: ReturnType<typeof watchdog> | undefined;
+    try {
+      const copy = await live(seen, screen);
+      if (ticket !== generation) return;
+      timer = watchdog(
+        "Save unconfirmed. Check the scene library before trying again or replacing the live copy.",
+        20000,
+      );
+      if (!(await timer.wait(save(copy))))
+        throw new Error(
+          "Could not save the live copy. Try again before replacing it.",
+        );
+      if (ticket === generation)
+        state.setState(({ preserved }) => ({
+          preserved: [...new Set([...preserved, variant])],
+        }));
+    } catch (err) {
+      if (ticket === generation) state.setState({ error: errorMessage(err) });
+    } finally {
+      timer?.stop();
+      if (ticket === generation) state.setState({ busy: null });
+    }
+  }
+
+  // An emergency Blank must not wait for a target selection, render or save.
+  async function blank(seen: ScreenStatus, target: number) {
+    if (target === seen.target) return run(seen, { action: "blank" });
+    const revision =
+      target === 0
+        ? seen.groupRevision
+        : seen.screens?.find((s) => s.target === target)?.revision;
+    if (revision === undefined || state.getState().status?.epoch !== seen.epoch)
+      return;
+    const timer = watchdog();
+    if (!target || seen.target === 0) {
+      invalidate();
+      state.setState({ busy: null, preview: null, uncertain: true });
+    }
+    try {
+      await timer.wait(
+        send({ action: "blank", epoch: seen.epoch, revision, target }),
+      );
+    } catch (err) {
+      state.setState({
+        error: errorMessage(err),
+        uncertain: true,
+        preview: null,
+      });
+    } finally {
+      timer.stop();
+      await poll();
+    }
+  }
+
+  return {
+    state,
+    poll,
+    select,
+    connect,
+    run,
+    live,
+    startLive,
+    stopLive,
+    togglePointer,
+    point: pointer.move,
+    updateLive,
+    preserve,
+    blank,
+    invalidate,
+    closePanel,
+  };
+}
+
+function displaySizes(status: ScreenStatus) {
+  return JSON.stringify(
+    status.screens
+      ?.filter(
+        (s) =>
+          s.phase === "connected" &&
+          (!status.target || s.target === status.target),
+      )
+      .map((s) => s.dimensions),
+  );
 }

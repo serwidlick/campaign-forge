@@ -11,6 +11,7 @@ mod client;
 mod discovery;
 mod gm;
 pub mod players;
+mod receiver;
 mod server;
 pub mod share;
 
@@ -32,6 +33,7 @@ pub use server::{Player, TableChange};
 pub struct TableState {
     host: Mutex<Option<Host>>,
     client: Mutex<Option<client::Session>>,
+    receiver: receiver::Receiver,
     browser: Mutex<Option<discovery::Browser>>,
 }
 
@@ -475,6 +477,17 @@ pub async fn table_screen(
     server::screen::control(app, hub, None, input).await
 }
 
+/// Private scene preparation is also available with no table running.
+#[tauri::command]
+pub async fn scene_command(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: Value,
+) -> CommandResult<Value> {
+    let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
+    server::screen::library(app, hub, None, input).await
+}
+
 // ---- Messages (the hosting window) ------------------------------------------
 
 fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option<Host>>> {
@@ -638,6 +651,29 @@ pub fn table_discover_stop(table: State<'_, TableState>) -> CommandResult<()> {
 
 // ---- Joining --------------------------------------------------------------
 
+/// A display uses its own approval and never joins as a player or GM.
+#[tauri::command]
+pub async fn table_screen_request(
+    table: State<'_, TableState>,
+    address: String,
+    endpoints: Option<Vec<std::net::SocketAddr>>,
+    action: receiver::Action,
+    body: Value,
+    token: Option<String>,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = table
+        .receiver
+        .request(
+            &address,
+            endpoints.as_deref().unwrap_or_default(),
+            action,
+            body,
+            token.as_deref(),
+        )
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub async fn table_join(
     table: State<'_, TableState>,
@@ -789,6 +825,30 @@ pub async fn table_gm_asset(
     path: String,
 ) -> CommandResult<tauri::ipc::Response> {
     let bytes = session(&table)?.gm_asset(&path).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Player preview transfers binary assets directly, including large PDFs.
+#[tauri::command]
+pub async fn read_shared_asset(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    path: String,
+    player_id: Option<String>,
+    remote: bool,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = if remote {
+        session(&table)?
+            .gm_preview_asset(&path, player_id.as_deref())
+            .await?
+    } else {
+        tokio::task::spawn_blocking(move || {
+            server::preview_asset(&app.state::<AppState>(), &path, player_id.as_deref())
+                .map_err(|e| e.1)
+        })
+        .await
+        .map_err(|_| "Could not preview this asset.")??
+    };
     Ok(tauri::ipc::Response::new(bytes))
 }
 

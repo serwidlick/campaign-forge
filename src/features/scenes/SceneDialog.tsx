@@ -1,0 +1,52 @@
+import { X } from "lucide-react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+
+export function SceneDialog({
+  title,
+  close,
+  children,
+  wide = false,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    node
+      .querySelector<HTMLInputElement>("[data-scene-focus]")
+      ?.focus({ preventScroll: true });
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={title}
+      onKeyDown={(event) => event.stopPropagation()}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      className={
+        "m-auto max-h-[90dvh] space-y-4 overflow-auto overscroll-contain rounded-xl border border-ink-700 bg-ink-900 p-5 text-sm text-ink-200 shadow-xl backdrop:bg-black/60 " +
+        (wide ? "w-[min(92vw,84rem)]" : "w-[min(92vw,30rem)]")
+      }
+    >
+      <header className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-ink-100">{title}</h2>
+        <button
+          aria-label="Close"
+          type="button"
+          onClick={close}
+          className="rounded p-1 hover:bg-ink-700"
+        >
+          <X size={16} />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
+}

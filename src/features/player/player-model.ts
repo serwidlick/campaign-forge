@@ -83,7 +83,7 @@ export function localPreviewSource(
   return {
     elements: sharedElements,
     readElement: (id) => storage.readSharedElement(id, as?.id),
-    readAsset: (path) => storage.readAsset(path),
+    readAsset: (path) => storage.readSharedAsset(path, as?.id),
     playerName: as?.name,
     playerId: as?.id,
     players,

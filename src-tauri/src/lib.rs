@@ -17,7 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build());
 
-    // The mobile app is for players only: it never picks a folder, never
+    // The mobile app is for players and displays. It never picks a folder, never
     // calls the assistant and updates through the store it came from.
     #[cfg(desktop)]
     let builder = builder
@@ -71,15 +71,18 @@ pub fn run() {
             commands::delete_conversation,
             commands::list_shared_elements,
             commands::read_shared_element,
+            table::read_shared_asset,
             table::table_start_hosting,
             table::table_stop_hosting,
             table::table_host_status,
             table::table_screen,
+            table::scene_command,
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,
             table::table_discover,
             table::table_discover_stop,
+            table::table_screen_request,
             table::table_join,
             table::table_leave,
             table::table_session,

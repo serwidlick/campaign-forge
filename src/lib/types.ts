@@ -3,6 +3,8 @@
  * `src-tauri/src/storage/model.rs`. Keep the two in sync.
  */
 
+import type { Scene } from "@/features/scenes/model";
+
 export interface CampaignMeta {
   id: string;
   name: string;
@@ -112,6 +114,7 @@ export interface SaveElementInput {
 /** Payload of the `campaign-files-changed` event: edits made outside this
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
+  scenesChanged?: boolean;
   elementIds: string[];
   listChanged: boolean;
   campaignChanged: boolean;
@@ -408,7 +411,7 @@ export interface DeviceIdentity {
 }
 
 export type ScreenSource =
-  { id: string; message?: never } | { message: string; id?: never };
+  { id: string; scene?: never } | { scene: Scene; id?: never };
 
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
@@ -421,10 +424,18 @@ export type ScreenRequest = { target?: number } & (
       | ({ action: "preview" } & ScreenSource)
       | ({ action: "show"; proof: string } & ScreenSource)
       | { action: "page"; page: number }
+      | { action: "editLive" }
+      | { action: "pointer"; point: [number, number] | null; proof: string }
+      | { action: "updateLive"; scene: Scene; proof: string }
     ))
 );
 
 export interface ScreenSummary {
+  dimensions?: [number, number] | null;
+  sceneId?: string | null;
+  variant?: string | null;
+  lastConfirmed?: string | null;
+  failed?: boolean;
   target: number;
   revision: number;
   phase: "idle" | "pairing" | "pending" | "connected" | "closing";
@@ -442,6 +453,7 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  groupRevision?: number;
   epoch: string;
   phrase: string | null;
   /** Older hosts manage just one TV and do not advertise other targets. */
@@ -449,7 +461,18 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
   screens?: ScreenSummary[];
   expiredTargets?: number[];
   /** Only the controller asking for a preview gets its private copy. */
-  preview?: { title: string; text: string; wholeBody: boolean; proof: string };
+  preview?: {
+    title: string;
+    text: string;
+    wholeBody: boolean;
+    proof: string;
+    data?: string;
+    current?: Record<number, string>;
+  };
+  live?: Scene;
+  /** GM-only permission for the next edit of this particular display revision. */
+  liveProof?: string;
+  cancelledRevision?: number;
 }
 
 export interface HostStatus {

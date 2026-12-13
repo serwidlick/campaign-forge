@@ -69,12 +69,6 @@ export function HostPanel({
   const hosting = useTableStore((s) => s.hosting);
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
-  const startHosting = useTableStore((s) => s.startHosting);
-  const remind = useTableStore((s) => s.remindBeforeHosting);
-  const setReminder = useTableStore((s) => s.setBackupReminder);
-  const backingUp = useCampaignStore((s) => s.backingUp);
-  // Whether the next table is listed on the network from the start.
-  const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
   const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
@@ -129,7 +123,7 @@ export function HostPanel({
         </div>
         {hosting && (
           <Button variant="ghost" size="sm" onClick={onScreen}>
-            <Monitor size={14} /> Screen
+            <Monitor size={14} /> Manage screens
           </Button>
         )}
         <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
@@ -153,89 +147,7 @@ export function HostPanel({
         )}
 
         {!hosting ? (
-          <section className="space-y-4">
-            {remote && (
-              <p className="text-sm text-amber-200/90">
-                The hosting machine has not answered with the table's status
-                yet. If it stopped hosting, this device is back to the welcome
-                screen in a moment.
-              </p>
-            )}
-            <p className="text-sm text-ink-300">
-              {sharedCount === 0
-                ? "Nothing is shared yet. Players would join an empty table; mark some elements as Shared first."
-                : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
-            </p>
-            {!remote && (
-              <div>
-                <label className="flex items-center gap-2 text-sm text-ink-300">
-                  <input
-                    type="checkbox"
-                    checked={broadcast}
-                    disabled={hostBusy}
-                    onChange={(e) => setBroadcast(e.target.checked)}
-                    className="accent-ember-400"
-                  />
-                  Broadcast this table on the network
-                </label>
-                <p className="mt-1 text-xs text-ink-500">
-                  {broadcast
-                    ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
-                    : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
-                </p>
-              </div>
-            )}
-            {!remote && inTauri && (
-              <label className="flex items-center gap-2 text-sm text-ink-300">
-                <input
-                  type="checkbox"
-                  checked={remind}
-                  disabled={hostBusy || backingUp}
-                  onChange={(e) => setReminder(e.target.checked)}
-                  className="accent-ember-400"
-                />
-                Remind me to back up before hosting on this computer
-              </label>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {!remote && (
-                <Button
-                  onClick={() =>
-                    void startHosting(broadcast, remind ? "save" : undefined)
-                  }
-                  disabled={hostBusy || backingUp}
-                >
-                  <Radio size={16} />
-                  {hostBusy
-                    ? backingUp
-                      ? "Backing up…"
-                      : "Starting…"
-                    : remind
-                      ? "Back up and host"
-                      : "Start hosting"}
-                </Button>
-              )}
-              {!remote && remind && (
-                <Button
-                  variant="ghost"
-                  onClick={() => void startHosting(broadcast, "skip")}
-                  disabled={hostBusy || backingUp}
-                >
-                  Host without backup
-                </Button>
-              )}
-              <Button variant="ghost" onClick={onPreview}>
-                <Eye size={16} /> Preview as a player
-              </Button>
-            </div>
-            {!remote && (
-              <p className="text-xs text-ink-500">
-                Windows may ask whether to allow Campaign Forge on private
-                networks the first time. Say yes, or players cannot reach you.
-                Nothing leaves your network.
-              </p>
-            )}
-          </section>
+          <StartHosting onPreview={onPreview} />
         ) : (
           <>
             <section>
@@ -418,7 +330,7 @@ export function HostPanel({
                 <p className="text-sm text-ink-500">
                   Nothing right now. Open any element and press{" "}
                   <span className="text-ink-300">Show to players</span> in its
-                  header to put it on every screen.
+                  header to offer it to players.
                 </p>
               )}
             </section>
@@ -1006,4 +918,122 @@ function ago(iso: string): string {
   const m = Math.round(s / 60);
   if (m < 90) return `${m} min ago`;
   return `${Math.round(m / 60)} h ago`;
+}
+
+/** Use the same consent and backup choices from Table and from Scenes.
+ * Screen setup starts unlisted, so connecting a TV needn't advertise a game. */
+export function StartHosting({ onPreview }: { onPreview?: () => void }) {
+  const remote = useTableStore((s) => s.session?.gm === true);
+  const sharedCount = useCampaignStore(
+    (s) => s.elements.filter(isShared).length,
+  );
+  const hostBusy = useTableStore((s) => s.hostBusy);
+  const error = useTableStore((s) => s.error);
+  const startHosting = useTableStore((s) => s.startHosting);
+  const remind = useTableStore((s) => s.remindBeforeHosting);
+  const setReminder = useTableStore((s) => s.setBackupReminder);
+  const backingUp = useCampaignStore((s) => s.backingUp);
+  const backupNotice = useCampaignStore((s) => s.backupNotice);
+  // Whether the next table is listed on the network from the start.
+  const [broadcast, setBroadcast] = useState(!!onPreview);
+
+  return (
+    <section className="space-y-4">
+      {!onPreview && error && (
+        <p role="alert" className="text-red-300">
+          {error}
+        </p>
+      )}
+      {!onPreview && remind && backupNotice && !backingUp && (
+        <p role="status" className="text-xs text-amber-200">
+          {backupNotice}
+        </p>
+      )}
+      {remote && (
+        <p className="text-sm text-amber-200/90">
+          The hosting machine has not answered with the table's status yet. If
+          it stopped hosting, this device is back to the welcome screen in a
+          moment.
+        </p>
+      )}
+      <p className="text-sm text-ink-300">
+        {sharedCount === 0
+          ? "No campaign pages are shared with players. You can still present to a screen."
+          : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
+      </p>
+      {!remote && (
+        <div>
+          <label className="flex items-center gap-2 text-sm text-ink-300">
+            <input
+              type="checkbox"
+              checked={broadcast}
+              disabled={hostBusy}
+              onChange={(e) => setBroadcast(e.target.checked)}
+              className="accent-ember-400"
+            />
+            Broadcast this table on the network
+          </label>
+          <p className="mt-1 text-xs text-ink-500">
+            {broadcast
+              ? "Anyone on this Wi-Fi can join as a player without a code."
+              : "The table stays unlisted. Players need the address and room code to join."}
+          </p>
+        </div>
+      )}
+      {!remote && inTauri && (
+        <label className="flex items-center gap-2 text-sm text-ink-300">
+          <input
+            type="checkbox"
+            checked={remind}
+            disabled={hostBusy || backingUp}
+            onChange={(e) => setReminder(e.target.checked)}
+            className="accent-ember-400"
+          />
+          Remind me to back up before hosting on this computer
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {!remote && (
+          <Button
+            onClick={() =>
+              void startHosting(broadcast, remind ? "save" : undefined)
+            }
+            disabled={hostBusy || backingUp}
+          >
+            <Radio size={16} />
+            {hostBusy
+              ? backingUp
+                ? "Backing up…"
+                : "Starting…"
+              : remind
+                ? "Back up and host"
+                : onPreview
+                  ? "Start hosting"
+                  : "Start hosting and pair"}
+          </Button>
+        )}
+        {!remote && remind && (
+          <Button
+            variant="ghost"
+            onClick={() => void startHosting(broadcast, "skip")}
+            disabled={hostBusy || backingUp}
+          >
+            Host without backup
+          </Button>
+        )}
+        {onPreview && (
+          <Button variant="ghost" onClick={onPreview}>
+            <Eye size={16} /> Preview as a player
+          </Button>
+        )}
+      </div>
+      {!remote && (
+        <p className="text-xs text-ink-500">
+          Windows may ask whether to allow Campaign Forge on private networks
+          the first time. Say yes, or players cannot reach you. Nothing leaves
+          your network.
+        </p>
+      )}
+    </section>
+  );
 }

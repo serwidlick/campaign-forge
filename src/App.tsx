@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { BibleScreen } from "@/features/bible/BibleScreen";
 import { WelcomeScreen } from "@/features/campaign/WelcomeScreen";
+import { InstalledScreen } from "@/features/table/InstalledScreen";
 import {
   GmOnPhoneScreen,
   PlayerWelcomeScreen,
@@ -23,6 +24,7 @@ export default function App() {
   const restore = useCampaignStore((s) => s.restore);
   const session = useTableStore((s) => s.session);
   const restoreTable = useTableStore((s) => s.restore);
+  const [asScreen, setAsScreen] = useState(false);
 
   // On a hot reload the Rust side may still have a campaign open or a table
   // joined; pick them up. The table first: a GM's device shows the hosted
@@ -50,48 +52,37 @@ export default function App() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
-  // A phone is a player's seat and nothing else: joined, it shows the
-  // table; otherwise, the way to find one.
-  if (isMobile) {
-    return (
-      <PresenceBar>
-        <div className="mobile-safe-area flex h-full flex-col">
-          <div className="min-h-0 flex-1">
-            {session ? (
-              session.gm ? (
-                <GmOnPhoneScreen />
-              ) : (
-                <TableScreen />
-              )
-            ) : (
-              <PlayerWelcomeScreen />
-            )}
-          </div>
-        </div>
-      </PresenceBar>
-    );
+  // A display has no seat, presence indicators or update banners.
+  if (asScreen) {
+    if (!session && !campaign)
+      return <InstalledScreen onExit={() => setAsScreen(false)} />;
+    // A slow restore took over. Don't reopen the TV when that campaign closes.
+    setAsScreen(false);
   }
 
-  const screen = session ? (
-    session.gm ? (
-      <RemoteGmScreen />
-    ) : (
-      <TableScreen />
-    )
-  ) : campaign ? (
-    <BibleScreen />
-  ) : inTauri ? (
-    <WelcomeScreen />
-  ) : (
-    // The /gm page a hosting machine serves: this browser is at that table
-    // or nowhere, so there are no campaigns of its own to show.
-    <WebJoinScreen />
-  );
+  const joinScreen = () => setAsScreen(true);
+  let screen;
+  if (session?.gm) {
+    screen = isMobile ? <GmOnPhoneScreen /> : <RemoteGmScreen />;
+  } else if (session) {
+    screen = <TableScreen />;
+  } else if (isMobile) {
+    screen = <PlayerWelcomeScreen onJoinScreen={joinScreen} />;
+  } else if (campaign) {
+    screen = <BibleScreen />;
+  } else if (inTauri) {
+    screen = <WelcomeScreen onJoinScreen={joinScreen} />;
+  } else {
+    // A browser on the host's /gm page has no local campaigns or display mode.
+    screen = <WebJoinScreen />;
+  }
 
   return (
     <PresenceBar>
-      <div className="flex h-full flex-col">
-        <UpdateBanner />
+      <div
+        className={`flex h-full flex-col ${isMobile ? "mobile-safe-area" : ""}`}
+      >
+        {!isMobile && <UpdateBanner />}
         <div className="min-h-0 flex-1">{screen}</div>
       </div>
     </PresenceBar>

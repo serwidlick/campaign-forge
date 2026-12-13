@@ -3,28 +3,24 @@ import {
   ChevronRight,
   Monitor,
   MonitorOff,
-  Plus,
+  Copy,
+  PanelsTopLeft,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
-import { table } from "@/lib/tauri";
-import type { HostStatus, ScreenSource, ScreenStatus } from "@/lib/types";
-import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { LiveCopies } from "@/features/scenes/LiveCopies";
+import { makeScreenController } from "@/features/scenes/screen-context";
+import type { HostStatus, ScreenStatus } from "@/lib/types";
 
-import {
-  createScreenController,
-  displayLabel,
-  maxScreens,
-  nextScreen,
-  publicHandout,
-} from "./screen-controller";
+import { displayLabel } from "./screen-controller";
+import { ScreenTargets } from "./ScreenTargets";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
 
-type Controller = ReturnType<typeof createScreenController>;
+type Controller = ReturnType<typeof makeScreenController>;
 type ScreenProps = {
   host: HostStatus;
   qrChoice: string | null;
@@ -39,26 +35,29 @@ function screenName(status: ScreenStatus | null) {
   return status.target === 0 ? "All screens" : `Screen ${status.target}`;
 }
 
-function commitEdits() {
-  const focused = document.activeElement;
-  if (focused instanceof HTMLElement) focused.blur();
-  return flushCampaignSaves();
-}
-
-/** Keep polling outside the Table panel. The GM can prepare the next handout
- * without unmounting the editor or changing what players see. */
+/** Keep screen status and emergency Blank available across the GM workspace. */
 export function ScreenControls({
   open,
   setOpen,
+  onOpenScenes,
+  controller: shared,
+  embedded = false,
+  pairOnOpen = false,
   ...props
-}: ScreenProps & { open: boolean; setOpen: (open: boolean) => void }) {
+}: ScreenProps & {
+  controller?: Controller;
+  embedded?: boolean;
+  pairOnOpen?: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  onOpenScenes: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (open) dialog.current?.showModal();
   }, [open]);
-  const [controller] = useState(() =>
-    createScreenController(table.screen, commitEdits),
-  );
+  const [local] = useState(() => shared ?? makeScreenController());
+  const controller = shared ?? local;
   const {
     status,
     uncertain,
@@ -73,11 +72,35 @@ export function ScreenControls({
     const id = window.setInterval(refresh, 2000);
     window.addEventListener("focus", refresh);
     return () => {
-      controller.invalidate();
+      // A shared controller outlives the bar when the workspace changes.
+      if (!shared) controller.invalidate();
       window.clearInterval(id);
       window.removeEventListener("focus", refresh);
     };
-  }, [controller]);
+  }, [controller, shared]);
+
+  // Unlock Edit live as soon as the TV has painted an initial Show. Live
+  // edits already return their paint receipt directly from the host.
+  useEffect(() => {
+    if (
+      busy ||
+      uncertain ||
+      !status?.screens?.some((screen) => screen.display === "sending")
+    )
+      return;
+    const id = window.setTimeout(() => void controller.poll(), 120);
+    return () => window.clearTimeout(id);
+  }, [busy, controller, status, uncertain]);
+
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!open || !pairOnOpen) {
+      requested.current = false;
+    } else if (status && !busy && !uncertain && !requested.current) {
+      requested.current = true;
+      void controller.connect();
+    }
+  }, [controller, open, pairOnOpen, status, busy, uncertain]);
 
   const label = uncertain
     ? "Status unavailable"
@@ -96,17 +119,24 @@ export function ScreenControls({
   const pending = status?.screens?.find(
     (s) => s.phase === "pending" && s.target !== status.target,
   );
+  const pairing = status?.phase === "pairing" || status?.phase === "pending";
   const blocked = !!busy || uncertain;
-  const blank = connected && (
-    <Button
-      size="sm"
-      variant="ghost"
-      className="shrink-0 border border-ink-700"
-      onClick={() => void controller.run(status, { action: "blank" })}
-    >
-      <MonitorOff size={14} aria-hidden /> {all ? "Blank all" : "Blank"}
-    </Button>
-  );
+  const blank = status &&
+    (connected || status.screens?.some((s) => s.phase === "connected")) && (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="shrink-0 border border-ink-700"
+        onClick={() =>
+          connected
+            ? void controller.run(status, { action: "blank" })
+            : void controller.blank(status, 0)
+        }
+      >
+        <MonitorOff size={14} aria-hidden />{" "}
+        {all || !connected ? "Blank all" : "Blank"}
+      </Button>
+    );
   const summary = (
     <span role="status" className="min-w-0 truncate">
       {label}
@@ -117,7 +147,9 @@ export function ScreenControls({
           <>
             {" "}
             · {status.title}
-            {status.pages > 0 && ` · ${status.page}/${status.pages}`}
+            {status.sceneId == null &&
+              status.pages > 0 &&
+              ` · ${status.page}/${status.pages}`}
           </>
         )}
     </span>
@@ -125,42 +157,50 @@ export function ScreenControls({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1 text-xs text-ink-300">
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => setOpen(true)}
-          className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 hover:bg-ink-800"
-        >
-          <Monitor size={14} aria-hidden className="shrink-0 text-ember-400" />
-          <span className="shrink-0 font-medium text-ink-100">
-            {screenName(status)}
-          </span>
-          {summary}
-          {pending && (
-            <span className="shrink-0 text-amber-200">
-              Check Screen {pending.target}
+      {!embedded && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1 text-xs text-ink-300">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            title="Manage screens"
+            onClick={() => setOpen(true)}
+            className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 hover:bg-ink-800"
+          >
+            <Monitor
+              size={14}
+              aria-hidden
+              className="shrink-0 text-ember-400"
+            />
+            <span className="shrink-0 font-medium text-ink-100">
+              {screenName(status)}
+            </span>
+            {summary}
+            {pending && (
+              <span className="shrink-0 text-amber-200">
+                Check Screen {pending.target}
+              </span>
+            )}
+            {checkPreviousScreen && (
+              <span className="shrink-0 text-amber-200">Check previous TV</span>
+            )}
+          </button>
+          {error && (
+            <span role="alert" className="truncate text-red-300">
+              {error}
             </span>
           )}
-          {checkPreviousScreen && (
-            <span className="shrink-0 text-amber-200">Check previous TV</span>
-          )}
-        </button>
-        {error && (
-          <span role="alert" className="truncate text-red-300">
-            {error}
-          </span>
-        )}
-        <span className="flex-1" />
-        {blank}
-      </div>
+          <span className="flex-1" />
+          {blank}
+        </div>
+      )}
       {open && (
         <dialog
           ref={dialog}
           onKeyDown={(event) => event.stopPropagation()}
-          onClose={() => {
+          onClose={(event) => {
             controller.closePanel();
             setOpen(false);
+            if (event.currentTarget.returnValue === "scenes") onOpenScenes();
           }}
           aria-labelledby="screen-heading"
           className="m-auto max-h-[90vh] w-[min(38rem,94vw)] rounded-xl border border-ink-700 bg-ink-900 text-sm text-ink-200 shadow-2xl backdrop:bg-black/60"
@@ -171,7 +211,7 @@ export function ScreenControls({
                 id="screen-heading"
                 className="font-serif text-xl font-semibold text-ink-100"
               >
-                {screenName(status)}
+                {pairing ? "Connect " + screenName(status) : screenName(status)}
               </h2>
               {summary}
             </div>
@@ -220,21 +260,38 @@ export function ScreenControls({
             )}
             {status && (
               <>
-                {(hasScreens || all) && (
-                  <ScreenTargets
-                    status={status}
-                    controller={controller}
-                    disabled={blocked && busy !== "preview"}
-                  />
-                )}
+                {(!pairing ||
+                  (!pairOnOpen &&
+                    status.screens?.some((s) => s.phase === "connected"))) &&
+                  (hasScreens || all) && (
+                    <ScreenTargets
+                      controller={controller}
+                      disabled={blocked && busy !== "preview"}
+                    >
+                      {connected && (
+                        <Button
+                          size="sm"
+                          className="ml-auto"
+                          disabled={blocked}
+                          onClick={() => dialog.current?.close("scenes")}
+                        >
+                          <PanelsTopLeft size={14} aria-hidden />
+                          {embedded
+                            ? "Back to scene editor"
+                            : "Go to scene editor"}
+                        </Button>
+                      )}
+                    </ScreenTargets>
+                  )}
                 {connected && status.display === "expired" && (
                   <p className="text-amber-200">
                     Display permission expired. Check the TV in case it froze.
                   </p>
                 )}
                 {connected ? (
-                  <Presentation
+                  <ScreenManagement
                     key={`${status.epoch}-${status.target}`}
+                    disabled={blocked}
                     status={status}
                     controller={controller}
                   />
@@ -251,6 +308,9 @@ export function ScreenControls({
                 ) : (
                   <Pairing
                     {...props}
+                    finishPairing={
+                      pairOnOpen ? () => dialog.current?.close() : undefined
+                    }
                     status={status}
                     controller={controller}
                     disabled={blocked}
@@ -265,94 +325,8 @@ export function ScreenControls({
   );
 }
 
-function ScreenTargets({
-  status,
-  controller,
-  disabled,
-}: {
-  status: ScreenStatus;
-  controller: Controller;
-  disabled: boolean;
-}) {
-  const screens = status.screens ?? [];
-  const approved = screens.filter((s) => s.phase === "connected");
-  const targetButton =
-    "min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-left enabled:hover:border-ink-500 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/10";
-  const select = (target: number | "add") =>
-    void controller.select(status, target);
-  return (
-    <section
-      aria-label="Screen controls"
-      className="space-y-2 border-b border-ink-800 pb-4"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium text-ink-300">Choose a screen</h3>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={disabled || nextScreen(status) === null}
-          onClick={() => select("add")}
-        >
-          <Plus size={14} aria-hidden /> Add screen
-        </Button>
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {screens.map((screen) => (
-          <button
-            key={screen.target}
-            type="button"
-            aria-pressed={status.target === screen.target}
-            className={targetButton}
-            onClick={() => select(screen.target)}
-            disabled={disabled || status.target === screen.target}
-          >
-            <span className="block font-medium text-ink-100">
-              Screen {screen.target}
-            </span>
-            <span
-              className={
-                screen.phase === "pending" || screen.display === "expired"
-                  ? "block text-xs text-amber-200"
-                  : "block truncate text-xs text-ink-300"
-              }
-            >
-              {displayLabel(screen)}
-            </span>
-            {screen.title && (
-              <span
-                className="block truncate text-xs text-ink-300"
-                title={screen.title}
-              >
-                {screen.title}
-              </span>
-            )}
-          </button>
-        ))}
-        {approved.length > 0 && (
-          <button
-            type="button"
-            aria-pressed={status.target === 0}
-            className={targetButton}
-            onClick={() => select(0)}
-            disabled={disabled || status.target === 0}
-          >
-            <span className="block font-medium text-ink-100">All screens</span>
-            <span className="block text-xs text-ink-300">
-              {approved.length} connected
-            </span>
-          </button>
-        )}
-      </div>
-      {screens.length === maxScreens && (
-        <p className="text-xs text-ink-300">
-          All screens are in use. Disconnect one to add another.
-        </p>
-      )}
-    </section>
-  );
-}
-
 function Pairing({
+  finishPairing,
   host,
   qrChoice,
   setQrChoice,
@@ -360,24 +334,37 @@ function Pairing({
   controller,
   disabled,
 }: ScreenProps & {
+  finishPairing?: () => void;
   status: ScreenStatus;
   controller: Controller;
   disabled: boolean;
 }) {
   const { browserUrl, browserUrls, screenUrl } = tableAddresses(host, qrChoice);
+  const [copied, setCopied] = useState("");
+  async function copyAddress(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(url);
+    } catch {
+      setCopied("manual");
+    }
+  }
   if (status.phase === "pending") {
     return (
       <>
-        <p>Allow only if the TV shows this exact phrase.</p>
+        <p>Does this phrase match the one on the TV?</p>
         <p className="rounded-lg border border-ember-500/40 bg-ember-500/10 p-4 text-center font-mono text-2xl font-semibold text-ember-200">
           {status.phrase}
         </p>
         <div className="flex gap-2">
           <Button
             disabled={disabled || !status.phrase}
-            onClick={() => void controller.run(status, { action: "allow" })}
+            onClick={async () => {
+              const result = await controller.run(status, { action: "allow" });
+              if (result?.phase === "connected") finishPairing?.();
+            }}
           >
-            Allow
+            Allow screen
           </Button>
           <Button
             variant="ghost"
@@ -394,65 +381,90 @@ function Pairing({
   return (
     <>
       <p>
-        Connect a TV or projector on this network. Only a message or public
-        handout you approve will appear there.
+        On the TV, choose <strong>Join as screen</strong> in Campaign Forge or
+        open the screen address in a browser.
       </p>
-      {screenUrl ? (
-        <div className="flex flex-wrap items-center gap-4">
-          <TableQr url={screenUrl} alt="QR code for the screen address" />
-          <div className="min-w-[13rem] flex-1 space-y-3">
-            <label className="block text-xs text-ink-300">
-              Open on the TV
-              <input
-                readOnly
-                value={screenUrl}
-                onFocus={(e) => e.target.select()}
-                className={`${field} mt-1 font-mono`}
-              />
-            </label>
-            {browserUrls.length > 1 && (
+      {pairing &&
+        (screenUrl ? (
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-ink-700 bg-ink-950 p-4">
+            <TableQr url={screenUrl} alt="QR code for the screen address" />
+            <div className="min-w-[13rem] flex-1 space-y-3">
               <label className="block text-xs text-ink-300">
-                Table address
-                <select
-                  value={browserUrl ?? ""}
-                  className={`${field} mt-1`}
-                  onChange={(e) => setQrChoice(e.target.value)}
-                >
-                  {browserUrls.map((url) => (
-                    <option key={url} value={url}>
-                      {url}
-                    </option>
-                  ))}
-                </select>
+                1. Choose this table or enter its address
+                <input
+                  readOnly
+                  value={screenUrl}
+                  onFocus={(e) => e.target.select()}
+                  className={`${field} mt-1 font-mono`}
+                />
               </label>
-            )}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void copyAddress(screenUrl)}
+              >
+                <Copy size={13} />
+                {copied === screenUrl
+                  ? "Copied"
+                  : copied === "manual"
+                    ? "Select the address to copy it manually"
+                    : "Copy address"}
+              </Button>
+              <div>
+                <p className="text-xs text-ink-300">
+                  2. Enter the room code within two minutes
+                </p>
+                <strong className="font-mono text-3xl tracking-widest text-ember-200">
+                  {host.code}
+                </strong>
+              </div>
+              {browserUrls.length > 1 && (
+                <label className="block text-xs text-ink-300">
+                  Table address
+                  <select
+                    value={browserUrl ?? ""}
+                    className={`${field} mt-1`}
+                    onChange={(e) => setQrChoice(e.target.value)}
+                  >
+                    {browserUrls.map((url) => (
+                      <option key={url} value={url}>
+                        {url}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
-        </div>
-      ) : (
-        <p className="text-amber-200">
-          No network address found. Check the host’s network or add /screen to
-          the table address.
-        </p>
-      )}
+        ) : (
+          <p className="text-amber-200">
+            No network address found. Check the host’s network or add /screen to
+            the table address.
+          </p>
+        ))}
       {pairing ? (
         <>
-          <p>Enter the room code on the TV within two minutes.</p>
-          <p className="font-mono text-3xl tracking-widest text-ember-200">
-            {host.code}
+          <p role="status" className="text-xs text-ink-300">
+            Waiting for the TV. You’ll confirm a matching phrase here.
           </p>
+          {!screenUrl && (
+            <p className="font-mono text-3xl tracking-widest text-ember-200">
+              {host.code}
+            </p>
+          )}
           <Button
             variant="ghost"
             disabled={disabled}
-            onClick={() => void controller.run(status, { action: "cancel" })}
+            onClick={async () => {
+              const result = await controller.run(status, { action: "cancel" });
+              if (result) finishPairing?.();
+            }}
           >
             Cancel pairing
           </Button>
         </>
       ) : (
-        <Button
-          disabled={disabled}
-          onClick={() => void controller.run(status, { action: "open" })}
-        >
+        <Button disabled={disabled} onClick={() => void controller.connect()}>
           Connect a screen
         </Button>
       )}
@@ -460,31 +472,16 @@ function Pairing({
   );
 }
 
-function Presentation({
+function ScreenManagement({
   status,
   controller,
+  disabled,
 }: {
   status: ScreenStatus;
   controller: Controller;
+  disabled: boolean;
 }) {
-  const { busy, uncertain, preview, draft } = useStore(controller.state);
-  const selected = useCampaignStore((s) => s.selected);
-  const elements = useCampaignStore((s) => s.elements);
-  const source =
-    draft ??
-    (selected && publicHandout(selected)
-      ? { id: selected.id }
-      : { message: "" });
-  const setSource = (draft: ScreenSource) =>
-    controller.state.setState({ draft });
-  const pages = elements.filter(publicHandout);
-  const valid =
-    source.message !== undefined
-      ? !!source.message.trim()
-      : pages.some((page) => page.id === source.id);
-  const disabled = !!busy || uncertain;
   const all = status.target === 0;
-  const destination = all ? "all screens" : screenName(status);
   const pairing = status.screens?.some(
     (s) => s.phase === "pairing" || s.phase === "pending",
   );
@@ -494,147 +491,47 @@ function Presentation({
     <>
       {all && (
         <p className="text-sm text-ink-200">
-          Showing or blanking affects{" "}
+          Blank all clears{" "}
           {status.screens
             ?.filter((s) => s.phase === "connected")
             .map((s) => `Screen ${s.target}`)
             .join(", ")}
-          . Select an individual screen to turn pages or disconnect it.
+          . Select a screen to manage it individually.
         </p>
       )}
-      {!all && status.display === "showing" && status.pages > 1 && (
-        <div className="flex items-center justify-between rounded-md bg-ink-950 p-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled || status.page <= 1}
-            onClick={() => changePage(status.page - 1)}
-          >
-            <ChevronLeft size={14} /> Previous
-          </Button>
-          <span className="text-xs">
-            Page {status.page} of {status.pages}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled || status.page >= status.pages}
-            onClick={() => changePage(status.page + 1)}
-          >
-            Next <ChevronRight size={14} />
-          </Button>
-        </div>
-      )}
-      {preview ? (
-        <>
-          <h3 className="font-semibold">Private preview</h3>
-          {preview.wholeBody && (
-            <p className="text-amber-200">
-              This page has no Players know section. The whole body below will
-              be visible.
-            </p>
-          )}
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label="Text for the screen"
-            className="max-h-[38vh] space-y-3 overflow-auto rounded-lg border border-ink-700 bg-ink-950 p-5 break-words text-ink-100"
-          >
-            {preview.source.id !== undefined && (
-              <h4 className="font-serif text-2xl font-semibold">
-                {preview.title}
-              </h4>
-            )}
-            <p className="whitespace-pre-wrap text-base leading-relaxed">
-              {preview.text}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={disabled || !valid}
-              onClick={() => void controller.run(status, { action: "show" })}
-            >
-              {status.title ? "Replace" : "Show"} on {destination}
-            </Button>
+      {!all &&
+        status.display === "showing" &&
+        status.sceneId == null &&
+        status.pages > 1 && (
+          <div className="flex items-center justify-between rounded-md bg-ink-950 p-2">
             <Button
               variant="ghost"
-              onClick={() => controller.state.setState({ preview: null })}
+              size="sm"
+              disabled={disabled || status.page <= 1}
+              onClick={() => changePage(status.page - 1)}
             >
-              Back
+              <ChevronLeft size={14} /> Previous
+            </Button>
+            <span className="text-xs">
+              Page {status.page} of {status.pages}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled || status.page >= status.pages}
+              onClick={() => changePage(status.page + 1)}
+            >
+              Next <ChevronRight size={14} />
             </Button>
           </div>
-        </>
-      ) : (
-        <>
-          <label className="block">
-            Prepare for the screen
-            <select
-              className={`${field} mt-1`}
-              disabled={disabled}
-              value={source.id ?? ""}
-              onChange={(event) =>
-                setSource(
-                  event.target.value
-                    ? { id: event.target.value }
-                    : { message: "" },
-                )
-              }
-            >
-              <option value="">Quick message</option>
-              {source.id && !valid && (
-                <option value={source.id} disabled>
-                  Handout unavailable
-                </option>
-              )}
-              {pages.length > 0 && (
-                <optgroup label="Shared with everyone">
-                  {pages.map((el) => (
-                    <option key={el.id} value={el.id}>
-                      {el.name} · {el.type}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </label>
-          {source.message !== undefined ? (
-            <label className="block">
-              Quick message
-              <textarea
-                rows={4}
-                className={`${field} mt-1`}
-                value={source.message}
-                maxLength={2000}
-                disabled={disabled}
-                placeholder="The bell rings twice"
-                onChange={(e) => setSource({ message: e.target.value })}
-              />
-              <span className="text-xs text-ink-300">
-                Plain text only. No page or chat message is created.
-              </span>
-            </label>
-          ) : (
-            <p className="text-xs text-ink-300">
-              Only pages shared with everyone are eligible. The host checks the
-              saved text before you show it.
-            </p>
-          )}
-          <Button
-            disabled={disabled || !valid}
-            onClick={() =>
-              void controller.run(status, { action: "preview", source })
-            }
-          >
-            {busy === "preview"
-              ? "Preparing preview…"
-              : all
-                ? "Preview for all screens"
-                : "Preview for screen"}
-          </Button>
-        </>
-      )}
+        )}
+      <LiveCopies status={status} controller={controller} disabled={disabled} />
       {!all && (
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-800 pt-3">
+        <div
+          role="group"
+          aria-label={screenName(status) + " connection controls"}
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-800 pt-3"
+        >
           <Button
             variant="ghost"
             size="sm"
@@ -658,7 +555,7 @@ function Presentation({
           >
             Disconnect
           </Button>
-        </footer>
+        </div>
       )}
     </>
   );

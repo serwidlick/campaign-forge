@@ -770,9 +770,8 @@
             maps, sessions, timeline, journals and D&amp;D 5e character sheets,
             written as plain Markdown on your own disk. No account, no server,
             works offline. When it is time to play, host a table over your own
-            Wi-Fi: players join from the app, the Android player app or a phone
-            browser with nothing installed, see exactly what you share, and keep
-            their own sheets.
+            Wi-Fi. Players join from the desktop app, the Android app or a
+            browser, see exactly what you share and keep their own sheets.
           </p>
           <ul class="pills">
             <li>
@@ -869,10 +868,12 @@
                 <path d="M12 8v5M12 16h.01" />
               </svg>
               <div>
-                <strong>Android:</strong> the player app only; it joins a table,
-                it cannot host one. Open the APK on the phone and allow
-                installing from this source when Android asks. The app is not on
-                the Play Store, so Play Protect may ask you to confirm.
+                <strong>Android</strong> can join a table as a player or a
+                shared screen. Open the arm64 APK on a compatible phone, tablet
+                or Android TV and allow installation from this source when
+                Android asks. Play Protect may ask you to confirm because the
+                app is distributed outside the Play Store. Hosting requires a
+                computer.
               </div>
             </div>
 
@@ -1060,10 +1061,10 @@
             <h3>Players join, app or phone</h3>
             <p>
               Laptops pick the table from the welcome screen. Phones and tablets
-              use the Android player app or scan the code and open a page in
-              their browser, nothing installed. Everyone sees the player view
-              update within a second of your edits. Pair a device once and it
-              joins without the code from then on.
+              use the Android app or scan the code and open a page in their
+              browser, nothing installed. Everyone sees the player view update
+              within a second of your edits. Pair a device once and it joins
+              without the code from then on.
             </p>
           </div>
           <div class="step">
@@ -1361,7 +1362,7 @@ A dockside tavern run by
           {
             id: "android",
             label: "Android",
-            hint: "Player app · 64-bit APK",
+            hint: "Players and screens · arm64 APK",
             icon: ICONS.android,
             test: /\.apk$/i,
           },

@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"Campaign Forge"</string>
     <string name="main_activity_title">"Campaign Forge"</string>
+    <string name="table_network_permission">Allow local network access in Settings to find and join a table.</string>
 </resources>

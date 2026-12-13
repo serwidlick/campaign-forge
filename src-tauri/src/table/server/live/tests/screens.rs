@@ -1,4 +1,5 @@
 use super::*;
+mod pictures;
 
 async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Result<Value, String> {
     let send = |command| {
@@ -80,6 +81,72 @@ pub(super) async fn pair_display(
     token.to_owned()
 }
 
+#[tokio::test]
+async fn installed_screen_pairs_without_a_seat_and_confirms_the_approved_png() {
+    use crate::table::receiver::{Action, Receiver};
+
+    fn json_body(bytes: Vec<u8>) -> Value {
+        assert_eq!(&bytes[..7], &[0, 200, 0, 0, 0, 0, 0]);
+        serde_json::from_slice(&bytes[7..]).unwrap()
+    }
+
+    let table = plain_table_with_code("001234").await;
+    let s = &table.served;
+    let address = format!("{}/screen", table.origin);
+    let tv = Receiver::default();
+    let pair = || tv.request(&address, &[], Action::Pair, json!({"code":s.code}), None);
+    let closed = pair().await.unwrap();
+    assert_eq!(u16::from_be_bytes([closed[0], closed[1]]), 403);
+    command(s, json!({"action":"open"})).await.unwrap();
+    let paired = json_body(pair().await.unwrap());
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    assert_eq!(paired["phrase"], status["phrase"]);
+    let token = paired["token"].as_str().unwrap();
+    assert!(s.players.lock().unwrap().is_empty());
+    assert!(authorize(s, token, false).is_err());
+    let post = |action, body| tv.request(&address, &[], action, body, Some(token));
+    let poll = || {
+        post(
+            Action::Poll,
+            json!({"pages":1,"dimensions":[1280,720],"inlineFrame":true}),
+        )
+    };
+    assert_eq!(json_body(poll().await.unwrap())["state"], "pending");
+    command(s, json!({"action":"allow"})).await.unwrap();
+    assert_eq!(json_body(poll().await.unwrap())["state"], "blank");
+
+    let scene = json!({
+        "name":"Private draft","version":1,"canvas":[16,9],"order":1,"notes":"secret",
+        "items":[{"id":uuid::Uuid::new_v4().to_string(),"kind":"text","text":"Dawn","rect":[0,0,1,1],"fit":"contain"}]
+    });
+    let preview = command(s, json!({"action":"preview","scene":scene}))
+        .await
+        .unwrap();
+    command(
+        s,
+        json!({"action":"show","scene":scene,"proof":preview["preview"]["proof"]}),
+    )
+    .await
+    .unwrap();
+    let picture = poll().await.unwrap();
+    assert_eq!(&picture[..3], &[0, 200, 1]);
+    let offset = 7 + u32::from_be_bytes(picture[3..7].try_into().unwrap()) as usize;
+    let frame: Value = serde_json::from_slice(&picture[7..offset]).unwrap();
+    assert_eq!(frame["state"], "present");
+    assert_eq!(&picture[offset..offset + 8], b"\x89PNG\r\n\x1a\n");
+    let confirm = || {
+        post(
+            Action::Frame,
+            json!({"frame":frame["frame"],"revision":frame["revision"],"confirm":true}),
+        )
+    };
+    assert_eq!(json_body(confirm().await.unwrap()), json!({"valid":true}));
+    command(s, json!({"action":"blank"})).await.unwrap();
+    let stale = confirm().await.unwrap();
+    assert_eq!(u16::from_be_bytes([stale[0], stale[1]]), 409);
+    table.close().await;
+}
+
 async fn pending_display(table: &Table, target: u8) -> String {
     let s = &table.served;
     command(s, json!({"action":"open","target":target}))
@@ -132,6 +199,39 @@ async fn prepare_show(table: &Table, target: u8, message: &str) -> Value {
         "action":"show", "target":target, "message":message, "proof":status["preview"]["proof"],
         "epoch":status["epoch"], "revision":status["revision"]
     })
+}
+
+#[tokio::test]
+async fn leaving_releases_only_the_authenticated_tv_even_after_slot_reuse() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let first = pair_display(s, &table.http, &table.origin).await;
+    let leave = |token| {
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            token,
+            json!({"pages":1,"leave":true,"target":1}),
+        )
+    };
+    let pending = pending_display(&table, 2).await;
+    let retired = read(leave(&pending).await).await;
+    assert_eq!(retired["state"], "closed");
+    let second = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    assert_eq!(read(leave(&pending).await).await, retired);
+    assert_eq!(tv_frame(&table, &second).await["state"], "blank");
+    assert_eq!(read(leave(&second).await).await["state"], "closed");
+    let status = command(s, json!({"action":"status","target":2}))
+        .await
+        .unwrap();
+    assert_eq!(status["phase"], "idle");
+    assert_eq!(status["screens"].as_array().unwrap().len(), 1);
+    assert_eq!(tv_frame(&table, &first).await["state"], "blank");
+    table.close().await;
 }
 
 #[tokio::test]
@@ -552,6 +652,20 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
         let who = authed(s, &headers).ok().unwrap();
         screen::remote(s.clone(), &headers, who, json!({"input":input}))
     };
+    let library = |input: Value| {
+        let who = authed(s, &headers).ok().unwrap();
+        screen::remote_library(s.clone(), &headers, who, json!({"input":input}))
+    };
+    let draft = json!({"name":"GM notes","version":1,"canvas":[9,16],"order":1,"notes":"secret","items":[]});
+    let saved = library(json!({"action":"save","scene":draft}))
+        .await
+        .ok()
+        .unwrap()
+        .0;
+    assert_eq!(
+        library(json!({"action":"list"})).await.ok().unwrap().0["scenes"][0],
+        saved
+    );
     let status = command(s, json!({"action":"status"})).await.unwrap();
     let mut input = json!({"action":"preview","epoch":status["epoch"],"revision":status["revision"],"message":"Wharf"});
     let preview = remote(input.clone()).await.ok().unwrap().0;
@@ -586,6 +700,13 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
         players::save(&state, &registry).unwrap();
     }
     assert!(remote(json!({"action":"status"})).await.is_err());
+    assert!(library(json!({"action":"list"})).await.is_err());
+    assert!(
+        library(json!({"action":"delete","id":saved["id"],"revision":saved["revision"]}))
+            .await
+            .is_err()
+    );
+    assert!(crate::storage::scenes::read_scene(&state, saved["id"].as_str().unwrap()).is_ok());
     assert_eq!(read(poll().await).await["state"], "blank");
     table.close().await;
 }

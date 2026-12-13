@@ -38,10 +38,15 @@ export function PlayerMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup>(L.layerGroup());
   const fittedForRef = useRef<string | null>(null);
-  const [loaded, setLoaded] = useState<{ path: string; url: string } | null>(
-    null,
-  );
-  const imageUrl = loaded && loaded.path === data.image ? loaded.url : null;
+  const [loaded, setLoaded] = useState<{
+    path: string;
+    url: string;
+    readAsset: typeof readAsset;
+  } | null>(null);
+  const imageUrl =
+    loaded && loaded.path === data.image && loaded.readAsset === readAsset
+      ? loaded.url
+      : null;
   const pinPortraitPaths = useMemo(
     () =>
       data.pins.flatMap((p) => {
@@ -64,7 +69,7 @@ export function PlayerMap({
         .then((buf) => {
           if (cancelled) return;
           url = URL.createObjectURL(new Blob([buf]));
-          setLoaded({ path, url });
+          setLoaded({ path, url, readAsset });
         })
         .catch(() => {
           /* the GM's image is missing; the map shows without it */

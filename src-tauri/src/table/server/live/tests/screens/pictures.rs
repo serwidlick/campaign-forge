@@ -1,0 +1,515 @@
+use super::*;
+use base64::prelude::*;
+use uuid::Uuid;
+
+fn sample() -> Value {
+    json!({
+        "id":"","name":"Private tavern plan","version":1,"canvas":[16,9],"order":1,"notes":"Do not broadcast!",
+        "items":[
+            {"id":Uuid::new_v4().to_string(),"kind":"text","text":"Meet at dawn","rect":[0,0,1,1],"fit":"contain"},
+            {"id":Uuid::new_v4().to_string(),"kind":"image","hidden":true,"rect":[0,0,1,1],"fit":"contain"}
+        ]
+    })
+}
+
+#[tokio::test]
+async fn imported_artwork_needs_current_approval_during_preview_fetch_and_renewal() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(10, 10)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let imported = gm(
+        json!({"action":"import","name":"bar.png","data":BASE64_STANDARD.encode(bytes.get_ref())}),
+    )
+    .await
+    .unwrap();
+    let mut scene = sample();
+    scene["items"][0]["kind"] = json!("image");
+    scene["items"][0]["sourceId"] = imported["id"].clone();
+    assert!(gm(json!({"action":"render","scene":scene})).await.is_err());
+    let approved=gm(json!({"action":"approve","id":imported["id"],"approved":true,"revision":imported["revision"]})).await.unwrap();
+    let (show, pixels) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    let a = poll_media(&table, &token, None).await;
+    assert!(frame(&table, &token, &a).await.status().is_success());
+    let (inline, bytes) = read_inline(poll_inline(&table, &token, None).await).await;
+    assert_eq!(inline, a);
+    assert_eq!(BASE64_STANDARD.encode(bytes), pixels);
+    let confirm = || {
+        request(
+            &table.http,
+            &table.origin,
+            "frame",
+            &token,
+            json!({"frame":inline["frame"],"revision":inline["revision"],"confirm":true}),
+        )
+    };
+    assert_eq!(read(confirm().await).await, json!({"valid":true}));
+    gm(json!({"action":"approve","id":imported["id"],"approved":false,"revision":approved["revision"]})).await.unwrap();
+    assert_eq!(confirm().await.status(), StatusCode::CONFLICT);
+    assert!(!frame(&table, &token, &a).await.status().is_success());
+    assert_eq!(
+        read(poll_inline(&table, &token, None).await).await["state"],
+        "blank"
+    );
+    assert!(gm(json!({"action":"render","scene":scene})).await.is_err());
+    table.close().await;
+}
+
+async fn poll_media(table: &Table, token: &str, ack: Option<u64>) -> Value {
+    read(
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            token,
+            json!({"pages":1,"dimensions":[1280,720],"ack":ack}),
+        )
+        .await,
+    )
+    .await
+}
+
+async fn poll_inline(table: &Table, token: &str, ack: Option<u64>) -> reqwest::Response {
+    request(
+        &table.http,
+        &table.origin,
+        "poll",
+        token,
+        json!({"pages":1,"dimensions":[1280,720],"ack":ack,"motion":true,"inlineFrame":true}),
+    )
+    .await
+}
+
+async fn read_inline(response: reqwest::Response) -> (Value, Bytes) {
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers();
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let metadata = headers["x-screen-frame"].as_bytes();
+    assert!(metadata.len() <= 1024);
+    let data = serde_json::from_slice(metadata).unwrap();
+    (data, response.bytes().await.unwrap())
+}
+
+async fn poll_motion(table: &Table, token: &str, previous: &Value) -> Value {
+    read(
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            token,
+            json!({"pages":1,"dimensions":[1280,720],"ack":previous,"motion":true}),
+        )
+        .await,
+    )
+    .await
+}
+
+async fn frame(table: &Table, token: &str, item: &Value) -> reqwest::Response {
+    request(
+        &table.http,
+        &table.origin,
+        "frame",
+        token,
+        json!({"frame":item["frame"],"revision":item["revision"]}),
+    )
+    .await
+}
+
+async fn review(table: &Table, scene: &Value, target: u8) -> (Value, String) {
+    let preview = command(
+        &table.served,
+        json!({"action":"preview","scene":scene,"target":target}),
+    )
+    .await
+    .unwrap();
+    let show = json!({"action":"show","scene":scene,"target":target,"epoch":preview["epoch"],"revision":preview["revision"],"proof":preview["preview"]["proof"]});
+    (
+        show,
+        preview["preview"]["data"].as_str().unwrap().to_string(),
+    )
+}
+
+// A TV waits for the following revision in the same request that carries
+// the paint receipt. Stop waiting once the host records that receipt.
+async fn paint(table: &Table, target: usize, token: &str) -> Value {
+    let wait_for = |display: &'static str| async move {
+        loop {
+            let status = command(&table.served, json!({"action":"status", "target":target}))
+                .await
+                .unwrap();
+            assert!(status.get("liveProof").is_none());
+            if status["display"] == display {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(6), wait_for("sending"))
+        .await
+        .unwrap();
+    let fresh = poll_media(table, token, None).await;
+    assert_eq!(fresh.as_object().unwrap().len(), 3);
+    assert!(frame(table, token, &fresh).await.status().is_success());
+    tokio::select! {
+        _ = poll_media(table, token, fresh["revision"].as_u64()) => panic!("Missing receipt"),
+        _ = wait_for("showing") => {}
+    }
+    fresh
+}
+
+#[tokio::test]
+async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_picture() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &a, None).await;
+    poll_media(&table, &b, None).await;
+    let (show, _) = review(&table, &sample(), 0).await;
+    command(s, show).await.unwrap();
+    let (one, two) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
+    let edit = command(s, json!({"action":"editLive","target":0}))
+        .await
+        .unwrap();
+    let point = |target, value: Value| {
+        command(
+            s,
+            json!({
+                "action":"pointer","target":target,"proof":edit["liveProof"],"point":value,
+            }),
+        )
+    };
+    let poll = |token, prior: &Value, seq| {
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            token,
+            json!({"pages":1,"dimensions":[1280,720],"ack":prior["revision"],"pointerSeq":seq,"inlineFrame":true}),
+        )
+    };
+    assert!(point(1, json!([0.5, 0.5])).await.is_err());
+    assert!(point(0, json!([1.01, 0.25])).await.is_err());
+    assert!(point(0, json!([0.25, -0.01])).await.is_err());
+    let (response, status) = tokio::join!(poll(&a, &one, 0), async {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        point(0, json!([0.25, 0.75])).await.unwrap()
+    });
+    assert_eq!(status["revision"], edit["revision"]);
+    assert!(status.get("live").is_none());
+    assert!(status.get("pointer").is_none());
+    assert_eq!(
+        read(response).await,
+        json!({
+            "state":"pointer","revision":one["revision"],"seq":1,"point":[0.25,0.75]
+        })
+    );
+    point(0, json!([0.5, 0.5])).await.unwrap();
+    point(0, json!([0.0, 1.0])).await.unwrap();
+    // A slower TV receives only the latest coordinates, without GM metadata.
+    assert_eq!(
+        read(poll(&b, &two, 0).await).await,
+        json!({
+            "state":"pointer","revision":two["revision"],"seq":3,"point":[0.0,1.0]
+        })
+    );
+    assert_eq!(poll_media(&table, &a, Some(0)).await, one);
+    let (full, _) = read_inline(poll(&a, &json!({"revision":0}), 0).await).await;
+    assert_eq!(full["frame"], one["frame"]);
+    assert_eq!(full["pointer"], json!({"seq":3,"point":[0.0,1.0]}));
+    point(0, Value::Null).await.unwrap();
+    let hidden = read(poll(&a, &one, 3).await).await;
+    assert_eq!(hidden["state"], "pointer");
+    assert!(hidden["point"].is_null());
+    assert!(frame(&table, &a, &one).await.status().is_success());
+    point(0, json!([0.75, 0.25])).await.unwrap();
+    command(s, json!({"action":"blank","target":1}))
+        .await
+        .unwrap();
+    let blank = read(poll(&a, &one, 4).await).await;
+    assert_eq!(blank["state"], "blank");
+    assert!(blank.get("pointer").is_none());
+    assert!(point(0, json!([0.2, 0.2])).await.is_err());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    // Different revision histories, then both TVs receive the same picture.
+    command(s, json!({"action":"blank","target":1}))
+        .await
+        .unwrap();
+    poll_media(&table, &a, None).await;
+    poll_media(&table, &b, None).await;
+    let mut scene = sample();
+    scene["items"][0]["rect"] = json!([0.0, 0.0, 0.5, 0.5]);
+    let (show, _) = review(&table, &scene, 0).await;
+    command(s, show).await.unwrap();
+    let (first, second) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
+    assert_ne!(first["revision"], second["revision"]);
+
+    let linked = command(s, json!({"action":"editLive","target":0}))
+        .await
+        .unwrap();
+    scene["items"][0]["rect"] = json!([0.25, 0.25, 0.5, 0.5]);
+    let edit = command(
+        s,
+        json!({
+            "action":"updateLive","target":0,"scene":scene,"proof":linked["liveProof"],
+            "revision":linked["revision"],"epoch":linked["epoch"]
+        }),
+    );
+    let receive = async {
+        let (one, two) = tokio::join!(
+            poll_motion(&table, &a, &first["revision"]),
+            poll_inline(&table, &b, second["revision"].as_u64()),
+        );
+        let (two, _) = read_inline(two).await;
+        for (next, prior) in [(&one, &first), (&two, &second)] {
+            assert_eq!(next.as_object().unwrap().len(), 4);
+            assert_eq!(
+                next["motion"],
+                json!({
+                    "previous":prior["revision"],"from":[0,0,960,540],"to":[480,270,960,540]
+                })
+            );
+        }
+        // Even while the transform is available, an older browser or a
+        // different acknowledged revision gets just the normal frame.
+        let legacy = poll_media(&table, &a, first["revision"].as_u64()).await;
+        let stale = poll_motion(&table, &a, &second["revision"]).await;
+        for plain in [legacy, stale] {
+            assert_eq!(plain["frame"], one["frame"]);
+            assert!(plain.get("motion").is_none());
+        }
+        tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b))
+    };
+    let (reply, (painted, _)) = tokio::join!(edit, receive);
+    let reply = reply.unwrap();
+    assert_eq!(reply["display"], "showing");
+    assert!(reply.get("motion").is_none());
+    let repeat = poll_motion(&table, &a, &first["revision"]).await;
+    assert!(repeat.get("motion").is_none());
+
+    // A normal, separately previewed Show is never an animated edit.
+    scene["items"][0]["rect"] = json!([0.5, 0.5, 0.5, 0.5]);
+    let (show, _) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    let normal = poll_motion(&table, &a, &painted["revision"]).await;
+    assert_ne!(normal["frame"], painted["frame"]);
+    assert!(normal.get("motion").is_none());
+    command(s, json!({"action":"blank","target":1}))
+        .await
+        .unwrap();
+    let blank = poll_motion(&table, &a, &normal["revision"]).await;
+    assert_eq!(blank["state"], "blank");
+    assert!(blank.get("motion").is_none());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn live_edits_follow_confirmed_frames_and_cannot_move_between_screens() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &a, None).await;
+    poll_media(&table, &b, None).await;
+    let scene = sample();
+    let (show, _) = review(&table, &scene, 0).await;
+    let preview_proof = show["proof"].clone();
+    command(s, show).await.unwrap();
+    let edit = |target| command(s, json!({"action":"editLive", "target":target}));
+    assert!(edit(0).await.is_err());
+    let (first, _) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
+    let linked = edit(0).await.unwrap();
+    assert!(linked["liveProof"].is_string());
+    assert_eq!(linked["live"]["items"][0]["text"], "Meet at dawn");
+    let mut draft = linked["live"].clone();
+    draft["items"][0]["text"] = json!("Meet at sunset");
+    let update = |target, proof: &Value, scene: &Value| {
+        command(
+            s,
+            json!({"action":"updateLive","target":target,"proof":proof,"scene":scene}),
+        )
+    };
+    assert!(update(1, &linked["liveProof"], &draft).await.is_err());
+    assert!(update(0, &preview_proof, &draft).await.is_err());
+    let mut different = draft.clone();
+    different["id"] = json!(Uuid::new_v4().to_string());
+    assert!(update(0, &linked["liveProof"], &different).await.is_err());
+    assert!(update(0, &linked["liveProof"], &Value::Null).await.is_err());
+    assert!(frame(&table, &a, &first).await.status().is_success());
+
+    let reply = {
+        let updating = update(0, &linked["liveProof"], &draft);
+        tokio::pin!(updating);
+        let next = tokio::select! {
+            reply = &mut updating => panic!("Finished before both TV receipts: {reply:?}"),
+            next = paint(&table, 1, &a) => next,
+        };
+        assert_ne!(next["frame"], first["frame"]);
+        assert!(!frame(&table, &a, &first).await.status().is_success());
+        assert!(edit(0).await.is_err());
+        let (reply, _) = tokio::join!(&mut updating, paint(&table, 2, &b));
+        reply.unwrap()
+    };
+    assert_eq!(reply["display"], "showing");
+    assert!(reply["liveProof"].is_string());
+    assert_ne!(reply["liveProof"], linked["liveProof"]);
+    assert!(reply.get("preview").is_none());
+    assert!(reply.get("live").is_none());
+    // Even a new status revision cannot revive the previous live approval.
+    assert!(update(0, &linked["liveProof"], &draft).await.is_err());
+    assert_eq!(edit(0).await.unwrap()["liveProof"], reply["liveProof"]);
+    let single = edit(1).await.unwrap();
+    draft["items"][0]["hidden"] = json!(true);
+    let (reply, _) = tokio::join!(
+        update(1, &single["liveProof"], &draft),
+        paint(&table, 1, &a),
+    );
+    let reply = reply.unwrap();
+    assert_eq!(reply["display"], "showing");
+    assert!(edit(0).await.is_err());
+    assert_eq!(
+        edit(2).await.unwrap()["live"]["items"][0]["text"],
+        "Meet at sunset"
+    );
+    command(s, json!({"action":"blank","target":1}))
+        .await
+        .unwrap();
+    assert!(update(1, &reply["liveProof"], &draft).await.is_err());
+    assert_eq!(poll_media(&table, &a, None).await["state"], "blank");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_copy() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let first = pair_display(s, &table.http, &table.origin).await;
+    let second = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    let scene = sample();
+    poll_media(&table, &first, None).await;
+    // An old text-only TV blocks the entire group.
+    assert!(
+        command(s, json!({"action":"preview","scene":scene,"target":0}))
+            .await
+            .is_err()
+    );
+    poll_media(&table, &second, None).await;
+    let (show, approved) = review(&table, &scene, 0).await;
+    assert_eq!(poll_media(&table, &first, None).await["state"], "blank");
+    command(s, show).await.unwrap();
+    let a = poll_media(&table, &first, None).await;
+    let b = poll_media(&table, &second, None).await;
+    assert_eq!(a.as_object().unwrap().len(), 3);
+    assert_eq!(a["state"], "present");
+    assert!(a["frame"].is_string());
+    assert_ne!(a["frame"], b["frame"]);
+    assert!(!frame(&table, &second, &a).await.status().is_success());
+    assert!(!frame(&table, "", &a).await.status().is_success());
+    let response = frame(&table, &first, &a).await;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        BASE64_STANDARD.encode(response.bytes().await.unwrap()),
+        approved
+    );
+    let edit = || command(s, json!({"action":"editLive","target":1}));
+    assert!(edit().await.is_err());
+    let (a2, b2) = tokio::join!(
+        poll_media(&table, &first, a["revision"].as_u64()),
+        poll_inline(&table, &second, b["revision"].as_u64())
+    );
+    // A checked renewal for an unchanged image stays a small JSON reply.
+    assert!(!b2.headers().contains_key("x-screen-frame"));
+    let b2 = read(b2).await;
+    assert_eq!((a2, b2), (a.clone(), b.clone()));
+    let mut live = edit().await.unwrap()["live"].clone();
+    assert_eq!(live["notes"], scene["notes"]);
+    live["items"][0]["text"] = json!("Meet at dusk");
+    let (show, _) = review(&table, &live, 1).await;
+    command(s, show).await.unwrap();
+    assert!(!frame(&table, &first, &a).await.status().is_success());
+    assert_eq!(
+        command(s, json!({"action":"editLive","target":2}))
+            .await
+            .unwrap()["live"]["items"][0]["text"],
+        "Meet at dawn"
+    );
+    let changed = poll_media(&table, &first, None).await;
+    assert_ne!(changed["frame"], a["frame"]);
+    let blank = read(
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            &first,
+            json!({"pages":1,"dimensions":[800,600],"failed":changed["revision"]}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(blank["state"], "blank");
+    assert_eq!(
+        command(s, json!({"action":"status"})).await.unwrap()["failed"],
+        true
+    );
+    assert!(!frame(&table, &first, &changed).await.status().is_success());
+    assert!(frame(&table, &second, &b).await.status().is_success());
+    command(s, json!({"action":"blank","target":0}))
+        .await
+        .unwrap();
+    assert!(!frame(&table, &second, &b).await.status().is_success());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_disk_edit_invalidates_preview_but_only_deletion_clears_the_saved_scene() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
+    let (show, _) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    let a = poll_media(&table, &token, None).await;
+    let (stale, _) = review(&table, &scene, 1).await;
+    let mut updated = scene.clone();
+    updated["name"] = json!("New private name");
+    let updated = gm(json!({"action":"save","scene":updated})).await.unwrap();
+    assert!(command(s, stale).await.is_err());
+    assert!(frame(&table, &token, &a).await.status().is_success());
+    gm(json!({"action":"delete","id":scene["id"],"revision":updated["revision"]}))
+        .await
+        .unwrap();
+    assert!(!frame(&table, &token, &a).await.status().is_success());
+    assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
+    table.close().await;
+}
