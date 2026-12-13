@@ -6,7 +6,7 @@
  * no leap years in this first version: every year has the same length, which
  * keeps day arithmetic exact and is how most fantasy calendars are written.
  */
-import type { CampaignMeta } from "@/lib/types";
+import type { CampaignMeta, ElementSummary } from "@/lib/types";
 
 export interface CalendarMonth {
   name: string;
@@ -157,6 +157,27 @@ export function compareDates(
   b: WorldDate,
 ): number {
   return dayIndex(cal, a) - dayIndex(cal, b);
+}
+
+/** Check the proposed calendar without rewriting any campaign files. */
+export function invalidCalendarDates(
+  calendar: Calendar,
+  elements: ElementSummary[],
+) {
+  return elements.flatMap((element) => {
+    const fields =
+      element.type === "event"
+        ? ["when", "until"]
+        : element.type === "session" || element.type === "journal"
+          ? ["worldDate"]
+          : [];
+    return fields.flatMap((field) => {
+      const date = readWorldDate(element[field]);
+      if (!date) return [];
+      const month = calendar.months[date.month - 1];
+      return !month || date.day > month.days ? [{ element, field, date }] : [];
+    });
+  });
 }
 
 /** Keeps a date inside the calendar after the calendar itself changed. */

@@ -15,9 +15,8 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::storage::{AppState, StorageError};
+use crate::storage::{AppState, Extra, StorageError};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,18 +83,32 @@ pub fn load(state: &AppState) -> Vec<PlayerRecord> {
         .unwrap_or_default()
 }
 
-/// Writes the registry back into `campaign.json`, leaving other settings be.
+/// Read and write the same registry under the storage lock. A join or
+/// pairing must never reinstate a GM role that was just revoked.
+fn edit<T>(
+    state: &AppState,
+    change: impl FnOnce(&mut Vec<PlayerRecord>) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    state
+        .edit_campaign(None, None, |meta| {
+            let mut players = match meta.extra.get("players") {
+                Some(raw) if !raw.is_null() => Vec::<PlayerRecord>::deserialize(raw)?,
+                _ => Vec::new(),
+            };
+            let result = change(&mut players)?;
+            let mut patch = Extra::new();
+            patch.insert("players".to_owned(), serde_json::to_value(players)?);
+            Ok((patch, result))
+        })
+        .map(|(_, result)| result)
+}
+
+#[cfg(test)]
 pub fn save(state: &AppState, players: &[PlayerRecord]) -> Result<(), StorageError> {
-    let meta = state
-        .current_campaign()
-        .ok_or(StorageError::NoCampaignOpen)?;
-    let mut extra = meta.extra;
-    extra.insert(
-        "players".to_owned(),
-        serde_json::to_value(players).unwrap_or(Value::Array(vec![])),
-    );
-    state.update_campaign(None, None, Some(extra))?;
-    Ok(())
+    edit(state, |registry| {
+        *registry = players.to_vec();
+        Ok(())
+    })
 }
 
 pub fn find_by_device<'a>(
@@ -123,7 +136,15 @@ pub fn bind_device(
     name: &str,
     device: PlayerDevice,
 ) -> Result<PlayerRecord, StorageError> {
-    let mut players = load(state);
+    edit(state, |players| pair(players, player_id, name, device))
+}
+
+fn pair(
+    players: &mut Vec<PlayerRecord>,
+    player_id: Option<&str>,
+    name: &str,
+    device: PlayerDevice,
+) -> Result<PlayerRecord, StorageError> {
     for p in players.iter_mut() {
         p.devices.retain(|d| d.fingerprint != device.fingerprint);
     }
@@ -153,16 +174,17 @@ pub fn bind_device(
             record
         }
     };
-    save(state, &players)?;
     Ok(record)
 }
 
 /// Records that a known player was at the table just now.
 pub fn touch(state: &AppState, player_id: &str) -> Result<(), StorageError> {
-    let mut players = load(state);
-    if let Some(p) = players.iter_mut().find(|p| p.id == player_id) {
+    edit(state, |players| {
+        let p = players
+            .iter_mut()
+            .find(|p| p.id == player_id)
+            .ok_or_else(|| StorageError::InvalidInput("player is no longer paired".into()))?;
         p.last_seen = Some(now());
-        save(state, &players)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }

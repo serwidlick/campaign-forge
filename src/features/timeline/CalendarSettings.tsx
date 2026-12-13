@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { useSettingWriter } from "@/features/campaign/use-setting-writer";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { WorldDatePicker } from "./WorldDatePicker";
@@ -10,6 +11,7 @@ import {
   calendarOf,
   clampDate,
   daysInYear,
+  invalidCalendarDates,
   type Calendar,
   type CalendarEra,
   type CalendarMonth,
@@ -26,48 +28,53 @@ const AUTOSAVE_MS = 500;
  */
 export function CalendarSettings({ onClose }: { onClose: () => void }) {
   const campaign = useCampaignStore((s) => s.campaign);
-  const updateCampaignSettings = useCampaignStore(
-    (s) => s.updateCampaignSettings,
-  );
+  const saveCalendar = useSettingWriter("calendar", campaign);
   const initial = useMemo(() => calendarOf(campaign), [campaign]);
 
   const [draft, setDraft] = useState<Calendar>(initial);
+  const elements = useCampaignStore((s) => s.elements);
+  const navigate = useCampaignStore((s) => s.navigate);
+  const invalid = useMemo(
+    () => invalidCalendarDates(draft, elements),
+    [draft, elements],
+  );
+  const invalidMonth = draft.months.some(
+    (m) => !m.name.trim() || !Number.isSafeInteger(m.days) || m.days < 1,
+  );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirty = useRef(false);
+  const latest = useRef(initial);
+  const flush = useCallback(() => {
+    if (!timer.current) return;
+    clearTimeout(timer.current);
+    timer.current = null;
+    const next = latest.current;
+    if (
+      next.months.some(
+        (m) => !m.name.trim() || !Number.isSafeInteger(m.days) || m.days < 1,
+      )
+    )
+      return;
+    if (invalidCalendarDates(next, useCampaignStore.getState().elements).length)
+      return;
+    saveCalendar(next);
+  }, [saveCalendar]);
 
   function update(fn: (c: Calendar) => Calendar) {
-    setDraft((c) => {
-      const next = fn(c);
-      // Keep today valid when months shrink or disappear.
-      return next.today
-        ? { ...next, today: clampDate(next, next.today) }
-        : next;
-    });
-    dirty.current = true;
+    const next = fn(latest.current);
+    latest.current = next.today
+      ? { ...next, today: clampDate(next, next.today) }
+      : next;
+    setDraft(latest.current);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flush, AUTOSAVE_MS);
   }
+  useEffect(() => () => flush(), [flush]);
 
-  function flush() {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current) return;
-    dirty.current = false;
-    setDraft((c) => {
-      void updateCampaignSettings({ calendar: c });
-      return c;
-    });
+  function cancel() {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    onClose();
   }
-
-  // Flush on unmount so closing the panel never loses an edit. The ref is
-  // refreshed in an effect so the unmount cleanup sees the latest closure.
-  const flushRef = useRef(flush);
-  useEffect(() => {
-    flushRef.current = flush;
-  });
-  useEffect(() => () => flushRef.current(), []);
 
   const yearLength = daysInYear(draft);
 
@@ -93,6 +100,54 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
           <X size={14} />
         </Button>
       </header>
+      {(invalidMonth || invalid.length > 0) && (
+        <div
+          role="alert"
+          className="max-h-40 overflow-y-auto border-b border-amber-500/30 bg-amber-500/10 px-6 py-3 text-xs text-amber-100"
+        >
+          <Button
+            size="sm"
+            variant="ghost"
+            className="float-right"
+            onClick={cancel}
+          >
+            Cancel edit
+          </Button>
+          <p className="font-semibold">Calendar changes paused</p>
+          {invalidMonth ? (
+            <p>Give every month a name and a whole number of days.</p>
+          ) : (
+            <>
+              <p>
+                Adjust the months or open an entry to discard this edit and
+                correct its date first.
+              </p>
+              <ul>
+                {invalid.map(({ element, field, date }) => (
+                  <li key={element.id + field}>
+                    <button
+                      type="button"
+                      className="mt-1 underline"
+                      onClick={() => {
+                        cancel();
+                        void navigate(element.id);
+                      }}
+                    >
+                      {element.name} ·{" "}
+                      {field === "until"
+                        ? "end"
+                        : field === "when"
+                          ? "start"
+                          : element.type}{" "}
+                      · day {date.day} of month {date.month}, year {date.year}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="flex-1 space-y-8 overflow-y-auto px-6 py-6">
         {/* Today */}

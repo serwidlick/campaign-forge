@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadModule } from "./load-module.mjs";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { Markdown } from "@tiptap/markdown";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+const { appendPlayerSection, matchesSharedDraft, shareDraft } =
+  await loadModule("/src/features/bible/player-section.ts");
+test("the new section comes after every existing paragraph and is published with the draft", async () => {
+  const editor = new Editor({
+    element: null,
+    extensions: [StarterKit, Markdown],
+    contentType: "markdown",
+    content: "Secret opening.\n\n## Lore\n\nMore secrets.",
+  });
+  appendPlayerSection(editor);
+  const body = editor.getMarkdown();
+  assert.match(
+    body,
+    /More secrets\.\s+## Players know\s+What the party has learned so far\.$/,
+  );
+  const pending = { current: { body, name: "Updated" } };
+  const writes = [];
+  await shareDraft(
+    (patch) => Object.assign(pending.current, patch),
+    true,
+    ["a"],
+    async () => {
+      writes.push(pending.current);
+    },
+  );
+  assert.deepEqual(writes, [
+    { name: "Updated", body, shared: true, audience: ["a"] },
+  ]);
+  editor.destroy();
+});
+
+test("first publication includes the private page's recipients and the latest text", async () => {
+  const { storage, store } = await loadModule("/tests/store-fixture.mjs");
+  const page = {
+    id: "letter",
+    name: "Letter",
+    tags: [],
+    links: [],
+    body: "Draft",
+    version: "v1",
+  };
+  store.setState({ selected: page, selectedId: page.id });
+  const writes = [];
+  storage.saveElement = async ({ body, extra }) => {
+    const saved = { ...page, body, ...extra };
+    writes.push(saved);
+    return saved;
+  };
+  let pending = {};
+  const publish = (shared, ids) =>
+    shareDraft(
+      (patch) => Object.assign(pending, patch),
+      shared,
+      ids,
+      () => store.getState().saveElement(page.id, pending),
+    );
+  await publish(false, ["a"]);
+  assert.equal(writes[0].shared, false);
+  pending = { body: "For A alone" };
+  await publish(true, store.getState().selected.audience);
+  assert.deepEqual(
+    writes.filter((w) => w.shared),
+    [{ ...page, body: "For A alone", shared: true, audience: ["a"] }],
+  );
+  assert.ok(matchesSharedDraft(writes[1], "\nFor A alone\n", ["a"]));
+  assert.ok(!matchesSharedDraft(writes[1], "Draft", ["a"]));
+  for (const audience of [[], ["b"], ["a", "b"], undefined]) {
+    assert.ok(
+      !matchesSharedDraft({ ...writes[1], audience }, "For A alone", ["a"]),
+    );
+  }
+  await publish(true, []);
+  assert.ok(!("audience" in writes.at(-1)));
+});
+
+test("the picker allows private selection and never removes the last restriction implicitly", async () => {
+  const { AudiencePicker } = await loadModule(
+    "/src/features/table/AudiencePicker.tsx",
+  );
+  const render = (shared, value) =>
+    renderToStaticMarkup(
+      createElement(AudiencePicker, {
+        shared,
+        players: [
+          { id: "a", name: "Alice" },
+          { id: "b", name: "Bob" },
+        ],
+        value,
+        onChange: () => {},
+      }),
+    );
+  assert.match(render(false, ["a"]), /Share with <strong>Alice<\/strong>/);
+  assert.match(render(true, ["a"]), /<input[^>]*disabled[^>]*>Alice/);
+  assert.doesNotMatch(render(true, ["a", "b"]), /disabled/);
+  assert.doesNotMatch(render(true, ["removed"]), /Drop 1 removed/);
+  assert.match(render(true, ["a", "removed"]), /Drop 1 removed/);
+});
+test("the section indicator matches the host's heading rules", async () => {
+  const { hasPlayersSection } = await loadModule(
+    "/src/features/player/player-model.ts",
+  );
+  assert.ok(hasPlayersSection("## Players know: ##"));
+  assert.equal(hasPlayersSection("##\tPlayers know"), false);
+  assert.ok(hasPlayersSection("Notes\r\n## \u0085PLAYERS KNOW. ##\r\nPublic"));
+  for (const body of [
+    "GM secret\n\n## \uFEFFPlayers know\n\nPublic",
+    "GM secret\u2028## Players know\nPublic",
+    "## Players know\u2029GM secret",
+    "## Players \u212Anow",
+    "GM secret\r## Players know",
+  ])
+    assert.equal(hasPlayersSection(body), false, JSON.stringify(body));
+});

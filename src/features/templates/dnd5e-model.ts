@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * A D&D 5e character sheet, stored on a character element as `sheet`.
  * Derived numbers (modifiers, proficiency bonus, skill and save totals) are
@@ -121,6 +123,13 @@ export interface Spellcasting {
   spells: Spell[];
 }
 
+export function inventoryWeight(items: InventoryItem[]): number {
+  return items.reduce((total, item) => {
+    const weight = parseFloat(item.weight);
+    return Number.isFinite(weight) ? total + weight * item.qty : total;
+  }, 0);
+}
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -171,7 +180,7 @@ export const CONDITIONS = [
 ];
 
 export function newId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 /** Levels taken in one class, and the subclass chosen for it (if any yet). */

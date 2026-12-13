@@ -21,11 +21,16 @@ import {
   type Element,
   type ElementSummary,
 } from "@/lib/types";
-import { useCampaignStore, type ElementPatch } from "@/stores/campaign-store";
+import {
+  registerEditorFlush,
+  useCampaignStore,
+  type ElementPatch,
+} from "@/stores/campaign-store";
 import {
   PLAYERS_HEADING,
   hasPlayersSection,
 } from "@/features/player/player-model";
+import { needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
@@ -37,6 +42,12 @@ import {
   type MentionKeyHandler,
   type MentionState,
 } from "./element-mention";
+import { storage, errorMessage } from "@/lib/tauri";
+import {
+  appendPlayerSection,
+  matchesSharedDraft,
+  shareDraft,
+} from "./player-section";
 import { MentionPopup } from "./MentionPopup";
 
 const AUTOSAVE_MS = 600;
@@ -59,6 +70,7 @@ function getMentionItems(query: string): ElementSummary[] {
 export function ElementEditor({ element, panel }: Props) {
   const saveElement = useCampaignStore((s) => s.saveElement);
   const setEditing = useCampaignStore((s) => s.setEditing);
+  const saveState = useCampaignStore((s) => s.saveStates[element.id]);
   const conflict = useCampaignStore((s) => s.conflicts[element.id] === true);
   const resolveConflict = useCampaignStore((s) => s.resolveConflict);
   const deleteElement = useCampaignStore((s) => s.deleteElement);
@@ -78,6 +90,7 @@ export function ElementEditor({ element, panel }: Props) {
    * so switching elements drops the question on its own.
    */
   const [confirmingFor, setConfirmingFor] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const confirmingDelete = confirmingFor === element.id;
   const setConfirmingDelete = (on: boolean) =>
     setConfirmingFor(on ? element.id : null);
@@ -92,16 +105,9 @@ export function ElementEditor({ element, panel }: Props) {
       ? (hosting.roster.find((r) => r.key === hosting.spotlightTo)?.name ??
         "one person")
       : null;
-  const playersSection = hasPlayersSection(element.body);
-
-  async function handleShow() {
-    if (showing) {
-      await showToPlayers(null);
-      return;
-    }
-    if (!shared) await saveElement(element.id, { shared: true });
-    await showToPlayers(element.id);
-  }
+  const [playersSection, setPlayersSection] = useState(() =>
+    hasPlayersSection(element.body),
+  );
 
   // A plain mutable holder, not a React ref: it is handed to the Tiptap
   // extension at construction time, which the hooks lint forbids for refs.
@@ -133,6 +139,8 @@ export function ElementEditor({ element, panel }: Props) {
 
   const queue = useCallback(
     (patch: ElementPatch) => {
+      if (patch.body !== undefined)
+        setPlayersSection(hasPlayersSection(patch.body));
       pending.current = { ...pending.current, ...patch };
       setEditing(element.id, true);
       setStatus("dirty");
@@ -141,6 +149,33 @@ export function ElementEditor({ element, panel }: Props) {
     },
     [flush, setEditing, element.id],
   );
+
+  async function handleShow() {
+    if (showing) {
+      await showToPlayers(null);
+      return;
+    }
+    const body = pending.current.body ?? element.body;
+    await shareDraft(queue, true, audience, flush);
+    const state = useCampaignStore.getState();
+    if (
+      state.conflicts[element.id] ||
+      state.saveStates[element.id] === "failed"
+    )
+      return;
+    try {
+      const saved = await storage.readElement(element.id);
+      if (!matchesSharedDraft(saved, body, audience)) {
+        state.setError(
+          "Check the saved page and recipients before showing it. They differ from the latest draft.",
+        );
+        return;
+      }
+      await showToPlayers(element.id);
+    } catch (error) {
+      state.setError(errorMessage(error));
+    }
+  }
 
   /** Throw away typing not yet saved, then load the other version. */
   async function takeTheirs() {
@@ -157,7 +192,8 @@ export function ElementEditor({ element, panel }: Props) {
     setStatus("saved");
   }
 
-  // Flush on unmount (element switch, campaign close, window close).
+  useEffect(() => registerEditorFlush(flush), [flush]);
+  // Also flush when switching views without changing selection.
   useEffect(() => () => void flush(), [flush]);
 
   // Ctrl/Cmd held turns element links into clickable links.
@@ -173,6 +209,14 @@ export function ElementEditor({ element, panel }: Props) {
       window.removeEventListener("blur", clear);
     };
   }, []);
+
+  const [source, setSource] = useState(() =>
+    needsMarkdownSource(element.body) ? element.body : null,
+  );
+  function updateSource(body: string) {
+    setSource(body);
+    queue({ body });
+  }
 
   const editor = useEditor({
     extensions: [
@@ -190,7 +234,7 @@ export function ElementEditor({ element, panel }: Props) {
         keyHandler: mentionKeysRef,
       }),
     ],
-    content: element.body,
+    content: source === null ? element.body : "",
     contentType: "markdown",
     editorProps: {
       attributes: { class: "tiptap", spellcheck: "true" },
@@ -228,32 +272,31 @@ export function ElementEditor({ element, panel }: Props) {
     queue({ tags });
   }
 
-  /** Puts a "Players know" heading at the top with a placeholder line. */
+  /** Existing prose must stay outside the new player section. */
   function insertPlayersSection() {
+    if (source !== null) {
+      updateSource(
+        source +
+          "\n\n## " +
+          PLAYERS_HEADING +
+          "\n\nWhat the party has learned so far.\n",
+      );
+      return;
+    }
     if (!editor) return;
-    editor
-      .chain()
-      .focus("start")
-      .insertContentAt(0, [
-        {
-          type: "heading",
-          attrs: { level: 2 },
-          content: [{ type: "text", text: PLAYERS_HEADING }],
-        },
-        {
-          type: "paragraph",
-          content: [
-            { type: "text", text: "What the party has learned so far." },
-          ],
-        },
-      ])
-      .run();
+    appendPlayerSection(editor);
+    editor.commands.focus("end");
   }
 
   async function handleDelete() {
     setConfirmingDelete(false);
-    pending.current = {};
-    await deleteElement(element.id);
+    // Don't accept fresh typing after the final flush on a slow host.
+    setDeleting(true);
+    try {
+      await deleteElement(element.id);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   // Clicking anywhere else drops the question.
@@ -265,7 +308,7 @@ export function ElementEditor({ element, panel }: Props) {
   }, [confirmingDelete]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" inert={deleting} aria-busy={deleting}>
       <header className="flex items-start gap-4 border-b border-ink-800 px-6 py-4">
         <PortraitPicker element={element} />
         <div className="min-w-0 flex-1">
@@ -294,7 +337,7 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void saveElement(element.id, { shared: !shared })}
+            onClick={() => void shareDraft(queue, !shared, audience, flush)}
             aria-pressed={shared}
             title={
               shared
@@ -321,8 +364,8 @@ export function ElementEditor({ element, panel }: Props) {
                   : showing
                     ? "Players have been offered this. Click to stop showing it."
                     : shared
-                      ? "Offer this to every player: they get a bar with Look and Not now"
-                      : "Share this and open it on every player's screen"
+                      ? "Offer this page to its audience"
+                      : "Share this page and offer it to its audience"
               }
               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
                 showing
@@ -341,11 +384,23 @@ export function ElementEditor({ element, panel }: Props) {
             </button>
           )}
           <span className="text-[11px] text-ink-500">
-            {status === "saved"
-              ? "Saved"
-              : status === "saving"
-                ? "Saving…"
-                : "Unsaved"}
+            {conflict ? (
+              "Unsaved"
+            ) : saveState === "failed" ? (
+              <button
+                type="button"
+                className="text-red-300 underline"
+                onClick={() => void saveElement(element.id, {})}
+              >
+                Save failed · Retry
+              </button>
+            ) : status === "dirty" ? (
+              "Unsaved"
+            ) : status === "saving" || saveState === "saving" ? (
+              "Saving…"
+            ) : (
+              "Saved"
+            )}
           </span>
           {confirmingDelete ? (
             <span
@@ -405,45 +460,60 @@ export function ElementEditor({ element, panel }: Props) {
         </div>
       )}
 
-      {shared && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ember-500/20 bg-ember-500/5 px-6 py-1.5 text-[11px] text-ember-200/90">
-          <AudiencePicker
-            players={registry}
-            value={audience}
-            onChange={(ids) =>
-              void saveElement(element.id, {
-                audience: ids.length ? ids : undefined,
-              })
-            }
-          />
-          <span className="text-ember-500/50">·</span>
-          {playersSection ? (
-            <>
-              Players see only the <strong>{PLAYERS_HEADING}</strong> section.
-              Everything else here is yours.
-            </>
-          ) : (
-            <>
-              Players see everything in this element.
-              <button
-                type="button"
-                onClick={insertPlayersSection}
-                className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
-              >
-                Add a {PLAYERS_HEADING} section
-              </button>
-              <span className="text-ember-200/60">
-                and only that part goes to them.
-              </span>
-            </>
-          )}
-        </div>
-      )}
+      <div
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
+      >
+        <AudiencePicker
+          shared={shared}
+          players={registry}
+          value={audience}
+          onChange={(ids) => void shareDraft(queue, shared, ids, flush)}
+        />
+        <span className="text-ember-500/50">·</span>
+        {playersSection ? (
+          <>
+            {shared ? "Players see" : "Sharing will reveal"} only the{" "}
+            <strong>{PLAYERS_HEADING}</strong> section.
+          </>
+        ) : (
+          <>
+            {shared
+              ? "Players see the whole body."
+              : "Sharing will reveal the whole body."}
+            <button
+              type="button"
+              onClick={insertPlayersSection}
+              className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
+            >
+              Add a {PLAYERS_HEADING} section
+            </button>
+            <span className="text-ember-200/60">
+              and only that part goes to them.
+            </span>
+          </>
+        )}
+      </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
         {panel && <div className="mx-auto mb-8 max-w-3xl">{panel}</div>}
         <div className={`mx-auto max-w-3xl ${linkMode ? "link-mode" : ""}`}>
-          <EditorContent editor={editor} />
+          {source === null ? (
+            <EditorContent editor={editor} />
+          ) : (
+            <label className="block space-y-2">
+              <span className="block text-xs text-ink-400">
+                Markdown source preserves formatting the rich editor cannot
+                display.
+              </span>
+              <textarea
+                value={source}
+                aria-label="Markdown source"
+                onChange={(event) => updateSource(event.target.value)}
+                rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
+                className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
+              />
+            </label>
+          )}
         </div>
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (

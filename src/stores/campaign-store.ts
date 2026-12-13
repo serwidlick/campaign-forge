@@ -5,7 +5,7 @@ import { templateFor } from "@/features/templates/templates";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
 import { errorMessage, storage } from "@/lib/tauri";
 import {
-  campaignSettingsOf,
+  RESERVED_CAMPAIGN_KEYS,
   extraOf,
   isConflictError,
   type CampaignMeta,
@@ -44,6 +44,7 @@ interface CampaignState {
   /** Elements whose file changed elsewhere while the GM was editing them.
    *  Saves to them pause until `resolveConflict` picks a side. */
   conflicts: Record<string, true>;
+  saveStates: Record<string, "saving" | "failed" | undefined>;
   busy: boolean;
   error: string | null;
   /** Which view the bible screen opens on next time it mounts. The welcome
@@ -79,7 +80,7 @@ interface CampaignState {
   /** Open in a side column (`pane: true`) or the main column. */
   navigate: (id: string, opts?: { pane?: boolean }) => Promise<void>;
   openInPane: (id: string) => Promise<void>;
-  closePane: (id: string) => void;
+  closePane: (id: string) => Promise<void>;
   /** Swap a side column with the main column. */
   promotePane: (id: string) => Promise<void>;
 
@@ -93,7 +94,7 @@ interface CampaignState {
   /** Shorthand for saving the main column's element. */
   saveSelected: (patch: ElementPatch) => Promise<void>;
   /** Move an element to Recently deleted, where it can be restored. */
-  deleteElement: (id: string) => Promise<void>;
+  deleteElement: (id: string) => Promise<boolean>;
   /** Re-read the Recently deleted list from disk. */
   refreshTrash: () => Promise<void>;
   /** Bring a deleted element back, with its id, and open it. */
@@ -103,7 +104,7 @@ interface CampaignState {
   /** Make an open element another kind; its id, body and fields stay. */
   changeElementKind: (id: string, kind: string) => Promise<void>;
   /** Re-read an element from disk after an external change. */
-  reloadElement: (id: string) => Promise<void>;
+  reloadElement: (id: string, background?: boolean) => Promise<void>;
   /** An editor has typed changes it has not handed to `saveElement` yet. */
   setEditing: (id: string, editing: boolean) => void;
   /** React to files changed outside this window (the folder watcher). */
@@ -113,7 +114,10 @@ interface CampaignState {
 
   /** Merge a patch into the campaign's settings (e.g. `{ calendar }`).
    *  Resolves true once saved; a failure lands in `error` and gives false. */
-  updateCampaignSettings: (patch: Record<string, unknown>) => Promise<boolean>;
+  updateCampaignSettings: (
+    patch: Record<string, unknown>,
+    base?: CampaignMeta | null,
+  ) => Promise<boolean>;
 
   clearError: () => void;
   setError: (message: string) => void;
@@ -155,16 +159,43 @@ function writeLayout(campaign: CampaignMeta | null, layout: Layout): void {
  * check against each other.
  */
 const saveChains = new Map<string, Promise<void>>();
-/** Saves queued or running, per element. */
-const savesInFlight = new Map<string, number>();
 /** Editors holding typed changes not yet handed to `saveElement`. */
 const editing = new Set<string>();
 
+const editorFlushes = new Set<() => void>();
+const failedWrites = new Set<string>();
+
+export function registerEditorFlush(flush: () => void) {
+  editorFlushes.add(flush);
+  return () => {
+    editorFlushes.delete(flush);
+  };
+}
+
+/** Flush synchronously while each panel still owns its element, then wait for
+ * queued writes. A slow disk can leave time for another edit during the wait. */
+export async function flushOpenEditors(): Promise<boolean> {
+  for (;;) {
+    for (const flush of editorFlushes) flush();
+    const writes = Array.from(saveChains.values());
+    if (!writes.length) break;
+    await Promise.all(writes);
+  }
+  const state = useCampaignStore.getState();
+  return [state.selected?.id, ...state.paneIds].every(
+    (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
+  );
+}
+
 function busyWith(id: string): boolean {
-  return editing.has(id) || (savesInFlight.get(id) ?? 0) > 0;
+  return editing.has(id) || saveChains.has(id);
 }
 
 export const useCampaignStore = create<CampaignState>((set, get) => {
+  let settingsWrites = Promise.resolve(true);
+  const settingsBatches = new WeakMap<CampaignMeta, { saved: CampaignMeta }>();
+  const backgroundReads = new Map<string, symbol>();
+  let metadataRead = 0;
   const persistLayout = () => {
     const { campaign, selectedId, paneIds } = get();
     writeLayout(campaign, { selectedId, paneIds });
@@ -176,13 +207,30 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     return s.selected && s.selected.id === id ? s.selected : s.loaded[id];
   };
 
-  /**
-   * Writes the element as currently shown. `force` skips the version check
-   * (the GM chose "keep mine" after a conflict).
-   */
-  const writeShown = (id: string, force = false): Promise<void> => {
-    savesInFlight.set(id, (savesInFlight.get(id) ?? 0) + 1);
-    const run = async () => {
+  // A move and an autosave both change the version. Keep the tail of each
+  // queue available to navigation until every operation has completed.
+  const queueWrite = (id: string, run: () => Promise<void>) => {
+    const next = (saveChains.get(id) ?? Promise.resolve())
+      .then(run)
+      .finally(() => {
+        if (saveChains.get(id) !== next) return;
+        saveChains.delete(id);
+        if (get().saveStates[id] === "saving") {
+          set((s) => {
+            const saveStates = { ...s.saveStates };
+            delete saveStates[id];
+            return { saveStates };
+          });
+        }
+      });
+    saveChains.set(id, next);
+    return next;
+  };
+
+  /** Only "keep mine" may skip the version check. */
+  const writeShown = (id: string, force = false): Promise<void> =>
+    queueWrite(id, async () => {
+      set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
       try {
         const current = shown(id);
         if (!current) return;
@@ -197,27 +245,29 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         });
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
+        failedWrites.delete(id);
         applySaved(saved);
       } catch (err) {
+        failedWrites.add(id);
         const message = errorMessage(err);
         if (isConflictError(message)) {
           set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
         } else {
-          set({ error: message });
+          set((s) => ({
+            error: message,
+            saveStates: { ...s.saveStates, [id]: "failed" },
+          }));
         }
-      } finally {
-        const left = (savesInFlight.get(id) ?? 1) - 1;
-        if (left > 0) savesInFlight.set(id, left);
-        else savesInFlight.delete(id);
       }
-    };
-    const next = (saveChains.get(id) ?? Promise.resolve()).then(run);
-    saveChains.set(id, next);
-    return next;
-  };
+    });
 
   /** Apply a saved element's metadata to every place it is shown. */
   const applySaved = (saved: Element) => {
+    // A cleared date is absent from the saved frontmatter. Reusing the old
+    // summary would bring that date back into validation and the timeline.
+    const summary: ElementSummary = { ...saved };
+    delete summary.body;
+    delete summary.version;
     const meta = {
       updatedAt: saved.updatedAt,
       links: saved.links,
@@ -234,18 +284,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             [saved.id]: { ...s.loaded[saved.id]!, ...meta },
           }
         : s.loaded,
-      elements: s.elements.map((e) =>
-        e.id === saved.id
-          ? {
-              ...e,
-              ...extraOf(saved),
-              name: saved.name,
-              tags: saved.tags,
-              updatedAt: saved.updatedAt,
-              links: saved.links,
-            }
-          : e,
-      ),
+      elements: s.elements.map((e) => (e.id === saved.id ? summary : e)),
     }));
   };
 
@@ -284,6 +323,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     loaded: {},
     revisions: {},
     conflicts: {},
+    saveStates: {},
     busy: false,
     error: null,
     landing: null,
@@ -302,9 +342,17 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async reloadCampaignMeta() {
+      const current = get().campaign;
+      const revision = ++metadataRead;
       try {
         const campaign = await storage.getCampaign();
-        if (campaign) set({ campaign });
+        if (
+          campaign &&
+          current?.id === campaign.id &&
+          current === get().campaign &&
+          revision === metadataRead
+        )
+          set({ campaign });
       } catch {
         /* keep what we have */
       }
@@ -368,6 +416,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     closeCampaign() {
       // The Rust side keeps its state until another campaign is opened; that
       // is fine because every command checks the open campaign explicitly.
+      failedWrites.clear();
       set({
         campaign: null,
         elements: [],
@@ -377,6 +426,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         paneIds: [],
         loaded: {},
         conflicts: {},
+        saveStates: {},
       });
     },
 
@@ -390,6 +440,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async select(id) {
+      if (!(await flushOpenEditors())) return;
       if (!id) {
         set({ selectedId: null, selected: null });
         persistLayout();
@@ -404,6 +455,12 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       try {
         const selected = await storage.readElement(id);
         // Ignore a stale response if the user has already moved on.
+        if (get().selectedId !== id) return;
+        if (!(await flushOpenEditors())) {
+          if (get().selectedId === id)
+            set({ selectedId: get().selected?.id ?? null });
+          return;
+        }
         if (get().selectedId === id) set({ selected });
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -416,6 +473,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async openInPane(id) {
+      if (!(await flushOpenEditors())) return;
       const { selectedId, paneIds } = get();
       // Already the main column, or already open beside: nothing to do.
       if (selectedId === id || paneIds.includes(id)) return;
@@ -429,7 +487,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       await loadPane(id);
     },
 
-    closePane(id) {
+    async closePane(id) {
+      if (!(await flushOpenEditors())) return;
       set((s) => {
         const loaded = { ...s.loaded };
         delete loaded[id];
@@ -439,6 +498,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async promotePane(id) {
+      if (!(await flushOpenEditors())) return;
       const { selectedId, paneIds, loaded, selected } = get();
       if (!paneIds.includes(id)) return;
       const promoted = loaded[id];
@@ -467,6 +527,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async createElement(kind, name, extra) {
+      if (!(await flushOpenEditors())) return null;
       set({ error: null });
       try {
         // New elements start from the ruleset's template for their kind:
@@ -487,8 +548,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        set({ selectedId: element.id, selected: element });
-        persistLayout();
+        if (await flushOpenEditors()) {
+          set({ selectedId: element.id, selected: element });
+          persistLayout();
+        }
         return element;
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -520,13 +583,34 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     async deleteElement(id) {
       set({ error: null });
       try {
+        // Trash contains the file on disk. Keep failed and conflicted drafts
+        // open until the GM can save them or explicitly resolve a conflict.
+        if (shown(id)) await flushOpenEditors();
+        if (
+          failedWrites.has(id) ||
+          get().conflicts[id] ||
+          get().saveStates[id] === "failed"
+        ) {
+          set({
+            error:
+              "Save this element or resolve its conflict before deleting it.",
+          });
+          return false;
+        }
         await storage.deleteElement(id);
+        failedWrites.delete(id);
         await get().refreshElements();
         await get().refreshTrash();
         set((s) => {
           const loaded = { ...s.loaded };
           delete loaded[id];
+          const saveStates = { ...s.saveStates };
+          const conflicts = { ...s.conflicts };
+          delete saveStates[id];
+          delete conflicts[id];
           return {
+            saveStates,
+            conflicts,
             selectedId: s.selectedId === id ? null : s.selectedId,
             selected: s.selectedId === id ? null : s.selected,
             paneIds: s.paneIds.filter((p) => p !== id),
@@ -534,8 +618,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           };
         });
         persistLayout();
+        return true;
       } catch (err) {
         set({ error: errorMessage(err) });
+        return false;
       }
     },
 
@@ -554,6 +640,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         const element = await storage.restoreElement(id);
         await get().refreshElements();
         await get().refreshTrash();
+        if (!(await flushOpenEditors())) return;
         set({ selectedId: element.id, selected: element });
         persistLayout();
       } catch (err) {
@@ -576,9 +663,18 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       // Queued behind any save in flight for this element, so the move
       // starts from the version that save wrote and the next save starts
       // from the version the move wrote.
-      const run = async () => {
+      await queueWrite(id, async () => {
         try {
-          const changed = await storage.changeElementKind(id, kind);
+          if (get().conflicts[id] || failedWrites.has(id)) return;
+          const current = shown(id);
+          if (!current) return;
+          if (!current.version)
+            throw new Error("Reload the page before changing its kind.");
+          const changed = await storage.changeElementKind(
+            id,
+            kind,
+            current.version,
+          );
           const patch = {
             type: changed.type,
             path: changed.path,
@@ -596,17 +692,38 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           }));
           await get().refreshElements();
         } catch (err) {
-          set({ error: errorMessage(err) });
+          const error = errorMessage(err);
+          if (isConflictError(error)) {
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+          } else set({ error });
         }
-      };
-      const next = (saveChains.get(id) ?? Promise.resolve()).then(run);
-      saveChains.set(id, next);
-      await next;
+      });
     },
 
-    async reloadElement(id) {
+    async reloadElement(id, background = false) {
+      const before = shown(id);
+      // A reconnect snapshot and a subsequent delta can both start reads
+      // against the same old page. Only the newest request may update it.
+      const request = Symbol();
+      if (background) backgroundReads.set(id, request);
       try {
         const element = await storage.readElement(id);
+        if (background) {
+          if (backgroundReads.get(id) !== request) return;
+          if (element.version && before?.version === element.version) return;
+          // A slow read can race a keystroke, a save or another refresh.
+          // Flush local panel drafts against their original version before
+          // remounting the editor, so a real conflict can be resolved.
+          if (before !== shown(id) || busyWith(id)) return;
+          for (const flush of editorFlushes) flush();
+          if (
+            before !== shown(id) ||
+            busyWith(id) ||
+            get().conflicts[id] ||
+            get().saveStates[id]
+          )
+            return;
+        }
         set((s) => {
           const shownInMain = s.selectedId === id;
           const shownInPane = s.paneIds.includes(id);
@@ -618,7 +735,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           };
         });
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (!background || backgroundReads.get(id) === request)
+          set({ error: errorMessage(err) });
+      } finally {
+        if (backgroundReads.get(id) === request) backgroundReads.delete(id);
       }
     },
 
@@ -637,15 +757,21 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       // A deletion or a restore elsewhere moves a file in or out of .trash/.
       if (changes.listChanged) await get().refreshTrash();
       const { selectedId, paneIds } = get();
-      for (const id of changes.elementIds) {
+      // A new socket or an expired change log sends DiskChanges::everything()
+      // with no per-page IDs. Revalidate the main page and every side pane.
+      const full = changes.listChanged && changes.campaignChanged;
+      const ids = full ? [selectedId, ...paneIds] : changes.elementIds;
+      for (const id of ids) {
+        if (!id) continue;
         if (id !== selectedId && !paneIds.includes(id)) continue;
         // Our own save, echoed back by the host we work from: already shown.
         const version = changes.versions?.[id];
-        if (version !== undefined && shown(id)?.version === version) continue;
+        if (!full && version !== undefined && shown(id)?.version === version)
+          continue;
         // Untouched here: show the new version. Being edited here: the next
         // save meets the version check and raises the conflict instead.
-        if (!busyWith(id) && !get().conflicts[id])
-          await get().reloadElement(id);
+        if (!busyWith(id) && !get().conflicts[id] && !get().saveStates[id])
+          await get().reloadElement(id, true);
       }
     },
 
@@ -657,32 +783,56 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       });
       if (keep === "theirs") {
         await get().reloadElement(id);
+        failedWrites.delete(id);
       } else {
         await writeShown(id, true);
         await get().refreshElements();
       }
     },
 
-    async updateCampaignSettings(patch) {
+    updateCampaignSettings(patch, base = get().campaign) {
       const current = get().campaign;
-      if (!current) return false;
-      const extra: Record<string, unknown> = {
-        ...campaignSettingsOf(current),
-      };
+      if (!base || current?.id !== base.id) return Promise.resolve(false);
+      const extra: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(patch)) {
-        if (v === null || v === undefined) delete extra[k];
-        else extra[k] = v;
+        if (RESERVED_CAMPAIGN_KEYS.has(k)) continue;
+        extra[k] = v ?? null;
+        expected[k] = base[k] ?? null;
       }
-      // Optimistic, so the UI follows immediately.
-      set({ campaign: { ...current, ...patch } });
-      try {
-        const campaign = await storage.updateCampaign({ extra });
-        set({ campaign });
-        return true;
-      } catch (err) {
-        set({ error: errorMessage(err) });
-        return false;
-      }
+      // An immediate second edit must be based on the first edit. Never
+      // replace newer local changes with an earlier write's response.
+      const optimistic = { ...current, ...extra };
+      // Overlapping edits share the last successful snapshot for rollback,
+      // even if the host goes offline and cannot answer a metadata reload.
+      const batch = settingsBatches.get(current) ?? { saved: current };
+      settingsBatches.set(optimistic, batch);
+      set({ campaign: optimistic });
+      const save = async () => {
+        if (get().campaign?.id !== base.id) return false;
+        try {
+          const campaign = await storage.updateCampaign({
+            campaignId: base.id,
+            extra,
+            expected,
+          });
+          batch.saved = campaign;
+          if (get().campaign === optimistic) set({ campaign });
+          else if (get().campaign?.id === base.id && settingsWrites === result)
+            await get().reloadCampaignMeta();
+          return true;
+        } catch (err) {
+          if (get().campaign?.id === base.id) {
+            if (get().campaign === optimistic) set({ campaign: batch.saved });
+            set({ error: errorMessage(err) });
+            if (settingsWrites === result) await get().reloadCampaignMeta();
+          }
+          return false;
+        }
+      };
+      const result: Promise<boolean> = settingsWrites.then(save);
+      settingsWrites = result;
+      return result;
     },
 
     clearError() {

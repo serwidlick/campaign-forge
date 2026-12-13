@@ -37,14 +37,13 @@ pub fn create(root: &Path, name: &str, system: Option<&str>) -> Result<CampaignM
 /// never produce duplicate JSON keys.
 const RESERVED_KEYS: [&str; 6] = ["id", "name", "system", "createdAt", "updatedAt", "path"];
 
-/// Applies a change to the campaign's name, system and/or settings and
-/// persists it. `extra`, when given, replaces the settings wholesale.
+/// Settings are a top-level patch. Omitted keys survive, null removes a key.
 pub fn update(
     root: &Path,
     current: &CampaignMeta,
     name: Option<&str>,
     system: Option<Option<&str>>,
-    extra: Option<Extra>,
+    extra: Extra,
 ) -> Result<CampaignMeta, StorageError> {
     let mut meta = current.clone();
     if let Some(name) = name {
@@ -59,11 +58,15 @@ pub fn update(
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
     }
-    if let Some(mut extra) = extra {
-        for key in RESERVED_KEYS {
-            extra.remove(key);
+    for (key, value) in extra {
+        if RESERVED_KEYS.contains(&key.as_str()) {
+            continue;
         }
-        meta.extra = extra;
+        if value.is_null() {
+            meta.extra.remove(&key);
+        } else {
+            meta.extra.insert(key, value);
+        }
     }
     meta.updated_at = now_rfc3339();
     write_meta(root, &meta)?;

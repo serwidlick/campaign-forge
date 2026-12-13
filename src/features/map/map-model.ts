@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * A map is an element of kind `map`. Its image lives under `assets/maps/` in
  * the campaign folder and its structure lives in frontmatter:
@@ -258,7 +260,7 @@ export function readMap(e: Record<string, unknown>): MapData {
 }
 
 export function newId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 export function routeColor(index: number): string {

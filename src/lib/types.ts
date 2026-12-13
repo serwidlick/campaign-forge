@@ -25,19 +25,6 @@ export const RESERVED_CAMPAIGN_KEYS = new Set([
   "path",
 ]);
 
-/** The settings of a campaign, minus nulls and undefineds. */
-export function campaignSettingsOf(
-  c: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(c)) {
-    if (!RESERVED_CAMPAIGN_KEYS.has(k) && v !== undefined && v !== null) {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
 export interface ElementMeta {
   id: string;
   /** Element kind; also the folder under `elements/`. */

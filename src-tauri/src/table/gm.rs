@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::pdf;
 use crate::storage::{
-    AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, SaveElementInput,
+    AppState, CampaignPatch, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, SaveElementInput,
 };
 use crate::watcher::FILES_CHANGED_EVENT;
 
@@ -58,11 +58,7 @@ struct Id {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateCampaign {
-    name: Option<String>,
-    system: Option<String>,
-    #[serde(default)]
-    clear_system: Option<bool>,
-    extra: Option<Extra>,
+    input: CampaignPatch,
 }
 
 #[derive(Deserialize)]
@@ -80,9 +76,11 @@ struct Save {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChangeKind {
     id: String,
     kind: String,
+    base_version: String,
 }
 
 #[derive(Deserialize)]
@@ -166,16 +164,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
     let state = app.state::<AppState>();
     match command {
         "get_campaign" => ok(state.current_campaign()),
-        "update_campaign" => {
+        "patch_campaign" => {
             let a: UpdateCampaign = args(args_json)?;
-            let system = if a.clear_system == Some(true) {
-                Some(None)
-            } else {
-                a.system.map(Some)
-            };
-            let meta = state
-                .update_campaign(a.name, system, a.extra)
-                .map_err(storage_error)?;
+            let meta = state.patch_campaign(a.input).map_err(storage_error)?;
             notify(app, DiskChanges::campaign());
             ok(meta)
         }
@@ -200,10 +191,10 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             notify(app, DiskChanges::element(&saved.meta.id, &saved.version));
             ok(saved)
         }
-        "change_element_kind" => {
+        "change_element_kind_checked" => {
             let a: ChangeKind = args(args_json)?;
             let changed = state
-                .change_element_kind(&a.id, &a.kind)
+                .change_element_kind(&a.id, &a.kind, &a.base_version)
                 .map_err(storage_error)?;
             let mut note = DiskChanges::element(&changed.meta.id, &changed.version);
             note.list_changed = true;

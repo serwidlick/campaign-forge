@@ -52,15 +52,25 @@ export function isShared(e: Record<string, unknown>): boolean {
 /** The heading that marks the player-facing part of a body. */
 export const PLAYERS_HEADING = "Players know";
 
+// Rust lines() only splits on LF. Its trim uses Unicode White_Space,
+// which excludes the BOM, and its heading comparison folds ASCII only.
 const PLAYERS_HEADING_LINE =
-  /^#{1,6}[ \t]+(players know|what players know|what the players know|player-facing|player facing)[ \t]*#*[ \t]*[:.]?[ \t]*$/im;
+  /^#{1,6} \p{White_Space}*(players know|what players know|what the players know|player-facing|player facing)[:.]*\p{White_Space}*(?:#+\p{White_Space}*)?$/u;
 
 /**
  * Mirrors the Rust rule in `table/share.rs`: when a body has a "Players
  * know" heading, players receive only that section.
  */
 export function hasPlayersSection(body: string): boolean {
-  return PLAYERS_HEADING_LINE.test(body);
+  return body
+    .split("\n")
+    .some(
+      (line) =>
+        line.startsWith("#") &&
+        PLAYERS_HEADING_LINE.test(
+          line.replace(/[A-Z]/g, (letter) => letter.toLowerCase()),
+        ),
+    );
 }
 
 /** The GM's own campaign, seen as a player would see it. */

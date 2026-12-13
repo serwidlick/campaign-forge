@@ -5,6 +5,19 @@ use serde::{Deserialize, Serialize};
 /// unknown keys written by other tools survive a round trip untouched.
 pub type Extra = serde_json::Map<String, serde_json::Value>;
 
+/// A GM sends only the keys being changed, paired with their original values.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignPatch {
+    pub campaign_id: String,
+    pub name: Option<String>,
+    pub system: Option<String>,
+    #[serde(default)]
+    pub clear_system: bool,
+    pub expected: Extra,
+    pub extra: Extra,
+}
+
 /// Metadata for a campaign, persisted as `campaign.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

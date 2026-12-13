@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * Encounters are ordinary elements (kind `encounter`). The fight itself, its
  * combatants, their order and whose turn it is, lives in frontmatter next to
@@ -92,7 +94,7 @@ export function readEncounter(e: Record<string, unknown>): EncounterData {
 }
 
 export function newCombatantId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 /** The kinds a combatant can be picked from: the People family. */
@@ -228,9 +230,13 @@ export function removeCombatant(
 ): EncounterData {
   const current = currentId(data);
   const combatants = data.combatants.filter((c) => c.id !== id);
-  // Removing whose turn it is hands the turn to the next in line, which now
-  // sits at the same index.
-  return follow({ ...data, combatants }, current === id ? null : current);
+  if (current !== id) return follow({ ...data, combatants }, current);
+  if (data.status !== "running" || !combatants.some((c) => !c.down)) {
+    return follow({ ...data, combatants }, null);
+  }
+  // Advance using the original order, then follow the successor across removal.
+  const next = nextTurn(data);
+  return follow({ ...next, combatants }, currentId(next));
 }
 
 export function patchCombatant(

@@ -37,7 +37,7 @@ pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_
 pub use conversations::{Conversation, ConversationSummary};
 pub use error::StorageError;
 pub use links::extract_links;
-pub use model::{CampaignMeta, Element, ElementSummary, Extra, SaveElementInput};
+pub use model::{CampaignMeta, CampaignPatch, Element, ElementSummary, Extra, SaveElementInput};
 pub use search::SearchHit;
 pub use trash::TrashedElement;
 
@@ -259,19 +259,63 @@ impl AppState {
         Ok(meta)
     }
 
-    /// Changes the campaign's name, system and/or settings. Each argument is
-    /// optional; `system: Some(None)` clears the system.
+    /// GM edits must match the version of each setting that was actually edited.
+    pub fn patch_campaign(&self, patch: CampaignPatch) -> Result<CampaignMeta, StorageError> {
+        let system = if patch.clear_system {
+            Some(None)
+        } else {
+            patch.system.map(Some)
+        };
+        self.edit_campaign(patch.name, system, |current| {
+            if patch.campaign_id != current.id {
+                return Err(StorageError::InvalidInput(
+                    "the open campaign changed".into(),
+                ));
+            }
+            for key in patch.extra.keys() {
+                let original = current.extra.get(key).unwrap_or(&serde_json::Value::Null);
+                if patch.expected.get(key) != Some(original) {
+                    return Err(StorageError::InvalidInput(format!(
+                        "{key} changed elsewhere. Reopen the settings and try again."
+                    )));
+                }
+            }
+            Ok((patch.extra, ()))
+        })
+        .map(|(meta, ())| meta)
+    }
+
+    /// Native changes to individual settings. `system: Some(None)` clears the system.
     pub fn update_campaign(
         &self,
         name: Option<String>,
         system: Option<Option<String>>,
         extra: Option<Extra>,
     ) -> Result<CampaignMeta, StorageError> {
+        self.edit_campaign(name, system, |_| Ok((extra.unwrap_or_default(), ())))
+            .map(|(meta, ())| meta)
+    }
+
+    /// Keep a read-modify-write (e.g. binding a device) under one lock. Read
+    /// the file again in case a hand edit reached disk before the watcher ran.
+    pub(crate) fn edit_campaign<T>(
+        &self,
+        name: Option<String>,
+        system: Option<Option<String>>,
+        edit: impl FnOnce(&CampaignMeta) -> Result<(Extra, T), StorageError>,
+    ) -> Result<(CampaignMeta, T), StorageError> {
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
+        let current = campaign::open(&open.root)?;
+        if current.id != open.meta.id {
+            return Err(StorageError::InvalidInput(
+                "the open campaign changed".into(),
+            ));
+        }
+        let (extra, result) = edit(&current)?;
         let meta = campaign::update(
             &open.root,
-            &open.meta,
+            &current,
             name.as_deref(),
             system.as_ref().map(|s| s.as_deref()),
             extra,
@@ -280,7 +324,7 @@ impl AppState {
         open.meta = meta.clone();
         drop(guard);
         self.bump_with(DiskChanges::campaign());
-        Ok(meta)
+        Ok((meta, result))
     }
 
     pub fn list_elements(&self) -> Result<Vec<ElementSummary>, StorageError> {
@@ -391,7 +435,12 @@ impl AppState {
     }
 
     /// Changes an element's kind, moving its file to the new kind's folder.
-    pub fn change_element_kind(&self, id: &str, kind: &str) -> Result<Element, StorageError> {
+    pub fn change_element_kind(
+        &self,
+        id: &str,
+        kind: &str,
+        base_version: &str,
+    ) -> Result<Element, StorageError> {
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
         let old = open
@@ -399,7 +448,7 @@ impl AppState {
             .get(id)
             .ok_or_else(|| StorageError::ElementNotFound(id.to_owned()))?
             .clone();
-        let changed = elements::change_kind(&open.root, &old, kind)?;
+        let changed = elements::change_kind(&open.root, &old, kind, base_version)?;
         let new = open.root.join(&changed.meta.path);
         open.seen.remove(&old);
         open.seen.insert(new.clone(), changed.version.clone());
@@ -423,6 +472,7 @@ impl AppState {
             .get(id)
             .cloned()
             .ok_or_else(|| StorageError::ElementNotFound(id.to_owned()))?;
+        elements::check_unique(&open.root, id, Some(&path))?;
         trash::delete(&open.root, &path)?;
         open.index.remove(id);
         open.seen.remove(&path);
@@ -447,6 +497,7 @@ impl AppState {
                 "element {id} is not deleted"
             )));
         }
+        elements::check_unique(&open.root, id, None)?;
         let restored = trash::restore(&open.root, id)?;
         let path = open.root.join(&restored.meta.path);
         open.seen.insert(path.clone(), restored.version.clone());
@@ -1090,6 +1141,54 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_id_cannot_replace_a_private_page_on_delete() {
+        let root = TempRoot::new("duplicate");
+        let state = AppState::default();
+        state
+            .create_campaign(root.path(), "Copies".into(), None)
+            .unwrap();
+        let page = state.create_element("npc", "Mira", None).unwrap();
+        let id = &page.meta.id;
+        let original = root.0.join(&page.meta.path);
+        let copy = original.with_file_name("mira-LAPTOP.md");
+        let stale =
+            std::fs::read_to_string(&original)
+                .unwrap()
+                .replacen("---\n", "---\nshared: true\n", 1);
+        std::fs::write(&copy, &stale).unwrap();
+        assert_eq!(
+            elements::read(&root.0, &copy).unwrap().meta.extra["shared"],
+            true
+        );
+
+        // The duplicate arrived after indexing. Neither copy should move.
+        let error = state.delete_element(id).unwrap_err().to_string();
+        assert!(error.contains("mira-LAPTOP.md"));
+        assert!(original.is_file() && copy.is_file());
+        assert!(state.list_trash().unwrap().is_empty());
+        assert!(
+            crate::table::share::shared_summaries(&state, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            crate::table::share::shared_element(&state, id, None)
+                .unwrap()
+                .is_none()
+        );
+
+        std::fs::remove_file(&copy).unwrap();
+        state.delete_element(id).unwrap();
+        assert!(state.list_elements().unwrap().is_empty());
+        std::fs::write(&copy, stale).unwrap();
+        assert!(state.restore_element(id).is_err());
+        std::fs::remove_file(&copy).unwrap();
+        let restored = state.restore_element(id).unwrap();
+        assert_eq!(restored.meta.id, *id);
+        assert_eq!(restored.body.trim(), page.body.trim());
+    }
+
+    #[test]
     fn change_kind_moves_the_file_and_keeps_everything_else() {
         let root = TempRoot::new("changekind");
         let state = AppState::default();
@@ -1100,7 +1199,7 @@ mod tests {
         let entry = state
             .create_element("journal", "Ambush at the ford", Some(extra))
             .unwrap();
-        state
+        let saved = state
             .save_element(SaveElementInput {
                 id: entry.meta.id.clone(),
                 name: entry.meta.name.clone(),
@@ -1111,8 +1210,17 @@ mod tests {
             })
             .unwrap();
 
+        for kind in ["encounter", "journal"] {
+            assert!(matches!(
+                state.change_element_kind(&entry.meta.id, kind, &entry.version),
+                Err(StorageError::Conflict(_))
+            ));
+            let original = state.read_element(&entry.meta.id).unwrap();
+            assert_eq!(original.version, saved.version);
+            assert_eq!(original.meta.path, entry.meta.path);
+        }
         let changed = state
-            .change_element_kind(&entry.meta.id, "encounter")
+            .change_element_kind(&entry.meta.id, "encounter", &saved.version)
             .unwrap();
         assert_eq!(changed.meta.id, entry.meta.id);
         assert_eq!(changed.meta.kind, "encounter");
@@ -1137,7 +1245,7 @@ mod tests {
 
         // Same kind again is a no-op that returns the element as it is.
         let again = state
-            .change_element_kind(&entry.meta.id, "encounter")
+            .change_element_kind(&entry.meta.id, "encounter", &changed.version)
             .unwrap();
         assert_eq!(again.version, changed.version);
 
@@ -1155,7 +1263,7 @@ mod tests {
         let rescanned = AppState::default();
         rescanned.open_campaign(root.path()).unwrap();
         let fixed = rescanned
-            .change_element_kind(&dragged.meta.id, "encounter")
+            .change_element_kind(&dragged.meta.id, "encounter", &dragged.version)
             .unwrap();
         assert_eq!(fixed.meta.kind, "encounter");
         assert_eq!(fixed.meta.path, "elements/encounter/dragged.md");
@@ -1245,6 +1353,60 @@ mod tests {
         assert_eq!(read.meta.extra["number"], 3);
         let listed = fresh.list_elements().unwrap();
         assert_eq!(listed[0].meta.extra["arc"], "arc-1");
+    }
+
+    #[test]
+    fn settings_patches_check_only_changed_keys_and_preserve_registry() {
+        use crate::table::players::{self, PlayerDevice};
+        use serde_json::json;
+
+        let root = TempRoot::new("settings-patch");
+        let state = AppState::default();
+        let initial = state
+            .create_campaign(root.path(), "Settings".into(), None)
+            .unwrap();
+        let patch = |expected, extra| {
+            state.patch_campaign(
+                serde_json::from_value(json!({
+                    "campaignId": initial.id, "expected": expected, "extra": extra,
+                }))
+                .unwrap(),
+            )
+        };
+        patch(
+            json!({"calendar":null, "custom":null, "gmName":null}),
+            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira"}),
+        )
+        .unwrap();
+        let device = |fingerprint: &str| PlayerDevice {
+            fingerprint: fingerprint.into(),
+            public_key: "test".into(),
+            label: String::new(),
+            added_at: String::new(),
+        };
+        let mira = players::bind_device(&state, None, "Mira", device("A")).unwrap();
+        let stale = state.current_campaign().unwrap().extra["players"].clone();
+        players::bind_device(&state, Some(&mira.id), "Mira", device("B")).unwrap();
+        players::touch(&state, &mira.id).unwrap();
+        // A second GM who opened the campaign before either write changes
+        // travel without needing to know the newer calendar or pairings.
+        patch(json!({"travel":null}), json!({"travel":{"pace":4}})).unwrap();
+        patch(json!({"gmName":"Mira"}), json!({"gmName":null})).unwrap();
+        assert!(patch(json!({"players":stale}), json!({"players":[]})).is_err());
+        assert!(patch(json!({"calendar":null}), json!({"calendar":null})).is_err());
+        assert!(patch(json!({}), json!({"players":[]})).is_err());
+        let fresh = AppState::default();
+        let reopened = fresh.open_campaign(root.path()).unwrap();
+        assert_eq!(reopened.extra["calendar"]["days"], 30);
+        assert_eq!(reopened.extra["travel"]["pace"], 4);
+        assert_eq!(reopened.extra["custom"], 42);
+        assert!(!reopened.extra.contains_key("gmName"));
+        for fingerprint in ["A", "B"] {
+            assert_eq!(
+                fresh.paired_identity(fingerprint, &mira.id),
+                Some(("Mira".into(), false))
+            );
+        }
     }
 
     #[test]

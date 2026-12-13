@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * Travel paces are a campaign setting, stored in `campaign.json` under
  * `travel`:
@@ -80,7 +82,7 @@ export function travelOf(campaign: CampaignMeta | null): TravelSettings {
 }
 
 export function newPaceId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 /** "On foot" → "foot", "By wagon" → "wagon", for tight table cells. */

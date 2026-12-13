@@ -1,3 +1,5 @@
+import { rowId } from "@/lib/row-id";
+
 /**
  * Sessions and arcs are ordinary elements (kinds `session` and `arc`). Their
  * structured fields live in frontmatter next to `name` and `tags`; this module
@@ -13,6 +15,7 @@ export interface Beat {
   notes: string;
   role: BeatRole;
   done: boolean;
+  encounterId?: string;
 }
 
 export type SessionStatus = "planned" | "played";
@@ -58,6 +61,7 @@ function asBeat(v: unknown): Beat | null {
     notes: typeof o.notes === "string" ? o.notes : "",
     role,
     done: o.done === true,
+    ...(asString(o.encounterId) ? { encounterId: String(o.encounterId) } : {}),
   };
 }
 
@@ -78,7 +82,7 @@ export function readArc(e: Record<string, unknown>): ArcData {
 }
 
 export function newBeatId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  return rowId();
 }
 
 export function newBeat(role: BeatRole = "beat"): Beat {

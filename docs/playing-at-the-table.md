@@ -30,7 +30,7 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Shared elements show a strip under the header saying which case applies, with a button that adds the heading for you. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
+To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Before sharing, use **Add a Players know section** to append a separate section after your existing notes. Replace the placeholder with what the party knows. The strip under the header explains what players receive. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
 
 Backlinks on the player side are computed from the player-facing part only.
 
@@ -137,7 +137,9 @@ The **Players** section of the hosting panel lists everyone with their devices. 
 
 ## Only for some players
 
-A shared element normally goes to everyone at the table. The shared strip under its header has a **Visible to** dropdown: tick players and only they receive it; the rest never see it exists. That makes private letters, a secret the rogue found, or a faction briefing straightforward. The player preview has a **Previewing as** selector so you can check each person's view.
+A shared element normally goes to everyone at the table. For a private letter, choose the recipients under **Share with** while the page is still private. Then click **Private** to share it or **Share and show** to offer it to those players straight away. Only the selected players receive the page.
+
+Once shared, the dropdown reads **Visible to** and changes apply immediately. To remove the last recipient, make the page private or select another player first. Choose **Everyone at the table** explicitly to share with everyone. The player preview has a **Previewing as** selector so you can check each person's view.
 
 ## Your own character
 
