@@ -320,13 +320,18 @@ test("installed screen pairs without a seat, reports a confirmed frame and relea
   tv.event("online");
   assert.equal(tv.picture.hidden, false);
   assert.equal(last(), pending, "a healthy native LAN poll stays in flight");
+  await pending.reply({ retryPicture: picture.revision }, null, 409);
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  assert.equal(last().action, "poll");
+  assert.equal(last().body.ack, null);
+  const retry = last();
   tv.stop();
   assert.equal(tv.picture.hidden, true);
   assert.deepEqual(tv.revoked, ["blob:1"]);
   assert.equal(last().action, "poll");
   assert.equal(last().body.leave, true);
   await last().reply({ state: "closed" });
-  await pending.reply(message);
+  await retry.reply(message);
   assert.equal(tv.display.hidden, true);
   assert.equal(tv.calls.length, 0);
   for (const request of requests) {
@@ -404,6 +409,106 @@ test("inline polls skip the image request but still require post-decode confirma
   assert.equal(tv.picture.hidden, true);
   assert.deepEqual(tv.revoked.sort(), ["blob:1", "blob:2"]);
   assert.equal(tv.calls.at(-1).body.ack, null);
+});
+
+test("rapid redraws keep one painted picture until the latest confirmation", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const original = tv.picture.children[0];
+  const conflict = { retryPicture: picture.revision };
+  // The first replacement is overtaken after decode.
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond(conflict, 409);
+  assert.equal(tv.picture.children[0], original);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  assert.deepEqual(tv.revoked, ["blob:2"]);
+  // Race both the poll and an older host's separate download as well.
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(100);
+  await tv.receive({ ...picture, revision: 6 });
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(100);
+  assert.equal(tv.picture.children[0], original);
+  assert.equal(tv.calls.at(-1).url, "/api/screen/poll");
+  await tv.calls.at(-1).respond(png, 200, { ...picture, revision: 7 });
+  assert.equal(tv.picture.children[0], original);
+  await tv.receive({ valid: true });
+  assert.equal(tv.calls.at(-1).body.ack, 7);
+  assert.deepEqual(tv.views, ["status", "picture"]);
+  assert.deepEqual(tv.revoked, ["blob:2", "blob:1"]);
+  tv.advance(1600);
+  assert.equal(tv.picture.children[0].src, "blob:3");
+});
+
+test("a delayed redraw hint cannot restart a timed-out request", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const pending = tv.calls.at(-1);
+  tv.advance(7001, false);
+  await pending.respond({ retryPicture: picture.revision }, 409);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.status.hidden, false);
+  assert.equal(tv.calls.at(-1), pending);
+});
+
+test("a retry burst cannot restart the picture hold or extend the original lease", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const conflict = { retryPicture: picture.revision };
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(1200);
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(299);
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(1);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  // A slow, still-valid download may finish after the hold.
+  await tv.pictureFrame({ ...picture, revision: 5 });
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(6000);
+  await tv.calls.at(-1).respond({ state: "pointer", revision: 5 });
+  tv.advance(6000);
+  await tv.calls.at(-1).respond({ state: "pointer", revision: 5 });
+  tv.advance(2500);
+  await tv.calls.at(-1).respond({ retryPicture: 5 }, 409);
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(501);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.status.hidden, false);
+});
+
+test("only an exact redraw hint can hold a picture and clearing still takes priority", async () => {
+  for (const stop of [
+    "blank",
+    "closed",
+    "mismatch",
+    "withdrawn",
+    "offline",
+    "hidden",
+  ]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    await tv.calls.at(-1).respond({ retryPicture: picture.revision }, 409);
+    assert.equal(tv.picture.hidden, false);
+    const active = tv.calls.at(-1);
+    if (stop === "offline") tv.event("offline");
+    else if (stop === "hidden") {
+      tv.document.hidden = true;
+      tv.document.dispatchEvent(new Event("visibilitychange"));
+    } else if (stop === "withdrawn") await active.respond({}, 409);
+    else if (stop === "mismatch")
+      await active.respond({ retryPicture: 5 }, 409);
+    else await active.respond({ state: stop, revision: 6 });
+    assert.equal(tv.picture.hidden, true, stop);
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    tv.advance(1600);
+    assert.equal(tv.picture.hidden, true);
+  }
 });
 
 test("steady 300ms deliveries keep moving without repeatedly drawing the whole frame", async () => {

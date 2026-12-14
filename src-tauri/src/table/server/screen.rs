@@ -8,15 +8,16 @@ use uuid::Uuid;
 mod displays;
 mod fog;
 mod live_edit;
-mod map_save;
 mod media;
 mod pointer;
-pub(super) use map_save::remote_save;
-pub(in crate::table) use map_save::{map_save_candidate, save_map};
+mod renewal;
+mod source_save;
 use media::Picture;
 pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
 use pointer::Pointer;
+pub(super) use source_save::remote_save;
+pub(in crate::table) use source_save::{save_scene_source, source_save_candidate};
 #[cfg(test)]
 mod tests;
 use displays::Displays;
@@ -216,9 +217,9 @@ struct Motion {
 
 struct Session {
     revealing: bool,
-    // Only a map redraw of a confirmed presentation can be superseded
-    // by another point edit before its paint receipt arrives.
-    pending_map_redraw: bool,
+    // Unlike the current paint receipt, this survives a receiver retry
+    // and a chain of verified redraws of the same confirmed scene.
+    source_confirmed: bool,
     #[cfg(test)]
     last_delivery: Option<(Instant, u64)>,
     fades: bool,
@@ -259,7 +260,7 @@ impl Session {
     fn new(now: Instant) -> Self {
         Self {
             revealing: false,
-            pending_map_redraw: false,
+            source_confirmed: false,
             #[cfg(test)]
             last_delivery: None,
             fades: false,
@@ -298,7 +299,7 @@ impl Session {
     fn advance(&mut self) {
         self.revision += 1;
         self.revealing = false;
-        self.pending_map_redraw = false;
+        self.source_confirmed = false;
         self.motion = None;
         self.fade = false;
         self.pointer = Pointer::default();
@@ -460,6 +461,9 @@ impl Session {
 pub(in crate::table) struct ScreenHub {
     epoch: String,
     campaign: (String, String),
+    // Serialise overlapping edits to different layers of the same picture.
+    // Blank, Disconnect and receiver polls never take this lock.
+    source_edits: Mutex<()>,
     displays: Mutex<Displays>,
 }
 
@@ -469,6 +473,7 @@ impl ScreenHub {
         Ok(Self {
             epoch: Uuid::new_v4().to_string(),
             campaign: (meta.id, meta.path),
+            source_edits: Mutex::new(()),
             displays: Mutex::new(Displays::new(Instant::now())),
         })
     }
@@ -1005,6 +1010,10 @@ impl Session {
             .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
     }
 
+    fn can_redraw(&self) -> bool {
+        self.phase == Phase::Connected && self.lease.is_some() && self.source_confirmed
+    }
+
     // Acknowledge only a frame this display was actually sent. A Blank
     // or new item supersedes every outstanding acknowledgement.
     fn acknowledge(&mut self, token: &str, req: &Poll, now: Instant) -> Result<bool, String> {
@@ -1042,7 +1051,6 @@ impl Session {
         }
         if req.ack.is_none() && self.phase == Phase::Connected {
             self.ack = None;
-            self.pending_map_redraw = false;
             self.motion = None;
             self.pointer = Pointer::default();
             if self.item.is_some() {
@@ -1068,7 +1076,7 @@ impl Session {
                     self.changed.send_replace(());
                 }
                 self.ack = req.ack;
-                self.pending_map_redraw = false;
+                self.source_confirmed = self.item.is_some();
                 self.motion = None;
                 self.fade = false;
                 self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
@@ -1153,6 +1161,47 @@ impl Session {
 }
 
 impl ScreenHub {
+    // Let an in-flight save finish its permission checks. Keep the wait
+    // inside one request budget, including any preceding long poll.
+    async fn wait_for_redraw(&self, token: &str, deadline: Instant) {
+        let deadline = tokio::time::Instant::from_std(deadline);
+        while let Ok(Some(mut done)) = self.with_tv(token, |s, _| {
+            Ok((s.revealing && s.token.as_deref() == Some(token)).then(|| s.changed.subscribe()))
+        }) {
+            if !matches!(
+                tokio::time::timeout_at(deadline, done.changed()).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+        }
+    }
+
+    // A conflict can mean Blank, lost access, or a newer redraw. Only a
+    // continuing picture can name the last paint the TV may briefly keep.
+    // This reply never grants a lease or confirms the abandoned frame.
+    async fn stale_picture(&self, token: &str, deadline: Instant) -> Result<Response, ApiError> {
+        self.wait_for_redraw(token, deadline).await;
+        let revision = self.with_tv(token, |s, _| {
+            if s.token.as_deref() != Some(token)
+                || s.revealing
+                || !s.can_redraw()
+                || !s.item.as_ref().is_some_and(|item| item.picture.is_some())
+            {
+                return Ok(None);
+            }
+            Ok(s.last_paint.as_ref().map(|paint| paint.revision))
+        });
+        let Ok(Some(revision)) = revision else {
+            return Err(ApiError(StatusCode::CONFLICT, STALE.into()));
+        };
+        Ok((
+            StatusCode::CONFLICT,
+            private(json!({"retryPicture":revision})),
+        )
+            .into_response())
+    }
+
     fn refresh(
         &self,
         state: &AppState,
@@ -1299,16 +1348,8 @@ async fn poll<R: tauri::Runtime>(
             _ = tokio::time::sleep(wait) => {}
         }
     }
-    if let Some(mut done) = s
-        .screen
-        .with_tv(&token, |slot, _| {
-            Ok(slot.revealing.then(|| slot.changed.subscribe()))
-        })
-        .map_err(unauthorized)?
-    {
-        // Wait without renewing old pixels. A later Blank wakes this immediately.
-        let _ = tokio::time::timeout(POLL, done.changed()).await;
-    }
+    let redraw_deadline = started + Duration::from_secs(5);
+    s.screen.wait_for_redraw(&token, redraw_deadline).await;
     if *s.closing.borrow() {
         return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
     }
@@ -1322,18 +1363,20 @@ async fn poll<R: tauri::Runtime>(
     {
         return Ok(private(pointer));
     }
-    let (frame, png) = tokio::task::spawn_blocking(move || {
+    let screen = s.screen.clone();
+    let result = tokio::task::spawn_blocking(move || {
         s.screen
             .refresh(&s.app.state::<AppState>(), &token, started, &req)
     })
     .await
-    .map_err(|_| poisoned())?
-    .map_err(|e| {
-        if e == STALE {
-            ApiError(StatusCode::CONFLICT, e)
-        } else {
-            unauthorized(e)
+    .map_err(|_| poisoned())?;
+    match result {
+        Ok((frame, png)) => Ok(media::poll_response(frame, png)),
+        Err(e) if e == STALE => {
+            screen
+                .stale_picture(bearer(&headers), redraw_deadline)
+                .await
         }
-    })?;
-    Ok(media::poll_response(frame, png))
+        Err(e) => Err(unauthorized(e)),
+    }
 }

@@ -52,23 +52,36 @@ fn simple_pan(previous: &Scene, next: &Scene) -> bool {
     &expected == next
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RenderMode {
+    Preview,
+    Live,
+    Motion,
+    Redraw,
+}
+
 fn render(
     state: &AppState,
     scene: &Scene,
-    live: bool,
-    moving: bool,
+    mode: RenderMode,
 ) -> Result<share::scene::Rendered, String> {
-    // Bound decoded images even when multiple GM devices are preparing at once.
-    let _permit = state
-        .scene_renders
-        .try_acquire()
-        .map_err(|_| "The host is rendering two pictures. Try again in a moment.")?;
-    let output = if moving {
-        share::scene::render_at(state, scene, true)?
-    } else if live {
-        share::scene::render_live(state, scene)?
+    // A committed source edit cannot be retried by the caller. Queue behind
+    // a busy preview on the blocking worker, without extending a TV lease.
+    const BUSY: &str = "The host is rendering two pictures. Try again in a moment.";
+    let _permit = if mode == RenderMode::Redraw {
+        tokio::runtime::Handle::current()
+            .block_on(tokio::time::timeout(POLL, state.scene_renders.acquire()))
+            .map_err(|_| BUSY)?
+            .map_err(|_| BUSY)?
     } else {
-        share::scene::render(state, scene)?
+        state.scene_renders.try_acquire().map_err(|_| BUSY)?
+    };
+    use share::scene::TurnOrder;
+    let output = match mode {
+        RenderMode::Motion => share::scene::render_at(state, scene, true, TurnOrder::RequireNames)?,
+        RenderMode::Redraw => share::scene::render_at(state, scene, false, TurnOrder::OnScreen)?,
+        RenderMode::Live => share::scene::render_live(state, scene)?,
+        RenderMode::Preview => share::scene::render(state, scene)?,
     };
     if output.png.len() > 10 * 1024 * 1024 {
         return Err("The rendered picture exceeds 10 MiB.".into());
@@ -78,14 +91,14 @@ fn render(
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, false, false)
+        Self::compose(state, scene, None, RenderMode::Preview)
     }
 
-    pub(super) fn after_map_edit(
+    pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, false, true)
+        Self::compose(state, scene, None, RenderMode::Redraw)
     }
 
     pub(super) fn prepare_live(
@@ -99,8 +112,11 @@ impl Picture {
             state,
             scene,
             Some((previous, proof)),
-            moving && simple_pan(previous, scene),
-            true,
+            if moving && simple_pan(previous, scene) {
+                RenderMode::Motion
+            } else {
+                RenderMode::Live
+            },
         )
     }
 
@@ -108,12 +124,12 @@ impl Picture {
         state: &AppState,
         scene: &Scene,
         previous: Option<(&Scene, &str)>,
-        motion_frame: bool,
-        live: bool,
+        mode: RenderMode,
     ) -> Result<(Self, bool, String), String> {
-        let mut output = render(state, scene, live, motion_frame)?;
+        let mut output = render(state, scene, mode)?;
+        let motion_frame = mode == RenderMode::Motion;
         let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
-            output = render(state, scene, live, false)?;
+            output = render(state, scene, RenderMode::Live)?;
             false
         } else {
             motion_frame
@@ -126,7 +142,7 @@ impl Picture {
             false
         } else {
             let mut disk = scenes::read_scene(state, &scene.id)?;
-            if !live && disk.revision != scene.revision {
+            if mode == RenderMode::Preview && disk.revision != scene.revision {
                 return Err(
                     "The saved scene changed. Reopen it or save this as a new scene.".into(),
                 );
@@ -246,7 +262,7 @@ impl ScreenHub {
                 && s.lease.is_some_and(|until| now < until)
         };
         for _ in 0..3 {
-            // A verified map save can update the source fingerprint without
+            // A verified source save can update the source fingerprint without
             // changing the frame key or pixels. Retry with a fresh snapshot.
             let version = state.version();
             let item = self.with_tv(token, |s, now| {
@@ -302,17 +318,26 @@ pub(super) async fn frame<R: tauri::Runtime>(
 ) -> Result<Response, ApiError> {
     check_origin(&s, &uri, &headers)?;
     let token = bearer(&headers).to_owned();
+    // The receiver's seven-second watchdog also covers its preceding
+    // long poll and decode. Leave time for the replacement request.
+    let redraw_deadline = Instant::now() + Duration::from_secs(1);
     let confirm = req.confirm;
-    let bytes = tokio::task::spawn_blocking(move || {
+    let screen = s.screen.clone();
+    let result = tokio::task::spawn_blocking(move || {
         s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
     })
     .await
-    .map_err(|_| poisoned())?
-    .map_err(|_| ApiError(StatusCode::CONFLICT, STALE.into()))?;
-    if confirm {
-        return Ok(private(json!({"valid":true})));
+    .map_err(|_| poisoned())?;
+    match result {
+        Ok(_) if confirm => Ok(private(json!({"valid":true}))),
+        Ok(bytes) => Ok(png_response(bytes)),
+        Err(e) if e == STALE => {
+            screen
+                .stale_picture(bearer(&headers), redraw_deadline)
+                .await
+        }
+        Err(_) => Err(ApiError(StatusCode::CONFLICT, STALE.into())),
     }
-    Ok(png_response(bytes))
 }
 
 fn png_response(bytes: Bytes) -> Response {
@@ -511,7 +536,7 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            let output = render(&state, &scene, false, false)?;
+            let output = render(&state, &scene, RenderMode::Preview)?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
         } else {

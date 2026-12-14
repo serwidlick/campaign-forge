@@ -19,8 +19,21 @@ fn display_name(row: &Value) -> Option<&str> {
     }
 }
 
+// A new presentation needs at least one valid label. An already approved
+// layer can temporarily lose all its rows while the GM edits the encounter.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TurnOrder {
+    RequireNames,
+    OnScreen,
+}
+
 impl Sources {
-    pub(super) fn initiative(&self, id: &str, hash: &mut Sha256) -> Result<String, String> {
+    pub(super) fn initiative(
+        &self,
+        id: &str,
+        hash: &mut Sha256,
+        policy: TurnOrder,
+    ) -> Result<String, String> {
         let version = self.public_version(id)?.ok_or(PRIVATE)?;
         let element = self.selected.get(id).ok_or(PRIVATE)?;
         if element.meta.kind != "encounter" {
@@ -45,19 +58,26 @@ impl Sources {
                     continue;
                 }
                 if let Some(link) = row.get("element").filter(|v| !v.is_null()) {
-                    let Some(link_version) = self.public_version(link.as_str().unwrap_or(""))?
-                    else {
+                    if self.public_version(link.as_str().unwrap_or(""))?.is_none() {
                         restricted = true;
                         continue;
-                    };
-                    bind(hash, &(link, link_version))?;
+                    }
+                    // Only eligibility depends on this link. The display name
+                    // comes from the encounter, never the linked page.
+                    bind(hash, link)?;
                 }
                 if names.len() >= 24 {
+                    if policy == TurnOrder::OnScreen {
+                        break;
+                    }
                     return Err(
                         "Select up to 24 combatants with Show on screen in Encounters.".into(),
                     );
                 }
                 if !text::valid_caption(name) || name.chars().count() > 64 {
+                    if policy == TurnOrder::OnScreen {
+                        continue;
+                    }
                     return Err(format!(
                         "In Encounters, give row {} a plain display name of 1 to 64 characters.",
                         index + 1
@@ -71,14 +91,17 @@ impl Sources {
                 names.push(format!("{prefix}{name}"));
             }
         }
+        bind(hash, &names)?;
         if names.is_empty() {
+            if policy == TurnOrder::OnScreen {
+                return Ok("Turn order".into());
+            }
             return Err(if restricted {
                 "No selected combatant is visible to everyone. Check the linked pages and sharing settings in Encounters."
             } else {
                 "Open Encounters → Turn order and tick Show on screen for at least one combatant."
             }.into());
         }
-        bind(hash, &names)?;
         Ok(format!("Turn order\n\n{}", names.join("\n")))
     }
 }

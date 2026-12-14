@@ -1,3 +1,4 @@
+import { InspectorSection } from "./InspectorSection";
 import type { HiddenMarks } from "./editor-layers";
 import {
   categories,
@@ -24,19 +25,26 @@ export function MapVisibility({
 }) {
   const checking = pending !== undefined;
   const details = categories(pending ?? value);
+  const enabled = mapDetails.filter(([key]) => details[key]);
   return (
     <>
-      {separateDetails ? (
-        <fieldset aria-busy={checking}>
-          <legend className="text-ink-300">
-            Shared map details
-            {checking && (
-              <span className="ml-2 text-ember-300" aria-hidden>
-                Checking…
-              </span>
-            )}
-          </legend>
-          <div className="flex flex-wrap gap-x-3">
+      <InspectorSection
+        label={separateDetails ? "Shared map details" : "Map details"}
+        initiallyOpen
+        value={
+          enabled.length === 0
+            ? "None"
+            : enabled.length === mapDetails.length
+              ? "All"
+              : enabled.map(([, label]) => label).join(", ")
+        }
+        notice={checking ? "Checking…" : undefined}
+      >
+        {separateDetails ? (
+          <div
+            aria-busy={checking}
+            className="flex flex-wrap justify-between gap-x-1.5"
+          >
             {mapDetails.map(([key, label]) => (
               <label
                 key={key}
@@ -61,21 +69,21 @@ export function MapVisibility({
               </label>
             ))}
           </div>
-        </fieldset>
-      ) : (
-        <label
-          className="flex items-center gap-2"
-          title="Update the host to control map details separately."
-        >
-          <input
-            type="checkbox"
-            className="accent-ember-400"
-            checked={value === true}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          Shared pins, routes and territories
-        </label>
-      )}
+        ) : (
+          <label
+            className="flex items-center gap-2"
+            title="Update the host to control map details separately."
+          >
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={value === true}
+              onChange={(e) => onChange(e.target.checked)}
+            />
+            Shared pins, routes and territories
+          </label>
+        )}
+      </InspectorSection>
       {hidden && <HiddenDetails hidden={hidden} value={value} />}
     </>
   );
@@ -136,11 +144,10 @@ function HiddenDetails({
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   if (!total) return null;
   return (
-    <details className="text-xs text-ink-300">
-      <summary className="cursor-pointer text-ember-300">
-        {total} hidden map {total === 1 ? "detail" : "details"}
-      </summary>
-      <ul className="mt-2 space-y-2">
+    <InspectorSection
+      label={`${total} hidden map ${total === 1 ? "detail" : "details"}`}
+    >
+      <ul className="space-y-2 text-ink-300">
         {rows.map(({ title, hint, details }) => (
           <li key={title}>
             <div className="font-medium text-ink-100">
@@ -150,6 +157,6 @@ function HiddenDetails({
           </li>
         ))}
       </ul>
-    </details>
+    </InspectorSection>
   );
 }

@@ -1,4 +1,5 @@
 use super::*;
+mod encounter_save;
 mod fog;
 mod performance;
 use base64::prelude::*;

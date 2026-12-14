@@ -1,20 +1,16 @@
-import { CloudFog } from "lucide-react";
 import { useId, useMemo, useState, type CSSProperties } from "react";
 
 import { FogMask } from "@/features/map/FogMask";
 import { outline } from "@/features/map/fog-model";
 import { useMapImage } from "@/features/map/use-map-image";
 import { storage } from "@/lib/tauri";
+import { InspectorSection } from "./InspectorSection";
 import { choice } from "./scene-style";
 import { gmViews, type GmMapView } from "./use-gm-map-view";
 
 export function GmMapControls({ view }: { view: GmMapView }) {
   return (
-    <div role="group" aria-label="GM map view" className="space-y-1.5">
-      <div className="flex items-center gap-1.5 font-medium text-ink-100">
-        <CloudFog size={14} />
-        GM map view
-      </div>
+    <InspectorSection label="GM map view" initiallyOpen value={view.mode}>
       <div className="grid grid-cols-3 rounded-md border border-ink-700 bg-ink-950 p-0.5">
         {gmViews.map((mode) => (
           <button
@@ -29,8 +25,10 @@ export function GmMapControls({ view }: { view: GmMapView }) {
           </button>
         ))}
       </div>
-      <p className="text-ink-300">Preview and screens keep the saved fog.</p>
-    </div>
+      <p className="text-[11px] text-ink-300">
+        Preview and screens keep the saved fog.
+      </p>
+    </InspectorSection>
   );
 }
 

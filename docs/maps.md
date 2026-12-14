@@ -69,7 +69,7 @@ New pins, routes and territories start private. Select a detail and tick **Share
 
 [Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) use the view for everyone. They hide the whole detail if its link is private, restricted or missing. Select the scene’s map layer and check **Pins**, **Routes** and **Territories** under **Shared map details**. Expand **hidden map details** in the Inspector to find out why a detail in an enabled category is missing.
 
-**When a TV is showing this map**, saving a pin, route or territory in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Replacing artwork, changing the map audience or editing the source file outside the app requires a fresh preview.
+**When a TV is showing this map**, saving a pin, route or territory in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. If you edit again while a TV is drawing the map, it catches up to the latest saved view. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Replacing artwork, changing the map audience or editing the source file outside the app requires a fresh preview.
 
 On a map without fog, a route or territory can extend beyond the image. Scenes show the part on the artwork. A road that leaves the image and returns keeps both sections separate. Editing the scene leaves the original points and distance measurements intact.
 

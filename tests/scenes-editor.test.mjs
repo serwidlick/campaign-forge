@@ -749,7 +749,7 @@ test("Ctrl/Cmd+S sees focused percentage edits before blur and undo restores the
     const inspector = find(panel, (props) => props.arrange);
     const position = find(
       inspector.type(inspector.props),
-      (props) => props.change,
+      (props) => props.change && props.invalid,
     );
     const label = find(
       position.type(position.props),
@@ -788,7 +788,10 @@ test("an out-of-bounds width keeps the old rectangle and blocks keyboard save un
     panel = ScenesPanel({ initial });
     editor = find(panel, (p) => p.editor).props.editor;
     const inspector = find(panel, (p) => p.arrange);
-    const position = find(inspector.type(inspector.props), (p) => p.change);
+    const position = find(
+      inspector.type(inspector.props),
+      (p) => p.change && p.invalid,
+    );
     width = find(
       position.type(position.props),
       (p) => p["aria-label"] === "Width %",
@@ -840,7 +843,11 @@ test("background changes affect only the selected layer, support undo and surviv
     const panel = ScenesPanel({ initial });
     editor = find(panel, (props) => props.editor).props.editor;
     const inspector = find(panel, (props) => props.arrange);
-    controls = inspector.type(inspector.props);
+    const background = find(
+      inspector.type(inspector.props),
+      (p) => typeof p.transparent === "boolean" && p.onChange,
+    );
+    controls = background.type(background.props);
   });
   const option = (label) =>
     find(

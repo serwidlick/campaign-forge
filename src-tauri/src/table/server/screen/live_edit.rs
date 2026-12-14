@@ -8,7 +8,9 @@ impl Session {
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
+        let confirmed = updating && self.source_confirmed;
         self.clear();
+        self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
             self.pointer = pointer;
@@ -139,7 +141,7 @@ impl ScreenHub {
             owner.map(|o| (&o.token, o.epoch, &o.player)),
             &picture.digest,
             // The approved picture stays the same across a pixel-identical
-            // map save. Each send still checks the current source fingerprint.
+            // source save. Each send still checks the current source fingerprint.
             &picture.approved_sources,
         ))
         .map_err(|e| e.to_string())?;

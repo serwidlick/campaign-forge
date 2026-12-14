@@ -9,7 +9,9 @@ if (process.stdin.isTTY)
   throw Error(
     "Run pnpm rust:test browser_display_walkthrough -- --ignored --nocapture",
   );
-const { origin, token, code, map, scene } = JSON.parse(readFileSync(0, "utf8"));
+const { origin, token, code, map, scene, encounter } = JSON.parse(
+  readFileSync(0, "utf8"),
+);
 const { id, extra } = map;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 async function gm(command, input) {
@@ -72,6 +74,21 @@ async function pair(target, viewport, reduce) {
       const img = picture.querySelector("img");
       if (img) window.framesShown.push(img.getAnimations().length);
     }).observe(picture, { childList: true });
+    // A successful final receipt alone would miss a flash of the idle view
+    // or a removed picture during a retry. Observe swaps between paints too.
+    window.pictureGaps = 0;
+    new MutationObserver(() => {
+      if (
+        picture.hidden ||
+        !picture.firstElementChild ||
+        document.querySelector("#idle:not([hidden]), #lobby:not([hidden])")
+      )
+        window.pictureGaps++;
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["hidden"],
+    });
   });
   await send("open", target);
   await page.getByLabel("Room code").fill(code);
@@ -88,8 +105,15 @@ async function pair(target, viewport, reduce) {
   return page;
 }
 
-async function show(target, x, fade, y = 0.5, annotations = false) {
-  const layout = structuredClone(scene);
+async function show(
+  target,
+  x,
+  fade,
+  y = 0.5,
+  annotations = false,
+  template = scene,
+) {
+  const layout = structuredClone(template);
   layout.items[0].annotations = annotations;
   layout.items[0].view = { center: [x, y], zoom: 2 };
   const approved = await send("preview", target, { scene: layout });
@@ -127,20 +151,84 @@ try {
   const roads = { pins: false, routes: true, territories: false };
   const areas = { pins: false, routes: false, territories: true };
   await show(1, 0.2, false, 0.15, roads);
-  await show(2, 0.1, false, 0.65, areas);
+  const forest = await show(2, 0.1, false, 0.65, areas);
   const [, roadGreen, roadBlue] = await centre(left);
   const [, forestGreen, forestBlue] = await centre(right);
   assert.ok(roadGreen >= 168 && roadBlue >= 200);
   assert.ok(forestGreen >= 40 && forestGreen <= 43 && forestBlue >= 27);
+  const save = async (element) => {
+    const saved = await gm("save_element", element);
+    element.baseVersion = saved.version;
+  };
+  const saveMarks = () => save(map);
+
+  // Share a private road, then unshare and re-share it while the TV is
+  // confirming each decoded frame. Keep the original image visible through
+  // both superseded confirmations and paint only the final replacement.
+  const road = extra.routes[3];
+  road.shared = false;
+  await saveMarks();
+  const hidden = await receipt(1, "showing");
+  assert.deepEqual(await centre(left), [255, 0, 0]);
+  const before = await left.evaluate(() => ({
+    count: window.framesShown.length,
+    gaps: window.pictureGaps,
+    image: document.querySelector("#picture img").currentSrc,
+  }));
+  const held = [];
+  const frameUrl = origin + "/api/screen/frame";
+  let firstSave;
+  await left.route(
+    frameUrl,
+    async (route) => {
+      assert.equal(route.request().postDataJSON().confirm, true);
+      // Poll delivery and the GM's updated baseVersion travel separately.
+      await firstSave;
+      road.shared = !road.shared;
+      await saveMarks();
+      // The second confirmation is in flight after the first 409. Sample
+      // synchronously so Playwright cannot wait for a missing image to return.
+      held.push(
+        await left.evaluate(() => {
+          const img = document.querySelector("#picture img");
+          return img?.checkVisibility() ? img.currentSrc : null;
+        }),
+      );
+      await route.continue();
+    },
+    { times: 2 },
+  );
+  const confirmations = [];
+  road.shared = true;
+  const painted = left.waitForResponse(
+    (response) => {
+      if (response.url() !== frameUrl) return false;
+      confirmations.push(response.status());
+      return response.ok();
+    },
+    { timeout: 10000 },
+  );
+  firstSave = saveMarks();
+  await Promise.all([painted, firstSave]);
+  assert.deepEqual(confirmations, [409, 409, 200]);
+  const shared = await receipt(1, "showing");
+  assert.deepEqual(held, [before.image, before.image]);
+  assert.equal(await left.evaluate(() => window.pictureGaps), before.gaps);
+  assert.equal(shared.pairingRevision, hidden.pairingRevision);
+  assert.equal(shared.sceneId, hidden.sceneId);
+  assert.equal(
+    await left.evaluate(() => window.framesShown.length),
+    before.count + 1,
+  );
+  assert.equal((await centre(left))[1], roadGreen);
+  assert.equal((await receipt(2, "showing")).revision, forest.revision);
+  assert.equal((await centre(right))[1], forestGreen);
+
   // Edit source geometry while both displays are in use. Moving a point
   // into fog hides the entire road, but must not repaint the areas-only TV.
-  const saveMarks = async () => {
-    const saved = await gm("save_element", map);
-    map.baseVersion = saved.version;
-  };
   const areaLive = await send("editLive", 2);
   const areaRevision = areaLive.revision;
-  extra.routes[3].points[1].x = 60;
+  road.points[1].x = 60;
   await saveMarks();
   const roadRevision = (await receipt(1, "showing")).revision;
   assert.equal((await receipt(2, "showing")).revision, areaRevision);
@@ -158,12 +246,57 @@ try {
   assert.deepEqual(await centre(right), [255, 0, 0]);
   assert.equal((await receipt(1, "showing")).revision, roadRevision);
   // Restore both public details in one checked save.
-  extra.routes[3].points[1].x = 35;
+  road.points[1].x = 35;
   extra.territories[1].points[1].x = 19;
   await saveMarks();
-  await Promise.all([receipt(1, "showing"), receipt(2, "showing")]);
+  const [, restored] = await Promise.all([
+    receipt(1, "showing"),
+    receipt(2, "showing"),
+  ]);
   assert.equal((await centre(left))[1], roadGreen);
   assert.equal((await centre(right))[1], forestGreen);
+
+  // Keep the map visible under a public turn order on Screen 1. Private HP
+  // should not repaint it. Both edits racing on the next turn must survive.
+  const battle = structuredClone(scene);
+  battle.version = 2;
+  battle.items[1] = {
+    id: battle.items[1].id,
+    kind: "initiative",
+    sourceId: encounter.id,
+    rect: [0.625, 0, 0.375, 1],
+    fit: "contain",
+  };
+  const firstTurn = await show(1, 0.2, false, 0.15, roads, battle);
+  const orderPixels = () =>
+    left.screenshot({ clip: { x: 810, y: 0, width: 470, height: 720 } });
+  const mira = await orderPixels();
+  encounter.extra.combatants[0].hp = 11;
+  await save(encounter);
+  assert.equal((await receipt(1, "showing")).revision, firstTurn.revision);
+  assert.ok(mira.equals(await orderPixels()));
+  assert.equal((await centre(left))[1], roadGreen);
+  encounter.extra.turn = 1;
+  road.shared = false;
+  await Promise.all([save(encounter), saveMarks()]);
+  const nextTurn = await receipt(1, "showing");
+  assert.equal(nextTurn.pairingRevision, firstTurn.pairingRevision);
+  assert.deepEqual(await centre(left), [255, 0, 0]);
+  const guide = await orderPixels();
+  assert.ok(!mira.equals(guide));
+  road.shared = true;
+  await saveMarks();
+  await receipt(1, "showing");
+  assert.equal((await centre(left))[1], roadGreen);
+  assert.ok(guide.equals(await orderPixels()));
+  const { live: retained } = await send("readLive", 1);
+  assert.deepEqual(
+    retained.items.map((item) => item.sourceId),
+    [map.id, encounter.id],
+  );
+  assert.equal((await receipt(2, "showing")).revision, restored.revision);
+  assert.equal((await centre(right))[1], forestGreen);
+
   // Swap the enabled categories without moving either camera.
   await show(1, 0.2, false, 0.15, areas);
   await show(2, 0.1, false, 0.65, roads);
@@ -271,7 +404,7 @@ try {
     assert.equal(await screen.locator("#picture img").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Two browsers confirmed saved route and territory edits, category selection, fog exclusions, a shared live pan, mid-update disconnect and Blank on recovery.",
+    "Two browsers confirmed rapid route sharing, stale frame retries, simultaneous turn and map edits, saved geometry edits, category selection, fog exclusions, a shared live pan, mid-update disconnect and Blank on recovery.",
   );
 } finally {
   await browser.close();

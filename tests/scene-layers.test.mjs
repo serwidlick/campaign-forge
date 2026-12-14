@@ -118,7 +118,7 @@ test("scene map links, captions and path selection survive zoom and stay local t
   assert.match(scene, /data-map-mark="pin:0"/);
   assert.match(scene, /translate\(180 160\)/);
   assert.match(scene, /rx="8" stroke="#0e0f13"/);
-  assert.match(scene, /translate\([^ ]+ 80\).*?>Keep<\/text>/);
+  assert.match(scene, /translate\([^ ]+ 68\).*?>Keep<\/text>/);
   assert.match(scene, /translate\([^ ]+ 40\).*?>Gate<\/text>/);
   assert.match(scene, />WEST<\/text>/);
   assert.match(scene, /<title>River &amp; Road<\/title>/);
@@ -127,6 +127,34 @@ test("scene map links, captions and path selection survive zoom and stay local t
   const arranged = drawOverlay(annotations, { navigation });
   assert.match(arranged, /stroke="#7dd3fc" stroke-opacity="0.8"/);
   assert.doesNotMatch(arranged, /data-map-mark|River/);
+});
+
+test("screen labels stay bright and use the compact size only when space is tight", () => {
+  const marks = {
+    pins: [
+      { x: 140, y: 120, label: "West Light", icon: "castle", color: "#fcaf12" },
+    ],
+    territories: [],
+    routes: [],
+  };
+  const large = drawOverlay(marks);
+  // At 720px across, the 1920px scene should approximate the player map's 11px name.
+  const em = Number(large.match(/font-size="([\d.]+)"/)?.[1]);
+  assert.ok(Math.abs((em * 720) / 1920 - 11) < 0.5);
+  assert.match(large, /fill="rgb\(248, 250, 252\)"/);
+  assert.match(large, /height="50" rx="8"/);
+  const tight = drawOverlay(marks, { width: 145 });
+  assert.match(tight, /height="38" rx="8"/);
+  assert.match(tight, />West Light<\/text>/);
+  const edge = { ...marks, pins: [{ ...marks.pins[0], y: 80 }] };
+  assert.match(
+    drawOverlay(edge, { height: 160 }),
+    /translate\([^ ]+ 0\).*?>West Light<\/text>/,
+  );
+  assert.doesNotMatch(
+    drawOverlay(edge, { height: 159, width: 60 }),
+    /West Light/,
+  );
 });
 
 test("scene drawing never joins separate road sections or outlines a clipped area edge", () => {

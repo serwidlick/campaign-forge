@@ -164,6 +164,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
     let hub = ScreenHub {
         epoch: "host".into(),
         campaign: Default::default(),
+        source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
     };
     let waiting = hub.confirm_update(sent, None);
@@ -262,9 +263,20 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
         text: String::new(),
     };
     tv.present(&picture, false, now);
+    assert!(!tv.source_confirmed);
     tv.sent = Some(tv.revision);
-    tv.ack = tv.sent;
     tv.lease = Some(now + LEASE);
+    tv.acknowledge(
+        "tv",
+        &Poll {
+            ack: tv.sent,
+            dimensions: Some([1280, 720]),
+            ..Default::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(tv.source_confirmed);
     tv.next_check = Some(now + POLL);
     let mut request = Poll {
         ack: tv.ack,
@@ -286,6 +298,8 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
     assert_eq!(tv.pointer_wait(&request, now), Duration::from_secs(2));
 
     tv.present(&picture, true, now + Duration::from_secs(1));
+    assert!(tv.source_confirmed);
+    assert!(tv.ack.is_none());
     assert_eq!(tv.pointer.json(), json!({"seq":1,"point":[0.25,0.75]}));
     assert!(tv.pointer_reply("tv", &request, now).is_none());
     tv.expire(now + Duration::from_secs(2));

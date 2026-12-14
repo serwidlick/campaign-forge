@@ -480,6 +480,106 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
 }
 
 #[test]
+fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_changes() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    for (kind, mut fields, field, value) in [
+        (
+            "map",
+            json!({"shared":true,"routes":[
+                {"shared":false,"points":[{"x":1,"y":2},{"x":3,"y":4}]}
+            ]}),
+            "/routes/0/shared",
+            json!(true),
+        ),
+        (
+            "encounter",
+            json!({"shared":true,"status":"running","turn":0,"combatants":[
+                {"screenName":"Scout"},{"screenName":"Guard"}
+            ]}),
+            "/turn",
+            json!(1),
+        ),
+    ] {
+        let target = page(&state, kind, fields.clone());
+        let map = page(
+            &state,
+            "map",
+            json!({
+                "shared":true,"image":path,
+                "pins":[{"x":20,"y":10,"shared":true,"element":target.meta.id}]
+            }),
+        );
+        let mut pins = layout(vec![item("map", &map.meta.id)]);
+        pins.items[0].annotations = MapAnnotations::All(true);
+        let encounter = page(
+            &state,
+            "encounter",
+            json!({
+                "shared":true,"combatants":[
+                    {"screenName":"Scout","element":target.meta.id},{"screenName":"Guard"}
+                ]
+            }),
+        );
+        let mut turns = layout(vec![item("initiative", &encounter.meta.id)]);
+        turns.version = 2;
+        let note = page(&state, "note", json!({"shared":true}));
+        let note = state
+            .save_element(SaveElementInput {
+                id: note.meta.id,
+                name: note.meta.name,
+                tags: note.meta.tags,
+                body: format!("Check [the watch](cf://element/{})", target.meta.id),
+                extra: None,
+                base_version: Some(note.version),
+            })
+            .unwrap();
+        let card = layout(vec![item("handout", &note.meta.id)]);
+        let card_proof = fingerprint(&state, &card).unwrap();
+        let map_proof = fingerprint(&state, &pins).unwrap();
+        let turn_proof = fingerprint(&state, &turns).unwrap();
+        let save = |target: Element, name: &str, fields: &Value| {
+            state
+                .save_element(SaveElementInput {
+                    id: target.meta.id,
+                    name: name.into(),
+                    tags: target.meta.tags,
+                    body: target.body,
+                    extra: Some(serde_json::from_value(fields.clone()).unwrap()),
+                    base_version: Some(target.version),
+                })
+                .unwrap()
+        };
+
+        *fields.pointer_mut(field).unwrap() = value;
+        let target = save(target, "Inn", &fields);
+        check_render(&state, &card, &card_proof, None).unwrap();
+        check_render(&state, &pins, &map_proof, None).unwrap();
+        check_render(&state, &turns, &turn_proof, None).unwrap();
+
+        // The pin inherits the linked name, but the combatant has its own alias.
+        let target = save(target, "Tavern", &fields);
+        let renamed = fingerprint(&state, &pins).unwrap();
+        assert_ne!(renamed, map_proof);
+        let overlay = || layer(&state, &pins.items[0]).unwrap()["annotations"]["pins"].clone();
+        assert_eq!(overlay()[0]["label"], "Tavern");
+        check_render(&state, &turns, &turn_proof, None).unwrap();
+
+        fields["shared"] = json!(false);
+        save(target, "Tavern", &fields);
+        assert!(check_render(&state, &card, &card_proof, None).is_err());
+        assert!(check_render(&state, &pins, &renamed, None).is_err());
+        assert!(check_render(&state, &turns, &turn_proof, None).is_err());
+        assert_eq!(overlay(), json!([]));
+        assert_eq!(
+            layer(&state, &turns.items[0]).unwrap()["text"],
+            "Turn order\n\nGuard"
+        );
+    }
+}
+
+#[test]
 fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
@@ -851,10 +951,28 @@ fn territory_caption_has_an_outline_without_a_box_and_pin_caption_clears_the_ico
 
     tile.fill(tiny_skia::Color::WHITE);
     text::pin_caption(&mut tile, "Gate", 100.0, 80.0, 24.0);
-    // Radius 24, gap 16 and height 40 put the box above a 12px pointer.
+    // Only 40px remain on either side. Fall back to the compact box
+    // above the pin, leaving space for its 12px pointer.
     assert!(tile.pixel(100, 14).unwrap().red() < 100);
     assert!(tile.pixel(100, 45).unwrap().red() < 100);
     assert!((52..160).all(|y| tile.pixel(100, y).unwrap().red() == 255));
+}
+
+#[test]
+fn scene_pin_caption_remains_legible_when_the_screen_scales_down() {
+    let mut tile = tiny_skia::Pixmap::new(384, 216).unwrap();
+    tile.fill(tiny_skia::Color::from_rgba8(180, 128, 64, 255));
+    text::pin_caption(&mut tile, "West Light", 192., 150., 24.);
+    // The full-size box runs from y=58 to 110. Test inside its dark
+    // background, then downsample at the scale of a 720px-wide screen.
+    assert!(tile.pixel(192, 63).unwrap().red() < 80);
+    let image = image::RgbaImage::from_raw(384, 216, tile.take()).unwrap();
+    let small = image::imageops::resize(&image, 144, 81, image::imageops::FilterType::Triangle);
+    let bright_rows = (22..41)
+        .filter(|&y| (45..99).any(|x| small.get_pixel(x, y)[2] >= 145))
+        .count();
+    assert!(bright_rows >= 8, "only {bright_rows} rows of legible text");
+    assert!(small.pixels().any(|p| p[2] >= 195));
 }
 
 #[test]

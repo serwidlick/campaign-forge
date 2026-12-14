@@ -16,6 +16,8 @@ export function startScreen(window, send, onView) {
   let pendingUrl = null;
   const requestLimit = 7000;
   const displayLimit = 15000;
+  const redrawLimit = 1500;
+  let redraw = null;
   let session = null;
   let request = null;
   let timeout, lease, receiptFrame;
@@ -31,6 +33,7 @@ export function startScreen(window, send, onView) {
       byId(id).hidden = view !== id;
     }
     if (picture.hidden && visibleUrl) {
+      endRedraw();
       stopTween();
       surface = visibleImage = null;
       hidePointer();
@@ -95,12 +98,43 @@ export function startScreen(window, send, onView) {
       timeout = window.setTimeout(poll, 2000);
   }
 
-  // Blank or a newer Show won a race with a read. The connection is
-  // healthy. Clear both frames and request the current revision once
-  // immediately, then space out retries if the host keeps changing.
-  function superseded() {
+  // This timer belongs to the visible picture, not any one request.
+  // Further superseded frames must not restart it or extend the lease.
+  function endRedraw() {
+    if (redraw) window.clearTimeout(redraw.timer);
+    redraw = null;
+  }
+
+  async function superseded(response, attempt, started) {
+    const painted = redraw?.revision ?? session.ack;
+    let keep = false;
+    if (visibleImage && !picture.hidden && Number.isSafeInteger(painted)) {
+      // Older hosts and explicit clears return a plain conflict. Only a
+      // matching last-paint revision allows an image to stay on screen.
+      try {
+        const data = await response.json();
+        keep = data.retryPicture === painted;
+      } catch {
+        // An unknown response cannot authorise a hold.
+      }
+      if (request !== attempt) return;
+    }
+    if (expired(started)) return interrupted();
     cancel();
     session.ack = null;
+    if (keep && visibleImage) {
+      if (redraw) {
+        // Avoid a tight loop during a burst of edits.
+        timeout = window.setTimeout(poll, 50);
+      } else {
+        redraw = {
+          revision: painted,
+          timer: window.setTimeout(() => show("idle"), redrawLimit),
+        };
+        poll();
+      }
+      return;
+    }
     show("idle");
     if (session.refreshing) timeout = window.setTimeout(poll, 2000);
     else {
@@ -568,7 +602,7 @@ export function startScreen(window, send, onView) {
       inline ??
       (await post("frame", { frame, revision }, attempt.signal, token));
     if (request !== attempt) return;
-    if (response.status === 409) return superseded();
+    if (response.status === 409) return superseded(response, attempt, started);
     if (!response.ok) throw new Error("Picture unavailable");
     const blob = await response.blob();
     if (request !== attempt) return;
@@ -600,8 +634,9 @@ export function startScreen(window, send, onView) {
       token,
     );
     if (request !== attempt) return;
-    if (current.status === 409) return superseded();
+    if (current.status === 409) return superseded(current, attempt, started);
     if (!current.ok || expired(started)) return interrupted();
+    endRedraw();
     const old = visibleUrl;
     present(image, data.motion);
     visibleUrl = pendingUrl;
@@ -710,7 +745,8 @@ export function startScreen(window, send, onView) {
         return reset("Hosting ended. Ask the GM to connect again.");
       if (response.status === 401)
         return reset("Pairing expired. Ask the GM to connect again.");
-      if (response.status === 409) return superseded();
+      if (response.status === 409)
+        return superseded(response, attempt, started);
       if (!response.ok) return interrupted();
       // New hosts can return the approved PNG in this poll. Older
       // hosts and same-revision renewals still return ordinary JSON.

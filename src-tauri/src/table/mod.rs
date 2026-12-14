@@ -470,11 +470,11 @@ pub(crate) async fn save_element(
     app: AppHandle,
     input: SaveElementInput,
 ) -> CommandResult<Element> {
-    if server::screen::map_save_candidate(&input) {
+    if server::screen::source_save_candidate(&input) {
         let table = app.state::<TableState>();
         let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
         if let Some(hub) = hub {
-            return server::screen::save_map(app, hub, None, input).await;
+            return server::screen::save_scene_source(app, hub, None, input).await;
         }
     }
     app.state::<AppState>()

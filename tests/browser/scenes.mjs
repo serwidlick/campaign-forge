@@ -5,6 +5,7 @@ import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
+import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const modules = {
@@ -227,6 +228,7 @@ try {
   );
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
+  await checkSceneInspector({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();

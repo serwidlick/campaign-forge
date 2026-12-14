@@ -110,7 +110,29 @@ async fn browser_display_walkthrough() {
     let mut scene = sample();
     scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
         "annotations":false,"rect":[0,0,1,1],"fit":"contain"});
+    let encounter = table
+        .app
+        .state::<AppState>()
+        .create_element(
+            "encounter",
+            "Fourth watch",
+            Some(
+                serde_json::from_value(json!({
+                    "shared":true,"status":"running","round":1,"turn":0,
+                    "combatants":[
+                        {"name":"Mira","showOnScreen":true,"hp":17},
+                        {"name":"Guide","showOnScreen":true}
+                    ]
+                }))
+                .unwrap(),
+            ),
+        )
+        .unwrap();
     let fixture = json!({
+        "encounter": {
+            "id":encounter.meta.id,"name":encounter.meta.name,"tags":encounter.meta.tags,
+            "body":encounter.body,"extra":encounter.meta.extra,"baseVersion":encounter.version
+        },
         "origin":table.origin, "token":seat.token, "code":table.served.code,
         "map": {
             "id":page.meta.id, "name":page.meta.name, "tags":page.meta.tags, "body":page.body,
@@ -583,11 +605,37 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let before = paint(&table, 2, &second).await;
 
     // The second save arrives while the receiver is still painting the first.
-    let page = move_gate(&table, &gm.token, page, 18).await;
+    // Simulate a pair of busy GM previews. The committed map save has to
+    // wait for a render slot instead of withdrawing the confirmed scene.
+    let state = table.app.state::<AppState>();
+    let busy = state.scene_renders.try_acquire_many(2).unwrap();
+    let mut changes = state.changes();
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(5), changes.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        drop(busy);
+    };
+    let (page, ()) = tokio::join!(move_gate(&table, &gm.token, page, 18), release);
     let pending = poll_media(&table, &second, before["revision"].as_u64()).await;
     assert_eq!(pending["state"], "present");
     assert_ne!(pending["revision"], before["revision"]);
+    // A superseded confirmation or transport retry polls without an ack.
+    // This does not abandon the approved scene or reset the paint deadline.
+    assert_eq!(poll_media(&table, &second, None).await, pending);
     let mut page = move_gate(&table, &gm.token, page, 32).await;
+    // Only the last acknowledged paint may be kept during a rapid redraw.
+    // The superseded frame itself never becomes visible or downloadable.
+    let retry = frame(&table, &second, &pending).await;
+    assert_eq!(retry.status(), StatusCode::CONFLICT);
+    assert_eq!(retry.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        retry.json::<Value>().await.unwrap(),
+        json!({"retryPicture":before["revision"]})
+    );
+    assert_eq!(poll_media(&table, &second, None).await["state"], "present");
     let latest = paint(&table, 2, &second).await;
     assert_ne!(latest["revision"], pending["revision"]);
     let live = command(
@@ -605,9 +653,24 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let bytes = frame(&table, &second, &latest).await.bytes().await.unwrap();
     assert!(BASE64_STANDARD.encode(bytes) == expected);
 
-    // A mixed save is not permission to renew the old presentation.
+    // A rename alongside the mark does not replace the map or its audience.
     page.meta.name = "Renamed fort".into();
-    move_gate(&table, &gm.token, page, 40).await;
+    let mut page = move_gate(&table, &gm.token, page, 40).await;
+    assert_eq!(poll_media(&table, &second, None).await["state"], "present");
+    paint(&table, 2, &second).await;
+    // Withdrawing sharing must still remove the map.
+    page.meta.extra.insert("shared".into(), json!(false));
+    move_gate(&table, &gm.token, page, 45).await;
+    let revoked = frame(&table, &second, &latest).await;
+    assert_eq!(revoked.status(), StatusCode::CONFLICT);
+    assert!(
+        revoked
+            .json::<Value>()
+            .await
+            .unwrap()
+            .get("retryPicture")
+            .is_none()
+    );
     assert_eq!(poll_media(&table, &second, None).await["state"], "blank");
     assert!(
         frame(&table, &first, &unrelated)
