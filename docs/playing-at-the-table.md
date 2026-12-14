@@ -67,6 +67,14 @@ Connect up to eight TVs or projectors on the same network. Use the installed app
 4. A small label such as **Screen 1 connected** identifies a blank display. On a computer or supported browser, choose **Full screen**. On Android TV, the app hides the system bars automatically.
 5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
 
+### Test screen sound
+
+In **Manage screens**, select a blank TV or **All screens** and choose **Test sound**. Every selected TV must be connected, blank and able to play the test. You should hear eight gentle pulses over about eight seconds. No scene or campaign file is needed.
+
+If a screen reports **Sound blocked**, choose **Enable sound** on that TV while the test is running. It joins at the current pulse. If there is no full pulse left, the GM sees **Test timed out** and can run the test again. **Playing test** confirms the display started playback. Check the TV volume and speaker output if you hear nothing.
+
+Use **Blank** to stop one test or **Blank all** to stop every display. Showing a scene also ends the test on the selected screens. If a TV loses contact, it stays silent after reconnecting until you start another test.
+
 ### Show a clue or handout
 
 1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.

@@ -1,7 +1,19 @@
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 
+const soundLabels = {
+  unsupported: "Sound unsupported",
+  ready: "",
+  buffering: "Buffering test…",
+  playing: "Playing test",
+  blocked: "Sound blocked",
+  timedOut: "Test timed out",
+  failed: "Sound test failed",
+  finished: "Test finished",
+  interrupted: "Test interrupted",
+};
+
 export function displayLabel(
-  status: Pick<ScreenSummary, "phase" | "display">,
+  status: Pick<ScreenSummary, "phase" | "display" | "soundTest">,
 ): string {
   if (status.display === "clearing") return "Clear unconfirmed";
   if (status.display === "expired") return "Expired";
@@ -20,8 +32,10 @@ export function displayLabel(
           return "Sending…";
         case "showing":
           return "On screen";
-        case "blank":
-          return "Blank";
+        case "blank": {
+          const audio = status.soundTest && soundLabels[status.soundTest];
+          return audio ? "Blank · " + audio : "Blank";
+        }
         case "mixed":
           return "Different items";
         default:
@@ -62,6 +76,47 @@ export function screenAudience(status: ScreenStatus | null) {
   const targets =
     target === 0 ? screens : screens.filter((s) => s.target === target);
   return { screens, targets };
+}
+
+export function soundTestRunning(screen: ScreenSummary) {
+  return screen.soundTest === "buffering" || screen.soundTest === "playing";
+}
+
+/** Group status describes the picture. Check audio on every selected TV. */
+export function soundTestSelection(status: ScreenStatus) {
+  const { targets } = screenAudience(status);
+  if (
+    !targets.length ||
+    targets.some((s) => !["blank", "clearing", "offline"].includes(s.display))
+  )
+    return;
+  if (targets.some((s) => s.display !== "blank"))
+    return { canStart: false, hint: "Waiting for a confirmed blank screen." };
+  const unsupported = targets.find(
+    (s) => !s.soundTest || s.soundTest === "unsupported",
+  );
+  const running = targets.some(soundTestRunning);
+  const blocked = targets.find((s) => s.soundTest === "blocked");
+  const stop = status.target === 0 ? "Blank all" : "Blank";
+  const canStart = !unsupported && !running;
+  if (unsupported && !running)
+    return {
+      canStart,
+      hint: `Screen ${unsupported.target} needs a compatible app or browser.`,
+    };
+  if (blocked)
+    return {
+      canStart,
+      hint: `During the test, choose Enable sound on Screen ${blocked.target}. ${stop} stops the test.`,
+    };
+  if (running) return { canStart, hint: `Testing sound. Use ${stop} to stop.` };
+  const timedOut = targets.find((s) => s.soundTest === "timedOut");
+  if (timedOut)
+    return {
+      canStart,
+      hint: `Screen ${timedOut.target} missed the test. Choose Test sound to try again.`,
+    };
+  return { canStart, hint: "Plays gentle pulses for 8 seconds." };
 }
 
 export function liveRestriction(status: ScreenStatus) {

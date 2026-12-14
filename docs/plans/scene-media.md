@@ -1,6 +1,8 @@
 # Scene audio and video
 
-**Proposed · 14 December 2026 · [Scenes](scenes.md) · [Screen mode](screen-mode.md) · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+**Step 1 in progress · 14 December 2026 · [Scenes](scenes.md) · [Screen mode](screen-mode.md) · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+
+**Available in this checkout.** [Test sound](../playing-at-the-table.md#test-screen-sound) plays eight synthetic pulses on one or all compatible blank screens. It works independently of a saved scene. Campaign audio import, saved tracks and video are still planned.
 
 Each scene owns its soundtrack, effects and video. The GM prepares the mix once and chooses where it plays with the existing **Preview → Show** controls. A campaign supplies its own files. Once imported, every scene must work over the local network with the internet disconnected.
 
@@ -23,6 +25,13 @@ Each scene owns its soundtrack, effects and video. The GM prepares the mix once 
 
 **Follow scene** is the default for every track, including video sound. Selecting one screen sends the scene's sound there. **All screens** sends it to every display reviewed in Preview. A new or replacement TV starts blank. The GM can choose **Sound on one screen** in Preview while showing the picture everywhere. An excluded TV receives no audio bytes. Muting a TV only changes its volume.
 
+## Review against the current implementation
+
+- **Measure first.** The [picture poll](../../src-tauri/src/table/server/screen/delivery.rs) can wait four seconds. A poll's round trip includes that wait. Use a separate, immediate segment response to sample the host clock. Keep the control poll free to receive Blank during a transfer.
+- **Separate picture and sound.** A painted picture says nothing about autoplay or whether the speaker is muted. Track playback on each pairing. The diagnostic starts on a confirmed blank display and keeps its original sound revision if a pending Show is cancelled. Blank or a successful replacement stops it. Step 3 needs a distinct playback ID so map redraws, live edits and turn order changes leave a track alone.
+- **Keep media private.** The current [picture importer](../../src-tauri/src/storage/scenes/media.rs) loads originals and hashes them on list. Reusing it unchanged for music or video would load whole tracks during scene preparation. Stream new imports, keep metadata cheap to list and verify prepared copies in the sharing layer before any playback. The diagnostic only serves one fixed clip. Its checksum detects damaged test data and cannot approve a campaign asset.
+- **Keep routing explicit.** A sound test requires every selected TV to be blank and capable. A blocked TV can join an active test after a local gesture. Replacing a TV, waiting out the test or losing contact requires another deliberate start. Decide on production codecs and any default delay only after the hardware checks below.
+
 ## Delivery steps
 
 **First audio release · Steps 1–4.** Play one looping music or ambience track per scene on one or all selected screens. Include level, fade, pause, restart and emergency stop. Run the inn and cellar example with still images and one loop each.
@@ -31,9 +40,19 @@ Each scene owns its soundtrack, effects and video. The GM prepares the mix once 
 
 ### 1. Test delivery, synchronisation and emergency stops on two devices
 
+**Implemented for the sound check.** The [host](../../src-tauri/src/table/server/screen/sound_test.rs) schedules the selected pairings together 1.5 seconds ahead. It checks each request against that pairing and the current test. [Both receivers](../../src-tauri/web/screen-sound.js) use Media Source Extensions with a single segment request in flight, up to three segments ahead and removal of played data. The installed transport caps each response at 64 KiB. Blank interrupts the long poll. Hiding or leaving the screen, losing contact or reaching the original deadline stops local playback. Neither downloads nor playback reports extend the test.
+
+The [fixture](../../src-tauri/web/click.mp3) is a locally generated 660 Hz sine pulse with a 120 ms raised-cosine envelope in a 960 ms mono MP3 segment (48 kHz, 96 kbps, 40 frames). Eight segments last 7.68 seconds. The receiver estimates the start from the midpoint of the first request and the host's remaining delay. The installed app accounts for the time spent reading the body after the headers arrive. This short diagnostic does not correct long-term drift.
+
+**Exercise it locally.** Run `pnpm rust:test browser_display_walkthrough -- --ignored --nocapture` with a supported Chromium browser installed. The [walkthrough](../../tests/browser/screen-sound.mjs) uses a temporary campaign, the Rust host and two headless browsers on loopback. Browser events measure software timing only. Physical speaker separation still requires a recording.
+
+**Windows loopback result, 14 December 2026.** In one run, the two Edge pages reported their first playing events within the same millisecond when rounded. Screen 2 paused and released its audio source 12 ms after the test harness requested Blank during a transfer. Screen 1 finished all eight pulses. In a separate test on Screen 2, a simulated autoplay refusal lasted beyond the initial buffer. Enabling sound skipped the missed segments and playback finished on the original timeline.
+
+**Remaining acceptance work**
+
 Start with prebuilt synthetic clips, a browser and the installed Android TV app on the same LAN. Use a click track, a video with visible timecodes and a file larger than the receiver's buffer. Disconnect the internet. Record the working codecs, bitrate, resolution, memory use and simultaneous track limits before choosing the playback formats.
 
-Prototype authenticated requests for short, independently verifiable segments. Feed them to [Media Source Extensions](https://developer.mozilla.org/en-US/docs/Web/API/Media_Source_Extensions_API) in the [shared receiver](../../src-tauri/web/screen.js). Extend the [screen host](../../src-tauri/src/table/server/screen.rs) to permit local media blobs on the browser page and the [installed transport](../../src-tauri/src/table/receiver.rs) to carry bounded binary segments. Keep credentials out of URLs. Cap the buffer, discard obsolete requests on seek and keep control polling independent of transfers. Mark unsupported combinations in Preview.
+Extend the existing [Media Source Extensions](https://developer.mozilla.org/en-US/docs/Web/API/Media_Source_Extensions_API) test to longer clips, repeated seeks and timecoded video. Measure memory on the [shared receiver](../../src-tauri/web/screen.js) and the [installed transport](../../src-tauri/src/table/receiver.rs). Keep credentials out of URLs, discard obsolete requests on seek and keep control polling independent of transfers. Mark unsupported combinations in Preview before introducing scene media.
 
 Check actual decoding and audible playback on each device. Offer **Enable sound** during pairing if the receiver needs interaction. Report **Blocked**, **Buffering**, **Playing** and **Failed** separately from picture confirmation. See [browser playback behaviour](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/play) and [Android WebView settings](<https://developer.android.com/reference/android/webkit/WebSettings#setMediaPlaybackRequiresUserGesture(boolean)>).
 

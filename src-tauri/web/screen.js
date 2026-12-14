@@ -1,3 +1,5 @@
+import { createSoundTest } from "./screen-sound.js";
+
 // The browser and installed app share pairing, screen leases and paint receipts.
 // In the app, use only the local display document and the native screen transport.
 export function startScreen(window, send, onView) {
@@ -16,6 +18,7 @@ export function startScreen(window, send, onView) {
   let pendingUrl = null;
   const requestLimit = 7000;
   const displayLimit = 15000;
+  const sound = createSoundTest(window, post);
   const redrawLimit = 1500;
   let redraw = null;
   let session = null;
@@ -73,6 +76,7 @@ export function startScreen(window, send, onView) {
 
   function reset(message = "") {
     cancel();
+    sound.reset();
     session = null;
     show("join");
     code.value = "";
@@ -85,6 +89,7 @@ export function startScreen(window, send, onView) {
 
   function interrupted() {
     cancel();
+    sound.interrupt();
     if (!session) return reset("Could not reach the table. Try again.");
     session.ack = null;
     showStatus(
@@ -106,6 +111,7 @@ export function startScreen(window, send, onView) {
   }
 
   async function superseded(response, attempt, started) {
+    sound.interrupt();
     const painted = redraw?.revision ?? session.ack;
     let keep = false;
     if (visibleImage && !picture.hidden && Number.isSafeInteger(painted)) {
@@ -811,6 +817,7 @@ export function startScreen(window, send, onView) {
           pointerSeq: size ? pointerSeq : undefined,
           tableMarks: size ? true : undefined,
           fades: size && supportsFade() ? true : undefined,
+          soundTest: sound.report(),
         },
         attempt.signal,
         token,
@@ -842,6 +849,9 @@ export function startScreen(window, send, onView) {
         return interrupted();
       }
       const receivedAt = performance.now();
+      // Stop before any replacement picture fetch or paint. A segment
+      // download never blocks the next poll or extends this deadline.
+      sound.sync(data, token, started + displayLimit);
       if (data.state === "pointer") {
         if (revision !== ack || !visibleImage || picture.hidden)
           return interrupted();

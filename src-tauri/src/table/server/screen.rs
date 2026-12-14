@@ -11,6 +11,7 @@ mod live_edit;
 mod media;
 mod pointer;
 mod renewal;
+mod sound_test;
 mod source_save;
 use delivery::Poll;
 pub(super) use delivery::routes;
@@ -52,6 +53,7 @@ enum Action {
     Pointer,
     CancelShow,
     Page,
+    TestSound,
     Blank,
     Disconnect,
 }
@@ -122,6 +124,8 @@ struct LastPaint {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sound_test: Option<sound_test::State>,
     fades: bool,
     table_marks: bool,
     motion_frame: bool,
@@ -223,6 +227,7 @@ struct Motion {
 }
 
 struct Session {
+    sound_test: sound_test::SoundTest,
     revealing: bool,
     // Unlike the current paint receipt, this survives a receiver retry
     // and a chain of verified redraws of the same confirmed scene.
@@ -266,6 +271,7 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            sound_test: Default::default(),
             revealing: false,
             source_confirmed: false,
             #[cfg(test)]
@@ -326,6 +332,9 @@ impl Session {
     }
 
     fn clear(&mut self) {
+        // Cancelling an uncommitted Show only advances the command
+        // revision. A real clear or replacement also stops the sound.
+        self.sound_test.reset();
         self.failed = false;
         self.item = None;
         self.next_check = None;
@@ -336,6 +345,7 @@ impl Session {
     }
 
     fn retire(&mut self, reason: &'static str) {
+        self.sound_test = Default::default();
         self.dimensions = None;
         self.can_scale = false;
         self.fades = false;
@@ -353,6 +363,7 @@ impl Session {
 
     fn expire(&mut self, now: Instant) {
         self.expire_pointer(now);
+        self.sound_test.expire(now, self.ack == Some(self.revision));
         match self.phase {
             Phase::Pending | Phase::Pairing if now >= self.deadline => {
                 self.retire("Pairing expired. Ask the GM to connect again.");
@@ -382,6 +393,9 @@ impl Session {
         let display = match self.phase {
             Phase::Closing => "clearing",
             _ if self.expired => "expired",
+            // A sound test changes the command revision but leaves the
+            // confirmed blank picture in place while waiting for its poll.
+            Phase::Connected if self.sound_test.active() => "blank",
             Phase::Connected if self.ack == Some(self.revision) => {
                 if self.item.is_some() {
                     "showing"
@@ -395,6 +409,7 @@ impl Session {
         };
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
+            sound_test: self.sound_test.state,
             fades: self.fades,
             table_marks: self.table_marks,
             motion_frame: picture.is_some_and(|p| p.motion_frame),
@@ -452,7 +467,14 @@ impl Session {
                 self.advance();
                 self.approved_at = self.revision;
             }
-            (Phase::Connected, Action::Blank) => self.clear(),
+            (Phase::Connected, Action::Blank) => {
+                // A test has no picture lease. Preserve the original deadline
+                // for an unconfirmed stop, never for further segment access.
+                if let Some(until) = self.sound_test.clear_deadline() {
+                    self.lease = Some(until);
+                }
+                self.clear();
+            }
             (Phase::Connected, Action::Disconnect) => {
                 self.clear();
                 self.phase = Phase::Closing;
@@ -585,6 +607,11 @@ impl ScreenHub {
             }
             let _seat = check_seat()?;
             return self.change(|displays, now| {
+                if matches!(cmd.action, Action::TestSound)
+                    && now.saturating_duration_since(received) >= SHOW_LIMIT
+                {
+                    return Err("The sound test timed out. Try again.".into());
+                }
                 if disconnect && version != state.version() {
                     return Err(STALE.into());
                 }

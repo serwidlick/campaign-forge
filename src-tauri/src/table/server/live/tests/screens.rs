@@ -58,7 +58,11 @@ pub(super) async fn pair_display(
             .to_str()
             .unwrap();
         assert!(csp.contains("script-src 'sha256-") && !csp.contains("unsafe-inline"));
+        assert!(csp.contains("media-src blob:"));
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let html = response.text().await.unwrap();
+        assert!(html.contains("function createSoundTest("));
+        assert!(!html.contains("./screen-sound.js"));
     }
     let pair = |code: &str| request(http, origin, "pair", "", json!({"code":code}));
     assert_eq!(pair(&s.code).await.status(), StatusCode::FORBIDDEN);
@@ -355,6 +359,128 @@ async fn all_screens_approval_is_bound_to_the_reviewed_set_of_approved_tvs() {
         command(s, json!({"action":"disconnect","target":0}))
             .await
             .is_err()
+    );
+    table.close().await;
+}
+
+#[tokio::test]
+async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let first = pair_display(s, &table.http, &table.origin).await;
+    let second = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow", "target":2}))
+        .await
+        .unwrap();
+    let poll = |token, ack: Value| {
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            token,
+            json!({"pages":1,"ack":ack,"soundTest":{"supported":true}}),
+        )
+    };
+    let a = read(poll(&first, Value::Null).await).await;
+    let b = read(poll(&second, Value::Null).await).await;
+    let test = || command(s, json!({"action":"testSound","target":0}));
+    // Advertising support is not a confirmed blank.
+    assert!(test().await.is_err());
+    let start = async {
+        loop {
+            let status = command(s, json!({"action":"status","target":0}))
+                .await
+                .unwrap();
+            if status["display"] == "blank" {
+                break test().await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let (a, b, started) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            poll(&first, a["revision"].clone()),
+            poll(&second, b["revision"].clone()),
+            start
+        )
+    })
+    .await
+    .expect("test did not wake both long polls");
+    assert_eq!(started["display"], "blank");
+    let a = read(a).await;
+    let b = read(b).await;
+    for (i, frame) in [&a, &b].into_iter().enumerate() {
+        assert_eq!(frame["state"], "blank");
+        assert_eq!(frame["soundTest"], true);
+        assert_eq!(frame["revision"], started["screens"][i]["revision"]);
+        assert_eq!(started["screens"][i]["soundTest"], "buffering");
+    }
+    let segment = |token, frame: &Value, index: u8| {
+        request(
+            &table.http,
+            &table.origin,
+            "segment",
+            token,
+            json!({"revision":frame["revision"],"index":index}),
+        )
+    };
+    let clip = segment(&first, &a, 7).await;
+    assert_eq!(clip.status(), StatusCode::OK);
+    assert_eq!(clip.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(clip.headers()[header::CONTENT_TYPE], "audio/mpeg");
+    let delay: i64 = clip.headers()["x-screen-start"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((-7680..=1500).contains(&delay));
+    assert_eq!(
+        &clip.bytes().await.unwrap()[..],
+        include_bytes!("../../../../../web/click.mp3")
+    );
+    assert_eq!(segment(&first, &a, 8).await.status(), StatusCode::CONFLICT);
+    assert!(!segment("not-a-display", &a, 0).await.status().is_success());
+    let denied = table
+        .http
+        .post(format!("{}/api/screen/segment", table.origin))
+        .header(header::ORIGIN, "http://elsewhere.local")
+        .bearer_auth(&first)
+        .json(&json!({"revision":a["revision"],"index":0}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    command(s, json!({"action":"blank"})).await.unwrap();
+    assert_eq!(segment(&first, &a, 0).await.status(), StatusCode::CONFLICT);
+    assert_eq!(segment(&second, &b, 0).await.status(), StatusCode::OK);
+    command(s, prepare_show(&table, 2, "Wharf").await)
+        .await
+        .unwrap();
+    assert_eq!(segment(&second, &b, 0).await.status(), StatusCode::CONFLICT);
+    assert_eq!(tv_frame(&table, &second).await["text"], "Wharf");
+    assert!(test().await.is_err());
+
+    read(
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            &first,
+            json!({"pages":1,"leave":true}),
+        )
+        .await,
+    )
+    .await;
+    let replacement = pending_display(&table, 1).await;
+    command(s, json!({"action":"allow"})).await.unwrap();
+    assert!(!segment(&first, &a, 0).await.status().is_success());
+    assert!(!segment(&replacement, &a, 0).await.status().is_success());
+    assert!(
+        tv_frame(&table, &replacement)
+            .await
+            .get("soundTest")
+            .is_none()
     );
     table.close().await;
 }

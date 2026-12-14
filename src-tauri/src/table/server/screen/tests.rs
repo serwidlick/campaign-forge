@@ -1,5 +1,204 @@
 use super::*;
 
+fn sound_screen(now: Instant, supported: bool) -> Session {
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Pending;
+    tv.token = Some("tv".into());
+    tv.apply(Action::Allow, None, now).unwrap();
+    tv.frame("tv", None, now, now).unwrap();
+    let poll = serde_json::from_value(json!({
+        "pages":1, "ack":tv.revision, "soundTest":{"supported":supported}
+    }))
+    .unwrap();
+    assert!(tv.acknowledge("tv", &poll, now).unwrap());
+    tv
+}
+
+#[test]
+fn sound_test_checks_every_target_and_the_original_revision_before_starting() {
+    let now = Instant::now();
+    let mut displays = Displays::new(now);
+    for (index, tv) in displays.slots.iter_mut().enumerate() {
+        *tv = sound_screen(now, index != MAX_SCREENS - 1);
+    }
+    let group = displays.group_revision();
+    let cmd = serde_json::from_value(json!({
+        "action":"testSound", "target":0, "epoch":"host", "revision":group
+    }))
+    .unwrap();
+    assert!(displays.apply("host", &cmd, 0, now).is_err());
+    assert_eq!(displays.group_revision(), group);
+    assert!(displays.slots.iter().all(|tv| !tv.sound_test.active()));
+    assert_eq!(
+        json!(displays.status("host", MAX_SCREENS))["soundTest"],
+        "unsupported"
+    );
+    displays.slots[MAX_SCREENS - 1] = sound_screen(now, true);
+    displays.apply("host", &cmd, 0, now).unwrap();
+    assert!(displays.apply("host", &cmd, 0, now).is_err());
+    for (index, tv) in displays.slots.iter_mut().enumerate() {
+        assert_eq!(tv.summary(index + 1).display, "blank");
+        assert_eq!(tv.poll_wait(now), Duration::from_millis(500));
+        assert!(tv.sound_segment_delay("tv", tv.revision, 0, now).is_err());
+        let delay = index as i64 * 250;
+        let received = now + Duration::from_millis(delay as u64);
+        tv.frame("tv", None, now, received).unwrap();
+        assert_eq!(
+            tv.sound_segment_delay("tv", tv.revision, 0, received),
+            Ok(1500 - delay)
+        );
+        let later = now + Duration::from_secs(2);
+        assert_eq!(
+            tv.sound_segment_delay("tv", tv.revision, 1, later),
+            Ok(-500)
+        );
+        assert!(
+            tv.sound_segment_delay("tv", tv.revision - 1, 0, now)
+                .is_err()
+        );
+        assert_eq!(tv.last_seen, now);
+        assert!(tv.lease.is_none() && tv.ack.is_none());
+        tv.apply(Action::Blank, None, later).unwrap();
+        assert_eq!(tv.summary(index + 1).display, "clearing");
+        assert_eq!(tv.lease, Some(now + LEASE));
+        assert!(
+            tv.sound_segment_delay("tv", tv.revision - 1, 0, later)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn sound_receipts_cannot_extend_expiry_or_restart_an_interrupted_test() {
+    let now = Instant::now();
+    let mut tv = sound_screen(now, true);
+    tv.start_sound_test(now);
+    let rev = tv.revision;
+    let receipt = |revision: u64, status: &str| {
+        serde_json::from_value(json!({
+            "pages":1, "ack":revision, "soundTest":{"supported":true, "revision":revision, "status":status}
+        })).unwrap()
+    };
+    let state = |tv: &Session| json!(tv.summary(1))["soundTest"].clone();
+    tv.frame("tv", None, now, now).unwrap();
+    tv.acknowledge("tv", &receipt(rev - 1, "failed"), now)
+        .unwrap();
+    assert_eq!(state(&tv), "buffering");
+    tv.acknowledge("tv", &receipt(rev, "blocked"), now).unwrap();
+    assert_eq!(state(&tv), "blocked");
+    let after = now + Duration::from_millis(9180);
+    let mut late = sound_screen(now, true);
+    late.start_sound_test(now);
+    late.expire(after);
+    assert_eq!(state(&late), "interrupted");
+    tv.expire(after);
+    assert!(tv.sound_segment_delay("tv", rev, 0, after).is_err());
+    assert_eq!(
+        tv.frame("tv", None, after, after).unwrap()["soundTest"],
+        true
+    );
+    tv.expire(after + POLL);
+    assert!(
+        tv.frame("tv", None, after, after + POLL)
+            .unwrap()
+            .get("soundTest")
+            .is_none()
+    );
+    assert_eq!(state(&tv), "timedOut");
+    assert_eq!(tv.poll_wait(after + POLL), POLL);
+    let retry = after + POLL;
+    tv.check_sound_test(1, retry).unwrap();
+    tv.start_sound_test(retry);
+    tv.frame("tv", None, retry, retry).unwrap();
+    tv.acknowledge("tv", &receipt(tv.revision, "playing"), retry)
+        .unwrap();
+    assert_eq!(state(&tv), "playing");
+    let mut interrupted = receipt(tv.revision, "playing");
+    interrupted.ack = None;
+    tv.acknowledge("tv", &interrupted, retry).unwrap();
+    assert_eq!(state(&tv), "interrupted");
+    assert!(
+        tv.frame("tv", None, retry, retry)
+            .unwrap()
+            .get("soundTest")
+            .is_none()
+    );
+    tv.acknowledge("tv", &receipt(tv.revision, "playing"), retry)
+        .unwrap();
+    assert_eq!(state(&tv), "interrupted");
+    tv.start_sound_test(retry);
+    tv.frame("tv", None, retry, retry).unwrap();
+    tv.acknowledge("tv", &receipt(tv.revision, "finished"), retry)
+        .unwrap();
+    assert_eq!(state(&tv), "finished");
+    assert!(tv.sound_segment_delay("tv", tv.revision, 0, retry).is_err());
+}
+
+#[test]
+fn cancellation_prevents_late_sound_without_restart_of_an_active_test() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    state
+        .create_campaign(folder.path().to_str().unwrap().into(), "A".into(), None)
+        .unwrap();
+    let hub = ScreenHub::new(&state).unwrap();
+    let revision = hub
+        .change(|screens, now| {
+            screens.slots[0] = sound_screen(now, true);
+            Ok(screens.slots[0].revision)
+        })
+        .unwrap();
+    let send = |action: &str, revision: u64, received| {
+        let cmd = serde_json::from_value(json!({
+            "action":action, "epoch":hub.epoch, "target":1, "revision":revision
+        }))
+        .unwrap();
+        hub.command(&state, None, cmd, received)
+    };
+    let late = send("testSound", revision, Instant::now() - SHOW_LIMIT);
+    assert!(late.err().unwrap().contains("timed out"));
+    send("cancelShow", revision, Instant::now()).unwrap();
+    assert!(send("testSound", revision, Instant::now()).is_err());
+
+    // Confirm the new blank revision and deliberately start a fresh test.
+    hub.change(|screens, now| {
+        let tv = &mut screens.slots[0];
+        tv.frame("tv", None, now, now)?;
+        let poll = serde_json::from_value(json!({
+            "pages":1, "ack":tv.revision, "soundTest":{"supported":true}
+        }))
+        .unwrap();
+        tv.acknowledge("tv", &poll, now)?;
+        Ok(())
+    })
+    .unwrap();
+    let test = send("testSound", revision + 1, Instant::now())
+        .unwrap()
+        .current
+        .revision;
+    let frame = || {
+        hub.change(|screens, now| screens.slots[0].frame("tv", None, now, now))
+            .unwrap()
+    };
+    assert_eq!(frame()["soundRevision"], test);
+    // Cancelling an unsuccessful Show retires its revision but leaves
+    // the in-flight sound segment and subsequent receipts valid.
+    send("cancelShow", test, Instant::now()).unwrap();
+    assert_eq!(frame()["soundRevision"], test);
+    hub.change(|screens, now| {
+        let tv = &mut screens.slots[0];
+        assert_ne!(tv.revision, test);
+        assert!(tv.sound_segment_delay("tv", test, 2, now).is_ok());
+        let poll = serde_json::from_value(json!({
+            "pages":1, "ack":tv.revision, "soundTest":{"supported":true,"revision":test,"status":"finished"}
+        })).unwrap();
+        tv.acknowledge("tv", &poll, now)?;
+        assert_eq!(json!(tv.summary(1))["soundTest"], "finished");
+        assert!(tv.sound_segment_delay("tv", test, 3, now).is_err());
+        Ok(())
+    }).unwrap();
+}
+
 #[test]
 fn expired_pairings_never_authorise_a_late_approval() {
     let now = Instant::now();

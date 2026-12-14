@@ -17,6 +17,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+import type { ScreenAction } from "../../src-tauri/web/screen.js";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
@@ -498,7 +499,7 @@ export const table = {
   screenRequest(
     address: string,
     endpoints: string[] | undefined,
-    action: "pair" | "poll" | "frame",
+    action: ScreenAction,
     body: Record<string, unknown>,
     token?: string,
   ) {

@@ -430,7 +430,7 @@ export type ScreenRequest = { target?: number } & (
   | { action: "cancelShow"; epoch: string; revision: number }
   | ({ epoch: string; revision: number } & (
       | {
-          action: "open" | "cancel" | "allow" | "deny" | "blank";
+          action: "open" | "cancel" | "allow" | "deny" | "blank" | "testSound";
         }
       | { action: "disconnect"; proof?: string }
       | ({ action: "preview" } & ScreenSource)
@@ -450,6 +450,17 @@ export type ScreenRequest = { target?: number } & (
 );
 
 export interface ScreenSummary {
+  /** Per receiver. Audio receipts are independent of picture confirmation. */
+  soundTest?:
+    | "unsupported"
+    | "ready"
+    | "buffering"
+    | "playing"
+    | "blocked"
+    | "timedOut"
+    | "failed"
+    | "finished"
+    | "interrupted";
   motionFrame?: boolean;
   tableMarks?: boolean;
   fades?: boolean;

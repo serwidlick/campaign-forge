@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser } from "./harness.mjs";
+import { checkSound } from "./screen-sound.mjs";
 
 if (process.stdin.isTTY)
   throw Error(
@@ -138,6 +139,7 @@ async function centre(page) {
 try {
   const left = await pair(1, { width: 1280, height: 720 }, false);
   const right = await pair(2, { width: 720, height: 1280 }, true);
+  await checkSound(left, right, { status, send, receipt });
   // Keep the first centre clear of the hole in the synthetic left reveal.
   await show(1, 0.35, true);
   await show(2, 0.75, false);

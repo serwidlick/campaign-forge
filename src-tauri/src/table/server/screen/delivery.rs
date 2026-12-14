@@ -6,14 +6,19 @@ use axum::http::Uri;
 // Keep /screen self-contained and hash the exact module the browser receives.
 // The installed app loads the same markup and starts the module with native I/O.
 static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    include_str!("../../../../web/screen.html").replace(
-        "<!-- screen-receiver -->",
-        concat!(
-            "<script type=\"module\">\n",
-            include_str!("../../../../web/screen.js"),
-            "\nstartScreen(window);\n</script>",
-        ),
-    )
+    include_str!("../../../../web/screen.html")
+        .replace(
+            "<!-- screen-receiver -->",
+            concat!(
+                "<script type=\"module\">\n",
+                include_str!("../../../../web/screen.js"),
+                "\nstartScreen(window);\n</script>",
+            ),
+        )
+        .replace(
+            "import { createSoundTest } from \"./screen-sound.js\";",
+            include_str!("../../../../web/screen-sound.js"),
+        )
 });
 
 pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
@@ -23,6 +28,7 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
         .route("/api/screen/pair", post(pair::<R>))
         .route("/api/screen/poll", post(poll::<R>))
         .route("/api/screen/frame", post(frame::<R>))
+        .route("/api/screen/segment", post(segment::<R>))
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -33,7 +39,7 @@ async fn page() -> Response {
         let styles = inline_hashes(&SCREEN, "<style>", "</style>");
         format!(
             "default-src 'none'; script-src{scripts}; style-src{styles}; \
-             connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+             connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )
     });
     let mut response = served("text/html; charset=utf-8", SCREEN.as_str(), Some(csp));
@@ -129,6 +135,7 @@ async fn pair<R: tauri::Runtime>(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Poll {
+    pub(super) sound_test: Option<sound_test::Receipt>,
     #[serde(default)]
     pub(super) leave: bool,
     pub(super) dimensions: Option<[u32; 2]>,
@@ -150,6 +157,9 @@ impl Session {
     // Count the scan, response and paint towards the polling interval. A
     // 3.5s scan followed by a full 4s wait would miss the TV's 7s deadline.
     pub(super) fn poll_wait(&self, now: Instant) -> Duration {
+        if self.sound_test.active() {
+            return Duration::from_millis(500);
+        }
         self.next_check
             .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
     }
@@ -177,6 +187,7 @@ impl Session {
             return Ok(false);
         }
         self.last_seen = now;
+        self.observe_sound(req);
         self.can_scale = req.motion && req.inline_frame;
         self.fades = req.fades;
         self.table_marks = req.table_marks && req.pointer_seq.is_some();
@@ -293,6 +304,8 @@ impl Session {
                             "message": item.source.is_none()
                         })
                     }
+                } else if let Some(sound) = self.sound_test.issue(revision) {
+                    json!({"state": "blank", "revision": revision, "soundTest": true, "soundRevision": sound})
                 } else {
                     json!({"state": "blank", "revision": revision})
                 }
@@ -640,6 +653,45 @@ fn png_response(bytes: Bytes) -> Response {
         bytes,
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Segment {
+    revision: u64,
+    index: u8,
+}
+
+async fn segment<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<Segment>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    s.screen
+        .check_campaign(&s.app.state::<AppState>())
+        .map_err(|e| ApiError(StatusCode::GONE, e))?;
+    let token = bearer(&headers);
+    let delay = s
+        .screen
+        .with_tv(token, |screen, now| {
+            screen.sound_segment_delay(token, req.revision, req.index, now)
+        })
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    let mut response = (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "audio/mpeg"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Bytes::from_static(include_bytes!("../../../../web/click.mp3")),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-screen-start", HeaderValue::from(delay));
+    Ok(response)
 }
 
 // The metadata is exactly the public poll response. The TV still confirms

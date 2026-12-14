@@ -58,6 +58,8 @@ impl Displays {
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
+            // Report each receiver separately, including older browsers.
+            sound_test: None,
             fades: !screens.is_empty()
                 && screens
                     .iter()
@@ -171,6 +173,7 @@ impl Displays {
                 cmd.action,
                 Action::Preview
                     | Action::Show
+                    | Action::TestSound
                     | Action::CancelShow
                     | Action::ReadLive
                     | Action::EditLive
@@ -186,6 +189,7 @@ impl Displays {
             cmd.action,
             Action::Preview
                 | Action::Show
+                | Action::TestSound
                 | Action::Blank
                 | Action::CancelShow
                 | Action::ReadLive
@@ -238,6 +242,16 @@ impl Displays {
         }
         match cmd.action {
             Action::Status => {}
+            Action::TestSound => {
+                let slots = self.recipients(epoch, cmd, target)?;
+                // Validate the entire selection before scheduling a single TV.
+                for &i in &slots {
+                    self.slots[i].check_sound_test(i + 1, now)?;
+                }
+                for i in slots {
+                    self.slots[i].start_sound_test(now);
+                }
+            }
             Action::CancelShow => {
                 // Never retire a newer revision after a lost response.
                 if let Ok(slots) = self.recipients(epoch, cmd, target) {

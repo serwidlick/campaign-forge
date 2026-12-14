@@ -23,6 +23,7 @@ import {
   sameTarget,
   screenAudience,
   screenSnapshot,
+  soundTestSelection,
   type ScreenReceipt,
   type ScreenSnapshot,
 } from "./screen-status";
@@ -90,6 +91,8 @@ export class LostLiveCopy extends Error {
   }
 }
 
+class CommandTimeout extends Error {}
+
 // Release the polling and command guards even when the browser never gets a
 // response. A late result cannot win the race or start a deferred Show.
 function watchdog(
@@ -98,7 +101,7 @@ function watchdog(
 ) {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeout);
+    timer = setTimeout(() => reject(new CommandTimeout(message)), timeout);
   });
   return {
     wait: <T>(work: Promise<T>) => Promise.race([work, deadline]),
@@ -206,8 +209,8 @@ export function createScreenController(
     const ticket = generation;
     const timer = watchdog();
     try {
-      // A status read can overtake a Show that is still scanning the folder.
-      // Retry cancellation until the host has retired that revision.
+      // A status read can overtake a delayed Show or sound test. Retry
+      // cancellation until the host has retired that revision.
       const recovering = cancelShow;
       const status = await timer.wait(
         send(
@@ -398,22 +401,26 @@ export function createScreenController(
     const { status, preview, busy, uncertain } = state.getState();
     if (!status || !sameRevision(seen, status)) return;
     const { action } = intent;
-    if (seen.target === 0 && !["preview", "show", "blank"].includes(action))
+    if (
+      seen.target === 0 &&
+      !["preview", "show", "blank", "testSound"].includes(action)
+    )
       return;
     if (action !== "blank" && (busy || uncertain)) return;
+    if (action === "testSound" && !soundTestSelection(status)?.canStart) return;
     if (action === "show" && !preview) return;
     invalidate();
     const ticket = generation;
     let timer = watchdog();
+    const version = {
+      epoch: seen.epoch,
+      revision: seen.revision,
+      ...(seen.target !== undefined && { target: seen.target }),
+    };
     if (action === "preview") previewing = intent.source;
     replacing = action === "disconnect" && !!intent.replace;
     state.setState({ busy: action, error: null, preview: null });
     try {
-      const version = {
-        epoch: seen.epoch,
-        revision: seen.revision,
-        ...(seen.target !== undefined && { target: seen.target }),
-      };
       let command: Command;
       if (action === "preview" || action === "show") {
         if (!(await timer.wait(flush()))) {
@@ -469,6 +476,10 @@ export function createScreenController(
       return next;
     } catch (err) {
       if (ticket !== generation) return;
+      // A timed-out request can still reach the host. Retire only its
+      // original revision, and leave explicitly rejected tests alone.
+      if (action === "testSound" && err instanceof CommandTimeout)
+        cancelShow = { action: "cancelShow", ...version };
       previewing = undefined;
       replacing = false;
       state.setState({ busy: null, error: errorMessage(err), uncertain: true });
