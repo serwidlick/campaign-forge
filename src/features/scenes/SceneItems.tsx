@@ -114,9 +114,11 @@ export function ItemPicker({
       </div>
       {kind === "initiative" && (
         <p className="text-sm text-ink-300">
-          TVs show only explicit screen names from public encounters. Seated
-          players can also see the shared encounter’s normal names, initiative
-          and conditions. Preview each new turn.
+          In <strong>Encounters → Turn order</strong>, tick{" "}
+          <strong>Show on screen</strong> for each combatant. The TV uses their
+          name unless you enter a display name. Share the encounter and any
+          linked pages with everyone. Seated players can still see the usual
+          names, initiative and conditions. Preview each new turn.
         </p>
       )}
       {kind === "text" ? (

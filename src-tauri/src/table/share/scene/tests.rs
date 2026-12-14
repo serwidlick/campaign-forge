@@ -1232,6 +1232,67 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
 }
 
 #[test]
+fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
+    let (_dir, state) = campaign();
+    let hidden = page(&state, "character", json!({}));
+    let visible = page(&state, "character", json!({"shared":true}));
+    let render_order = |rows: Value| {
+        let encounter = page(
+            &state,
+            "encounter",
+            json!({
+                "shared":true, "status":"running", "turn":1, "combatants":rows
+            }),
+        );
+        layer(&state, &item("initiative", &encounter.meta.id))
+    };
+    let order = render_order(json!([
+        {"name":"Not approved"},
+        {"name":"  Tavi  ","showOnScreen":true,"element":visible.meta.id},
+        {"name":"Private name","showOnScreen":true,"screenName":"  Masked rider  "},
+        {"name":"One-off","showOnScreen":true,"screenName":" "},
+        {"name":"Legacy","screenName":"Guide"},
+        {"name":"Old empty","screenName":" "},
+        {"name":"Disabled","showOnScreen":false,"screenName":"Old alias"},
+        {"name":"Restricted","showOnScreen":true,"audience":["a"]},
+        {"name":"Concealed","showOnScreen":true,"hidden":true},
+        {"name":"Unshared","showOnScreen":true,"shared":false},
+        {"name":"Private link","showOnScreen":true,"element":hidden.meta.id},
+        {"name":"Unknown link","showOnScreen":true,"element":"missing"},
+        {"name":"Invalid","showOnScreen":"true","screenName":"Bad flag"},
+        {"name":"Bad alias","showOnScreen":true,"screenName":false}
+    ]))
+    .unwrap();
+    assert_eq!(
+        order["text"],
+        "Turn order\n\nNow · Tavi\nMasked rider\nOne-off\nGuide"
+    );
+
+    assert!(
+        render_order(json!([{"name":"Off"}]))
+            .unwrap_err()
+            .contains("Show on screen")
+    );
+    assert!(
+        render_order(json!([{"name":"Secret","showOnScreen":true,"element":hidden.meta.id}]))
+            .unwrap_err()
+            .contains("linked pages")
+    );
+    for name in ["".to_string(), "a".repeat(65)] {
+        assert!(
+            render_order(json!([{"name":name,"showOnScreen":true}]))
+                .unwrap_err()
+                .contains("display name")
+        );
+    }
+    assert!(
+        render_order(json!(vec![json!({"showOnScreen":true, "name":"A"}); 25]))
+            .unwrap_err()
+            .contains("24")
+    );
+}
+
+#[test]
 fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_change() {
     let (_dir, state) = campaign();
     let hidden = page(&state, "character", json!({}));

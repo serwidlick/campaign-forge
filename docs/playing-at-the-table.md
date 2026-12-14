@@ -143,7 +143,7 @@ Saving a private revision can leave the original on just one TV. If a **Live onl
 1. Open **Run session**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
 2. Choose a cue or use **Previous** and **Next**. This stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
 3. Check the note, prepare the picture and choose one TV or **All screens**. The other displays keep their pictures. Preview the exact destinations and choose **Show** when ready. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
-4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. A [turn order](encounters.md#turn-order-on-a-tv) can use just the names you choose for the screen.
+4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant.
 
 If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
 

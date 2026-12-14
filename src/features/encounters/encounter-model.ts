@@ -21,8 +21,14 @@ export interface Combatant {
   /** Id of the element this combatant stands for; null for a one-off. */
   element: string | null;
   name: string;
-  /** Explicit opt-in for the public scene layer. An empty name hides it. */
+  /** Absent on legacy rows, where a non-empty screen name was the opt-in. */
+  showOnScreen?: boolean;
+  /** Optional TV alias. Never rename a combatant or its linked page. */
   screenName?: string;
+  /** Optional restrictions preserved on imported or hand-edited rows. */
+  hidden?: boolean;
+  shared?: boolean;
+  audience?: string[];
   initiative: number | null;
   /** Dexterity modifier from the sheet or stat block when it was added. */
   initiativeBonus: number | null;
@@ -33,6 +39,14 @@ export interface Combatant {
   notes: string;
   /** Out of the fight (dead, fled, unconscious): skipped in the order. */
   down: boolean;
+}
+
+export function shownOnScreen(c: Combatant): boolean {
+  if (c.screenName !== undefined && typeof c.screenName !== "string")
+    return false;
+  return c.showOnScreen === undefined
+    ? !!c.screenName?.trim()
+    : c.showOnScreen === true;
 }
 
 export interface EncounterData {
@@ -64,7 +78,6 @@ function asCombatant(v: unknown): Combatant | null {
     id: asString(o.id) ?? newCombatantId(),
     element: asString(o.element),
     name: typeof o.name === "string" ? o.name : "",
-    ...(typeof o.screenName === "string" && { screenName: o.screenName }),
     initiative: asInt(o.initiative),
     initiativeBonus: asInt(o.initiativeBonus),
     hp: asInt(o.hp),

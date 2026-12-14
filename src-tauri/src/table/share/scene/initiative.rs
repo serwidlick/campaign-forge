@@ -1,6 +1,23 @@
-//! A public scene shows only explicitly supplied turn labels. No fallback to
-//! a combatant name or linked page, even when that page happens to be shared.
+//! Turn labels are opt-in. Only an explicit checkbox can authorise the
+//! encounter name. Never look up a name from a linked page.
 use super::*;
+
+/// Before the checkbox existed, only a non-empty alias opted a row in.
+/// Ignore malformed preferences rather than disclosing a name by mistake.
+fn display_name(row: &Value) -> Option<&str> {
+    let alias = match row.get("screenName") {
+        Some(Value::String(name)) => name.trim(),
+        None => "",
+        _ => return None,
+    };
+    match row.get("showOnScreen") {
+        Some(Value::Bool(true)) if alias.is_empty() => {
+            Some(row.get("name").and_then(Value::as_str).unwrap_or("").trim())
+        }
+        Some(Value::Bool(true)) | None if !alias.is_empty() => Some(alias),
+        _ => None,
+    }
+}
 
 impl Sources {
     pub(super) fn initiative(&self, id: &str, hash: &mut Sha256) -> Result<String, String> {
@@ -17,30 +34,34 @@ impl Sources {
             None
         };
         let mut names = Vec::new();
+        let mut restricted = false;
         if let Some(turns) = data.get("combatants").and_then(Value::as_array) {
             for (index, row) in turns.iter().enumerate() {
-                let Some(name) = row
-                    .get("screenName")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                else {
+                let Some(name) = display_name(row) else {
                     continue;
                 };
                 if !super::super::public_combatant(row) {
+                    restricted = true;
                     continue;
                 }
                 if let Some(link) = row.get("element").filter(|v| !v.is_null()) {
-                    let Some(link) = link.as_str() else {
-                        continue;
-                    };
-                    let Some(link_version) = self.public_version(link)? else {
+                    let Some(link_version) = self.public_version(link.as_str().unwrap_or(""))?
+                    else {
+                        restricted = true;
                         continue;
                     };
                     bind(hash, &(link, link_version))?;
                 }
-                if !text::valid_caption(name) || name.chars().count() > 64 || names.len() >= 24 {
-                    return Err("Use up to 24 plain screen names, each up to 64 characters.".into());
+                if names.len() >= 24 {
+                    return Err(
+                        "Select up to 24 combatants with Show on screen in Encounters.".into(),
+                    );
+                }
+                if !text::valid_caption(name) || name.chars().count() > 64 {
+                    return Err(format!(
+                        "In Encounters, give row {} a plain display name of 1 to 64 characters.",
+                        index + 1
+                    ));
                 }
                 let prefix = if current == Some(index as u64) {
                     "Now · "
@@ -51,9 +72,11 @@ impl Sources {
             }
         }
         if names.is_empty() {
-            return Err(
-                "Set a screen name for at least one public combatant in the encounter.".into(),
-            );
+            return Err(if restricted {
+                "No selected combatant is visible to everyone. Check the linked pages and sharing settings in Encounters."
+            } else {
+                "Open Encounters → Turn order and tick Show on screen for at least one combatant."
+            }.into());
         }
         bind(hash, &names)?;
         Ok(format!("Turn order\n\n{}", names.join("\n")))

@@ -38,6 +38,9 @@ An encounter is private until you share it. Seated players can then see the name
 
 ## Turn order on a TV
 
-Enter a **Screen name** for each combatant you want on screen. Keep it plain and short, for example “Masked rider”. Leave the field empty to omit that row from the TV. This does **not** rename or hide the combatant in the normal shared player list.
+1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, tick **Show on screen** for each combatant you want on the TV. New combatants start unchecked. Existing screen names remain selected as aliases.
+2. Leave **Display name** blank to use the combatant’s name, or enter a short alias such as “Masked rider”. Clearing the alias while checked restores the usual name. Untick **Show on screen** to omit the row and clear its saved alias. You can tick it again before leaving the encounter to restore the alias.
+3. Share the encounter with **Everyone at the table**. Each linked character or creature also needs a page shared with everyone. A one-off combatant needs no linked page. Hidden or restricted rows stay off the TV.
+4. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Repeat the preview and show steps when the turn changes.
 
-Share the encounter with everyone and add **Turn order** in [Scenes](playing-at-the-table.md#run-a-session). The picture includes only the approved labels and a **Now** marker when the active row is visible. A linked combatant needs a publicly shared page. Use up to 24 names of up to 64 characters each. Check the fit and preview before showing. If the order changes, review the new picture before showing it again.
+The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page.

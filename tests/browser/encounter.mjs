@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { mount } from "./harness.mjs";
+
+export async function checkEncounter(page, modules) {
+  await mount(page, "tests/browser/encounter-fixture.jsx", modules);
+  await page.setViewportSize({ width: 920, height: 800 });
+  await page.goto("http://127.0.0.1/");
+  const show = (name) =>
+    page.getByRole("checkbox", { name: "Show on screen for " + name });
+  const label = (name) => page.getByLabel("Display name for " + name);
+
+  assert.equal(await show("Count").isChecked(), true);
+  assert.equal(await label("Count").inputValue(), "Masked rider");
+  assert.equal(await show("Guard").isChecked(), false);
+  assert.ok(await label("Guard").isDisabled());
+  await show("Guard").check();
+  assert.equal(await label("Guard").inputValue(), "");
+  assert.equal(await label("Guard").getAttribute("placeholder"), "Guard");
+  await label("Guard").fill("   ");
+  assert.equal(await label("Guard").inputValue(), "");
+  await label("Guard").fill("Gatekeeper");
+  await show("Guard").uncheck();
+  assert.ok(await label("Guard").isDisabled());
+  await show("Guard").check();
+  assert.equal(await label("Guard").inputValue(), "Gatekeeper");
+  await show("Count").uncheck();
+  await show("Scout").check();
+  await page.getByText(/This combatant is hidden or restricted/).waitFor();
+  await show("Scout").uncheck();
+
+  await page.getByLabel("Add a combatant").fill("Sailor");
+  await page.getByRole("button", { name: /Sailor.*one-off/ }).click();
+  assert.equal(await show("Sailor").isChecked(), false);
+  await show("Sailor").check();
+  const saved = await page.evaluate(() => window.saveEncounter());
+  const [count, guard, scout, sailor] = saved.combatants;
+  assert.equal(count.showOnScreen, false);
+  assert.equal(count.screenName, "");
+  assert.equal(count.hp, 17);
+  assert.equal(count.notes, "Private");
+  assert.equal(guard.showOnScreen, true);
+  assert.equal(guard.name, "Guard");
+  assert.equal(guard.initiative, 12);
+  assert.equal(scout.hidden, true);
+  assert.deepEqual(scout.audience, ["seat-1"]);
+  assert.equal(sailor.showOnScreen, true);
+  assert.equal(saved.turn, 0);
+  assert.equal(saved.round, 3);
+
+  await page.addInitScript((data) => {
+    window.initialEncounter = data;
+  }, saved);
+  await page.reload();
+  assert.equal(await show("Count").isChecked(), false);
+  assert.equal(await show("Guard").isChecked(), true);
+  assert.equal(await label("Guard").inputValue(), "Gatekeeper");
+  assert.equal(await show("Sailor").isChecked(), true);
+  assert.equal(await label("Sailor").inputValue(), "");
+  assert.equal(await label("Sailor").getAttribute("placeholder"), "Sailor");
+  if (process.env.CF_SCENE_SHOTS)
+    await page.screenshot({
+      path: "src-tauri/target/encounter-turn-order.png",
+    });
+  console.log(
+    "Turn order preserves opt-ins, optional display names and private combatant data across reloads",
+  );
+}

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
+import { checkEncounter } from "./encounter.mjs";
 
 const modules = {
   "@/lib/tauri": `export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
@@ -569,6 +570,7 @@ try {
   console.log(
     "Touch can blank the live target with a 370px-high inspector viewport",
   );
+  await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);
 } catch (e) {

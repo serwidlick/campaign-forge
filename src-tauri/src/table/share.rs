@@ -643,6 +643,7 @@ fn player_order(extra: &mut Extra, visible: &HashSet<String>) {
                 "hp",
                 "hpMax",
                 "ac",
+                "showOnScreen",
                 "screenName",
                 "audience",
                 "hidden",
@@ -941,7 +942,7 @@ mod tests {
     fn players_do_not_receive_private_turns_or_beat_links_from_reclassified_pages() {
         let original: Extra = serde_json::from_value(json!({
           "turn":3,"status":"running","beats":[{"id":"secret"}],
-          "combatants":[{"name":"first","screenName":"A","hp":10},
+          "combatants":[{"name":"first","screenName":"A","showOnScreen":true,"hp":10},
             {"name":"private","hidden":true},{"name":"limited","audience":[A]},
             {"name":"last","element":A,"notes":"private note"},{"name":"broken","shared":null}]
         }))
