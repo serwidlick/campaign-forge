@@ -1,0 +1,315 @@
+use super::*;
+
+const CLICK: &[u8] = include_bytes!("../../../../web/click.mp3");
+
+// Exercise the actual Tauri URL converter, app media policy and WebView2
+// range requests. This needs an interactive Windows desktop, unlike CI.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an installed WebView2 runtime and desktop session"]
+fn native_clip_preview_seeks_in_webview2() {
+    use std::time::Duration;
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, http::Response};
+    let (temp, state, _) = setup();
+    let source = temp.path().join("long.mp3");
+    fs::write(&source, CLICK.repeat(120)).unwrap();
+    add(&state, &source, None).unwrap();
+    let clip = library(&state)["clips"][0].clone();
+    let key = format!(
+        "{}.{}.{}",
+        state.current_campaign().unwrap().id,
+        clip["id"].as_str().unwrap(),
+        clip["revision"].as_str().unwrap()
+    );
+    let js = r#"
+        const player = document.querySelector("audio");
+        player.muted = true;
+        player.onerror = () => document.title = "error " + player.error.message;
+        player.onloadedmetadata = () => {player.currentTime = 85;};
+        player.onseeked = () => {
+          if (Math.abs(player.currentTime - 85) < 0.1) document.title = "seeked";
+        };
+        try {
+          player.src = window.__TAURI_INTERNALS__.convertFileSrc("KEY", "sceneclip");
+        } catch(e) { document.title = "error " + e.message; }
+    "#
+    .replace("KEY", &key);
+    let config: Value = serde_json::from_str(include_str!("../../../../tauri.conf.json")).unwrap();
+    let policy = config["app"]["security"]["csp"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let profile = temp.path().join("webview");
+    let app = tauri::Builder::default()
+        .any_thread()
+        .manage(state)
+        .register_asynchronous_uri_scheme_protocol("sceneclip", crate::scene_media::serve)
+        .register_uri_scheme_protocol("previewtest", move |_, request| {
+            if request.uri().path() == "/check.js" {
+                Response::builder()
+                    .header("Content-Type", "application/javascript")
+                    .body(js.as_bytes().to_vec())
+                    .unwrap()
+            } else {
+                Response::builder()
+                    .header("Content-Type", "text/html")
+                    .header("Content-Security-Policy", &policy)
+                    .body(
+                        b"<audio preload=metadata></audio><script src=/check.js></script>".to_vec(),
+                    )
+                    .unwrap()
+            }
+        })
+        .setup(move |app| {
+            let url = WebviewUrl::CustomProtocol("http://previewtest.localhost/".parse()?);
+            WebviewWindowBuilder::new(app, "main", url)
+                .visible(false)
+                .data_directory(profile)
+                .on_document_title_changed(|window, title| {
+                    if title == "seeked" {
+                        window.app_handle().exit(0);
+                    }
+                    if title.starts_with("error ") {
+                        eprintln!("{title}");
+                        window.app_handle().exit(1);
+                    }
+                })
+                .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(15));
+                handle.exit(2);
+            });
+            Ok(())
+        })
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    assert_eq!(
+        app.run_return(|_, _| {}),
+        0,
+        "WebView2 failed to seek or timed out"
+    );
+}
+
+fn add(state: &AppState, path: &Path, relink: Option<&str>) -> Result<Value, String> {
+    clips::import(
+        state,
+        &state.current_campaign().unwrap().id,
+        path,
+        relink,
+        |_| Ok(()),
+    )
+}
+
+#[test]
+fn imports_reuse_exact_files_and_keep_clip_bytes_private() {
+    let (temp, state, root) = setup();
+    let source = temp.path().join("Rain.MP3");
+    fs::write(&source, CLICK).unwrap();
+    let first = add(&state, &source, None).unwrap();
+    let id = first["id"].as_str().unwrap();
+    assert_eq!(first["duplicate"], false);
+    let other = temp.path().join("another.mp3");
+    fs::copy(&source, &other).unwrap();
+    assert_eq!(
+        add(&state, &other, None).unwrap(),
+        json!({"id":id,"duplicate":true})
+    );
+    let list = library(&state);
+    assert_eq!(list["media"], json!([]));
+    let (remote, _) = command_with_guard(
+        &state,
+        json!({"action":"list","sceneVersion":2}),
+        false,
+        || Ok(()),
+    )
+    .unwrap();
+    assert!(remote.get("clips").is_none());
+    let changes = state
+        .apply_disk_changes(&[
+            root.join(format!("assets/screen/{id}.mp3")),
+            root.join(format!("screen-media/{id}.md")),
+        ])
+        .unwrap();
+    assert!(changes.scenes_changed && changes.scene_files_only);
+    assert_eq!(list["clips"].as_array().unwrap().len(), 1);
+    let clip = &list["clips"][0];
+    assert_eq!(clip["name"], "Rain.MP3");
+    assert_eq!(clip["status"], "ready");
+    assert_eq!(clip["durationMs"], 960);
+    assert_eq!(clip["size"], CLICK.len());
+    let rel = format!("assets/screen/{id}.mp3");
+    assert!(read_media(&state, id).is_err());
+    assert!(read_source(&state, &rel).is_err());
+    assert!(state.read_asset(&rel).is_err());
+    assert!(media::inspect(&root, id).is_err());
+    assert!(approve(&state, clip, true).is_err());
+    assert!(matches_screen_media(&state, CLICK, None).unwrap());
+    let raw = fs::read_to_string(root.join(format!("screen-media/{id}.md"))).unwrap();
+    assert!(!raw.contains(&*temp.path().to_string_lossy()));
+    assert!(raw.contains(&digest(CLICK)));
+
+    // The desktop mixed-file entry point also understands old PNG records.
+    let data = picture(10);
+    let pic = import(&state, &data);
+    let source = temp.path().join("drawing.png");
+    fs::write(&source, &data).unwrap();
+    assert_eq!(add(&state, &source, None).unwrap()["id"], pic["id"]);
+    fs::write(&source, picture(11)).unwrap();
+    let imported = add(&state, &source, None).unwrap();
+    assert_ne!(imported["id"], pic["id"]);
+    let list = library(&state);
+    assert_eq!(list["media"].as_array().unwrap().len(), 2);
+    assert!(
+        list["media"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|pic| pic["approved"] == false && pic["size"].as_u64().unwrap() > 0)
+    );
+}
+
+#[test]
+fn cancellation_probe_errors_and_campaign_switch_leave_no_partial_files() {
+    let (temp, state, root) = setup();
+    let source = temp.path().join("sound.mp3");
+    let campaign = state.current_campaign().unwrap().id;
+    fs::write(&source, CLICK.repeat(120)).unwrap();
+    let result = clips::import(&state, &campaign, &source, None, |p| {
+        if p > 0 && p < 95 {
+            return Err("cancelled".into());
+        }
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err(), "cancelled");
+    fs::write(&source, b"not audio").unwrap();
+    assert!(add(&state, &source, None).is_err());
+    fs::write(&source, CLICK).unwrap();
+    let mut waiting = false;
+    let cancelled = clips::import(&state, &campaign, &source, None, |p| {
+        if p == 99 {
+            if waiting {
+                return Err("cancelled while waiting".into());
+            }
+            waiting = true;
+        }
+        Ok(())
+    });
+    assert_eq!(cancelled.unwrap_err(), "cancelled while waiting");
+    let result = clips::import(&state, &campaign, &source, None, |p| {
+        if p == 99 {
+            state
+                .create_campaign(
+                    temp.path().join("other").to_str().unwrap().into(),
+                    "Other".into(),
+                    None,
+                )
+                .unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.unwrap_err().contains("campaign changed"));
+    assert_eq!(fs::read_dir(root.join(ORIGINALS)).unwrap().count(), 0);
+    assert!(files(&root, RECORDS).unwrap().is_empty());
+    assert_eq!(library(&state)["clips"], json!([]));
+}
+
+#[test]
+fn relink_restores_the_same_id_and_delete_rechecks_the_copy_and_record() {
+    let (temp, state, root) = setup();
+    let source = temp.path().join("rain.mp3");
+    fs::write(&source, CLICK).unwrap();
+    let campaign = state.current_campaign().unwrap().id;
+    let file = add(&state, &source, None).unwrap();
+    let id = file["id"].as_str().unwrap();
+    let original = root.join(format!("assets/screen/{id}.mp3"));
+    let record = root.join(format!("screen-media/{id}.md"));
+    let initial = library(&state)["clips"][0].clone();
+    let revision = initial["revision"].as_str().unwrap();
+    let mut changed = CLICK.to_vec();
+    changed[100] ^= 1;
+    fs::write(&original, &changed).unwrap();
+    File::options()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1234))
+        .unwrap();
+    assert_eq!(library(&state)["clips"][0]["status"], "changed");
+    assert!(clips::remove(&state, &campaign, id, revision).is_err());
+    assert!(add(&state, &source, Some(id)).is_err());
+    assert_eq!(fs::read(&original).unwrap(), changed);
+    fs::remove_file(&original).unwrap();
+    assert_eq!(library(&state)["clips"][0]["status"], "missing");
+    fs::write(&source, CLICK.repeat(2)).unwrap();
+    assert!(add(&state, &source, Some(id)).is_err());
+    fs::write(&source, CLICK).unwrap();
+    assert_eq!(add(&state, &source, Some(id)).unwrap()["id"], id);
+    assert_eq!(fs::read(&original).unwrap(), CLICK);
+    let restored = library(&state)["clips"][0].clone();
+    assert_eq!(restored["status"], "ready");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&record)
+        .unwrap()
+        .write_all(b"private note")
+        .unwrap();
+    assert!(
+        clips::remove(
+            &state,
+            &campaign,
+            id,
+            restored["revision"].as_str().unwrap()
+        )
+        .is_err()
+    );
+    let current = library(&state)["clips"][0].clone();
+    clips::remove(&state, &campaign, id, current["revision"].as_str().unwrap()).unwrap();
+    assert!(!record.exists() && !original.exists());
+    assert_eq!(library(&state)["clips"], json!([]));
+}
+
+#[test]
+fn local_preview_seeks_in_bounded_ranges_and_rejects_a_stale_revision() {
+    use tauri::http::Request;
+    let (temp, state, root) = setup();
+    let source = temp.path().join("long.mp3");
+    let bytes = CLICK.repeat(120);
+    fs::write(&source, &bytes).unwrap();
+    let campaign = state.current_campaign().unwrap().id;
+    let file = add(&state, &source, None).unwrap();
+    let id = file["id"].as_str().unwrap();
+    let clip = library(&state)["clips"][0].clone();
+    let revision = clip["revision"].as_str().unwrap();
+    let request = |range: &str| {
+        let req = Request::builder()
+            .uri(format!(
+                "http://sceneclip.localhost/{campaign}.{id}.{revision}"
+            ))
+            .header("Range", range)
+            .body(vec![])
+            .unwrap();
+        crate::scene_media::response(&state, &req)
+    };
+    let first = request("bytes=0-").unwrap();
+    assert_eq!(first.status(), 206);
+    assert_eq!(first.headers()["content-type"], "audio/mpeg");
+    assert_eq!(first.headers()["cache-control"], "no-store");
+    assert!(first.body().len() <= 512 * 1024);
+    assert_eq!(first.body(), &bytes[..first.body().len()]);
+    let middle = request("bytes=500000-600000").unwrap();
+    assert_eq!(middle.body(), &bytes[500000..=600000]);
+    assert_eq!(
+        middle.headers()["content-range"],
+        format!("bytes 500000-600000/{}", bytes.len())
+    );
+    assert_eq!(
+        request("bytes=-7").unwrap().body(),
+        &bytes[bytes.len() - 7..]
+    );
+    for invalid in ["bytes=1-0", "bytes=999999999-", "bytes=1-3,5-6", "bytes=-0"] {
+        assert_eq!(request(invalid).unwrap().status(), 416);
+    }
+    fs::write(root.join(format!("assets/screen/{id}.mp3")), CLICK).unwrap();
+    assert!(request("bytes=0-").is_none());
+}

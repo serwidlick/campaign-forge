@@ -148,6 +148,24 @@
         object-fit: contain;
         background: #0e0f13;
       }
+      #film {
+        position: fixed;
+        overflow: hidden;
+        background: #0e0f13;
+      }
+      #film video {
+        position: absolute;
+      }
+      #film:not([hidden]) + #picture,
+      #film:not([hidden]) + #picture img {
+        background: transparent;
+      }
+      #allowMedia {
+        position: fixed;
+        z-index: 3;
+        bottom: 6vh;
+        box-shadow: 0 4px 16px #0009;
+      }
       #pointer {
         position: fixed;
         top: 0;
@@ -360,7 +378,9 @@
         </div>
         <div id="count"></div>
       </article>
+      <div id="film" aria-hidden="true" hidden></div>
       <div id="picture" hidden></div>
+      <button id="allowMedia" hidden>Enable scene sound</button>
       <div id="pointer" aria-hidden="true" hidden>
         <svg
           viewBox="0 0 32 32"

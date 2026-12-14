@@ -14,10 +14,12 @@
  * `web-table.ts` over `fetch`, and the campaign's commands go the same way
  * once the GM has made that browser a GM.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 
 import type { ScreenAction } from "../../src-tauri/web/screen.js";
+import type { Cut } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
@@ -181,12 +183,144 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return ipc<T>(command, args);
 }
 
-const sceneCapabilities = { sceneVersion: 2, mapAnnotationsV1: true };
+const sceneCapabilities = { sceneVersion: 3, mapAnnotationsV1: true };
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
     input: { ...input, ...sceneCapabilities },
   });
+}
+
+// Only the computer holding the campaign can import paths or audition
+// original clips. Never forward these commands through the GM dispatcher.
+export function canManageMedia() {
+  return inTauri && !isMobile && !remoteGm;
+}
+
+function requireMediaHost() {
+  if (!canManageMedia()) {
+    throw new Error("Open Media on the computer that holds the campaign.");
+  }
+}
+
+export async function pickSceneMedia(): Promise<string[]> {
+  requireMediaHost();
+  return (
+    (await open({
+      multiple: true,
+      directory: false,
+      title: "Import media",
+      filters: [
+        {
+          name: "Pictures, audio and video",
+          extensions: ["png", "jpg", "jpeg", "mp3", "wav", "mp4"],
+        },
+      ],
+    })) ?? []
+  );
+}
+
+export async function importSceneMedia(
+  campaignId: string,
+  path: string,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+  relinkId?: string,
+) {
+  requireMediaHost();
+  signal.throwIfAborted();
+  const job = crypto.randomUUID();
+  const progress = new Channel<number>();
+  progress.onmessage = onProgress;
+  const cancel = () => {
+    void ipc("cancel_scene_import", { job }).catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await ipc<{ id: string; duplicate: boolean }>("import_scene_media", {
+      campaignId,
+      path,
+      job,
+      progress,
+      relinkId,
+    });
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export function removeSceneClip(
+  campaignId: string,
+  id: string,
+  revision: string,
+) {
+  requireMediaHost();
+  return ipc<void>("remove_scene_clip", { campaignId, id, revision });
+}
+
+export function sceneClipUrl(campaignId: string, id: string, revision: string) {
+  requireMediaHost();
+  return convertFileSrc([campaignId, id, revision].join("."), "sceneclip");
+}
+
+export function prepareSceneClip(
+  campaignId: string,
+  id: string,
+  revision: string,
+  startMs: number,
+  endMs: number,
+  audioTrack: number | null,
+) {
+  requireMediaHost();
+  return ipc<Cut>("prepare_scene_clip", {
+    campaignId,
+    id,
+    revision,
+    startMs,
+    endMs,
+    audioTrack,
+  });
+}
+
+export function approveSceneCut(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+  approved: boolean,
+) {
+  requireMediaHost();
+  return ipc<void>("approve_scene_cut", {
+    campaignId,
+    id,
+    cutId,
+    revision,
+    approved,
+  });
+}
+
+export function removeSceneCut(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+) {
+  requireMediaHost();
+  return ipc<void>("remove_scene_cut", { campaignId, id, cutId, revision });
+}
+
+export function sceneCutUrl(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+  stream: "audio" | "video",
+) {
+  requireMediaHost();
+  return convertFileSrc(
+    [campaignId, id, cutId, revision, stream].join("."),
+    "sceneclip",
+  );
 }
 
 /**

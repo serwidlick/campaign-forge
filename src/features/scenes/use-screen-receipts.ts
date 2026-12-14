@@ -120,6 +120,35 @@ export function useScreenReceipts(
       uncertain,
     }: ReturnType<typeof controller.state.getState>) => {
       if (!status?.screens || uncertain) return;
+      // A coordinated media Show returns before the switch. The old paint
+      // remains on screen while buffering and must never confirm this draft.
+      const proposal = pending.targets[0]?.pendingPlayback?.id;
+      if (proposal && status.epoch === pending.epoch) {
+        if (status.screens.some((s) => s.pendingPlayback?.id === proposal))
+          return;
+        const committed = status.screens.filter(
+          (s) =>
+            s.mediaShow === proposal &&
+            pending.targets.some(
+              (t) =>
+                s.target === t.target &&
+                s.pairingRevision === t.pairingRevision &&
+                s.revision === t.revision + 1,
+            ),
+        );
+        setPending(
+          committed.length
+            ? {
+                ...pending,
+                targets: committed.map((s) => ({
+                  ...s,
+                  pendingPlayback: undefined,
+                })),
+              }
+            : null,
+        );
+        return;
+      }
       const remaining = status.screens.filter(
         (s) => status.epoch === pending.epoch && isCurrent(s, pending),
       );

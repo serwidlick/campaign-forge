@@ -2,8 +2,15 @@
 //! covers the complete document, including hand-edited Markdown and unknown
 //! frontmatter. Screen assignments and live frames stay in the table host.
 
+pub(crate) mod clips;
 mod media;
+mod mix;
+pub(crate) use mix::Track;
+#[cfg(desktop)]
+use mix::check_clip_references;
 mod pixels;
+#[cfg(desktop)]
+mod probe;
 pub(crate) use pixels::DecodedCache;
 mod records;
 pub(crate) use records::save_beat_ids;
@@ -39,6 +46,10 @@ const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scene {
+    /// A presentation-only fallback selected in Preview. A draft cannot
+    /// opt into this by editing Markdown or sending a scene command.
+    #[serde(skip)]
+    pub(crate) still: bool,
     #[serde(default)]
     pub id: String,
     pub name: String,
@@ -46,6 +57,12 @@ pub struct Scene {
     pub order: f64,
     pub canvas: [u32; 2],
     pub items: Vec<SceneItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossfade_ms: Option<u64>,
     #[serde(default)]
     pub notes: String,
     pub revision: Option<String>,
@@ -208,9 +225,10 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=2).contains(&scene.version) {
+    if !(1..=3).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
+    mix::validate_tracks(scene)?;
     let [width, height] = scene.canvas;
     if !(1..=8192).contains(&width)
         || !(1..=8192).contains(&height)
@@ -281,8 +299,34 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn is_import_temp(root: &Path, path: &Path) -> bool {
+    path.parent().is_some_and(|p| p == root.join(ORIGINALS))
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with(".scene-import-") && s.ends_with(".tmp"))
+}
+
 pub(super) fn file_changes(root: &Path, path: &Path) -> Option<DiskChanges> {
-    if path.starts_with(root.join(SCENES)) {
+    if is_import_temp(root, path) {
+        return Some(DiskChanges::default());
+    }
+    // Clip records are part of the library but cannot affect a rendered
+    // picture. Unknown or removed picture records stay conservative.
+    let only_clip = (path.starts_with(root.join(ORIGINALS))
+        && matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("mp3" | "wav" | "mp4")
+        ))
+        || (path.starts_with(root.join(RECORDS))
+            && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| {
+                media::original(root, id).is_ok_and(|file| file.record.version == 2)
+            }));
+    if path.starts_with(root.join(SCENES))
+        || only_clip
+        || path.starts_with(root.join(RECORDS).join("cuts"))
+        || path.starts_with(root.join(ORIGINALS).join("prepared"))
+    {
         Some(DiskChanges::scene_files())
     } else if path.starts_with(root.join(RECORDS)) || path.starts_with(root.join(ORIGINALS)) {
         Some(DiskChanges::scene_assets())
@@ -607,6 +651,7 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
             return Err("A scene cannot be downgraded.".into());
         }
         preserve_unknown(&mut header, &old.header);
+        mix::preserve_tracks(&mut header, &old.header, &scene, &old.scene);
         for (index, item) in scene.items.iter().enumerate() {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];
@@ -645,7 +690,12 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     serde_json::to_value(scene).map_err(error)
 }
 
-fn list(root: &Path, version: u32, map_annotations: bool) -> Result<Value, String> {
+fn list(
+    clip_host: Option<&AppState>,
+    root: &Path,
+    version: u32,
+    map_annotations: bool,
+) -> Result<Value, String> {
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
@@ -676,17 +726,20 @@ fn list(root: &Path, version: u32, map_annotations: bool) -> Result<Value, Strin
             .then(a.name.cmp(&b.name))
             .then(a.id.cmp(&b.id))
     });
-    let media = media::list(root, &mut warnings)?;
+    let (media, clips) = media::list(clip_host, root, &mut warnings)?;
     let mut result = json!({
-        "scenes":scenes, "media":media, "sceneVersion":2,
+        "scenes":scenes, "media":media, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true
     });
     if version >= 2 {
+        if clip_host.is_some() {
+            result["clips"] = json!(clips);
+        }
         let mut records = records::list(root, &mut warnings)?;
         let mut trash = trash::entries(root, &mut warnings)?;
-        if !map_annotations {
+        if !map_annotations || version < 3 {
             let total = records.len() + trash.len();
-            records.retain(|record| !record.needs_map_annotations());
+            records.retain(|record| map_annotations || !record.needs_map_annotations());
             trash.retain(|scene| scene.supported_by(version, map_annotations));
             if records.len() + trash.len() != total {
                 warnings.push(
@@ -703,7 +756,7 @@ fn list(root: &Path, version: u32, map_annotations: bool) -> Result<Value, Strin
 
 #[cfg(test)]
 pub fn command(state: &AppState, input: Value) -> Result<Value, String> {
-    command_with_guard(state, input, || Ok(())).map(|(output, _)| output)
+    command_with_guard(state, input, true, || Ok(())).map(|(output, _)| output)
 }
 
 /// Re-authorise remote writers after any expensive image work. Retain the
@@ -711,6 +764,7 @@ pub fn command(state: &AppState, input: Value) -> Result<Value, String> {
 pub fn command_with_guard<G>(
     state: &AppState,
     input: Value,
+    local: bool,
     authorise: impl FnOnce() -> Result<G, String>,
 ) -> Result<(Value, DiskChanges), String> {
     let campaign = state.current_campaign().ok_or("No campaign is open.")?;
@@ -719,16 +773,11 @@ pub fn command_with_guard<G>(
     {
         return Err("The open campaign changed.".into());
     }
-    let version = if input["sceneVersion"].as_u64().unwrap_or(1) >= 2 {
-        2
-    } else {
-        1
-    };
+    let version = input["sceneVersion"].as_u64().unwrap_or(1).clamp(1, 3) as u32;
     let map_annotations = input["mapAnnotationsV1"] == true;
     let action: Action = serde_json::from_value(input).map_err(error)?;
-    if version < 2
-        && (matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. })
-            || matches!(&action,Action::Save{scene} if scene.version>version))
+    if (version < 2 && matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. }))
+        || matches!(&action,Action::Save{scene} if scene.version>version)
     {
         return Err("Update the GM app before editing this scene.".into());
     }
@@ -737,7 +786,12 @@ pub fn command_with_guard<G>(
     let import = match &action {
         Action::List => {
             return Ok((
-                list(root, version, map_annotations)?,
+                list(
+                    (local && version >= 2).then_some(state),
+                    root,
+                    version,
+                    map_annotations,
+                )?,
                 DiskChanges::default(),
             ));
         }
@@ -773,9 +827,16 @@ pub fn command_with_guard<G>(
     let output = match action {
         Action::Save { scene } => save(root, scene)?,
         Action::SaveRecord { record } => records::save(root, record)?,
-        Action::Restore { id, revision } => trash::transfer(root, &id, &revision, true)?,
+        Action::Restore { id, revision } => {
+            if version < 3
+                && find_in(root, trash::TRASH, &id)?.is_some_and(|x| x.scene.version > version)
+            {
+                return Err("Update the GM app before restoring this scene.".into());
+            }
+            trash::transfer(root, &id, &revision, true)?
+        }
         Action::Delete { id, revision } => {
-            if version < 2 && find(root, &id)?.is_some_and(|x| x.scene.version > version) {
+            if version < 3 && find(root, &id)?.is_some_and(|x| x.scene.version > version) {
                 return Err("Update the GM app before deleting this scene.".into());
             }
             trash::transfer(root, &id, &revision, false)?

@@ -185,6 +185,7 @@ impl Picture {
 // disk revision can change without changing the layout. Never rebase the
 // original on-screen draft, whose revision guards against a conflicting save.
 fn same_layout(disk: &mut Scene, displayed: &Scene) -> bool {
+    disk.still = displayed.still;
     disk.revision.clone_from(&displayed.revision);
     disk == displayed
 }
@@ -443,7 +444,8 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
                 .then(|| state.scene_renders.try_acquire())
                 .transpose()
                 .map_err(|_| "The host is processing two pictures. Try again in a moment.")?;
-            let (output, changes) = scenes::command_with_guard(&state, input, check)?;
+            let (output, changes) =
+                scenes::command_with_guard(&state, input, owner.is_none(), check)?;
             if let Some(mut reservation) = reservation.take() {
                 reservation.committed = true;
             }

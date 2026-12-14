@@ -1,0 +1,241 @@
+//! The wire manifest contains no GM names, local IDs for files or source
+//! paths. A voice maps a public channel to one approved stream.
+use super::*;
+
+#[derive(Clone)]
+pub(super) struct Voice {
+    pub id: String,
+    pub track: Track,
+    pub stream: Arc<clips::Stream>,
+    pub visual: bool,
+    pub solo: bool,
+    pub trigger: Option<u64>,
+    pub offset: u64,
+    pub extra: bool,
+}
+
+impl Voice {
+    pub fn resolve(state: &AppState, t: &Track, visual: bool) -> Result<Self, String> {
+        let stream = clips::resolve(state, &t.clip_id, &t.cut_id, visual)
+            .map_err(|e| format!("{}: {e}", t.name))?;
+        let duration = stream.duration_ms;
+        if t.loop_start_ms.is_some_and(|start| start >= duration)
+            || t.loop_end_ms.is_some_and(|end| end > duration)
+            || visual && t.video.as_ref().is_some_and(|v| v.poster_ms >= duration)
+        {
+            return Err(format!("Check the poster or loop range for {}.", t.name));
+        }
+        let id = if !visual && t.video.is_some() {
+            format!("{}-audio", t.id)
+        } else {
+            t.id.clone()
+        };
+        Ok(Self {
+            id,
+            track: t.clone(),
+            stream: Arc::new(stream),
+            visual,
+            solo: false,
+            trigger: None,
+            offset: 0,
+            extra: false,
+        })
+    }
+
+    fn manifest(&self, duck: bool, solo: bool, include_index: bool) -> Value {
+        let t = &self.track;
+        let channel = if !self.visual && t.video.is_some() {
+            "soundtrack"
+        } else {
+            &t.kind
+        };
+        let level = t.level * if duck && t.kind == "music" { 0.22 } else { 1. };
+        let mut wire = json!({
+            "id":self.id,"kind":channel,"mime":self.stream.mime,"durationMs":self.stream.duration_ms,
+            "level":level,"pan":t.pan,"muted":t.muted || (solo&&!self.solo),
+            "loop":t.r#loop,"manual":t.manual || t.kind=="effect",
+            "fadeInMs":t.fade_in_ms,"fadeOutMs":t.fade_out_ms,"delayMs":t.delay_ms,
+            "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
+            "rate":t.video.as_ref().map_or(1.,|v|v.rate),
+        });
+        if include_index {
+            wire["times"] = json!(self.stream.times);
+        }
+        if self.visual
+            && let Some(v) = &t.video
+        {
+            wire["video"] = json!({"rect":v.rect,"fit":v.fit,"posterMs":v.poster_ms,"end":v.end});
+        }
+        wire
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Program {
+    pub id: String,
+    pub seq: u64,
+    pub owner: Option<Controller>,
+    pub controller: Option<Controller>,
+    pub voices: Vec<Voice>,
+    pub scene: Arc<Picture>,
+    pub start: u64,
+    pub position: u64,
+    pub paused: bool,
+    pub stopped: bool,
+    pub interrupted: bool,
+    pub master: f64,
+    pub groups: BTreeMap<String, f64>,
+    pub duck: bool,
+    pub status: StatusCode,
+    pub issued: bool,
+}
+
+impl Program {
+    pub fn new(id: &str, item: &Presentation, voices: Vec<Voice>) -> Result<Self, String> {
+        let scene = item.picture.clone().ok_or(STALE)?;
+        Ok(Self {
+            id: id.into(),
+            seq: 1,
+            owner: item.owner.clone(),
+            controller: item.owner.clone(),
+            voices,
+            start: 0,
+            position: 0,
+            paused: false,
+            stopped: false,
+            interrupted: false,
+            master: scene.scene.master.unwrap_or(1.),
+            groups: BTreeMap::new(),
+            duck: false,
+            status: StatusCode::Buffering,
+            scene,
+            issued: false,
+        })
+    }
+    pub fn compatible(&self, caps: Capabilities) -> bool {
+        self.voices.iter().all(|v| {
+            if v.visual {
+                caps.video && !caps.reduced_motion
+            } else {
+                caps.audio
+            }
+        })
+    }
+
+    pub fn observe(&mut self, report: Option<&Report>, connected: bool) {
+        if self.interrupted {
+            return;
+        }
+        if let Some(report) = report.filter(|r| r.id == self.id) {
+            // A loss reported while a gain or seek command was in flight
+            // still applies to this Show. Only Retry can start a fresh deck.
+            if self.issued && matches!(report.status, StatusCode::Interrupted | StatusCode::Failed)
+            {
+                self.interrupt(report.status);
+            } else if report.seq == self.seq {
+                self.status = report.status;
+            }
+        } else if self.issued && !connected {
+            self.interrupt(StatusCode::Interrupted);
+        }
+    }
+
+    pub fn interrupt(&mut self, status: StatusCode) {
+        if self.interrupted {
+            return;
+        }
+        self.seq += 1;
+        self.status = status;
+        self.interrupted = true;
+        self.voices.retain(|v| !v.extra);
+        for voice in &mut self.voices {
+            voice.trigger = None;
+        }
+    }
+    pub fn elapsed(&self, at: u64) -> u64 {
+        if self.paused || self.start == 0 {
+            self.position
+        } else {
+            self.position.saturating_add(at.saturating_sub(self.start))
+        }
+    }
+
+    pub fn seek_max_ms(&self) -> u64 {
+        self.voices
+            .iter()
+            .filter(|v| !v.extra)
+            .map(|v| {
+                let rate = v.track.video.as_ref().map_or(1., |video| video.rate);
+                v.track.delay_ms + (v.stream.duration_ms as f64 / rate).ceil() as u64
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    pub fn summary(&self) -> Value {
+        let scene = &self.scene.scene;
+        let tracks: Vec<_> = self
+            .voices
+            .iter()
+            .filter(|v| !v.extra && (v.visual || v.track.video.is_none()))
+            .map(|v| {
+                let t = &v.track;
+                json!({
+                    "id": t.id, "clipId": t.clip_id, "cutId": t.cut_id,
+                    "name": t.name, "kind": t.kind, "level": t.level, "muted": t.muted,
+                    "pan": t.pan, "solo": v.solo, "manual": t.manual,
+                    "durationMs": v.stream.duration_ms,
+                    "fadeInMs": t.fade_in_ms, "fadeOutMs": t.fade_out_ms
+                })
+            })
+            .collect();
+        json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
+            "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
+            "positionMs":self.elapsed(clock()),"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
+            "controller":self.controller.as_ref().map(|c|&c.player)})
+    }
+    pub fn check_size(&self) -> Result<(), String> {
+        // Leave headroom for both active and pending manifests, including
+        // overlapping cues, inside the installed receiver's response bound.
+        if self
+            .voices
+            .iter()
+            .map(|v| v.stream.times.len())
+            .sum::<usize>()
+            > 150_000
+        {
+            return Err("Shorten the tracks or split this mix into two scenes.".into());
+        }
+        Ok(())
+    }
+    pub fn manifest(&self, calibration: Calibration, include_index: bool) -> Value {
+        let scene = &self.scene.scene;
+        let solo = self.voices.iter().any(|v| v.solo);
+        let tracks: Vec<_> = self
+            .voices
+            .iter()
+            .filter(|v| !self.stopped || v.visual)
+            .map(|v| {
+                let mut m = v.manifest(self.duck, solo, include_index);
+                if let Some(level) = self.groups.get(&v.track.kind) {
+                    m["level"] = json!(m["level"].as_f64().unwrap_or_default() * level);
+                }
+                m
+            })
+            .collect();
+        json!({"id":self.id,"seq":self.seq,"canvas":scene.canvas,"startMs":self.start,"positionMs":self.position,
+           "paused":self.paused,"stopped":self.stopped,"volume":if calibration.muted{0.}else{self.master*calibration.volume},
+           "delayMs":calibration.delay_ms,"crossfadeMs":scene.crossfade_ms.unwrap_or(0),"tracks":tracks})
+    }
+    pub fn validate(&self, state: &AppState, campaign: &(String, String)) -> Result<(), String> {
+        if let Some(o) = &self.owner {
+            drop(o.authorise(state, campaign)?);
+        }
+        for v in &self.voices {
+            if !v.extra {
+                v.stream.check(state)?;
+            }
+        }
+        Ok(())
+    }
+}

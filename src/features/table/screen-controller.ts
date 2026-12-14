@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type {
+  PlaybackControl,
   ScreenRequest,
   ScreenSource,
   ScreenStatus,
@@ -45,7 +46,7 @@ export type PrepareLive = () => Promise<
 >;
 type Command = Exclude<
   ScreenRequest,
-  { action: "status" | "cancelShow" | "pointer" }
+  { action: "status" | "cancelShow" | "pointer" | "playback" | "stopAudio" }
 >;
 type Intent =
   | {
@@ -771,6 +772,58 @@ export function createScreenController(
     }
   }
 
+  // The transport is independent of the picture editor's busy/undo state.
+  // Pairing, playback ID and sequence are checked again by the host.
+  async function playback(
+    seen: ScreenStatus,
+    screen: ScreenSummary,
+    command: PlaybackControl,
+    group?: ScreenSummary[],
+  ) {
+    if (state.getState().status?.epoch !== seen.epoch)
+      throw new Error("The table changed.");
+    const timer = watchdog();
+    try {
+      await timer.wait(
+        send({
+          action: "playback",
+          epoch: seen.epoch,
+          revision: screen.revision,
+          target: group ? 0 : screen.target,
+          playback: {
+            id: screen.playback?.id,
+            seq: screen.playback?.seq,
+            ...command,
+            ...(group && {
+              sequences: Object.fromEntries(
+                group.map((s) => [s.target, s.playback!.seq]),
+              ),
+            }),
+          },
+        }),
+      );
+    } finally {
+      timer.stop();
+      await poll();
+    }
+  }
+
+  async function stopAudio(seen: ScreenStatus) {
+    if (typeof window !== "undefined")
+      window.dispatchEvent(new Event("scene-audition"));
+    const timer = watchdog();
+    try {
+      await timer.wait(
+        send({ action: "stopAudio", epoch: seen.epoch, target: 0 }),
+      );
+    } catch (err) {
+      state.setState({ error: "Stop unconfirmed. " + errorMessage(err) });
+    } finally {
+      timer.stop();
+      await poll();
+    }
+  }
+
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
     if (target === seen.target) return run(seen, { action: "blank" });
@@ -818,6 +871,8 @@ export function createScreenController(
     updateLive,
     preserve,
     blank,
+    playback,
+    stopAudio,
     invalidate,
     dismissPreview,
     disconnected,

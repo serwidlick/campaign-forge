@@ -18,6 +18,22 @@ function BlankTargets({
   const single = status.target && targets[0];
   return (
     <div className="flex flex-wrap gap-1">
+      {screens.some(
+        (s) =>
+          s.playback ||
+          s.pendingPlayback ||
+          s.soundTest === "playing" ||
+          s.soundTest === "buffering",
+      ) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => void controller.stopAudio(status)}
+        >
+          Stop all audio
+        </Button>
+      )}
       {single ? (
         <Button
           type="button"

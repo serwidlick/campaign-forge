@@ -1,5 +1,9 @@
 use super::*;
+#[cfg(desktop)]
+mod media_browser;
 mod pictures;
+#[cfg(desktop)]
+mod playback;
 
 async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Result<Value, String> {
     let send = |command| {

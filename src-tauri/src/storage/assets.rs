@@ -172,7 +172,12 @@ fn checked(root: &Path, rel: &str) -> Result<PathBuf, StorageError> {
     let safe = rel_path
         .components()
         .all(|c| matches!(c, Component::Normal(_)))
-        && rel_path.components().next() == Some(Component::Normal(ASSETS_DIR.as_ref()));
+        && rel_path.components().next() == Some(Component::Normal(ASSETS_DIR.as_ref()))
+        // The generic asset command reads an entire file and also runs on
+        // behalf of remote GMs. Screen originals have dedicated readers.
+        && !rel_path.components().nth(1).is_some_and(|c| {
+            c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case("screen")
+        });
     if !safe {
         return Err(StorageError::InvalidInput(format!(
             "asset path must be a plain path under {ASSETS_DIR}/: {rel}"

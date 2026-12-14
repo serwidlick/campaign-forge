@@ -6,15 +6,18 @@ export function SceneDialog({
   title,
   close,
   children,
+  emergency = <EmergencyBlank />,
   wide = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
+  emergency?: ReactNode;
   wide?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
+    window.dispatchEvent(new Event("scene-audition"));
     const node = dialog.current!;
     node.showModal();
     node
@@ -38,7 +41,7 @@ export function SceneDialog({
     >
       <header className="sticky -top-5 z-10 -mx-5 -mt-5 flex flex-wrap items-center justify-between gap-2 bg-ink-900 px-5 py-3">
         <h2 className="text-base font-semibold text-ink-100">{title}</h2>
-        <EmergencyBlank />
+        {emergency}
         <button
           aria-label="Close"
           type="button"

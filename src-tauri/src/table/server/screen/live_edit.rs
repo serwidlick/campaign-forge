@@ -9,7 +9,9 @@ impl Session {
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
         let confirmed = updating && self.source_confirmed;
-        self.clear();
+        // A redraw changes the picture only. A new Show or Blank clears
+        // playback explicitly, independently of picture revisions.
+        self.clear_picture();
         self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
@@ -61,6 +63,9 @@ impl ScreenHub {
             }
             if editing && picture.whole_body {
                 return Err("This handout shows its whole body. Use Preview then Show.".into());
+            }
+            if editing && picture.scene.still {
+                return Err("This screen shows a still poster. Use Preview then Show.".into());
             }
             let item = displays.slots[*slots.first().ok_or(STALE)?]
                 .item

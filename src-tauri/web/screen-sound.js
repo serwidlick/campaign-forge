@@ -81,10 +81,13 @@ export function createSoundTest(window, post) {
     status(result);
   }
 
-  function start(token, revision, deadline) {
+  function start(token, revision, deadline, calibration) {
     const controller = new window.AbortController();
     const { signal } = controller;
     const audio = new window.Audio();
+    audio.volume = calibration?.volume ?? 1;
+    audio.muted = calibration?.muted ?? false;
+    const delay = Math.max(0, Math.min(calibration?.delayMs ?? 0, 2000));
     const media = new MediaSource();
     const url = URL.createObjectURL(media);
     const run = (active = { controller, audio, url });
@@ -175,7 +178,7 @@ export function createSoundTest(window, post) {
         if (index === 0) {
           // Map the host's monotonic countdown onto our clock. Later
           // responses can neither move the start nor renew permission.
-          startAt = (sent + received) / 2 + offset;
+          startAt = (sent + received) / 2 + offset + delay;
           deadline = Math.min(deadline, startAt + duration);
           window.clearTimeout(run.expiry);
           run.expiry = window.setTimeout(finish, Math.max(0, deadline - now()));
@@ -265,7 +268,7 @@ export function createSoundTest(window, post) {
       receipt = { revision };
       status("buffering");
       try {
-        start(token, revision, deadline);
+        start(token, revision, deadline, data.calibration);
       } catch {
         if (active) stop("failed");
         else status("failed");

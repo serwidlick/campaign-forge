@@ -73,12 +73,13 @@ export function dragFrames(g: Gesture, snap: boolean) {
     active,
     changed:
       changed ||
-      result.items.some(
-        (item, i) =>
-          g.group.includes(item.id) &&
-          item.rect.some(
-            (n, index) => Math.abs(n - g.scene.items[i]!.rect[index]!) > 1e-9,
-          ),
-      ),
+      (g.group.length > 1 &&
+        result.items.some(
+          (item, i) =>
+            g.group.includes(item.id) &&
+            item.rect.some(
+              (n, index) => Math.abs(n - g.scene.items[i]!.rect[index]!) > 1e-9,
+            ),
+        )),
   };
 }

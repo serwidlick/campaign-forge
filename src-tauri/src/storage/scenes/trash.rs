@@ -2,7 +2,7 @@
 //! including hand-edited headers and line endings, independently of assets.
 use super::*;
 
-const TRASH: &str = "scenes/.trash";
+pub(super) const TRASH: &str = "scenes/.trash";
 
 pub(super) fn entries(root: &Path, warnings: &mut Vec<String>) -> Result<Vec<Scene>, String> {
     let mut scenes = Vec::new();

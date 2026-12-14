@@ -1,6 +1,8 @@
 mod commands;
 mod identity;
 mod pdf;
+#[cfg(desktop)]
+mod scene_media;
 mod secrets;
 mod storage;
 mod table;
@@ -21,6 +23,8 @@ pub fn run() {
     // calls the assistant and updates through the store it came from.
     #[cfg(desktop)]
     let builder = builder
+        .manage(scene_media::Imports::default())
+        .register_asynchronous_uri_scheme_protocol("sceneclip", scene_media::serve)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -77,6 +81,18 @@ pub fn run() {
             table::table_host_status,
             table::table_screen,
             table::scene_command,
+            #[cfg(desktop)]
+            scene_media::import_scene_media,
+            #[cfg(desktop)]
+            scene_media::cancel_scene_import,
+            #[cfg(desktop)]
+            scene_media::remove_scene_clip,
+            #[cfg(desktop)]
+            scene_media::prepare_scene_clip,
+            #[cfg(desktop)]
+            scene_media::approve_scene_cut,
+            #[cfg(desktop)]
+            scene_media::remove_scene_cut,
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,

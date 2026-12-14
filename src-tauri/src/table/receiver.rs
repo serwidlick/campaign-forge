@@ -22,6 +22,9 @@ const REQUEST_ERROR: &str = "Invalid screen request.";
 const SEGMENT_ERROR: &str = "Invalid sound test segment.";
 const SEGMENT_BUSY: &str = "Too many pending sound test requests. Try again in a moment.";
 const MAX_SEGMENT: usize = 64 * 1024;
+const MAX_MEDIA: usize = 2 * 1024 * 1024;
+const MAX_MANIFEST: usize = 4 * 1024 * 1024;
+const MEDIA_ERROR: &str = "Invalid playback segment.";
 const MAX_TRANSFERS: usize = 4;
 const MAX_PNG: usize = 10 * 1024 * 1024;
 // A 64 KiB handout can expand when escaped as JSON.
@@ -34,6 +37,7 @@ pub enum Action {
     Poll,
     Frame,
     Segment,
+    Media,
 }
 
 /// Retain one connection pool, never the code, token or presentation.
@@ -134,10 +138,18 @@ impl Receiver {
         }
         // An aborted webview request may still be downloading in Rust.
         // Bound these separately so they never queue up a control poll.
-        let _transfer = matches!(action, Action::Segment)
-            .then(|| self.transfers.try_acquire())
-            .transpose()
-            .map_err(|_| SEGMENT_BUSY)?;
+        let _transfer = match action {
+            Action::Segment => Some(self.transfers.try_acquire().map_err(|_| SEGMENT_BUSY)?),
+            // A cancelled request may still own a slot until reqwest exits.
+            // Allow a short handover without holding up poll or Blank.
+            Action::Media => Some(
+                tokio::time::timeout(Duration::from_secs(2), self.transfers.acquire())
+                    .await
+                    .map_err(|_| MEDIA_ERROR)?
+                    .map_err(|_| MEDIA_ERROR)?,
+            ),
+            _ => None,
+        };
         let http = self.client(&url, endpoints)?;
         let origin = url.origin().ascii_serialization();
         url.set_path(match action {
@@ -145,6 +157,7 @@ impl Receiver {
             Action::Poll => "/api/screen/poll",
             Action::Frame => "/api/screen/frame",
             Action::Segment => "/api/screen/segment",
+            Action::Media => "/api/screen/media",
         });
         let mut request = http
             .post(url)
@@ -193,26 +206,63 @@ fn segment_start(response: &reqwest::Response) -> CommandResult<i32> {
 // the midpoint measured by JS is late by half the time spent reading it.
 fn write_segment_start(bytes: &mut Vec<u8>, start: i32, elapsed: Duration) {
     let correction = i32::try_from(elapsed.as_millis() / 2).unwrap_or(i32::MAX);
-    let offset = start.saturating_sub(correction).max(-CLIP_MS).to_string();
+    write_clock(
+        bytes,
+        start.saturating_sub(correction).max(-CLIP_MS).to_string(),
+    );
+}
+
+fn write_clock(bytes: &mut Vec<u8>, offset: String) {
     bytes[3..7].copy_from_slice(&(offset.len() as u32).to_be_bytes());
     bytes.splice(7..7, offset.bytes());
 }
 
-/// Prefix the raw body with status u16 BE, kind u8 (JSON, PNG or MPEG),
-/// metadata length u32 BE, then X-Screen-Frame or X-Screen-Start bytes.
+fn media_clock(response: &reqwest::Response) -> CommandResult<u64> {
+    let headers = response.headers();
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let mut times = headers.get_all("x-screen-time").iter();
+    let clock = times
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .ok_or(MEDIA_ERROR)?;
+    if response.status() != reqwest::StatusCode::OK
+        || types.next().is_none_or(|v| v != "application/octet-stream")
+        || types.next().is_some()
+        || times.next().is_some()
+        || !clock.bytes().all(|b| b.is_ascii_digit())
+        || headers.contains_key("x-screen-frame")
+    {
+        return Err(MEDIA_ERROR.into());
+    }
+    clock
+        .parse::<u64>()
+        .ok()
+        .filter(|time| *time < 1 << 53)
+        .ok_or_else(|| MEDIA_ERROR.into())
+}
+
+/// Prefix the raw body with status u16 BE, kind u8, metadata length
+/// u32 BE, then the corresponding frame or clock header bytes.
 /// Keep status even for errors and cap every segment reply, including
 /// errors with an unexpected MIME type or no Content-Length.
 async fn encode(mut response: reqwest::Response, action: Action) -> CommandResult<Vec<u8>> {
     const JSON: u8 = 0;
     const PNG: u8 = 1;
     const MPEG: u8 = 2;
+    const MEDIA: u8 = 3;
     let mut start = None;
+    let mut clock = None;
     let (kind, meta, limit) = match action {
         Action::Segment if response.status().is_success() => {
             start = Some((Instant::now(), segment_start(&response)?));
             (MPEG, &[][..], MAX_SEGMENT)
         }
         Action::Segment => (JSON, &[][..], MAX_SEGMENT),
+        Action::Media if response.status().is_success() => {
+            clock = Some((Instant::now(), media_clock(&response)?));
+            (MEDIA, &[][..], MAX_MEDIA)
+        }
+        Action::Media => (JSON, &[][..], MAX_SEGMENT),
         _ => {
             let headers = response.headers();
             let meta = headers
@@ -225,7 +275,17 @@ async fn encode(mut response: reqwest::Response, action: Action) -> CommandResul
             {
                 (PNG, meta, MAX_PNG)
             } else {
-                (JSON, meta, MAX_JSON)
+                let limit = if matches!(action, Action::Poll)
+                    && response.status().is_success()
+                    && headers
+                        .get(header::CONTENT_TYPE)
+                        .is_some_and(|v| v == "application/json")
+                {
+                    MAX_MANIFEST
+                } else {
+                    MAX_JSON
+                };
+                (JSON, meta, limit)
             }
         }
     };
@@ -233,7 +293,11 @@ async fn encode(mut response: reqwest::Response, action: Action) -> CommandResul
     if meta.len() > 1024 || length > limit as u64 {
         return Err(SIZE_ERROR.into());
     }
-    let metadata_capacity = if start.is_some() { 5 } else { meta.len() };
+    let metadata_capacity = if start.is_some() || clock.is_some() {
+        16
+    } else {
+        meta.len()
+    };
     let mut bytes = Vec::with_capacity(7 + metadata_capacity + length as usize);
     bytes.extend_from_slice(&response.status().as_u16().to_be_bytes());
     bytes.push(kind);
@@ -252,6 +316,15 @@ async fn encode(mut response: reqwest::Response, action: Action) -> CommandResul
             return Err(SEGMENT_ERROR.into());
         }
         write_segment_start(&mut bytes, start, headers_at.elapsed());
+    }
+    if let Some((headers_at, clock)) = clock {
+        if bytes.len() == offset {
+            return Err(MEDIA_ERROR.into());
+        }
+        // The host supplied an absolute monotonic timestamp. Advance it to
+        // the midpoint of the body transfer for the installed client.
+        let now = clock.saturating_add((headers_at.elapsed().as_millis() / 2) as u64);
+        write_clock(&mut bytes, now.to_string());
     }
     Ok(bytes)
 }
@@ -427,6 +500,89 @@ mod tests {
             .unwrap();
         assert_eq!(&poll[..7], &[0, 200, 0, 0, 0, 0, 0]);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn playback_fragments_keep_their_clock_and_never_block_control() {
+        let router = Router::new()
+            .route(
+                "/api/screen/poll",
+                post(|| async { Json(json!({"state":"blank"})) }),
+            )
+            .route(
+                "/api/screen/media",
+                post(|req: Request<Body>| async move {
+                    assert_eq!(req.headers()[header::AUTHORIZATION], "Bearer display");
+                    (
+                        [
+                            ("content-type", "application/octet-stream"),
+                            ("x-screen-time", "2876543210"),
+                        ],
+                        vec![0u8, 255, 71, 65],
+                    )
+                }),
+            );
+        let (endpoint, server) = serve(router).await;
+        let address = endpoint.to_string();
+        let tv = Receiver::default();
+        let media = |token| {
+            tv.request(
+                &address,
+                &[],
+                Action::Media,
+                json!({"playbackId":"presentation","trackId":"score","index":0}),
+                token,
+            )
+        };
+        assert!(media(None).await.is_err());
+        let bytes = media(Some("display")).await.unwrap();
+        assert_eq!(&bytes[..3], &[0, 200, 3]);
+        let offset = 7 + u32::from_be_bytes(bytes[3..7].try_into().unwrap()) as usize;
+        let time = std::str::from_utf8(&bytes[7..offset])
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(time >= 2_876_543_210);
+        assert_eq!(&bytes[offset..], &[0, 255, 71, 65]);
+        let _busy = tv.transfers.try_acquire_many(MAX_TRANSFERS as u32).unwrap();
+        let poll = tv
+            .request(
+                &address,
+                &[],
+                Action::Poll,
+                json!({"pages":1}),
+                Some("display"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(&poll[..7], &[0, 200, 0, 0, 0, 0, 0]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn playback_rejects_bad_clock_headers_and_oversized_chunks() {
+        let response = || Response::builder().header("content-type", "application/octet-stream");
+        for time in ["", "-1", "1.5", "+2", "9007199254740992"] {
+            let chunk = response()
+                .header("x-screen-time", time)
+                .body(vec![1u8])
+                .unwrap()
+                .into();
+            assert_eq!(encode(chunk, Action::Media).await.unwrap_err(), MEDIA_ERROR);
+        }
+        let chunk = response()
+            .header("x-screen-time", "1")
+            .header("x-screen-time", "2")
+            .body(vec![1u8])
+            .unwrap()
+            .into();
+        assert_eq!(encode(chunk, Action::Media).await.unwrap_err(), MEDIA_ERROR);
+        let chunk = response()
+            .header("x-screen-time", "1")
+            .body(vec![0u8; MAX_MEDIA + 1])
+            .unwrap()
+            .into();
+        assert_eq!(encode(chunk, Action::Media).await.unwrap_err(), SIZE_ERROR);
     }
 
     #[tokio::test]

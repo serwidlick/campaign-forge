@@ -6,18 +6,35 @@ import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
+import { checkSceneMedia } from "./scene-media.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
+const platform =
+  'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
 const modules = {
-  "@/lib/tauri": `export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
+  // Exercise the production host-only media wrappers with fake native plugins.
+  "@/lib/tauri": `export { canManageMedia, pickSceneMedia, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
+   export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(window.sessionFile),onFilesChanged:async callback=>{
      const listener=event=>callback(event.detail);
      window.addEventListener("fixture-change",listener);
      return ()=>window.removeEventListener("fixture-change",listener);
    }};`,
-  "@/lib/platform":
-    "export const inTauri=false,isMobile=false,pickFile=async()=>undefined;",
+  "@/lib/platform": platform,
+  "./platform": platform,
+  "@tauri-apps/api/core": `export class Channel {}
+    export class Resource {}
+    export const invoke=(...args)=>window.mediaCommand(...args),
+      convertFileSrc=(...args)=>window.mediaUrl(...args);`,
+  "@tauri-apps/plugin-dialog":
+    "export const open=async()=>window.pickedFiles.splice(0);",
+  "@tauri-apps/api/webview": `export const getCurrentWebview=()=>({
+    onDragDropEvent:async listener=>{
+      window.dropMedia=listener;
+      return ()=>{ if(window.dropMedia===listener) delete window.dropMedia; };
+    }
+  });`,
 };
 const browser = await launchBrowser();
 const page = await browser.newPage({ hasTouch: true });
@@ -229,6 +246,7 @@ try {
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
   await checkSceneInspector({ page, open, button, canvas });
+  await checkSceneMedia({ page, open, button });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();

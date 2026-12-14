@@ -21,11 +21,19 @@ my-campaign/
     maps/sword-coast.png      map images
     images/ivel.png           element pictures
     docs/players-handbook.pdf documents
-    screen/<id>.png           private originals for screens (PNG or JPEG)
+    screen/<id>.<ext>         private originals (PNG, JPEG, MP3, WAV or MP4)
+    screen/prepared/<id>/
+      <cut>.audio.mp4         selected audio, when included
+      <cut>.video.mp4         silent video, for video cuts
+      <cut>.poster.jpg        first frame of the video cut
   screen-media/
-    <id>.md                   picture name and screen approval
+    <id>.md                   picture approval or private clip metadata
+    cuts/<id>/
+      <cut>.md                range, streams, file checks and approval
+      <cut>.audio.json        audio segment index, when included
+      <cut>.video.json        video segment index, for video cuts
   scenes/
-    lantern-inn-<id>.md       private layout and GM notes
+    lantern-inn-<id>.md       private layout, tracks, mix defaults and GM notes
     templates/                reusable empty layouts
     collections/              favourites and scene groups
     playlists/                ordered cues and private notes
@@ -37,7 +45,11 @@ my-campaign/
     location/old-mill.md      recently deleted elements, kept 30 days
 ```
 
-[Scenes](playing-at-the-table.md#prepare-and-switch-scenes) reference campaign pages and screen pictures by ID. Keep all three screen folders together when moving a campaign. Pairings, rendered frames and unsaved live versions exist only while hosting. Save a live layout if you want to use it next time.
+[Scenes](playing-at-the-table.md#prepare-and-switch-scenes) reference campaign pages, pictures and playback copies by ID. Several scenes can share the same recording. A scene with tracks uses version 3 frontmatter. It stores channel settings, timing, video placement and transition settings. Pairings, TV routing, device calibration, playback position and temporary mixer changes exist only while hosting. Use [Save mix as defaults](playing-at-the-table.md#control-live-sound-and-video) and save the scene to keep selected levels, pan or mute.
+
+[Media](playing-at-the-table.md#import-and-preview-media) copies each original into the campaign. Its Markdown record contains the filename, format, duration, size and SHA-256 digest. [Preparing a playback copy](playing-at-the-table.md#prepare-a-playback-copy) creates separate files for the chosen range and streams. These start private. The copy’s approval depends on the original, the chosen cut and the generated files. Keep `assets/screen/`, `screen-media/` and `scenes/` together when moving or syncing a campaign.
+
+If a file changed or disappeared, check **Scenes → Media**. Restore missing files from a backup or use **Relink file** for an identical original. To use different material, import it separately, prepare and approve a new copy, then replace the track in each affected scene. **Used in** helps you find them.
 
 File names come from the element's name when it is created and do not change on rename; links use the id, not the name, so nothing breaks. The kind comes from the `type` line in the file, not from the folder it sits in: to turn a journal entry into an encounter, change its kind in the app (the kind label above the name), which rewrites `type` and moves the file, or edit the `type` line yourself.
 
@@ -104,6 +116,8 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
 
 Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+
+Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
 
 To give players a handout today, [share the relevant page at the table](playing-at-the-table.md#what-players-see). The [export plan](plans/campaign-and-handout-exports.md) describes proposed print, PDF and offline HTML options for public material.
 

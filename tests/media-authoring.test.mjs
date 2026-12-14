@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadModule } from "./load-module.mjs";
+
+const {
+  newScene,
+  duplicate,
+  edit,
+  openDraft,
+  undo,
+  redo,
+  references,
+  pagedSource,
+  previewRevision,
+  sameLayout,
+  samePicture,
+  newItem,
+  sameMix,
+  hasSceneOutput,
+} = await loadModule("/src/features/scenes/model.ts");
+const { newTrack, trackCut, replaceTake, availableTakes, mixDefaults } =
+  await loadModule("/src/features/scenes/media-model.ts");
+
+const cut = {
+  id: "cut",
+  startMs: 100,
+  endMs: 4100,
+  revision: "digest",
+  audioTrack: 0,
+  video: true,
+  approved: true,
+  status: "ready",
+  size: 4000,
+};
+const clip = {
+  id: "original",
+  name: "Ocean",
+  cuts: [cut],
+  revision: "file",
+  status: "ready",
+};
+const library = { media: [], scenes: [], clips: [clip] };
+const saved = {
+  ...newScene(),
+  id: "inn",
+  revision: "v1",
+  items: [{ ...newItem("text"), text: "Hello" }],
+};
+const music = newTrack({ clip, cut }, "music");
+const movie = newTrack({ clip, cut }, "video", true);
+const mixed = { ...saved, tracks: [music, movie], version: 3 };
+
+test("adding or adjusting audio is a reversible private edit, independent of pictures", () => {
+  const start = openDraft(saved);
+  const first = edit(start, { tracks: [music] });
+  assert.equal(first.scene.version, 3);
+  assert.ok(samePicture(saved, first.scene));
+  assert.ok(!sameLayout(saved, first.scene));
+  assert.equal(undo(first).scene, saved);
+  assert.equal(redo(undo(first)).scene, first.scene);
+  assert.equal(edit(first, { name: "other" }).scene.version, 3);
+  assert.equal(edit(first, { tracks: [] }).scene.version, 3);
+  assert.equal(pagedSource(first.scene, {}), undefined);
+  const copy = duplicate(mixed, 5);
+  assert.notEqual(copy.tracks[0].id, music.id);
+  assert.notEqual(copy.tracks[1].id, movie.id);
+  assert.equal(copy.tracks[0].cutId, cut.id);
+  assert.ok(references(copy, clip.id));
+  assert.ok(references(mixed, clip.id));
+  assert.ok(!references(saved, clip.id));
+  for (const patch of [
+    { level: 0.4 },
+    { pan: 1 },
+    { delayMs: 500 },
+    { manual: true },
+    { fadeInMs: 200 },
+    { loop: false },
+    { cutId: "other" },
+    { muted: true },
+    { name: "chant" },
+  ]) {
+    const next = { ...mixed, tracks: [{ ...music, ...patch }, movie] };
+    assert.ok(!sameLayout(mixed, next));
+    assert.ok(samePicture(mixed, next));
+    assert.notEqual(
+      previewRevision(mixed, library),
+      previewRevision(next, library),
+    );
+  }
+  assert.ok(!sameMix(mixed, { ...mixed, master: 0.2 }));
+  assert.ok(!sameMix(mixed, { ...mixed, crossfadeMs: 3000 }));
+  const wire = {
+    ...mixed,
+    tracks: [
+      { ...music, video: null, loopStartMs: null, overlap: false },
+      movie,
+    ],
+  };
+  assert.ok(sameLayout(mixed, wire));
+});
+
+test("video geometry, visibility and replacement update the scene without adding a visual layer", () => {
+  const scene = { ...mixed, items: [] };
+  assert.equal(scene.tracks[1].video.audio, false);
+  assert.ok(hasSceneOutput(scene));
+  for (const patch of [
+    { hidden: true },
+    { rect: [0.1, 0.1, 0.2, 0.3] },
+    { fit: "contain" },
+    { posterMs: 541 },
+  ]) {
+    const next = {
+      ...scene,
+      tracks: [music, { ...movie, video: { ...movie.video, ...patch } }],
+    };
+    assert.ok(!sameLayout(scene, next));
+    assert.ok(!samePicture(scene, next));
+  }
+  const next = replaceTake(
+    {
+      ...movie,
+      video: { ...movie.video, posterMs: 450, audio: true },
+      loopEndMs: 1000,
+    },
+    { clip, cut: { ...cut, id: "two", audioTrack: null } },
+  );
+  assert.equal(next.id, movie.id);
+  assert.equal(next.video.audio, false);
+  assert.equal(next.video.posterMs, 0);
+  assert.equal(next.loopEndMs, null);
+  assert.ok(
+    !hasSceneOutput({
+      ...scene,
+      tracks: [{ ...movie, video: { ...movie.video, hidden: true } }],
+    }),
+  );
+});
+
+test("approval and file changes invalidate only the reviewed copies", () => {
+  const rev = previewRevision(mixed, library);
+  assert.equal(trackCut(music, library), cut);
+  for (const patch of [
+    { approved: false },
+    { status: "missing" },
+    { status: "changed" },
+  ]) {
+    const changed = {
+      ...library,
+      clips: [{ ...clip, cuts: [{ ...cut, ...patch }] }],
+    };
+    assert.notEqual(previewRevision(mixed, changed), rev);
+    assert.equal(trackCut(music, changed), undefined);
+    assert.equal(availableTakes(changed, true).length, 0);
+  }
+  const other = {
+    ...library,
+    clips: [{ ...clip, cuts: [cut, { ...cut, id: "x" }] }],
+  };
+  assert.equal(previewRevision(mixed, other), rev);
+  const silent = {
+    ...library,
+    clips: [{ ...clip, cuts: [{ ...cut, audioTrack: null }] }],
+  };
+  assert.equal(availableTakes(silent, false).length, 0);
+  assert.equal(availableTakes(silent, true).length, 1);
+});
+
+test("mix defaults check scene, base revision, exact tracks and selected authored fields", () => {
+  const live = {
+    sceneId: mixed.id,
+    revision: mixed.revision,
+    master: 0.3,
+    tracks: mixed.tracks.map((t) => ({
+      ...t,
+      pan: -0.5,
+      muted: true,
+      level: 0.4,
+      solo: true,
+      position: 9232,
+    })),
+  };
+  assert.equal(
+    mixDefaults({ ...mixed, id: "cellar" }, mixed, live, [music.id]),
+    undefined,
+  );
+  assert.equal(
+    mixDefaults(mixed, { ...mixed, revision: "new" }, live, [music.id]),
+    undefined,
+  );
+  assert.equal(
+    mixDefaults(mixed, mixed, { ...live, revision: "new" }, [music.id]),
+    undefined,
+  );
+  assert.equal(
+    mixDefaults({ ...mixed, tracks: [movie] }, mixed, live, [music.id]),
+    undefined,
+  );
+  assert.equal(
+    mixDefaults(
+      { ...mixed, tracks: [movie, { ...music, cutId: "new" }] },
+      mixed,
+      live,
+      [music.id],
+    ),
+    undefined,
+  );
+  const patch = mixDefaults(mixed, mixed, live, [music.id]);
+  const routed = { ...live, tracks: [live.tracks[0]] };
+  assert.deepEqual(mixDefaults(mixed, mixed, routed, [music.id]), patch);
+  assert.equal(mixDefaults(mixed, mixed, routed, [movie.id]), undefined);
+  assert.equal(
+    mixDefaults({ ...mixed, tracks: [music] }, mixed, routed, [music.id]),
+    undefined,
+  );
+  assert.equal(patch.master, undefined);
+  assert.equal(patch.tracks[1], movie);
+  assert.deepEqual(patch.tracks[0], {
+    ...music,
+    level: 0.4,
+    pan: -0.5,
+    muted: true,
+  });
+  assert.equal(undo(edit(openDraft(mixed), patch)).scene, mixed);
+});

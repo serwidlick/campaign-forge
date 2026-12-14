@@ -2,21 +2,26 @@ import type { ScreenTransport } from "../../../src-tauri/web/screen.js";
 import { table } from "@/lib/tauri";
 import type { ScreenTable } from "./ScreenLobby";
 
-// Match table/receiver.rs. The metadata field holds frame JSON for PNGs
-// or the signed time to the shared start for sound segments.
-const contentTypes = ["application/json", "image/png", "audio/mpeg"];
+// Match table/receiver.rs. Carry the clock sample separately from the
+// binary payload, so the installed receiver uses the browser's scheduler.
+const kinds = [
+  ["application/json", "X-Screen-Frame"],
+  ["image/png", "X-Screen-Frame"],
+  ["audio/mpeg", "X-Screen-Start"],
+  ["application/octet-stream", "X-Screen-Time"],
+] as const;
 
 function response(buffer: ArrayBuffer) {
   const header = new DataView(buffer);
   const status = header.getUint16(0);
-  const type = contentTypes[header.getUint8(2)];
+  const kind = kinds[header.getUint8(2)];
   const offset = 7 + header.getUint32(3);
-  if (!type || offset > buffer.byteLength)
+  if (!kind || offset > buffer.byteLength)
     throw new Error("Invalid screen response.");
-  const headers = new Headers({ "Content-Type": type });
+  const headers = new Headers({ "Content-Type": kind[0] });
   if (offset > 7)
     headers.set(
-      type === "audio/mpeg" ? "X-Screen-Start" : "X-Screen-Frame",
+      kind[1],
       new TextDecoder().decode(new Uint8Array(buffer, 7, offset - 7)),
     );
   return new Response(new Uint8Array(buffer, offset), { status, headers });

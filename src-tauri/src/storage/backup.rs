@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use super::{AppState, CampaignMeta, StorageError, campaign::CAMPAIGN_FILE, slug::slugify};
+use super::{AppState, CampaignMeta, StorageError, campaign::CAMPAIGN_FILE, scenes, slug::slugify};
 
 impl CampaignMeta {
     pub fn backup_file_name(&self) -> String {
@@ -65,7 +65,12 @@ fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
     for item in WalkDir::new(root)
         .min_depth(1)
         .into_iter()
-        .filter_entry(|e| e.file_name() != ".git")
+        // A media import may still be copying, or be cancelled, during either
+        // pass. Only its published original and record belong in the archive.
+        .filter_entry(|e| {
+            e.file_name() != ".git"
+                && !(e.file_type().is_file() && scenes::is_import_temp(root, e.path()))
+        })
     {
         let item = item?;
         let path = item.path();
@@ -157,6 +162,21 @@ mod tests {
         (temp, state, campaign)
     }
 
+    fn backup_and_extract(
+        temp: &tempfile::TempDir,
+        state: &AppState,
+        campaign: &CampaignMeta,
+    ) -> PathBuf {
+        let path = temp.path().join(campaign.backup_file_name());
+        state.backup_campaign(campaign, &path).unwrap();
+        let restored = temp.path().join("restored");
+        zip::ZipArchive::new(File::open(path).unwrap())
+            .unwrap()
+            .extract(&restored)
+            .unwrap();
+        restored
+    }
+
     #[test]
     fn extracted_archive_opens_as_a_campaign_with_private_files_and_stable_ids() {
         let (temp, state, campaign) = setup();
@@ -177,11 +197,7 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, [0, 1, 255]).unwrap();
         }
-        let path = temp.path().join(campaign.backup_file_name());
-        state.backup_campaign(&campaign, &path).unwrap();
-        let restored = temp.path().join("restored");
-        let mut archive = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
-        archive.extract(&restored).unwrap();
+        let restored = backup_and_extract(&temp, &state, &campaign);
         assert!(!restored.join(".git").exists());
         for name in [
             "assets/maps/coast.png",
@@ -201,6 +217,70 @@ mod tests {
         assert_eq!(opened.id, campaign.id);
         let original = state.read_element(&page.meta.id).unwrap();
         assert_eq!(original.meta.name, "GM notes");
+    }
+
+    #[test]
+    #[cfg(desktop)]
+    fn restored_playback_copies_retain_approval_and_fragment_identity() {
+        let (temp, state, campaign) = setup();
+        let (id, cut, _) = scenes::clips::test_playback_clip(&state);
+        let original = scenes::clips::resolve(&state, &id, &cut, false).unwrap();
+        let expected = original.segment(&state, 1).unwrap();
+        let restored = backup_and_extract(&temp, &state, &campaign);
+        state
+            .open_campaign(restored.to_str().unwrap().into())
+            .unwrap();
+        assert!(original.segment(&state, 1).is_err());
+        let list = scenes::command(
+            &state,
+            serde_json::json!({"action":"list","sceneVersion":3}),
+        )
+        .unwrap();
+        assert_eq!(list["clips"][0]["cuts"][0]["approved"], true);
+        let output = scenes::clips::resolve(&state, &id, &cut, false).unwrap();
+        assert_eq!(output.segment(&state, 1).unwrap(), expected);
+    }
+
+    #[test]
+    fn restores_private_media_with_its_id_and_skips_unfinished_imports() {
+        let (temp, state, campaign) = setup();
+        let root = Path::new(&campaign.path);
+        let source = temp.path().join("click.mp3");
+        let bytes = include_bytes!("../../web/click.mp3");
+        fs::write(&source, bytes).unwrap();
+        let imported =
+            scenes::clips::import(&state, &campaign.id, &source, None, |_| Ok(())).unwrap();
+        let id = imported["id"].as_str().unwrap();
+        let original = format!("assets/screen/{id}.mp3");
+        let record = format!("screen-media/{id}.md");
+        let partial = "assets/screen/.scene-import-abc123.tmp";
+        let unrelated = ".scene-import-abc123.tmp";
+        fs::write(root.join(partial), b"unfinished").unwrap();
+        fs::write(root.join(unrelated), b"keep").unwrap();
+        let changes = state.apply_disk_changes(&[root.join(partial)]).unwrap();
+        assert!(changes.is_empty());
+
+        let restored = backup_and_extract(&temp, &state, &campaign);
+        assert!(!restored.join(partial).exists());
+        assert_eq!(fs::read(restored.join(unrelated)).unwrap(), b"keep");
+        assert_eq!(fs::read(restored.join(&original)).unwrap(), bytes);
+        assert_eq!(
+            fs::read(restored.join(&record)).unwrap(),
+            fs::read(root.join(&record)).unwrap()
+        );
+
+        state
+            .open_campaign(restored.to_str().unwrap().into())
+            .unwrap();
+        let list = scenes::command(
+            &state,
+            serde_json::json!({"action":"list","sceneVersion":2}),
+        )
+        .unwrap();
+        assert_eq!(list["clips"][0]["id"], id);
+        assert_eq!(list["clips"][0]["status"], "ready");
+        assert!(state.table_entries().unwrap().is_empty());
+        assert!(scenes::read_player_asset(&state, &original).is_err());
     }
 
     #[test]

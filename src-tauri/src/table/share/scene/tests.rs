@@ -45,6 +45,10 @@ fn layout(items: Vec<SceneItem>) -> Scene {
     Scene {
         id: String::new(),
         name: "Secret scene".into(),
+        still: false,
+        tracks: vec![],
+        master: None,
+        crossfade_ms: None,
         version: 1,
         order: 1.,
         canvas: [16, 9],

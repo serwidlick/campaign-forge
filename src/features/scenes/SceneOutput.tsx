@@ -25,9 +25,11 @@ import {
   type PrepareLive,
 } from "@/features/table/screen-controller";
 import { errorMessage } from "@/lib/tauri";
-import type { PagedScreenSource } from "@/lib/types";
+import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
-import type { Library, Scene } from "./model";
+import { hasSceneOutput, type Library, type Scene } from "./model";
+import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
+import { Audition, MediaPreview } from "./MediaPreview";
 import { LiveTools } from "./LiveTools";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
 import { useLiveFrames } from "./use-live-frames";
@@ -131,6 +133,18 @@ function Output({
     previousTargets,
   } = state;
   const [opening, setOpening] = useState(false);
+  const [routingFor, setRoutingFor] = useState<{
+    scene: Scene;
+    audience: string;
+  }>();
+  const [lastRoute, setLastRoute] = useState<{
+    audience: string;
+    route: PlaybackRouting;
+  }>();
+  const audience = JSON.stringify([
+    status?.epoch,
+    targets.map((s) => [s.target, s.pairingRevision]),
+  ]);
   const [fade, setFade] = useState(false);
   const [liveError, setLiveError] = useState("");
   const [dismissedWarning, setDismissedWarning] = useState<string>();
@@ -144,6 +158,18 @@ function Output({
     !!blocked || !!offline || !!busy || uncertain || opening || !!preparing;
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
+  if (
+    routingFor &&
+    (!canSend ||
+      uncertain ||
+      offline ||
+      routingFor.audience !== audience ||
+      routingFor.scene !== scene)
+  )
+    setRoutingFor(undefined);
+  const media = !!scene.tracks?.some((t) => !t.video?.hidden);
+  const routing = approved?.source.scene ? approved.source.routing : undefined;
+  const aspect = scene.canvas[0] / scene.canvas[1];
   const failure = problem || liveError || error;
   const sizes = approved
     ? Array.from(
@@ -178,6 +204,10 @@ function Output({
     actionTrigger.current = trigger;
     setFade(false);
     setLiveError("");
+    if (!asPages && canSend && media) {
+      setRoutingFor({ scene, audience });
+      return;
+    }
     void request(connected && (asPages || canSend) ? status : null, asPages);
   }
 
@@ -212,6 +242,7 @@ function Output({
       action: "show",
       fade: fade && !pages && targets.every((t) => t.fades),
     });
+    if (next && routing) setLastRoute({ audience, route: routing });
     presented(next, !!pages);
   }
 
@@ -464,7 +495,11 @@ function Output({
                 size="sm"
                 variant={canSend ? "primary" : "ghost"}
                 aria-busy={preparing === "preview"}
-                disabled={disabled || !scene.items.some((i) => !i.hidden)}
+                disabled={
+                  disabled ||
+                  !hasSceneOutput(scene) ||
+                  targets.some((s) => s.pendingPlayback)
+                }
                 onClick={(event) => review(event.currentTarget)}
               >
                 {preparing === "preview" ? (
@@ -525,6 +560,21 @@ function Output({
           )}
         </div>
       )}
+      {routingFor && canSend && (
+        <MediaDestinations
+          key={audience}
+          previous={
+            lastRoute?.audience === audience ? lastRoute.route : undefined
+          }
+          scene={scene}
+          targets={targets}
+          close={() => setRoutingFor(undefined)}
+          review={(route) => {
+            setRoutingFor(undefined);
+            void request(status, false, route);
+          }}
+        />
+      )}
       {frame && (frame.data || pages) && (
         <SceneDialog
           wide
@@ -551,16 +601,36 @@ function Output({
               ) : (
                 (approved ? sizes : [scene.canvas.join("/")]).map((size) => (
                   <figure key={size}>
-                    <img
-                      className="mx-auto w-full rounded bg-black object-contain"
+                    <div
+                      className="mx-auto flex w-full items-center justify-center overflow-hidden rounded bg-black"
                       style={{
                         aspectRatio: size,
                         maxHeight: "55dvh",
                         maxWidth: "calc(55dvh * " + size + ")",
                       }}
-                      src={"data:image/png;base64," + frame.data}
-                      alt={"Public frame at " + size}
-                    />
+                    >
+                      <div
+                        className="relative"
+                        style={{
+                          aspectRatio: aspect,
+                          width:
+                            "min(100%,calc(" +
+                            100 * aspect +
+                            "% / (" +
+                            size +
+                            ")))",
+                        }}
+                      >
+                        {!routing?.poster && (
+                          <MediaPreview scene={scene} library={library} />
+                        )}
+                        <img
+                          className="absolute inset-0 size-full object-contain"
+                          src={"data:image/png;base64," + frame.data}
+                          alt={"Public frame at " + size}
+                        />
+                      </div>
+                    </div>
                     {approved && sizes.length > 1 && (
                       <figcaption className="mt-1 text-center text-xs text-ink-300">
                         {targets
@@ -581,6 +651,30 @@ function Output({
                     : "Paged handout"
                   : scene.name || "Untitled scene"}
               </h3>
+              {routing && (
+                <RoutingSummary
+                  scene={scene}
+                  targets={targets}
+                  route={routing}
+                />
+              )}
+              {media && !pages && (
+                <Audition
+                  scene={
+                    routing
+                      ? {
+                          ...scene,
+                          tracks: scene.tracks?.filter(
+                            (t) =>
+                              !(t.video && routing.poster) &&
+                              routing.tracks[t.id]?.length !== 0,
+                          ),
+                        }
+                      : scene
+                  }
+                  library={library}
+                />
+              )}
               {approved ? (
                 <>
                   <p className="text-xs text-ink-300">Currently on screen</p>
@@ -629,6 +723,7 @@ function Output({
               )}
               {approved &&
                 !pages &&
+                !media &&
                 (targets.every((t) => t.fades) ? (
                   <label className="flex items-center gap-2 text-xs">
                     <input

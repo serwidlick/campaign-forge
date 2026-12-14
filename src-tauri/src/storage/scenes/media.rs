@@ -12,19 +12,19 @@ use image::{
 use super::*;
 use crate::storage::MAX_DOCUMENT_BYTES;
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const TOO_LARGE: &str =
     "Use a static PNG or JPEG up to 16 MiB, 8192 pixels per side and 16,777,216 pixels in total.";
 const PRIVATE: &str = "Review this picture and mark it available for screens first.";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Record {
-    version: u32,
-    id: String,
-    name: String,
-    extension: String,
-    approved_sha256: Option<String>,
+pub(super) struct Record {
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    pub extension: String,
+    pub approved_sha256: Option<String>,
     #[serde(flatten)]
     extra: yaml::Mapping,
 }
@@ -35,6 +35,7 @@ pub(super) struct Media {
     name: String,
     approved: bool,
     revision: String,
+    size: u64,
 }
 
 struct Picture {
@@ -45,6 +46,7 @@ struct Picture {
     path: PathBuf,
     data: Option<Vec<u8>>,
     sha256: Option<String>,
+    size: u64,
 }
 
 impl Picture {
@@ -52,6 +54,7 @@ impl Picture {
         Media {
             id: self.record.id.clone(),
             name: self.record.name.clone(),
+            size: self.size,
             approved: self.sha256.is_some() && self.record.approved_sha256 == self.sha256,
             revision: digest(
                 format!(
@@ -71,44 +74,121 @@ impl Picture {
     }
 }
 
-fn load(root: &Path, id: &str) -> Result<Picture, String> {
+pub(super) struct Original {
+    pub record: Record,
+    pub clip: Option<clips::Metadata>,
+    pub record_path: PathBuf,
+    pub record_revision: String,
+    pub body: String,
+    pub path: PathBuf,
+}
+
+pub(super) fn original(root: &Path, id: &str) -> Result<Original, String> {
     check_id(id)?;
     let record_path = folder(root, RECORDS, false)?.join(format!("{id}.md"));
     let raw = bytes(&record_path, MAX_DOCUMENT)?;
     let (yaml, body) = frontmatter::split(std::str::from_utf8(&raw).map_err(error)?)
         .ok_or("Missing screen media frontmatter.")?;
     let record: Record = yaml::from_str(yaml).map_err(error)?;
-    if record.version != 1 || record.id != id || !matches!(record.extension.as_str(), "png" | "jpg")
+    if record.id != id
+        || !matches!(
+            (record.version, record.extension.as_str()),
+            (1, "png" | "jpg") | (2, "mp3" | "wav" | "mp4")
+        )
     {
         return Err("Unsupported or mismatched screen media record.".into());
     }
     check_name(&record.name)?;
+    // "clip" was an unknown, user-owned key on version 1 pictures. Leave
+    // it untouched when reading and rewriting those Markdown records.
+    let clip = if record.version == 2 {
+        let info = record.extra.get("clip").ok_or("Missing clip metadata.")?;
+        Some(yaml::from_value(info.clone()).map_err(error)?)
+    } else {
+        None
+    };
     let path = folder(root, ORIGINALS, false)?.join(format!("{id}.{}", record.extension));
-    let data = real_path(&path, false)?
-        .then(|| bytes(&path, MAX_BYTES))
-        .transpose()?;
-    let sha256 = data.as_deref().map(digest);
-    Ok(Picture {
+    Ok(Original {
         record,
+        clip,
         body: body.to_owned(),
         record_path,
         record_revision: digest(&raw),
         path,
-        data,
-        sha256,
     })
 }
 
-pub(super) fn list(root: &Path, warnings: &mut Vec<String>) -> Result<Vec<Media>, String> {
+fn load(root: &Path, id: &str) -> Result<Picture, String> {
+    picture(original(root, id)?, true)
+}
+
+fn picture(original: Original, with_data: bool) -> Result<Picture, String> {
+    let Original {
+        record,
+        body,
+        record_path,
+        record_revision,
+        path,
+        ..
+    } = original;
+    if record.version != 1 {
+        return Err("Only pictures can be approved for screens.".into());
+    }
+    let (data, sha256, size) = if !real_path(&path, false)? {
+        (None, None, 0)
+    } else if with_data {
+        let data = bytes(&path, MAX_BYTES)?;
+        let size = data.len() as u64;
+        let hash = digest(&data);
+        (Some(data), Some(hash), size)
+    } else {
+        // Check existing approvals without loading whole images for a list.
+        let size = fs::metadata(&path).map_err(error)?.len();
+        let hash = file_digest(&path, &[])?.ok_or(TOO_LARGE)?;
+        (None, Some(hex_digest(&hash)), size)
+    };
+    Ok(Picture {
+        record,
+        body,
+        record_path,
+        record_revision,
+        path,
+        data,
+        sha256,
+        size,
+    })
+}
+
+pub(super) fn list(
+    clip_host: Option<&AppState>,
+    root: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Media>, Vec<clips::Clip>), String> {
     let mut media = vec![];
+    let mut clips = vec![];
+    let mut paths = HashSet::new();
     for path in files(root, RECORDS)? {
         let id = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        match load(root, id) {
+        let result = original(root, id);
+        if let Ok(item) = &result
+            && item.record.version == 2
+        {
+            let Some(state) = clip_host else {
+                continue;
+            };
+            paths.insert(item.path.clone());
+            match clips::summary(state, item) {
+                Ok(clip) => clips.push(clip),
+                Err(e) => warnings.push(format!("{id}.md: {e}")),
+            }
+            continue;
+        }
+        match result.and_then(|item| picture(item, false)) {
             Ok(picture) => {
-                if picture.data.is_none() {
+                if picture.sha256.is_none() {
                     warnings.push(format!("Missing picture: {}", picture.record.name));
                 }
                 media.push(picture.summary());
@@ -117,7 +197,11 @@ pub(super) fn list(root: &Path, warnings: &mut Vec<String>) -> Result<Vec<Media>
         }
     }
     media.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-    Ok(media)
+    if let Some(state) = clip_host {
+        state.clip_checks.retain(&paths);
+    }
+    clips.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    Ok((media, clips))
 }
 
 pub(super) fn prepare(name: &str, data: &str) -> Result<Vec<u8>, String> {
@@ -133,29 +217,46 @@ pub(super) fn prepare(name: &str, data: &str) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn import(root: &Path, name: String, data: Vec<u8>) -> Result<Value, String> {
-    let id = Uuid::new_v4().to_string();
     let extension = if data.starts_with(b"\x89PNG") {
         "png"
     } else {
         "jpg"
     };
+    let id = store(root, name, extension, None, |path| write(path, &data, None))?;
+    Ok(json!(load(root, &id)?.summary()))
+}
+
+/// The desktop importer already owns a validated temporary file. Publish it
+/// directly and use the same record and rollback path as picture uploads.
+pub(super) fn store(
+    root: &Path,
+    name: String,
+    extension: &str,
+    clip: Option<clips::Metadata>,
+    install: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let id = Uuid::new_v4().to_string();
+    let mut extra = yaml::Mapping::new();
+    if let Some(info) = &clip {
+        extra.insert("clip".into(), yaml::to_value(info).map_err(error)?);
+    }
     let record = Record {
-        version: 1,
+        version: if clip.is_some() { 2 } else { 1 },
         id: id.clone(),
         name,
         extension: extension.to_owned(),
         approved_sha256: None,
-        extra: yaml::Mapping::new(),
+        extra,
     };
     let text = document(&record, "")?;
     let path = folder(root, ORIGINALS, true)?.join(format!("{id}.{extension}"));
     let record_path = folder(root, RECORDS, true)?.join(format!("{id}.md"));
-    write(&path, &data, None)?;
+    install(&path)?;
     if let Err(e) = write(&record_path, text.as_bytes(), None) {
-        let _ = fs::remove_file(path);
+        fs::remove_file(path).map_err(error)?;
         return Err(e);
     }
-    Ok(json!(load(root, &id)?.summary()))
+    Ok(id)
 }
 
 pub(super) fn inspect(root: &Path, id: &str) -> Result<Value, String> {
@@ -300,7 +401,7 @@ pub fn read_player_asset(state: &AppState, rel: &str) -> Result<Vec<u8>, String>
 
 /// Compare hard links and copies without buffering every map or PDF. A
 /// missing file cannot be an alias, but a denied read must fail closed.
-fn file_digest(path: &Path, sizes: &[usize]) -> Result<Option<[u8; 32]>, String> {
+pub(super) fn file_digest(path: &Path, sizes: &[usize]) -> Result<Option<[u8; 32]>, String> {
     if !real_path(path, false)? {
         return Ok(None);
     }

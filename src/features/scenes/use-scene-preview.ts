@@ -5,6 +5,7 @@ import type { createScreenController } from "@/features/table/screen-controller"
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
 import type {
   PagedScreenSource,
+  PlaybackRouting,
   ScreenSource,
   ScreenStatus,
 } from "@/lib/types";
@@ -95,14 +96,18 @@ export function useScenePreview(
     };
   }, [controller, review]);
 
-  async function request(status: ScreenStatus | null, asPages: boolean) {
+  async function request(
+    status: ScreenStatus | null,
+    asPages: boolean,
+    routing?: PlaybackRouting,
+  ) {
     if (offline) return;
     let source: ScreenSource | undefined;
     if (asPages) {
       if (!status || !pageSource) return;
       source = { ...pageSource };
     } else if (status) {
-      source = { scene };
+      source = { scene, ...(routing && { routing }) };
     }
     const next = { scene, source, revision: previewRevision(scene, library) };
     setResult(next);

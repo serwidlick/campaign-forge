@@ -58,6 +58,7 @@ impl Displays {
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
+            playback: Default::default(),
             // Report each receiver separately, including older browsers.
             sound_test: None,
             fades: !screens.is_empty()
@@ -256,6 +257,7 @@ impl Displays {
                 // Never retire a newer revision after a lost response.
                 if let Ok(slots) = self.recipients(epoch, cmd, target) {
                     for i in slots {
+                        self.slots[i].playback.cancel_pending();
                         self.slots[i].advance();
                     }
                     // Retiring a command changes its revision but keeps the

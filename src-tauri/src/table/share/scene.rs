@@ -384,7 +384,7 @@ fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
 }
 
 fn check_visible(scene: &Scene) -> Result<(), String> {
-    if scene.items.iter().all(|item| item.hidden) {
+    if scene.items.iter().all(|item| item.hidden) && !scene.has_media() {
         return Err("Add a visible item before presenting this scene.".into());
     }
     if scene.items.iter().any(|item| {
@@ -432,6 +432,10 @@ pub(crate) fn render_at(
     #[cfg(test)]
     let begin = std::time::Instant::now();
     let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
+    let overlay = !scene.still && scene.video().is_some();
+    if overlay {
+        canvas.data_mut().fill(0);
+    }
     let (hash, whole_body, geometry) =
         resolve_sources(state, scene, Some(&mut canvas), None, order)?;
     let fingerprint = scene_proof(hash, scene)?;
@@ -444,7 +448,11 @@ pub(crate) fn render_at(
         std::time::Instant::now()
     };
     let thumbnail = raster::thumbnail(&canvas)?;
-    let png = raster::encode(canvas)?;
+    let png = if overlay {
+        raster::encode_overlay(canvas)?
+    } else {
+        raster::encode(canvas)?
+    };
     #[cfg(test)]
     timings::ENCODE.store(
         encoding.elapsed().as_micros() as u64,
@@ -557,6 +565,36 @@ fn resolve_sources(
     };
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
+    if scene.still
+        && let Some(track) = scene.tracks.iter().find(|t| t.video.is_some())
+    {
+        let (poster, revision) = scenes::clips::poster(state, &track.clip_id, &track.cut_id)?;
+        // Revocation followed by reapproval can leave the JPEG unchanged.
+        bind(&mut hash, &revision)?;
+        hash.update(Sha256::digest(&poster));
+        if let Some(canvas) = canvas.as_deref_mut() {
+            let video = track.video.as_ref().ok_or(PRIVATE)?;
+            let item = SceneItem {
+                id: track.id.clone(),
+                kind: "image".into(),
+                source_id: None,
+                text: None,
+                rect: video.rect,
+                fit: video.fit.clone(),
+                view: None,
+                transparent: false,
+                hidden: false,
+                locked: false,
+                frame_locked: false,
+                style: None,
+                annotations: Default::default(),
+            };
+            let source = raster::premultiply(scenes::decode(&poster)?)?;
+            let mut tile = raster::tile(canvas, &item)?;
+            tile.picture(&item, &source, Annotations::default())?;
+            tile.composite(canvas);
+        }
+    }
     let mut reads = FrameReads::default();
     let mut inputs = HashMap::new();
     let mut whole_body = false;

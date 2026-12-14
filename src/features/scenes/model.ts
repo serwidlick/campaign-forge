@@ -41,7 +41,42 @@ export interface Scene {
   canvas: [number, number];
   items: SceneItem[];
   notes: string;
+  tracks?: SceneTrack[];
+  master?: number;
+  crossfadeMs?: number;
   revision?: string | null;
+}
+
+export interface VideoSettings {
+  rect: Rect;
+  fit: "contain" | "cover";
+  hidden: boolean;
+  locked: boolean;
+  rate: number;
+  posterMs: number;
+  end: "hold" | "poster" | "blank";
+  audio: boolean;
+}
+
+export interface SceneTrack {
+  id: string;
+  clipId: string;
+  cutId: string;
+  name: string;
+  kind: "music" | "ambience" | "dialogue" | "effect" | "video";
+  level: number;
+  pan: number;
+  muted: boolean;
+  loop: boolean;
+  manual: boolean;
+  fadeInMs: number;
+  fadeOutMs: number;
+  delayMs: number;
+  loopStartMs?: number | null;
+  loopEndMs?: number | null;
+  overlap?: boolean;
+  continueOnShow?: boolean;
+  video?: VideoSettings | null;
 }
 
 export interface Media {
@@ -49,11 +84,39 @@ export interface Media {
   name: string;
   approved: boolean;
   revision: string;
+  size?: number;
+}
+
+export interface Clip {
+  id: string;
+  name: string;
+  revision: string;
+  extension: "mp3" | "wav" | "mp4";
+  codec: string;
+  durationMs: number;
+  size: number;
+  status: "ready" | "missing" | "changed";
+  audioTracks?: number;
+  cuts?: Cut[];
+}
+
+export interface Cut {
+  id: string;
+  revision: string;
+  startMs: number;
+  endMs: number;
+  audioTrack: number | null;
+  video: boolean;
+  approved: boolean;
+  previousApproval?: boolean;
+  size: number;
+  status: Clip["status"];
 }
 
 export interface Library {
   scenes: Scene[];
   media: Media[];
+  clips?: Clip[];
   warnings?: string[];
   sceneVersion?: number;
   mapAnnotationsV1?: boolean;
@@ -83,6 +146,7 @@ export const labels: Record<Kind, string> = {
   text: "Text",
 };
 export const maxItems = 16;
+export const maxTracks = 16;
 export const sourceType = "application/x-campaign-forge-scene-source";
 
 export function newItem(
@@ -164,6 +228,9 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    ...(scene.tracks && {
+      tracks: scene.tracks.map((track) => ({ ...track, id: itemId() })),
+    }),
   };
 }
 
@@ -397,6 +464,7 @@ export function pagedSource(
   scene: Scene,
   sources: Sources,
 ): PagedScreenSource | undefined {
+  if (scene.tracks?.length) return;
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
   if (visible.length !== 1 || !item) return;
@@ -437,8 +505,16 @@ export function placeholderAction(item: SceneItem) {
 }
 
 export function references(scene: Scene, id: string) {
-  return scene.items.some(
-    (item) => item.kind === "image" && item.sourceId === id,
+  return (
+    !!scene.tracks?.some((t) => t.clipId === id) ||
+    scene.items.some((item) => item.kind === "image" && item.sourceId === id)
+  );
+}
+
+export function hasSceneOutput(scene: Scene) {
+  return (
+    scene.items.some((i) => !i.hidden) ||
+    !!scene.tracks?.some((t) => !t.video?.hidden)
   );
 }
 
@@ -447,6 +523,20 @@ export function references(scene: Scene, id: string) {
 export function previewRevision(scene: Scene, library: Library) {
   return JSON.stringify([
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
+    scene.master,
+    scene.crossfadeMs,
+    ...(scene.tracks ?? []).map((track) => {
+      const clip = library.clips?.find((c) => c.id === track.clipId);
+      const cut = clip?.cuts?.find((c) => c.id === track.cutId);
+      return [
+        track,
+        clip?.revision,
+        clip?.status,
+        cut?.revision,
+        cut?.approved,
+        cut?.status,
+      ];
+    }),
     ...scene.items
       .filter((item) => !item.hidden && item.kind === "image")
       .map((item) => {
@@ -481,10 +571,74 @@ function sameCanvas(a: Scene, b: Scene) {
   return a.canvas[0] === b.canvas[0] && a.canvas[1] === b.canvas[1];
 }
 
+function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.rect.every((value, i) => value === b.rect[i]) &&
+      a.fit === b.fit &&
+      a.hidden === b.hidden &&
+      a.posterMs === b.posterMs)
+  );
+}
+
+export function sameMix(a: Scene, b: Scene) {
+  if (
+    (a.master ?? 1) !== (b.master ?? 1) ||
+    (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
+  )
+    return false;
+  if (a.tracks === b.tracks) return true;
+  const next = b.tracks ?? [];
+  const tracks = a.tracks ?? [];
+  return (
+    tracks.length === next.length &&
+    tracks.every((t, i) => {
+      const s = next[i]!;
+      return (
+        t === s ||
+        (t.id === s.id &&
+          t.clipId === s.clipId &&
+          t.cutId === s.cutId &&
+          t.kind === s.kind &&
+          t.name === s.name &&
+          t.level === s.level &&
+          t.pan === s.pan &&
+          t.muted === s.muted &&
+          t.loop === s.loop &&
+          t.manual === s.manual &&
+          t.fadeInMs === s.fadeInMs &&
+          t.fadeOutMs === s.fadeOutMs &&
+          t.delayMs === s.delayMs &&
+          (t.loopStartMs ?? 0) === (s.loopStartMs ?? 0) &&
+          (t.loopEndMs ?? null) === (s.loopEndMs ?? null) &&
+          !!t.overlap === !!s.overlap &&
+          !!t.continueOnShow === !!s.continueOnShow &&
+          sameVideo(t.video ?? null, s.video ?? null) &&
+          t.video?.locked === s.video?.locked &&
+          t.video?.rate === s.video?.rate &&
+          t.video?.audio === s.video?.audio &&
+          t.video?.end === s.video?.end)
+      );
+    })
+  );
+}
+
 // Notes, layer locks, names and invisible items never trigger a live render.
 export function samePicture(a: Scene, b: Scene) {
   if (a === b) return true;
   if (!sameCanvas(a, b)) return false;
+  if (a.tracks !== b.tracks) {
+    const videoA = a.tracks?.find((t) => t.video && !t.video.hidden);
+    const videoB = b.tracks?.find((t) => t.video && !t.video.hidden);
+    if (
+      videoA?.clipId !== videoB?.clipId ||
+      videoA?.cutId !== videoB?.cutId ||
+      !sameVideo(videoA?.video, videoB?.video)
+    )
+      return false;
+  }
   const visible = b.items.filter((item) => !item.hidden);
   let index = 0;
   for (const item of a.items) {
@@ -506,6 +660,7 @@ export function sameLayout(a: Scene, b?: Scene) {
       a.name === b.name &&
       a.notes === b.notes &&
       sameCanvas(a, b) &&
+      sameMix(a, b) &&
       a.items.length === b.items.length &&
       a.items.every((item, i) => {
         const other = b.items[i]!;
@@ -555,12 +710,17 @@ export function edit(
       ...draft.scene,
       ...patch,
       version:
-        draft.scene.version === 2 ||
-        patch.items?.some(
-          (i) => i.frameLocked || i.style || i.kind === "initiative",
-        )
-          ? 2
-          : 1,
+        draft.scene.version >= 3 ||
+        patch.tracks ||
+        patch.master != null ||
+        patch.crossfadeMs != null
+          ? 3
+          : draft.scene.version === 2 ||
+              patch.items?.some(
+                (i) => i.frameLocked || i.style || i.kind === "initiative",
+              )
+            ? 2
+            : 1,
     },
     past:
       merge && draft.past.length
