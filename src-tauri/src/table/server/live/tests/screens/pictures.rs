@@ -405,6 +405,49 @@ async fn live_edits_follow_confirmed_frames_and_cannot_move_between_screens() {
 }
 
 #[tokio::test]
+async fn a_missing_second_receipt_stops_the_group_until_both_displays_confirm() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &a, None).await;
+    poll_media(&table, &b, None).await;
+    let mut draft = sample();
+    let (show, _) = review(&table, &draft, 0).await;
+    command(s, show).await.unwrap();
+    tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
+    let edit = || command(s, json!({"action":"editLive","target":0}));
+    let linked = edit().await.unwrap();
+    draft["items"][0]["text"] = json!("At sunset");
+    let update = |scene: &Value| {
+        command(
+            s,
+            json!({
+                "action":"updateLive","target":0,"scene":scene,"proof":linked["liveProof"]
+            }),
+        )
+    };
+    // The second TV stops polling. The first can finish, but the host must
+    // not grant the controller another group edit on that receipt alone.
+    let (result, painted) = tokio::join!(update(&draft), paint(&table, 1, &a));
+    assert!(result.unwrap_err().contains("unconfirmed"));
+    assert!(edit().await.is_err());
+    let mut queued = draft.clone();
+    queued["items"][0]["text"] = json!("Keep private");
+    assert!(update(&queued).await.is_err());
+    assert!(frame(&table, &a, &painted).await.status().is_success());
+    paint(&table, 2, &b).await;
+    let resumed = edit().await.unwrap();
+    assert_eq!(resumed["live"]["items"][0]["text"], "At sunset");
+    assert_ne!(resumed["liveProof"], linked["liveProof"]);
+    assert!(update(&queued).await.is_err());
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_copy() {
     let table = plain_table().await;
     let s = &table.served;
@@ -486,6 +529,191 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
         .await
         .unwrap();
     assert!(!frame(&table, &second, &b).await.status().is_success());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn replacing_a_public_map_between_polls_requires_fresh_review_before_a_live_pan() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let file = table._folder.path().join("assets/maps/shore.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let replace = |rgb: [u8; 3]| {
+        image::RgbImage::from_pixel(16, 9, image::Rgb(rgb))
+            .save(&file)
+            .unwrap();
+    };
+    replace([0, 0, 255]);
+    let map = table
+        .app
+        .state::<AppState>()
+        .create_element(
+            "map",
+            "Shore",
+            Some(
+                serde_json::from_value(json!({"shared":true,"image":"assets/maps/shore.png"}))
+                    .unwrap(),
+            ),
+        )
+        .unwrap();
+    let mut scene = sample();
+    scene["items"][0] = json!({
+        "id":Uuid::new_v4().to_string(), "kind":"map", "sourceId":map.meta.id,
+        "rect":[0,0,1,1], "fit":"contain"
+    });
+    let (show, before) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    let painted = paint(&table, 1, &token).await;
+    let linked = command(s, json!({"action":"editLive"})).await.unwrap();
+    let mut next = linked["live"].clone();
+    next["items"][0]["view"] = json!({"center":[0.3,0.4],"zoom":2});
+
+    // No file watcher, renewal or frame request between the overwrite and the edit.
+    replace([255, 0, 0]);
+    let result = command(
+        s,
+        json!({
+            "action":"updateLive","scene":next,"proof":linked["liveProof"]
+        }),
+    )
+    .await;
+    assert!(result.unwrap_err().contains("Preview"));
+    let current = command(s, json!({"action":"status"})).await.unwrap();
+    assert_eq!(current["revision"], painted["revision"]);
+    assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
+
+    let (show, after) = review(&table, &scene, 1).await;
+    assert_ne!(before, after);
+    command(s, show).await.unwrap();
+    paint(&table, 1, &token).await;
+    let fresh = command(s, json!({"action":"editLive"})).await.unwrap();
+    let update = command(
+        s,
+        json!({"action":"updateLive","scene":next,"proof":fresh["liveProof"]}),
+    );
+    let (receipt, _) = tokio::join!(update, paint(&table, 1, &token));
+    assert_eq!(receipt.unwrap()["display"], "showing");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn replacing_the_last_copy_requires_a_new_preview_after_a_private_save() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let original = gm(json!({"action":"save","scene":sample()})).await.unwrap();
+    let (show, _) = review(&table, &original, 1).await;
+    command(s, show).await.unwrap();
+    let first = paint(&table, 1, &token).await;
+    let replacement = sample();
+    let (stale, _) = review(&table, &replacement, 1).await;
+
+    // The new file changes only GM notes. The incoming scene is unrelated,
+    // and no status read or TV poll separates the save from Show.
+    let mut newer = original.clone();
+    newer["notes"] = json!("Private change");
+    let newer = gm(json!({"action":"save","scene":newer})).await.unwrap();
+    assert!(command(s, stale).await.unwrap_err().contains("Preview"));
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    assert_eq!(status["revision"], first["revision"]);
+    assert!(status["variant"].is_string());
+    let preview = command(s, json!({"action":"preview","scene":replacement}))
+        .await
+        .unwrap();
+    assert_eq!(preview["screens"][0]["variant"], status["variant"]);
+
+    // Preserve the confirmed scene as a copy. Its old revision still
+    // prevents an overwrite, and a copy doesn't invalidate the preview.
+    let edit = command(s, json!({"action":"editLive"})).await.unwrap();
+    assert_eq!(edit["live"], original);
+    assert!(
+        gm(json!({"action":"save","scene":edit["live"]}))
+            .await
+            .is_err()
+    );
+    let mut copy = edit["live"].clone();
+    copy["id"] = json!("");
+    copy["revision"] = json!(null);
+    let copy = gm(json!({"action":"save","scene":copy})).await.unwrap();
+    assert_ne!(copy["id"], newer["id"]);
+    let library = gm(json!({"action":"list"})).await.unwrap();
+    assert!(library["scenes"].as_array().unwrap().contains(&newer));
+    command(
+        s,
+        json!({"action":"show","scene":replacement,"proof":preview["preview"]["proof"]}),
+    )
+    .await
+    .unwrap();
+    table.close().await;
+}
+
+#[tokio::test]
+async fn disconnect_cannot_skip_a_new_last_copy_warning_between_status_polls() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let mut scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
+    let (show, _) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    paint(&table, 1, &token).await;
+    let before = command(s, json!({"action":"status"})).await.unwrap();
+    assert!(before["variant"].is_null());
+    let mut disconnect = json!({
+        "action":"disconnect","epoch":before["epoch"],"revision":before["revision"]
+    });
+    scene["notes"] = json!("Private change");
+    gm(json!({"action":"save","scene":scene})).await.unwrap();
+    assert!(
+        command(s, disconnect.clone())
+            .await
+            .unwrap_err()
+            .contains("last live copy")
+    );
+    let after = command(s, json!({"action":"status"})).await.unwrap();
+    assert_eq!(after["display"], "showing");
+    assert!(after["variant"].is_string());
+    disconnect["proof"] = after["variant"].clone();
+    command(s, disconnect).await.unwrap();
+    table.close().await;
+}
+
+#[tokio::test]
+async fn losing_a_second_tv_changes_the_last_copy_offer_and_saving_the_layout_clears_it() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &a, None).await;
+    poll_media(&table, &b, None).await;
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let mut draft = gm(json!({"action":"save","scene":sample()})).await.unwrap();
+    draft["items"][0]["text"] = json!("Unsaved change");
+    let (show, _) = review(&table, &draft, 0).await;
+    command(s, show).await.unwrap();
+    tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
+    let (stale, _) = review(&table, &sample(), 1).await;
+    command(s, json!({"action":"blank","target":2}))
+        .await
+        .unwrap();
+    assert!(command(s, stale).await.unwrap_err().contains("Preview"));
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    assert!(status["variant"].is_string());
+
+    // Saving exactly the live layout advances only its disk revision.
+    gm(json!({"action":"save","scene":draft})).await.unwrap();
+    let saved = command(s, json!({"action":"status"})).await.unwrap();
+    assert_eq!(saved["revision"], status["revision"]);
+    assert!(saved["variant"].is_null());
+    assert!(saved["screens"][0]["variant"].is_null());
     table.close().await;
 }
 

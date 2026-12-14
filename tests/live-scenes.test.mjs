@@ -163,6 +163,64 @@ test("Stay or a screen change during Discard never replaces the private draft", 
   assert.ok(commands.every((c) => c.action === "status"));
 });
 
+for (const interrupt of ["stopLive", "closePanel"]) {
+  test(
+    interrupt + " cancels a late Edit live response without opening the draft",
+    async () => {
+      const { snapshot } = await host();
+      const status = snapshot();
+      const late = Promise.withResolvers();
+      const commands = [];
+      const controller = createScreenController(async ({ action }) => {
+        commands.push(action);
+        if (action === "status") return status;
+        if (commands.length === 2) return late.promise;
+        return { ...status, live: original, liveProof: "fresh" };
+      });
+      await controller.poll();
+      let opened = 0;
+      const enter = () =>
+        controller.startLive(status, async () => () => {
+          opened++;
+          return true;
+        });
+      const pending = enter();
+      await settle();
+      assert.deepEqual(commands, ["status", "editLive"]);
+      // The workspace stops editing on Manage screens, then closes the panel
+      // when returning to Scenes. Either event must retire a pending entry.
+      controller[interrupt]();
+      assert.equal(
+        await Promise.race([pending, settle().then(() => "still waiting")]),
+        undefined,
+      );
+      late.resolve({ ...status, live: original, liveProof: "stale" });
+      await settle();
+      assert.equal(opened, 0);
+      assert.equal(controller.state.getState().liveEdit, null);
+      await controller.updateLive(original, edit("Keep private"));
+      assert.deepEqual(commands, ["status", "editLive"]);
+      await enter();
+      assert.equal(opened, 1);
+      assert.equal(controller.state.getState().liveEdit.proof, "fresh");
+    },
+  );
+}
+
+test("opening Manage screens cancels Edit live during preparation without fetching a frame", async () => {
+  const { controller, commands, snapshot } = await host();
+  const decision = Promise.withResolvers();
+  const pending = controller.startLive(snapshot(), () => decision.promise);
+  controller.stopLive();
+  controller.closePanel();
+  decision.resolve(() => assert.fail("must not replace the draft"));
+  assert.equal(await pending, undefined);
+  assert.deepEqual(
+    commands.map((c) => c.action),
+    ["status"],
+  );
+});
+
 for (const target of [1, 0]) {
   test(
     "resizing a selected TV mid-paint drops queued edits for target " + target,

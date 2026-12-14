@@ -1,13 +1,14 @@
 //! GM-only scene operations and read-only delivery of a single flattened frame.
 //! Keep disk access and rendering out of the display and player locks.
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 
 pub(super) struct Picture {
     pub thumbnail: String,
     pub scene: Scene,
     pub geometry: share::scene::Geometry,
-    pub variant: Option<String>,
+    pub saved: AtomicBool,
     pub digest: String,
     pub png: Bytes,
 }
@@ -31,21 +32,24 @@ fn render(state: &AppState, scene: &Scene, live: bool) -> Result<share::scene::R
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, false)
+        Self::compose(state, scene, None)
     }
 
     pub(super) fn prepare_live(
         state: &AppState,
         scene: &Scene,
+        previous: &Scene,
+        proof: &str,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, true)
+        Self::compose(state, scene, Some((previous, proof)))
     }
 
     fn compose(
         state: &AppState,
         scene: &Scene,
-        live: bool,
+        previous: Option<(&Scene, &str)>,
     ) -> Result<(Self, bool, String), String> {
+        let live = previous.is_some();
         let output = render(state, scene, live)?;
         // Preview and Show must still match the file revision. A live edit
         // continues the TV's confirmed picture under its own proof. Reading
@@ -54,17 +58,15 @@ impl Picture {
         let saved = if scene.id.is_empty() {
             false
         } else {
-            let disk = scenes::read_scene(state, &scene.id)?;
+            let mut disk = scenes::read_scene(state, &scene.id)?;
             if !live && disk.revision != scene.revision {
                 return Err(
                     "The saved scene changed. Reopen it or save this as a new scene.".into(),
                 );
             }
-            disk == *scene
+            same_layout(&mut disk, scene)
         };
-        if share::scene::fingerprint(state, scene)? != output.fingerprint {
-            return Err("A scene source changed during rendering. Preview again.".into());
-        }
+        share::scene::check_render(state, scene, &output.fingerprint, previous)?;
         let mut hash = Sha256::new();
         hash.update(serde_json::to_vec(scene).map_err(|e| e.to_string())?);
         hash.update(&output.png);
@@ -74,7 +76,7 @@ impl Picture {
                 scene: scene.clone(),
                 geometry: output.geometry,
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
-                variant: (!saved).then(|| digest.clone()),
+                saved: AtomicBool::new(saved),
                 digest,
                 png: output.png.into(),
             },
@@ -87,9 +89,65 @@ impl Picture {
         (self.scene.id.is_empty() || scenes::read_scene(state, &self.scene.id).is_ok())
             && share::scene::fingerprint(state, &self.scene).is_ok_and(|f| f == fingerprint)
     }
+
+    pub(super) fn variant(&self) -> Option<&str> {
+        (!self.saved.load(Ordering::Relaxed)).then_some(&self.digest)
+    }
+}
+
+// Compare every saved field, including GM notes and hidden items. Only the
+// disk revision can change without changing the layout. Never rebase the
+// original on-screen draft, whose revision guards against a conflicting save.
+fn same_layout(disk: &mut Scene, displayed: &Scene) -> bool {
+    disk.revision.clone_from(&displayed.revision);
+    disk == displayed
 }
 
 impl ScreenHub {
+    // A private save doesn't repaint the TV or advance its revision. Refresh
+    // the save-copy offer on a library change and before preview, show or
+    // disconnect, even if the watcher missed a change. Skip live updates.
+    pub(super) fn refresh_variants(&self, state: &AppState, force: bool) -> Result<(), String> {
+        let version = state.version();
+        let pictures = self.change(|displays, _| {
+            if !force && displays.layouts_checked_at == version {
+                return Ok(Vec::new());
+            }
+            Ok(displays
+                .slots
+                .iter()
+                .filter_map(|slot| slot.item.as_ref()?.picture.clone())
+                .filter(|p| !p.scene.id.is_empty())
+                .collect())
+        })?;
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        let mut files = HashMap::new();
+        let mut checked = Vec::new();
+        for picture in pictures {
+            let id = &picture.scene.id;
+            let disk = files
+                .entry(id.clone())
+                .or_insert_with(|| scenes::read_scene(state, id).ok());
+            let saved = disk
+                .as_mut()
+                .is_some_and(|disk| same_layout(disk, &picture.scene));
+            checked.push((picture, saved));
+        }
+        self.change(|displays, _| {
+            if state.version() == version {
+                // Pictures can be shared between slots. A replacement has a
+                // new Arc so a delayed read cannot change its saved state.
+                for (picture, saved) in checked {
+                    picture.saved.store(saved, Ordering::Relaxed);
+                }
+                displays.layouts_checked_at = version;
+            }
+            Ok(())
+        })
+    }
+
     fn clear_using(&self, id: &str, media: bool) -> Result<(), String> {
         self.change(|displays, _| {
             for slot in &mut displays.slots {

@@ -35,7 +35,8 @@
   },
   "bundle": {
     "resources": {
-      "src/table/share/scene/UFL.txt": "Ubuntu-Light-license.txt"
+      "src/table/share/scene/UFL.txt": "Ubuntu-Light-license.txt",
+      "src/table/share/scene/LUCIDE.txt": "Lucide-license.txt"
     },
     "active": true,
     "createUpdaterArtifacts": true,

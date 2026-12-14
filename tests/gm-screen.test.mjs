@@ -327,6 +327,37 @@ test("replace waits for clearance and cancels across another pairing or a restar
   }
 });
 
+test("disconnect and replace only acknowledge a last copy shown to the GM", async () => {
+  const first = {
+    ...connected,
+    target: 1,
+    display: "showing",
+    variant: "layout",
+  };
+  for (const display of ["showing", "sending"]) {
+    const screens = [first, { ...first, target: 2, display }];
+    const status = { ...first, screens };
+    const commands = [];
+    const controller = createScreenController(
+      async (input) => {
+        if (input.action !== "status") commands.push(input);
+        return status;
+      },
+      async () => true,
+    );
+    await controller.poll();
+    await controller.run(status, {
+      action: "disconnect",
+      replace: display === "sending",
+    });
+    assert.equal(commands.length, 1);
+    assert.equal(
+      commands[0].proof,
+      display === "sending" ? "layout" : undefined,
+    );
+  }
+});
+
 test("closing a private preview discards late output without stopping GM status", async () => {
   const slow = Promise.withResolvers();
   const started = Promise.withResolvers();

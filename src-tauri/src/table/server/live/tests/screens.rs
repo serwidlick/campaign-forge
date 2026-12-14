@@ -563,6 +563,49 @@ async fn screen_only_receives_the_reviewed_text_and_rechecks_the_file() {
 }
 
 #[tokio::test]
+async fn a_text_only_screen_can_preview_a_plain_clue_with_the_same_checks_as_scene_text() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    let preview = |message: &str| command(s, json!({"action":"preview", "message":message}));
+    for invalid in [
+        "  ",
+        "<b>Gate</b>",
+        "file:secret",
+        "assets/maps/shore.png",
+        "https://example.com",
+    ] {
+        assert!(preview(invalid).await.is_err(), "{invalid}");
+    }
+    assert!(preview(&"🌙".repeat(2001)).await.is_err());
+    assert!(preview(&"🌙".repeat(2000)).await.is_ok());
+    let text = "Meet at the gate.\nBring 1/2 of the fee.";
+    let approval = preview(text).await.unwrap();
+    assert_eq!(approval["preview"]["text"], text);
+    command(
+        s,
+        json!({"action":"show", "message":text,"proof":approval["preview"]["proof"]}),
+    )
+    .await
+    .unwrap();
+    let frame = read(
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            &token,
+            json!({"pages":1}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(frame["text"], text);
+    assert_eq!(frame["message"], true);
+    assert!(frame.get("frame").is_none());
+    table.close().await;
+}
+
+#[tokio::test]
 async fn display_acknowledgements_enable_paging_and_blank_wakes_a_waiting_tv() {
     let table = plain_table().await;
     let s = &table.served;

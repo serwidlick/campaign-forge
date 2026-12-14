@@ -11,11 +11,11 @@ use image::{
 };
 use serde_json::{Map, Value, json};
 use tiny_skia::{
-    Color, FillRule, FilterQuality, IntRect, IntSize, Paint, PathBuilder, Pixmap, PixmapPaint,
-    Stroke, Transform,
+    Color, FillRule, FilterQuality, IntRect, IntSize, LineCap, LineJoin, Paint, PathBuilder,
+    Pixmap, PixmapPaint, Stroke, Transform,
 };
 
-use super::{Annotation, Annotations, SceneItem, scenes, text};
+use super::{Annotation, Annotations, SceneItem, pins, scenes, text};
 
 const INVALID_SIZE: &str = "Enlarge the frame before presenting it.";
 
@@ -292,7 +292,7 @@ impl Viewport {
                     continue;
                 };
                 if closed {
-                    tile.fill_path(&path, &paint(item, 55), FillRule::EvenOdd, identity, None);
+                    tile.fill_path(&path, &paint(item, 51), FillRule::EvenOdd, identity, None);
                     if let Some(label) = label
                         && let Some((x, y)) = centroid(&points)
                         && (0.0..tile.width() as f32).contains(&x)
@@ -301,17 +301,23 @@ impl Viewport {
                     }
                 }
                 let stroke = Stroke {
-                    width: 4.0,
+                    // The scene frame uses two reference pixels per map CSS pixel.
+                    width: if closed { 3.0 } else { 6.0 },
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
                     ..Default::default()
                 };
-                tile.stroke_path(&path, &paint(item, 255), &stroke, identity, None);
+                tile.stroke_path(&path, &paint(item, 204), &stroke, identity, None);
             }
         }
         for (label, x, y) in captions {
-            text::caption(tile, label, x, y - 16.0);
+            text::territory_caption(tile, label, x, y);
         }
         for Annotation {
-            source: pin, label, ..
+            source: pin,
+            label,
+            links_map,
+            ..
         } in annotations.pins
         {
             let Some((x, y)) = self.point(pin) else {
@@ -321,19 +327,35 @@ impl Viewport {
             {
                 continue;
             }
-            if let Some(path) = PathBuilder::from_circle(x, y, 9.0) {
-                tile.fill_path(&path, &paint(pin, 255), FillRule::Winding, identity, None);
-                let stroke = Stroke {
-                    width: 2.5,
-                    ..Default::default()
-                };
-                tile.stroke_path(&path, &Paint::default(), &stroke, identity, None);
-            }
+            let radius = pins::draw(tile, pin, x, y, links_map);
             if let Some(label) = label {
-                text::caption(tile, label, x, y + 13.0);
+                text::pin_caption(tile, label, x, y, radius);
             }
         }
     }
+}
+
+pub(super) fn rounded_rect(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+) -> Option<tiny_skia::Path> {
+    let (right, bottom) = (x + width, y + height);
+    let r = radius.min(width * 0.5).min(height * 0.5);
+    let mut path = PathBuilder::new();
+    path.move_to(x + r, y);
+    path.line_to(right - r, y);
+    path.quad_to(right, y, right, y + r);
+    path.line_to(right, bottom - r);
+    path.quad_to(right, bottom, right - r, bottom);
+    path.line_to(x + r, bottom);
+    path.quad_to(x, bottom, x, bottom - r);
+    path.line_to(x, y + r);
+    path.quad_to(x, y, x + r, y);
+    path.close();
+    path.finish()
 }
 
 // Match the map's polygon centre. Weighting by signed area keeps the
@@ -365,7 +387,7 @@ fn color(item: &Value) -> u32 {
         .unwrap_or(0xe69a57)
 }
 
-fn paint(item: &Value, alpha: u8) -> Paint<'static> {
+pub(super) fn paint(item: &Value, alpha: u8) -> Paint<'static> {
     let color = color(item);
     let mut paint = Paint::default();
     paint.set_color_rgba8((color >> 16) as u8, (color >> 8) as u8, color as u8, alpha);
@@ -392,6 +414,12 @@ pub(super) fn editor_overlay(
             continue;
         };
         let mut point = json!({"x":x, "y":y, "color":format!("#{:06x}",color(pin.source))});
+        if let Some((icon, _)) = pins::icon(pin.source) {
+            point["icon"] = json!(icon);
+        }
+        if pin.links_map {
+            point["linksMap"] = json!(true);
+        }
         if let Some(label) = pin.label {
             point["label"] = json!(label);
         }
@@ -413,6 +441,8 @@ pub(super) fn editor_overlay(
                 if let Some((x, y)) = centroid(&points) {
                     if let Some(label) = path.label {
                         shape["label"] = json!(label);
+                        // Keep original spelling for the GM's location list.
+                        shape["caption"] = json!(text::territory_label(label));
                         shape["x"] = json!(x);
                         shape["y"] = json!(y);
                     }

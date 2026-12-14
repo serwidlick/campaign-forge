@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fitZoom,
+  mapPathStyle,
   pinName,
   territoryName,
   type MapData,
@@ -128,10 +129,7 @@ export function PlayerMap({
       if (t.points.length < 3) continue;
       const poly = L.polygon(t.points.map(toLatLng), {
         color: t.color,
-        weight: 1.5,
-        opacity: 0.8,
-        fillColor: t.color,
-        fillOpacity: 0.2,
+        ...mapPathStyle("territory"),
       });
       poly.bindTooltip(territoryName(t, elements), {
         permanent: true,
@@ -148,8 +146,7 @@ export function PlayerMap({
       if (r.points.length < 2) continue;
       L.polyline(r.points.map(toLatLng), {
         color: r.color,
-        weight: 3,
-        opacity: 0.8,
+        ...mapPathStyle("route"),
       })
         .bindTooltip(r.name, { sticky: true, className: "cf-pin-label" })
         .addTo(layer);

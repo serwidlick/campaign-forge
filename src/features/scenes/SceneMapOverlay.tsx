@@ -1,0 +1,290 @@
+import { memo, useMemo, type CSSProperties } from "react";
+
+import { mapPathStyle } from "@/features/map/map-model";
+import {
+  GLYPH_SIZE,
+  GLYPH_STROKE,
+  pinIconById,
+  pinSize,
+} from "@/features/map/pin-icons";
+import type { Annotations, Picture, viewport } from "./editor-layers";
+import { mapCaptionWidth, territorySpacing, unit } from "./layer-type";
+
+interface Props {
+  annotations: Annotations;
+  navigation?: Picture["navigation"];
+  view: ReturnType<typeof viewport>;
+  width: number;
+  height: number;
+  font: string;
+  selectedMark?: string;
+  interactive?: boolean;
+}
+
+// Use two reference pixels per map CSS pixel, matching the full-HD host.
+// The scene stays independent of the GM's UI theme.
+const ink = "#0e0f13";
+const light = "#eceef2";
+const pinLabelHeight = 40;
+const clickable = "pointer-events-auto cursor-pointer hover:brightness-125";
+
+// Leave the (potentially thousands of) vertices in source coordinates.
+// Pan and zoom only update the parent transform and stroke scale.
+const MapPaths = memo(function MapPaths({
+  annotations,
+  navigation,
+  selectedMark,
+  interactive,
+}: Pick<Props, "annotations" | "navigation" | "selectedMark" | "interactive">) {
+  return (
+    <>
+      {(["territory", "route"] as const).map((kind) => {
+        const route = kind === "route";
+        const Shape = route ? "polyline" : "polygon";
+        const paths = route ? annotations.routes : annotations.territories;
+        return paths.map(({ points, color }, i) => {
+          const key = kind + ":" + i;
+          const style = mapPathStyle(kind, selectedMark === key);
+          const vertices = points.map(({ x, y }) => x + "," + y).join(" ");
+          const tooltip = interactive && route && navigation?.[key]?.label;
+          return (
+            <g
+              key={key}
+              data-map-mark={interactive ? key : undefined}
+              className={interactive ? clickable : undefined}
+            >
+              {tooltip && <title>{tooltip}</title>}
+              <Shape
+                points={vertices}
+                stroke={color}
+                strokeOpacity={style.opacity}
+                strokeWidth={`calc(var(--map-unit) * ${style.weight})`}
+                fill={route ? "none" : color}
+                fillRule="evenodd"
+                fillOpacity={style.fillOpacity}
+              />
+              {interactive && route && (
+                <polyline
+                  points={vertices}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={10}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </g>
+          );
+        });
+      })}
+    </>
+  );
+});
+
+function MapCaption({
+  label,
+  font,
+  width,
+  x,
+  top,
+  placement,
+}: Pick<Props, "font" | "width"> & {
+  label: string;
+  x: number;
+  top: number;
+  placement: "above" | "below" | "territory";
+}) {
+  const territory = placement === "territory";
+  const size = useMemo(
+    () => mapCaptionWidth(font, label, territory),
+    [font, label, territory],
+  );
+  if (size > width) return null;
+  const left = Math.min(width - size, Math.max(0, x - size / 2));
+  const center = Math.max(14, Math.min(x - left, size - 14));
+  const edge = placement === "above" ? pinLabelHeight : 0;
+  const tip = placement === "above" ? edge + 12 : -12;
+  return (
+    <g transform={`translate(${left} ${top})`}>
+      {!territory && (
+        <>
+          <rect
+            x={1}
+            y={1}
+            width={size - 2}
+            height={pinLabelHeight - 2}
+            rx={8}
+            fill={ink}
+            fillOpacity={0.85}
+            stroke="#2e333e"
+            strokeWidth={2}
+          />
+          <path
+            d={`M${center - 10} ${edge} L${x - left} ${tip} L${center + 10} ${edge}Z`}
+            fill="#2e333e"
+          />
+        </>
+      )}
+      <text
+        x={territory ? 0 : 14}
+        y={territory ? 24 : 28}
+        fill={light}
+        stroke={territory ? ink : "none"}
+        strokeWidth={3}
+        fontWeight={territory ? 600 : 400}
+        letterSpacing={territory ? territorySpacing : undefined}
+        paintOrder="stroke"
+        style={{ fontKerning: "none" }}
+      >
+        {label}
+      </text>
+    </g>
+  );
+}
+
+// Translation happens outside this component so panning a busy map doesn't
+// rebuild the Lucide paths. Only the host-filtered pin is used for styling.
+const Marker = memo(function Marker({
+  pin,
+  selected,
+}: {
+  pin: Annotations["pins"][number];
+  selected: boolean;
+}) {
+  const icon = pinIconById(pin.icon ?? "dot");
+  const { Icon } = icon;
+  const radius = pinSize(icon);
+  const ring = selected ? 6 : 4;
+  return (
+    <>
+      <rect
+        x={-radius - ring}
+        y={-radius - ring}
+        width={2 * (radius + ring)}
+        height={2 * (radius + ring)}
+        rx={pin.linksMap ? 10 + ring : radius + ring}
+        fill={selected ? light : pin.color}
+        fillOpacity={selected ? 1 : 0.45}
+      />
+      <rect
+        x={2 - radius}
+        y={2 - radius}
+        width={2 * radius - 4}
+        height={2 * radius - 4}
+        rx={pin.linksMap ? 8 : radius - 2}
+        stroke={ink}
+        strokeWidth={4}
+        fill={pin.color}
+      />
+      {Icon && (
+        <Icon
+          x={-GLYPH_SIZE}
+          y={-GLYPH_SIZE}
+          size={2 * GLYPH_SIZE}
+          color={ink}
+          strokeWidth={GLYPH_STROKE}
+        />
+      )}
+    </>
+  );
+});
+
+export function SceneMapOverlay({
+  annotations,
+  navigation,
+  view,
+  width,
+  height,
+  font,
+  selectedMark,
+  interactive,
+}: Props) {
+  const x = (n: number) => view.x + view.scale * n;
+  const y = (n: number) => view.y + view.scale * n;
+  return (
+    <svg
+      aria-hidden
+      className="pointer-events-none absolute inset-0 size-full"
+      viewBox={"0 0 " + width + " " + height}
+      preserveAspectRatio="none"
+      fontFamily={font}
+      fontSize={24 * unit}
+    >
+      <g
+        transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}
+        style={{ "--map-unit": 2 / view.scale + "px" } as CSSProperties}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <MapPaths
+          annotations={annotations}
+          navigation={navigation}
+          selectedMark={selectedMark}
+          interactive={interactive}
+        />
+      </g>
+      {annotations.territories.map((area, i) => {
+        if (!area.label || area.x == null || area.y == null) return null;
+        const left = x(area.x);
+        const top = y(area.y) - 16;
+        if (left < 0 || left >= width || top < 0 || top + 32 > height)
+          return null;
+        return (
+          <g
+            key={i}
+            data-map-mark={interactive ? "territory:" + i : undefined}
+            className={interactive ? clickable : undefined}
+          >
+            <MapCaption
+              x={left}
+              top={top}
+              font={font}
+              placement="territory"
+              label={area.caption ?? area.label}
+              width={width}
+            />
+          </g>
+        );
+      })}
+      {annotations.pins.map((pin, i) => {
+        const left = x(pin.x),
+          top = y(pin.y);
+        if (left < 0 || left >= width || top < 0 || top >= height) return null;
+        const gap = pinSize(pinIconById(pin.icon ?? "dot")) + 16;
+        const above = top - gap - pinLabelHeight;
+        const captionTop = above >= 0 ? above : top + gap;
+        const key = "pin:" + i;
+        return (
+          <g
+            key={key}
+            data-map-mark={interactive ? key : undefined}
+            className={interactive ? clickable : undefined}
+          >
+            <g transform={`translate(${left} ${top})`}>
+              {interactive && (
+                <path
+                  d="M0 0h0.01"
+                  fill="none"
+                  stroke="transparent"
+                  strokeLinecap="round"
+                  strokeWidth={20}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <Marker pin={pin} selected={key === selectedMark} />
+            </g>
+            {pin.label && captionTop + pinLabelHeight <= height && (
+              <MapCaption
+                x={left}
+                top={captionTop}
+                placement={above >= 0 ? "above" : "below"}
+                font={font}
+                label={pin.label}
+                width={width}
+              />
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

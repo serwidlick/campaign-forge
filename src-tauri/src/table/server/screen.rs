@@ -325,7 +325,7 @@ impl Session {
         Summary {
             dimensions: self.dimensions,
             scene_id: picture.map(|p| p.scene.id.clone()),
-            variant: picture.and_then(|p| p.variant.clone()),
+            variant: picture.and_then(|p| p.variant()).map(str::to_owned),
             last_confirmed: self.last_confirmed.clone(),
             failed: self.failed,
             target,
@@ -500,13 +500,26 @@ impl ScreenHub {
             cmd.action,
             Action::Preview | Action::Show | Action::UpdateLive
         ) {
+            let version = state.version();
+            let disconnect = matches!(cmd.action, Action::Disconnect);
+            if matches!(cmd.action, Action::Status) {
+                self.refresh_variants(state, false)?;
+                self.check_campaign(state)?;
+            } else if disconnect {
+                self.refresh_variants(state, true)?;
+            }
             let _seat = check_seat()?;
-            return self.change(|displays, now| displays.apply(&self.epoch, &cmd, target, now));
+            return self.change(|displays, now| {
+                if disconnect && version != state.version() {
+                    return Err(STALE.into());
+                }
+                displays.apply(&self.epoch, &cmd, target, now)
+            });
         }
 
         // Reject unrelated updates before spending time rendering, then
         // repeat the same check under the commit lock so Blank always wins.
-        let recipients = |displays: &Displays| {
+        let recipients = |displays: &Displays| -> Result<Vec<usize>, String> {
             let slots = displays.recipients(&self.epoch, &cmd, target)?;
             if updating {
                 let (picture, proof) =
@@ -522,14 +535,29 @@ impl ScreenHub {
             }
             Ok(slots)
         };
-        self.change(|displays, _| recipients(displays))?;
+        let previous = self.change(|displays, _| {
+            let slots = recipients(displays)?;
+            if !updating {
+                return Ok(None);
+            }
+            // confirmed_picture checked the same fingerprint on every target.
+            // Retain one immutable snapshot for the off-lock source check.
+            let item = displays.slots[*slots.first().ok_or(STALE)?]
+                .item
+                .as_ref()
+                .ok_or(STALE)?;
+            Ok(Some((
+                item.picture.clone().ok_or(STALE)?,
+                item.fingerprint.clone(),
+            )))
+        })?;
         let version = state.version();
         let mut picture = None;
         let mut data = None;
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
             (None, None, Some(scene)) => {
-                let (frame, whole_body, fingerprint) = if updating {
-                    let result = Picture::prepare_live(state, scene)?;
+                let (frame, whole_body, fingerprint) = if let Some((old, proof)) = previous {
+                    let result = Picture::prepare_live(state, scene, &old.scene, &proof)?;
                     if result.1 {
                         return Err("A handout would show its whole body. Preview the scene before showing it.".into());
                     }
@@ -547,9 +575,9 @@ impl ScreenHub {
                 let h = share::screen_handout(state, id)?;
                 (h.title, h.text, h.whole_body, h.fingerprint)
             }
-            (None, Some(msg), None) if !msg.trim().is_empty() && msg.chars().count() <= 2000 => (
+            (None, Some(msg), None) => (
                 "Quick message".to_string(),
-                msg.trim().to_string(),
+                share::screen_message(msg)?.to_owned(),
                 false,
                 format!("{:x}", Sha256::digest(msg.as_bytes())),
             ),
@@ -559,6 +587,9 @@ impl ScreenHub {
                 );
             }
         };
+        if !updating {
+            self.refresh_variants(state, true)?;
+        }
         self.check_campaign(state)?;
         let _seat = check_seat()?;
         self.change(|displays, now| {
@@ -578,6 +609,7 @@ impl ScreenHub {
                             s.token.as_ref(),
                             s.revision,
                             cmd.scene.as_ref().and(s.dimensions),
+                            displays.last_copy(i, target),
                         )
                     })
                     .collect();

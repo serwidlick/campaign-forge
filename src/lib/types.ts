@@ -410,8 +410,12 @@ export interface DeviceIdentity {
   label: string;
 }
 
+export type PagedScreenSource =
+  | { id: string; message?: never; scene?: never }
+  | { message: string; id?: never; scene?: never };
+
 export type ScreenSource =
-  { id: string; scene?: never } | { scene: Scene; id?: never };
+  PagedScreenSource | { scene: Scene; id?: never; message?: never };
 
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
@@ -419,8 +423,9 @@ export type ScreenRequest = { target?: number } & (
   | { action: "cancelShow"; epoch: string; revision: number }
   | ({ epoch: string; revision: number } & (
       | {
-          action: "open" | "cancel" | "allow" | "deny" | "blank" | "disconnect";
+          action: "open" | "cancel" | "allow" | "deny" | "blank";
         }
+      | { action: "disconnect"; proof?: string }
       | ({ action: "preview" } & ScreenSource)
       | ({ action: "show"; proof: string } & ScreenSource)
       | { action: "page"; page: number }

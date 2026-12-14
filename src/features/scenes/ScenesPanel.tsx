@@ -29,7 +29,7 @@ import {
   describe,
   maxItems,
   newItem,
-  pagedHandout,
+  pagedSource,
   swap,
   transform,
   type Kind,
@@ -500,7 +500,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       </fieldset>
       <SceneOutput
         scene={scene}
-        handoutId={pagedHandout(scene, sources)}
+        pageSource={pagedSource(scene, sources)}
         library={library}
         liveBase={editor.live}
         liveOrigin={editor.liveOrigin}

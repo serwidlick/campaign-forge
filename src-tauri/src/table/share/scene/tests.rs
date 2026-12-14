@@ -115,6 +115,34 @@ fn private_media_and_ambiguous_or_changed_pages_withdraw_a_frame_without_watcher
 }
 
 #[test]
+fn a_live_swap_checks_the_source_it_removes_and_the_source_it_adds() {
+    let (dir, state) = campaign();
+    let map = |path: &str| {
+        fs::write(dir.path().join(path), bytes()).unwrap();
+        let source = page(&state, "map", json!({"image":path,"shared":true}));
+        layout(vec![item("map", &source.meta.id)])
+    };
+    let old = map("assets/maps/town.png");
+    let next = map("assets/maps/inn.png");
+    let approved = fingerprint(&state, &old).unwrap();
+    let rendered = fingerprint(&state, &next).unwrap();
+    let swap = || check_render(&state, &next, &rendered, Some((&old, &approved)));
+    swap().unwrap();
+
+    let replace = |file: &str| {
+        image::RgbImage::new(20, 30)
+            .save(dir.path().join(file))
+            .unwrap()
+    };
+    replace("assets/maps/town.png");
+    assert!(swap().unwrap_err().contains("Preview"));
+    fs::write(dir.path().join("assets/maps/town.png"), bytes()).unwrap();
+    swap().unwrap();
+    replace("assets/maps/inn.png");
+    assert!(swap().unwrap_err().contains("Preview"));
+}
+
+#[test]
 fn removing_or_clearing_live_layers_replaces_the_previous_picture_with_matte() {
     let (_dir, state) = campaign();
     let mut hidden = item("map", "secret");
@@ -346,6 +374,52 @@ fn transparent_picture_blends_alpha_and_keeps_letterboxing_over_the_correct_regi
 }
 
 #[test]
+fn scene_pins_use_only_bundled_glyphs_and_public_map_links() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/markers.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let target = page(&state, "map", json!({"shared":true}));
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":true, "image":path, "pins":[
+            {"shared":false,"x":5,"y":25,"icon":"danger"},
+            {"shared":true,"x":20,"y":25,"color":"#00ff00","icon":"castle"},
+            {"shared":true,"x":40,"y":25,"color":"#00ff00","icon":"castle","element":target.meta.id},
+            {"shared":true,"x":60,"y":25,"color":"#00ff00","icon":"<svg>private</svg>","linksMap":true},
+            {"shared":true,"x":80,"y":25,"color":"#00ff00"}
+        ]}),
+    );
+    let mut scene = layout(vec![item("map", &map.meta.id)]);
+    scene.items[0].annotations = true;
+    let editor = layer(&state, &scene.items[0]).unwrap();
+    let pins = &editor["annotations"]["pins"];
+    assert_eq!(pins.as_array().unwrap().len(), 4);
+    assert_eq!(pins[0]["icon"], "castle");
+    assert!(pins[0].get("linksMap").is_none());
+    assert_eq!(pins[1]["linksMap"], true);
+    assert!(pins[2].get("icon").is_none());
+    assert!(pins[2].get("linksMap").is_none());
+    assert!(!editor.to_string().contains("private"));
+
+    let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
+    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let green = |x, y| canvas.pixel(x, y).unwrap().green();
+    // Dark strokes inside the coloured disc, with a wider corner on a map link.
+    assert!((90..110).any(|y| (70..90).any(|x| green(x, y) < 40)));
+    assert!(green(80 + 18, 100 + 16) < 128);
+    assert_eq!(green(160 + 18, 100 + 16), 255);
+    // Sample the centre, border, halo and bare map away from antialiased edges.
+    // Missing and unrecognised ids both draw the original plain dot.
+    for x in [240, 320] {
+        assert_eq!(green(x, 100), 255);
+        assert_eq!(green(x + 12, 100), 15);
+        assert_eq!(green(x + 16, 100), 115);
+        assert_eq!(green(x + 20, 100), 0);
+    }
+}
+
+#[test]
 fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proof() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
@@ -388,7 +462,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
         assert_eq!(canvas.pixel(x, 100).unwrap().green(), 0);
     }
     assert_eq!(canvas.pixel(160, 100).unwrap().green(), 255);
-    assert_eq!(canvas.pixel(280, 40).unwrap().green(), 255);
+    assert_eq!(canvas.pixel(280, 40).unwrap().green(), 204);
     assert_eq!(canvas.pixel(280, 80).unwrap().green(), 0);
     assert!(canvas.pixel(280, 140).unwrap().red() > 0);
     let path = dir.path().join(target.meta.path);
@@ -401,6 +475,56 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
     );
     scene.items[0].annotations = false;
     assert_eq!(fingerprint(&state, &scene).unwrap(), off);
+}
+
+#[test]
+fn pin_shape_tracks_the_public_link_kind_even_without_a_caption() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/inn.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let target = state
+        .create_element(
+            "map",
+            &"x".repeat(text::MAX_CAPTION_BYTES + 1),
+            Some(Extra::from_iter([("shared".into(), json!(true))])),
+        )
+        .unwrap()
+        .meta;
+    let file = dir.path().join(&target.path);
+    let text = fs::read_to_string(&file).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true, "image":path,
+            "pins":[
+                {"shared":true,"x":20,"y":10,"element":target.id},
+                {"shared":true,"x":40,"y":10,"linksMap":true}
+            ]
+        }),
+    );
+    let mut scene = layout(vec![item("map", &map.meta.id)]);
+    scene.items[0].annotations = true;
+    let pins = || layer(&state, &scene.items[0]).unwrap()["annotations"]["pins"].clone();
+    let proof = fingerprint(&state, &scene).unwrap();
+    assert_eq!(
+        pins(),
+        json!([
+            {"x":20.0,"y":10.0,"color":"#e69a57","linksMap":true},
+            {"x":40.0,"y":10.0,"color":"#e69a57"}
+        ])
+    );
+
+    fs::write(&file, text.replace("type: map", "type: location")).unwrap();
+    assert_eq!(pins()[0], json!({"x":20.0,"y":10.0,"color":"#e69a57"}));
+    assert_ne!(proof, fingerprint(&state, &scene).unwrap());
+    fs::write(
+        &file,
+        text.replace("shared: true", "shared: true\nfog: null"),
+    )
+    .unwrap();
+    assert_eq!(pins(), json!([{"x":40.0,"y":10.0,"color":"#e69a57"}]));
+    assert_ne!(proof, fingerprint(&state, &scene).unwrap());
 }
 
 #[test]
@@ -531,6 +655,7 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
     assert_eq!(projected["pins"][1]["label"], "Gate");
     let areas = &projected["territories"];
     assert_eq!(areas[0]["label"], "Inn");
+    assert_eq!(areas[0]["caption"], "INN");
     assert_eq!(areas[0]["x"], 25.0);
     assert_eq!(areas[0]["y"], 35.0);
     assert_eq!(areas[1]["label"], "Town");
@@ -541,9 +666,10 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
     let proof = resolve(&state, &scene, Some(&mut canvas)).unwrap().0;
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
-    // White glyphs on the red/blue map, below the pins and centred on the areas.
+    // These pins are too close to the top, so both captions fall below.
+    // Territory names stay centred on their areas.
     for x in [100, 300] {
-        for y in [69, 140] {
+        for y in [90, 140] {
             assert!((y - 15..y + 15).any(|row| {
                 (x - 25..x + 25).any(|col| {
                     let p = canvas.pixel(col, row).unwrap();
@@ -567,7 +693,30 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
     assert_eq!(renamed["pins"][0]["label"], "Tavern");
     assert_eq!(renamed["pins"][1]["label"], "Gate");
     assert_eq!(renamed["territories"][0]["label"], "Tavern");
+    assert_eq!(renamed["territories"][0]["caption"], "TAVERN");
     assert_eq!(renamed["territories"][1]["label"], "Town");
+}
+
+#[test]
+fn territory_caption_has_an_outline_without_a_box_and_pin_caption_clears_the_icon() {
+    let mut tile = tiny_skia::Pixmap::new(200, 160).unwrap();
+    tile.fill(tiny_skia::Color::WHITE);
+    text::territory_caption(&mut tile, "North", 100.0, 80.0);
+    let mut upper = tiny_skia::Pixmap::new(200, 160).unwrap();
+    upper.fill(tiny_skia::Color::WHITE);
+    text::territory_caption(&mut upper, "NORTH", 100.0, 80.0);
+    assert_eq!(tile.data(), upper.data());
+    // The halo remains readable over white, and the top of the 32px
+    // caption frame is still bare map instead of an opaque rectangle.
+    assert!(tile.pixels().iter().any(|pixel| pixel.red() < 100));
+    assert!((70..130).all(|x| tile.pixel(x, 65).unwrap().red() == 255));
+
+    tile.fill(tiny_skia::Color::WHITE);
+    text::pin_caption(&mut tile, "Gate", 100.0, 80.0, 24.0);
+    // Radius 24, gap 16 and height 40 put the box above a 12px pointer.
+    assert!(tile.pixel(100, 14).unwrap().red() < 100);
+    assert!(tile.pixel(100, 45).unwrap().red() < 100);
+    assert!((52..160).all(|y| tile.pixel(100, y).unwrap().red() == 255));
 }
 
 #[test]
@@ -1001,7 +1150,9 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
         }
     }
     assert_eq!(output.get_pixel(450, 100).0, [255, 255, 255]);
-    assert!(output.get_pixel(450, 118)[2] != 0);
+    // A pin with room above it uses the same label placement as the map editor.
+    assert!(output.get_pixel(450, 58)[2] != 0);
+    assert_eq!(output.get_pixel(450, 130), source.get_pixel(450, 130));
     assert_eq!(output.get_pixel(480, 864).0, [16, 18, 24]);
     assert_ne!(output.get_pixel(479, 864).0, [16, 18, 24]);
 }

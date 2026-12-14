@@ -61,8 +61,12 @@ export function pinIconById(id: string): PinIcon {
   return PIN_ICONS.find((i) => i.id === id) ?? PIN_ICONS[0]!;
 }
 
-const DOT_SIZE = 14;
-const ICON_SIZE = 24;
+export const GLYPH_SIZE = 14;
+export const GLYPH_STROKE = 2.4;
+
+export function pinSize(icon: PinIcon): number {
+  return icon.Icon ? 24 : 14;
+}
 
 const svgCache = new Map<string, string>();
 
@@ -71,7 +75,9 @@ function iconSvg(icon: PinIcon): string {
   let svg = svgCache.get(icon.id);
   if (!svg) {
     const Icon = icon.Icon;
-    svg = renderToStaticMarkup(<Icon size={14} strokeWidth={2.4} />);
+    svg = renderToStaticMarkup(
+      <Icon size={GLYPH_SIZE} strokeWidth={GLYPH_STROKE} />,
+    );
     svgCache.set(icon.id, svg);
   }
   return svg;
@@ -95,9 +101,8 @@ export function pinMarker(
   ]
     .filter(Boolean)
     .join(" ");
-  const size = icon.Icon ? ICON_SIZE : DOT_SIZE;
   return {
     html: `<div class="${classes}" style="--pin:${color}">${iconSvg(icon)}</div>`,
-    size,
+    size: pinSize(icon),
   };
 }

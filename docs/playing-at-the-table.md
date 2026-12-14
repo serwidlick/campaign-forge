@@ -71,9 +71,9 @@ Connect up to eight TVs or projectors on the same network. Use the installed app
 
 1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.
 2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
-3. Choose **Preview** to see the scene as a picture. For longer text, make the handout the only visible item and choose **Preview as pages** instead.
+3. Choose **Preview** to see the scene as a picture. For a **Text only** TV or a long handout, make the clue or handout the only visible item and choose **Preview as pages**. A text clue can have up to 2,000 characters. Use plain text without links or file paths.
 4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
-5. For a paged handout, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
+5. To turn pages, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
 
 The paged handout shows plain text from the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
 
@@ -93,7 +93,9 @@ In **Interact**, drag to pan and scroll to zoom around the pointer. You can also
 - Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
 - Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
 
-New maps show shared details by default. Use **Shared pins, routes and territories** in the Inspector to change this. Existing scenes keep their saved setting. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. Maps with fog stay blocked until a safe reveal is available.
+New maps show shared details by default. Use **Shared pins, routes and territories** in the Inspector to change this. Existing scenes keep their saved setting.
+
+Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. Maps with fog stay blocked until a safe reveal is available.
 
 **If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
 
@@ -120,7 +122,9 @@ If a TV is slower than your edits, the host sends the latest view once the TV co
 
 If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
 
-Switching drafts closes the previous preview, even if both scenes use the same handout. If the artwork changes, preview it again. Handouts that would show their entire body still require a private preview and an explicit **Show**.
+Switching drafts closes the previous preview, even if both scenes use the same handout. If you replace artwork on disk during **Edit live**, preview the scene again before showing the new picture. Handouts that would show their entire body still require a private preview and an explicit **Show**.
+
+Saving a private revision can leave the original on just one TV. If a **Live only** warning appears, choose **Save as new scene** to keep the original before replacing the picture or disconnecting the TV. **Blank** sends the clear command immediately without waiting for a save.
 
 ### Clear or replace a display
 

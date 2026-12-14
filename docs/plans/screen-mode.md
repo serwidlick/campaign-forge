@@ -1,12 +1,14 @@
 # GM-controlled screen mode
 
-**Available on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097) · 14 December 2026 · [Roadmap item 20](../../ROADMAP.md#playing-together) · [Scenes](scenes.md)**
+**Core features on [development at `b151e5b`](https://github.com/serwidlick/campaign-forge/commit/b151e5b2fd149363a5a71ecaccb8af540092dda1) · 14 December 2026 · [Roadmap item 20](../../ROADMAP.md#playing-together) · [Scenes](scenes.md)**
 
 A GM can show a map, picture or clue on one TV while another keeps showing a letter. The [table guide](../playing-at-the-table.md#controlling-tvs-and-projectors) covers the controls. This plan records how the screens work, what to verify and which outputs remain planned.
 
 ## Available on development
 
 [PR #60](https://github.com/serwidlick/campaign-forge/pull/60) introduced multi-screen control. [PR #61](https://github.com/serwidlick/campaign-forge/pull/61) added the scene editor, media, live editing and the installed receiver. [PR #62](https://github.com/serwidlick/campaign-forge/pull/62) added layer backgrounds and improved preview, layout and live update handling.
+
+At `b151e5b`, **Preview as pages** in Scenes accepts handouts only. The changes described below add paged text clues, cancel pending live edits when the GM leaves and recheck artwork and last-copy warnings before an update can replace a picture.
 
 | Address                 | Purpose                                                                                                                            |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -16,7 +18,7 @@ A GM can show a map, picture or clue on one TV while another keeps showing a let
 
 - **Pair.** In **Scenes**, choose **Connect a screen**. While hosting, you can also open **Manage screens**. Scan the QR code, open the screen URL or select the table in the installed app. Keep the address scheme, port and any leading zeroes in the six-digit room code. Even a discoverable table requires the code. Check the screen number and matching phrase, then choose **Allow screen** within two minutes. The TV starts blank.
 - **Add screens.** Pair up to eight TVs one at a time. **Add screen** leaves existing displays alone. Pick a numbered TV or **All screens**. Only displays in the reviewed group receive the presentation. A replacement needs separate approval.
-- **Present text.** Choose **Go to scene editor** after pairing. Add a **Text** item for a clue or a **Handout** for a page shared with everyone. When the handout is the only visible item, **Preview as pages** offers plain text. Check the whole-body warning if the public heading is absent. Choose **Show**, then use **Previous** and **Next** in **Manage screens** for each TV. Page counts depend on the display size.
+- **Present text.** Choose **Go to scene editor** after pairing. Add a **Text** item for a clue or a **Handout** for a page shared with everyone. **Preview as pages** accepts one visible handout or one plain text clue of up to 2,000 characters. Check the whole-body warning if the handout's public heading is absent. Choose **Show**, then use **Previous** and **Next** in **Manage screens** for each TV. Page counts depend on the display size.
 - **Clear.** **Blank** clears the selected TV and **Blank all** clears every approved TV. Both keep pairings. **Disconnect** ends one pairing. **Replace screen** waits for the old display's clear receipt or permission expiry before reopening that slot. A warning about a possibly frozen TV stays visible until dismissed.
 
 ## Show a map or image directly
@@ -45,7 +47,7 @@ The [Rust scene renderer](../../src-tauri/src/table/share/scene.rs) handles both
 2. Flatten the visible layers onto an opaque background and encode a fresh PNG. A transparent item reveals lower public layers. Keep hidden pixels, source files, local paths, map geometry, page IDs and GM notes off the TV. Limit each scene to 16 items, each rendered picture to 10 MiB and concurrent host renders to two.
 3. Bind preview approval to the campaign, controller, exact paired devices, revisions, destination dimensions, sources and rendered content. Recheck before **Show**. A failed validation cannot publish a replacement. A preview for one TV cannot authorise a broadcast.
 4. The authenticated poll may carry the approved PNG directly. A receiver can also fetch it with the opaque frame reference and display credential. The receiver confirms the revision after decoding and before drawing. Keep credentials out of URLs and logs. Use `Cache-Control: no-store`, same-origin browser requests and `img-src blob:` for the TV. Release object URLs on clear, replacement or expiry.
-5. A compatible TV reports its dimensions. A **Text only** receiver can still display paged handouts. Reconnect or update incompatible TVs before sending pictures to the group. Resizing fits the approved frame within the new bounds without requesting additional source pixels.
+5. A compatible TV reports its dimensions. If any selected TV is **Text only**, use paged text for the group. Reconnect or update incompatible TVs before sending pictures to the group. Resizing fits the approved frame within the new bounds without requesting additional source pixels.
 
 ## Pairing and access
 
@@ -73,7 +75,11 @@ Cancel a timed-out **Show** before treating a status read as confirmation. A lat
 
 ## Delivery and acceptance
 
-The first four rows cover regression and device checks for existing features. Physical LAN tests still need real displays. The final two rows describe future milestones.
+The first four rows cover regression and device checks for existing features. The final two rows describe future milestones.
+
+**Open device checks.** Run the [two-TV walkthrough](scenes.md#one-evening-at-the-table) on a LAN with a browser and the installed Android TV app. Drop Wi-Fi on one TV during a live edit. Verify that it clears on expiry, the other TV keeps its confirmed picture and queued edits stay private. Reconnect and check the new state before resuming live edits.
+
+**Regression checks.** Close **Manage screens** while **Edit live** is loading and confirm that a late response leaves the draft private. Replace a map image on disk before the next live edit and require a fresh preview. Save a new layout privately and verify the original can be saved from the last TV before replacement. Test paged clues with mixed display capabilities and confirm that editing the clue invalidates approval.
 
 | Milestone                | Evidence required                                                                                                                                                                                                                                                                              |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

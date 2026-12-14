@@ -248,7 +248,7 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
                 "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
             }))
             .unwrap(),
-            variant: None,
+            saved: true.into(),
             digest: String::new(),
             png: Bytes::new(),
         })),

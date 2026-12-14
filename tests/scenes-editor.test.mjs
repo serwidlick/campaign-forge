@@ -15,7 +15,7 @@ const {
   edit,
   moveLayer,
   openDraft,
-  pagedHandout,
+  pagedSource,
   pan,
   playOrder,
   previewRevision,
@@ -60,27 +60,43 @@ test("live comparisons ignore private metadata but detect public geometry, crops
   assert.equal(samePicture(a, { ...a, items: [map] }), false);
 });
 
-test("only a single visible, public handout offers paged presentation from Scenes", () => {
+test("a paged handout must be public and the only visible layer", () => {
   const scene = { ...newScene(), items: [newItem("handout", "door")] };
   const page = { id: "door", name: "Door", shared: true };
   const sources = catalog([page], []);
-  assert.equal(pagedHandout(scene, sources), "door");
+  assert.deepEqual(pagedSource(scene, sources), { id: "door" });
   for (const audience of [null, "p", ["p"], [""], [0]]) {
     assert.equal(
-      pagedHandout(scene, catalog([{ ...page, audience }], [])),
+      pagedSource(scene, catalog([{ ...page, audience }], [])),
       undefined,
     );
   }
   assert.equal(
-    pagedHandout(scene, catalog([{ ...page, shared: false }], [])),
+    pagedSource(scene, catalog([{ ...page, shared: false }], [])),
     undefined,
   );
   scene.items.push(newItem("text"));
-  assert.equal(pagedHandout(scene, sources), undefined);
+  assert.equal(pagedSource(scene, sources), undefined);
   scene.items[1].hidden = true;
-  assert.equal(pagedHandout(scene, sources), "door");
+  assert.deepEqual(pagedSource(scene, sources), { id: "door" });
   scene.items[0].hidden = true;
-  assert.equal(pagedHandout(scene, sources), undefined);
+  assert.equal(pagedSource(scene, sources), undefined);
+});
+
+test("paged text accepts one visible clue within the host's Unicode character limit", () => {
+  const sources = catalog([], []);
+  const clue = { ...newItem("text"), text: "  Look up!  " };
+  const hidden = { ...newItem("text"), text: "The secret", hidden: true };
+  const source = (...items) => pagedSource({ ...newScene(), items }, sources);
+  assert.deepEqual(source(hidden, clue), { message: "Look up!" });
+  assert.equal(source(hidden), undefined);
+  assert.equal(source(clue, clue), undefined);
+  assert.equal(source(clue, newItem("map", "town")), undefined);
+  const message = "🌙".repeat(2000);
+  assert.deepEqual(source({ ...clue, text: message }), { message });
+  for (const text of [undefined, "", "  \n ", message + "!"]) {
+    assert.equal(source({ ...clue, text }), undefined);
+  }
 });
 
 // Mount a hook or a renderless inspector with React's real state and layout
@@ -153,7 +169,7 @@ test("a pending pages preview belongs to one draft, even when two drafts use the
   const render = await mount(
     t,
     ({ scene = first }) => {
-      preview = useScenePreview(controller, scene, library, "door");
+      preview = useScenePreview(controller, scene, library, { id: "door" });
     },
     async () => {
       ({ useScenePreview } = await loadModule(
@@ -180,6 +196,96 @@ test("a pending pages preview belongs to one draft, even when two drafts use the
   await render({ scene: first });
   assert.equal(controller.state.getState().preview, null);
   await render({ scene: second });
+  assert.equal(preview.frame, undefined);
+});
+
+test("mixed displays can show a clue only with the proof for the current draft", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const status = {
+    epoch: "host",
+    target: 0,
+    revision: 9,
+    display: "blank",
+    screens: [
+      { target: 1, phase: "connected" },
+      { target: 2, phase: "connected", dimensions: [1920, 1080] },
+    ],
+  };
+  const calls = [];
+  const controller = createScreenController(
+    async (request) => {
+      if (request.action === "status")
+        return { ...status, target: request.target ?? 1 };
+      calls.push(request);
+      if (request.action === "show") return { ...status, revision: 10 };
+      if (request.message.includes("<")) throw new Error("Use plain text.");
+      return {
+        ...status,
+        preview: {
+          proof: "reviewed",
+          title: "Quick message",
+          text: request.message,
+        },
+      };
+    },
+    async () => true,
+  );
+  await controller.poll();
+  await controller.select(controller.state.getState().status, 0);
+  const version = { epoch: status.epoch, target: 0, revision: status.revision };
+  const library = { scenes: [], media: [] };
+  const sources = catalog([], []);
+  const clue = (text) => ({
+    ...newScene(),
+    notes: "GM only",
+    items: [
+      { ...newItem("text"), text },
+      { ...newItem("text"), hidden: true, text: "Private" },
+    ],
+  });
+  const first = clue("Wait here");
+  let useScenePreview, preview;
+  const render = await mount(
+    t,
+    ({ scene = first }) => {
+      preview = useScenePreview(
+        controller,
+        scene,
+        library,
+        pagedSource(scene, sources),
+      );
+    },
+    async () => {
+      ({ useScenePreview } = await loadModule(
+        "/src/features/scenes/use-scene-preview.ts",
+      ));
+    },
+  );
+  await act(() => preview.request(status, true));
+  assert.deepEqual(calls, [
+    { ...version, action: "preview", message: "Wait here" },
+  ]);
+  assert.equal(preview.pages.text, "Wait here");
+  await render({ scene: clue("<em>Wait</em>") });
+  assert.equal(controller.state.getState().preview, null);
+  await act(() => preview.request(status, true));
+  assert.equal(preview.pages, null);
+  assert.equal(controller.state.getState().preview, null);
+  await render({ scene: clue("Go now") });
+  await act(() => preview.request(status, true));
+  const approved = preview.pages;
+  assert.equal(approved.text, "Go now");
+  await act(async () => {
+    await controller.run(status, { action: "show" });
+  });
+  assert.deepEqual(calls.at(-1), {
+    ...version,
+    action: "show",
+    message: "Go now",
+    proof: approved.proof,
+  });
   assert.equal(preview.frame, undefined);
 });
 

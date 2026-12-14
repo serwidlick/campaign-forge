@@ -1,7 +1,7 @@
 import { portraitOf } from "@/features/images/portrait-model";
 import { readMap } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
-import type { ElementSummary } from "@/lib/types";
+import type { ElementSummary, PagedScreenSource } from "@/lib/types";
 
 export type Rect = [number, number, number, number];
 export type Kind = "map" | "portrait" | "image" | "handout" | "text";
@@ -288,13 +288,25 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
   return sources;
 }
 
-// Paged output replaces the entire picture with one public handout.
-// Don't silently drop any other visible layers.
-export function pagedHandout(scene: Scene, sources: Sources) {
+// Pages replace the whole picture. Never flatten several items into a clue
+// or include hidden layers, scene metadata or GM notes in a text request.
+export function pagedSource(
+  scene: Scene,
+  sources: Sources,
+): PagedScreenSource | undefined {
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
-  if (visible.length !== 1 || item?.kind !== "handout") return;
-  return sources.handout.find((s) => s.id === item.sourceId && s.available)?.id;
+  if (visible.length !== 1 || !item) return;
+  if (item.kind === "text") {
+    const message = item.text?.trim();
+    // Match the host's Unicode character count. The host checks plain text.
+    if (message && Array.from(message).length <= 2000) return { message };
+  } else if (item.kind === "handout") {
+    const page = sources.handout.find(
+      (s) => s.id === item.sourceId && s.available,
+    );
+    if (page) return { id: page.id };
+  }
 }
 
 export function describe(item: SceneItem, sources: Sources) {

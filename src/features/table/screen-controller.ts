@@ -110,6 +110,28 @@ export function screenAudience(status: ScreenStatus | null) {
   return { screens, targets };
 }
 
+// Send a disconnect acknowledgement only for a copy the GM was warned about.
+export function lastLiveCopies(status: ScreenStatus) {
+  const { screens, targets } = screenAudience(status);
+  // A duplicate still painting can't supply a recoverable scene. Prefer a
+  // confirmed screen for each layout and skip any with a confirmed spare.
+  const lost = new Map<string, ScreenSummary>();
+  for (const screen of targets) {
+    if (!screen.variant) continue;
+    if (lost.get(screen.variant)?.display !== "showing")
+      lost.set(screen.variant, screen);
+  }
+  for (const screen of screens) {
+    if (
+      screen.variant &&
+      screen.display === "showing" &&
+      !targets.includes(screen)
+    )
+      lost.delete(screen.variant);
+  }
+  return [...lost.values()];
+}
+
 export type ScreenReceipt = { epoch: string; targets: ScreenSummary[] };
 
 // The same unsaved layout can survive on a different TV after a group
@@ -211,6 +233,7 @@ export function createScreenController(
   let polling = false;
   let replacing = false;
   let previewing: ScreenSource | undefined;
+  let cancelEntry: (() => void) | undefined;
   let queued: Scene | null = null;
   let cancelShow: Extract<ScreenRequest, { action: "cancelShow" }> | null =
     null;
@@ -385,6 +408,7 @@ export function createScreenController(
 
   function invalidate() {
     generation++;
+    cancelEntry?.();
     polling = false;
     replacing = false;
     previewing = undefined;
@@ -404,6 +428,7 @@ export function createScreenController(
   }
 
   function closePanel() {
+    cancelEntry?.();
     replacing = false;
     if (
       state.getState().busy === "preview" ||
@@ -458,6 +483,9 @@ export function createScreenController(
         };
       } else if (action === "page") {
         command = { ...version, action, page: intent.page };
+      } else if (action === "disconnect") {
+        const copy = lastLiveCopies(seen)[0]?.variant;
+        command = { ...version, action, ...(copy && { proof: copy }) };
       } else {
         command = { ...version, action };
       }
@@ -548,23 +576,36 @@ export function createScreenController(
         (!protect || hasLiveCopy(status, protect))
       );
     }
-    if (!current()) return;
-    // A save or discard decision can take arbitrarily long. Ask first, then
-    // fetch a fresh, confirmed frame for the exact destination the GM chose.
-    const open = await prepare();
-    if (!open) return;
-    if (!current())
-      throw new Error("The screen changed. Choose Edit live again.");
-    const timer = watchdog();
+    if (!current() || cancelEntry) return;
+    // Entry isn't a screen command. Keep polling and allow Manage screens
+    // to cancel it immediately, even during a save or a slow host read.
+    let cancelled = false;
+    const interrupted = new Promise<undefined>((resolve) => {
+      cancelEntry = () => {
+        cancelled = true;
+        cancelEntry = undefined;
+        resolve(undefined);
+      };
+    });
+    let timer: ReturnType<typeof watchdog> | undefined;
     try {
-      const reply = await timer.wait(
-        send({
-          action: "editLive",
-          epoch: seen.epoch,
-          target: seen.target,
-          revision: seen.revision,
-        }),
-      );
+      const open = await Promise.race([prepare(), interrupted]);
+      if (cancelled || !open) return;
+      if (!current())
+        throw new Error("The screen changed. Choose Edit live again.");
+      timer = watchdog();
+      const reply = await Promise.race([
+        timer.wait(
+          send({
+            action: "editLive",
+            epoch: seen.epoch,
+            target: seen.target,
+            revision: seen.revision,
+          }),
+        ),
+        interrupted,
+      ]);
+      if (cancelled || !reply) return;
       if (
         !current() ||
         !sameRevision(seen, reply) ||
@@ -597,11 +638,13 @@ export function createScreenController(
       });
       return reply.live;
     } finally {
-      timer.stop();
+      if (!cancelled) cancelEntry = undefined;
+      timer?.stop();
     }
   }
 
   function stopLive(origin?: Scene) {
+    if (!origin) cancelEntry?.();
     const { liveEdit, busy } = state.getState();
     if (!liveEdit || (origin && liveEdit.origin !== origin)) return;
     invalidate();
