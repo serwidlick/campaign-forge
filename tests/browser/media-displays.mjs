@@ -8,7 +8,7 @@ import { screenClient } from "./screen-client.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { scene, origin } = input;
-const { status, send, connect } = screenClient(input, 3);
+const { status, send, connect, receipt } = screenClient(input, 3);
 const browser = await launchBrowser();
 const errors = [];
 const transfers = [[], []];
@@ -156,7 +156,7 @@ try {
         (el) => !el.paused && el.currentTime > 12.4,
       ),
     );
-  await control("stop");
+  await send("stopAudio", 0);
   await a.waitForFunction(() =>
     [...window.sounds].every((el) => el.paused && !el.src),
   );
@@ -176,14 +176,74 @@ try {
       "no decoder restart during redraw",
     );
   }
+  await control("pause");
+  await both("paused");
+  await control("play");
+  await both("playing");
+  await control("restart");
+  await both("playing");
+  for (const page of pages) {
+    await page.waitForFunction(() => {
+      const film = document.querySelector("#film video");
+      return film && !film.paused && film.currentTime < 8;
+    });
+    assert.ok(
+      await page.evaluate(() => [...window.sounds].every((el) => !el.src)),
+    );
+  }
+  await control("resumeAudio");
+  await a.waitForFunction(() =>
+    [...window.sounds].some((el) => !el.paused && el.currentTime > 0.3),
+  );
+  assert.equal(await b.evaluate(() => window.sounds.size), 0);
   await send("blank", 0);
   for (const page of pages)
     await page.waitForFunction(() =>
       [...window.movies].every((v) => v.paused && !v.src),
     );
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  const show = async (routing) => {
+    const input = { scene, routing };
+    const preview = await send("preview", 0, input);
+    await send("show", 0, { ...input, proof: preview.preview.proof }, preview);
+  };
+  await show(payload.routing);
+  await both("playing");
+  for (const page of pages) {
+    await page.evaluate(() => {
+      const film = document.getElementById("film");
+      window.previous = film.querySelector("video");
+      window.gap = false;
+      window.observer = new MutationObserver(() => {
+        if (film.hidden || !film.querySelector("video")) window.gap = true;
+      });
+      window.observer.observe(film, { childList: true, attributes: true });
+    });
+  }
+  await show(payload.routing);
+  for (const page of pages) {
+    await page.waitForFunction(() => {
+      const movie = document.querySelector("#film video");
+      return movie && movie !== window.previous && !movie.paused;
+    });
+    assert.ok(
+      await page.evaluate(() => {
+        window.observer.disconnect();
+        return !window.gap && !window.previous.src;
+      }),
+      "Swap movies without hiding the previous frame before paint",
+    );
+  }
+  await both("playing");
+  await show({ poster: true });
+  for (const target of [1, 2]) {
+    const state = await receipt(target, "showing");
+    assert.equal(state.liveEligibility, "poster");
+  }
+  await send("blank", 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Two displays decoded H.264. Only Screen 1 fetched and played AAC. The sources survived a live map redraw, pause, seek and resume. Stop removed audio and Blank closed both videos.",
+    "Two displays decoded H.264, only Screen 1 played AAC. Map redraw, seek, silent pause/play/restart, explicit audio resume, Blank, gapless film replacement and poster eligibility passed.",
   );
 } finally {
   await browser.close();

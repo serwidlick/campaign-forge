@@ -162,8 +162,8 @@ test("opening another TV checks the last live copy before the next status poll",
   }
 });
 
-test("legacy and whole-body screens offer read-only recovery without entering live", async () => {
-  for (const state of [undefined, "wholeBody"]) {
+test("legacy, whole-body and poster screens allow recovery without entering live", async () => {
+  for (const state of [undefined, "wholeBody", "poster"]) {
     const commands = [];
     const status = {
       target: 1,
@@ -193,12 +193,40 @@ test("legacy and whole-body screens offer read-only recovery without entering li
     controller.state.setState({ status });
     await assert.rejects(
       controller.startLive(status, async () => () => true),
-      /whole body|update the table host/i,
+      state === "poster"
+        ? /first frame only/i
+        : /whole body|update the table host/i,
     );
     assert.equal(await controller.live(status, status.screens[0]), original);
     assert.deepEqual(commands, [state ? "readLive" : "editLive"]);
     assert.equal(controller.state.getState().liveEdit, null);
   }
+});
+
+test("a pending media switch keeps the previous confirmation until the new picture arrives", async () => {
+  const { displayRows, onScreens } = await loadModule(
+    "/src/features/scenes/display-status.ts",
+  );
+  const { controller, snapshot, commands } = await host();
+  const status = snapshot();
+  const next = { id: "proposal", sceneId: "dock", name: "The dock" };
+  for (const [index, screen] of status.screens.entries()) {
+    screen.title = "Inn";
+    screen.pendingPlayback = { ...next, status: index ? "ready" : "buffering" };
+  }
+  const rows = displayRows(status);
+  assert.equal(rows[0].confirmed, "Inn");
+  assert.equal(rows[0].pendingCue, "Buffering · The dock");
+  assert.equal(rows[1].pendingCue, "Ready · The dock");
+  assert.equal(onScreens(rows, "inn"), "Screen 1, Screen 2");
+  assert.equal(onScreens(rows, "dock"), "");
+  assert.equal(displayRows(status, true)[0].pendingCue, undefined);
+  controller.state.setState({ status });
+  await assert.rejects(
+    controller.startLive(status, async () => () => true),
+    /wait for the scene switch/i,
+  );
+  assert.ok(!commands.some((c) => c.action === "editLive"));
 });
 
 test("status rows distinguish two copies, tentative frames and a replacement pairing", async () => {

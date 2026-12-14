@@ -397,6 +397,7 @@ if (params.has("mix")) {
     manual: false,
     name: "Inn theme",
   };
+  const film = { ...effect, id: "film", name: "The view", kind: "video" };
   seats = seats.map((s) => ({
     ...s,
     calibration: { muted: false, volume: 1, delayMs: 0 },
@@ -416,7 +417,14 @@ if (params.has("mix")) {
       duck: false,
       controller: null,
       groups: {},
-      tracks: s.target === 1 ? [effect] : [effect, music],
+      tracks: params.has("film")
+        ? s.target === 1
+          ? [film, effect]
+          : [film]
+        : s.target === 1
+          ? [effect]
+          : [effect, music],
+      hasAudio: !params.has("film") || s.target === 1,
     },
   }));
 }
@@ -433,6 +441,12 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (params.has("mix") && cmd.action === "stopAudio") {
+      seats = seats.map((s) => ({
+        ...s,
+        playback: { ...s.playback, stopped: true, seq: s.playback.seq + 1 },
+      }));
+    }
     if (params.has("mix") && cmd.action === "playback") {
       const control = cmd.playback;
       seats = seats.map((s) => {
@@ -441,7 +455,15 @@ const controller = (window.controller = createScreenController(
           throw Error("Stale command");
         return {
           ...s,
-          playback: { ...s.playback, seq: s.playback.seq + 1 },
+          playback: {
+            ...s.playback,
+            seq: s.playback.seq + 1,
+            ...(params.has("film") && {
+              ...(control.op === "pause" && { paused: true }),
+              ...(control.op === "play" && { paused: false }),
+              ...(control.op === "resumeAudio" && { stopped: false }),
+            }),
+          },
           calibration:
             control.op === "calibrate"
               ? {

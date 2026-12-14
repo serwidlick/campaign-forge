@@ -258,7 +258,80 @@ async function presentFilm(id, fit, end = "hold", paused = true) {
   });
 }
 
+async function switchFilm(id, { hold = true, lease } = {}) {
+  await page.evaluate((id) => {
+    window.proposal = { ...program, id, seq: 1, startMs: 0 };
+    sync(compact(program), proposal);
+  }, id);
+  await page.waitForFunction(
+    () => receiver.report().pending?.status === "ready",
+  );
+  await page.evaluate(
+    ({ hold, lease }) => {
+      if (lease) sync(compact(program), compact(proposal), null, null, lease);
+      window.outgoing = document.querySelector("#film video");
+      const oldId = program.id;
+      program = { ...proposal, seq: 2, startMs: Date.now() + 250 };
+      sync(program, null, null, hold ? oldId : undefined);
+    },
+    { hold, lease },
+  );
+}
+
+async function checkCut() {
+  await presentFilm("first", "contain", "hold", false);
+  await switchFilm("second");
+  const held = () =>
+    page.evaluate(
+      () =>
+        outgoing.isConnected &&
+        outgoing.paused &&
+        outgoing.readyState >= 2 &&
+        !document.getElementById("film").hidden,
+    );
+  assert.ok(await held(), "Keep the old frame on commit");
+  await verifyOverlay("contain", "red");
+  await page.evaluate(() => receiver.beforePaint(new AbortController().signal));
+  assert.ok(await held(), "Keep it through the wait for frame confirmation");
+  await page.evaluate(() => paint());
+  assert.ok(
+    await page.evaluate(
+      () => !outgoing.isConnected && !outgoing.src && receiver.hasVideo(),
+    ),
+    "Release the previous decoder on paint",
+  );
+  await verifyOverlay("contain", "red");
+  await switchFilm("third");
+  assert.ok(await held());
+  await page.evaluate(() => sync(null, null));
+  assert.ok(
+    await page.evaluate(
+      () =>
+        !outgoing.src && !receiver.hasVideo() && players.every((el) => !el.src),
+    ),
+    "Blank immediately releases both decoders",
+  );
+  await presentFilm("fourth", "contain");
+  await switchFilm("fifth", { hold: false });
+  assert.ok(
+    await page.evaluate(() => !outgoing.src && !receiver.hasVideo()),
+    "An unapproved previous frame cannot survive a cut",
+  );
+  await page.evaluate(() => sync(null, null));
+  await presentFilm("expiring", "contain");
+  await switchFilm("delayed", { lease: 300 });
+  assert.ok(await held());
+  await page.waitForFunction(() => !outgoing.src && !receiver.hasVideo());
+  assert.equal(
+    await page.evaluate(() => receiver.report().current.id),
+    "delayed",
+    "The old lease expires even when the next movie has a fresh lease",
+  );
+  await page.evaluate(() => sync(null, null));
+}
+
 async function checkVideo() {
+  await checkCut();
   const film = page.locator("#film video");
   for (const fit of ["cover", "contain"]) {
     await presentFilm("test-" + fit, fit);
@@ -406,14 +479,20 @@ try {
         startMs: 0,
         tracks: [music, ambience, film],
       };
-      window.sync = (current, pending, tailId) =>
+      window.sync = (current, pending, tailId, holdVideoId, lease = 15000) =>
         receiver.sync(
           {
             state: current ? "present" : "blank",
-            playback: { current, pending, nowMs: Date.now(), tailId },
+            playback: {
+              current,
+              pending,
+              nowMs: Date.now(),
+              tailId,
+              holdVideoId,
+            },
           },
           "paired",
-          performance.now() + 15000,
+          performance.now() + lease,
         );
       window.compact = (p) => ({
         ...p,

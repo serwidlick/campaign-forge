@@ -27,6 +27,7 @@ export async function checkSound(first, second, { status, send, receipt }) {
         window.clip = this;
         if (window.blockNext) {
           window.blockNext = false;
+          window.blockedAt = performance.now();
           return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
         }
         this.addEventListener(
@@ -102,7 +103,11 @@ export async function checkSound(first, second, { status, send, receipt }) {
     });
     await send("testSound", 2);
     await expectSound(2, "blocked");
-    await delay(4000);
+    // The GM learns about the block on a later poll. Count the four
+    // seconds from the TV's attempted start, while the clip is still live.
+    await second.waitForFunction(
+      () => performance.now() - window.blockedAt >= 4000,
+    );
     assert.deepEqual(segments[1], [0, 1, 2]);
     await second.getByRole("button", { name: "Enable sound" }).click();
     await expectSound(2, "playing");

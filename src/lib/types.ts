@@ -434,6 +434,7 @@ export interface PlaybackControl {
     | "seek"
     | "retry"
     | "stop"
+    | "resumeAudio"
     | "takeover"
     | "cancel"
     | "calibrate"
@@ -464,6 +465,7 @@ export interface Playback {
   status: string;
   paused: boolean;
   stopped: boolean;
+  hasAudio?: boolean;
   interrupted: boolean;
   positionMs: number;
   seekMaxMs: number;
@@ -528,7 +530,12 @@ export type ScreenRequest = { target?: number } & (
 export interface ScreenSummary {
   mediaShow?: string;
   playback?: Playback;
-  pendingPlayback?: { id: string; name: string; status: string };
+  pendingPlayback?: {
+    id: string;
+    sceneId?: string;
+    name: string;
+    status: string;
+  };
   playbackError?: string;
   mediaCapabilities?: {
     audio: boolean;
@@ -557,7 +564,7 @@ export interface ScreenSummary {
     title: string | null;
     variant: string | null;
   } | null;
-  liveEligibility?: "ready" | "wholeBody" | null;
+  liveEligibility?: "ready" | "wholeBody" | "poster" | null;
   dimensions?: [number, number] | null;
   sceneId?: string | null;
   variant?: string | null;

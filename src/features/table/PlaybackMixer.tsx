@@ -63,12 +63,20 @@ export function PlaybackMixer({
 }) {
   const mix = mixes[0];
   if (!mix) return null;
-  const channels = mix.tracks.filter((t) =>
+  const speakers = mixes.filter((m) => m.hasAudio !== false);
+  const common = mix.tracks.filter((t) =>
     mixes.every((m) => m.tracks.some((v) => v.id === t.id)),
   );
-  const cues = channels.filter((t) => t.manual || t.kind === "effect");
+  const video = common.some((t) => t.kind === "video");
+  const channels = speakers.length ? common : [];
+  const cues = common.filter((t) => t.manual || t.kind === "effect");
   const interrupted = mixes.some((m) => m.interrupted);
-  const paused = mixes.some((m) => m.paused || m.stopped);
+  // Stop audio leaves a film running. Only an explicit Resume audio can
+  // restore its soundtrack, even if the GM pauses or restarts the picture.
+  const stopped = speakers.some((m) => m.stopped);
+  const paused = mixes.some((m) => m.paused) || (!video && stopped);
+  const cueDisabled = (kind: string) =>
+    paused || interrupted || (stopped && kind !== "video");
   const total = Math.min(...mixes.map((m) => m.seekMaxMs));
   const flag = (
     op: "mute" | "solo" | "duck",
@@ -89,17 +97,10 @@ export function PlaybackMixer({
     <section
       className="space-y-4"
       onKeyDown={(event) => {
-        if (
-          event.repeat ||
-          !event.altKey ||
-          event.ctrlKey ||
-          event.metaKey ||
-          paused ||
-          interrupted
-        )
+        if (event.repeat || !event.altKey || event.ctrlKey || event.metaKey)
           return;
         const cue = cues[Number(event.key) - 1];
-        if (cue) {
+        if (cue && !cueDisabled(cue.kind)) {
           event.preventDefault();
           send({ op: "trigger", trackId: cue.id });
         }
@@ -125,14 +126,25 @@ export function PlaybackMixer({
             >
               Restart
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => send({ op: "stop" })}
-            >
-              Stop audio
-            </Button>
-            {flag("duck", "Duck music", mix.duck)}
+            {speakers.some((m) => !m.stopped) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => send({ op: "stop" })}
+              >
+                Stop audio
+              </Button>
+            )}
+            {video && stopped && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => send({ op: "resumeAudio" })}
+              >
+                Resume audio
+              </Button>
+            )}
+            {!!speakers.length && flag("duck", "Duck music", mix.duck)}
           </>
         )}
         <Button
@@ -154,18 +166,20 @@ export function PlaybackMixer({
             unit=" s"
             commit={(s) => send({ op: "seek", value: Math.round(s * 1000) })}
           />
-          <Slider
-            label="Master"
-            value={100 * mix.master}
-            commit={(v) => send({ op: "level", value: v / 100 })}
-          />
+          {!!speakers.length && (
+            <Slider
+              label="Master"
+              value={100 * mix.master}
+              commit={(v) => send({ op: "level", value: v / 100 })}
+            />
+          )}
           {!!cues.length && (
             <div className="flex flex-wrap gap-2">
               {cues.map((t, i) => (
                 <Button
                   key={t.id}
                   size="sm"
-                  disabled={paused}
+                  disabled={cueDisabled(t.kind)}
                   onClick={() => send({ op: "trigger", trackId: t.id })}
                 >
                   {t.name}
@@ -174,7 +188,7 @@ export function PlaybackMixer({
               ))}
             </div>
           )}
-          {channels.length !== mix.tracks.length ||
+          {!!speakers.length &&
           mixes.some((m) => m.tracks.length !== channels.length) ? (
             <p className="text-xs text-ink-300">
               Select an individual screen to adjust tracks routed to fewer

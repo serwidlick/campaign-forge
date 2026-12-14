@@ -1,6 +1,6 @@
 # Scenes from preparation to play
 
-**Implemented in this checkout · Device checks open · 14 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+**Implemented on development · Device checks open · 14 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
 
 A GM should be able to prepare the next scene while two displays show different pictures, change one display deliberately and recover the previous layout if a connection fails. Start with the risk of losing the only unsaved copy. Keep the existing editor and host.
 
@@ -29,7 +29,7 @@ The [two-TV LAN walkthrough](screen-mode.md#delivery-and-acceptance), installed 
 
 The 14 December review used the editor with sample content and simulated receivers. It reproduced a draft protection gap, a third layer after dropping onto a two-slot template, and an empty live text tile covering 36% of the canvas. At 390 px wide, adding that text hid the canvas. The 285 passing frontend tests at the time did not catch these cases. Physical TV latency has not been measured.
 
-These phases extend the [original delivery milestones](scenes.md#delivery-and-acceptance). The starting point records the review before the changes in this checkout.
+These phases extend the [original delivery milestones](scenes.md#delivery-and-acceptance). The starting point records the original review before implementation.
 
 | Phase                                        | Outcome for the GM                                       | Dependency                                                     |
 | -------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
@@ -112,7 +112,7 @@ Start with visibility and recovery. Ship larger editing tools independently.
 
 ### Recover deleted scenes
 
-- Implement a dedicated `scenes/.trash/` handler. The [element trash](../../src-tauri/src/storage/trash.rs) restores into a different index. Move the exact Markdown file without overwriting another entry. Restore its original IDs, refuse collisions and show missing media as repairable slots. Trash does not duplicate or reserve source assets.
+- Implement a dedicated `scenes/.trash/` handler. The [element trash](../../src-tauri/src/storage/trash.rs) restores into a different index. Move the exact Markdown file without overwriting another entry. Restore its original IDs, refuse collisions and show missing media as repairable slots. Trash keeps the references without copying source files. [Media storage](../../src-tauri/src/storage/scenes/mix.rs) protects referenced clips and cuts from deletion while a scene is recoverable.
 - Trash protects only the disk revision. Before deletion identify unsaved private edits and every distinct last live copy affected. Offer **Save as new scene**, **Discard** or **Stay** for each. A failed save or changed set cancels deletion.
 - The [host](../../src-tauri/src/table/server/screen/media.rs) reserves the confirmed revisions until the disk operation succeeds. Revalidate the file revision, GM authority and confirmed variants before committing the move. Reserve the affected revisions during the move so a racing update cannot reinstall a deleted layout. Never hold a display lock during disk I/O or block emergency clearing. Do not clear just because deletion started. On failure release the reservation and keep the file, draft and still-authorised copies recoverable. Never restore revoked output. On success clear affected screens, invalidate previews and leave playlist entries repairable. Restoring a scene never republishes it.
 

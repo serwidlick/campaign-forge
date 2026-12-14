@@ -280,6 +280,64 @@ async fn separate_shows_of_the_same_scene_never_share_transport_or_seek_sequence
 }
 
 #[tokio::test]
+async fn regrouping_music_continues_only_a_shared_position() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let (id, cut, _) = clips::test_playback_clip(&state);
+    let mut scene = save_mix(&state, &id, &cut);
+    scene["tracks"][0]["continueOnShow"] = json!(true);
+    let screens = [connect(&table, 1).await, connect(&table, 2).await];
+    let mut active = [
+        begin(&table, &screens[0], &scene, 1).await,
+        begin(&table, &screens[1], &scene, 2).await,
+    ];
+    for (positions, expected) in [([100, 300], 0), ([200, 200], 200)] {
+        // Freeze each independent timeline before seeking so the result
+        // doesn't depend on how long a particular CI host takes to render.
+        for (i, program) in active.iter_mut().enumerate() {
+            for op in ["pause", "seek"] {
+                let reply = command(host, json!({"action":"playback","target":i+1,
+                    "playback":{"op":op,"id":program["id"],"seq":program["seq"],"value":positions[i]}}))
+                    .await.unwrap();
+                *program = reply["playback"].clone();
+            }
+        }
+        let pending = command(host, review(&table, &scene, 0, 0).await)
+            .await
+            .unwrap();
+        for screen in pending["screens"].as_array().unwrap() {
+            assert_eq!(screen["pendingPlayback"]["sceneId"], scene["id"]);
+        }
+        let first = poll(
+            &table,
+            &screens[0],
+            report(&active[0], "paused"),
+            Value::Null,
+        )
+        .await;
+        let next = &first["playback"]["pending"];
+        let ready = |i: usize| {
+            poll(
+                &table,
+                &screens[i],
+                report(&active[i], "paused"),
+                report(next, "ready"),
+            )
+        };
+        ready(0).await;
+        let b = ready(1).await;
+        let a = ready(0).await;
+        active = [a, b].map(|frame| frame["playback"]["current"].clone());
+        for program in &active {
+            assert_eq!(program["id"], next["id"]);
+            assert_eq!(program["tracks"][0]["offsetMs"], expected);
+        }
+    }
+    table.close().await;
+}
+
+#[tokio::test]
 async fn interrupted_while_adjusting_a_speaker_requires_a_deliberate_retry() {
     let table = plain_table().await;
     let host = &table.served;

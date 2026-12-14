@@ -122,6 +122,10 @@ impl Program {
         })
     }
 
+    pub fn has_video(&self) -> bool {
+        self.voices.iter().any(|v| v.visual)
+    }
+
     pub fn observe(&mut self, report: Option<&Report>, connected: bool) {
         if self.interrupted {
             return;
@@ -190,6 +194,7 @@ impl Program {
             })
             .collect();
         json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
+            "hasAudio":self.voices.iter().any(|v| !v.visual),
             "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
             "positionMs":self.elapsed(clock()),"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
             "controller":self.controller.as_ref().map(|c|&c.player)})

@@ -196,8 +196,14 @@ export function openStream(window, track, request, fail) {
   );
   player.addEventListener("error", error, { signal });
   player.src = url;
+  function freeze() {
+    lifetime.abort();
+    transfer?.abort();
+    player.pause();
+  }
   return {
     player,
+    freeze,
     seek(ms) {
       const jump = ms < desired - 25 || ms - desired > 500;
       desired = ms;
@@ -212,9 +218,7 @@ export function openStream(window, track, request, fail) {
       pump();
     },
     close() {
-      lifetime.abort();
-      transfer?.abort();
-      player.pause();
+      freeze();
       player.removeAttribute("src");
       player.load();
       window.URL.revokeObjectURL(url);

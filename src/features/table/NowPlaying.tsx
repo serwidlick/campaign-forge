@@ -7,6 +7,7 @@ import type { PlaybackControl, ScreenStatus, ScreenSummary } from "@/lib/types";
 import { errorMessage } from "@/lib/tauri";
 import { PlaybackMixer, Slider } from "./PlaybackMixer";
 import type { createScreenController } from "./screen-controller";
+import { pendingCue } from "./screen-status";
 
 type Controller = ReturnType<typeof createScreenController>;
 type Props = {
@@ -178,13 +179,15 @@ export function NowPlaying({ controller }: { controller: Controller }) {
                   {s.playback && (
                     <p className="break-words">
                       {s.playback.name} · {s.playback.status}
-                      {s.playback.stopped ? " · audio stopped" : ""}
+                      {s.playback.stopped && s.playback.hasAudio !== false
+                        ? " · audio stopped"
+                        : ""}
                     </p>
                   )}
                   {s.pendingPlayback && (
                     <>
-                      <p role="status">
-                        {s.pendingPlayback.name} · {s.pendingPlayback.status}
+                      <p role="status" className="break-words">
+                        {pendingCue(s)}
                       </p>
                       <Button
                         size="sm"

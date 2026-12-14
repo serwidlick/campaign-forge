@@ -23,6 +23,29 @@ pub(super) struct Pending {
     deadline: Instant,
 }
 
+impl Program {
+    fn music_offset(&self, voice: &Voice, start: u64) -> Option<u64> {
+        if self.interrupted || self.stopped {
+            return None;
+        }
+        let previous = self
+            .voices
+            .iter()
+            .find(|v| v.track.kind == "music" && v.stream.revision == voice.stream.revision)?;
+        let elapsed = if previous.track.manual {
+            let at = if self.paused { self.start } else { start };
+            at.saturating_sub(previous.trigger?)
+        } else {
+            self.elapsed(start)
+        };
+        Some(
+            elapsed
+                .saturating_add(previous.offset)
+                .saturating_sub(previous.track.delay_ms),
+        )
+    }
+}
+
 impl Displays {
     pub(in super::super) fn stage_playback(
         &mut self,
@@ -157,6 +180,13 @@ impl Displays {
             }
             let playback = &mut self.slots[i].playback;
             if playback
+                .held_video
+                .as_ref()
+                .is_some_and(|held| now >= held.until)
+            {
+                playback.held_video = None;
+            }
+            if playback
                 .tail
                 .as_ref()
                 .is_some_and(|(_, until)| clock() >= *until)
@@ -177,11 +207,38 @@ impl Displays {
         })
     }
 
+    // Each routed music track needs one playhead for the whole Show.
+    // Restart that track if its destinations were playing different cues
+    // or positions. A silent destination has no say in this decision.
+    fn music_offsets(&self, p: &Pending, start: u64) -> BTreeMap<String, u64> {
+        let mut offsets = BTreeMap::new();
+        for member in p.members.iter() {
+            let playback = &self.slots[member.slot].playback;
+            let next = &playback.pending.as_ref().expect("ready group").program;
+            for voice in &next.voices {
+                if voice.track.kind != "music" || voice.track.continue_on_show != Some(true) {
+                    continue;
+                }
+                let offset = playback
+                    .current
+                    .as_ref()
+                    .and_then(|old| old.music_offset(voice, start))
+                    .unwrap_or_default();
+                let shared = offsets.entry(voice.id.clone()).or_insert(offset);
+                if *shared != offset {
+                    *shared = 0;
+                }
+            }
+        }
+        offsets
+    }
+
     fn commit(&mut self, p: &Pending, now: Instant) {
         if !self.ready(p) || self.pending_problem(p, now).is_some() {
             return;
         }
         let start = clock() + LEAD_MS;
+        let offsets = self.music_offsets(p, start);
         for m in p.members.iter() {
             let slot = &mut self.slots[m.slot];
             let mut next = slot.playback.pending.take().expect("ready group").program;
@@ -191,28 +248,22 @@ impl Displays {
             // Other members can still report the prepared sequence while
             // receiving their first committed frame. A lost buffer cannot.
             next.issued = true;
+            for voice in &mut next.voices {
+                voice.offset = offsets.get(&voice.id).copied().unwrap_or_default();
+            }
             let fade = next.scene.scene.crossfade_ms.unwrap_or_default();
             slot.playback.tail = None;
-            if let Some(old) = slot
-                .playback
-                .current
-                .take()
-                .filter(|old| !old.interrupted && !old.stopped)
+            slot.playback.held_video = HeldVideo::capture(slot);
+            if let Some(mut old) = slot.playback.current.take()
+                && !old.interrupted
+                && !old.stopped
+                && !old.paused
+                && fade > 0
+                && !next.voices.is_empty()
             {
-                for voice in &mut next.voices {
-                    if voice.track.continue_on_show == Some(true)
-                        && voice.track.kind == "music"
-                        && let Some(previous) = old.voices.iter().find(|v| {
-                            v.stream.revision == voice.stream.revision && v.track.kind == "music"
-                        })
-                    {
-                        voice.offset = old
-                            .elapsed(start)
-                            .saturating_add(previous.offset)
-                            .saturating_sub(previous.track.delay_ms);
-                    }
-                }
-                if fade > 0 && !old.paused && !next.voices.is_empty() {
+                // A crossfade can extend audio transfers only, never video.
+                old.voices.retain(|v| !v.visual);
+                if !old.voices.is_empty() {
                     slot.playback.tail = Some((old, start + fade));
                 }
             }

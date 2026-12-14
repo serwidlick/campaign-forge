@@ -1,4 +1,4 @@
-import { displayLabel } from "@/features/table/screen-controller";
+import { displayLabel, pendingCue } from "@/features/table/screen-status";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 
 function confirmation(s: ScreenSummary) {
@@ -49,6 +49,7 @@ export function displayRows(
         revision: last?.revision,
         sceneId: last?.sceneId,
         proposal: s.display === "sending" ? s.title : null,
+        pendingCue: uncertain ? undefined : pendingCue(s),
         status: uncertain
           ? "Unconfirmed"
           : pending

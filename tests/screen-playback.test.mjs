@@ -37,6 +37,17 @@ test("calibration, trim-relative loops, playback rate and fades share a monotoni
   assert.equal(at(3150, { ...music, rate: 2 }).gain, 0.5);
 });
 
+test("speaker calibration delays the soundtrack without moving the picture", () => {
+  const tv = { ...program, delayMs: 500 };
+  const film = { ...music, kind: "video", video: { end: "hold" } };
+  const soundtrack = { ...music, kind: "soundtrack" };
+  assert.equal(trackPosition(tv, film, 1060).waiting, true);
+  assert.equal(trackPosition(tv, film, 1200).playing, true);
+  assert.equal(trackPosition(tv, soundtrack, 1200).waiting, true);
+  assert.equal(trackPosition(tv, film, 2000).at, 930);
+  assert.equal(trackPosition(tv, soundtrack, 2000).at, 430);
+});
+
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
   const cue = { ...music, manual: true };
   const waiting = trackPosition(program, cue, 60000);

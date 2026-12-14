@@ -434,13 +434,8 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     assert_eq!(screen.summary(1).display, "expired");
 }
 
-#[test]
-fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
-    let now = Instant::now();
-    let mut tv = Session::new(now);
-    tv.phase = Phase::Connected;
-    tv.token = Some("tv".into());
-    let picture = Presentation {
+fn picture_fixture() -> Presentation {
+    Presentation {
         picture: Some(Arc::new(Picture {
             motion_frame: false,
             geometry: share::scene::Geometry::default(),
@@ -460,7 +455,34 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
         owner: None,
         title: String::new(),
         text: String::new(),
-    };
+    }
+}
+
+#[test]
+fn a_confirmed_poster_can_be_recovered_but_never_offers_live_editing() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    let mut picture = picture_fixture();
+    Arc::get_mut(picture.picture.as_mut().unwrap())
+        .unwrap()
+        .scene
+        .still = true;
+    tv.present(&picture, false, now);
+    assert!(tv.summary(1).live_eligibility.is_none());
+    tv.ack = Some(tv.revision);
+    let summary = json!(tv.summary(1));
+    assert_eq!(summary["display"], "showing");
+    assert_eq!(summary["liveEligibility"], "poster");
+}
+
+#[test]
+fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    tv.token = Some("tv".into());
+    let picture = picture_fixture();
     tv.present(&picture, false, now);
     assert!(!tv.source_confirmed);
     tv.sent = Some(tv.revision);

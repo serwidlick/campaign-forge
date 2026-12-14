@@ -46,6 +46,18 @@ export function displayLabel(
 
 export const maxScreens = 8;
 
+/** Preparing a new cue leaves the confirmed picture on screen until commit. */
+export function pendingCue({ pendingPlayback: next }: ScreenSummary) {
+  if (!next) return;
+  const state =
+    next.status === "ready"
+      ? "Ready"
+      : next.status === "buffering"
+        ? "Buffering"
+        : next.status;
+  return state + " · " + next.name;
+}
+
 export function pairingScreen(status: ScreenStatus) {
   return status.screens?.find(
     (s) => s.phase === "pairing" || s.phase === "pending",
@@ -121,6 +133,10 @@ export function soundTestSelection(status: ScreenStatus) {
 
 export function liveRestriction(status: ScreenStatus) {
   const { targets } = screenAudience(status);
+  if (targets.some((s) => s.pendingPlayback))
+    return "Wait for the scene switch or cancel it in Now playing.";
+  if (targets.some((s) => s.liveEligibility === "poster"))
+    return "First frame only. Use Preview then Show to update this still.";
   if (targets.some((s) => s.liveEligibility === "wholeBody"))
     return "A handout uses its whole body. Use Preview then Show to review every change.";
   if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))

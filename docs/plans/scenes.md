@@ -1,8 +1,8 @@
 # Scenes for the GM
 
-**Core features on [development at `593203c`](https://github.com/serwidlick/campaign-forge/commit/593203cca342d85158ebf76f957a3f346cfc9948) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
+**Core features on [development at `b237cce`](https://github.com/serwidlick/campaign-forge/commit/b237cce16bd8db3fdfb2ef9a8189b32df3306bc4) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
 
-The six [scene workflow phases](scene-workflows.md#implementation-and-verification) extend this baseline in the current checkout. See the [GM guide](../playing-at-the-table.md#run-a-session) for session controls.
+The six [scene workflow phases](scene-workflows.md#implementation-and-verification) are on development. This checkout adds [scene audio and video](scene-media.md). See the [GM guide](../playing-at-the-table.md#run-a-session) for session controls.
 
 A scene is a reusable arrangement of content for a shared display. A GM can prepare a tavern map, a portrait and a clue before the session, show the scene on Screen 1 and change just the portrait when someone else enters. Screen 2 can keep showing a letter throughout.
 
@@ -62,7 +62,7 @@ Choose how players should see the change. **Prepare** lets you check the finishe
 | **Show on all screens**         | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
 | **Edit live**                   | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
 | **Swap item**                   | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
-| **Show pointer**                | Show a ring at the cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.   |
+| **Show pointer**                | Show a coloured cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.      |
 | **Stop live**                   | Leave the last confirmed picture on screen and return to **Prepare**. Preview later edits and choose **Update on Screen 1** if the same live version is still there.       |
 | **Blank** or **Blank all**      | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
 
@@ -117,7 +117,7 @@ The captain is waiting behind the bar.
 
 ## Delivery and acceptance
 
-The first four milestones are available on development. This checkout adds [last-copy protection](scene-workflows.md#phase-1-reliability) and protected maps. The [physical display checks](screen-mode.md#delivery-and-acceptance) remain open.
+All five milestones are available on development, including [last-copy protection](scene-workflows.md#phase-1-reliability) and protected maps. The [physical display checks](screen-mode.md#delivery-and-acceptance) remain open.
 
 | Milestone          | Acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

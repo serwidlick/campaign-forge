@@ -113,8 +113,44 @@ pub(super) struct Playback {
     current: Option<Program>,
     pending: Option<Pending>,
     tail: Option<(Program, u64)>,
+    pub(super) held_video: Option<Arc<HeldVideo>>,
     error: Option<String>,
     generation: u64,
+}
+
+// Keep only a proof for the already decoded frame. This snapshot is never
+// consulted by find(), so it cannot grant new fragment requests or playback.
+pub(super) struct HeldVideo {
+    program: Program,
+    item: Presentation,
+    revision: u64,
+    until: Instant,
+}
+
+impl HeldVideo {
+    fn capture(slot: &Session) -> Option<Arc<Self>> {
+        let program = slot.playback.current.as_ref()?;
+        if slot.ack != Some(slot.revision)
+            || slot.revealing
+            || program.interrupted
+            || !program.has_video()
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
+            program: program.clone(),
+            item: slot.item.clone()?,
+            revision: slot.revision,
+            until: slot.lease?,
+        }))
+    }
+
+    pub(super) fn valid(&self, hub: &ScreenHub, state: &AppState, ack: Option<u64>) -> bool {
+        ack == Some(self.revision)
+            && Instant::now() < self.until
+            && self.program.validate(state, &hub.campaign).is_ok()
+            && hub.verify_delivery(state, &self.item).is_ok()
+    }
 }
 
 impl Playback {
@@ -122,6 +158,7 @@ impl Playback {
         self.media_show = None;
         self.current = None;
         self.tail = None;
+        self.held_video = None;
         self.cancel_pending();
         self.error = None;
     }
@@ -199,13 +236,19 @@ impl Playback {
             pending_playback: self
                 .pending
                 .as_ref()
-                .map(|p| json!({"id":p.program.id,"name":p.item.title,"status":p.program.status})),
+                .map(|p| json!({"id":p.program.id,"sceneId":p.program.scene.scene.id,"name":p.item.title,"status":p.program.status})),
             playback_error: self.error.clone(),
             media_capabilities: self.capabilities,
             calibration: self.capabilities.map(|_| self.calibration),
         }
     }
-    pub(super) fn attach(&mut self, frame: &mut Value, receipt: Option<&Receipt>) {
+    pub(super) fn attach(
+        &mut self,
+        frame: &mut Value,
+        receipt: Option<&Receipt>,
+        held: Option<&Arc<HeldVideo>>,
+        now: Instant,
+    ) {
         if frame.get("soundTest").is_some() {
             frame["calibration"] = json!(self.calibration);
         }
@@ -230,6 +273,16 @@ impl Playback {
             "pending":self.pending.as_ref().filter(|p|!p.program.voices.is_empty()).map(|p|manifest(&p.program,receipt.and_then(|r|r.pending.as_ref()))),
             "tailId":self.tail.as_ref().filter(|(_,until)|clock()<*until).map(|(p,_)|&p.id),
         });
+        if let Some(held) = held
+            && now < held.until
+            && self
+                .held_video
+                .as_ref()
+                .is_some_and(|h| Arc::ptr_eq(h, held))
+            && self.current.as_ref().is_some_and(|p| !p.interrupted)
+        {
+            frame["playback"]["holdVideoId"] = json!(held.program.id);
+        }
     }
 
     fn find(&self, id: &str) -> Option<&Program> {

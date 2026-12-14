@@ -8,6 +8,7 @@ const CLICK: &[u8] = include_bytes!("../../../../web/click.mp3");
 #[test]
 #[ignore = "requires an installed WebView2 runtime and desktop session"]
 fn native_clip_preview_seeks_in_webview2() {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::Duration;
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, http::Response};
     let (temp, state, _) = setup();
@@ -75,20 +76,25 @@ fn native_clip_preview_seeks_in_webview2() {
                     }
                 })
                 .build()?;
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(15));
-                handle.exit(2);
-            });
             Ok(())
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    assert_eq!(
-        app.run_return(|_, _| {}),
-        0,
-        "WebView2 failed to seek or timed out"
-    );
+    // The timeout must not call exit after WebView2 has returned. A late
+    // exit would terminate the test process in the middle of another test.
+    let result = std::thread::scope(|scope| {
+        let handle = app.handle().clone();
+        let (done, finished) = channel::<()>();
+        scope.spawn(move || {
+            if finished.recv_timeout(Duration::from_secs(15)) == Err(RecvTimeoutError::Timeout) {
+                handle.exit(2);
+            }
+        });
+        let code = app.run_return(|_, _| {});
+        drop(done);
+        code
+    });
+    assert_eq!(result, 0, "WebView2 failed to seek or timed out");
 }
 
 fn add(state: &AppState, path: &Path, relink: Option<&str>) -> Result<Value, String> {

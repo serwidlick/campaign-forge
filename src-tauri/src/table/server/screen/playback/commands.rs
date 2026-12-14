@@ -11,6 +11,7 @@ enum Operation {
     Seek,
     Retry,
     Stop,
+    ResumeAudio,
     Takeover,
     Cancel,
     Calibrate,
@@ -64,7 +65,9 @@ impl Program {
     fn stop_audio(&mut self) {
         self.stopped = true;
         self.voices.retain(|v| !v.extra);
-        for v in self.voices.iter_mut().filter(|v| !v.visual) {
+        // A manual movie keeps its trigger on both channels so restoring
+        // sound later rejoins the running film at the correct point.
+        for v in self.voices.iter_mut().filter(|v| v.track.video.is_none()) {
             v.trigger = None;
         }
         self.seq += 1;
@@ -94,6 +97,9 @@ impl Program {
                 self.stop_audio();
                 return Ok(());
             }
+            ResumeAudio => {
+                self.stopped = false;
+            }
             Takeover => {
                 self.controller = owner.cloned();
             }
@@ -122,7 +128,9 @@ impl Program {
                         }
                     }
                 }
-                if matches!(control.op, Restart | Play) {
+                // After an emergency stop, movie transport must leave the
+                // soundtrack silent until the GM explicitly resumes audio.
+                if matches!(control.op, Restart | Play) && !self.has_video() {
                     self.stopped = false;
                 }
                 if control.op == Retry {
@@ -147,7 +155,13 @@ impl Program {
                 self.groups.insert(kind.to_owned(), control.level()?);
             }
             Trigger => {
-                if self.stopped || self.paused {
+                if self.paused
+                    || (self.stopped
+                        && !self
+                            .voices
+                            .iter()
+                            .any(|v| v.visual && Some(v.track.id.as_str()) == key))
+                {
                     return Err("Play the mix before triggering a cue.".into());
                 }
                 self.voices.retain(|v| {

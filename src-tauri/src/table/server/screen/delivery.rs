@@ -246,6 +246,7 @@ impl Session {
                     self.changed.send_replace(());
                 }
                 self.ack = req.ack;
+                self.playback.held_video = None;
                 self.source_confirmed = self.item.is_some();
                 self.motion = None;
                 self.fade = false;
@@ -428,16 +429,21 @@ impl ScreenHub {
         for _ in 0..3 {
             let checking = Instant::now();
             let version = state.version();
-            let candidate = self.with_tv(token, |s, _| {
+            let (candidate, held) = self.with_tv(token, |s, _| {
                 if s.revealing {
                     return Err(STALE.into());
                 }
-                Ok(if s.token.as_deref() == Some(token) {
-                    s.item.as_ref().map(|item| (s.revision, item.clone()))
-                } else {
-                    None
-                })
+                if s.token.as_deref() != Some(token) {
+                    return Ok((None, None));
+                }
+                Ok((
+                    s.item.as_ref().map(|item| (s.revision, item.clone())),
+                    s.playback.held_video.clone(),
+                ))
             })?;
+            // Revalidate the outgoing picture and film before taking the
+            // incoming presentation's seat guard. Both may use the same lock.
+            let held = held.filter(|h| h.valid(self, state, req.ack));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -464,7 +470,8 @@ impl ScreenHub {
                 }
                 let mut frame = s.frame(token, verified, started, now)?;
                 if s.token.as_deref() == Some(token) && s.phase == Phase::Connected {
-                    s.playback.attach(&mut frame, req.playback.as_ref());
+                    s.playback
+                        .attach(&mut frame, req.playback.as_ref(), held.as_ref(), now);
                 }
                 let mut png = None;
                 // Only attach a hint to the validated public frame, and only

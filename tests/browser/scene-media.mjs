@@ -406,4 +406,63 @@ async function checkNowPlaying({ page, open, button }) {
   console.log(
     "Now playing routes ordered group and screen controls, soundboard and emergency stops",
   );
+  await open(1280, "media&mix&film");
+  await button("Now playing").click();
+  await button("Stop all audio", panel).click();
+  await button("Resume audio", panel).waitFor();
+  await button("Pause", panel).click();
+  assert.equal((await command()).playback.op, "pause");
+  assert.ok(await button(/The view/, panel).isDisabled());
+  await button("Play", panel).click();
+  assert.equal((await command()).playback.op, "play");
+  await selection.selectOption({ label: "The inn · Screen 2" });
+  assert.equal(await button("Resume audio", panel).count(), 0);
+  await button("Pause", panel).waitFor();
+  await button(/The view/, panel).click();
+  assert.equal((await command()).playback.trackId, "film");
+  await selection.selectOption({ label: "The inn · Screen 1" });
+  assert.ok(await button(/Door creak/, panel).isDisabled());
+  await button("Pause", panel).press("Alt+2");
+  assert.equal((await command()).playback.trackId, "film");
+  await button("Resume audio", panel).click();
+  assert.equal((await command()).playback.op, "resumeAudio");
+  await button("Stop audio", panel).waitFor();
+  assert.ok(await button(/Door creak/, panel).isEnabled());
+  await button("Close", panel).click();
+  console.log(
+    "Stopping audio preserves film controls until explicit sound resume",
+  );
+
+  await button("Run session").click();
+  await page.evaluate(() => {
+    const state = window.controller.state;
+    const { status } = state.getState();
+    state.setState({
+      status: {
+        ...status,
+        screens: status.screens.map((s) => ({
+          ...s,
+          pendingPlayback: {
+            id: "switch",
+            name: "Last ferry",
+            sceneId: "ferry",
+            status: s.target === 1 ? "buffering" : "ready",
+          },
+        })),
+      },
+    });
+  });
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Buffering · Last ferry" })
+    .waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Ready · Last ferry" })
+    .waitFor();
+  assert.equal(await page.getByText("Hill road · Saved").count(), 2);
+  assert.equal(await button("Edit live").count(), 0);
+  console.log(
+    "Run session separates the next media cue from the confirmed picture",
+  );
 }

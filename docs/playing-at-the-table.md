@@ -75,7 +75,7 @@ If a screen reports **Sound blocked**, choose **Enable sound** on that TV while 
 
 Use **Blank** to stop one test or **Blank all** to stop every display. Showing a scene also ends the test on the selected screens. If a TV loses contact, it stays silent after reconnecting until you start another test.
 
-Before the session, check the volume on each TV. In **Manage screens** or **Now playing**, open the TV’s **speaker settings** to adjust volume, mute and delay. If you hear an echo during a scene, add a little delay to the **earlier** speaker, up to 2,000 ms. These settings belong to the pairing. For speakers in the same room, [sound on one screen](#choose-where-a-scene-plays) is often simpler.
+Before the session, check the volume on each TV. In **Manage screens** or **Now playing**, open the TV’s **speaker settings** to adjust volume, mute and delay. If you hear an echo during a scene, add a little delay to the **earlier** speaker, up to 2,000 ms. Speaker delay leaves the picture on the shared timeline. These settings belong to the pairing. For speakers in the same room, [sound on one screen](#choose-where-a-scene-plays) is often simpler.
 
 ### Show a clue or handout
 
@@ -120,7 +120,7 @@ Several scenes can reuse one copy. To change a trim or choose different sound, p
 
 In **Scenes → Inspector**, expand **Audio & video** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then an approved recording. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
 
-- Select a track to rename it and set level, pan and mute. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** can keep the same recording in position when switching scenes.
+- Select a track to rename it and set level, pan and mute. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
 - Choose **Start on Show** or **Manual**. **Timing** sets delay and fades. Give each effect a recognisable **Soundboard name** and choose whether another trigger restarts it or overlaps the previous play.
 - Adjust **Master** for the whole scene. Under **Mix settings**, set a crossfade for switching into this scene and adjust groups that have several tracks.
 - **Audition mix · this device** plays the automatic tracks privately on the campaign computer. Use **Audition track · this device** to check a manual cue. Opening another dialog or leaving the scene stops the audition. **Save scene** keeps your settings. Editing the saved mix leaves the live sound alone.
@@ -144,7 +144,7 @@ Open **Now playing** and select the group or one TV. You can pause, resume, rest
 
 Use the named buttons to trigger manual cues. With focus inside the mixer, press **Alt+1** through **Alt+9** for the first nine. **Duck music** lowers the music for speech. Use **Solo** to hear a single channel, or expand **Fades** to adjust a track’s fade times.
 
-**Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
+**Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
 
 To keep live levels, open the same saved scene in **Prepare → Audio & video**. Expand **Save mix as defaults** for the chosen screen. Select **Master** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
 

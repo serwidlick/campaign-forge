@@ -139,7 +139,7 @@ struct Summary {
     motion_frame: bool,
     pairing_revision: u64,
     last_paint: Option<LastPaint>,
-    live_eligibility: Option<&'static str>,
+    live_eligibility: Option<live_edit::LiveEligibility>,
     dimensions: Option<[u32; 2]>,
     scene_id: Option<String>,
     variant: Option<String>,
@@ -434,7 +434,7 @@ impl Session {
             last_paint: self.last_paint.clone(),
             live_eligibility: picture
                 .filter(|_| display == "showing")
-                .map(|p| if p.whole_body { "wholeBody" } else { "ready" }),
+                .map(|p| p.live_eligibility()),
             dimensions: self.dimensions,
             scene_id: picture.map(|p| p.scene.id.clone()),
             variant: picture.and_then(|p| p.variant()).map(str::to_owned),
@@ -670,7 +670,6 @@ impl ScreenHub {
                 if cmd.scene.as_ref().is_none_or(|scene| {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
-                        || picture.scene.still
                         || scene.tracks != picture.scene.tracks
                         || scene.master != picture.scene.master
                         || scene.crossfade_ms != picture.scene.crossfade_ms

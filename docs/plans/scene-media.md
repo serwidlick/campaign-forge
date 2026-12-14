@@ -14,7 +14,7 @@
 | 6–7. Video                  | [Playback](../../src-tauri/web/screen-playback.js) supports a cinematic or a looping background under a public transparent foreground. The still alternative uses the first frame of the approved cut and omits its soundtrack.                                 |
 | 8. Online import evaluation | [Decision and sources](scene-media-import.md). Use a file supplied by the creator or exported from YouTube Studio. URL downloads remain disabled.                                                                                                               |
 
-**Windows verification, 14 December 2026.** The [two-browser test](../../tests/browser/media-displays.mjs) paired two Edge pages to a Rust host using a temporary campaign with external browser requests blocked. Both decoded H.264. Only Screen 1 requested and played AAC. A live map redraw preserved playback through the change. Pause, seek, resume, Stop all audio and Blank were exercised. The [receiver test](../../tests/browser/screen-playback.mjs) checked fitted and cropped video against a transparent foreground at 1280×720, 1920×1080 and 600×900 within 2.5 CSS pixels, plus hold, poster and blank endings.
+**Windows verification, 14 December 2026.** The [two-browser test](../../tests/browser/media-displays.mjs) paired two Edge pages to a Rust host using a temporary campaign with external browser requests blocked. Both decoded H.264. Only Screen 1 requested and played AAC. A live map redraw preserved playback through the change. Both screens replaced one film with another without hiding the video layer. After **Stop all audio**, pause, play and restart stayed silent until **Resume audio**. The test also exercised seek, Blank and the first-frame-only restriction on live editing. The [receiver test](../../tests/browser/screen-playback.mjs) checked fitted and cropped video against a transparent foreground at 1280×720, 1920×1080 and 600×900 within 2.5 CSS pixels, plus hold, poster and blank endings.
 
 Each scene owns its soundtrack, effects and video. The GM prepares the mix once and chooses where it plays with the existing **Preview → Show** controls. A campaign supplies its own files. Once imported, every scene must work over the local network with the internet disconnected.
 
@@ -131,14 +131,14 @@ Start the proposed 10-second readiness limit when the host accepts Show. It neve
 
 ### 5. Add the full mixer, soundboard and crossfades
 
-| Control       | Behaviour                                                                                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracks        | Layer music, ambience, effects and dialogue. Add pan, mute, solo, individual fades and group and master levels. Narrow a track to selected outputs in Preview. |
-| Timing        | Set delays, trims and loop regions. Seek within approved ranges and choose whether matching music continues or restarts.                                       |
-| Soundboard    | Trigger named effects with buttons or shortcuts. Choose restart or overlap. Play each deliberate trigger once, even after command retries.                     |
-| Live controls | Add **Duck music**, individual fades and the soundboard to **Now playing** while the GM prepares another scene or runs an encounter.                           |
+| Control       | Behaviour                                                                                                                                                                  |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracks        | Layer music, ambience, effects and dialogue. Add pan, mute, solo, individual fades and group and master levels. Narrow a track to selected outputs in Preview.             |
+| Timing        | Set delays, trims and loop regions. Seek within approved ranges and continue matching music when all routed speakers agree on its position. Otherwise restart it together. |
+| Soundboard    | Trigger named effects with buttons or shortcuts. Choose restart or overlap. Play each deliberate trigger once, even after command retries.                                 |
+| Live controls | Add **Duck music**, individual fades and the soundboard to **Now playing** while the GM prepares another scene or runs an encounter.                                       |
 
-Crossfade only after the incoming presentation is ready and while both sources have valid approval. Stop an expired or revoked source immediately. **Stop all audio** cancels both sides of a fade, delayed effects and pending starts, including video sound. Require a deliberate new play command to resume.
+Crossfade only after the incoming presentation is ready and while both sources have valid approval. Stop an expired or revoked source immediately. **Stop all audio** cancels both sides of a fade, delayed effects and pending starts, including video sound. For a video, **Play** and **Restart** keep the soundtrack silent until **Resume audio**. For an audio-only mix, **Play** resumes sound.
 
 **Save mix as defaults** names the live scene and checks its ID, track IDs and base revision against the draft and disk. Apply only chosen mix defaults as an undoable draft edit. Preserve the normal save and conflict checks. If another scene is staged, preserve its edits and offer to return to the live scene or save a separate copy. Keep TV routing, delay calibration, solo, ducking, playback position and active effects out of saved defaults.
 
@@ -156,7 +156,7 @@ Check capabilities in Preview. For an unsupported or reduced-motion display, off
 
 Reuse the video controls for **Add item → Video**. Start with one looping background per scene. Support position, resize, fit, crop, lock, hide and placement behind portraits, captions, maps and turn order. Hiding the video stops its associated sound. Independent scene tracks keep playing.
 
-The [renderer](../../src-tauri/src/table/share/scene/raster.rs) uses an opaque PNG for ordinary scenes and a transparent overlay for scenes with moving video. The receiver fits both to the same canvas. Only send a background that is safe to view independently of the overlay. Keep fog, hidden layers and private content on the host.
+The [renderer](../../src-tauri/src/table/share/scene/raster.rs) uses an opaque PNG for ordinary scenes and a transparent overlay for scenes with moving video. The receiver fits both to the same canvas. Only send a background that is safe to view independently of the overlay. During a coordinated switch the host rechecks the previous film and picture. The receiver may freeze that frame until the new picture is confirmed, within the original display lease. Blank or loss of approval clears it. Keep fog, hidden layers and private content on the host.
 
 **Pass when** reference marks on the video and overlay stay aligned at 720p, 1080p and portrait sizes after a resize, crop or map pan. Compare dropped frames and audio interruptions on Android TV with and without rapid portrait, fog and turn-order updates. Verify uninterrupted looping and inspect both layers independently for hidden content. If the device cannot keep up, offer the reviewed poster in Preview.
 

@@ -4,7 +4,10 @@ import { fragmentQueue, openStream } from "./screen-media-stream.js";
 // clock ticks and do not themselves start, seek or restart a track.
 export function trackPosition(program, track, now) {
   const rate = track.rate ?? 1;
-  const delay = (program.delayMs ?? 0) + (track.delayMs ?? 0);
+  // Speaker calibration applies to the separate soundtrack. The picture
+  // stays on the group clock, including any authored delay for this clip.
+  const speakerDelay = track.video ? 0 : (program.delayMs ?? 0);
+  const delay = speakerDelay + (track.delayMs ?? 0);
   const manual = track.manual && track.triggerMs == null;
   const clock = program.paused ? program.startMs : now;
   const elapsed = manual
@@ -128,6 +131,10 @@ function createChannel(window, program, track, load, context, fail) {
   return {
     player,
     video,
+    freeze() {
+      closed = true;
+      stream.freeze();
+    },
     unlock() {
       if (blocked) {
         blocked = false;
@@ -218,7 +225,7 @@ function mixStatus(statuses, program, priming) {
   if (statuses.includes("buffering")) return "buffering";
   if (priming) return "ready";
   if (statuses.includes("playing")) return "playing";
-  if (program.stopped) return "stopped";
+  if (program.stopped && !statuses.length) return "stopped";
   if (program.paused) return "paused";
   // A delayed or manual cue is primed, not stuck on its download.
   if (statuses.includes("ready")) return "ready";
@@ -234,7 +241,7 @@ export function createPlayback(window, post) {
     !!(URL?.createObjectURL && MediaSource?.isTypeSupported?.(type));
   const audio = supported('audio/mp4; codecs="mp4a.40.2"');
   const video = supported('video/mp4; codecs="avc1.42C028"');
-  let context, token, current, pending, tail, visible, canvas;
+  let context, token, current, pending, tail, visible, canvas, held;
   let needsGesture = false;
   let clock = 0,
     bestRoundTrip = Infinity,
@@ -253,7 +260,30 @@ export function createPlayback(window, post) {
   });
   const hostNow = () => now() + clock;
 
+  // Keep only the already visible frame under the old picture's lease.
+  // No further fragments, audio or playback callbacks from this channel.
+  function holdVideo(deck, remaining) {
+    if (!visible || visible.hidden || remaining <= 0) return;
+    for (const [id, channel] of deck.channels) {
+      if (channel.player !== visible) continue;
+      deck.channels.delete(id);
+      channel.freeze();
+      held = {
+        id: deck.program.id,
+        channel,
+        timer: window.setTimeout(hideVideo, remaining),
+      };
+      return;
+    }
+  }
+  function releaseHold() {
+    if (!held) return;
+    window.clearTimeout(held.timer);
+    held.channel.close();
+    held = undefined;
+  }
   function hideVideo() {
+    releaseHold();
     if (visible) film.replaceChildren();
     film.hidden = true;
     visible = null;
@@ -289,6 +319,7 @@ export function createPlayback(window, post) {
     });
     if (player !== visible) {
       film.replaceChildren(player);
+      releaseHold();
       visible = player;
     }
     film.hidden = false;
@@ -297,6 +328,7 @@ export function createPlayback(window, post) {
 
   function close(deck, status) {
     if (!deck) return;
+    if (deck === current && held && status) hideVideo();
     for (const channel of deck.channels.values()) {
       if (channel.player === visible) hideVideo();
       channel.close();
@@ -324,7 +356,10 @@ export function createPlayback(window, post) {
       deck = { channels: new Map(), status: "buffering", painted: false };
     // Keep the current timeline running until a coordinated transport
     // change. A stop or lost permission always takes effect immediately.
-    if (program.stopped || program.startMs <= hostNow())
+    if (
+      (program.stopped && !deck.program?.stopped) ||
+      program.startMs <= hostNow()
+    )
       deck.previous = undefined;
     else if (deck.painted && deck.program.startMs !== program.startMs)
       deck.previous ??= deck.program;
@@ -499,6 +534,21 @@ export function createPlayback(window, post) {
         now() >= until
       )
         return interrupt();
+      const remaining = deadline - now();
+      const switching = state.current?.id !== current?.program.id;
+      const allowHold =
+        data.state === "present" && state.current && token === credential;
+      if (held && (!allowHold || switching || held.id !== state.holdVideoId))
+        hideVideo();
+      if (
+        switching &&
+        allowHold &&
+        current?.painted &&
+        current.program.id === state.holdVideoId &&
+        pending?.program.id === state.current.id &&
+        pending.status === "ready"
+      )
+        holdVideo(current, remaining);
       deadline = until;
       token = credential;
       if (bestRoundTrip === Infinity) clock = state.nowMs - now();
@@ -510,7 +560,7 @@ export function createPlayback(window, post) {
         close(tail);
         tail = undefined;
       }
-      if (state.current?.id !== current?.program.id) {
+      if (switching) {
         if (
           current &&
           state.tailId === current.program.id &&
@@ -535,7 +585,7 @@ export function createPlayback(window, post) {
       if (current) current.fadeStart ??= current.program.startMs;
       pending = receive(pending, state.pending);
       if (current?.painted) showVideo(current);
-      else hideVideo();
+      else if (!held || current?.ended) hideVideo();
       expiryTimer = window.setTimeout(interrupt, Math.max(0, deadline - now()));
       tick();
     },

@@ -1,6 +1,6 @@
 # Campaign Forge feature plans
 
-The [roadmap](../../ROADMAP.md) tracks progress on [development at `593203c`](https://github.com/serwidlick/campaign-forge/commit/593203cca342d85158ebf76f957a3f346cfc9948). For step-by-step instructions, use the [campaign guide](../README.md). New work marked **Implemented here** is in this checkout. Installed versions may differ.
+The [roadmap](../../ROADMAP.md) tracks progress on [development at `b237cce`](https://github.com/serwidlick/campaign-forge/commit/b237cce16bd8db3fdfb2ef9a8189b32df3306bc4). For step-by-step instructions, use the [campaign guide](../README.md). New work marked **Implemented here** is in this checkout. Installed versions may differ.
 
 ## Feature plans
 
@@ -8,11 +8,11 @@ The [roadmap](../../ROADMAP.md) tracks progress on [development at `593203c`](ht
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them.                                              | Verify live updates and recovery on physical TVs with different resolutions.                        |
 | [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                                                                | Test the new [session controls](../playing-at-the-table.md#run-a-session) with two physical TVs.    |
-| [Scenes from preparation to play](scene-workflows.md)           | Implemented here. Recovery, editing, playlists, [motion](scene-performance.md), tabletop tools and presentation.                                | Measure the real displays and check Wi-Fi loss, reconnect and emergency blanking.                   |
+| [Scenes from preparation to play](scene-workflows.md)           | Available. Recovery, editing, playlists, [motion](scene-performance.md), tabletop tools and presentation.                                       | Measure the real displays and check Wi-Fi loss, reconnect and emergency blanking.                   |
 | [Scene audio and video](scene-media.md)                         | Local preparation, routing, mixing, video and coordinated playback implemented in this checkout. [URL import evaluated](scene-media-import.md). | Verify physical TV timing, sustained playback and Wi-Fi recovery.                                   |
 | [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                                                                    | Protect drafts during navigation, then add Ctrl+K or Cmd+K, side-column navigation and GM commands. |
 | [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                                                            | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder.    |
-| [Map fog of war](map-fog-of-war.md)                             | Implemented here. The host renders saved reveals for compatible players and screens.                                                            | Verify device recovery. Future public exports need their own filtered output tests.                 |
+| [Map fog of war](map-fog-of-war.md)                             | Available. The host renders saved reveals for compatible players and screens.                                                                   | Verify device recovery. Future public exports need their own filtered output tests.                 |
 
 ## Delivery order
 
