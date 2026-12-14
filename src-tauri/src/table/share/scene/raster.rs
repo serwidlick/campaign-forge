@@ -1,10 +1,5 @@
 //! Rasterise into a bounded, opaque tile per layer. The display receives
 //! only the final flattened public picture.
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
-
 use image::{
     DynamicImage, ImageEncoder,
     codecs::png::{CompressionType, FilterType, PngEncoder},
@@ -15,43 +10,16 @@ use tiny_skia::{
     Pixmap, PixmapPaint, Stroke, Transform,
 };
 
-use super::{Annotation, Annotations, SceneItem, pins, scenes, text};
+use super::{
+    Annotation, Annotations, Kind, Point, SceneItem,
+    map::{Hidden, Reason, STYLES},
+    paths::Shape,
+    pins, text,
+};
 
 const INVALID_SIZE: &str = "Enlarge the frame before presenting it.";
 
-/// Keep only immutable, premultiplied pixels. The caller reads the file,
-/// hashes it and verifies all current permissions before every lookup.
-type Decoded = ([u8; 32], Arc<Pixmap>);
-static PIXELS: Mutex<VecDeque<Decoded>> = Mutex::new(VecDeque::new());
-const PIXEL_BUDGET: usize = 96 * 1024 * 1024;
-
-pub(super) fn decoded(digest: [u8; 32], bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
-    if let Ok(mut cache) = PIXELS.lock()
-        && let Some(index) = cache.iter().position(|(key, _)| *key == digest)
-        && let Some((_, image)) = cache.remove(index)
-    {
-        cache.push_front((digest, image.clone()));
-        return Ok(image);
-    }
-
-    // Never serialize two host renders behind a slow image decode.
-    let image = Arc::new(premultiply(scenes::decode(bytes)?)?);
-    if let Ok(mut cache) = PIXELS.lock() {
-        if let Some((_, existing)) = cache.iter().find(|(key, _)| *key == digest) {
-            return Ok(existing.clone());
-        }
-        cache.push_front((digest, image.clone()));
-        let mut used = 0;
-        cache.truncate(32);
-        cache.retain(|(_, image)| {
-            used += image.data().len();
-            used <= PIXEL_BUDGET
-        });
-    }
-    Ok(image)
-}
-
-pub(super) fn premultiply(source: DynamicImage) -> Result<Pixmap, String> {
+pub(in crate::table::share) fn premultiply(source: DynamicImage) -> Result<Pixmap, String> {
     let size = IntSize::from_wh(source.width(), source.height()).ok_or(INVALID_SIZE)?;
     let alpha = source.color().has_alpha();
     let mut pixels = source.into_rgba8();
@@ -75,9 +43,13 @@ fn matte(width: u32, height: u32) -> Result<Pixmap, String> {
     Ok(bitmap)
 }
 
-pub(super) fn canvas([w, h]: [u32; 2]) -> Result<Pixmap, String> {
+pub(super) fn canvas(size: [u32; 2]) -> Result<Pixmap, String> {
+    canvas_at(size, 1.)
+}
+
+pub(super) fn canvas_at([w, h]: [u32; 2], fraction: f64) -> Result<Pixmap, String> {
     // Fit a landscape or portrait canvas inside full HD, preserving aspect.
-    let scale = (1920.0 / w.max(h) as f64).min(1080.0 / w.min(h) as f64);
+    let scale = fraction * (1920.0 / w.max(h) as f64).min(1080.0 / w.min(h) as f64);
     matte(
         (w as f64 * scale).round() as u32,
         (h as f64 * scale).round() as u32,
@@ -102,7 +74,7 @@ pub(super) fn thumbnail(canvas: &Pixmap) -> Result<Vec<u8>, String> {
     encode(small)
 }
 
-pub(super) fn encode(canvas: Pixmap) -> Result<Vec<u8>, String> {
+pub(in crate::table::share) fn encode(canvas: Pixmap) -> Result<Vec<u8>, String> {
     // Explicit RGB output discards the alpha channel entirely. No input PNG
     // chunks, embedded profiles, EXIF thumbnails or other metadata survive.
     // Do the full-frame conversion inside the optimized image crate, even
@@ -145,6 +117,28 @@ pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
 impl Tile {
     pub fn bounds(&self) -> [u32; 4] {
         [self.x, self.y, self.image.width(), self.image.height()]
+    }
+
+    pub(super) fn border(&mut self, border: &str) {
+        let color = match border {
+            "gold" => [232, 183, 93],
+            "white" => [249, 249, 249],
+            _ => return,
+        };
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(color[0], color[1], color[2], 255);
+        let (w, h) = (self.image.width() as f32, self.image.height() as f32);
+        for [x, y, width, height] in [
+            [0., 0., w, 5.],
+            [0., h - 5., w, 5.],
+            [0., 0., 5., h],
+            [w - 5., 0., 5., h],
+        ] {
+            if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, width, height) {
+                self.image
+                    .fill_rect(rect, &paint, Transform::identity(), None);
+            }
+        }
     }
 
     pub fn composite(self, canvas: &mut Pixmap) {
@@ -247,67 +241,88 @@ impl Viewport {
         Ok(())
     }
 
-    fn point(&self, point: &Value) -> Option<(f32, f32)> {
-        let x = point.get("x")?.as_f64()?;
-        let y = point.get("y")?.as_f64()?;
-        if !(0.0..=self.width).contains(&x) || !(0.0..=self.height).contains(&y) {
-            return None;
-        }
-        Some((
+    fn project(&self, [x, y]: Point) -> (f32, f32) {
+        (
             (self.x + x * self.scale) as f32,
             (self.y + y * self.scale) as f32,
-        ))
+        )
     }
 
-    fn path(&self, item: &Value, minimum: usize) -> Option<Vec<(f32, f32)>> {
-        let points = item.get("points")?.as_array()?;
-        if points.len() < minimum {
-            return None;
+    fn pin(&self, [x, y]: Point) -> Option<(f32, f32)> {
+        ((0.0..=self.width).contains(&x) && (0.0..=self.height).contains(&y))
+            .then(|| self.project([x, y]))
+    }
+
+    fn append(&self, path: &mut PathBuilder, vertices: &[Point]) {
+        let (x, y) = self.project(vertices[0]);
+        path.move_to(x, y);
+        for &p in &vertices[1..] {
+            let (x, y) = self.project(p);
+            path.line_to(x, y);
         }
-        points.iter().map(|p| self.point(p)).collect()
     }
 
     fn annotate(&self, tile: &mut Pixmap, annotations: Annotations<'_>) {
         let identity = Transform::identity();
         let mut captions = Vec::new();
-        for (items, closed) in [(annotations.territories, true), (annotations.routes, false)] {
-            for Annotation {
-                source: item,
-                label,
-                ..
-            } in items
-            {
-                let Some(points) = self.path(item, if closed { 3 } else { 2 }) else {
+        for (items, closed, style) in [
+            (annotations.territories, true, &STYLES.territory),
+            (annotations.routes, false, &STYLES.route),
+        ] {
+            for item in items {
+                let color = item.color;
+                let Ok(shape) = Shape::prepare(item.points, [self.width, self.height], closed)
+                else {
                     continue;
                 };
                 let mut outline = PathBuilder::new();
-                outline.move_to(points[0].0, points[0].1);
-                for &(x, y) in &points[1..] {
-                    outline.line_to(x, y);
+                if closed || shape.strokes.is_none() {
+                    self.append(&mut outline, &shape.points);
                 }
                 if closed {
                     outline.close();
                 }
-                let Some(path) = outline.finish() else {
-                    continue;
-                };
-                if closed {
-                    tile.fill_path(&path, &paint(item, 51), FillRule::EvenOdd, identity, None);
-                    if let Some(label) = label
-                        && let Some((x, y)) = centroid(&points)
+                let path = outline.finish();
+                if closed && let Some(path) = &path {
+                    tile.fill_path(
+                        path,
+                        &path_paint(color, style.fill_opacity),
+                        FillRule::EvenOdd,
+                        identity,
+                        None,
+                    );
+                    if let Some(label) = item.label
+                        && let Some((x, y)) = centroid(&shape.points).map(|p| self.project(p))
                         && (0.0..tile.width() as f32).contains(&x)
                     {
                         captions.push((label, x, y));
                     }
                 }
-                let stroke = Stroke {
-                    // The scene frame uses two reference pixels per map CSS pixel.
-                    width: if closed { 3.0 } else { 6.0 },
-                    line_cap: LineCap::Round,
-                    line_join: LineJoin::Round,
-                    ..Default::default()
+                let outline = if let Some(strokes) = &shape.strokes {
+                    let mut strokes_path = PathBuilder::new();
+                    for part in strokes {
+                        self.append(&mut strokes_path, part);
+                    }
+                    strokes_path.finish()
+                } else {
+                    path
                 };
-                tile.stroke_path(&path, &paint(item, 204), &stroke, identity, None);
+                if let Some(path) = outline {
+                    let stroke = Stroke {
+                        // Two reference pixels per map CSS pixel.
+                        width: style.weight * 2.,
+                        line_cap: LineCap::Round,
+                        line_join: LineJoin::Round,
+                        ..Default::default()
+                    };
+                    tile.stroke_path(
+                        &path,
+                        &path_paint(color, style.opacity),
+                        &stroke,
+                        identity,
+                        None,
+                    );
+                }
             }
         }
         for (label, x, y) in captions {
@@ -315,19 +330,21 @@ impl Viewport {
         }
         for Annotation {
             source: pin,
+            color,
+            points,
             label,
             links_map,
             ..
         } in annotations.pins
         {
-            let Some((x, y)) = self.point(pin) else {
+            let Some((x, y)) = self.pin(points[0]) else {
                 continue;
             };
             if !(0.0..tile.width() as f32).contains(&x) || !(0.0..tile.height() as f32).contains(&y)
             {
                 continue;
             }
-            let radius = pins::draw(tile, pin, x, y, links_map);
+            let radius = pins::draw(tile, pin, color, x, y, links_map);
             if let Some(label) = label {
                 text::pin_caption(tile, label, x, y, radius);
             }
@@ -360,12 +377,10 @@ pub(super) fn rounded_rect(
 
 // Match the map's polygon centre. Weighting by signed area keeps the
 // caption in place when a GM adds extra vertices along an existing edge.
-fn centroid(points: &[(f32, f32)]) -> Option<(f32, f32)> {
+fn centroid(points: &[Point]) -> Option<Point> {
     let (mut x, mut y, mut area) = (0.0, 0.0, 0.0);
-    let &(last_x, last_y) = points.last()?;
-    let (mut ax, mut ay) = (f64::from(last_x), f64::from(last_y));
-    for &(px, py) in points {
-        let (bx, by) = (f64::from(px), f64::from(py));
+    let &[mut ax, mut ay] = points.last()?;
+    for &[bx, by] in points {
         let cross = ax * by - bx * ay;
         x += (ax + bx) * cross;
         y += (ay + by) * cross;
@@ -375,20 +390,14 @@ fn centroid(points: &[(f32, f32)]) -> Option<(f32, f32)> {
     if area.abs() < f64::EPSILON {
         return None;
     }
-    Some(((x / (3.0 * area)) as f32, (y / (3.0 * area)) as f32))
+    Some([x / (3.0 * area), y / (3.0 * area)])
 }
 
-fn color(item: &Value) -> u32 {
-    item.get("color")
-        .and_then(Value::as_str)
-        .and_then(|s| s.strip_prefix('#'))
-        .filter(|hex| hex.len() == 6)
-        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-        .unwrap_or(0xe69a57)
+fn path_paint(color: u32, opacity: f32) -> Paint<'static> {
+    rgba(color, (opacity * 255.).round() as u8)
 }
 
-pub(super) fn paint(item: &Value, alpha: u8) -> Paint<'static> {
-    let color = color(item);
+pub(super) fn rgba(color: u32, alpha: u8) -> Paint<'static> {
     let mut paint = Paint::default();
     paint.set_color_rgba8((color >> 16) as u8, (color >> 8) as u8, color as u8, alpha);
     paint
@@ -399,7 +408,8 @@ pub(super) fn paint(item: &Value, alpha: u8) -> Paint<'static> {
 pub(super) fn editor_overlay(
     source: &Pixmap,
     annotations: Annotations<'_>,
-) -> (Value, Map<String, Value>) {
+) -> (Value, Map<String, Value>, Hidden) {
+    let mut hidden = annotations.hidden;
     let view = Viewport {
         x: 0.,
         y: 0.,
@@ -410,10 +420,11 @@ pub(super) fn editor_overlay(
     let mut navigation = Map::new();
     let mut pins = Vec::new();
     for pin in annotations.pins {
-        let Some((x, y)) = view.point(pin.source) else {
+        let Some((x, y)) = view.pin(pin.points[0]) else {
+            hidden.add(Reason::Outside, Kind::Pin);
             continue;
         };
-        let mut point = json!({"x":x, "y":y, "color":format!("#{:06x}",color(pin.source))});
+        let mut point = json!({"x":x, "y":y, "color":format!("#{:06x}",pin.color)});
         if let Some((icon, _)) = pins::icon(pin.source) {
             point["icon"] = json!(icon);
         }
@@ -428,17 +439,29 @@ pub(super) fn editor_overlay(
         }
         pins.push(point);
     }
-    let mut paths = |items: Vec<Annotation<'_>>, territory: bool| {
+    fn vertices(points: &[Point]) -> Vec<Value> {
+        points.iter().map(|[x, y]| json!({"x":x, "y":y})).collect()
+    }
+    let mut paths = |items: Vec<Annotation<'_>>, kind: Kind| {
+        let territory = kind == Kind::Territory;
         let mut shapes = Vec::new();
         for path in items {
-            let Some(points) = view.path(path.source, if territory { 3 } else { 2 }) else {
-                continue;
+            let color = path.color;
+            let geometry = match Shape::prepare(path.points, [view.width, view.height], territory) {
+                Ok(shape) => shape,
+                Err(reason) => {
+                    hidden.add(reason, kind);
+                    continue;
+                }
             };
-            let vertices: Vec<_> = points.iter().map(|(x, y)| json!({"x":x, "y":y})).collect();
             let mut shape =
-                json!({"points":vertices,"color":format!("#{:06x}",color(path.source))});
+                json!({"points":vertices(&geometry.points),"color":format!("#{color:06x}")});
+            if let Some(parts) = geometry.strokes {
+                shape["strokes"] =
+                    Value::Array(parts.iter().map(|p| Value::Array(vertices(p))).collect());
+            }
             if territory {
-                if let Some((x, y)) = centroid(&points) {
+                if let Some([x, y]) = centroid(&geometry.points) {
                     if let Some(label) = path.label {
                         shape["label"] = json!(label);
                         // Keep original spelling for the GM's location list.
@@ -455,7 +478,6 @@ pub(super) fn editor_overlay(
                 }
             } else if let Some(name) = path.source.get("name").and_then(Value::as_str)
                 && text::valid_caption(name)
-                && points.iter().any(|p| *p != points[0])
             {
                 navigation.insert(format!("route:{}", shapes.len()), json!({"label":name}));
             }
@@ -463,10 +485,11 @@ pub(super) fn editor_overlay(
         }
         shapes
     };
-    let routes = paths(annotations.routes, false);
-    let territories = paths(annotations.territories, true);
+    let routes = paths(annotations.routes, Kind::Route);
+    let territories = paths(annotations.territories, Kind::Territory);
     (
         json!({"pins":pins,"routes":routes,"territories":territories}),
         navigation,
+        hidden,
     )
 }

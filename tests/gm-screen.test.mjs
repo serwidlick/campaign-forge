@@ -72,10 +72,16 @@ test("native host and remote GM route the same screen input to the host", async 
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
-      ["scene_command", { input: list }],
+      ["scene_command", { input: { ...list, sceneVersion: 2 } }],
       ["table_screen", { input }],
       ["table_gm_call", { command: "table_screen", args: { input } }],
-      ["table_gm_call", { command: "scene_command", args: { input: list } }],
+      [
+        "table_gm_call",
+        {
+          command: "scene_command",
+          args: { input: { ...list, sceneVersion: 2 } },
+        },
+      ],
     ],
   );
 });

@@ -1,6 +1,6 @@
 import { memo, useMemo, type CSSProperties } from "react";
 
-import { mapPathStyle } from "@/features/map/map-model";
+import { mapPath, type MapPath } from "@/features/map/map-display";
 import {
   GLYPH_SIZE,
   GLYPH_STROKE,
@@ -28,6 +28,10 @@ const light = "#eceef2";
 const pinLabelHeight = 40;
 const clickable = "pointer-events-auto cursor-pointer hover:brightness-125";
 
+function subpath(points: MapPath["points"]) {
+  return "M" + points.map(({ x, y }) => x + "," + y).join(" ");
+}
+
 // Leave the (potentially thousands of) vertices in source coordinates.
 // Pan and zoom only update the parent transform and stroke scale.
 const MapPaths = memo(function MapPaths({
@@ -40,12 +44,16 @@ const MapPaths = memo(function MapPaths({
     <>
       {(["territory", "route"] as const).map((kind) => {
         const route = kind === "route";
-        const Shape = route ? "polyline" : "polygon";
         const paths = route ? annotations.routes : annotations.territories;
-        return paths.map(({ points, color }, i) => {
+        return paths.map((shape, i) => {
           const key = kind + ":" + i;
-          const style = mapPathStyle(kind, selectedMark === key);
-          const vertices = points.map(({ x, y }) => x + "," + y).join(" ");
+          const path = mapPath(kind, shape, selectedMark === key);
+          if (!path) return null;
+          const { style, strokes, points } = path;
+          const ring = style.fill ? subpath(points) + "Z" : undefined;
+          const outline = strokes
+            ? strokes.map(subpath).join("")
+            : (ring ?? subpath(points));
           const tooltip = interactive && route && navigation?.[key]?.label;
           return (
             <g
@@ -54,18 +62,28 @@ const MapPaths = memo(function MapPaths({
               className={interactive ? clickable : undefined}
             >
               {tooltip && <title>{tooltip}</title>}
-              <Shape
-                points={vertices}
-                stroke={color}
-                strokeOpacity={style.opacity}
-                strokeWidth={`calc(var(--map-unit) * ${style.weight})`}
-                fill={route ? "none" : color}
-                fillRule="evenodd"
-                fillOpacity={style.fillOpacity}
-              />
+              {ring && (
+                <path
+                  d={ring}
+                  fill={style.color}
+                  fillRule={style.fillRule}
+                  fillOpacity={style.fillOpacity}
+                />
+              )}
+              {outline && (
+                <path
+                  d={outline}
+                  fill="none"
+                  stroke={style.color}
+                  strokeOpacity={style.opacity}
+                  strokeWidth={`calc(var(--map-unit) * ${style.weight})`}
+                  strokeLinecap={style.lineCap}
+                  strokeLinejoin={style.lineJoin}
+                />
+              )}
               {interactive && route && (
-                <polyline
-                  points={vertices}
+                <path
+                  d={outline}
                   fill="none"
                   stroke="transparent"
                   strokeWidth={10}
@@ -212,8 +230,6 @@ export function SceneMapOverlay({
       <g
         transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}
         style={{ "--map-unit": 2 / view.scale + "px" } as CSSProperties}
-        strokeLinecap="round"
-        strokeLinejoin="round"
       >
         <MapPaths
           annotations={annotations}

@@ -23,7 +23,8 @@ import {
 } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { DEFAULT_PIN_COLOR, type MapPin } from "./map-model";
+import { DEFAULT_PIN_COLOR, mapColor } from "./map-display";
+import type { MapPin } from "./map-model";
 
 export interface PinIcon {
   id: string;
@@ -92,7 +93,7 @@ export function pinMarker(
   opts: { selected?: boolean; linksMap?: boolean } = {},
 ): { html: string; size: number } {
   const icon = pinIconById(pin.icon);
-  const color = pin.color || DEFAULT_PIN_COLOR;
+  const color = mapColor(pin.color, DEFAULT_PIN_COLOR);
   const classes = [
     "cf-pin",
     icon.Icon ? "cf-pin-icon" : "",

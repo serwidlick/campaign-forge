@@ -142,6 +142,9 @@ export function BibleScreen() {
   const stopHosting = useTableStore((s) => s.stopHosting);
   // A GM working from a second machine: the table is hosted elsewhere.
   const remoteGm = useTableStore((s) => s.session?.gm === true);
+  const offline = useTableStore(
+    (s) => s.session?.gm === true && s.connection === "reconnecting",
+  );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [playerPreview, setPlayerPreview] = useState(false);
@@ -157,28 +160,55 @@ export function BibleScreen() {
     campaign && !playerPreview ? "gm" : null,
     openCharacter,
   );
-  const registry = playersOf(campaign);
+  const registry = useMemo(() => playersOf(campaign), [campaign]);
   const previewPlayer = registry.find((p) => p.id === previewAs);
   // The preview reads through the same Rust sanitiser as the table server.
-  const [sharedElements, setSharedElements] = useState<ElementSummary[]>([]);
+  const [publicPages, setPublicPages] = useState<{
+    source: ElementSummary[];
+    viewer?: string;
+    pages: ElementSummary[];
+  }>();
   useEffect(() => {
-    if (!playerPreview) return;
+    if (!playerPreview || offline) return;
     let cancelled = false;
-    storage
-      .listSharedElements(previewPlayer?.id)
-      .then((list) => {
-        if (!cancelled) setSharedElements(list);
-      })
-      .catch(() => {
-        /* the error banner already reports storage failures */
-      });
+    const viewer = previewPlayer?.id;
+    let last = 0;
+    async function refresh() {
+      const request = ++last;
+      try {
+        const pages = await storage.listSharedElements(viewer);
+        if (!cancelled && request === last)
+          setPublicPages((current) =>
+            current?.source === elements &&
+            current.viewer === viewer &&
+            JSON.stringify(current.pages) === JSON.stringify(pages)
+              ? current
+              : { source: elements, viewer, pages },
+          );
+      } catch {
+        if (!cancelled && request === last) setPublicPages(undefined);
+      }
+    }
+    void refresh();
+    const interval = setInterval(() => void refresh(), 30000);
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
-  }, [playerPreview, elements, previewPlayer?.id]);
+  }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
-    () => localPreviewSource(sharedElements, previewPlayer, registry),
-    [sharedElements, previewPlayer, registry],
+    () =>
+      localPreviewSource(
+        !offline &&
+          publicPages?.source === elements &&
+          publicPages.viewer === previewPlayer?.id
+          ? publicPages.pages
+          : [],
+        previewPlayer,
+        registry,
+      ),
+    [publicPages, offline, elements, previewPlayer, registry],
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -385,6 +415,12 @@ export function BibleScreen() {
 
   if (!campaign) return null;
 
+  const screens = {
+    controller: session.controller,
+    hosting: !!hosting,
+    offline,
+    connect: () => setConnecting(true),
+  };
   const screenControls = hosting && (
     <ScreenControls
       key={hosting.code}
@@ -432,13 +468,7 @@ export function BibleScreen() {
             </Button>
           )}
         </div>
-        <SceneScreens.Provider
-          value={{
-            controller: session.controller,
-            hosting: !!hosting,
-            connect: () => setConnecting(true),
-          }}
-        >
+        <SceneScreens.Provider value={screens}>
           <ScenesPanel initial={workspace.initial} />
         </SceneScreens.Provider>
         {connecting && !hosting && (
@@ -469,7 +499,10 @@ export function BibleScreen() {
           subtitle={campaign.system ?? undefined}
           banner="Previewing as a player: only shared elements, and only what is shared on them."
           exitLabel="Back to GM view"
-          onExit={() => setPlayerPreview(false)}
+          onExit={() => {
+            setPlayerPreview(false);
+            setPublicPages(undefined);
+          }}
           focus={previewFocus}
           bannerExtra={
             <label className="flex items-center gap-1.5 text-xs">
@@ -501,7 +534,7 @@ export function BibleScreen() {
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
-  return (
+  const workspaceView = (
     <div className="flex h-full flex-col">
       <ErrorBanner />
       {screenControls}
@@ -1150,6 +1183,11 @@ export function BibleScreen() {
         />
       )}
     </div>
+  );
+  return (
+    <SceneScreens.Provider value={screens}>
+      {workspaceView}
+    </SceneScreens.Provider>
   );
 }
 

@@ -11,7 +11,9 @@ export async function loadModule(path) {
     appType: "custom",
   });
   try {
-    return await server.ssrLoadModule(path);
+    return await (Array.isArray(path)
+      ? Promise.all(path.map((p) => server.ssrLoadModule(p)))
+      : server.ssrLoadModule(path));
   } finally {
     await server.close();
   }

@@ -1,8 +1,16 @@
 # Map fog of war
 
-**Proposed · 13 December 2026 · [Roadmap items 6](../../ROADMAP.md#foundations) and [13](../../ROADMAP.md#playing-together)**
+**Implemented in this checkout · 14 December 2026 · [Roadmap items 6](../../ROADMAP.md#foundations) and [13](../../ROADMAP.md#playing-together)**
 
 A GM preparing a dungeon wants the players to see the entrance, then the next room as they explore. They should be able to inspect the player view before revealing a secret passage. The same exploration state should be there when the group meets again.
+
+## Implementation and verification
+
+Follow the [GM guide](../maps.md#fog-of-war). The [drawing tools](../../src/features/map/fog-drawing.ts) operate on a private draft. The [host](../../src-tauri/src/table/server/screen/fog.rs) grants one renewable 60-second edit lease per map. [Storage](../../src-tauri/src/storage/fog.rs) validates image bounds, digest and up to 256 regions with 2,048 vertices in total. The [public renderer](../../src-tauri/src/table/share/fog.rs) filters geometry, covers edges conservatively and emits freshly encoded pixels. [Screen renewal](../../src-tauri/src/table/server/screen/fog/renewal.rs) checks each existing layout independently.
+
+- [Browser tests](../../tests/browser/maps.mjs) exercise drawing, keyboard input, preview, conflicts, disconnection and recovery. [Loopback tests](../../src-tauri/src/table/server/live/tests/screens/pictures/fog.rs) use two different views, coloured regions, alias checks, a legacy player and concurrent blanking. The [two-browser walkthrough](scene-workflows.md#implementation-and-verification) checks actual displayed pixels before and after Apply and a disconnect mid-pan.
+- A compatibility check built the previous 0.7.0 host from `593203c` against a campaign saved by this checkout. Player summaries, element reads and asset lookup omitted the protected source. That host rejected a fog command and left an unsupported v2 scene unchanged after attempted saves. This exercised host code only.
+- **Use an updated GM app for every edit.** Opening files in an older GM editor can undo protection if someone explicitly shares the original there. Installed-device testing and public file exports remain separate acceptance work. The export feature is still at the [planning stage](campaign-and-handout-exports.md).
 
 ## What the GM does
 
@@ -15,7 +23,7 @@ Start with one reveal state per map for all authorised viewers. Each sub-map kee
 
 ## Store the reveal with the map
 
-Extend `MapData` and `readMap` in [map-model.ts](../../src/features/map/map-model.ts). Use the existing top-left image pixel coordinates. Combine strokes into polygons, retaining holes when covering part of an area. Keep bounded undo history in memory.
+Use the [map model](../../src/features/map/map-model.ts) and the [fog model](../../src/features/map/fog-model.ts). Use the existing top-left image pixel coordinates. Combine strokes into polygons, retaining holes when covering part of an area. Keep bounded undo history in memory.
 
 ```yaml
 shared: false
@@ -41,7 +49,7 @@ On image replacement, **Cancel** keeps the original image and geometry. **Replac
 
 ## What leaves the host
 
-Follow the [public content rules](README.md#public-content-rules). [Sharing](../../src-tauri/src/table/share.rs) owns access decisions. The same local Rust renderer must work for previews and exports with no LAN listener running.
+Follow the [public content rules](README.md#public-content-rules). [Sharing](../../src-tauri/src/table/share.rs) owns access decisions. Local previews use the Rust renderer without a LAN listener. Require the same for future public exports.
 
 - **Protect originals.** Build a list of protected files from all raw elements before filtering for a viewer, including private and reclassified pages. Check canonical file identity and digest across map images, portraits and document files. Exclude aliases from `shared_asset_paths`, screens and exports. Refuse ambiguous paths. A [kind change](../../src-tauri/src/storage/elements.rs) keeps frontmatter for the GM. Reset publication and strip retained map fields from every other kind's public output, including summaries and live changes.
 - **Authorise each request.** Issue an opaque reference tied to the map ID, image digest and reveal revision. Check current permission, digest and revision before serving rendered bytes through [the asset handler](../../src-tauri/src/table/server.rs). Return `Cache-Control: no-store`. Keep source paths, private fields and raw fog geometry off the wire.

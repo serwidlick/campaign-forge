@@ -121,7 +121,7 @@ fn renames_reorders_and_conflicts_preserve_unknown_fields_and_notes() {
 fn refuses_invalid_layouts_and_duplicate_ids() {
     let (_dir, state, root) = setup();
     for (field, value) in [
-        ("version", json!(2)),
+        ("version", json!(3)),
         ("canvas", json!([0, 1])),
         ("id", json!("../bad")),
     ] {
@@ -423,4 +423,204 @@ fn symlinks_are_rejected_for_reads_and_writes() {
     assert!(read_source(&state, "assets/maps/foo.png").is_err());
     assert!(read_player_asset(&state, "assets/maps/foo.png").is_err());
     assert_eq!(outside.read_dir().unwrap().count(), 0);
+}
+
+fn library(state: &AppState) -> Value {
+    command(state, json!({"action":"list","sceneVersion":2})).unwrap()
+}
+
+#[test]
+fn trash_moves_exact_bytes_and_restore_refuses_collisions_and_conflicts() {
+    let (_dir, state, root) = setup();
+    let saved = save_scene(&state, &draft()).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    let path = find(&root, id).unwrap().unwrap().path;
+    let raw = fs::read_to_string(&path)
+        .unwrap()
+        .replacen("---\n", "---\nprivate: preserve\n", 1);
+    fs::write(&path, &raw).unwrap();
+    let delete = |r: &Value| {
+        command(
+            &state,
+            json!({"action":"delete","id":id,"revision":r,"sceneVersion":2}),
+        )
+    };
+    assert!(delete(&saved["revision"]).is_err());
+    let refreshed = library(&state)["scenes"][0].clone();
+    let trash = delete(&refreshed["revision"]).unwrap();
+    assert_eq!(trash, refreshed);
+    assert!(!path.exists());
+    assert!(library(&state)["scenes"].as_array().unwrap().is_empty());
+    let trashed = root.join("scenes/.trash").join(path.file_name().unwrap());
+    assert_eq!(fs::read(&trashed).unwrap(), raw.as_bytes());
+    let restore = |r: &Value| {
+        command(
+            &state,
+            json!({"action":"restore","id":id,"revision":r,"sceneVersion":2}),
+        )
+    };
+    assert!(restore(&saved["revision"]).is_err());
+    fs::write(&path, &raw).unwrap();
+    assert!(restore(&trash["revision"]).is_err());
+    assert_eq!(fs::read(&trashed).unwrap(), raw.as_bytes());
+    fs::remove_file(&path).unwrap();
+    assert_eq!(restore(&trash["revision"]).unwrap(), refreshed);
+    assert_eq!(fs::read(&path).unwrap(), raw.as_bytes());
+    assert!(library(&state)["trash"].as_array().unwrap().is_empty());
+    assert!(state.table_entries().unwrap().is_empty());
+}
+
+#[test]
+fn scene_v2_requires_capability_and_cannot_be_downgraded() {
+    let (_dir, state, root) = setup();
+    let original = save_scene(&state, &draft()).unwrap();
+    let mut scene = original.clone();
+    scene["items"][0]["frameLocked"] = json!(true);
+    assert!(save_scene(&state, &scene).is_err());
+    scene["version"] = json!(2);
+    assert!(save_scene(&state, &scene).is_err());
+    let save = |s: &Value| command(&state, json!({"action":"save","sceneVersion":2,"scene":s}));
+    let current = save(&scene).unwrap();
+    assert!(current["items"][0]["frameLocked"].as_bool().unwrap());
+    let path = find(&root, current["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap()
+        .path;
+    let raw = fs::read(&path).unwrap();
+    assert!(
+        command(&state, json!({"action":"list"})).unwrap()["scenes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(library(&state)["scenes"][0], current);
+    let mut old = current.clone();
+    old["version"] = json!(1);
+    old["items"][0]["frameLocked"] = json!(false);
+    assert!(save(&old).is_err());
+    assert!(
+        command(
+            &state,
+            json!({"action":"delete","id":old["id"],"revision":old["revision"]})
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    let mut clear = current;
+    clear["items"][0]["frameLocked"] = json!(false);
+    let updated = save(&clear).unwrap();
+    assert_eq!(library(&state)["scenes"][0], updated);
+}
+
+#[test]
+fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
+    let (dir, state, root) = setup();
+    let scene = save_scene(&state, &draft()).unwrap();
+    let save = |record: &Value| {
+        command(
+            &state,
+            json!({"action":"saveRecord","sceneVersion":2,"record":record}),
+        )
+    };
+    let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":false,"sourceId":"SECRET","text":"GUARD"});
+    let template=save(&json!({"name":"Frames","version":1,"data":{"kind":"template","canvas":[16,9],"slots":[slot]}})).unwrap();
+    assert!(template["data"]["slots"][0].get("sourceId").is_none());
+    assert!(!template.to_string().contains("GUARD"));
+    let cue = || json!({"id":Uuid::new_v4().to_string(),"sceneId":scene["id"],"note":"Secret order","sessionId":"weekend","beatId":"beat-id"});
+    let playlist =
+        save(&json!({"name":"Queue","version":1,"data":{"kind":"playlist","cues":[cue(),cue()]}}))
+            .unwrap();
+    let path = files(&root, "scenes/playlists").unwrap().pop().unwrap();
+    let renamed = path.with_file_name("renamed.md");
+    fs::rename(path, &renamed).unwrap();
+    let raw = fs::read_to_string(&renamed)
+        .unwrap()
+        .replacen("---\n", "---\nfuture: keep\n", 1)
+        + "\r\n## GM only\n";
+    fs::write(&renamed, raw).unwrap();
+    assert!(
+        state
+            .apply_disk_changes(std::slice::from_ref(&renamed))
+            .unwrap()
+            .scenes_changed
+    );
+    assert!(save(&playlist).is_err());
+    let mut queue = library(&state)["records"][1].clone();
+    assert_eq!(queue["id"], playlist["id"]);
+    queue["data"]["cues"].as_array_mut().unwrap().reverse();
+    let queue = save(&queue).unwrap();
+    assert_eq!(queue["data"]["cues"][0], playlist["data"]["cues"][1]);
+    let saved = fs::read_to_string(&renamed).unwrap();
+    assert!(saved.contains("future: keep") && saved.ends_with("\r\n## GM only\n"));
+    let mut invalid = queue.clone();
+    invalid["data"]["cues"][1]["id"] = invalid["data"]["cues"][0]["id"].clone();
+    assert!(save(&invalid).is_err());
+    assert!(command(&state, json!({"action":"saveRecord","record":queue})).is_err());
+    command(
+        &state,
+        json!({"action":"delete","id":scene["id"],"revision":scene["revision"]}),
+    )
+    .unwrap();
+    let before = library(&state);
+    assert!(before["scenes"].as_array().unwrap().is_empty());
+    assert_eq!(before["trash"][0], scene);
+    assert_eq!(before["records"][0], template);
+    assert!(state.table_entries().unwrap().is_empty());
+    let path = dir.path().join("backup.zip");
+    state
+        .backup_campaign(&state.current_campaign().unwrap(), &path)
+        .unwrap();
+    let restored = dir.path().join("restored");
+    zip::ZipArchive::new(File::open(path).unwrap())
+        .unwrap()
+        .extract(&restored)
+        .unwrap();
+    state
+        .open_campaign(restored.to_str().unwrap().into())
+        .unwrap();
+    assert_eq!(library(&state), before);
+    assert!(state.table_entries().unwrap().is_empty());
+}
+
+#[test]
+fn a_beat_link_requires_saved_ids_and_preserves_the_session() {
+    let (_dir, state, root) = setup();
+    let campaign = state.current_campaign().unwrap();
+    let fields = json!({"shared":true,"unknown":{"data":null},"beats":[
+        {"title":"Cross","extra":42},{"id":"stable","title":"Dock","notes":"Secret"},
+        {"id":null,"title":"Cross"},{"id":"same"},{"id":"same"}
+    ]});
+    let page = state
+        .create_element(
+            "session",
+            "Session",
+            Some(serde_json::from_value(fields.clone()).unwrap()),
+        )
+        .unwrap();
+    let id = &page.meta.id;
+    let path = root.join(&page.meta.path);
+    let raw = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        raw.replace("# Session\n", "\n\r\n# Private\n---\n**clue**"),
+    )
+    .unwrap();
+    let before = state.read_element(id).unwrap();
+    assert!(save_beat_ids(&state, &campaign, id, &page.version).is_err());
+    let saved = save_beat_ids(&state, &campaign, id, &before.version).unwrap();
+    let beats = &saved.meta.extra["beats"];
+    assert!(beats[0]["id"].as_str().is_some_and(|s| s.len() == 8));
+    assert_ne!(beats[0]["id"], beats[2]["id"]);
+    assert_eq!(beats[0]["extra"], 42);
+    assert_eq!(beats[1], fields["beats"][1]);
+    assert_eq!(beats[3]["id"], "same");
+    assert_eq!(beats[4]["id"], "same");
+    assert_eq!(saved.meta.extra["unknown"], fields["unknown"]);
+    assert_eq!(saved.body, before.body);
+    let again = save_beat_ids(&state, &campaign, id, &saved.version).unwrap();
+    assert_eq!(again.version, saved.version);
+    let public = crate::table::share::shared_element(&state, id, None)
+        .unwrap()
+        .unwrap();
+    assert!(!public.meta.extra.contains_key("beats"));
 }

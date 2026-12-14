@@ -1,12 +1,15 @@
 import { memo, useMemo } from "react";
+import type { FrameStyle } from "./model";
 import { unit, wrapLayerText } from "./layer-type";
 
 export const LayerText = memo(function LayerText({
   text,
+  appearance,
   width,
   height,
   font,
 }: {
+  appearance?: FrameStyle | null;
   text: string;
   width: number;
   height: number;
@@ -28,9 +31,15 @@ export const LayerText = memo(function LayerText({
       </span>
     );
   const { lines, size } = fit;
-  const center = lines.length <= 3;
-  const first =
-    (height - 1.2 * size * lines.length) / 2 + size * (0.1 + 932 / 1121);
+  const align = appearance?.align ?? (lines.length <= 3 ? "center" : "left");
+  const gap = height - 1.2 * size * lines.length;
+  const top =
+    appearance?.placement === "top"
+      ? 9
+      : appearance?.placement === "bottom"
+        ? gap - 9
+        : gap / 2;
+  const first = top + size * (0.1 + 932 / 1121);
   return (
     <svg
       aria-hidden
@@ -47,10 +56,22 @@ export const LayerText = memo(function LayerText({
           fontKerning: "none",
           fontVariantLigatures: "none",
         }}
-        textAnchor={center ? "middle" : "start"}
+        textAnchor={
+          align === "center" ? "middle" : align === "right" ? "end" : "start"
+        }
       >
         {lines.map((line, i) => (
-          <tspan key={i} x={center ? width / 2 : 18} y={first + i * size * 1.2}>
+          <tspan
+            key={i}
+            x={
+              align === "center"
+                ? width / 2
+                : align === "right"
+                  ? width - 18
+                  : 18
+            }
+            y={first + i * size * 1.2}
+          >
             {line}
           </tspan>
         ))}

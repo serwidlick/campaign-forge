@@ -242,7 +242,9 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
     tv.token = Some("tv".into());
     let picture = Presentation {
         picture: Some(Arc::new(Picture {
+            motion_frame: false,
             geometry: share::scene::Geometry::default(),
+            whole_body: false,
             thumbnail: String::new(),
             scene: serde_json::from_value(json!({
                 "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
@@ -401,4 +403,33 @@ fn changing_campaign_retires_the_previous_session() {
         .open_campaign(a.path().to_str().unwrap().into())
         .unwrap();
     assert!(status().is_err());
+}
+
+#[test]
+fn table_marks_are_bounded_and_do_not_follow_live_edits() {
+    use pointer::Mark;
+    assert!(
+        !Mark::Ink {
+            path: vec![[0.5, 0.5]; 49]
+        }
+        .valid()
+    );
+    assert!(
+        !Mark::Ink {
+            path: vec![[1.1, 0.5]]
+        }
+        .valid()
+    );
+    assert!(!Mark::Timer { seconds: 0 }.valid());
+    assert!(serde_json::from_value::<Mark>(json!({"kind":"ping","notes":"secret"})).is_err());
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.set_mark(Some([0.25, 0.5]), Some(Mark::Timer { seconds: 40 }), now);
+    assert_eq!(tv.pointer.json()["mark"]["seconds"], 40);
+    assert_eq!(
+        tv.pointer.cursor_only().json(),
+        json!({"seq":2,"point":null})
+    );
+    tv.expire_pointer(now + Duration::from_secs(3));
+    assert_eq!(tv.pointer.json(), json!({"seq":2,"point":null}));
 }

@@ -319,6 +319,11 @@ fn file_digest(path: &Path, sizes: &[usize]) -> Result<Option<[u8; 32]>, String>
     Ok(Some(hasher.finalize().into()))
 }
 
+pub(in crate::storage) fn source_digest(root: &Path, rel: &str) -> Result<Option<String>, String> {
+    let path = asset_path(root, rel, false)?;
+    Ok(file_digest(&path, &[])?.map(|d| hex_digest(&d)))
+}
+
 pub fn asset_digest(
     state: &AppState,
     rel: &str,

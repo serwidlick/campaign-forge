@@ -35,6 +35,8 @@ fn item(kind: &str, id: &str) -> SceneItem {
         transparent: false,
         hidden: false,
         locked: false,
+        frame_locked: false,
+        style: None,
         annotations: false,
     }
 }
@@ -528,6 +530,63 @@ fn pin_shape_tracks_the_public_link_kind_even_without_a_caption() {
 }
 
 #[test]
+fn scene_paths_crossing_the_map_border_keep_their_visible_sections() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/coast.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,"width":100,"height":50,
+            "routes":[
+              {"shared":true,"name":"Coast road","color":"#00ff00","points":[
+                {"x":-1,"y":5},{"x":110,"y":5},{"x":110,"y":40},{"x":10,"y":40}
+              ]},
+              {"shared":true,"name":"Off map","points":[{"x":-5,"y":4},{"x":-1,"y":30}]}
+            ],
+            "territories":[{"shared":true,"color":"#00ff00","points":[
+              {"x":-8,"y":15},{"x":40,"y":15},{"x":40,"y":30},{"x":-8,"y":30}
+            ]}]
+        }),
+    );
+    let mut frame = item("map", &map.meta.id);
+    frame.annotations = true;
+    let editor = layer(&state, &frame).unwrap();
+    assert_eq!(editor["annotations"]["routes"].as_array().unwrap().len(), 1);
+    assert_eq!(editor["navigation"]["route:0"]["label"], "Coast road");
+    assert_eq!(
+        editor["annotations"]["territories"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // A 2:1 map centred in a square. No colour in the margins, false
+    // connection between the two road sections or new border on the left.
+    let mut canvas = tiny_skia::Pixmap::new(400, 400).unwrap();
+    let scene = layout(vec![frame]);
+    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let green = |x, y| canvas.pixel(x, y).unwrap().green();
+    assert_eq!(green(200, 120), 204);
+    assert_eq!(green(200, 260), 204);
+    assert_eq!(green(399, 190), 0);
+    assert_eq!(green(80, 190), 51);
+    assert_eq!(green(0, 190), 51);
+    assert!(green(159, 190) > 204); // Stroke over the green fill.
+    assert_eq!(green(160, 190), 204);
+    assert_eq!(editor["hiddenMarks"], json!({"outside":{"route":1}}));
+    let strokes = &editor["annotations"]["routes"][0]["strokes"];
+    assert_eq!(
+        strokes,
+        &json!([
+          [{"x":0.0,"y":5.0},{"x":100.0,"y":5.0}],
+          [{"x":100.0,"y":40.0},{"x":10.0,"y":40.0}]
+        ])
+    );
+}
+
+#[test]
 fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private_links() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
@@ -540,7 +599,8 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
         json!({"shared":true,"audience":["mira"]}),
     );
     let points = json!([{"x":10,"y":10},{"x":40,"y":10},{"x":20,"y":30}]);
-    let invalid = json!([{"x":10,"y":10},{"x":110,"y":15},{"x":25,"y":30}]);
+    let crossing = json!([{"x":10,"y":10},{"x":110,"y":15},{"x":25,"y":30}]);
+    let invalid = json!([{"x":10,"y":10},{"x":30,"y":null}]);
     let flat = json!([{"x":5,"y":5},{"x":5,"y":5},{"x":5,"y":5}]);
     let map = page(
         &state,
@@ -557,11 +617,13 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
             "territories":[
                 {"shared":true,"points":points,"element":hidden.meta.id},
                 {"shared":true,"points":invalid,"element":town.meta.id},
+                {"shared":true,"points":crossing,"element":town.meta.id},
                 {"shared":true,"points":points,"element":region.meta.id},
                 {"shared":true,"points":flat,"element":town.meta.id}
             ],
             "routes":[
                 {"shared":true,"points":invalid,"name":"Invalid"},
+                {"shared":true,"points":crossing,"name":"Pass"},
                 {"shared":true,"points":points,"name":"file:secret"},
                 {"shared":true,"points":points,"name":"Restricted","audience":["mira"]},
                 {"shared":true,"points":points,"name":"Road","element":town.meta.id},
@@ -578,8 +640,20 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
         editor["navigation"],
         json!({
             "pin:1":{"elementId":town.meta.id},
-            "territory:0":{"elementId":region.meta.id},
-            "route:1":{"label":"Road"}
+            "territory:0":{"elementId":town.meta.id},
+            "territory:1":{"elementId":region.meta.id},
+            "route:0":{"label":"Pass"},
+            "route:2":{"label":"Road"}
+        })
+    );
+    assert_eq!(
+        editor["hiddenMarks"],
+        json!({
+            "unshared":{"pin":1},
+            "restricted":{"route":1},
+            "outside":{"pin":1},
+            "invalid":{"territory":2, "route":2},
+            "link":{"pin":1,"territory":1,"route":1}
         })
     );
     let geometry = editor["annotations"].to_string();
@@ -594,7 +668,7 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
     fs::write(file, text.replace("shared: true", "shared: false")).unwrap();
     assert_eq!(
         layer(&state, &frame).unwrap()["navigation"],
-        json!({"territory:0":{"elementId":region.meta.id}})
+        json!({"territory:0":{"elementId":region.meta.id},"route:0":{"label":"Pass"}})
     );
 }
 
@@ -1155,4 +1229,95 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
     assert_eq!(output.get_pixel(450, 130), source.get_pixel(450, 130));
     assert_eq!(output.get_pixel(480, 864).0, [16, 18, 24]);
     assert_ne!(output.get_pixel(479, 864).0, [16, 18, 24]);
+}
+
+#[test]
+fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_change() {
+    let (_dir, state) = campaign();
+    let hidden = page(&state, "character", json!({}));
+    let mut extra = json!({"shared":true,"status":"running","turn":1,"combatants":[
+        {"screenName":"Secret","element":hidden.meta.id},
+        {"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
+        {"screenName":"Fisher","element":null},
+        {"screenName":"Hidden","hidden":true},
+        {"screenName":"Limited","audience":["abc"]},
+        {"name":"Unapproved"}
+    ]});
+    let encounter = page(&state, "encounter", extra.clone());
+    let board = item("initiative", &encounter.meta.id);
+    let result = layer(&state, &board).unwrap();
+    assert_eq!(
+        result,
+        json!({"text":"Turn order\n\nNow · Mira\nFisher","wholeBody":false})
+    );
+    let mut scene = layout(vec![board]);
+    assert!(render(&state, &scene).is_err());
+    scene.version = 2;
+    let original = render(&state, &scene).unwrap();
+    extra["combatants"][1]["screenName"] = json!("");
+    state
+        .save_element(SaveElementInput {
+            id: encounter.meta.id,
+            name: "Fourth watch".into(),
+            tags: vec![],
+            body: String::new(),
+            extra: Some(serde_json::from_value(extra).unwrap()),
+            base_version: Some(encounter.version),
+        })
+        .unwrap();
+    assert!(check_render(&state, &scene, &original.fingerprint, None).is_err());
+    assert_eq!(
+        layer(&state, &scene.items[0]).unwrap()["text"],
+        "Turn order\n\nFisher"
+    );
+}
+
+#[test]
+fn camera_bookmarks_bind_artwork_not_just_the_map_id_or_dimensions() {
+    let (dir, state) = campaign();
+    let file = dir.path().join("assets/maps/house.png");
+    fs::write(&file, bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":true,"image":"assets/maps/house.png"}),
+    );
+    let layer = item("map", &map.meta.id);
+    let original = camera_revision(&state, &layer).unwrap();
+    assert_eq!(original.as_object().unwrap().len(), 1);
+    RgbaImage::from_pixel(100, 50, Rgba([20, 40, 60, 255]))
+        .save(&file)
+        .unwrap();
+    assert_ne!(original, camera_revision(&state, &layer).unwrap());
+    fs::remove_file(file).unwrap();
+    assert!(camera_revision(&state, &layer).is_err());
+}
+
+#[test]
+fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
+    let (_dir, state) = campaign();
+    let mut caption = item("text", "");
+    caption.text = Some("Hi".into());
+    caption.style = Some(scenes::FrameStyle {
+        border: "gold".into(),
+        align: "right".into(),
+        placement: "bottom".into(),
+    });
+    let mut scene = layout(vec![caption]);
+    scene.version = 2;
+    let mut canvas = tiny_skia::Pixmap::new(800, 450).unwrap();
+    let (old, _, geometry) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    assert_eq!(canvas.pixel(1, 1).unwrap().red(), 232);
+    let print =
+        |image: &tiny_skia::Pixmap| image.pixels().iter().position(|p| p.green() > 200).unwrap();
+    let index = print(&canvas);
+    assert!(index % 800 > 600 && index / 800 > 300);
+    let style = scene.items[0].style.as_mut().unwrap();
+    style.align = "left".into();
+    style.placement = "top".into();
+    style.border = "none".into();
+    let (new, _, moved) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    assert_ne!(new, old);
+    assert!(print(&canvas) / 800 < 150 && print(&canvas) % 800 < 200);
+    assert!(movement(&geometry, &moved).is_none());
 }

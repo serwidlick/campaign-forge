@@ -423,6 +423,25 @@ async fn plain_table() -> Table {
     plain_table_with_code("123456").await
 }
 
+// The mock runtime uses the same remote GM authorisation and screen
+// handler as the desktop host, without registering unrelated GM commands.
+async fn scene_call(
+    State(s): State<Served<tauri::test::MockRuntime>>,
+    headers: HeaderMap,
+    Json(call): Json<GmCall>,
+) -> Result<Json<Value>, ApiError> {
+    let who = authed(&s, &headers)?;
+    who.require_gm()?;
+    match call.command.as_str() {
+        "table_screen" => screen::remote(s, &headers, who, call.args).await,
+        "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
+        _ => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Unknown test command.".into(),
+        )),
+    }
+}
+
 async fn plain_table_with_code(code: &str) -> Table {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -465,6 +484,10 @@ async fn plain_table_with_code(code: &str) -> Table {
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
         .merge(screen::routes())
+        .route("/api/gm/call", post(scene_call))
+        .route("/api/elements", get(elements))
+        .route("/api/elements/{id}", get(element))
+        .route("/api/assets/{*path}", get(asset))
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
@@ -608,6 +631,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
                 code: None,
@@ -1366,6 +1390,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),
                 code: code.map(Into::into),

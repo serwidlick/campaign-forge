@@ -262,20 +262,23 @@ impl TableState {
             .as_ref()
             .ok_or_else(|| "not hosting a table".to_owned())?;
         let to = if id.is_some() { to } else { None };
+        if id.as_deref().is_some_and(|id| state.editing_fog(id)) {
+            return Err("Apply or discard the fog draft before showing the map.".into());
+        }
         if let (Some(id), Some(key)) = (&id, &to) {
-            let (name, player_id) = host
+            let (name, player_id, capable) = host
                 .players
                 .lock()
                 .map_err(|_| "player list poisoned".to_owned())?
                 .values()
                 .find(|p| &p.person_key() == key)
-                .map(|p| (p.name.clone(), p.player_id.clone()))
+                .map(|p| (p.name.clone(), p.player_id.clone(), p.map_fog_v1))
                 .ok_or_else(|| "They are no longer at the table.".to_owned())?;
             let viewer = share::Viewer {
                 name: &name,
                 player_id: player_id.as_deref(),
             };
-            let visible = share::shared_element(state, id, Some(&viewer))
+            let visible = share::shared_element_for(state, id, Some(&viewer), capable)
                 .map_err(|e| e.to_string())?
                 .is_some();
             if !visible {

@@ -14,5 +14,6 @@ export function makeScreenController() {
 export const SceneScreens = createContext<{
   controller: ReturnType<typeof makeScreenController>;
   hosting: boolean;
+  offline?: boolean;
   connect: () => void;
 } | null>(null);

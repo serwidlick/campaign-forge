@@ -3,8 +3,13 @@
 //! frontmatter. Screen assignments and live frames stay in the table host.
 
 mod media;
+mod pixels;
+pub(crate) use pixels::DecodedCache;
+mod records;
+pub(crate) use records::save_beat_ids;
 #[cfg(test)]
 mod tests;
+mod trash;
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -20,6 +25,7 @@ use uuid::Uuid;
 
 use super::{AppState, DiskChanges, frontmatter, slug::slugify};
 
+pub(super) use media::source_digest;
 pub use media::{
     asset_digest, decode, matches_screen_media, read_media, read_player_asset, read_source,
 };
@@ -61,8 +67,19 @@ pub struct SceneItem {
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_locked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<FrameStyle>,
     #[serde(default)]
     pub annotations: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrameStyle {
+    pub border: String,
+    pub align: String,
+    pub placement: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,6 +94,13 @@ enum Action {
     List,
     Save {
         scene: Scene,
+    },
+    SaveRecord {
+        record: records::Record,
+    },
+    Restore {
+        id: String,
+        revision: String,
     },
     Delete {
         id: String,
@@ -105,6 +129,10 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+pub(crate) fn hex_digest(digest: &[u8; 32]) -> String {
+    format!("{:x}", sha2::digest::Output::<Sha256>::from(*digest))
+}
+
 fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
@@ -131,7 +159,7 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if scene.version != 1 {
+    if !(1..=2).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     let [width, height] = scene.canvas;
@@ -154,10 +182,25 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
         }
         if !matches!(
             item.kind.as_str(),
-            "map" | "portrait" | "image" | "text" | "handout"
+            "map" | "portrait" | "image" | "text" | "handout" | "initiative"
         ) || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
+        }
+        if scene.version == 1
+            && (item.kind == "initiative" || item.frame_locked || item.style.is_some())
+        {
+            return Err("This layout needs scene version 2.".into());
+        }
+        if item.frame_locked && item.kind != "map" {
+            return Err("Only a map can lock its frame separately.".into());
+        }
+        if let Some(style) = &item.style
+            && (!matches!(style.border.as_str(), "none" | "gold" | "white")
+                || !matches!(style.align.as_str(), "left" | "center" | "right")
+                || !matches!(style.placement.as_str(), "top" | "middle" | "bottom"))
+        {
+            return Err("Unsupported scene frame style.".into());
         }
         let [x, y, w, h] = item.rect;
         if !item.rect.iter().all(|n| (0.0..=1.0).contains(n))
@@ -429,9 +472,13 @@ fn check_references(
 }
 
 fn find(root: &Path, id: &str) -> Result<Option<Layout>, String> {
+    find_in(root, SCENES, id)
+}
+
+fn find_in(root: &Path, dir: &str, id: &str) -> Result<Option<Layout>, String> {
     check_id(id)?;
     let mut found = None;
-    for path in files(root, SCENES)? {
+    for path in files(root, dir)? {
         if let Some(layout) = layout(path, Some(id))?
             && found.replace(layout).is_some()
         {
@@ -470,12 +517,28 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     }
     let mut header = yaml::to_value(&scene).map_err(error)?;
     let path = if let Some(old) = old {
+        if old.scene.version > scene.version {
+            return Err("A scene cannot be downgraded.".into());
+        }
         preserve_unknown(&mut header, &old.header);
         for (index, item) in scene.items.iter().enumerate() {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];
                 let previous = &old.header["items"][i];
                 preserve_unknown(current, previous);
+                // These optional keys are recognised even when omitted on
+                // the wire. Do not resurrect a cleared style or frame lock.
+                if let Some(map) = current.as_mapping_mut() {
+                    if !item.frame_locked {
+                        map.remove("frameLocked");
+                    }
+                    if item.style.is_none() {
+                        map.remove("style");
+                    }
+                }
+                if item.style.is_some() {
+                    preserve_unknown(&mut current["style"], &previous["style"]);
+                }
                 if item.view.is_some() {
                     preserve_unknown(&mut current["view"], &previous["view"]);
                 }
@@ -496,7 +559,7 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     serde_json::to_value(scene).map_err(error)
 }
 
-fn list(root: &Path) -> Result<Value, String> {
+fn list(root: &Path, version: u32) -> Result<Value, String> {
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
@@ -508,7 +571,11 @@ fn list(root: &Path) -> Result<Value, String> {
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
                     );
                 }
-                scenes.push(entry.scene);
+                if entry.scene.version > version {
+                    warnings.push("A scene needs a newer version of Campaign Forge.".to_string());
+                } else {
+                    scenes.push(entry.scene);
+                }
             }
             Ok(None) => continue,
             Err(e) => warnings.push(format!(
@@ -524,7 +591,13 @@ fn list(root: &Path) -> Result<Value, String> {
             .then(a.id.cmp(&b.id))
     });
     let media = media::list(root, &mut warnings)?;
-    Ok(json!({ "scenes": scenes, "media": media, "warnings": warnings }))
+    let mut result = json!({"scenes":scenes,"media":media,"sceneVersion":2,"mapFogV1":true});
+    if version >= 2 {
+        result["records"] = json!(records::list(root, &mut warnings)?);
+        result["trash"] = json!(trash::entries(root, &mut warnings)?);
+    }
+    result["warnings"] = json!(warnings);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -545,11 +618,22 @@ pub fn command_with_guard<G>(
     {
         return Err("The open campaign changed.".into());
     }
+    let version = if input["sceneVersion"].as_u64().unwrap_or(1) >= 2 {
+        2
+    } else {
+        1
+    };
     let action: Action = serde_json::from_value(input).map_err(error)?;
+    if version < 2
+        && (matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. })
+            || matches!(&action,Action::Save{scene} if scene.version>version))
+    {
+        return Err("Update the GM app before editing this scene.".into());
+    }
     let root = Path::new(&campaign.path);
     // Read-only work and expensive image validation need no campaign lock.
     let import = match &action {
-        Action::List => return list(root),
+        Action::List => return list(root, version),
         Action::Inspect { id } => return media::inspect(root, id),
         Action::Import { name, data } => Some(media::prepare(name, data)?),
         Action::Approve {
@@ -572,13 +656,13 @@ pub fn command_with_guard<G>(
     }
     let output = match action {
         Action::Save { scene } => save(root, scene)?,
+        Action::SaveRecord { record } => records::save(root, record)?,
+        Action::Restore { id, revision } => trash::transfer(root, &id, &revision, true)?,
         Action::Delete { id, revision } => {
-            let layout = find(root, &id)?.ok_or(CONFLICT)?;
-            if layout.scene.revision.as_deref() != Some(&revision) {
-                return Err(CONFLICT.into());
+            if version < 2 && find(root, &id)?.is_some_and(|x| x.scene.version > version) {
+                return Err("Update the GM app before deleting this scene.".into());
             }
-            fs::remove_file(layout.path).map_err(error)?;
-            Value::Null
+            trash::transfer(root, &id, &revision, false)?
         }
         Action::Import { name, .. } => media::import(root, name, import.ok_or("Missing image.")?)?,
         Action::Approve {

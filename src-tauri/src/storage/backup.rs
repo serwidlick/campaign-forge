@@ -166,6 +166,11 @@ mod tests {
             "assets/maps/coast.png",
             "conversations/chat.json",
             ".trash/note/gone.md",
+            "scenes/.trash/old.md",
+            "scenes/templates/layout.md",
+            "scenes/playlists/queue.md",
+            "scenes/collections/favourites.md",
+            "scenes/bookmarks/map.md",
             ".git/config",
         ] {
             let file = root.join(name);
@@ -182,6 +187,11 @@ mod tests {
             "assets/maps/coast.png",
             "conversations/chat.json",
             ".trash/note/gone.md",
+            "scenes/.trash/old.md",
+            "scenes/templates/layout.md",
+            "scenes/playlists/queue.md",
+            "scenes/collections/favourites.md",
+            "scenes/bookmarks/map.md",
         ] {
             assert_eq!(fs::read(restored.join(name)).unwrap(), [0, 1, 255]);
         }

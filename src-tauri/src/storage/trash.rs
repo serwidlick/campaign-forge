@@ -300,13 +300,18 @@ fn find(root: &Path, id: &str) -> Result<Entry, StorageError> {
 
 /// Puts a deleted element back under `elements/`, at its old file name when
 /// that is still free, with its id, frontmatter and body as they were.
-pub fn restore(root: &Path, id: &str) -> Result<Element, StorageError> {
+pub fn restore(
+    root: &Path,
+    id: &str,
+    check: impl FnOnce(&super::Extra) -> Result<(), StorageError>,
+) -> Result<Element, StorageError> {
     let Entry {
         path: trashed,
         mut element,
         metadata,
         legacy,
     } = find(root, id)?;
+    check(&element.meta.extra)?;
     let (folder, original_file) = match original_location(&metadata.deleted_from) {
         Some((folder, file)) => (folder, Some(file)),
         None => {

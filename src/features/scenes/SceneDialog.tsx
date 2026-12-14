@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { EmergencyBlank } from "./EmergencyBlank";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 export function SceneDialog({
@@ -35,8 +36,9 @@ export function SceneDialog({
         (wide ? "w-[min(92vw,84rem)]" : "w-[min(92vw,30rem)]")
       }
     >
-      <header className="flex items-center justify-between gap-3">
+      <header className="sticky -top-5 z-10 -mx-5 -mt-5 flex flex-wrap items-center justify-between gap-2 bg-ink-900 px-5 py-3">
         <h2 className="text-base font-semibold text-ink-100">{title}</h2>
+        <EmergencyBlank />
         <button
           aria-label="Close"
           type="button"

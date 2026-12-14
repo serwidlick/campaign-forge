@@ -417,6 +417,11 @@ export type PagedScreenSource =
 export type ScreenSource =
   PagedScreenSource | { scene: Scene; id?: never; message?: never };
 
+export type TableMark =
+  | { kind: "ping" }
+  | { kind: "ink"; path: [number, number][] }
+  | { kind: "timer"; seconds: number };
+
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
   | { action: "status" }
@@ -427,15 +432,32 @@ export type ScreenRequest = { target?: number } & (
         }
       | { action: "disconnect"; proof?: string }
       | ({ action: "preview" } & ScreenSource)
-      | ({ action: "show"; proof: string } & ScreenSource)
+      | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
       | { action: "editLive" }
-      | { action: "pointer"; point: [number, number] | null; proof: string }
-      | { action: "updateLive"; scene: Scene; proof: string }
+      | { action: "readLive" }
+      | {
+          action: "pointer";
+          point: [number, number] | null;
+          proof: string;
+          mark?: TableMark;
+        }
+      | { action: "updateLive"; scene: Scene; proof: string; moving?: boolean }
     ))
 );
 
 export interface ScreenSummary {
+  motionFrame?: boolean;
+  tableMarks?: boolean;
+  fades?: boolean;
+  pairingRevision?: number;
+  lastPaint?: {
+    revision: number;
+    sceneId: string | null;
+    title: string | null;
+    variant: string | null;
+  } | null;
+  liveEligibility?: "ready" | "wholeBody" | null;
   dimensions?: [number, number] | null;
   sceneId?: string | null;
   variant?: string | null;
@@ -517,6 +539,7 @@ export interface FoundTable {
 }
 
 export interface TableInfo {
+  mapFogV1?: boolean;
   liveProtocol?: string | null;
   name: string;
   system: string | null;

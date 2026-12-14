@@ -6,6 +6,7 @@ use axum::http::Uri;
 use uuid::Uuid;
 
 mod displays;
+mod fog;
 mod live_edit;
 mod media;
 mod pointer;
@@ -40,6 +41,7 @@ enum Action {
     Preview,
     Show,
     EditLive,
+    ReadLive,
     UpdateLive,
     Pointer,
     CancelShow,
@@ -50,6 +52,12 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(rename = "sceneVersion")]
+    scene_version: Option<u32>,
+    #[serde(default)]
+    moving: bool,
+    #[serde(default)]
+    fade: bool,
     action: Action,
     target: Option<usize>,
     epoch: Option<String>,
@@ -59,6 +67,7 @@ pub struct Command {
     scene: Option<Scene>,
     proof: Option<String>,
     point: Option<[f64; 2]>,
+    mark: Option<pointer::Mark>,
     page: Option<u32>,
 }
 
@@ -92,9 +101,24 @@ pub struct Status {
     cancelled_revision: Option<u64>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct LastPaint {
+    revision: u64,
+    scene_id: Option<String>,
+    variant: Option<String>,
+    title: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    fades: bool,
+    table_marks: bool,
+    motion_frame: bool,
+    pairing_revision: u64,
+    last_paint: Option<LastPaint>,
+    live_eligibility: Option<&'static str>,
     dimensions: Option<[u32; 2]>,
     scene_id: Option<String>,
     variant: Option<String>,
@@ -186,12 +210,20 @@ struct Motion {
 }
 
 struct Session {
+    revealing: bool,
+    #[cfg(test)]
+    last_delivery: Option<(Instant, u64)>,
+    fades: bool,
+    fade: bool,
+    can_scale: bool,
+    table_marks: bool,
     dimensions: Option<[u32; 2]>,
     frame_key: String,
     motion: Option<Motion>,
     pointer: Pointer,
     pointer_changed: watch::Sender<()>,
     last_confirmed: Option<String>,
+    last_paint: Option<LastPaint>,
     failed: bool,
     changed: watch::Sender<()>,
     revision: u64,
@@ -218,12 +250,20 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            revealing: false,
+            #[cfg(test)]
+            last_delivery: None,
+            fades: false,
+            fade: false,
+            can_scale: false,
+            table_marks: false,
             dimensions: None,
             frame_key: String::new(),
             motion: None,
             pointer: Pointer::default(),
             pointer_changed: watch::channel(()).0,
             last_confirmed: None,
+            last_paint: None,
             failed: false,
             changed: watch::channel(()).0,
             revision: 0,
@@ -248,7 +288,9 @@ impl Session {
 
     fn advance(&mut self) {
         self.revision += 1;
+        self.revealing = false;
         self.motion = None;
+        self.fade = false;
         self.pointer = Pointer::default();
         self.frame_key = Uuid::new_v4().to_string();
         self.sent = None;
@@ -268,7 +310,11 @@ impl Session {
 
     fn retire(&mut self, reason: &'static str) {
         self.dimensions = None;
+        self.can_scale = false;
+        self.fades = false;
+        self.table_marks = false;
         self.last_confirmed = None;
+        self.last_paint = None;
         self.phase = Phase::Idle;
         self.phrase = None;
         self.lease = None;
@@ -323,6 +369,14 @@ impl Session {
         };
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
+            fades: self.fades,
+            table_marks: self.table_marks,
+            motion_frame: picture.is_some_and(|p| p.motion_frame),
+            pairing_revision: self.approved_at,
+            last_paint: self.last_paint.clone(),
+            live_eligibility: picture
+                .filter(|_| display == "showing")
+                .map(|p| if p.whole_body { "wholeBody" } else { "ready" }),
             dimensions: self.dimensions,
             scene_id: picture.map(|p| p.scene.id.clone()),
             variant: picture.and_then(|p| p.variant()).map(str::to_owned),
@@ -409,6 +463,17 @@ impl ScreenHub {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::table) fn delivery_micros(&self) -> Vec<u64> {
+        self.displays
+            .lock()
+            .unwrap()
+            .slots
+            .iter()
+            .filter_map(|s| s.last_delivery.map(|(_, v)| v))
+            .collect()
+    }
+
     pub(in crate::table) fn stop(&self) {
         if let Ok(mut displays) = self.displays.lock() {
             displays.stopped = true;
@@ -458,6 +523,14 @@ impl ScreenHub {
         received: Instant,
     ) -> Result<Status, String> {
         self.check_campaign(state)?;
+        let version = cmd.scene_version.unwrap_or(1);
+        if cmd
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.version > version)
+        {
+            return Err("Update the GM app to present this scene.".into());
+        }
         let target = cmd.target.unwrap_or(1);
         if target > MAX_SCREENS {
             return Err("Choose an available screen.".into());
@@ -468,31 +541,38 @@ impl ScreenHub {
                 .map(|o| o.authorise(state, &self.campaign))
                 .transpose()
         };
-        if matches!(cmd.action, Action::EditLive | Action::Pointer) {
+        if matches!(cmd.action, Action::ReadLive | Action::EditLive) {
+            return self.open_live(state, owner.as_ref(), &cmd, target);
+        }
+        if matches!(cmd.action, Action::Pointer) {
             let _seat = check_seat()?;
             return self.change(|displays, now| {
                 let slots = displays.recipients(&self.epoch, &cmd, target)?;
                 let (picture, proof) =
                     self.confirmed_picture(displays, &slots, target, owner.as_ref())?;
-                if matches!(cmd.action, Action::Pointer) {
-                    if cmd.proof.as_ref() != Some(&proof) {
-                        return Err(STALE.into());
-                    }
-                    if cmd
-                        .point
-                        .is_some_and(|p| !p.iter().all(|v| (0.0..=1.0).contains(v)))
-                    {
-                        return Err("Choose a point inside the scene.".into());
-                    }
-                    for i in slots {
-                        displays.slots[i].set_pointer(cmd.point, now);
-                    }
-                    return Ok(displays.status(&self.epoch, target));
+                if picture.scene.version > version || picture.whole_body {
+                    return Err(STALE.into());
                 }
-                let mut status = displays.status(&self.epoch, target);
-                status.live = Some(picture.scene.clone());
-                status.live_proof = Some(proof);
-                Ok(status)
+                if cmd.proof.as_ref() != Some(&proof) {
+                    return Err(STALE.into());
+                }
+                if cmd
+                    .point
+                    .is_some_and(|p| !p.iter().all(|v| (0.0..=1.0).contains(v)))
+                {
+                    return Err("Choose a point inside the scene.".into());
+                }
+                if let Some(mark) = &cmd.mark
+                    && (!mark.valid()
+                        || cmd.point.is_none()
+                        || slots.iter().any(|i| !displays.slots[*i].table_marks))
+                {
+                    return Err("This mark is unavailable on the selected screens.".into());
+                }
+                for i in slots {
+                    displays.slots[i].set_mark(cmd.point, cmd.mark.clone(), now);
+                }
+                Ok(displays.status(&self.epoch, target))
             });
         }
         let updating = matches!(cmd.action, Action::UpdateLive);
@@ -521,14 +601,27 @@ impl ScreenHub {
         // repeat the same check under the commit lock so Blank always wins.
         let recipients = |displays: &Displays| -> Result<Vec<usize>, String> {
             let slots = displays.recipients(&self.epoch, &cmd, target)?;
+            if let Some(id) = &displays.removing
+                && (cmd.scene.as_ref().is_some_and(|scene| &scene.id == id)
+                    || slots.iter().any(|i| {
+                        displays.slots[*i]
+                            .item
+                            .as_ref()
+                            .and_then(|p| p.picture.as_ref())
+                            .is_some_and(|p| &p.scene.id == id)
+                    }))
+            {
+                return Err("This scene is being moved to Recently deleted.".into());
+            }
             if updating {
                 let (picture, proof) =
                     self.confirmed_picture(displays, &slots, target, owner.as_ref())?;
-                if cmd.proof.as_ref() != Some(&proof)
-                    || cmd
-                        .scene
-                        .as_ref()
-                        .is_none_or(|scene| scene.id != picture.scene.id)
+                if picture.scene.version > version
+                    || picture.whole_body
+                    || cmd.proof.as_ref() != Some(&proof)
+                    || cmd.scene.as_ref().is_none_or(|scene| {
+                        scene.id != picture.scene.id || scene.version < picture.scene.version
+                    })
                 {
                     return Err(STALE.into());
                 }
@@ -549,6 +642,7 @@ impl ScreenHub {
             Ok(Some((
                 item.picture.clone().ok_or(STALE)?,
                 item.fingerprint.clone(),
+                cmd.moving && slots.iter().all(|i| displays.slots[*i].can_scale),
             )))
         })?;
         let version = state.version();
@@ -556,8 +650,9 @@ impl ScreenHub {
         let mut data = None;
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
             (None, None, Some(scene)) => {
-                let (frame, whole_body, fingerprint) = if let Some((old, proof)) = previous {
-                    let result = Picture::prepare_live(state, scene, &old.scene, &proof)?;
+                let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
+                {
+                    let result = Picture::prepare_live(state, scene, &old.scene, &proof, moving)?;
                     if result.1 {
                         return Err("A handout would show its whole body. Preview the scene before showing it.".into());
                     }
@@ -597,6 +692,11 @@ impl ScreenHub {
                 return Err(STALE.into());
             }
             let slots = recipients(displays)?;
+            if picture.as_ref().is_some_and(|p| p.motion_frame)
+                && !slots.iter().all(|i| displays.slots[*i].can_scale)
+            {
+                return Err(STALE.into());
+            }
             if !updating {
                 // Bind the proof to the precise group, including each TV's current
                 // pairing and revision. A single-TV preview cannot be broadcast.
@@ -617,6 +717,7 @@ impl ScreenHub {
                     &self.epoch,
                     &self.campaign,
                     picture.as_ref().map(|p| &p.digest),
+                    displays.removals,
                     target,
                     cmd.revision,
                     audience,
@@ -664,8 +765,13 @@ impl ScreenHub {
                 title,
                 text,
             };
+            let fade = cmd.fade
+                && !updating
+                && item.picture.is_some()
+                && slots.iter().all(|i| displays.slots[*i].fades);
             for i in slots {
                 displays.slots[i].present(&item, updating, now);
+                displays.slots[i].fade = fade;
             }
             Ok(displays.status(&self.epoch, target))
         })
@@ -871,6 +977,10 @@ struct Poll {
     motion: bool,
     #[serde(default)]
     inline_frame: bool,
+    #[serde(default)]
+    table_marks: bool,
+    #[serde(default)]
+    fades: bool,
     pointer_seq: Option<u64>,
     failed: Option<u64>,
     ack: Option<u64>,
@@ -903,6 +1013,12 @@ impl Session {
             return Ok(false);
         }
         self.last_seen = now;
+        self.can_scale = req.motion && req.inline_frame;
+        self.fades = req.fades;
+        self.table_marks = req.table_marks && req.pointer_seq.is_some();
+        if !self.table_marks {
+            self.pointer = self.pointer.cursor_only();
+        }
         self.dimensions = req
             .dimensions
             .filter(|d| d.iter().all(|x| (1..=32768).contains(x)));
@@ -932,13 +1048,25 @@ impl Session {
             }
             Phase::Connected => {
                 if self.ack != req.ack {
+                    #[cfg(test)]
+                    if let Some((start, elapsed)) = &mut self.last_delivery {
+                        *elapsed = now.duration_since(*start).as_micros() as u64;
+                    }
                     // The acknowledged poll subscribes to changes only after
                     // this notification, so it still waits for the next frame.
                     self.changed.send_replace(());
                 }
                 self.ack = req.ack;
                 self.motion = None;
+                self.fade = false;
                 self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
+                let picture = self.item.as_ref().and_then(|item| item.picture.as_ref());
+                self.last_paint = Some(LastPaint {
+                    revision: self.revision,
+                    title: self.last_confirmed.clone(),
+                    scene_id: picture.map(|p| p.scene.id.clone()),
+                    variant: picture.and_then(|p| p.variant()).map(str::to_owned),
+                });
                 self.render_due = None;
                 self.expired = false;
                 if self.item.is_some() {
@@ -1035,6 +1163,9 @@ impl ScreenHub {
         for _ in 0..3 {
             let checking = Instant::now();
             let candidate = self.with_tv(token, |s, _| {
+                if s.revealing {
+                    return Err(STALE.into());
+                }
                 Ok(if s.token.as_deref() == Some(token) {
                     s.item.as_ref().map(|item| (s.revision, item.clone()))
                 } else {
@@ -1064,6 +1195,9 @@ impl ScreenHub {
             }
             let result = self.with_tv(token, |s, now| {
                 if verified == Some(s.revision) {
+                    if s.revealing {
+                        return Err(STALE.into());
+                    }
                     if version != state.version() {
                         return Err(STALE.to_owned());
                     }
@@ -1087,6 +1221,9 @@ impl ScreenHub {
                             .as_ref()
                             .and_then(|item| item.picture.as_ref())
                             .map(|picture| picture.png.clone());
+                    }
+                    if req.fades && s.fade && req.ack != Some(s.revision) {
+                        frame["fade"] = json!(true);
                     }
                     if let Some(motion) = &s.motion
                         && req.motion
@@ -1149,6 +1286,16 @@ async fn poll<R: tauri::Runtime>(
             _ = pointers.changed(), if req.pointer_seq.is_some() => {},
             _ = tokio::time::sleep(wait) => {}
         }
+    }
+    if let Some(mut done) = s
+        .screen
+        .with_tv(&token, |slot, _| {
+            Ok(slot.revealing.then(|| slot.changed.subscribe()))
+        })
+        .map_err(unauthorized)?
+    {
+        // Wait without renewing old pixels. A later Blank wakes this immediately.
+        let _ = tokio::time::timeout(POLL, done.changed()).await;
     }
     if *s.closing.borrow() {
         return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));

@@ -4,6 +4,9 @@ import {
   Columns2,
   Image,
   Layers,
+  ListMusic,
+  Star,
+  FolderOpen,
   PanelRight,
   Plus,
   RefreshCw,
@@ -11,6 +14,7 @@ import {
   Square,
   SquareDashed,
   TriangleAlert,
+  UserRound,
 } from "lucide-react";
 import { memo, useState } from "react";
 
@@ -19,8 +23,6 @@ import { Button } from "@/components/Button";
 import {
   describe,
   labels,
-  layout,
-  maxItems,
   newScene,
   sourceType,
   type Scene,
@@ -28,20 +30,35 @@ import {
   type Template,
 } from "./model";
 import { choice, field, icon, title } from "./scene-style";
+import { onScreens, type DisplayRow } from "./display-status";
+import {
+  instantiate,
+  record,
+  recordsOf,
+  toggleMember,
+  type RecordOf,
+} from "./records";
+import { SceneThumbnail } from "./SceneThumbnail";
 import { SceneDialog } from "./SceneDialog";
 import type { useScenes } from "./use-scenes";
 
 export function NewScene({
   order,
+  templates = [],
+  modern,
   create,
   close,
 }: {
   order: number;
+  templates?: RecordOf<"template">[];
+  modern?: boolean;
   create: (scene: Scene) => void;
   close: () => void;
 }) {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState<Template>("blank");
+  const [customId, setCustomId] = useState("");
+  const custom = templates.find((t) => t.id === customId);
   const [portrait, setPortrait] = useState(false);
   return (
     <SceneDialog title="New scene" close={close}>
@@ -49,10 +66,11 @@ export function NewScene({
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          create({
-            ...newScene(template, name.trim(), order),
-            canvas: portrait ? [9, 16] : [16, 9],
-          });
+          if (custom) {
+            create(instantiate(custom, name.trim(), order));
+            return;
+          }
+          create(newScene(template, name.trim(), order, portrait));
         }}
       >
         <label className="block space-y-1.5">
@@ -74,24 +92,47 @@ export function NewScene({
               ["full", "Full screen", Square],
               ["side", "Map + side panel", PanelRight],
               ["split", "Split view", Columns2],
+              ["introduction", "Character introduction", UserRound],
             ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              className={
-                choice +
-                " flex-col border border-ink-700 py-3 aria-pressed:border-ember-400"
-              }
-              aria-pressed={template === id}
-              onClick={() => setTemplate(id)}
-            >
-              <Icon size={24} strokeWidth={1.5} />
-              {label}
-            </button>
-          ))}
+          )
+            .filter(([id]) => id !== "introduction" || modern)
+            .map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                className={
+                  choice +
+                  " flex-col border border-ink-700 py-3 aria-pressed:border-ember-400"
+                }
+                aria-pressed={!custom && template === id}
+                onClick={() => {
+                  setCustomId("");
+                  setTemplate(id);
+                }}
+              >
+                <Icon size={24} strokeWidth={1.5} />
+                {label}
+              </button>
+            ))}
         </div>
-        <div className="flex flex-wrap gap-2">
+        {templates.length > 0 && (
+          <label className="block">
+            Saved template
+            <select
+              className={field}
+              value={customId}
+              onChange={(e) => setCustomId(e.target.value)}
+            >
+              <option value="">Use selected layout above</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} · {t.data.slots.length} slots
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className={custom ? "hidden" : "flex flex-wrap gap-2"}>
           <button
             type="button"
             className={choice}
@@ -122,51 +163,25 @@ export function NewScene({
   );
 }
 
-const colors = {
-  map: "bg-emerald-500/35",
-  image: "bg-ember-500/35",
-  text: "bg-ink-300/65",
-  handout: "bg-amber-500/40",
-  portrait: "bg-indigo-400/45",
-};
-
-function Thumbnail({ scene }: { scene: Scene }) {
-  const [w, h] = scene.canvas;
-  return (
-    <div className="flex h-9 w-14 shrink-0 items-center justify-center">
-      <div
-        className="relative rounded-sm bg-ink-950 ring-1 ring-ink-700"
-        style={{ aspectRatio: w + "/" + h, width: Math.min(56, (36 * w) / h) }}
-      >
-        {scene.items.map((item) =>
-          item.hidden ? null : (
-            <div
-              key={item.id}
-              className={"absolute border border-ink-900 " + colors[item.kind]}
-              style={layout(item.rect)}
-            />
-          ),
-        )}
-      </div>
-    </div>
-  );
-}
-
 // A drag changes the working copy, not the saved thumbnails or their source checks.
 const SceneSummary = memo(function SceneSummary({
   scene: s,
+  revision,
   sources,
   onScreen,
 }: {
   scene: Scene;
+  revision: number;
   sources: Sources;
-  onScreen: boolean;
+  onScreen: string;
 }) {
-  const issue = s.items.some((item) => describe(item, sources).warning);
+  const issue = s.items.some(
+    (item) => !item.hidden && describe(item, sources).warning,
+  );
   const visible = s.items.filter((i) => !i.hidden).length;
   return (
     <>
-      <Thumbnail scene={s} />
+      <SceneThumbnail scene={s} revision={revision} />
       <span className="min-w-0">
         <span title={s.name} className="block truncate font-medium">
           {s.name}
@@ -180,7 +195,7 @@ const SceneSummary = memo(function SceneSummary({
             />
           )}
           {onScreen ? (
-            <span className="text-green-300">On screen</span>
+            <span className="text-green-300">{onScreen}</span>
           ) : (
             visible + " visible"
           )}
@@ -197,15 +212,19 @@ export function SceneLibrary({
   create,
   open,
   pictures,
+  organise,
+  run,
   insert,
   drag,
 }: {
   editor: ReturnType<typeof useScenes>;
-  live: string[];
+  live: DisplayRow[];
   sources: Sources;
   create: () => void;
   open: (scene: Scene) => void;
   pictures: () => void;
+  organise: () => void;
+  run: () => void;
   insert: (kind: keyof Sources, id: string) => void;
   drag: (source?: [keyof Sources, string]) => void;
 }) {
@@ -220,10 +239,24 @@ export function SceneLibrary({
     loaded,
     saved,
   } = editor;
+  const [filter, setFilter] = useState("");
+  const modern = (editor.library.sceneVersion ?? 1) >= 2;
+  const groups = recordsOf(editor.library.records, "collection");
+  const favourites =
+    groups.find((g) => g.data.favourites) ??
+    record("Favourites", {
+      kind: "collection",
+      favourites: true,
+      scenes: [] as string[],
+    });
+  const collection =
+    filter === "stars" ? favourites : groups.find((g) => g.id === filter);
   const needle = search.trim().toLowerCase();
-  const matches = needle
-    ? scenes.filter((s) => s.name.toLowerCase().includes(needle))
-    : scenes;
+  const matches = scenes.filter(
+    (s) =>
+      (!needle || s.name.toLowerCase().includes(needle)) &&
+      (!collection || collection.data.scenes.includes(s.id)),
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="space-y-3 p-3">
@@ -244,6 +277,14 @@ export function SceneLibrary({
           <Plus size={14} />
           New scene
         </Button>
+        <Button
+          className="hidden w-full justify-center border border-ink-700 @min-[56rem]:inline-flex"
+          size="sm"
+          variant="ghost"
+          onClick={run}
+        >
+          <ListMusic size={14} /> Run session
+        </Button>
         <div className="relative">
           <Search
             size={14}
@@ -258,6 +299,35 @@ export function SceneLibrary({
             placeholder="Search scenes"
           />
         </div>
+        {modern && (
+          <div className="flex items-center gap-1">
+            <select
+              className={field}
+              aria-label="Filter collections"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">All scenes</option>
+              <option value="stars">Favourites</option>
+              {groups
+                .filter((g) => !g.data.favourites)
+                .map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              className={icon}
+              title="Collections, templates and recently deleted"
+              aria-label="Organise scenes"
+              onClick={organise}
+            >
+              <FolderOpen size={17} />
+            </button>
+          </div>
+        )}
       </header>
       <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2 pb-3">
         {warnings?.map((warning, i) => (
@@ -275,19 +345,42 @@ export function SceneLibrary({
           </p>
         )}
         {matches.map((s) => (
-          <button
-            type="button"
-            key={s.id}
-            className="flex w-full items-center gap-2 rounded-md p-2 text-left text-xs text-ink-200 hover:bg-ink-800 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300"
-            aria-pressed={scene.id === s.id}
-            onClick={() => open(s)}
-          >
-            <SceneSummary
-              scene={s}
-              sources={sources}
-              onScreen={live.includes(s.id)}
-            />
-          </button>
+          <div key={s.id} className="flex items-center gap-1">
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-2 text-left text-xs text-ink-200 hover:bg-ink-800 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300"
+              aria-pressed={scene.id === s.id}
+              onClick={() => open(s)}
+            >
+              <SceneSummary
+                scene={s}
+                revision={editor.artVersion}
+                sources={sources}
+                onScreen={onScreens(live, s.id)}
+              />
+            </button>
+            {modern && (
+              <button
+                type="button"
+                aria-label={"Favourite " + s.name}
+                aria-pressed={favourites.data.scenes.includes(s.id)}
+                title="Favourite scene"
+                onClick={() =>
+                  void editor.saveRecord(toggleMember(favourites, s.id))
+                }
+                className={icon + " aria-pressed:text-ember-300"}
+              >
+                <Star
+                  size={14}
+                  fill={
+                    favourites.data.scenes.includes(s.id)
+                      ? "currentColor"
+                      : "none"
+                  }
+                />
+              </button>
+            )}
+          </div>
         ))}
       </div>
       <details
@@ -306,11 +399,16 @@ export function SceneLibrary({
             setQuery("");
           }}
         >
-          {(Object.keys(sources) as (keyof Sources)[]).map((k) => (
-            <option key={k} value={k}>
-              {labels[k]}
-            </option>
-          ))}
+          {(Object.keys(sources) as (keyof Sources)[])
+            .filter(
+              (k) =>
+                k !== "initiative" || (editor.library.sceneVersion ?? 1) >= 2,
+            )
+            .map((k) => (
+              <option key={k} value={k}>
+                {labels[k]}
+              </option>
+            ))}
         </select>
         <input
           type="search"
@@ -330,7 +428,6 @@ export function SceneLibrary({
               <button
                 type="button"
                 key={source.id}
-                disabled={scene.items.length >= maxItems}
                 className="flex w-full cursor-grab items-center gap-2 rounded border border-ink-700 px-2 py-1.5 hover:bg-ink-800 disabled:opacity-40"
                 draggable
                 onDragStart={(event) => {

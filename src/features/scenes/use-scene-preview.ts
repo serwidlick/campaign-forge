@@ -29,6 +29,7 @@ export function useScenePreview(
   scene: Scene,
   library: Library,
   pageSource: PagedScreenSource | undefined,
+  offline = false,
 ) {
   const [result, setResult] = useState<Review | { error: string } | null>(null);
   const review = result && "scene" in result ? result : null;
@@ -49,7 +50,8 @@ export function useScenePreview(
   );
   if (
     review &&
-    (review.scene !== scene ||
+    (offline ||
+      review.scene !== scene ||
       (review.source?.id && review.source.id !== pageSource?.id) ||
       (review.source?.message &&
         review.source.message !== pageSource?.message) ||
@@ -70,7 +72,15 @@ export function useScenePreview(
         !changes.campaignChanged &&
         !review.scene.items.some(
           (i) =>
-            !i.hidden && i.sourceId && changes.elementIds.includes(i.sourceId),
+            !i.hidden &&
+            i.sourceId &&
+            (changes.elementIds.includes(i.sourceId) ||
+              // Linked names, permissions and public initiative can change
+              // even when the referring file is untouched.
+              (changes.elementIds.length > 0 &&
+                (i.kind === "handout" ||
+                  i.kind === "initiative" ||
+                  (i.kind === "map" && i.annotations)))),
         )
       )
         return;
@@ -85,6 +95,7 @@ export function useScenePreview(
   }, [controller, review]);
 
   async function request(status: ScreenStatus | null, asPages: boolean) {
+    if (offline) return;
     let source: ScreenSource | undefined;
     if (asPages) {
       if (!status || !pageSource) return;

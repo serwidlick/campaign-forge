@@ -7,13 +7,17 @@ impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
-        let previous = updating.then(|| (self.motion_to(item), self.pointer));
+        let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
         self.clear();
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
             self.pointer = pointer;
         }
         self.expired = false;
+        #[cfg(test)]
+        {
+            self.last_delivery = Some((now, 0));
+        }
         self.item = Some(item.clone());
         self.render_due = Some(now + LEASE);
     }
@@ -32,6 +36,64 @@ impl Session {
 }
 
 impl ScreenHub {
+    // A picture may still be confirmed between a source edit and the next
+    // TV renewal. Check the public bytes off-lock before granting live entry,
+    // then bind the result to exactly the same recipients and paint.
+    pub(super) fn open_live(
+        &self,
+        state: &AppState,
+        owner: Option<&Controller>,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Status, String> {
+        let editing = matches!(cmd.action, Action::EditLive);
+        let (snapshot, proof) = self.change(|displays, _| {
+            let slots = displays.recipients(&self.epoch, cmd, target)?;
+            let (picture, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
+            if picture.scene.version > cmd.scene_version.unwrap_or(1) {
+                return Err("Update the GM app to open this scene.".into());
+            }
+            if editing && picture.whole_body {
+                return Err("This handout shows its whole body. Use Preview then Show.".into());
+            }
+            let item = displays.slots[*slots.first().ok_or(STALE)?]
+                .item
+                .as_ref()
+                .ok_or(STALE)?;
+            Ok((item.clone(), proof))
+        })?;
+        let version = state.version();
+        let valid = !editing
+            || snapshot
+                .picture
+                .as_ref()
+                .is_some_and(|picture| picture.valid(state, &snapshot.fingerprint));
+        self.check_campaign(state)?;
+        let _seat = owner
+            .map(|o| o.authorise(state, &self.campaign))
+            .transpose()?;
+        self.change(|displays, _| {
+            let slots = displays.recipients(&self.epoch, cmd, target)?;
+            let (picture, current) = self.confirmed_picture(displays, &slots, target, owner)?;
+            if proof != current || (editing && state.version() != version) {
+                return Err(STALE.into());
+            }
+            if !valid {
+                for i in slots {
+                    let slot = &mut displays.slots[i];
+                    slot.clear();
+                    slot.failed = true;
+                }
+                return Err("A source changed. Preview the scene again before showing it.".into());
+            }
+            let mut status = displays.status(&self.epoch, target);
+            status.live = Some(picture.scene.clone());
+            // Recovery includes whole-body handouts but never authorises a send.
+            status.live_proof = editing.then_some(proof);
+            Ok(status)
+        })
+    }
+
     pub(super) fn confirmed_picture<'a>(
         &self,
         displays: &'a Displays,
@@ -46,7 +108,9 @@ impl ScreenHub {
             let Some((item, picture)) = s
                 .item
                 .as_ref()
-                .filter(|_| s.phase == Phase::Connected && s.ack == Some(s.revision))
+                .filter(|_| {
+                    s.phase == Phase::Connected && !s.revealing && s.ack == Some(s.revision)
+                })
                 .and_then(|item| item.picture.as_deref().map(|picture| (item, picture)))
             else {
                 return Err("Wait for a confirmed picture on each selected screen.".into());

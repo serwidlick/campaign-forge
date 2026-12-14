@@ -18,6 +18,7 @@ type Trails = Record<string, ReturnType<typeof visitMap>["trail"]>;
 export function useSceneMap(
   scene: Scene,
   selectedId: string | undefined,
+  interacting: boolean,
   sources: Sources,
   update: (item: SceneItem) => void,
   openPage: (id: string) => void,
@@ -29,8 +30,9 @@ export function useSceneMap(
     return () => void unlisten.then((stop) => stop());
   }, [reader]);
 
+  // The Inspector also needs the host’s exclusion counts in Arrange.
   const item = scene.items.find(
-    (i) => i.id === selectedId && i.kind === "map" && !i.locked && !i.hidden,
+    (i) => i.id === selectedId && i.kind === "map" && !i.hidden,
   );
   const source = item && sources.map.find((s) => s.id === item.sourceId);
   const { key, layer } = useLayer(
@@ -41,8 +43,11 @@ export function useSceneMap(
   );
   const picture = layer && "src" in layer ? layer : undefined;
   const marks = useMemo(
-    () => (picture && source ? mapMarks(picture, sources, source.id) : []),
-    [picture, source, sources],
+    () =>
+      interacting && !item?.locked && picture && source
+        ? mapMarks(picture, sources, source.id)
+        : [],
+    [interacting, item?.locked, picture, source, sources],
   );
   const [picked, setPicked] = useState<{ frame: string; mark: MapMark }>();
   const selected =
@@ -75,7 +80,7 @@ export function useSceneMap(
   }
 
   function back() {
-    if (!item || !previous || !parent) return;
+    if (!item || item.locked || !previous || !parent) return;
     setPicked(undefined);
     update({ ...item, ...previous });
   }
@@ -83,6 +88,7 @@ export function useSceneMap(
   return {
     reader,
     annotations: picture?.annotations,
+    hiddenMarks: picture?.hiddenMarks,
     marks,
     selected,
     parent: parent?.name,

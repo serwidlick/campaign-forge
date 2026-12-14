@@ -264,7 +264,8 @@ async fn live<R: tauri::Runtime>(
         let changed = current != previous_version;
         let mut delta = None;
         if !who.gm && (reset || changed) {
-            let Ok(entries) = share::shared_versions(&state, Some(&who.viewer())) else {
+            let Ok(entries) = share::shared_versions(&state, Some(&who.viewer()), who.map_fog_v1)
+            else {
                 break;
             };
             let update = view.update(entries, reset);

@@ -220,7 +220,9 @@ export function startScreen(window, send, onView) {
   // Never interpolate an unconfirmed replacement or any scene contents.
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const smooth = byId("smooth");
+  let fade;
   function motionPreference() {
+    if (reduced?.matches) fade?.cancel();
     smooth.checked = !reduced?.matches;
     byId("motionChoice").hidden =
       smooth.checked || !window.CanvasRenderingContext2D;
@@ -237,8 +239,18 @@ export function startScreen(window, send, onView) {
   // A queued tick retains both decoded images and the drawing surface,
   // even if a hidden display won't run another animation frame for hours.
   function stopTween() {
+    fade?.cancel();
+    fade = undefined;
     if (tween) window.cancelAnimationFrame(tween.frame);
     tween = null;
+  }
+
+  function supportsFade() {
+    return (
+      !reduced?.matches &&
+      smooth.checked &&
+      typeof Image?.prototype?.animate === "function"
+    );
   }
 
   function canAnimate() {
@@ -449,21 +461,56 @@ export function startScreen(window, send, onView) {
   }
 
   const pointer = byId("pointer");
-  let pointerTimer, position;
+  const drawing = byId("drawing");
+  const stroke = byId("stroke");
+  const countdown = byId("countdown");
+  let pointerTimer, position, mark;
   let pointerSeq = 0;
 
   function hidePointer() {
     window.clearTimeout(pointerTimer);
     pointer.hidden = true;
+    drawing.hidden = countdown.hidden = true;
+    countdown.textContent = "";
+    mark = null;
     position = null;
   }
 
   function placePointer() {
     if (!position || !visibleImage || picture.hidden) return;
-    pointer.classList.toggle("smooth", smooth.checked);
+    drawing.hidden = countdown.hidden = pointer.hidden = true;
+    if (mark?.kind === "timer") {
+      countdown.textContent =
+        Math.floor(mark.seconds / 60) +
+        "∶" +
+        String(mark.seconds % 60).padStart(2, "0");
+      countdown.hidden = false;
+      return;
+    }
+    pointer.classList.toggle("ping", mark?.kind === "ping");
+    pointer.classList.toggle(
+      "smooth",
+      !mark && smooth.checked && !reduced?.matches,
+    );
     // The picture uses object-fit: contain, including portrait screens.
     const { naturalWidth: w, naturalHeight: h } = visibleImage;
     const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
+    if (mark?.kind === "ink") {
+      if (mark.path.length > 1) {
+        Object.assign(drawing.style, {
+          width: w * scale + "px",
+          height: h * scale + "px",
+          left: (window.innerWidth - w * scale) / 2 + "px",
+          top: (window.innerHeight - h * scale) / 2 + "px",
+        });
+        stroke.setAttribute(
+          "points",
+          mark.path.map(([x, y]) => [x * 1000, y * 1000].join(",")).join(" "),
+        );
+        drawing.hidden = false;
+        return;
+      }
+    }
     const x = window.innerWidth / 2 + (position[0] - 0.5) * w * scale;
     const y = window.innerHeight / 2 + (position[1] - 0.5) * h * scale;
     pointer.style.transform =
@@ -471,20 +518,41 @@ export function startScreen(window, send, onView) {
     pointer.hidden = false;
   }
 
+  const validPoint = (p) =>
+    Array.isArray(p) &&
+    p.length === 2 &&
+    p.every((n) => Number.isFinite(n) && n >= 0 && n <= 1);
+  function validMark(m) {
+    return (
+      m.kind === "ping" ||
+      (m.kind === "timer" &&
+        Number.isInteger(m.seconds) &&
+        m.seconds >= 1 &&
+        m.seconds <= 3600) ||
+      (m.kind === "ink" &&
+        Array.isArray(m.path) &&
+        m.path.length >= 1 &&
+        m.path.length <= 48 &&
+        m.path.every(validPoint))
+    );
+  }
+
   function receivePointer(sample, started) {
     if (!sample || !Number.isSafeInteger(sample.seq) || sample.seq < 0)
       return hidePointer();
     const { seq, point } = sample;
-    const remaining = 2000 - (performance.now() - started);
+    const lifetime = sample.mark ? sample.remainingMs : 2000;
+    const remaining = Math.min(2000, lifetime) - (performance.now() - started);
     if (seq === pointerSeq) return placePointer();
     pointerSeq = seq;
     if (
       remaining <= 0 ||
-      !Array.isArray(point) ||
-      point.length !== 2 ||
-      !point.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+      !Number.isFinite(lifetime) ||
+      !validPoint(point) ||
+      (sample.mark && !validMark(sample.mark))
     )
       return hidePointer();
+    mark = sample.mark;
     position = point;
     placePointer();
     window.clearTimeout(pointerTimer);
@@ -541,6 +609,18 @@ export function startScreen(window, send, onView) {
     if (old) URL.revokeObjectURL(old);
     session.pages = 1;
     show("picture");
+    // Fade only the newly approved image. No retained previous pixels,
+    // delayed swap, lease renewal or callback capable of restoring it.
+    if (data.fade === true && supportsFade() && !tween) {
+      try {
+        fade = image.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 180,
+          easing: "ease-out",
+        });
+      } catch {
+        /* Static presentation is always safe. */
+      }
+    }
     renew(started);
   }
 
@@ -619,6 +699,8 @@ export function startScreen(window, send, onView) {
           inlineFrame: size ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size ? pointerSeq : undefined,
+          tableMarks: size ? true : undefined,
+          fades: size && supportsFade() ? true : undefined,
         },
         attempt.signal,
         token,
@@ -686,6 +768,10 @@ export function startScreen(window, send, onView) {
       if (isPicture) {
         await renderPicture(data, started, attempt, metadata ? response : null);
         if (request !== attempt) return;
+        if (mark) {
+          hidePointer();
+          pointerSeq = 0;
+        }
         receivePointer(data.pointer, receivedAt);
       } else render(data, started);
       acknowledgeAfterPaint(attempt, started, revision);

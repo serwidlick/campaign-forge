@@ -1,15 +1,16 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
+import type { MapPath } from "@/features/map/map-display";
+import type { Point } from "@/features/map/map-model";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
 import { newItem, type Kind, type SceneItem, type Source } from "./model";
 
-type Point = { x: number; y: number };
-type Path = { points: Point[]; color: string };
 export type Annotations = {
-  routes: Path[];
-  territories: (Path & Partial<Point & { label: string; caption: string }>)[];
+  routes: MapPath[];
+  territories: (MapPath &
+    Partial<Point & { label: string; caption: string }>)[];
   pins: (Point & {
     label?: string;
     color: string;
@@ -18,12 +19,21 @@ export type Annotations = {
   })[];
 };
 
+// Only the GM layer command returns these counts. The display gets pixels.
+export type HiddenMarks = Partial<
+  Record<
+    "unshared" | "restricted" | "link" | "fog" | "invalid" | "outside",
+    Partial<Record<"pin" | "route" | "territory", number>>
+  >
+>;
+
 export type Picture = {
   data: string;
   mime: "image/jpeg" | "image/png";
   width: number;
   height: number;
   annotations?: Annotations;
+  hiddenMarks?: HiddenMarks;
   // Only the GM's selected layer can follow these links. The public picture
   // and the editable scene contain no navigation table.
   navigation?: Record<string, { elementId?: string; label?: string }>;

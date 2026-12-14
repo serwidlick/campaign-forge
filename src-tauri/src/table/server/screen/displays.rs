@@ -8,6 +8,8 @@ pub(super) struct Displays {
     pub(super) stopped: bool,
     pub(super) layouts_checked_at: u64,
     last_approval: u64,
+    pub(super) removing: Option<String>,
+    pub(super) removals: u64,
 }
 
 impl Displays {
@@ -17,6 +19,8 @@ impl Displays {
             stopped: false,
             layouts_checked_at: 0,
             last_approval: 0,
+            removing: None,
+            removals: 0,
         }
     }
 
@@ -54,6 +58,20 @@ impl Displays {
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
+            fades: !screens.is_empty()
+                && screens
+                    .iter()
+                    .filter(|s| s.phase == Phase::Connected)
+                    .all(|s| s.fades),
+            table_marks: !screens.is_empty()
+                && screens
+                    .iter()
+                    .filter(|s| s.phase == Phase::Connected)
+                    .all(|s| s.table_marks),
+            motion_frame: screens.iter().any(|s| s.motion_frame),
+            pairing_revision: 0,
+            last_paint: None,
+            live_eligibility: None,
             dimensions: None,
             scene_id: None,
             variant: None,
@@ -154,6 +172,7 @@ impl Displays {
                 Action::Preview
                     | Action::Show
                     | Action::CancelShow
+                    | Action::ReadLive
                     | Action::EditLive
                     | Action::UpdateLive
                     | Action::Pointer
@@ -169,6 +188,7 @@ impl Displays {
                 | Action::Show
                 | Action::Blank
                 | Action::CancelShow
+                | Action::ReadLive
                 | Action::EditLive
                 | Action::UpdateLive
                 | Action::Pointer

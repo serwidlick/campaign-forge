@@ -12,7 +12,6 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,16 +20,19 @@ import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import {
   displayLabel,
-  hasLiveCopy,
-  screenAudience,
+  liveRestriction,
+  LostLiveCopy,
   type PrepareLive,
-  type ScreenReceipt,
 } from "@/features/table/screen-controller";
 import { errorMessage } from "@/lib/tauri";
-import type { PagedScreenSource, ScreenSummary } from "@/lib/types";
+import type { PagedScreenSource } from "@/lib/types";
 
 import type { Library, Scene } from "./model";
+import { LiveTools } from "./LiveTools";
+import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
+import { useLiveFrames } from "./use-live-frames";
 import { useScenePreview } from "./use-scene-preview";
+import { displayRows, type DisplayRow } from "./display-status";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
@@ -38,30 +40,19 @@ import { ScreenTargets } from "@/features/table/ScreenTargets";
 import { SceneScreens } from "./screen-context";
 import { title } from "./scene-style";
 
-type Props = {
+type Props = LiveDraft & {
+  moving: boolean;
   scene: Scene;
   pageSource?: PagedScreenSource;
+  compact?: boolean;
+  blocked?: boolean;
   library: Library;
   saved: boolean;
-  liveOnly: boolean;
-  liveBase?: Scene | null;
-  liveOrigin?: Scene | null;
-  onStatus: (ids: string[]) => void;
+  onStatus: (rows: DisplayRow[]) => void;
   onEditLive: PrepareLive;
-  onConfirmed: (scene: Scene | null) => void;
+  onMissingCopy: () => void;
   onSaveCopy: (scene: Scene) => Promise<boolean>;
 };
-type Receipt = ScreenReceipt & {
-  scene: Scene;
-  editing?: boolean;
-};
-
-function isCurrent(screen: ScreenSummary, base: Receipt) {
-  return base.targets.some(
-    (s) => s.target === screen.target && s.revision === screen.revision,
-  );
-}
-
 type Connection = NonNullable<React.ContextType<typeof SceneScreens>>;
 
 export function SceneMode() {
@@ -90,8 +81,11 @@ export function SceneOutput(props: Props) {
 }
 
 function Output({
+  moving,
   scene,
   pageSource,
+  compact,
+  blocked,
   library,
   saved,
   liveOnly,
@@ -99,12 +93,31 @@ function Output({
   liveOrigin,
   onEditLive,
   onConfirmed,
+  onLost,
+  onMissingCopy,
   onSaveCopy,
   onStatus,
   controller,
   hosting,
+  offline,
   connect,
 }: Props & Connection) {
+  const {
+    state,
+    screens,
+    targets,
+    protection,
+    updating,
+    stale,
+    presented,
+    opened,
+  } = useScreenReceipts(controller, scene, {
+    liveOnly,
+    liveBase,
+    liveOrigin,
+    onConfirmed,
+    onLost,
+  });
   const {
     status,
     liveEdit,
@@ -113,35 +126,21 @@ function Output({
     error,
     checkPreviousScreen,
     previousTargets,
-  } = useStore(controller.state);
+  } = state;
   const [opening, setOpening] = useState(false);
+  const [fade, setFade] = useState(false);
   const [liveError, setLiveError] = useState("");
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const liveStatus = useRef<HTMLDivElement>(null);
   const { request, dismiss, frame, approved, pages, preparing, problem } =
-    useScenePreview(controller, scene, library, pageSource);
-  const [pending, setPending] = useState<Receipt | null>(null);
-  const [base, setBase] = useState<Receipt | null>(null);
-
-  const { screens, targets } = useMemo(() => screenAudience(status), [status]);
+    useScenePreview(controller, scene, library, pageSource, offline);
   const label =
     status?.target === 0 ? "all screens" : "Screen " + status?.target;
-  const disabled = !!busy || uncertain || opening || !!preparing;
+  const disabled =
+    !!blocked || !!offline || !!busy || uncertain || opening || !!preparing;
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
   const failure = problem || liveError || error;
-  const editing =
-    base && liveBase === base.scene && base.epoch === status?.epoch;
-  const stale =
-    !liveEdit &&
-    editing &&
-    base.editing &&
-    targets.some(
-      (s) =>
-        !s.failed &&
-        base.targets.some((t) => t.target === s.target) &&
-        !isCurrent(s, base),
-    );
   const sizes = approved
     ? Array.from(
         new Set(targets.map((s) => s.dimensions?.join("/") ?? "")),
@@ -160,122 +159,20 @@ function Output({
   }, [frame, disabled, failure, liveEdit?.origin]);
 
   useEffect(() => {
-    onStatus(
-      screens.flatMap((s) =>
-        s.display === "showing" && s.sceneId ? [s.sceneId] : [],
-      ),
-    );
-  }, [onStatus, screens]);
+    onStatus(displayRows(status, uncertain, busy === "updateLive"));
+  }, [onStatus, status, uncertain, busy]);
 
-  // Only revisions actually painted on the requested TV(s) count as a live
-  // copy. Keep typing into the current draft while earlier paints complete.
-  useLayoutEffect(() => {
-    if (!liveOrigin) return;
-    const unsubscribe = controller.state.subscribe(
-      ({ liveEdit, status }, previous) => {
-        const prior = previous.status;
-        if (
-          prior &&
-          status?.cancelledRevision === prior.revision &&
-          prior.epoch === status.epoch &&
-          prior.target === status.target
-        ) {
-          setBase((receipt) => {
-            if (
-              !receipt ||
-              receipt.epoch !== prior.epoch ||
-              !receipt.targets.every((t) =>
-                prior.screens?.some(
-                  (s) => s.target === t.target && s.revision === t.revision,
-                ),
-              )
-            )
-              return receipt;
-            return {
-              ...receipt,
-              targets: receipt.targets.map(
-                (t) => status.screens?.find((s) => s.target === t.target) ?? t,
-              ),
-            };
-          });
-        }
-        if (
-          !status ||
-          !liveEdit ||
-          liveEdit.origin !== liveOrigin ||
-          previous.liveEdit?.confirmed === liveEdit.confirmed
-        )
-          return;
-        const painted = screenAudience(status).targets;
-        setBase({
-          epoch: status.epoch,
-          targets: painted,
-          scene: liveEdit.confirmed,
-          editing: true,
-        });
-        onConfirmed(liveEdit.confirmed);
-      },
-    );
-    return () => {
-      unsubscribe();
-      controller.stopLive(liveOrigin);
-    };
-  }, [controller, liveOrigin, onConfirmed]);
-
-  useEffect(() => {
-    if (liveOrigin && liveEdit?.origin === liveOrigin)
-      void controller.updateLive(liveOrigin, scene);
-  }, [controller, liveEdit?.origin, liveOrigin, scene]);
-
-  // Show usually returns before paint. Check the current status too, since
-  // a fast receipt can arrive before the subscription is installed.
-  useEffect(() => {
-    if (!pending) return;
-    const check = ({
-      status,
-      uncertain,
-    }: ReturnType<typeof controller.state.getState>) => {
-      if (!status?.screens || uncertain) return;
-      const remaining = status.screens.filter(
-        (s) => status.epoch === pending.epoch && isCurrent(s, pending),
-      );
-      const painted = remaining.find((s) => s.display === "showing");
-      if (!painted && remaining.length) return;
-      if (painted && scene === pending.scene) {
-        setBase(painted.variant ? pending : null);
-        onConfirmed(painted.variant ? pending.scene : null);
-      }
-      setPending(null);
-    };
-    const unsubscribe = controller.state.subscribe(check);
-    check(controller.state.getState());
-    return unsubscribe;
-  }, [controller, pending, scene, onConfirmed]);
-
-  useEffect(() => {
-    if (!status || uncertain || pending || liveEdit) return;
-    if (
-      base &&
-      liveOnly &&
-      base.scene === liveBase &&
-      !hasLiveCopy(status, base)
-    ) {
-      onConfirmed(null);
-    }
-  }, [
-    status,
-    pending,
-    uncertain,
-    liveOnly,
-    liveBase,
-    liveEdit,
-    base,
-    onConfirmed,
-  ]);
+  useLiveFrames(
+    controller,
+    liveOrigin && liveEdit?.origin === liveOrigin ? liveOrigin : undefined,
+    scene,
+    moving,
+  );
 
   function review(trigger: HTMLButtonElement, asPages = false) {
     if (asPages && (!pageSource || !connected)) return;
     actionTrigger.current = trigger;
+    setFade(false);
     setLiveError("");
     void request(connected && (asPages || canSend) ? status : null, asPages);
   }
@@ -287,15 +184,11 @@ function Output({
     setLiveError("");
     setOpening(true);
     try {
-      const copy = await controller.startLive(
-        status,
-        onEditLive,
-        liveOnly && base && base.scene === liveBase ? base : undefined,
-      );
-      if (copy)
-        setBase({ epoch: status.epoch, targets, scene: copy, editing: true });
+      const copy = await controller.startLive(status, onEditLive, protection);
+      if (copy) opened(copy);
     } catch (err) {
-      setLiveError(errorMessage(err));
+      if (err instanceof LostLiveCopy) onMissingCopy();
+      else setLiveError(errorMessage(err));
     } finally {
       setOpening(false);
     }
@@ -311,32 +204,11 @@ function Output({
       controller.state.getState().preview !== approved
     )
       return;
-    const next = await controller.run(status, { action: "show" });
-    if (!next?.screens) return;
-    if (pages) {
-      // We deliberately replaced this picture. Retain the edit guard only
-      // for other displays that still own a copy of the original scene.
-      if (base && editing) {
-        const remaining = next.screens.filter(
-          (s) =>
-            !targets.some((t) => t.target === s.target) &&
-            (isCurrent(s, base) ||
-              (s.variant && base.targets.some((t) => t.variant === s.variant))),
-        );
-        setBase(remaining.length ? { ...base, targets: remaining } : null);
-        if (!remaining.length) onConfirmed(null);
-      }
-      return;
-    }
-    setPending({
-      epoch: next.epoch,
-      scene,
-      editing:
-        !!editing && !!base.editing && targets.some((s) => isCurrent(s, base)),
-      targets: next.screens.filter((s) =>
-        targets.some((t) => t.target === s.target),
-      ),
+    const next = await controller.run(status, {
+      action: "show",
+      fade: fade && !pages && targets.every((t) => t.fades),
     });
+    presented(next, !!pages);
   }
 
   const single = status?.target ? targets[0] : undefined;
@@ -344,6 +216,7 @@ function Output({
     canSend &&
     status.display === "showing" &&
     targets.every((s) => s.sceneId != null && s.display === "showing");
+  const restricted = editable ? liveRestriction(status) : undefined;
   const blank = status && screens.length > 0 && (
     <>
       {single && (
@@ -389,7 +262,28 @@ function Output({
       }}
       className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-700 bg-ink-900 text-xs text-ink-200"
     >
-      <div className="flex flex-col gap-2 overflow-auto px-3">
+      {compact && liveEdit && (
+        <div className="flex flex-wrap items-center justify-between gap-1 p-1 @min-[56rem]:hidden">
+          <span className="font-semibold text-red-200">
+            Live · {label}
+            {busy === "updateLive" ? " · Sending…" : ""}
+          </span>
+          {blank}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => controller.stopLive()}
+          >
+            Stop live
+          </Button>
+        </div>
+      )}
+      <div
+        className={
+          (compact && liveEdit ? "@max-[56rem]:hidden " : "") +
+          "flex flex-col gap-2 overflow-auto px-3"
+        }
+      >
         {/* Reserve the same destination and action rows through pairing,
           selection and retries so the canvas above keeps its dimensions. */}
         <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
@@ -411,7 +305,11 @@ function Output({
                     (busy === "updateLive" ? "bg-amber-300" : "bg-green-300")
                   }
                 />
-                Visible edits go straight to the screen.
+                {busy === "updateLive"
+                  ? "Sending changes…"
+                  : status?.motionFrame
+                    ? "Moving · Full quality on release"
+                    : "Confirmed · Visible edits go straight to the screen."}
               </span>
             </div>
           ) : hosting && status && status.screens ? (
@@ -494,7 +392,10 @@ function Output({
                   Preview as pages
                 </Button>
               )}
-              {!liveEdit && editable && (
+              {!liveEdit && restricted && (
+                <span className="max-w-64 text-amber-300">{restricted}</span>
+              )}
+              {!liveEdit && editable && !restricted && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -513,6 +414,9 @@ function Output({
                   )}{" "}
                   Edit live
                 </Button>
+              )}
+              {liveEdit && status?.tableMarks && (
+                <LiveTools controller={controller} />
               )}
               {liveEdit && (
                 <Button
@@ -700,6 +604,24 @@ function Output({
                   visible.
                 </p>
               )}
+              {approved &&
+                !pages &&
+                (targets.every((t) => t.fades) ? (
+                  <label className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={fade}
+                      onChange={(e) => setFade(e.target.checked)}
+                      className="accent-ember-400"
+                    />
+                    Fade in from black · 180 ms
+                  </label>
+                ) : (
+                  <p className="text-xs text-ink-300">
+                    Immediate cut · a screen uses reduced motion or does not
+                    support fades.
+                  </p>
+                ))}
               {approved && status && (
                 <LiveCopies
                   key={approved.proof}
@@ -718,7 +640,6 @@ function Output({
             </div>
           </div>
           <footer className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap items-center justify-end gap-2 border-t border-ink-700 bg-ink-900 px-5 py-3">
-            {blank}
             <span className="flex-1" />
             <Button variant="ghost" onClick={dismiss}>
               Back to scene
@@ -729,10 +650,7 @@ function Output({
                 onClick={() => void show()}
               >
                 <Play size={15} />
-                {!pages && editing && targets.every((s) => isCurrent(s, base))
-                  ? "Update"
-                  : "Show"}{" "}
-                on {label}
+                {!pages && updating ? "Update" : "Show"} on {label}
               </Button>
             ) : (
               !screens.length && (

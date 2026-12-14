@@ -166,6 +166,7 @@ impl Session {
             .post(format!("{base}/api/join"))
             .json(&serde_json::json!({
                 "liveProtocol": super::server::LIVE_PROTOCOL,
+                "mapFogV1":true,
                 "name": player_name,
                 "code": code,
                 "device": device,
@@ -602,6 +603,7 @@ mod tests {
             endpoints: Vec::new(),
             token: "token".into(),
             info: TableInfo {
+                map_fog_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
                 system: None,

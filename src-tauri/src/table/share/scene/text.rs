@@ -113,7 +113,11 @@ pub(super) struct Layout {
     lines: Vec<usize>,
 }
 
-pub(super) fn draw(tile: &mut Pixmap, text: &str) -> Result<Layout, String> {
+pub(super) fn draw(
+    tile: &mut Pixmap,
+    text: &str,
+    style: Option<&crate::storage::scenes::FrameStyle>,
+) -> Result<Layout, String> {
     let (w, h) = (tile.width() as f32, tile.height() as f32);
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
     if text.chars().any(|c| c != '\n' && FONT.glyph_id(c).0 == 0) {
@@ -125,13 +129,20 @@ pub(super) fn draw(tile: &mut Pixmap, text: &str) -> Result<Layout, String> {
         let Some(lines) = wrap(&text, size, w - 36.0, max_lines) else {
             continue;
         };
-        let top = (h - step * lines.len() as f32) / 2.0 + 0.1 * size;
-        let centered = lines.len() <= 3;
+        let gap = h - step * lines.len() as f32;
+        let top = match style.map(|s| s.placement.as_str()) {
+            Some("top") => 9.,
+            Some("bottom") => gap - 9.,
+            _ => gap / 2.,
+        } + 0.1 * size;
+        let align = style.map_or(if lines.len() <= 3 { "center" } else { "left" }, |s| {
+            s.align.as_str()
+        });
         for (n, row) in lines.iter().enumerate() {
-            let x = if centered {
-                (w - measure(row, size)) / 2.0
-            } else {
-                18.0
+            let x = match align {
+                "center" => (w - measure(row, size)) / 2.,
+                "right" => w - 18. - measure(row, size),
+                _ => 18.,
             };
             line(tile, row, size, x, top + n as f32 * step, Style::Body);
         }

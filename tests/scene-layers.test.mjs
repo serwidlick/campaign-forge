@@ -129,6 +129,47 @@ test("scene map links, captions and path selection survive zoom and stay local t
   assert.doesNotMatch(arranged, /data-map-mark|River/);
 });
 
+test("scene drawing never joins separate road sections or outlines a clipped area edge", () => {
+  const strokes = [
+    [
+      { x: 0, y: 5 },
+      { x: 100, y: 5 },
+    ],
+    [
+      { x: 100, y: 40 },
+      { x: 10, y: 40 },
+    ],
+  ];
+  const ring = [
+    { x: 0, y: 10 },
+    { x: 40, y: 10 },
+    { x: 40, y: 20 },
+    { x: 0, y: 20 },
+  ];
+  const overlay = drawOverlay(
+    {
+      pins: [],
+      routes: [{ points: strokes.flat(), strokes, color: "#7dd3fc" }],
+      territories: [{ points: ring, strokes: [ring], color: "#f00" }],
+    },
+    { interactive: true },
+  );
+  assert.match(
+    overlay,
+    /d="M0,5 100,5M100,40 10,40" fill="none" stroke="#7dd3fc"/,
+  );
+  assert.match(
+    overlay,
+    /d="M0,5 100,5M100,40 10,40" fill="none" stroke="transparent"/,
+  );
+  assert.match(overlay, /d="M0,10 40,10 40,20 0,20Z" fill="#ff0000"/);
+  assert.match(
+    overlay,
+    /d="M0,10 40,10 40,20 0,20" fill="none" stroke="#ff0000"/,
+  );
+  assert.doesNotMatch(overlay, /100,5 100,40/);
+});
+
 test("the first editor paint contains visible text with no renderer or timer", () => {
   const item = { ...newItem("text"), text: "The river <runs>" };
   const hidden = { ...newItem("text"), text: "Private plot", hidden: true };
@@ -309,6 +350,105 @@ test("switching scenes can reuse a loaded map, and only an affected page invalid
   assert.equal(results.at(-1), undefined);
   await tick();
   assert.deepEqual(results.at(-1), { src: "map-2" });
+});
+
+test("the map projection refreshes when a route or territory link changes independently", () => {
+  const map = {
+    id: "coast",
+    name: "The coast",
+    type: "map",
+    shared: true,
+    image: "coast.png",
+    updatedAt: "one",
+    territories: [{ element: "county" }, { element: "county" }],
+    routes: [{ element: "road" }],
+  };
+  const key = (elements, source = map) =>
+    layerKey("campaign", "map", catalog([source, ...elements], []).map[0]);
+  const county = {
+    id: "county",
+    updatedAt: "one",
+    name: "County",
+    type: "faction",
+  };
+  const road = { id: "road", updatedAt: "one", name: "Road", type: "location" };
+  const original = key([county, road]);
+  assert.deepEqual(JSON.parse(original).links, ["road", "county"]);
+  assert.notEqual(key([county]), original);
+  assert.notEqual(key([road, { ...county, audience: null }]), original);
+  assert.notEqual(key([road, { ...county, shared: true }]), original);
+  assert.notEqual(
+    key([county, road], {
+      ...map,
+      routes: [{ element: "road", shared: true }],
+    }),
+    original,
+  );
+  assert.notEqual(key([road, { ...county, updatedAt: "two" }]), original);
+  assert.equal(
+    key([
+      county,
+      road,
+      { id: "other", type: "item", name: "Other", updatedAt: "new" },
+    ]),
+    original,
+  );
+});
+
+test("same-second edits update projections without copying map content into layer keys", () => {
+  const mark = {
+    id: "r",
+    element: "a",
+    points: [
+      { x: 1, y: 1 },
+      { x: 8, y: 9 },
+    ],
+    shared: true,
+  };
+  const map = {
+    id: "m",
+    type: "map",
+    name: "County",
+    shared: true,
+    image: "p.png",
+    updatedAt: "one",
+    routes: [mark],
+  };
+  const town = {
+    id: "a",
+    type: "location",
+    name: "Mill",
+    shared: true,
+    updatedAt: "one",
+  };
+  const key = (page, link = town) =>
+    layerKey("campaign", "map", catalog([page, link], []).map[0]);
+  const before = key(map);
+  for (const patch of [
+    { name: "Harbour" },
+    { color: "#553377" },
+    {
+      points: [
+        { x: 5, y: 3 },
+        { x: 7, y: 9 },
+      ],
+    },
+  ])
+    assert.notEqual(key({ ...map, routes: [{ ...mark, ...patch }] }), before);
+  assert.notEqual(key(map, { ...town, name: "New mill" }), before);
+  assert.notEqual(key(map, { ...town, type: "map" }), before);
+  assert.equal(key(map), before);
+  const large = key({
+    ...map,
+    fog: {
+      version: 1,
+      published: true,
+      imageDigest: "a".repeat(64),
+      revealed: [{ outer: Array(3000).fill([30, 90]) }],
+    },
+    shared: false,
+  });
+  assert.ok(large.length < 500);
 });
 
 test("a busy host retries the projection without retrying permission denials", async () => {
@@ -535,7 +675,8 @@ async function mountCanvas(t, map = false) {
   });
   let canvas, button;
   let reads = 0;
-  const points = [],
+  const moving = [],
+    points = [],
     updates = [];
   const surface = {
     getBoundingClientRect: () => {
@@ -566,6 +707,7 @@ async function mountCanvas(t, map = false) {
       selected: draft.scene.items[0].id,
       select: () => {},
       onPoint: (point) => points.push(point),
+      onMoving: (active) => moving.push(active),
       update: (item, merge) => {
         updates.push(merge);
         draft = edit(draft, { items: [item] }, merge);
@@ -581,6 +723,7 @@ async function mountCanvas(t, map = false) {
   await render();
   return {
     points,
+    moving,
     updates,
     frames,
     async changeMode(next) {
@@ -613,7 +756,9 @@ async function mountCanvas(t, map = false) {
     async frame() {
       const snapshot = [...frames.values()];
       frames.clear();
-      for (const fn of snapshot) fn();
+      act(() => {
+        for (const fn of snapshot) fn();
+      });
       await render();
     },
     key(key, options = {}) {
@@ -635,9 +780,11 @@ async function mountCanvas(t, map = false) {
         target,
       };
       const name = "onPointer" + type;
-      canvas[name + "Capture"]?.(e);
-      button[name]?.({ ...e, currentTarget: target });
-      canvas[name]?.(e);
+      act(() => {
+        canvas[name + "Capture"]?.(e);
+        button[name]?.({ ...e, currentTarget: target });
+        canvas[name]?.(e);
+      });
     },
   };
 }
@@ -727,7 +874,9 @@ test("interacting with a map pans without moving its scene frame", async (t) => 
   const c = await mountCanvas(t, true);
   c.pointer("Down", 200);
   c.pointer("Move", 300);
+  await c.frame();
   c.pointer("Up", 400);
+  assert.deepEqual(c.moving, [true, false]);
   const [map] = c.draft.scene.items;
   assert.deepEqual(map.rect, [0, 0, 1, 1]);
   assert.deepEqual(map.view, { center: [0.25, 0.5], zoom: 1 });

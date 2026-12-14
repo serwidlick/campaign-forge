@@ -1,10 +1,21 @@
 import { Lock, MoveDiagonal2, Plus } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, type PointerEvent } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { frameSize, layerKey, type Annotations } from "./editor-layers";
 import type { MapNavigation } from "./use-scene-map";
+import { dragFrames, keys, move, type Gesture } from "./gestures";
+import { arrangeSelection, movable, type Guides } from "./arrangement";
+import { emptySlot } from "./placement";
+import { FrameBorder } from "./FrameAppearance";
 import { LayerText } from "./LayerText";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
@@ -15,10 +26,8 @@ import {
   describe,
   labels,
   layout,
-  pan,
   placeholderAction,
   sourceType,
-  transform,
   zoomMap,
   type Scene,
   type SceneItem,
@@ -32,58 +41,22 @@ interface Props {
   interacting: boolean;
   sources: Sources;
   selected?: string;
+  group: string[];
+  toggle: (id: string) => void;
+  moveFrames: (items: SceneItem[], merge: boolean) => void;
+  snap: boolean;
+  zoom: number;
+  compact: boolean;
   select: (id?: string) => void;
   update: (item: SceneItem, merge?: boolean) => void;
   add: () => void;
   swap: (item: SceneItem) => void;
+  editingText: (item: SceneItem) => void;
+  dragging?: keyof Sources;
   drop: (x: number, y: number) => void;
+  onMoving: (active: boolean) => void;
+  marks?: ReactNode;
   onPoint?: (point: [number, number] | null) => void;
-}
-
-interface Gesture {
-  item: SceneItem;
-  latest: SceneItem;
-  scene: Scene;
-  pointer: number;
-  mode: "pan" | "move" | "resize";
-  x: number;
-  y: number;
-  bounds: DOMRect;
-  canvasBounds: DOMRect;
-  dx: number;
-  dy: number;
-  aspect?: number;
-  frame?: number;
-}
-
-const keys: Record<string, [number, number]> = {
-  ArrowUp: [0, -1],
-  ArrowDown: [0, 1],
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-};
-
-// Both input paths can hit a clamped edge. Skip identical positions so they
-// don't create undo entries or trigger a new live frame.
-function move(
-  item: SceneItem,
-  mode: Gesture["mode"],
-  dx: number,
-  dy: number,
-  frameAspect: number,
-  aspect?: number,
-  previous = item,
-) {
-  if (mode === "pan") {
-    const next = pan(item, dx, dy, frameAspect, aspect);
-    if (
-      next.view.center.some((n, i) => n !== (previous.view?.center[i] ?? 0.5))
-    )
-      return next;
-  } else {
-    const rect = transform(item.rect, mode, dx, dy);
-    if (rect.some((n, i) => n !== previous.rect[i])) return { ...item, rect };
-  }
 }
 
 export function SceneCanvas({
@@ -92,14 +65,29 @@ export function SceneCanvas({
   interacting,
   sources,
   selected,
+  group = [],
+  toggle,
+  moveFrames,
+  snap,
+  zoom = 1,
+  compact,
   select,
   update,
   add,
   swap,
+  editingText,
+  dragging,
   drop,
   onPoint,
+  onMoving,
+  marks,
 }: Props) {
+  const [guides, setGuides] = useState<Guides>({});
   const gesture = useRef<Gesture | null>(null);
+  const moving = useRef(onMoving);
+  useLayoutEffect(() => {
+    moving.current = onMoving;
+  }, [onMoving]);
   const dragged = useRef(false);
   const pressedMark = useRef<{ key: string; annotations: Annotations } | null>(
     null,
@@ -126,7 +114,11 @@ export function SceneCanvas({
   const font = useLayerFont(
     campaignId,
     visible.some(
-      (s) => s.kind === "text" || s.kind === "handout" || s.annotations,
+      (s) =>
+        s.kind === "text" ||
+        s.kind === "handout" ||
+        s.kind === "initiative" ||
+        s.annotations,
     ),
   );
 
@@ -135,6 +127,8 @@ export function SceneCanvas({
     if (!g || (pointer !== undefined && g.pointer !== pointer)) return;
     if (g.frame !== undefined) cancelAnimationFrame(g.frame);
     gesture.current = null;
+    if (g.mode === "pan") moving.current(false);
+    setGuides({});
   }, []);
   useLayoutEffect(
     () => () => {
@@ -183,8 +177,14 @@ export function SceneCanvas({
     cancelDrag();
     dragged.current = false;
     pressedMark.current = null;
+    if (!navigable && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      dragged.current = true;
+      toggle(item.id);
+      return;
+    }
     select(item.id);
-    if (item.locked) return;
+    if (item.locked || (!navigable && item.frameLocked)) return;
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     const resize =
@@ -209,6 +209,8 @@ export function SceneCanvas({
     }
     const canvasBounds = canvas.current!.getBoundingClientRect();
     gesture.current = {
+      original: scene.items,
+      group: group.includes(item.id) ? group : [item.id],
       item,
       latest: item,
       scene,
@@ -238,6 +240,16 @@ export function SceneCanvas({
     const started = g.latest !== g.item;
     if (!started && Math.abs(dx) + Math.abs(dy) < 0.004) return;
     dragged.current = true;
+    if (g.mode !== "pan") {
+      const result = dragFrames(g, snap);
+      if (!result) return;
+      if (gesture.current === g) setGuides(result.guides);
+      if (!result.changed) return;
+      g.latest = result.active;
+      if (g.group.length > 1) moveFrames(result.items, started);
+      else update(result.active, started);
+      return;
+    }
     const next = move(
       g.item,
       g.mode,
@@ -249,6 +261,7 @@ export function SceneCanvas({
     );
     if (!next) return;
     g.latest = next;
+    if (gesture.current === g && !started) moving.current(true);
     update(next, started);
   }
 
@@ -271,14 +284,36 @@ export function SceneCanvas({
 
   return (
     <>
-      <div className="relative min-h-44 flex-1 overflow-hidden bg-ink-950 [container-type:size]">
+      <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-ink-950 [container-type:size]">
         <div
           ref={canvas}
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-sm bg-[#101218] shadow-lg ring-1 ring-ink-600"
+          data-scene-canvas
+          className="relative overflow-hidden rounded-sm bg-[#101218] shadow-lg ring-1 ring-ink-600"
           style={{
-            aspectRatio: scene.canvas.join("/"),
+            height:
+              "min(" +
+              100 * zoom +
+              "cqh, " +
+              (100 * zoom * scene.canvas[1]) / scene.canvas[0] +
+              "cqw)",
             width:
-              "min(100%, " + (100 * scene.canvas[0]) / scene.canvas[1] + "cqh)",
+              "min(" +
+              zoom * 100 +
+              "cqw, " +
+              (100 * zoom * scene.canvas[0]) / scene.canvas[1] +
+              "cqh)",
+            left:
+              "max(0px, 50cqw - min(" +
+              50 * zoom +
+              "cqw, " +
+              (50 * zoom * scene.canvas[0]) / scene.canvas[1] +
+              "cqh))",
+            top:
+              "max(0px, 50cqh - min(" +
+              50 * zoom +
+              "cqh, " +
+              (50 * zoom * scene.canvas[1]) / scene.canvas[0] +
+              "cqw))",
           }}
           onPointerDown={(event) => {
             point(event);
@@ -327,6 +362,8 @@ export function SceneCanvas({
                 ? undefined
                 : sources[item.kind].find((s) => s.id === item.sourceId);
             const active = selected === item.id;
+            const included =
+              active || (!interacting && group.includes(item.id));
             const navigable =
               interacting && item.kind === "map" && !item.locked && !warning;
             const choose = !item.locked && placeholderAction(item);
@@ -337,7 +374,7 @@ export function SceneCanvas({
                 type="button"
                 disabled={interacting && !navigable}
                 aria-label={choose || label}
-                aria-pressed={active}
+                aria-pressed={included}
                 title={
                   navigable
                     ? label + " · Drag to pan, scroll to zoom"
@@ -346,7 +383,7 @@ export function SceneCanvas({
                 style={layout(item.rect)}
                 className={
                   "group absolute flex touch-none select-none flex-col items-center justify-center gap-1 overflow-hidden p-1 text-xs text-ink-200 focus-visible:outline-none disabled:pointer-events-none " +
-                  (item.locked
+                  (item.locked || (item.frameLocked && !navigable)
                     ? "cursor-default "
                     : choose
                       ? "cursor-pointer "
@@ -378,6 +415,7 @@ export function SceneCanvas({
                 }}
                 onDoubleClick={(event) => {
                   if (item.locked || choose || dragged.current) return;
+                  if (item.kind === "text") return editingText(item);
                   if (!navigable) return swap(item);
                   if (pressedMark.current) {
                     // A file refresh can assign this index to a different link.
@@ -416,10 +454,34 @@ export function SceneCanvas({
                   }
                   const delta = keys[event.key];
                   if (delta || event.ctrlKey || event.metaKey) cancelDrag();
-                  if (!delta || item.locked) return;
+                  if (
+                    !interacting &&
+                    event.key === " " &&
+                    (event.ctrlKey || event.metaKey)
+                  ) {
+                    event.preventDefault();
+                    toggle(item.id);
+                    return;
+                  }
+                  if (!delta || item.locked || (!navigable && !movable(item)))
+                    return;
                   event.preventDefault();
                   const step = event.shiftKey ? 0.05 : 0.01;
                   const [dx, dy] = [delta[0] * step, delta[1] * step];
+                  if (!navigable && group.length > 1 && included) {
+                    const result = arrangeSelection(
+                      scene.items,
+                      group,
+                      event.altKey ? "resize" : "move",
+                      dx,
+                      dy,
+                    );
+                    if (
+                      result.items.some((i, index) => i !== scene.items[index])
+                    )
+                      moveFrames(result.items, event.repeat);
+                    return;
+                  }
                   const next = move(
                     item,
                     navigable ? "pan" : event.altKey ? "resize" : "move",
@@ -449,11 +511,17 @@ export function SceneCanvas({
                     fit={item.fit}
                     view={item.view}
                     annotations={item.annotations}
+                    appearance={item.style}
                     font={font}
                     {...frame}
                   />
                 ) : item.kind === "text" && item.text && !warning ? (
-                  <LayerText text={item.text} font={font} {...frame} />
+                  <LayerText
+                    appearance={item.style}
+                    text={item.text}
+                    font={font}
+                    {...frame}
+                  />
                 ) : (
                   <>
                     <span className="max-w-full truncate font-medium">
@@ -466,13 +534,16 @@ export function SceneCanvas({
                     )}
                   </>
                 )}
+                <FrameBorder style={item.style} {...frame} />
                 <span
                   aria-hidden
                   className={
                     "pointer-events-none absolute inset-0 ring-inset " +
-                    (active
-                      ? "ring-2 ring-ember-400"
-                      : "ring-1 ring-white/20 group-hover:ring-white/70")
+                    (dragging === item.kind && emptySlot(item)
+                      ? "ring-4 ring-emerald-300 bg-emerald-400/10"
+                      : included
+                        ? "ring-2 ring-ember-400"
+                        : "ring-1 ring-white/20 group-hover:ring-white/70")
                   }
                 />
                 {active && !interacting && (
@@ -480,7 +551,7 @@ export function SceneCanvas({
                     {item.locked ? <Lock size={12} /> : labels[item.kind]}
                   </span>
                 )}
-                {active && !item.locked && !interacting && (
+                {active && movable(item) && !interacting && (
                   <span
                     data-resize
                     className="absolute bottom-0 right-0 cursor-nwse-resize rounded-tl-md bg-ember-400 p-1 text-ink-950"
@@ -491,9 +562,29 @@ export function SceneCanvas({
               </button>
             );
           })}
+          {marks}
+          {guides.x !== undefined && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 w-px bg-cyan-300"
+              style={{ left: guides.x * 100 + "%" }}
+            />
+          )}
+          {guides.y !== undefined && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 h-px bg-cyan-300"
+              style={{ top: guides.y * 100 + "%" }}
+            />
+          )}
         </div>
       </div>
-      <div className="@container flex min-h-8 min-w-0 shrink-0 items-center gap-1.5 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12">
+      <div
+        className={
+          (compact ? "@max-[56rem]:hidden " : "") +
+          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-1.5 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
+        }
+      >
         {activeMap ? (
           <SceneMapControls
             item={activeMap}
@@ -506,8 +597,10 @@ export function SceneCanvas({
           </span>
         ) : interacting ? (
           "Select a map to explore."
+        ) : group.length > 1 ? (
+          group.length + " selected · Drag or use arrows to move together."
         ) : selected ? (
-          "Drag or use arrows to move. Hold Alt with arrows to resize."
+          "Drag to move · Shift-click to group · Alt + arrows to resize."
         ) : (
           "Select a layer to move or resize it."
         )}

@@ -181,7 +181,7 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
-  return call<T>("scene_command", { input });
+  return call<T>("scene_command", { input: { ...input, sceneVersion: 2 } });
 }
 
 /**
@@ -483,7 +483,12 @@ export const table = {
     return call<HostStatus | null>("table_host_status");
   },
   screen(input: ScreenRequest) {
-    return call<ScreenStatus>("table_screen", { input });
+    const versioned =
+      "scene" in input ||
+      ["editLive", "readLive", "pointer"].includes(input.action);
+    return call<ScreenStatus>("table_screen", {
+      input: versioned ? { ...input, sceneVersion: 2 } : input,
+    });
   },
   /** The installed display talks only to the host's screen endpoints. */
   screenRequest(

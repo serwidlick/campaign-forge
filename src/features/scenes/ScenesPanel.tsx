@@ -28,16 +28,24 @@ import {
   catalog,
   describe,
   maxItems,
-  newItem,
   pagedSource,
-  swap,
-  transform,
   type Kind,
   type Scene,
   type SceneItem,
   type Sources,
 } from "./model";
+import { emptySlot, placeLayer } from "./placement";
+import { PlaylistEditor } from "./PlaylistEditor";
+import { RunBar, RunQueue } from "./RunSession";
+import { useRunSession } from "./use-run-session";
+import { WorkspaceTools } from "./WorkspaceTools";
+import { OrganiseScenes } from "./OrganiseScenes";
+import { recordsOf } from "./records";
+import { MarkSurface } from "./LiveTools";
+import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { PictureLibrary } from "./PictureLibrary";
+import type { DisplayRow } from "./display-status";
+import { useLiveSources } from "./use-live-sources";
 import { SceneAlert } from "./SceneAlert";
 import { SceneCanvas } from "./SceneCanvas";
 import { SceneDialog } from "./SceneDialog";
@@ -50,7 +58,16 @@ import { SceneScreens } from "./screen-context";
 import { useScenes } from "./use-scenes";
 import { useSceneMap } from "./use-scene-map";
 
-type Modal = "create" | "add" | "pictures" | "import" | { pageId: string };
+type Modal =
+  | "variant"
+  | "create"
+  | "organise"
+  | "playlist"
+  | "newPlaylist"
+  | "add"
+  | "pictures"
+  | "import"
+  | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
 const noScreen = () => () => {};
 
@@ -81,30 +98,65 @@ function useScenePointer(origin: Scene | null) {
 
 export function ScenesPanel({ initial }: { initial?: Scene }) {
   const [modal, setModal] = useState<Modal>();
-  const editor = useScenes(initial, !!modal);
+  const connection = useContext(SceneScreens);
+  const controller = connection?.controller;
+  const offline = !!connection?.offline;
+  const editor = useScenes(initial, !!modal, controller, offline);
+  const broadcasting = useSyncExternalStore(
+    controller?.state.subscribe ?? noScreen,
+    () => !!controller?.state.getState().liveEdit,
+  );
+  useLayoutEffect(() => {
+    if ((modal || editor.prompt) && controller?.state.getState().liveEdit?.tool)
+      controller.setTool();
+  }, [controller, modal, editor.prompt]);
   const point = useScenePointer(
     modal || editor.prompt ? null : editor.liveOrigin,
   );
-  const { scene, selected, setSelected, patch, prompt, pending, library } =
-    editor;
+  const { scene, selected, patch, prompt, pending, library } = editor;
   const elements = useCampaignStore((s) => s.elements);
   const sources = useMemo(
     () => catalog(elements, library.media),
     [elements, library.media],
   );
-  const [liveIds, setLiveIds] = useState<string[]>([]);
-  // A new paint receipt rarely changes which saved scenes are on screen.
-  const reportLive = useCallback((ids: string[]) => {
-    setLiveIds((last) =>
-      last.length === ids.length && last.every((id, i) => id === ids[i])
-        ? last
-        : ids,
+  const checkSource = useLiveSources(
+    controller,
+    scene,
+    sources,
+    editor.setError,
+    modal,
+  );
+  const [liveRows, setLiveRows] = useState<DisplayRow[]>([]);
+  const reportLive = useCallback((rows: DisplayRow[]) => {
+    setLiveRows((prev) =>
+      JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows,
     );
   }, []);
   const [replacement, setReplacement] = useState<SceneItem>();
-  const dragging = useRef<[keyof Sources, string] | undefined>(undefined);
+  const [dragging, setDragging] = useState<[keyof Sources, string]>();
+  const textInput = useRef<HTMLTextAreaElement>(null);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Prepare");
   const [interacting, setInteracting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [snap, setSnap] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const compact = tab === "Inspector";
+  const group = scene.items
+    .filter((i) => selection.includes(i.id) || selected === i.id)
+    .map((i) => i.id);
+  function setSelected(id?: string) {
+    if (!id || !group.includes(id)) setSelection([]);
+    else if (group.length > 1 && id !== selected) setSelection(group);
+    editor.setSelected(id);
+  }
+  function toggle(id: string) {
+    const next = group.includes(id)
+      ? group.filter((i) => i !== id)
+      : [...group, id];
+    setSelection(next);
+    editor.setSelected(next.at(-1));
+  }
   const maps = scene.items.filter(
     (item) =>
       item.kind === "map" &&
@@ -115,11 +167,26 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   const explore = interacting && maps.length > 0;
   const next = library.scenes[editor.index + 1];
   const portrait = scene.canvas[1] > scene.canvas[0];
-  const canSave = !!scene.name.trim() && !editor.conflict && !editor.saved;
+  const full = scene.items.length >= maxItems && !scene.items.some(emptySlot);
+  const canSave =
+    !offline &&
+    !editor.invalid &&
+    !!scene.name.trim() &&
+    !editor.conflict &&
+    !editor.saved;
 
   function resetView() {
+    setZoom(1);
+    setSelection([]);
     setInteracting(false);
     setTab("Prepare");
+  }
+
+  const run = useRunSession(editor, resetView);
+  function editPlaylist(fresh: boolean) {
+    run.stop();
+    editor.setError("");
+    setModal(fresh ? "newPlaylist" : "playlist");
   }
 
   async function open(nextScene: Scene, mode: "saved" | "new" = "saved") {
@@ -128,26 +195,38 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   }
 
   function pick(item?: SceneItem) {
-    if (!item && scene.items.length >= maxItems) {
+    if (!item && full) {
       editor.setError(
         "Remove a layer before adding another. Scenes can hold 16 items.",
       );
       return;
     }
+    editor.setError("");
     setReplacement(item);
     setModal("add");
   }
 
-  function update(item: SceneItem, merge = false) {
-    patch(
-      { items: scene.items.map((i) => (i.id === item.id ? item : i)) },
-      merge,
-    );
+  function update(item: SceneItem, merge: boolean | string = false) {
+    const original = scene.items.find((i) => i.id === item.id);
+    const apply = () =>
+      patch(
+        { items: scene.items.map((i) => (i.id === item.id ? item : i)) },
+        merge,
+      );
+    if (
+      original &&
+      (original.sourceId !== item.sourceId ||
+        (original.hidden && !item.hidden) ||
+        (!original.annotations && item.annotations))
+    )
+      void checkSource(item, apply);
+    else apply();
   }
 
   const navigation = useSceneMap(
     scene,
-    explore ? selected : undefined,
+    selected,
+    explore,
     sources,
     (item) => {
       update(item);
@@ -157,6 +236,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   );
 
   function changeMode(next: boolean) {
+    setSelection([]);
     navigation.select();
     if (next && !maps.some((item) => item.id === selected))
       setSelected(maps.at(-1)?.id);
@@ -167,33 +247,36 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     kind: Kind,
     id?: string,
     replace?: SceneItem,
-    x = 0.5,
-    y = 0.5,
+    at?: [number, number],
+    text?: string,
   ) {
-    if (!replace && scene.items.length >= maxItems) return;
-    const item = replace
-      ? swap(replace, kind, id)
-      : newItem(
-          kind,
-          id,
-          scene.items.length
-            ? transform([0.2, 0.2, 0.6, 0.6], "move", x - 0.5, y - 0.5)
-            : [0, 0, 1, 1],
-        );
-    if (replace) update(item);
-    else patch({ items: [...scene.items, item] });
-    setInteracting(false);
-    setSelected(item.id);
-    setModal(undefined);
-    setTab(kind === "text" ? "Inspector" : "Prepare");
+    const result = placeLayer(scene.items, {
+      kind,
+      sourceId: id,
+      replace,
+      at,
+      text,
+    });
+    if (!("items" in result)) {
+      editor.setError(result.error);
+      return;
+    }
+    void checkSource(result.item, () => {
+      patch({ items: result.items });
+      setInteracting(false);
+      setSelected(result.item.id);
+      setModal(undefined);
+      editor.setError("");
+      setTab(kind === "text" ? "Inspector" : "Prepare");
+    });
   }
 
-  function choose(kind: Kind, id?: string) {
-    place(kind, id, replacement);
+  function choose(kind: Kind, id?: string, text?: string) {
+    place(kind, id, replacement, undefined, text);
   }
 
   function shortcut(event: KeyboardEvent) {
-    if (pending || (!event.ctrlKey && !event.metaKey)) return;
+    if (pending || editor.loading || (!event.ctrlKey && !event.metaKey)) return;
     const key = event.key.toLowerCase();
     if (key === "s") {
       event.preventDefault();
@@ -218,19 +301,45 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       className="@container relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ink-950 text-ink-100"
       onKeyDown={shortcut}
     >
-      <div className="flex justify-center gap-2 border-b border-ink-800 py-1 @min-[56rem]:hidden">
+      {run.running && <RunBar run={run} edit={editPlaylist} />}
+      <div className="flex flex-wrap justify-center gap-1 border-b border-ink-800 py-1 @min-[56rem]:hidden">
         {tabs.map((name) => (
           <button
             type="button"
             key={name}
             aria-pressed={tab === name}
             className={choice}
-            onClick={() => setTab(name)}
+            onClick={() =>
+              setTab(tab === name && name === "Inspector" ? "Prepare" : name)
+            }
           >
-            {name}
+            {run.running && name === "Library"
+              ? "Queue"
+              : run.running && name === "Prepare"
+                ? "Stage"
+                : name}
           </button>
         ))}
+        {!run.running && (
+          <button
+            type="button"
+            className={choice}
+            disabled={editor.loading}
+            onClick={() => run.mode(true)}
+          >
+            Run session
+          </button>
+        )}
       </div>
+      {offline && (
+        <div
+          role="status"
+          className="bg-amber-500/10 px-3 py-1 text-xs text-amber-200"
+        >
+          Host offline · Keep this draft open. Saving and preview will return
+          after reconnection.
+        </div>
+      )}
       {editor.error && (
         <SceneAlert
           message={editor.error}
@@ -258,14 +367,19 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               Reload
             </Button>
           )}
-          <Button size="sm" onClick={() => void editor.copy()}>
+          <Button
+            size="sm"
+            disabled={offline || editor.invalid}
+            onClick={() => void editor.copy()}
+          >
             Save as new scene
           </Button>
         </div>
       )}
-      <fieldset
-        disabled={pending}
-        className="flex min-h-0 min-w-0 flex-1 disabled:opacity-70"
+      <div
+        inert={pending || editor.loading}
+        aria-busy={pending || editor.loading}
+        className="flex min-h-0 min-w-0 flex-1 flex-col aria-busy:opacity-70 @min-[56rem]:flex-row"
       >
         <aside
           className={
@@ -273,26 +387,44 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             " w-full min-w-0 shrink-0 border-r border-ink-800 bg-ink-900 @min-[56rem]:block @min-[56rem]:w-52 @min-[70rem]:w-60"
           }
         >
-          <SceneLibrary
-            editor={editor}
-            sources={sources}
-            live={liveIds}
-            create={() => setModal("create")}
-            open={(s) => void open(s)}
-            pictures={() => setModal("pictures")}
-            insert={(kind, id) => place(kind, id)}
-            drag={(source) => {
-              dragging.current = source;
-            }}
-          />
+          {run.running ? (
+            <RunQueue
+              run={run}
+              edit={editPlaylist}
+              rows={liveRows}
+              revision={editor.artVersion}
+              modern={(library.sceneVersion ?? 1) >= 2}
+            />
+          ) : (
+            <SceneLibrary
+              run={() => run.mode(true)}
+              editor={editor}
+              sources={sources}
+              live={liveRows}
+              create={() => setModal("create")}
+              open={(s) => void open(s)}
+              organise={() => setModal("organise")}
+              pictures={() => setModal("pictures")}
+              insert={(kind, id) => place(kind, id)}
+              drag={setDragging}
+            />
+          )}
         </aside>
         <div
           className={
-            (tab === "Prepare" ? "flex" : "hidden") +
+            (tab === "Library" ? "hidden" : "flex") +
+            (compact
+              ? " @max-[56rem]:h-[clamp(4rem,25%,14rem)] @max-[56rem]:flex-none"
+              : "") +
             " min-h-0 min-w-0 flex-1 flex-col overflow-auto @min-[56rem]:flex"
           }
         >
-          <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-2">
+          <div
+            className={
+              (compact ? "@max-[56rem]:hidden " : "") +
+              "flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-2"
+            }
+          >
             <div className="flex w-16 shrink-0 items-center">
               <SceneMode />
             </div>
@@ -302,23 +434,26 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               placeholder="Scene name"
               maxLength={160}
               className="min-w-16 flex-1 rounded-md border border-transparent px-2 py-1 font-serif font-semibold hover:border-ink-700 focus:border-ember-400 focus:outline-none"
-              onChange={(event) => patch({ name: event.target.value })}
+              onBlur={editor.endBurst}
+              onChange={(event) => patch({ name: event.target.value }, "name")}
             />
             <span
               role="status"
               className="w-17 shrink-0 text-right text-[11px] whitespace-nowrap text-ink-300"
             >
-              {pending
-                ? "Saving…"
-                : editor.liveOnly
-                  ? "Live only"
-                  : editor.conflict
-                    ? "Conflict"
-                    : editor.saved
-                      ? "Saved"
-                      : editor.dirty
-                        ? "Unsaved"
-                        : "Private draft"}
+              {editor.loading
+                ? "Loading…"
+                : pending
+                  ? "Saving…"
+                  : editor.liveOnly
+                    ? "Live only"
+                    : editor.conflict
+                      ? "Conflict"
+                      : editor.saved
+                        ? "Saved"
+                        : editor.dirty
+                          ? "Unsaved"
+                          : "Private draft"}
             </span>
             <button
               className={icon}
@@ -350,7 +485,12 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               </Button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+          <div
+            className={
+              (compact ? "@max-[56rem]:hidden " : "") +
+              "flex flex-wrap items-center gap-1.5 px-3 py-2"
+            }
+          >
             <div
               role="group"
               aria-label="Canvas mode"
@@ -385,7 +525,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               size="sm"
               variant="ghost"
               className="border border-ink-700"
-              disabled={scene.items.length >= maxItems}
+              disabled={full}
               onClick={() => pick()}
             >
               <Plus size={14} />
@@ -402,6 +542,12 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
                 New from template
               </span>
             </button>
+            <WorkspaceTools
+              zoom={zoom}
+              setZoom={setZoom}
+              snap={snap}
+              setSnap={setSnap}
+            />
             <select
               className="ml-auto min-w-0 rounded bg-ink-900 px-1.5 py-1 text-xs text-ink-200"
               aria-label="Canvas orientation"
@@ -416,47 +562,68 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               <option value="portrait">Portrait</option>
             </select>
           </div>
-          <div className="flex min-h-52 flex-1 flex-col px-3">
+          <div
+            className={
+              (compact ? "@max-[56rem]:min-h-0 " : "") +
+              "flex min-h-52 flex-1 flex-col px-3"
+            }
+          >
             <SceneCanvas
               scene={scene}
               navigation={navigation}
               interacting={explore}
               onPoint={point}
+              onMoving={setMoving}
+              marks={
+                controller && broadcasting ? (
+                  <MarkSurface controller={controller} />
+                ) : null
+              }
+              group={group}
+              toggle={toggle}
+              moveFrames={(items, merge) => patch({ items }, merge)}
+              snap={snap}
+              zoom={zoom}
+              compact={compact}
               selected={selected}
               select={setSelected}
               update={update}
               add={() => pick()}
               swap={pick}
+              editingText={(item) => {
+                setSelected(item.id);
+                setTab("Inspector");
+                requestAnimationFrame(() => textInput.current?.focus());
+              }}
+              dragging={dragging?.[0]}
               drop={(x, y) => {
-                const source = dragging.current;
-                if (source) place(source[0], source[1], undefined, x, y);
-                dragging.current = undefined;
+                if (dragging)
+                  place(dragging[0], dragging[1], undefined, [x, y]);
+                setDragging(undefined);
               }}
               sources={sources}
             />
           </div>
-          <div className="flex min-h-8 shrink-0 flex-wrap content-center items-center gap-1 px-3 pb-2 @max-[25rem]:min-h-15">
-            {scene.id && !editor.conflict && (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void editor.copy()}
-                >
-                  <Copy size={14} />
-                  Duplicate scene
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => void editor.remove()}
-                >
-                  <Trash2 size={14} />
-                  Delete scene
-                </Button>
-              </>
+          <div
+            className={
+              (compact ? "@max-[56rem]:hidden " : "") +
+              "flex min-h-8 shrink-0 flex-wrap content-center items-center gap-1 px-3 pb-2"
+            }
+          >
+            {scene.items.length > 0 && (
+              <Button
+                size="sm"
+                disabled={offline || editor.invalid}
+                variant="ghost"
+                onClick={() => {
+                  editor.setError("");
+                  setModal("variant");
+                }}
+              >
+                Save variant
+              </Button>
             )}
-            {next && (
+            {!run.running && next && (
               <Button
                 size="sm"
                 className="ml-auto"
@@ -468,24 +635,47 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               </Button>
             )}
           </div>
-          <details className="border-t border-ink-800 px-3 py-2 text-xs text-ink-300">
+          <details
+            className={
+              (compact ? "@max-[56rem]:hidden " : "") +
+              "border-t border-ink-800 px-3 py-2 text-xs text-ink-300"
+            }
+          >
             <summary className="cursor-pointer">GM notes · private</summary>
             <textarea
               aria-label="Private GM notes"
               rows={4}
               className={field + " mt-2"}
               value={scene.notes}
-              onChange={(event) => patch({ notes: event.target.value })}
+              onBlur={editor.endBurst}
+              onChange={(event) =>
+                patch({ notes: event.target.value }, "notes")
+              }
             />
           </details>
         </div>
         <aside
           className={
             (tab === "Inspector" ? "block" : "hidden") +
-            " w-full min-w-0 shrink-0 overflow-auto border-l border-ink-800 bg-ink-900 @min-[56rem]:block @min-[56rem]:w-56 @min-[70rem]:w-64"
+            " w-full min-h-0 min-w-0 flex-1 overflow-auto border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:block @min-[56rem]:w-56 @min-[70rem]:w-64"
           }
         >
           <Inspector
+            live={broadcasting}
+            camera={(item) =>
+              (library.sceneVersion ?? 1) >= 2 && !offline ? (
+                <CameraBookmarks
+                  key={item.id + item.sourceId}
+                  editor={editor}
+                  item={item}
+                  live={broadcasting}
+                  update={update}
+                />
+              ) : null
+            }
+            group={group}
+            toggle={toggle}
+            modern={(library.sceneVersion ?? 1) >= 2}
             items={scene.items}
             navigation={navigation}
             interacting={explore}
@@ -494,12 +684,48 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             sources={sources}
             update={update}
             replace={pick}
+            invalid={editor.setInvalid}
+            inputRef={textInput}
+            endBurst={editor.endBurst}
             arrange={(items) => patch({ items })}
           />
+          {!run.running && scene.id && !editor.conflict && (
+            <section
+              aria-label="Scene actions"
+              className="mx-3 space-y-1 border-t border-ink-700 py-3 text-xs"
+            >
+              <h3 className="truncate font-medium text-ink-300">
+                Scene · {scene.name}
+              </h3>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  size="sm"
+                  disabled={offline || editor.invalid}
+                  variant="ghost"
+                  onClick={() => void editor.copy()}
+                >
+                  <Copy size={14} />
+                  Duplicate scene
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={offline || editor.invalid}
+                  variant="danger"
+                  onClick={() => void editor.remove()}
+                >
+                  <Trash2 size={14} />
+                  Delete scene
+                </Button>
+              </div>
+            </section>
+          )}
         </aside>
-      </fieldset>
+      </div>
       <SceneOutput
+        moving={moving}
         scene={scene}
+        compact={compact}
+        blocked={run.blocked || run.loading || pending || editor.invalid}
         pageSource={pagedSource(scene, sources)}
         library={library}
         liveBase={editor.live}
@@ -508,6 +734,8 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         liveOnly={editor.liveOnly}
         onEditLive={() => editor.prepareLive(resetView)}
         onConfirmed={editor.confirm}
+        onLost={editor.loseCopy}
+        onMissingCopy={editor.protect}
         onStatus={reportLive}
         onSaveCopy={editor.saveCopy}
       />
@@ -518,8 +746,27 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           close={() => setModal(undefined)}
         />
       )}
+      {(modal === "playlist" || modal === "newPlaylist") && (
+        <PlaylistEditor
+          editor={editor}
+          playlist={modal === "playlist" ? run.playlist : undefined}
+          close={() => setModal(undefined)}
+          done={(id) => {
+            run.select(id);
+            setModal(undefined);
+          }}
+        />
+      )}
+      {modal === "organise" && (
+        <OrganiseScenes editor={editor} close={() => setModal(undefined)} />
+      )}
+      {modal === "variant" && (
+        <SaveVariant editor={editor} close={() => setModal(undefined)} />
+      )}
       {modal === "create" && (
         <NewScene
+          modern={(library.sceneVersion ?? 1) >= 2}
+          templates={recordsOf(library.records, "template")}
           order={editor.endOrder}
           close={() => setModal(undefined)}
           create={(s) => void open(s, "new")}
@@ -527,7 +774,10 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       )}
       {modal === "add" && (
         <ItemPicker
+          modern={(library.sceneVersion ?? 1) >= 2}
           item={replacement}
+          live={broadcasting}
+          problem={editor.error}
           choose={choose}
           sources={sources}
           close={() => setModal(undefined)}
@@ -550,12 +800,17 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             <Button variant="ghost" onClick={() => prompt.resolve("stay")}>
               Stay
             </Button>
-            <Button variant="danger" onClick={() => prompt.resolve("discard")}>
-              {prompt.destructive}
-            </Button>
+            {prompt.destructive && (
+              <Button
+                variant="danger"
+                onClick={() => prompt.resolve("discard")}
+              >
+                {prompt.destructive}
+              </Button>
+            )}
             {prompt.save && (
               <Button onClick={() => prompt.resolve("save")}>
-                {editor.conflict ? "Save as new scene" : "Save"}
+                {prompt.copy || editor.conflict ? "Save as new scene" : "Save"}
               </Button>
             )}
           </div>

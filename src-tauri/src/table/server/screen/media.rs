@@ -6,6 +6,8 @@ use tauri::Emitter;
 
 pub(super) struct Picture {
     pub thumbnail: String,
+    pub motion_frame: bool,
+    pub whole_body: bool,
     pub scene: Scene,
     pub geometry: share::scene::Geometry,
     pub saved: AtomicBool,
@@ -13,13 +15,56 @@ pub(super) struct Picture {
     pub png: Bytes,
 }
 
-fn render(state: &AppState, scene: &Scene, live: bool) -> Result<share::scene::Rendered, String> {
+// Only a camera pan over an unchanged, unobstructed map can be sampled
+// at half size. Keep clipped frames, overlays, swaps and resizes at full size.
+fn simple_pan(previous: &Scene, next: &Scene) -> bool {
+    let mut visible = next
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.hidden);
+    let Some((index, map)) = visible.next() else {
+        return false;
+    };
+    let Some(old) = previous.items.get(index) else {
+        return false;
+    };
+    if visible.next().is_some() {
+        return false;
+    }
+    let zoom = |layer: &scenes::SceneItem| layer.view.as_ref().map_or(1., |v| v.zoom);
+    if map.kind != "map"
+        || map.annotations
+        || map.style.is_some()
+        || map.hidden
+        || map.rect != [0., 0., 1., 1.]
+        || map.transparent
+        || map.fit != "contain"
+        || !matches!(next.canvas, [16, 9] | [9, 16])
+        || old.view == map.view
+        || zoom(old) != zoom(map)
+    {
+        return false;
+    }
+    let mut expected = previous.clone();
+    expected.items[index].view.clone_from(&map.view);
+    &expected == next
+}
+
+fn render(
+    state: &AppState,
+    scene: &Scene,
+    live: bool,
+    moving: bool,
+) -> Result<share::scene::Rendered, String> {
     // Bound decoded images even when multiple GM devices are preparing at once.
     let _permit = state
         .scene_renders
         .try_acquire()
         .map_err(|_| "The host is rendering two pictures. Try again in a moment.")?;
-    let output = if live {
+    let output = if moving {
+        share::scene::render_at(state, scene, true)?
+    } else if live {
         share::scene::render_live(state, scene)?
     } else {
         share::scene::render(state, scene)?
@@ -32,7 +77,14 @@ fn render(state: &AppState, scene: &Scene, live: bool) -> Result<share::scene::R
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None)
+        Self::compose(state, scene, None, false, false)
+    }
+
+    pub(super) fn after_reveal(
+        state: &AppState,
+        scene: &Scene,
+    ) -> Result<(Self, bool, String), String> {
+        Self::compose(state, scene, None, false, true)
     }
 
     pub(super) fn prepare_live(
@@ -40,17 +92,31 @@ impl Picture {
         scene: &Scene,
         previous: &Scene,
         proof: &str,
+        moving: bool,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, Some((previous, proof)))
+        Self::compose(
+            state,
+            scene,
+            Some((previous, proof)),
+            moving && simple_pan(previous, scene),
+            true,
+        )
     }
 
     fn compose(
         state: &AppState,
         scene: &Scene,
         previous: Option<(&Scene, &str)>,
+        motion_frame: bool,
+        live: bool,
     ) -> Result<(Self, bool, String), String> {
-        let live = previous.is_some();
-        let output = render(state, scene, live)?;
+        let mut output = render(state, scene, live, motion_frame)?;
+        let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
+            output = render(state, scene, live, false)?;
+            false
+        } else {
+            motion_frame
+        };
         // Preview and Show must still match the file revision. A live edit
         // continues the TV's confirmed picture under its own proof. Reading
         // the file checks it still exists and identifies unsaved variants,
@@ -74,7 +140,9 @@ impl Picture {
         Ok((
             Self {
                 scene: scene.clone(),
+                motion_frame,
                 geometry: output.geometry,
+                whole_body: output.whole_body,
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
                 saved: AtomicBool::new(saved),
                 digest,
@@ -148,17 +216,13 @@ impl ScreenHub {
         })
     }
 
-    fn clear_using(&self, id: &str, media: bool) -> Result<(), String> {
+    fn clear_media(&self, id: &str) -> Result<(), String> {
         self.change(|displays, _| {
             for slot in &mut displays.slots {
                 if let Some(pic) = slot.item.as_ref().and_then(|item| item.picture.as_ref()) {
-                    let affected = if media {
-                        pic.scene.items.iter().any(|i| {
-                            !i.hidden && i.kind == "image" && i.source_id.as_deref() == Some(id)
-                        })
-                    } else {
-                        pic.scene.id == id
-                    };
+                    let affected = pic.scene.items.iter().any(|i| {
+                        !i.hidden && i.kind == "image" && i.source_id.as_deref() == Some(id)
+                    });
                     if affected {
                         slot.clear()
                     }
@@ -172,6 +236,7 @@ impl ScreenHub {
         self.check_campaign(state)?;
         let matches = |s: &Session, now: Instant| {
             s.phase == Phase::Connected
+                && !s.revealing
                 && s.token.as_deref() == Some(token)
                 && s.revision == req.revision
                 && s.sent == Some(req.revision)
@@ -274,6 +339,70 @@ pub(super) fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
     private(frame)
 }
 
+// Reserve only the affected revisions. Emergency clearing and revocation
+// stay available. Dropping an uncommitted reservation leaves the TVs alone.
+struct Removal<'a> {
+    hub: &'a ScreenHub,
+    id: String,
+    committed: bool,
+}
+
+impl<'a> Removal<'a> {
+    fn reserve(
+        hub: &'a ScreenHub,
+        state: &AppState,
+        id: &str,
+        input: &Value,
+    ) -> Result<Self, String> {
+        let version = state.version();
+        hub.refresh_variants(state, true)?;
+        hub.change(|displays,_|{
+            if displays.stopped || displays.removing.is_some() || version!=state.version(){return Err(STALE.into());}
+            let mut copies=Vec::new();
+            for (index,slot) in displays.slots.iter().enumerate(){
+                let Some(pic)=slot.item.as_ref().and_then(|i|i.picture.as_ref()).filter(|p|p.scene.id==id) else {continue};
+                if slot.revealing || slot.phase!=Phase::Connected || slot.ack!=Some(slot.revision){
+                    return Err("Wait for each screen to confirm, or blank it before deleting.".into());
+                }
+                copies.push(json!({"target":index+1,"revision":slot.revision,"variant":pic.variant()}));
+            }
+            if (!copies.is_empty() && input["epoch"].as_str()!=Some(&hub.epoch)) ||
+              input.get("copies").map_or(!copies.is_empty(),|seen|seen!=&json!(copies)){
+                return Err("The displayed copies changed. Review them before moving this scene to Recently deleted.".into());
+            }
+            displays.removing=Some(id.to_owned());
+            Ok(())
+        })?;
+        Ok(Self {
+            hub,
+            id: id.to_owned(),
+            committed: false,
+        })
+    }
+}
+
+impl Drop for Removal<'_> {
+    fn drop(&mut self) {
+        let _ = self.hub.change(|displays, _| {
+            if self.committed {
+                displays.removals += 1;
+                for slot in &mut displays.slots {
+                    if slot
+                        .item
+                        .as_ref()
+                        .and_then(|item| item.picture.as_ref())
+                        .is_some_and(|pic| pic.scene.id == self.id)
+                    {
+                        slot.clear();
+                    }
+                }
+            }
+            displays.removing = None;
+            Ok(())
+        });
+    }
+}
+
 pub(in crate::table) async fn library<R: tauri::Runtime>(
     app: AppHandle<R>,
     hub: Option<Arc<ScreenHub>>,
@@ -306,33 +435,94 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
         }
         let action = input["action"].as_str().unwrap_or("").to_owned();
         let id = input["id"].as_str().unwrap_or("").to_owned();
+        if input["scene"]["version"].as_u64().unwrap_or(1)
+            > input["sceneVersion"].as_u64().unwrap_or(1)
+        {
+            return Err("Update the GM app before using this scene.".into());
+        }
         let revoke = action == "remove" || (action == "approve" && input["approved"] == false);
         // Only the GM editor receives individual layers. A TV can only
         // retrieve its own revalidated, flattened presentation.
-        let output = if action == "layerFont" {
+        let output = if action == "saveBeatIds" {
+            if input["sceneVersion"].as_u64().unwrap_or(1) < 2 {
+                return Err("Update the GM app to link session beats.".into());
+            }
+            let _seat = check()?;
+            let saved = scenes::save_beat_ids(
+                &state,
+                &campaign,
+                &id,
+                input["baseVersion"].as_str().ok_or(STALE)?,
+            )?;
+            let _ = app.emit(
+                crate::watcher::FILES_CHANGED_EVENT,
+                DiskChanges::element(&id, &saved.version),
+            );
+            json!(saved)
+        } else if action == "fog" {
+            let output = fog::command(&state, hub.as_deref(), owner.as_ref(), input, check)?;
+            if let Some(version) = output["element"]["version"].as_str() {
+                let _ = app.emit(
+                    crate::watcher::FILES_CHANGED_EVENT,
+                    DiskChanges::element(&id, version),
+                );
+            }
+            output
+        } else if action == "layerFont" {
             json!({"data": BASE64_STANDARD.encode(epaint_default_fonts::UBUNTU_LIGHT)})
-        } else if action == "layer" {
+        } else if matches!(action.as_str(), "layer" | "checkLayer" | "cameraRevision") {
             let item = serde_json::from_value(input["item"].take()).map_err(|e| e.to_string())?;
             let _permit = state
                 .scene_renders
                 .try_acquire()
                 .map_err(|_| "The host is rendering two pictures. Try again in a moment.")?;
-            share::scene::layer(&state, &item)?
+            if action == "cameraRevision" {
+                share::scene::camera_revision(&state, &item)?
+            } else {
+                share::scene::inspect_layer(&state, &item, action == "checkLayer")?
+            }
+        } else if action == "thumbnail" {
+            // Across all connected GMs only one background job is admitted.
+            // If interactive work has started, do not take its second slot.
+            const BUSY: &str = "Thumbnail deferred.";
+            let _job = state.scene_thumbnails.try_acquire().map_err(|_| BUSY)?;
+            // Acquire both atomically, then return one immediately. An
+            // interactive request cannot slip in between a capacity probe
+            // and admission of a thumbnail as the second render.
+            let mut permits = state.scene_renders.try_acquire_many(2).map_err(|_| BUSY)?;
+            drop(permits.split(1));
+            let version = state.version();
+            let scene = scenes::read_scene(&state, &id)?;
+            if input["revision"].as_str() != scene.revision.as_deref()
+                || scene.version as u64 > input["sceneVersion"].as_u64().unwrap_or(1)
+            {
+                return Err(STALE.into());
+            }
+            let image = share::scene::thumbnail(&state, &scene)?;
+            if version != state.version() {
+                return Err(STALE.into());
+            }
+            json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            let output = render(&state, &scene, false)?;
+            let output = render(&state, &scene, false, false)?;
+            share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
         } else {
-            if action == "delete"
-                && let Some(hub) = &hub
-            {
-                let current = scenes::read_scene(&state, &id)?;
-                if current.revision.as_deref() != input["revision"].as_str() {
-                    return Err("The saved scene changed.".into());
+            let mut reservation = if action == "delete" {
+                if let Some(hub) = &hub {
+                    Some(Removal::reserve(hub, &state, &id, &input)?)
+                } else if input["copies"]
+                    .as_array()
+                    .is_some_and(|copies| !copies.is_empty())
+                {
+                    return Err(STALE.into());
+                } else {
+                    None
                 }
-                let _seat = check()?;
-                hub.clear_using(&id, false)?;
-            }
+            } else {
+                None
+            };
             if !input.is_object() {
                 return Err("Invalid scene command.".into());
             }
@@ -343,10 +533,11 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
                 .transpose()
                 .map_err(|_| "The host is processing two pictures. Try again in a moment.")?;
             let output = scenes::command_with_guard(&state, input, check)?;
-            if (revoke || action == "delete")
-                && let Some(hub) = &hub
-            {
-                hub.clear_using(&id, revoke)?;
+            if let Some(mut reservation) = reservation.take() {
+                reservation.committed = true;
+            }
+            if revoke && let Some(hub) = &hub {
+                hub.clear_media(&id)?;
             }
             if !matches!(action.as_str(), "list" | "inspect") {
                 let _ = app.emit(

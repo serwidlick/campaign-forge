@@ -63,8 +63,24 @@ Nothing extra is stored for nesting; it is derived from the links, so removing t
 
 ## Sharing a map
 
-Sharing a map sends the **whole base image** to its audience. If it shows secret rooms or labels, make a separate spoiler-free image before sharing. Hiding a pin, route or territory only hides that annotation.
+Without fog, sharing sends the **whole base image**. Hiding a pin will not hide a label drawn into that image. Set up fog while the map is private, before sharing the first time.
 
-Choose which annotations to show with the **Shared** checkbox on each one. A shared pin or territory linked to a private element can still show its label without the link. Check the result in [player preview](playing-at-the-table.md#preview-as-a-player).
+New pins, routes and territories start private. Select a detail and tick **Shared** to make it available to players who can see the map. On maps without fog, a shared pin or territory linked to a private element can still show its label without the link in [player preview](playing-at-the-table.md#preview-as-a-player).
 
-The [fog of war plan](plans/map-fog-of-war.md) proposes masking unrevealed areas on the host before the image reaches players.
+[Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) use the view for everyone. They hide the whole detail if its link is private, restricted or missing. Select the scene’s map layer and expand **hidden map details** in the Inspector to check why details are missing.
+
+On a map without fog, a route or territory can extend beyond the image. Scenes show the part on the artwork. A road that leaves the image and returns keeps both sections separate. Editing the scene leaves the original points and distance measurements intact.
+
+## Fog of war
+
+1. Open a map and choose **Fog of war**. The GM sees the original underneath the cover. A new reveal starts fully covered. Only one GM can edit a reveal at a time.
+2. Use **Reveal** with the **Brush** to paint a path or **Polygon** to mark a room. Change **Radius** for a narrower brush. With a polygon, place at least three corners, then choose **Finish polygon** or press Enter. Escape cancels the shape. **Pan** moves the view.
+3. Use **Cover** to hide a mistake, undo or redo a stroke, or choose **Cover all** to start again. With the map focused, use the arrow keys to move, Space to draw and the bracket keys to adjust the brush.
+4. Choose **Preview draft** to inspect the view for everyone. **Back to edit** resumes drawing. **Discard** leaves the saved reveal alone. Until you apply, players keep the last shared view, including the entire image if you started with a shared map without fog.
+5. Choose **Apply to map**. A private map stays private. Set **Share with** and share it when ready. For a shared map, eligible players receive the saved view. Each [scene on a TV](playing-at-the-table.md#explore-a-map-in-a-scene) keeps its own framing if the host can renew the picture safely. If a TV clears, check the source, preview again and choose **Show**.
+
+The host covers the artwork before sending it. An annotation must be shared, wholly inside the reveal and linked only to pages the viewer may see. A route crossing a covered room disappears in full. Check the actual player's preview for restricted audiences. Players on an older app may need to update and reconnect. **Use an updated GM app for edits.** An older GM editor can expose the full image if someone shares the original there. A TV needs a map shared with everyone.
+
+**Make private** withdraws the map. **Turn off fog** also makes it private. Sharing after turning off fog exposes the entire image. Covering or withdrawing a map cannot recall pictures someone has already seen or saved. Keep the original out of other shared pages and screen pictures, including identical copies.
+
+If another GM saves or you lose the connection, use **Recheck map** after reconnecting. A replaced image starts covered. If the image was changed outside the app, restore the original or choose **Reset and cover all**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels on either side and 16,777,216 pixels in total. Simplify very detailed outlines if the app reports too many regions or corners.

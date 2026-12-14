@@ -337,6 +337,61 @@ test("an abandoned private preview never reopens on undo and ordinary edits skip
   assert.equal(preview.frame, undefined);
 });
 
+test("an in-flight private preview cannot return after the GM loses the host and reconnects", async (t) => {
+  const { createScreenController } = await loadModule(
+    "/src/features/table/screen-controller.ts",
+  );
+  const controller = createScreenController(async () =>
+    assert.fail("unexpected screen action"),
+  );
+  const scene = newScene();
+  const slow = Promise.withResolvers();
+  let useScenePreview,
+    preview,
+    reads = 0;
+  const render = await mount(
+    t,
+    ({ offline = false }) => {
+      preview = useScenePreview(
+        controller,
+        scene,
+        { scenes: [], media: [] },
+        undefined,
+        offline,
+      );
+    },
+    async () => {
+      mockIPC(
+        (name) => {
+          if (name === "scene_command") {
+            reads++;
+            return slow.promise;
+          }
+        },
+        { shouldMockEvents: true },
+      );
+      ({ useScenePreview } = await loadModule(
+        "/src/features/scenes/use-scene-preview.ts",
+      ));
+    },
+  );
+  let pending;
+  await act(async () => {
+    pending = preview.request(null, false);
+  });
+  assert.equal(preview.preparing, "preview");
+  await render({ offline: true });
+  assert.equal(preview.preparing, null);
+  await act(() => preview.request(null, false));
+  await render({});
+  await act(async () => {
+    slow.resolve({ data: "old", wholeBody: false });
+    await pending;
+  });
+  assert.equal(reads, 1);
+  assert.equal(preview.frame, undefined);
+});
+
 test("a preview survives an unrelated save but expires when its artwork changes", async (t) => {
   const { createScreenController } = await loadModule(
     "/src/features/table/screen-controller.ts",
@@ -458,6 +513,57 @@ test("a delayed live copy cannot replace newer edits, an undo or a picker", asyn
   assert.equal(afterUnmount(original), false);
 });
 
+test("close and library navigation recheck the last receipt and retain the draft when saving fails", async (t) => {
+  let useScenes, leaveSceneEditor;
+  let editor;
+  const receipt = { epoch: "a", targets: [{ target: 1, revision: 1 }] };
+  const checks = [];
+  const controller = {
+    stopLive() {},
+    recoverable: async (seen) => {
+      checks.push(seen);
+      return false;
+    },
+  };
+  await mount(
+    t,
+    () => {
+      editor = useScenes(undefined, false, controller);
+    },
+    async () => {
+      mockIPC(
+        (_cmd, { input }) => {
+          if (input.action === "save") throw Error("disk full");
+          return { scenes: [], media: [] };
+        },
+        { shouldMockEvents: true },
+      );
+      [{ useScenes }, { leaveSceneEditor }] = await loadModule([
+        "/src/features/scenes/use-scenes.ts",
+        "/src/features/scenes/leave.ts",
+      ]);
+    },
+  );
+  await act(() => editor.patch({ name: "Live only" }));
+  const draft = editor.scene;
+  await act(() => editor.confirm(draft, receipt));
+  for (const leave of [() => editor.navigate(newScene()), leaveSceneEditor]) {
+    let leaving;
+    await act(async () => {
+      leaving = leave();
+    });
+    assert.equal(editor.prompt.destructive, undefined);
+    assert.equal(editor.prompt.copy, true);
+    await act(async () => {
+      editor.prompt.resolve("save");
+      assert.equal(await leaving, false);
+    });
+    assert.equal(editor.scene, draft);
+    assert.match(editor.error, /disk full/);
+  }
+  assert.equal(checks[0], receipt);
+});
+
 test("losing the last live copy while opening another TV protects the unsaved draft", async (t) => {
   const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
   let editor;
@@ -493,7 +599,21 @@ test("discarding private edits resumes the confirmed picture without publishing 
   };
   const saved = { ...incoming, revision: "after-save" };
   let disk = incoming;
-  const status = { epoch: "host", target: 1, revision: 8, display: "showing" };
+  const status = {
+    epoch: "host",
+    target: 1,
+    revision: 8,
+    display: "showing",
+    screens: [
+      {
+        target: 1,
+        revision: 8,
+        phase: "connected",
+        display: "showing",
+        liveEligibility: "ready",
+      },
+    ],
+  };
   const sent = [];
   const controller = createScreenController(async (request) => {
     sent.push(request);
@@ -657,6 +777,59 @@ test("Ctrl/Cmd+S sees focused percentage edits before blur and undo restores the
   assert.deepEqual(editor.scene.items[0].rect, initial.items[0].rect);
 });
 
+test("an out-of-bounds width keeps the old rectangle and blocks keyboard save until corrected", async (t) => {
+  const { ScenesPanel } = await loadModule(
+    "/src/features/scenes/ScenesPanel.tsx",
+  );
+  let panel, editor, width;
+  const initial = newScene("side");
+  initial.items = [initial.items[1]];
+  await mount(t, () => {
+    panel = ScenesPanel({ initial });
+    editor = find(panel, (p) => p.editor).props.editor;
+    const inspector = find(panel, (p) => p.arrange);
+    const position = find(inspector.type(inspector.props), (p) => p.change);
+    width = find(
+      position.type(position.props),
+      (p) => p["aria-label"] === "Width %",
+    );
+  });
+  const type = (value) =>
+    act(() =>
+      width.props.onChange({
+        currentTarget: { value: String(value), valueAsNumber: value },
+      }),
+    );
+  await type(80);
+  assert.equal(width.props.max, 30);
+  assert.ok(width.props["aria-invalid"]);
+  assert.equal(editor.scene, initial);
+  editor.save = () => assert.fail("invalid width was saved");
+  panel.props.onKeyDown({ key: "s", ctrlKey: true, preventDefault() {} });
+  await act(() => width.props.onBlur());
+  assert.equal(editor.invalid, true);
+  await type(20);
+  assert.equal(editor.scene.items[0].rect[2], 0.2);
+  assert.equal(editor.invalid, false);
+});
+
+test("undo restores a removed layer and its selection", async (t) => {
+  const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
+  const original = newScene("side");
+  let editor;
+  await mount(t, () => {
+    editor = useScenes(original);
+  });
+  await act(() => {
+    editor.patch({ items: original.items.slice(1) });
+    editor.setSelected();
+  });
+  await act(() => editor.undo());
+  assert.equal(editor.selected, original.items[0].id);
+  await act(() => editor.redo());
+  assert.equal(editor.selected, undefined);
+});
+
 test("background changes affect only the selected layer, support undo and survive a source swap", async (t) => {
   const { ScenesPanel } = await loadModule(
     "/src/features/scenes/ScenesPanel.tsx",
@@ -797,6 +970,111 @@ test("swapping an item keeps the frame and stacking, clearing crop, text and map
   assert.deepEqual(moveLayer(items, 0, 1), [changed, source]);
   assert.equal(moveLayer(items, 0, -1), items);
   assert.deepEqual(items, [source, changed]);
+});
+
+test("placement fills unlocked template slots in place, including at capacity", async () => {
+  const { placeLayer } = await loadModule("/src/features/scenes/placement.ts");
+  const side = newScene("side");
+  side.items[0].transparent = true;
+  for (const pointer of [false, true]) {
+    const map = placeLayer(side.items, {
+      kind: "map",
+      sourceId: "road",
+      at: pointer ? [0.31, 0.4] : undefined,
+    });
+    const portrait = placeLayer(map.items, {
+      kind: "portrait",
+      sourceId: "rey",
+      at: pointer ? [0.9, 0.5] : undefined,
+    });
+    assert.equal(portrait.items.length, 2);
+    assert.deepEqual(
+      portrait.items.map((i) => i.id),
+      side.items.map((i) => i.id),
+    );
+    assert.deepEqual(
+      portrait.items.map((i) => i.rect),
+      side.items.map((i) => i.rect),
+    );
+    assert.equal(portrait.items[0].transparent, true);
+    assert.equal(portrait.items[1].sourceId, "rey");
+    assert.equal(undo(edit(openDraft(side), { items: map.items })).scene, side);
+  }
+  assert.match(
+    placeLayer(side.items, { kind: "map", sourceId: "wrong", at: [0.9, 0.5] })
+      .error,
+    /portrait/i,
+  );
+  const stack = Array.from({ length: 16 }, () => newItem("image"));
+  stack[15].hidden = true;
+  stack[14].locked = true;
+  const filled = placeLayer(stack, {
+    kind: "image",
+    sourceId: "picture",
+    at: [0.1, 0.2],
+  });
+  assert.equal(filled.item.id, stack[13].id);
+  assert.equal(filled.items.length, 16);
+  assert.match(
+    placeLayer(
+      stack.map((i) => ({ ...i, sourceId: "taken" })),
+      { kind: "map", sourceId: "road" },
+    ).error,
+    /16/,
+  );
+});
+
+test("caption entry is private until Add and cannot place an empty box", async (t) => {
+  const { ItemPicker } = await loadModule(
+    "/src/features/scenes/SceneItems.tsx",
+  );
+  const { placeLayer } = await loadModule("/src/features/scenes/placement.ts");
+  const sent = [];
+  let view;
+  await mount(t, () => {
+    view = ItemPicker({
+      sources: catalog([], []),
+      choose: (...args) => sent.push(args),
+      close() {},
+    });
+  });
+  const button = (name) =>
+    find(view, (p) => p.onClick && Children.toArray(p.children).includes(name));
+  await act(() => button("Text").props.onClick());
+  const enter = (text) =>
+    act(() =>
+      find(view, (p) => p["aria-label"] === "New caption").props.onChange({
+        target: { value: text },
+      }),
+    );
+  await enter(" ");
+  assert.equal(button("Add").props.disabled, true);
+  await enter("A clue");
+  await act(() => button("Cancel").props.onClick());
+  assert.deepEqual(sent, []);
+  await act(() => button("Add").props.onClick());
+  assert.deepEqual(sent, [["text", undefined, "A clue"]]);
+  assert.ok(placeLayer([], { kind: "text", text: " " }).error);
+  const layer = placeLayer([newItem("image", "road")], {
+    kind: "text",
+    text: "A clue",
+  });
+  assert.equal(layer.items[1].text, "A clue");
+  assert.equal(layer.items.length, 2);
+});
+
+test("typing a paragraph remains one undo step with a separate previous move", () => {
+  const original = newScene("side");
+  let draft = edit(openDraft(original), { canvas: [9, 16] });
+  const moved = draft.scene;
+  for (let index = 0; index < 90; index++) {
+    draft = edit(draft, { notes: "a".repeat(index + 1) }, "notes", index * 40);
+  }
+  assert.equal(undo(draft).scene, moved);
+  assert.equal(undo(undo(draft)).scene, original);
+  assert.equal(redo(redo(undo(undo(draft)))).scene, draft.scene);
+  assert.equal(edit(draft, { notes: "later" }, "notes", 6500).past.length, 3);
+  assert.equal(edit(draft, { name: "title" }, "name", 3601).past.length, 3);
 });
 
 test("pan, movement and resizing preserve normalised bounds", () => {

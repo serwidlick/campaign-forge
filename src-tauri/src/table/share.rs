@@ -3,15 +3,17 @@
 //! preview can never differ from what players actually receive.
 //!
 //! Rules:
-//! - An element is visible only when its frontmatter has `shared: true`,
-//!   and, when it also lists an `audience` of player ids, only to those
+//! - Ordinary pages require `shared: true`. Protected maps require a
+//!   verified published mask with legacy sharing disabled. For either,
+//!   when the page lists an `audience` of player ids, show it only to those
 //!   players. A viewer with no player id (a browser, or the GM previewing as
 //!   anyone) sees elements with no audience. A malformed audience never
 //!   grants access, even when part of the list looks valid.
 //! - The player API turns links to hidden elements into plain labels.
 //!   Public screen handouts also withhold the labels of hidden links.
-//! - Maps keep only pins, routes and territories that are themselves
-//!   `shared: true`; a kept item's `element` link is dropped unless visible.
+//! - Map details require a public sharing flag and a valid audience.
+//!   Ordinary player maps strip inaccessible links. Protected maps and
+//!   screens withhold the whole detail for an inaccessible link.
 //! - Sessions lose their prep `beats`; an `arc` link is dropped unless visible.
 //! - Journal entries scoped to a private arc or session fall back to the
 //!   campaign scope.
@@ -32,7 +34,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub(crate) mod fog;
 mod handout;
+mod map;
 pub mod roster;
 pub(crate) mod scene;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
@@ -68,9 +72,10 @@ pub struct Viewer<'a> {
 
 /// Shared, and either for everyone or for this viewer's player.
 pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
-    if !is_shared(extra) || scene::protected(extra) {
-        return false;
-    }
+    is_shared(extra) && !scene::protected(extra) && audience_matches(extra, viewer)
+}
+
+fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     // Only a missing field or an explicitly empty list means everyone.
     // Filtering malformed entries could turn a restriction into a broadcast.
     let Some(value) = extra.get("audience") else {
@@ -119,7 +124,8 @@ pub fn is_own_note(kind: &str, extra: &Extra, viewer: &Viewer<'_>) -> bool {
 
 /// Shared with this viewer, or a note of their own.
 fn can_see(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
-    visible_to(extra, viewer) || viewer.is_some_and(|v| is_own_note(kind, extra, v))
+    visible_to(extra, viewer)
+        || (!scene::protected(extra) && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
 }
 
 /// Ids of every element the viewer may see in the open campaign.
@@ -135,8 +141,16 @@ pub fn shared_summaries(
     state: &AppState,
     viewer: Option<&Viewer<'_>>,
 ) -> Result<Vec<ElementSummary>, StorageError> {
+    shared_summaries_for(state, viewer, true)
+}
+
+pub(super) fn shared_summaries_for(
+    state: &AppState,
+    viewer: Option<&Viewer<'_>>,
+    capable: bool,
+) -> Result<Vec<ElementSummary>, StorageError> {
     state.refresh_table()?;
-    Ok(shared_versions(state, viewer)?
+    Ok(shared_versions(state, viewer, capable)?
         .into_iter()
         .map(|(summary, _)| summary)
         .collect())
@@ -145,19 +159,56 @@ pub fn shared_summaries(
 pub(super) fn shared_versions(
     state: &AppState,
     viewer: Option<&Viewer<'_>>,
+    capable: bool,
 ) -> Result<Vec<(ElementSummary, String)>, StorageError> {
     let entries = state.table_entries()?;
-    let visible: HashSet<_> = entries
-        .iter()
-        .filter(|entry| can_see(&entry.summary.meta.kind, &entry.summary.meta.extra, viewer))
-        .map(|entry| entry.summary.meta.id.clone())
-        .collect();
-    let mut summaries = Vec::new();
-    for entry in entries {
-        let mut summary = entry.summary;
-        if !visible.contains(&summary.meta.id) {
+    let mut originals = fog::Originals::default();
+    let mut masks = HashMap::new();
+    let mut visible = HashSet::new();
+    for entry in &entries {
+        originals.add(&entry.summary.meta.extra, entry.image_digest.as_deref());
+        if entry.duplicate {
             continue;
         }
+        let meta = &entry.summary.meta;
+        if can_see(&meta.kind, &meta.extra, viewer) {
+            visible.insert(meta.id.clone());
+        } else if capable
+            && let Some(mask) = fog::published(state, meta, entry.image_digest.as_deref(), viewer)
+        {
+            visible.insert(meta.id.clone());
+            masks.insert(meta.id.clone(), mask);
+        }
+    }
+    if entries.iter().any(|entry| entry.duplicate) {
+        // The editor index has one entry per ID. Inspect conflict copies too.
+        state.visit_live_elements(|page| {
+            let extra = &page.meta.extra;
+            if extra.contains_key("fog") {
+                let current = extra
+                    .get("image")
+                    .and_then(Value::as_str)
+                    .and_then(|path| {
+                        crate::storage::scenes::asset_digest(state, path, &[])
+                            .ok()
+                            .flatten()
+                    })
+                    .map(|hash| crate::storage::scenes::hex_digest(&hash));
+                originals.add(extra, current.as_deref());
+            }
+        })?;
+    }
+    let mut summaries = Vec::new();
+    for mut entry in entries {
+        if !visible.contains(&entry.summary.meta.id) {
+            continue;
+        }
+        if let Some(mask) = masks.get(&entry.summary.meta.id) {
+            fog::project(&mut entry, mask, &visible);
+        } else {
+            originals.strip(state, &mut entry.summary.meta.extra);
+        }
+        let mut summary = entry.summary;
         if !viewer.is_some_and(|v| is_own_note(&summary.meta.kind, &summary.meta.extra, v)) {
             summary.links = entry.player_links;
         }
@@ -175,16 +226,30 @@ pub fn shared_element(
     id: &str,
     viewer: Option<&Viewer<'_>>,
 ) -> Result<Option<Element>, StorageError> {
-    let all = state.list_elements()?;
-    let visible = shared_ids(&all, viewer);
-    if !visible.contains(id) {
+    shared_element_for(state, id, viewer, true)
+}
+
+pub(super) fn shared_element_for(
+    state: &AppState,
+    id: &str,
+    viewer: Option<&Viewer<'_>>,
+    capable: bool,
+) -> Result<Option<Element>, StorageError> {
+    state.refresh_table()?;
+    let all = shared_versions(state, viewer, capable)?;
+    let visible = all
+        .iter()
+        .map(|(summary, _)| summary.meta.id.clone())
+        .collect::<HashSet<_>>();
+    let Some((summary, version)) = all.into_iter().find(|(s, _)| s.meta.id == id) else {
         return Ok(None);
-    }
-    let element = state.read_element(id)?;
-    if element.meta.id != id || !can_see(&element.meta.kind, &element.meta.extra, viewer) {
+    };
+    let mut element = state.read_element(id)?;
+    if element.meta.id != id || element.version != version {
         return Ok(None);
     }
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
+    element.meta = summary.meta;
     Ok(Some(sanitize_element(element, &visible, own)))
 }
 
@@ -543,7 +608,64 @@ fn is_players_heading(text: &str) -> bool {
     )
 }
 
+// Only the explicitly named labels on these rows are eligible on TVs.
+// The regular player order retains its public names and conditions.
+fn public_combatant(row: &Value) -> bool {
+    row.is_object()
+        && row.get("hidden").is_none_or(|v| v == false)
+        && row.get("shared").is_none_or(|v| v == true)
+        && row
+            .get("audience")
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+}
+
+fn player_order(extra: &mut Extra, visible: &HashSet<String>) {
+    let Some(value) = extra.remove("combatants") else {
+        return;
+    };
+    let Value::Array(items) = value else {
+        return;
+    };
+    let turn = extra.get("turn").and_then(Value::as_u64).unwrap_or(0);
+    let mut public = Vec::with_capacity(items.len());
+    let mut next_turn = None;
+    let count = items.len();
+    for (i, mut row) in items.into_iter().enumerate() {
+        if !public_combatant(&row) {
+            continue;
+        }
+        if i as u64 == turn {
+            next_turn = Some(public.len());
+        }
+        if let Some(obj) = row.as_object_mut() {
+            for key in [
+                "notes",
+                "hp",
+                "hpMax",
+                "ac",
+                "screenName",
+                "audience",
+                "hidden",
+                "shared",
+            ] {
+                obj.remove(key);
+            }
+            drop_private_ref(obj, "element", visible);
+        }
+        public.push(row);
+    }
+    if public.len() != count {
+        extra.insert("turn".into(), json!(next_turn));
+    }
+    extra.insert("combatants".into(), Value::Array(public));
+}
+
 fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
+    // Kind changes retain the private frontmatter on disk.
+    extra.remove("beats");
+    if kind != "encounter" {
+        extra.remove("combatants");
+    }
     if kind != "map" {
         for key in ["image", "pins", "routes", "territories"] {
             extra.remove(key);
@@ -562,34 +684,9 @@ fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
         }
     }
     match kind {
-        "map" => {
-            for key in ["pins", "routes", "territories"] {
-                if let Some(Value::Array(items)) = extra.get_mut(key) {
-                    items.retain(|item| item.get("shared") == Some(&Value::Bool(true)));
-                    for item in items.iter_mut() {
-                        if let Some(obj) = item.as_object_mut() {
-                            drop_private_ref(obj, "element", visible);
-                        }
-                    }
-                }
-            }
-        }
-        "session" => {
-            extra.remove("beats");
-            drop_private_ref(extra, "arc", visible);
-        }
-        "encounter" => {
-            if let Some(Value::Array(items)) = extra.get_mut("combatants") {
-                for item in items.iter_mut() {
-                    if let Some(obj) = item.as_object_mut() {
-                        for key in ["notes", "hp", "hpMax", "ac"] {
-                            obj.remove(key);
-                        }
-                        drop_private_ref(obj, "element", visible);
-                    }
-                }
-            }
-        }
+        "map" => map::sanitize(extra, visible),
+        "session" => drop_private_ref(extra, "arc", visible),
+        "encounter" => player_order(extra, visible),
         "journal" => {
             let private_scope = extra
                 .get("scope")
@@ -802,11 +899,16 @@ mod tests {
     fn maps_keep_only_shared_items_and_visible_links() {
         let mut extra: Extra = serde_json::from_value(json!({
             "pins": [
-                { "id": "p1", "shared": true, "element": A },
-                { "id": "p2", "shared": true, "element": B },
+                { "id": "p1", "shared": true, "element": A, "x":"hidden coordinate", "y":1 },
+                { "id": "p2", "shared": true, "element": B, "label":"Crossing", "notes":"hidden notes" },
                 { "id": "p3", "element": A }
             ],
-            "routes": [{ "id": "r1" }, { "id": "r2", "shared": true }],
+            "routes": [
+                { "id": "r1" },
+                { "id": "r2", "shared": true, "points":[{"x":20,"y":10,"gm":"hidden"},{"x":"hidden point","y":7}] },
+                { "id": "r3", "shared": true, "audience": ["mira"] },
+                { "id": "r4", "shared": true, "audience": null }
+            ],
             "territories": [{ "id": "t1", "shared": false }]
         }))
         .unwrap();
@@ -815,6 +917,10 @@ mod tests {
         assert_eq!(pins.len(), 2);
         assert_eq!(pins[0]["element"], json!(A));
         assert!(pins[1].get("element").is_none());
+        assert_eq!(pins[1]["label"], "Crossing");
+        assert_eq!(extra["routes"][0]["color"], "#7dd3fc");
+        assert_eq!(extra["routes"][0]["points"], json!([{"x":20,"y":10}]));
+        assert!(!json!(extra).to_string().contains("hidden"));
         assert_eq!(extra["routes"].as_array().unwrap().len(), 1);
         assert!(extra["territories"].as_array().unwrap().is_empty());
     }
@@ -829,6 +935,32 @@ mod tests {
         assert!(extra.get("beats").is_none());
         assert!(extra.get("arc").is_none());
         assert_eq!(extra["number"], json!(3));
+    }
+
+    #[test]
+    fn players_do_not_receive_private_turns_or_beat_links_from_reclassified_pages() {
+        let original: Extra = serde_json::from_value(json!({
+          "turn":3,"status":"running","beats":[{"id":"secret"}],
+          "combatants":[{"name":"first","screenName":"A","hp":10},
+            {"name":"private","hidden":true},{"name":"limited","audience":[A]},
+            {"name":"last","element":A,"notes":"private note"},{"name":"broken","shared":null}]
+        }))
+        .unwrap();
+        let mut page = original.clone();
+        sanitize_extra("encounter", &mut page, &visible(&[A]));
+        assert_eq!(
+            page["combatants"],
+            json!([{"name":"first"},{"name":"last","element":A}])
+        );
+        assert_eq!(page["turn"], 1);
+        assert!(!page.contains_key("beats"));
+        let mut hidden = original.clone();
+        hidden.insert("turn".into(), json!(1));
+        sanitize_extra("encounter", &mut hidden, &visible(&[A]));
+        assert!(hidden["turn"].is_null());
+        let mut changed = original;
+        sanitize_extra("location", &mut changed, &visible(&[A]));
+        assert!(!changed.contains_key("beats") && !changed.contains_key("combatants"));
     }
 
     #[test]

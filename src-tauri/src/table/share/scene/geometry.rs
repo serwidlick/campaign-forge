@@ -25,6 +25,10 @@ struct Layer {
 }
 
 impl Geometry {
+    pub(crate) fn can_sample_pan(&self) -> bool {
+        self.layers.len() == 1 && self.layers[0].projection.is_some()
+    }
+
     pub(super) fn record(
         &mut self,
         item: &SceneItem,
@@ -60,7 +64,9 @@ impl Geometry {
             .filter(|item| !item.hidden)
             .zip(&self.layers)
         {
-            if matches!(item.kind.as_str(), "text" | "handout") {
+            if matches!(item.kind.as_str(), "text" | "handout" | "initiative")
+                || item.style.as_ref().is_some_and(|s| s.border != "none")
+            {
                 // Keep logical text sizes fixed. Rounding both edges to
                 // pixels can change the measured tile size during a drag.
                 item.rect[..2].fill(0.);

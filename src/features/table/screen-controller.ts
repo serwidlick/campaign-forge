@@ -58,7 +58,7 @@ export function nextScreen(status: ScreenStatus) {
 
 type Preview = NonNullable<ScreenStatus["preview"]> & { source: ScreenSource };
 export type PrepareLive = () => Promise<
-  ((scene: Scene) => boolean) | undefined
+  ((scene: Scene, receipt: ScreenReceipt) => boolean) | undefined
 >;
 type Command = Exclude<
   ScreenRequest,
@@ -68,12 +68,22 @@ type Intent =
   | {
       action: Exclude<
         Command["action"],
-        "preview" | "page" | "disconnect" | "editLive" | "updateLive"
+        | "preview"
+        | "show"
+        | "page"
+        | "disconnect"
+        | "readLive"
+        | "editLive"
+        | "updateLive"
       >;
     }
+  | { action: "show"; fade?: boolean }
   | { action: "disconnect"; replace?: boolean }
   | { action: "preview"; source: ScreenSource }
   | { action: "page"; page: number };
+
+export type LiveTool =
+  { kind: "ink" | "ping" } | { kind: "timer"; until: number };
 
 interface ScreenState {
   status: ScreenStatus | null;
@@ -82,6 +92,7 @@ interface ScreenState {
     confirmed: Scene;
     proof: string;
     pointer: boolean;
+    tool?: LiveTool;
   } | null;
   preview: Preview | null;
   busy: Command["action"] | "select" | "preserve" | null;
@@ -110,6 +121,14 @@ export function screenAudience(status: ScreenStatus | null) {
   return { screens, targets };
 }
 
+export function liveRestriction(status: ScreenStatus) {
+  const { targets } = screenAudience(status);
+  if (targets.some((s) => s.liveEligibility === "wholeBody"))
+    return "A handout uses its whole body. Use Preview then Show to review every change.";
+  if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
+    return "Update the table host to check which scenes can be edited live.";
+}
+
 // Send a disconnect acknowledgement only for a copy the GM was warned about.
 export function lastLiveCopies(status: ScreenStatus) {
   const { screens, targets } = screenAudience(status);
@@ -132,6 +151,14 @@ export function lastLiveCopies(status: ScreenStatus) {
   return [...lost.values()];
 }
 
+export class LostLiveCopy extends Error {
+  constructor() {
+    super(
+      "The previous live copy is gone. Save your draft before switching screens.",
+    );
+  }
+}
+
 export type ScreenReceipt = { epoch: string; targets: ScreenSummary[] };
 
 // The same unsaved layout can survive on a different TV after a group
@@ -142,10 +169,13 @@ export function hasLiveCopy(status: ScreenStatus, receipt: ScreenReceipt) {
     !!status.screens?.some(
       (s) =>
         s.phase === "connected" &&
+        s.display === "showing" &&
         receipt.targets.some(
           (t) =>
-            (s.target === t.target && s.revision === t.revision) ||
-            (!!s.variant && s.variant === t.variant),
+            (s.target === t.target &&
+              s.pairingRevision === t.pairingRevision &&
+              s.revision === t.revision) ||
+            (s.target !== t.target && !!s.variant && s.variant === t.variant),
         ),
     )
   );
@@ -164,6 +194,7 @@ function sameDisplays(before: ScreenStatus, after: ScreenStatus) {
       current.some(
         (b) =>
           a.target === b.target &&
+          a.pairingRevision === b.pairingRevision &&
           a.dimensions?.[0] === b.dimensions?.[0] &&
           a.dimensions?.[1] === b.dimensions?.[1],
       ),
@@ -234,13 +265,18 @@ export function createScreenController(
   let replacing = false;
   let previewing: ScreenSource | undefined;
   let cancelEntry: (() => void) | undefined;
-  let queued: Scene | null = null;
+  let queued: { scene: Scene; moving: boolean } | null = null;
   let cancelShow: Extract<ScreenRequest, { action: "cancelShow" }> | null =
     null;
 
   const pointer = createLivePointer(send);
   state.subscribe(({ liveEdit, status }, previous) => {
     if (liveEdit === previous.liveEdit) return;
+    if (
+      previous.liveEdit?.tool !== liveEdit?.tool ||
+      previous.liveEdit?.pointer !== liveEdit?.pointer
+    )
+      pointer.move(null);
     pointer.bind(
       liveEdit && status
         ? {
@@ -250,14 +286,22 @@ export function createScreenController(
             proof: liveEdit.proof,
           }
         : null,
-      !!liveEdit?.pointer,
+      !!(liveEdit?.pointer || liveEdit?.tool),
     );
   });
 
   function togglePointer() {
     const { liveEdit } = state.getState();
     if (liveEdit)
-      state.setState({ liveEdit: { ...liveEdit, pointer: !liveEdit.pointer } });
+      state.setState({
+        liveEdit: { ...liveEdit, pointer: !liveEdit.pointer, tool: undefined },
+      });
+  }
+
+  function setTool(tool?: LiveTool) {
+    const { liveEdit, status } = state.getState();
+    if (!liveEdit || (tool && !status?.tableMarks)) return;
+    state.setState({ liveEdit: { ...liveEdit, tool, pointer: false } });
   }
 
   async function select(seen: ScreenStatus, choice: number | "add") {
@@ -322,7 +366,7 @@ export function createScreenController(
       const changed =
         !last ||
         !sameRevision(last, status) ||
-        ((!!current.preview?.source.scene || !!current.liveEdit) &&
+        ((!!current.preview || !!current.liveEdit) &&
           !sameDisplays(last, status));
       const lostLink =
         current.liveEdit && (changed || status.display !== "showing");
@@ -383,6 +427,34 @@ export function createScreenController(
     }
   }
 
+  // A cached poll can predate a blank on another GM. Read again without
+  // taking over the current selection or cancelling an in-flight command.
+  async function recoverable(receipt: ScreenReceipt) {
+    const ticket = generation;
+    function current() {
+      const { status, uncertain, busy } = state.getState();
+      return (
+        ticket === generation &&
+        !busy &&
+        !uncertain &&
+        !!status &&
+        hasLiveCopy(status, receipt)
+      );
+    }
+    if (!current()) return false;
+    const timer = watchdog();
+    try {
+      const fresh = await timer.wait(
+        send({ action: "status", target: state.getState().status?.target }),
+      );
+      return current() && hasLiveCopy(fresh, receipt);
+    } catch {
+      return false;
+    } finally {
+      timer.stop();
+    }
+  }
+
   async function poll() {
     if (polling || state.getState().busy) return;
     await read();
@@ -425,6 +497,17 @@ export function createScreenController(
     }
     if (state.getState().preview?.source === source)
       state.setState({ preview: null });
+  }
+
+  function disconnected() {
+    invalidate();
+    state.setState({
+      busy: null,
+      uncertain: true,
+      preview: null,
+      error:
+        "The table host is unavailable. Changes remain private until you reconnect and review them.",
+    });
   }
 
   function closePanel() {
@@ -480,6 +563,7 @@ export function createScreenController(
           action,
           ...preview.source,
           proof: preview.proof,
+          ...(intent.fade && preview.source.scene && { fade: true }),
         };
       } else if (action === "page") {
         command = { ...version, action, page: intent.page };
@@ -496,7 +580,10 @@ export function createScreenController(
         throw new Error("The screen changed. Check its status and try again.");
       }
       cancelShow = null;
-      if (action === "preview" && (!output || !sameRevision(seen, next))) {
+      if (
+        action === "preview" &&
+        (!output || !sameRevision(seen, next) || !sameDisplays(seen, next))
+      ) {
         throw new Error("The screen changed. Preview again before showing.");
       }
       state.setState({
@@ -526,7 +613,10 @@ export function createScreenController(
     try {
       const reply = await timer.wait(
         send({
-          action: "editLive",
+          // Old hosts have only a combined read/edit command. Ignore every
+          // returned proof on that path and never bind it to the editor.
+          action:
+            screen.liveEligibility === undefined ? "editLive" : "readLive",
           epoch: seen.epoch,
           target: screen.target,
           revision: screen.revision,
@@ -543,6 +633,8 @@ export function createScreenController(
           (s) =>
             s.target === screen.target &&
             s.revision === screen.revision &&
+            s.phase === "connected" &&
+            s.pairingRevision === screen.pairingRevision &&
             s.display === "showing",
         )
       )
@@ -572,11 +664,17 @@ export function createScreenController(
         !uncertain &&
         status?.display === "showing" &&
         sameRevision(seen, status) &&
-        sameDisplays(seen, status) &&
-        (!protect || hasLiveCopy(status, protect))
+        sameDisplays(seen, status)
       );
     }
+    function checkCopy(status = state.getState().status) {
+      if (protect && (!status || !hasLiveCopy(status, protect)))
+        throw new LostLiveCopy();
+    }
     if (!current() || cancelEntry) return;
+    checkCopy();
+    const reason = liveRestriction(seen);
+    if (reason) throw new Error(reason);
     // Entry isn't a screen command. Keep polling and allow Manage screens
     // to cancel it immediately, even during a save or a slow host read.
     let cancelled = false;
@@ -593,6 +691,7 @@ export function createScreenController(
       if (cancelled || !open) return;
       if (!current())
         throw new Error("The screen changed. Choose Edit live again.");
+      checkCopy();
       timer = watchdog();
       const reply = await Promise.race([
         timer.wait(
@@ -606,6 +705,7 @@ export function createScreenController(
         interrupted,
       ]);
       if (cancelled || !reply) return;
+      checkCopy();
       if (
         !current() ||
         !sameRevision(seen, reply) ||
@@ -614,17 +714,23 @@ export function createScreenController(
         !reply.live
       )
         throw new Error("The screen changed while loading the live scene.");
+      const restricted = liveRestriction(reply);
+      if (restricted) throw new Error(restricted);
       if (!reply.liveProof)
         throw new Error("Update the table host to enable live editing.");
       // The other TV can lose the last copy before the next status poll.
       if (protect && !hasLiveCopy(reply, protect)) {
         void poll();
-        throw new Error(
-          "The previous live copy is gone. Save your draft before switching screens.",
-        );
+        throw new LostLiveCopy();
       }
       // Adopt the frame and bind its proof together, without another await.
-      if (!open(reply.live)) return;
+      if (
+        !open(reply.live, {
+          epoch: reply.epoch,
+          targets: screenAudience(reply).targets,
+        })
+      )
+        return;
       invalidate();
       state.setState({
         liveEdit: {
@@ -659,18 +765,29 @@ export function createScreenController(
   // One request in flight, one replaceable draft. Send the first pointer
   // movement immediately and the latest as soon as the TV confirms paint.
   // Never flush/blur the text input or trail a long drag with a frame backlog.
-  async function updateLive(origin: Scene, scene: Scene) {
+  async function updateLive(origin: Scene, scene: Scene, moving = false) {
     const { liveEdit, status, busy, uncertain } = state.getState();
     if (!liveEdit || liveEdit.origin !== origin || !status || uncertain) return;
     if (scene.id !== origin.id) {
       stopLive(origin);
       return;
     }
+    if (
+      scene.items.some(
+        (item) => !item.hidden && item.kind === "text" && !item.text?.trim(),
+      )
+    )
+      return;
     if (busy === "updateLive") {
-      queued = scene;
+      queued = { scene, moving };
       return;
     }
-    if (busy || samePicture(scene, liveEdit.confirmed)) return;
+    if (
+      busy ||
+      (samePicture(scene, liveEdit.confirmed) &&
+        (moving || !status.motionFrame))
+    )
+      return;
     // A scene name is GM-only. An unfinished rename must not interrupt a
     // drag or mark the blank name in the editor as saved on the host.
     const outgoing = scene.name.trim()
@@ -694,6 +811,7 @@ export function createScreenController(
           revision,
           proof: liveEdit.proof,
           scene: outgoing,
+          ...(moving && { moving: true }),
         }),
       );
       if (ticket !== generation) return;
@@ -719,7 +837,7 @@ export function createScreenController(
         },
         ...previousScreenWarnings(state.getState(), next),
       });
-      if (latest) void updateLive(origin, latest);
+      if (latest) void updateLive(origin, latest.scene, latest.moving);
     } catch (err) {
       if (ticket !== generation) return;
       queued = null;
@@ -806,6 +924,7 @@ export function createScreenController(
   return {
     state,
     poll,
+    recoverable,
     select,
     connect,
     run,
@@ -813,12 +932,14 @@ export function createScreenController(
     startLive,
     stopLive,
     togglePointer,
+    setTool,
     point: pointer.move,
     updateLive,
     preserve,
     blank,
     invalidate,
     dismissPreview,
+    disconnected,
     closePanel,
   };
 }

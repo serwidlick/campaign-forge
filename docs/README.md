@@ -25,4 +25,4 @@ Before hosting, [choose an audience and check the player view](playing-at-the-ta
 
 ## Roadmap and plans
 
-The [roadmap](../ROADMAP.md) and [plan index](plans/README.md) separate available features from proposals. See the designs for [screens](plans/screen-mode.md) and [Scenes](plans/scenes.md), or read the proposals for the [command palette](plans/command-palette.md), [campaign and handout exports](plans/campaign-and-handout-exports.md) and [map fog of war](plans/map-fog-of-war.md).
+The [roadmap](../ROADMAP.md) and [plan index](plans/README.md) separate available features from proposals. Read about [screens](plans/screen-mode.md), [Scenes](plans/scenes.md), [session workflows](plans/scene-workflows.md) and [map fog of war](plans/map-fog-of-war.md). Upcoming designs include the [command palette](plans/command-palette.md) and [campaign and handout exports](plans/campaign-and-handout-exports.md).
