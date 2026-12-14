@@ -172,7 +172,7 @@ Measure before changing transport. Keep one live update in flight, the latest pe
 - Use approved static pixels for older picture receivers. For a text-only destination, allow only explicit **Preview as pages** and **Show** of one eligible handout or a single plain-text clue up to 2,000 characters. Block incompatible groups without silently dropping layers or changing targets.
 - Cancel transitions on Blank, disconnect, revocation or expiry. Never extend the original permission window of either frame. If the old picture expires or loses approval, remove it immediately, even mid-fade.
 
-Treat audio, animated backgrounds, video and timed rotation as separate proposals. Each needs a local asset policy, receiver capability checks, resource limits and explicit start and stop controls before scheduling. No automatic publication on opening a campaign, joining a room or reconnecting.
+The [scene audio and video plan](scene-media.md) covers soundtracks, full-screen clips and looping backgrounds. Timed rotation remains a separate proposal. Each needs a local asset policy, receiver capability checks, resource limits and explicit start and stop controls before scheduling. No automatic publication on opening a campaign, joining a room or reconnecting.
 
 **Acceptance.** Compare the same cue on a capable TV, a reduced-motion browser and an older receiver. Interrupt it during loading and mid-transition. No late callback restores a cancelled picture. If motion or media is unavailable, keep the GM informed and provide a safe static option.
 
