@@ -174,7 +174,8 @@ pub(super) fn shared_versions(
         if can_see(&meta.kind, &meta.extra, viewer) {
             visible.insert(meta.id.clone());
         } else if capable
-            && let Some(mask) = fog::published(state, meta, entry.image_digest.as_deref(), viewer)
+            && let Some(mask) =
+                fog::published(state, meta, || entry.image_digest.as_deref(), viewer)
         {
             visible.insert(meta.id.clone());
             masks.insert(meta.id.clone(), mask);

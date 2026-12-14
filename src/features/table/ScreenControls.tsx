@@ -15,7 +15,7 @@ import { LiveCopies } from "@/features/scenes/LiveCopies";
 import { makeScreenController } from "@/features/scenes/screen-context";
 import type { HostStatus, ScreenStatus } from "@/lib/types";
 
-import { displayLabel } from "./screen-controller";
+import { displayLabel, pairingScreen } from "./screen-status";
 import { ScreenTargets } from "./ScreenTargets";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
@@ -69,28 +69,25 @@ export function ScreenControls({
   useEffect(() => {
     const refresh = () => void controller.poll();
     refresh();
-    const id = window.setInterval(refresh, 2000);
     window.addEventListener("focus", refresh);
     return () => {
       // A shared controller outlives the bar when the workspace changes.
       if (!shared) controller.invalidate();
-      window.clearInterval(id);
       window.removeEventListener("focus", refresh);
     };
   }, [controller, shared]);
 
-  // Unlock Edit live as soon as the TV has painted an initial Show. Live
-  // edits already return their paint receipt directly from the host.
+  // Keep polling for the first paint even when identical status replies no
+  // longer trigger a render. Live edits return a receipt directly.
+  const waitingForPaint =
+    !busy &&
+    !uncertain &&
+    status?.screens?.some((screen) => screen.display === "sending");
+  const pollDelay = waitingForPaint ? 120 : 2000;
   useEffect(() => {
-    if (
-      busy ||
-      uncertain ||
-      !status?.screens?.some((screen) => screen.display === "sending")
-    )
-      return;
-    const id = window.setTimeout(() => void controller.poll(), 120);
-    return () => window.clearTimeout(id);
-  }, [busy, controller, status, uncertain]);
+    const id = window.setInterval(() => void controller.poll(), pollDelay);
+    return () => window.clearInterval(id);
+  }, [controller, pollDelay]);
 
   const requested = useRef(false);
   useEffect(() => {
@@ -482,9 +479,7 @@ function ScreenManagement({
   disabled: boolean;
 }) {
   const all = status.target === 0;
-  const pairing = status.screens?.some(
-    (s) => s.phase === "pairing" || s.phase === "pending",
-  );
+  const pairing = !!pairingScreen(status);
   const changePage = (page: number) =>
     void controller.run(status, { action: "page", page });
   return (

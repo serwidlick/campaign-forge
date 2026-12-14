@@ -1,6 +1,6 @@
 import type { Point } from "@/features/map/map-model";
 import { frameSize, viewport, type Layer } from "./editor-layers";
-import type { Scene, SceneItem, Sources } from "./model";
+import { sourceById, type Scene, type SceneItem, type Sources } from "./model";
 
 type Picture = Extract<Layer, { src: string }>;
 export interface MapMark {
@@ -20,20 +20,14 @@ export function mapMarks(
 ) {
   const { annotations, navigation } = picture;
   if (!annotations) return [];
-  // Index once for every pin and territory. A map also has a handout, so
-  // prefer opening its map view when both are available.
-  const destinations = new Map<
-    string,
-    { name: string; action: MapMark["action"] }
-  >();
-  if (navigation) {
-    for (const kind of ["handout", "map"] as const) {
-      const action = kind === "map" ? "Open map" : "Open page";
-      for (const { id, available, name } of sources[kind]) {
-        if (available && id !== currentId)
-          destinations.set(id, { name, action });
-      }
-    }
+  // A map also has a handout. Prefer the map when both are available.
+  function resolveTarget(id?: string) {
+    if (!id || id === currentId) return;
+    const map = sourceById(sources.map, id);
+    if (map?.available) return { name: map.name, action: "Open map" as const };
+    const page = sourceById(sources.handout, id);
+    if (page?.available)
+      return { name: page.name, action: "Open page" as const };
   }
   const result: MapMark[] = [];
   const add = (
@@ -45,7 +39,7 @@ export function mapMarks(
     const key = kind + ":" + index;
     const link = navigation?.[key];
     const target = link?.elementId;
-    const destination = target ? destinations.get(target) : undefined;
+    const destination = resolveTarget(target);
     result.push({
       key,
       points,

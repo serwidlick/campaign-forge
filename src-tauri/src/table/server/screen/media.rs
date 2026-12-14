@@ -1,4 +1,4 @@
-//! GM-only scene operations and read-only delivery of a single flattened frame.
+//! GM-only scene composition, library operations and media removal.
 //! Keep disk access and rendering out of the display and player locks.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -209,15 +209,12 @@ impl ScreenHub {
         if pictures.is_empty() {
             return Ok(());
         }
-        let mut files = HashMap::new();
+        let ids = pictures.iter().map(|picture| picture.scene.id.as_str());
+        let mut files = scenes::read_saved_scenes(state, ids).unwrap_or_default();
         let mut checked = Vec::new();
         for picture in pictures {
-            let id = &picture.scene.id;
-            let disk = files
-                .entry(id.clone())
-                .or_insert_with(|| scenes::read_scene(state, id).ok());
-            let saved = disk
-                .as_mut()
+            let saved = files
+                .get_mut(&picture.scene.id)
                 .is_some_and(|disk| same_layout(disk, &picture.scene));
             checked.push((picture, saved));
         }
@@ -249,123 +246,6 @@ impl ScreenHub {
             Ok(())
         })
     }
-
-    fn fetch(&self, state: &AppState, token: &str, req: &Frame) -> Result<Bytes, String> {
-        self.check_campaign(state)?;
-        let matches = |s: &Session, now: Instant| {
-            s.phase == Phase::Connected
-                && !s.revealing
-                && s.token.as_deref() == Some(token)
-                && s.revision == req.revision
-                && s.sent == Some(req.revision)
-                && s.frame_key == req.frame
-                && s.lease.is_some_and(|until| now < until)
-        };
-        for _ in 0..3 {
-            // A verified source save can update the source fingerprint without
-            // changing the frame key or pixels. Retry with a fresh snapshot.
-            let version = state.version();
-            let item = self.with_tv(token, |s, now| {
-                s.item
-                    .clone()
-                    .filter(|_| matches(s, now))
-                    .ok_or_else(|| STALE.to_owned())
-            })?;
-            let picture = item.picture.ok_or(STALE)?;
-            let valid = picture.valid(state, &item.fingerprint);
-            let seat = item
-                .owner
-                .as_ref()
-                .map(|o| o.authorise(state, &self.campaign))
-                .transpose();
-            self.check_campaign(state)?;
-            let bytes = self.with_tv(token, |s, now| {
-                if !matches(s, now) {
-                    return Err(STALE.into());
-                }
-                if state.version() != version {
-                    return Ok(None);
-                }
-                if !valid || seat.is_err() {
-                    s.clear();
-                    s.failed = true;
-                    return Err(STALE.into());
-                }
-                // Neither download nor the final, post-decode check grants a lease.
-                Ok(Some(picture.png.clone()))
-            })?;
-            if let Some(bytes) = bytes {
-                return Ok(bytes);
-            }
-        }
-        Err(STALE.into())
-    }
-}
-
-#[derive(Deserialize)]
-pub(super) struct Frame {
-    frame: String,
-    revision: u64,
-    #[serde(default)]
-    confirm: bool,
-}
-
-pub(super) async fn frame<R: tauri::Runtime>(
-    State(s): State<Served<R>>,
-    uri: Uri,
-    headers: HeaderMap,
-    Json(req): Json<Frame>,
-) -> Result<Response, ApiError> {
-    check_origin(&s, &uri, &headers)?;
-    let token = bearer(&headers).to_owned();
-    // The receiver's seven-second watchdog also covers its preceding
-    // long poll and decode. Leave time for the replacement request.
-    let redraw_deadline = Instant::now() + Duration::from_secs(1);
-    let confirm = req.confirm;
-    let screen = s.screen.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
-    })
-    .await
-    .map_err(|_| poisoned())?;
-    match result {
-        Ok(_) if confirm => Ok(private(json!({"valid":true}))),
-        Ok(bytes) => Ok(png_response(bytes)),
-        Err(e) if e == STALE => {
-            screen
-                .stale_picture(bearer(&headers), redraw_deadline)
-                .await
-        }
-        Err(_) => Err(ApiError(StatusCode::CONFLICT, STALE.into())),
-    }
-}
-
-fn png_response(bytes: Bytes) -> Response {
-    (
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_TYPE, "image/png"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response()
-}
-
-// The metadata is exactly the public poll response. The TV still confirms
-// its frame key after decoding, before it can replace the previous picture.
-pub(super) fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
-    if let Some(bytes) = png {
-        let data = frame.to_string();
-        if data.len() <= 1024
-            && let Ok(value) = HeaderValue::from_str(&data)
-        {
-            let mut response = png_response(bytes);
-            response.headers_mut().insert("x-screen-frame", value);
-            return response;
-        }
-    }
-    private(frame)
 }
 
 // Reserve only the affected revisions. Emergency clearing and revocation

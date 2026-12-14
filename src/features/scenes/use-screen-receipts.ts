@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
+import type { createScreenController } from "@/features/table/screen-controller";
 import {
   hasLiveCopy,
+  samePaint,
   screenAudience,
   type ScreenReceipt,
-  type createScreenController,
-} from "@/features/table/screen-controller";
+} from "@/features/table/screen-status";
 import type { ScreenSummary, ScreenStatus } from "@/lib/types";
 import type { Scene } from "./model";
 
@@ -23,12 +24,7 @@ type Receipt = ScreenReceipt & {
 };
 
 function isCurrent(screen: ScreenSummary, base: Receipt) {
-  return base.targets.some(
-    (s) =>
-      s.target === screen.target &&
-      s.revision === screen.revision &&
-      s.pairingRevision === screen.pairingRevision,
-  );
+  return base.targets.some((s) => samePaint(s, screen));
 }
 
 // Show acknowledges dispatch, but only a matching paint can make a local

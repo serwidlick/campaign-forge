@@ -22,6 +22,51 @@ impl Copy {
     }
 }
 
+// Shared only across copies with the same scene digest and approved sources
+// in one attempt. Delivery and controller checks still run for every display.
+struct Redraw {
+    picture: Arc<Picture>,
+    proof: String,
+}
+
+impl Redraw {
+    fn prepare(
+        state: &AppState,
+        old: &Picture,
+        original_proof: &str,
+        previous: &Element,
+        saved: &Element,
+    ) -> Option<Self> {
+        // A single page can also appear as a handout. Never take a new
+        // title or body into that layer without its own preview.
+        if (previous.meta.name != saved.meta.name || previous.body != saved.body)
+            && old.scene.items.iter().any(|layer| {
+                !layer.hidden
+                    && layer.kind == "handout"
+                    && layer.source_id.as_ref() == Some(&saved.meta.id)
+            })
+        {
+            return None;
+        }
+        let (picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
+        // Substitute only the exact revision we saved. An unrelated change
+        // to the previously approved sources requires another preview.
+        if !share::scene::prior_to_source_edit(
+            state,
+            &old.scene,
+            previous,
+            &saved.version,
+            original_proof,
+        ) {
+            return None;
+        }
+        Some(Self {
+            picture: Arc::new(picture),
+            proof,
+        })
+    }
+}
+
 pub(super) struct Renewal<'a> {
     hub: &'a ScreenHub,
     _edit: std::sync::MutexGuard<'a, ()>,
@@ -107,94 +152,16 @@ impl<'a> Renewal<'a> {
                 let Some(old) = &copy.item.picture else {
                     continue;
                 };
-                // A single page can also appear as a handout. Never take a new
-                // title or body into that layer without its own preview.
-                if (previous.meta.name != saved.meta.name || previous.body != saved.body)
-                    && old.scene.items.iter().any(|layer| {
-                        !layer.hidden
-                            && layer.kind == "handout"
-                            && layer.source_id.as_ref() == Some(&saved.meta.id)
-                    })
-                {
-                    continue;
-                }
                 let key = (&old.digest, &copy.item.fingerprint);
-                let updated = rendered.entry(key).or_insert_with(|| {
+                let redraw = rendered.entry(key).or_insert_with(|| {
                     if state.version() != epoch || self.hub.check_campaign(state).is_err() {
                         return None;
                     }
-                    let (picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
-                    Some((Arc::new(picture), proof))
+                    Redraw::prepare(state, old, &copy.item.fingerprint, previous, saved)
                 });
-                let Some((picture, proof)) = updated else {
-                    continue;
-                };
-                // Compare the old permission proof with only this verified source
-                // revision substituted. No editor drafts or other changes qualify.
-                if !share::scene::prior_to_source_edit(
-                    state,
-                    &old.scene,
-                    previous,
-                    &saved.version,
-                    &copy.item.fingerprint,
-                ) || !picture.valid(state, proof)
-                    || self.hub.check_campaign(state).is_err()
+                if let Some(redraw) = redraw
+                    && self.install(state, copy, redraw, caller, epoch) == Ok(true)
                 {
-                    continue;
-                }
-                let prior = copy.item.owner.as_ref();
-                if prior.is_some_and(|o| o.authorise(state, &self.hub.campaign).is_err()) {
-                    continue;
-                }
-                let Ok(seats) = caller
-                    .or(prior)
-                    .map(|o| o.authorise(state, &self.hub.campaign))
-                    .transpose()
-                else {
-                    continue;
-                };
-                // Both controllers are on this host. Check both under its seat
-                // lock, without trying to acquire the same mutex a second time.
-                if let (Some(prior), Some(seats)) = (prior, &seats)
-                    && !seats.get(&prior.token).is_some_and(|s| {
-                        s.gm && s.epoch == prior.epoch
-                            && s.player_id.as_ref() == Some(&prior.player)
-                    })
-                {
-                    continue;
-                }
-                let result = self.hub.change(|displays, now| {
-                    let session = &mut displays.slots[copy.slot];
-                    if displays.stopped
-                        || !copy.current(session)
-                        || !session.can_redraw()
-                        || session.dimensions.is_none()
-                        || state.version() != epoch
-                        || displays.removing.as_deref() == Some(&picture.scene.id)
-                    {
-                        return Ok(false);
-                    }
-                    let mut item = copy.item.clone();
-                    item.fingerprint = proof.clone();
-                    if self.change == SourceChange::Save && old.digest == picture.digest {
-                        // Private or disabled details can change the proof without
-                        // changing any pixels. Keep the existing paint and pointer.
-                        session.item = Some(item);
-                        session.revealing = false;
-                        session.changed.send_replace(());
-                    } else {
-                        item.picture = Some(picture.clone());
-                        let deadline = session.render_due;
-                        session.present(&item, false, now);
-                        session.source_confirmed = true;
-                        // A burst of edits must never extend the paint deadline.
-                        if deadline.is_some() {
-                            session.render_due = deadline;
-                        }
-                    }
-                    Ok(true)
-                });
-                if result == Ok(true) {
                     count += 1;
                 }
             }
@@ -203,6 +170,74 @@ impl<'a> Renewal<'a> {
             }
         }
         count
+    }
+
+    fn install(
+        &self,
+        state: &AppState,
+        copy: &Copy,
+        redraw: &Redraw,
+        caller: Option<&Controller>,
+        epoch: u64,
+    ) -> Result<bool, String> {
+        let Redraw { picture, proof } = redraw;
+        if !picture.valid(state, proof) {
+            return Ok(false);
+        }
+        self.hub.check_campaign(state)?;
+        let prior = copy.item.owner.as_ref();
+        // When a remote GM edits another GM's presentation, verify both.
+        // Both use the same host seat lock. Release it before the second
+        // file read, then recheck the original seat under the final guard.
+        if let (Some(_), Some(owner)) = (caller, prior) {
+            drop(owner.authorise(state, &self.hub.campaign)?);
+        }
+        let seats = caller
+            .or(prior)
+            .map(|owner| owner.authorise(state, &self.hub.campaign))
+            .transpose()?;
+        if let (Some(_), Some(owner), Some(seats)) = (caller, prior, &seats)
+            && !seats.get(&owner.token).is_some_and(|s| owner.holds_seat(s))
+        {
+            return Ok(false);
+        }
+        self.hub.change(|displays, now| {
+            let session = &mut displays.slots[copy.slot];
+            if displays.stopped
+                || !copy.current(session)
+                || !session.can_redraw()
+                || session.dimensions.is_none()
+                || state.version() != epoch
+                || displays.removing.as_deref() == Some(&picture.scene.id)
+            {
+                return Ok(false);
+            }
+            let mut item = copy.item.clone();
+            item.fingerprint = proof.clone();
+            if self.change == SourceChange::Save
+                && copy
+                    .item
+                    .picture
+                    .as_ref()
+                    .is_some_and(|old| old.digest == picture.digest)
+            {
+                // Private or disabled details can change the proof without
+                // changing any pixels. Keep the existing paint and pointer.
+                session.item = Some(item);
+                session.revealing = false;
+                session.changed.send_replace(());
+            } else {
+                item.picture = Some(picture.clone());
+                let deadline = session.render_due;
+                session.present(&item, false, now);
+                session.source_confirmed = true;
+                // A burst of edits must never extend the paint deadline.
+                if deadline.is_some() {
+                    session.render_due = deadline;
+                }
+            }
+            Ok(true)
+        })
     }
 }
 

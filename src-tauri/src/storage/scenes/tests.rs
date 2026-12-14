@@ -1,7 +1,9 @@
 use super::*;
 use base64::prelude::*;
 use std::io::Cursor;
+use std::sync::Arc;
 use tempfile::TempDir;
+use tiny_skia::Pixmap;
 
 fn setup() -> (TempDir, AppState, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -53,6 +55,17 @@ fn approve(state: &AppState, media: &Value, approved: bool) -> Result<Value, Str
     )
 }
 
+// Keep the owner and digest fixed to exercise invalidation independently of
+// callers' per-request source verification.
+fn decoded(state: &AppState) -> Arc<Pixmap> {
+    state
+        .scene_pixels
+        .get(state.version(), [1; 32], [2; 32], || {
+            Ok(Pixmap::new(2, 2).unwrap())
+        })
+        .unwrap()
+}
+
 #[test]
 fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() {
     let (_dir, state, _) = setup();
@@ -92,10 +105,12 @@ fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() 
 fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
+    let pixels = decoded(&state);
     let (_, local) =
         command_with_guard(&state, json!({"action":"save", "scene":draft()}), || Ok(())).unwrap();
     assert!(local.scene_files_only && local.scenes_changed);
     assert_eq!(state.changes_since(before), local);
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
     let layout = files(&root, SCENES).unwrap().pop().unwrap();
     assert_eq!(
         state
@@ -103,9 +118,11 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
             .unwrap(),
         local
     );
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
 
     let saved = state.version();
     import(&state, &picture(11));
+    assert!(!Arc::ptr_eq(&pixels, &decoded(&state)));
     let media = state.changes_since(saved);
     assert!(media.scenes_changed && !media.scene_files_only);
     assert_eq!(state.changes_since(before), media);
@@ -115,7 +132,9 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
         root.join("assets/portrait.png"),
     ] {
         for batch in [[layout.clone(), path.clone()], [path, layout.clone()]] {
+            let before_batch = decoded(&state);
             assert_eq!(state.apply_disk_changes(&batch).unwrap(), media);
+            assert!(!Arc::ptr_eq(&before_batch, &decoded(&state)));
         }
     }
     assert_eq!(state.changes_since(saved), media);
@@ -124,6 +143,51 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     older.merge(&local);
     assert_eq!(older, media);
     assert!(!DiskChanges::everything().scene_files_only);
+}
+
+#[test]
+fn playlist_edits_keep_pixels_but_revocation_and_campaign_switch_evict_them() {
+    let (dir, state, root) = setup();
+    let approved = approve(&state, &import(&state, &picture(11)), true).unwrap();
+    let pixels = decoded(&state);
+    let playlist = json!({"name":"Queue","version":1,"data":{"kind":"playlist","cues":[]}});
+    command(
+        &state,
+        json!({"action":"saveRecord","sceneVersion":2,"record":playlist}),
+    )
+    .unwrap();
+    let path = files(&root, "scenes/playlists").unwrap().pop().unwrap();
+    state.apply_disk_changes(&[path]).unwrap();
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
+
+    approve(&state, &approved, false).unwrap();
+    let revoked = decoded(&state);
+    assert!(!Arc::ptr_eq(&pixels, &revoked));
+    let other = dir.path().join("other");
+    state
+        .create_campaign(other.to_str().unwrap().into(), "Other".into(), None)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&revoked, &decoded(&state)));
+}
+
+#[test]
+fn mixed_and_unclassified_change_notes_evict_decodes() {
+    let state = AppState::default();
+    for mut note in [
+        DiskChanges::element("map", "updated"),
+        DiskChanges::list(),
+        DiskChanges::campaign(),
+        serde_json::from_value(json!({"scenesChanged":true})).unwrap(),
+        serde_json::from_value(json!({"versions":{"map":"updated"}})).unwrap(),
+    ] {
+        note.merge(&DiskChanges::scene_files());
+        let prior = decoded(&state);
+        state.bump_with(note);
+        assert!(!Arc::ptr_eq(&prior, &decoded(&state)));
+    }
+    let prior = decoded(&state);
+    state.bump();
+    assert!(!Arc::ptr_eq(&prior, &decoded(&state)));
 }
 
 #[test]
@@ -252,6 +316,44 @@ fn unsupported_or_broken_siblings_do_not_replace_or_retire_a_valid_scene() {
         .is_err()
     );
     assert!(save_scene(&state, &current).is_ok());
+}
+
+#[test]
+fn batched_saved_scenes_match_individual_reads_even_with_damaged_siblings() {
+    let (_dir, state, root) = setup();
+    let save = || {
+        save_scene(&state, &draft()).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = save();
+    let second = save();
+    let duplicate = save();
+    let damaged = save();
+    let unrelated = save();
+    let missing = Uuid::new_v4().to_string();
+    let ids = [&first, &second, &first, &duplicate, &damaged, &missing];
+    let batch = || read_saved_scenes(&state, ids.iter().map(|id| id.as_str()));
+    let dir = root.join(SCENES);
+    let original = find(&root, &duplicate).unwrap().unwrap().path;
+    fs::copy(&original, dir.join("duplicate.md")).unwrap();
+    for id in [&damaged, &unrelated] {
+        let mut data = format!("---\nid: {id}\n---\n").into_bytes();
+        data.push(0xff);
+        fs::write(dir.join(format!("broken-{id}.md")), data).unwrap();
+    }
+    fs::write(dir.join("unfinished.md"), "no header").unwrap();
+    let saved = batch().unwrap();
+    assert_eq!(saved.len(), 2);
+    for id in ids {
+        assert_eq!(saved.get(id), read_scene(&state, id).ok().as_ref());
+    }
+
+    // An unreadable path has no trustworthy ID to isolate the failure to.
+    fs::create_dir(dir.join("unknown.md")).unwrap();
+    assert!(read_scene(&state, &first).is_err());
+    assert!(batch().is_err());
 }
 
 #[test]

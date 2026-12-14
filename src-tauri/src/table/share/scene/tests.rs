@@ -580,6 +580,43 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
 }
 
 #[test]
+fn repeated_map_layers_share_checked_pixels_only_within_one_resolution() {
+    let (dir, state) = campaign();
+    let file = dir.path().join("assets/maps/inn.png");
+    fs::write(&file, bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":true,"image":"assets/maps/inn.png",
+            "pins":[{"shared":true,"x":30,"y":45,"label":"Inn"}]}),
+    );
+    let id = map.meta.id.as_str();
+    let sources = Sources::read(&state, None, &HashSet::from([id])).unwrap();
+    let layer = |annotations, reads: &mut FrameReads| {
+        let mut layer = item("map", id);
+        layer.annotations = MapAnnotations::All(annotations);
+        sources
+            .picture(&state, &layer, &mut Sha256::new(), reads)
+            .unwrap()
+    };
+    let mut reads = FrameReads::default();
+    let plain = layer(false, &mut reads);
+    let annotated = layer(true, &mut reads);
+    assert!(Arc::ptr_eq(&plain.bytes, &annotated.bytes));
+    assert_eq!(plain.digest, annotated.digest);
+    assert!(plain.annotations.unwrap().is_empty());
+    assert_eq!(annotated.annotations.unwrap().pins.len(), 1);
+
+    // A file edit can race the watcher. Even at the same epoch the next
+    // resolution must use the current file.
+    RgbaImage::from_pixel(100, 50, Rgba([20, 40, 60, 255]))
+        .save(&file)
+        .unwrap();
+    let changed = layer(false, &mut FrameReads::default());
+    assert_ne!(plain.digest, changed.digest);
+}
+
+#[test]
 fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";

@@ -30,6 +30,7 @@ async function host(target = 1) {
     phase: "connected",
     display: "showing",
     liveEligibility: "ready",
+    tableMarks: true,
     screens: [1, 2].map((t) => ({
       target: t,
       phase: "connected",
@@ -534,6 +535,7 @@ test("pointer is opt-in for the current live edit and uses the latest group proo
       revision: 8,
       proof: "proof8",
       point: [0.25, 0.5],
+      color: "#ffb347",
     },
   ]);
   assert.equal(controller.state.getState().busy, null);
@@ -558,6 +560,120 @@ test("pointer is opt-in for the current live edit and uses the latest group proo
   controller.point([1, 0]);
   assert.equal(samples().length, count);
   assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
+});
+
+test("one live colour applies to the stationary pointer, pings and ink while timer and clear stay colourless", async (t) => {
+  const { controller, commands, open, publish, paint } = await host();
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  t.after(() => controller.stopLive());
+  await open();
+  controller.togglePointer();
+  const point = [0.3, 0.4];
+  controller.point(point);
+  await settle();
+  const samples = () => commands.filter((c) => c.action === "pointer");
+  for (const color of ["red", "url(private)", "#f00", "#01234567", "#ffb347"])
+    controller.setToolColor(color);
+  assert.equal(samples().length, 1);
+  now += 50;
+  controller.setToolColor("#09B3ee");
+  await settle();
+  assert.equal(samples().length, 2);
+  assert.equal(samples().at(-1).color, "#09B3ee");
+  assert.deepEqual(samples().at(-1).point, point);
+  for (const mark of [{ kind: "ping" }, { kind: "ink", path: [point] }]) {
+    controller.setTool({ kind: mark.kind });
+    await settle();
+    assert.equal(samples().at(-1).point, null);
+    assert.equal("color" in samples().at(-1), false);
+    now += 50;
+    controller.point(point, mark);
+    await settle();
+    assert.deepEqual(samples().at(-1).mark, mark);
+    assert.equal(samples().at(-1).color, "#09B3ee");
+  }
+  const sending = publish(edit("Scene with timer"));
+  const timer = { kind: "timer", until: now + 90000 };
+  controller.setTool(timer);
+  await settle();
+  now += 50;
+  controller.point([0.5, 0], { kind: "timer", seconds: 90 });
+  await settle();
+  assert.equal(samples().at(-1).mark.seconds, 90);
+  assert.equal("color" in samples().at(-1), false);
+  paint();
+  await sending;
+  assert.equal(controller.state.getState().liveEdit.tool, timer);
+  assert.equal(controller.state.getState().toolColor, "#09B3ee");
+  controller.stopLive();
+  await open();
+  assert.equal(controller.state.getState().liveEdit.tool, undefined);
+  assert.equal(controller.state.getState().toolColor, "#09B3ee");
+});
+
+test("ping clicks keep their own colours and positions through backpressure, with a bounded queue", async (t) => {
+  const { createLivePointer } = await loadModule(
+    "/src/features/table/live-pointer.ts",
+  );
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Promise.withResolvers();
+  const seen = [];
+  const pointer = createLivePointer(async ({ point, color }) => {
+    seen.push([point, color]);
+    if (seen.length === 1) return first.promise;
+  });
+  const link = { epoch: "a", revision: 1, proof: "current" };
+  const expected = [];
+  for (let i = 0; i < 15; i++) {
+    const color = i % 2 === 0 ? "#1133aa" : "#55bbee";
+    const point = [i / 15, 0.4];
+    pointer.bind(link, true, color);
+    pointer.move(point, { kind: "ping" });
+    expected.push([point, color]);
+  }
+  assert.deepEqual(seen, expected.slice(0, 1));
+  first.resolve();
+  await settle();
+  for (let i = 0; i < 15; i++) {
+    now += 40;
+    t.mock.timers.tick(40);
+    await settle();
+  }
+  assert.deepEqual(seen, [expected[0], ...expected.slice(-12)]);
+});
+
+test("expired, cleared or superseded pings never drain onto the next frame", async (t) => {
+  const { createLivePointer } = await loadModule(
+    "/src/features/table/live-pointer.ts",
+  );
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  for (const reason of ["expired", "hide", "new frame"]) {
+    const first = Promise.withResolvers();
+    const seen = [];
+    const pointer = createLivePointer(async ({ point, proof }) => {
+      seen.push([point, proof]);
+      if (seen.length === 1) return first.promise;
+    });
+    const link = { epoch: "a", revision: 1, proof: "current" };
+    pointer.bind(link);
+    pointer.move([0, 0], { kind: "ping" });
+    pointer.move([1, 1], { kind: "ping" });
+    now += reason === "expired" ? 2100 : 80;
+    if (reason === "hide") pointer.bind(null);
+    if (reason === "new frame")
+      pointer.bind({ ...link, revision: 2, proof: "next" });
+    first.resolve();
+    await settle();
+    assert.deepEqual(
+      seen.filter(([point]) => point),
+      [[[0, 0], "current"]],
+    );
+    if (reason !== "expired") assert.equal(seen.at(-1)[0], null);
+  }
 });
 
 test("a slow pointer send drops intermediate positions and hides immediately after the last in-flight sample", async (t) => {
@@ -587,6 +703,90 @@ test("a slow pointer send drops intermediate positions and hides immediately aft
   pointer.bind(null);
   await settle();
   assert.deepEqual(seen, [[0, 0], [1, 0.5], null]);
+});
+
+test("a fresh frame bypasses a stalled pointer but Hide waits for the current move", async (t) => {
+  const { createLivePointer } = await loadModule(
+    "/src/features/table/live-pointer.ts",
+  );
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const seen = [];
+  const pointer = createLivePointer(async ({ proof, point }) => {
+    seen.push([proof, point]);
+    if (seen.length === 1) return first.promise;
+    if (seen.length === 2) return second.promise;
+  });
+  const link = { epoch: "session", revision: 8, target: 1, proof: "old" };
+  pointer.bind(link);
+  pointer.move([0, 0]);
+  pointer.move([0.2, 0.3]);
+  pointer.bind({ ...link, revision: 9, proof: "new" });
+  pointer.move([0.7, 0.5]);
+  now += 1500;
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.deepEqual(seen, [
+    ["old", [0, 0]],
+    ["new", [0.7, 0.5]],
+  ]);
+
+  // A late reply must not release the newer send or replay its queued move.
+  pointer.move([1, 1]);
+  first.resolve();
+  await settle();
+  assert.equal(seen.length, 2);
+  pointer.bind(null);
+  now += 1500;
+  t.mock.timers.tick(1500);
+  await settle();
+  // Hide must never overtake the active move, even when its reply stalls.
+  assert.equal(seen.length, 2);
+  second.resolve();
+  await settle();
+  assert.deepEqual(seen[2], ["new", null]);
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.equal(seen.length, 3);
+});
+
+test("stalled pointer frames retain at most one obsolete request and the newest pending position", async (t) => {
+  const { createLivePointer } = await loadModule(
+    "/src/features/table/live-pointer.ts",
+  );
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const blocked = [Promise.withResolvers(), Promise.withResolvers()];
+  const seen = [];
+  const pointer = createLivePointer(async ({ revision, point }) => {
+    seen.push([revision, point]);
+    return blocked[seen.length - 1]?.promise;
+  });
+  for (let revision = 1; revision <= 8; revision++) {
+    now += 50;
+    pointer.bind({
+      epoch: "session",
+      target: 1,
+      revision,
+      proof: String(revision),
+    });
+    pointer.move([revision / 10, 0]);
+  }
+  assert.deepEqual(seen, [
+    [1, [0.1, 0]],
+    [2, [0.1, 0]],
+  ]);
+  blocked[0].resolve();
+  await settle();
+  assert.deepEqual(seen[2], [8, [0.8, 0]]);
+  blocked[1].resolve();
+  pointer.bind(null);
+  await settle();
+  assert.equal(seen.length, 4);
+  assert.deepEqual(seen[3], [8, null]);
 });
 
 test("a pointer hidden during a paint is also cleared on the newly confirmed frame", async () => {

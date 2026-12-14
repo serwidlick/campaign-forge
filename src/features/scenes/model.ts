@@ -281,7 +281,34 @@ export interface Source {
   aspect?: number;
 }
 
-export type Sources = Record<Exclude<Kind, "text">, Source[]>;
+export type Sources = Record<Exclude<Kind, "text">, readonly Source[]>;
+
+export function searchByName<T extends { name: string }>(
+  entries: readonly T[],
+  query: string,
+) {
+  const needle = query.trim().toLowerCase();
+  return needle
+    ? entries.filter((entry) => entry.name.toLowerCase().includes(needle))
+    : entries;
+}
+
+// Every catalog has immutable, name-sorted lists for the pickers. Index a
+// role once when a layer needs it. Replacing its list drops the old lookup.
+const sourceIndexes = new WeakMap<readonly Source[], Map<string, Source>>();
+export function sourceById(list: readonly Source[], id?: string | null) {
+  if (!id) return;
+  let index = sourceIndexes.get(list);
+  if (!index) {
+    index = new Map();
+    for (const source of list) {
+      // Keep the first match, as a picker lookup did before indexing.
+      if (!index.has(source.id)) index.set(source.id, source);
+    }
+    sourceIndexes.set(list, index);
+  }
+  return index.get(id);
+}
 
 // The store replaces immutable summaries on save, even within one timestamp
 // second. Give each snapshot a local identity so layers also refresh after
@@ -300,7 +327,7 @@ function snapshot(page: ElementSummary | undefined) {
 
 // Advisory for private drafts. Only the host can authorise the rendered pixels.
 export function catalog(elements: ElementSummary[], media: Media[]): Sources {
-  const sources: Sources = {
+  const sources: Record<keyof Sources, Source[]> = {
     map: [],
     portrait: [],
     handout: [],
@@ -378,10 +405,8 @@ export function pagedSource(
     // Match the host's Unicode character count. The host checks plain text.
     if (message && Array.from(message).length <= 2000) return { message };
   } else if (item.kind === "handout") {
-    const page = sources.handout.find(
-      (s) => s.id === item.sourceId && s.available,
-    );
-    if (page) return { id: page.id };
+    const page = sourceById(sources.handout, item.sourceId);
+    if (page?.available) return { id: page.id };
   }
 }
 
@@ -389,9 +414,13 @@ export function describe(item: SceneItem, sources: Sources) {
   const { kind, sourceId } = item;
   if (kind === "text") {
     const text = item.text?.trim();
-    return { label: text || "Text", warning: text ? null : "Add text" };
+    return {
+      label: text || "Text",
+      warning: text ? null : "Add text",
+      source: undefined,
+    };
   }
-  const source = sources[kind].find((s) => s.id === sourceId);
+  const source = sourceById(sources[kind], sourceId);
   const warning = !sourceId
     ? "Choose a source"
     : !source
@@ -399,7 +428,7 @@ export function describe(item: SceneItem, sources: Sources) {
       : !source.available
         ? "Private"
         : null;
-  return { label: source?.name ?? labels[kind], warning };
+  return { label: source?.name ?? labels[kind], warning, source };
 }
 
 export function placeholderAction(item: SceneItem) {

@@ -24,9 +24,16 @@ struct Pool {
 pub(crate) struct DecodedCache(Mutex<Pool>);
 
 impl DecodedCache {
-    pub(crate) fn invalidate(&self, epoch: u64) {
+    pub(in crate::storage) fn advance(&self, epoch: u64, layouts_only: bool) {
         if let Ok(mut pool) = self.0.lock() {
-            pool.entries.clear();
+            if layouts_only && pool.epoch.checked_add(1) == Some(epoch) {
+                // Only carry completed decodes across a known layout change.
+                // Each new request must still match the owner and source digest.
+                pool.entries
+                    .retain(|entry| matches!(entry.pixels.get(), Some(Ok(_))));
+            } else {
+                pool.entries.clear();
+            }
             pool.epoch = epoch;
         }
     }
@@ -109,7 +116,7 @@ mod tests {
         cache.evict([1; 32]);
         let delayed = cache
             .get(0, [1; 32], [3; 32], || {
-                cache.invalidate(1);
+                cache.advance(1, false);
                 make()
             })
             .unwrap();
@@ -119,5 +126,29 @@ mod tests {
         assert!(cache.0.lock().unwrap().entries.is_empty());
         let new = cache.get(1, [1; 32], [3; 32], make).unwrap();
         assert!(!Arc::ptr_eq(&new, &delayed));
+    }
+
+    #[test]
+    fn layout_change_keeps_only_complete_decodes_from_the_previous_epoch() {
+        let cache = DecodedCache::default();
+        let make = || Ok(Pixmap::new(2, 2).unwrap());
+        let ready = cache.get(0, [1; 32], [2; 32], make).unwrap();
+        let late = cache
+            .get(0, [3; 32], [2; 32], || {
+                cache.advance(1, true);
+                make()
+            })
+            .unwrap();
+        let read =
+            |epoch, owner, digest| cache.get(epoch, [owner; 32], [digest; 32], make).unwrap();
+        let other = read(1, 3, 2);
+        assert!(!Arc::ptr_eq(&late, &other));
+        assert!(!Arc::ptr_eq(&ready, &other));
+        assert!(!Arc::ptr_eq(&ready, &read(0, 1, 2)));
+        assert!(Arc::ptr_eq(&ready, &read(1, 1, 2)));
+        let changed = read(1, 1, 4);
+        assert!(!Arc::ptr_eq(&ready, &changed));
+        cache.advance(3, true);
+        assert!(!Arc::ptr_eq(&changed, &read(3, 1, 4)));
     }
 }

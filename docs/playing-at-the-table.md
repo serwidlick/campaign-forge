@@ -126,9 +126,16 @@ Select a layer and choose its **Background** in the inspector. **Solid** gives t
 
 If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps you in Prepare. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
 
-To point out a location, choose **Show pointer** during **Edit live**, then move over the canvas. A gold ring follows your pointer on the selected TV or on **All screens**. Only the position inside the scene is shared. Moving off the canvas or switching away hides the ring. Select **Pointer on** to turn it off. Each new live edit starts with the pointer off.
+### Point, draw or start a timer
 
-The **Table tools** menu in **Edit live** lets you **Ping** a spot, **Draw briefly** or start a 30-second, 1-minute, 3-minute or 5-minute countdown. Choose **Stop** to clear the tool. These marks and timers are temporary. They do not become part of the scene.
+During **Edit live**, use the toolbar beside **Blank**. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
+
+- **Show pointer** sends an arrow to the selected screen or **All screens**. Its tip follows your position inside the canvas. Moving outside hides the arrow. Choose **Pointer on** to turn it off.
+- **Ping** lets you click or tap several spots. Each ring keeps its original colour and disappears after two seconds. Up to 12 pings can overlap. Screens with reduced motion show static rings.
+- **Draw** lets you drag a temporary line over the scene. Select **Draw** or **Ping** again to stop that tool.
+- **Timer** offers one-tap presets of 30 seconds, 1 minute, 3 minutes and 5 minutes. For a custom countdown enter minutes and seconds, then select **Start timer**. Choose any duration from one second to one hour. The countdown replaces the timer button. Select it to stop early.
+
+Switching tools clears the previous tool. These controls are temporary and leave the saved scene unchanged.
 
 If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
 

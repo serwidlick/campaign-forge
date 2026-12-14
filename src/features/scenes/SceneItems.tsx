@@ -37,6 +37,7 @@ import {
   labels,
   moveLayer,
   placeholderAction,
+  searchByName,
   transform,
   type Kind,
   type Rect,
@@ -81,12 +82,7 @@ export function ItemPicker({
   const pickerTitle = item
     ? (placeholderAction(item) ?? "Swap item")
     : "Add item";
-  const list =
-    kind === "text"
-      ? []
-      : sources[kind].filter((source) =>
-          source.name.toLowerCase().includes(search.trim().toLowerCase()),
-        );
+  const list = kind === "text" ? [] : searchByName(sources[kind], search);
   return (
     <SceneDialog title={pickerTitle} close={close}>
       {problem && (

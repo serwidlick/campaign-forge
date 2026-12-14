@@ -34,7 +34,22 @@ export async function checkSceneControls({ page, open, button, canvas }) {
           "Live controls should stay on one line at " + width,
         );
     }
-    await tools.selectOption(width === 1280 ? "60" : "300");
+    await button("Timer", tools).click();
+    const menu = page.getByRole("dialog", { name: "Timer" });
+    await menu.waitFor();
+    const panel = await menu.boundingBox();
+    assert.ok(
+      panel.x >= 0 &&
+        panel.x + panel.width <= width &&
+        panel.y > 0 &&
+        panel.y + panel.height <= before[2].y,
+      "Timer menu should stay on screen and above toolbar at " + width,
+    );
+    if (process.env.CF_SCENE_SHOTS)
+      await page.screenshot({
+        path: "src-tauri/target/timer-" + width + ".png",
+      });
+    await button(width === 1280 ? "1 min" : "5 min", menu).click();
     await button("Stop timer").waitFor();
     if (width === 1280)
       await page.waitForFunction(() =>
@@ -59,13 +74,15 @@ export async function checkSceneControls({ page, open, button, canvas }) {
       ),
       "Clipped live controls at " + width,
     );
-    await tools.selectOption("ping");
+    await button("Ping", tools).click();
     await button("Stop ping").waitFor();
     assert.deepEqual(await geometry(), before);
-    await tools.selectOption("ink");
+    await button("Draw", tools).click();
     await button("Stop drawing").click();
     assert.equal(
-      await tools.evaluate((el) => el === document.activeElement),
+      await button("Draw", tools).evaluate(
+        (el) => el === document.activeElement,
+      ),
       true,
     );
     assert.deepEqual(await geometry(), before);

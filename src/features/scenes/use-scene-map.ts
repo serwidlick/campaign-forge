@@ -12,7 +12,7 @@ import {
   visitMap,
   type MapMark,
 } from "./map-navigation";
-import type { Scene, SceneItem, Sources } from "./model";
+import { sourceById, type Scene, type SceneItem, type Sources } from "./model";
 
 type Trails = Record<string, ReturnType<typeof visitMap>["trail"]>;
 
@@ -36,7 +36,7 @@ export function useSceneMap(
   const item = scene.items.find(
     (i) => i.id === selectedId && i.kind === "map" && !i.hidden,
   );
-  const source = item && sources.map.find((s) => s.id === item.sourceId);
+  const source = sourceById(sources.map, item?.sourceId);
   const { key, layer, raw } = useLayer(
     reader,
     campaignId,
@@ -67,9 +67,7 @@ export function useSceneMap(
   const [trails, setTrails] = useState<Trails>({});
   const trail = item ? (trails[item.id] ?? []) : [];
   const previous = item && parentView(item, trail);
-  const parent =
-    previous &&
-    sources.map.find((s) => s.id === previous.sourceId && s.available);
+  const parent = sourceById(sources.map, previous?.sourceId);
 
   function open(mark: MapMark) {
     if (
@@ -90,7 +88,7 @@ export function useSceneMap(
   }
 
   function back() {
-    if (!item || item.locked || !previous || !parent) return;
+    if (!item || item.locked || !previous || !parent?.available) return;
     setPicked(undefined);
     update({ ...item, ...previous });
   }
@@ -102,7 +100,7 @@ export function useSceneMap(
     hiddenMarks: picture?.hiddenMarks,
     marks,
     selected,
-    parent: parent?.name,
+    parent: parent?.available ? parent.name : undefined,
     back,
     open,
     select: (key?: string) => {

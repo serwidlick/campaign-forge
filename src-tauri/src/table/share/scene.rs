@@ -26,6 +26,7 @@ use super::{
 pub(crate) mod timings {
     use std::sync::atomic::{AtomicU64, Ordering};
     pub(crate) static SCANS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static IMAGE_CHECKS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static RENDER: AtomicU64 = AtomicU64::new(0);
     pub(crate) static ENCODE: AtomicU64 = AtomicU64::new(0);
     pub(crate) fn take() -> [u64; 3] {
@@ -142,13 +143,16 @@ impl Sources {
                         originals.push((id.clone(), digest));
                     }
                     if !selected.is_empty() && meta.kind == "map" {
-                        let hash = meta
-                            .extra
-                            .get("image")
-                            .and_then(Value::as_str)
-                            .and_then(|path| scenes::asset_digest(state, path, &[]).ok().flatten())
-                            .map(|digest| scenes::hex_digest(&digest));
-                        public = fog::published(state, meta, hash.as_deref(), viewer).is_some();
+                        let read_digest = || {
+                            meta.extra
+                                .get("image")
+                                .and_then(Value::as_str)
+                                .and_then(|path| {
+                                    scenes::asset_digest(state, path, &[]).ok().flatten()
+                                })
+                                .map(|digest| scenes::hex_digest(&digest))
+                        };
+                        public = fog::published(state, meta, read_digest, viewer).is_some();
                     }
                 }
                 // A pin can link to a map outside the selected layers, even
@@ -655,30 +659,47 @@ fn resolve_sources(
     Ok((hash, whole_body, geometry))
 }
 
-/// Repeated layers of one map may use different annotation settings and
-/// framing. Share a bounded set of file reads only within this resolution.
+#[derive(Clone)]
+struct CheckedImage {
+    bytes: Arc<Vec<u8>>,
+    digest: [u8; 32],
+}
+
+/// Each owner has a single source and import policy in this resolution.
+/// Layer-specific permissions, annotations and framing remain independent.
 /// A delivery, renewal or post-render check always starts with a new set.
 #[derive(Default)]
 struct FrameReads {
     bytes: usize,
-    images: HashMap<[u8; 32], Arc<Vec<u8>>>,
+    images: HashMap<[u8; 32], CheckedImage>,
 }
 
 impl FrameReads {
     fn read(
         &mut self,
-        key: [u8; 32],
+        state: &AppState,
+        owner: [u8; 32],
+        imported: Option<&str>,
         read: impl FnOnce() -> Result<Vec<u8>, String>,
-    ) -> Result<Arc<Vec<u8>>, String> {
-        if let Some(data) = self.images.get(&key) {
-            return Ok(data.clone());
+    ) -> Result<CheckedImage, String> {
+        if let Some(image) = self.images.get(&owner) {
+            return Ok(image.clone());
         }
-        let data = Arc::new(read()?);
-        if self.bytes + data.len() <= 16 * 1024 * 1024 {
-            self.bytes += data.len();
-            self.images.insert(key, data.clone());
+        let bytes = Arc::new(read()?);
+        #[cfg(test)]
+        timings::IMAGE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if scenes::matches_screen_media(state, &bytes, imported)? {
+            return Err(CONFLICT.into());
         }
-        Ok(data)
+        let image = CheckedImage {
+            digest: Sha256::digest(bytes.as_slice()).into(),
+            bytes,
+        };
+        if self.bytes + image.bytes.len() <= 16 * 1024 * 1024 {
+            self.bytes += image.bytes.len();
+            self.images.insert(owner, image.clone());
+        }
+        Ok(image)
     }
 }
 
@@ -735,9 +756,8 @@ impl Sources {
         let mut read = || -> Result<_, String> {
             let mut mask = None;
             let mut annotations = Ok(Annotations::default());
-            let imported = item.kind == "image";
-            let bytes = if imported {
-                reads.read(owner, || scenes::read_media(state, id))?
+            let CheckedImage { bytes, digest } = if item.kind == "image" {
+                reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
             } else {
                 let version = self.public_version(id)?.ok_or(PRIVATE)?;
                 let element = self.selected.get(id).ok_or(PRIVATE)?;
@@ -773,12 +793,8 @@ impl Sources {
                     .get(field)
                     .and_then(Value::as_str)
                     .ok_or("This page has no picture for this item.")?;
-                reads.read(owner, || scenes::read_source(state, path))?
+                reads.read(state, owner, None, || scenes::read_source(state, path))?
             };
-            if scenes::matches_screen_media(state, &bytes, imported.then_some(id))? {
-                return Err(CONFLICT.into());
-            }
-            let digest: [u8; 32] = Sha256::digest(bytes.as_slice()).into();
             if mask
                 .as_ref()
                 .is_some_and(|(_, m, _)| m.image_digest != scenes::hex_digest(&digest))
@@ -812,7 +828,7 @@ pub(crate) fn camera_revision(state: &AppState, item: &SceneItem) -> Result<Valu
     if state.version() != sources.epoch {
         return Err("The map changed. Try again.".into());
     }
-    Ok(json!({"imageDigest":format!("{:x}",Sha256::digest(picture.bytes.as_slice()))}))
+    Ok(json!({"imageDigest":scenes::hex_digest(&picture.digest)}))
 }
 
 /// The authenticated GM may reuse a checked source across local edits.

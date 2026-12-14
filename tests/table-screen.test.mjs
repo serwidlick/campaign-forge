@@ -19,6 +19,13 @@ function television(media = false, reduced = false, send) {
     elements[id] = Object.assign(new EventTarget(), {
       hidden: tag.includes("hidden"),
       style: {},
+      children: [],
+      append(child) {
+        this.children.push(child);
+        child.remove = () => {
+          this.children = this.children.filter((node) => node !== child);
+        };
+      },
       setAttribute(name, value) {
         this[name] = value;
       },
@@ -53,6 +60,7 @@ function television(media = false, reduced = false, send) {
     querySelector: (selector) => (selector === "form" ? form : null),
     getElementById: (id) => elements[id],
     createElement(tag) {
+      if (tag === "span") return { style: {} };
       assert.equal(tag, "canvas");
       return {
         getContext: () => ({
@@ -646,8 +654,15 @@ test("pointer uses the fitted image, clears on leave, timeout and Blank, and nev
   tv.window.innerWidth = 900;
   tv.window.innerHeight = 1600;
   await tv.pair();
-  await tv.pictureFrame({ ...picture, pointer: { seq: 1, point: [0.25, 0] } });
-  assert.match(tv.pointer.style.transform, /^translate\(225px,546.875px\)/);
+  await tv.pictureFrame({
+    ...picture,
+    pointer: { seq: 1, point: [0.25, 0], color: "#Aa44Ee" },
+  });
+  assert.equal(tv.pointer.style.color, "#Aa44Ee");
+  assert.equal(
+    tv.pointer.style.transform,
+    "translate(225px,546.875px) translate(-6.25%,-6.25%)",
+  );
   tv.window.innerWidth = 1600;
   tv.window.innerHeight = 900;
   tv.event("resize");
@@ -1150,11 +1165,95 @@ test("TV drops hidden or unrenderable content and requires a fresh snapshot befo
   assert.equal(tv.calls.at(-1).body.ack, 3);
 });
 
+test("ping batches preserve colour, location and expiry across clicks, resizes and polls", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const ping = (seq, remainingMs, color) => ({
+    seq,
+    remainingMs,
+    color,
+    point: [0.25, 0.75],
+  });
+  const batch = (...pings) => ({
+    ...pings.at(-1),
+    mark: { kind: "ping" },
+    pings,
+  });
+  const show = (...pings) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision: 4,
+      ...batch(...pings),
+    });
+  const first = ping(1, 400, "#ff0000");
+  const second = ping(2, 1250, "#0077cc");
+  await show(first, second);
+  const [red, blue] = tv.pings.children;
+  assert.equal(tv.pings.hidden, false);
+  assert.equal(red.style.color, "#ff0000");
+  assert.equal(red.style.animationDelay, "-1600ms");
+  assert.equal(blue.style.color, "#0077cc");
+  assert.equal(blue.style.left, "25%");
+  assert.equal(blue.style.top, "75%");
+  tv.window.innerWidth = 900;
+  tv.window.innerHeight = 1600;
+  tv.event("resize");
+  assert.equal(tv.pings.style.top, "546.875px");
+  assert.equal(tv.pings.style.height, "506.25px");
+  tv.advance(300);
+  await tv.calls.at(-1).respond({ ...picture, pointer: batch(first, second) });
+  assert.equal(tv.pings.children[0], red);
+  tv.advance(101);
+  assert.deepEqual(tv.pings.children, [blue]);
+  const third = ping(3, 1800, "#aa44ee");
+  await show(first, second, third);
+  assert.equal(tv.pings.children.length, 2);
+  assert.equal(tv.pings.children[0], blue);
+  tv.advance(850);
+  assert.equal(tv.pings.children.length, 1);
+  assert.equal(tv.pings.children[0].style.color, "#aa44ee");
+  tv.advance(951);
+  assert.equal(tv.pings.children.length, 0);
+  await show(first, second, third);
+  assert.equal(tv.pings.children.length, 0);
+});
+
+test("legacy pings overlap, reject untrusted colours and clear on Hide, replacement and Blank", async () => {
+  const tv = television(true, true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const ping = (seq, revision = 4) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision,
+      seq,
+      point: [0.5, 0.5],
+      mark: { kind: "ping" },
+      color: "url(untrusted)",
+      remainingMs: 2000,
+    });
+  for (let seq = 1; seq <= 15; seq++) await ping(seq);
+  assert.equal(tv.pings.children.length, 12);
+  assert.equal(tv.pings.children[0].style.color, "#ffb347");
+  await tv.calls
+    .at(-1)
+    .respond({ state: "pointer", revision: 4, seq: 16, point: null });
+  assert.equal(tv.pings.children.length, 0);
+  await ping(17);
+  await tv.pictureFrame({ ...picture, revision: 5 });
+  assert.equal(tv.pings.children.length, 0);
+  await ping(1, 5);
+  assert.equal(tv.pings.children.length, 1);
+  await tv.receive({ state: "blank", revision: 6 });
+  assert.equal(tv.pings.children.length, 0);
+});
+
 test("pings, bounded ink and timers expire with the public picture", async () => {
   const tv = television(true);
   await tv.pair();
   await tv.pictureFrame(picture);
-  const mark = (seq, value, remainingMs = 1800) =>
+  const mark = (seq, value, remainingMs = 1800, color) =>
     tv.calls.at(-1).respond({
       state: "pointer",
       revision: 4,
@@ -1162,19 +1261,27 @@ test("pings, bounded ink and timers expire with the public picture", async () =>
       point: [0.5, 0.5],
       mark: value,
       remainingMs,
+      color,
     });
   assert.equal(tv.calls.at(-1).body.tableMarks, true);
   await mark(1, { kind: "ping" });
-  assert.equal(tv.pointer.hidden, false);
-  assert.equal(tv.pointer.classList.contains("ping"), true);
-  await mark(2, {
-    kind: "ink",
-    path: [
-      [0.1, 0.2],
-      [0.4, 0.5],
-    ],
-  });
+  assert.equal(tv.pointer.hidden, true);
+  assert.equal(tv.pings.children[0].style.color, "#ffb347");
+  await mark(
+    2,
+    {
+      kind: "ink",
+      path: [
+        [0.1, 0.2],
+        [0.4, 0.5],
+      ],
+    },
+    1800,
+    "#0077cc",
+  );
+  assert.equal(tv.pings.children.length, 0);
   assert.equal(tv.drawing.hidden, false);
+  assert.equal(tv.drawing.style.color, "#0077cc");
   assert.equal(tv.stroke.points, "100,200 400,500");
   await mark(3, {
     kind: "ink",

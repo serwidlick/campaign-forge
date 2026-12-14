@@ -23,6 +23,7 @@ const {
   references,
   sameLayout,
   samePicture,
+  searchByName,
   swap,
   transform,
   undo,
@@ -429,6 +430,46 @@ test("a preview survives an unrelated save but expires when its artwork changes"
   assert.match(preview.problem, /preview this scene again/i);
   await render({ revision: "first" });
   assert.equal(preview.frame, undefined);
+});
+
+test("refreshing an edited scene preserves other rows and the media catalog until they change", async (t) => {
+  const library = {
+    scenes: ["inn", "road"].map((id) => ({
+      ...newScene(),
+      id,
+      revision: "one",
+    })),
+    media: [{ id: "door", name: "Door", approved: true, revision: "a" }],
+  };
+  let editor, useScenes;
+  await mount(
+    t,
+    () => {
+      editor = useScenes();
+    },
+    async () => {
+      mockIPC(() => globalThis.structuredClone(library), {
+        shouldMockEvents: true,
+      });
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  const { scenes, media } = editor.library;
+  const version = editor.thumbnailVersion;
+  library.scenes[0].revision = "two";
+  await act(() => editor.refresh());
+  assert.equal(editor.library.scenes[0].revision, "two");
+  assert.equal(editor.library.scenes[1], scenes[1]);
+  assert.equal(editor.library.media, media);
+  assert.equal(editor.thumbnailVersion, version);
+  library.media[0].name = "New door";
+  await act(() => editor.refresh());
+  assert.equal(editor.library.media[0].name, "New door");
+  assert.equal(editor.thumbnailVersion, version);
+  library.media[0].approved = false;
+  await act(() => editor.refresh());
+  assert.equal(editor.library.media[0].approved, false);
+  assert.equal(editor.thumbnailVersion, version + 1);
 });
 
 test("saving a scene keeps the conflict banner hidden until the library catches up", async (t) => {
@@ -1198,6 +1239,42 @@ test("a confirmed live scene must match the full saved layout including the base
   assert.ok(!sameLayout(newScene(), newScene()));
 });
 
+test("library and picker searches preserve play order, private labels and unfiltered lists", () => {
+  const entries = [
+    { name: "South Gate", available: true },
+    { name: "Market", available: true },
+    { name: "North Gate", available: false },
+  ];
+  assert.equal(searchByName(entries, "   "), entries);
+  assert.deepEqual(searchByName(entries, "  gaTe "), [entries[0], entries[2]]);
+});
+
+test("draft and presentation checks share one lookup per source list and respect replacement snapshots", () => {
+  const pages = Array.from({ length: 500 }, (_, i) => ({
+    id: String(i),
+    name: String(i).padStart(3, "0"),
+    shared: true,
+  }));
+  const sources = catalog(pages, []);
+  let reads = 0;
+  sources.handout = new Proxy(sources.handout, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const page = newItem("handout", "499");
+  const scene = { ...newScene(), items: [page] };
+  for (let i = 0; i < 100; i++) {
+    assert.equal(describe(page, sources).label, "499");
+    assert.deepEqual(pagedSource(scene, sources), { id: "499" });
+  }
+  assert.ok(reads <= pages.length, "should inspect each page at most once");
+  const updated = catalog([{ ...pages.at(-1), shared: false }], []);
+  assert.equal(describe(page, updated).warning, "Private");
+  assert.equal(pagedSource(scene, updated), undefined);
+});
+
 test("private and missing layers stay repairable by source ID and role", () => {
   const sources = catalog(
     [
@@ -1222,6 +1299,7 @@ test("private and missing layers stay repairable by source ID and role", () => {
   assert.deepEqual(describe(newItem("map", "map"), sources), {
     label: "Renamed",
     warning: null,
+    source: sources.map[0],
   });
   assert.equal(
     describe(newItem("map", "char"), sources).warning,

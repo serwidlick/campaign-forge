@@ -85,9 +85,7 @@ impl ScreenHub {
             }
             if !valid {
                 for i in slots {
-                    let slot = &mut displays.slots[i];
-                    slot.clear();
-                    slot.failed = true;
+                    displays.slots[i].fail();
                 }
                 return Err("A source changed. Preview the scene again before showing it.".into());
             }
@@ -99,7 +97,27 @@ impl ScreenHub {
         })
     }
 
-    pub(super) fn confirmed_picture<'a>(
+    // Both a pointer sample and a live edit must refer to this exact
+    // confirmed picture. Neither can bypass a whole-body handout preview.
+    pub(super) fn live_picture<'a>(
+        &self,
+        displays: &'a Displays,
+        slots: &[usize],
+        target: usize,
+        owner: Option<&Controller>,
+        cmd: &Command,
+    ) -> Result<&'a Picture, String> {
+        let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
+        if picture.scene.version > cmd.scene_version.unwrap_or(1)
+            || picture.whole_body
+            || cmd.proof.as_ref() != Some(&proof)
+        {
+            return Err(STALE.into());
+        }
+        Ok(picture)
+    }
+
+    fn confirmed_picture<'a>(
         &self,
         displays: &'a Displays,
         slots: &[usize],

@@ -526,7 +526,39 @@ try {
   await open(1400);
   await button("Edit live").click();
   const tools = page.getByLabel("Live table tools");
-  await tools.selectOption("ink");
+  await button("Tool colour", tools).click();
+  if (process.env.CF_SCENE_SHOTS)
+    await page.screenshot({ path: "src-tauri/target/tool-colours.png" });
+  await button("Cyan").click();
+  await page
+    .getByRole("dialog", { name: "Tool colour" })
+    .waitFor({ state: "hidden" });
+  await button("Ping", tools).click();
+  const surface = page.getByLabel("Ping screen");
+  const ping = page.locator(".scene-ping");
+  await surface.click({ position: { x: 65, y: 50 } });
+  await surface.click({ position: { x: 165, y: 75 } });
+  assert.equal(await ping.count(), 2);
+  assert.equal(
+    await ping.first().evaluate((el) => getComputedStyle(el).color),
+    "rgb(34, 211, 238)",
+  );
+  await page.waitForFunction(
+    () =>
+      window.actions.filter(
+        (c) => c.mark?.kind === "ping" && c.color === "#22d3ee",
+      ).length === 2,
+  );
+  if (process.env.CF_SCENE_SHOTS)
+    await page.screenshot({ path: "src-tauri/target/scene-pings.png" });
+  await ping.first().waitFor({ state: "detached", timeout: 5000 });
+  await button("Tool colour", tools).click();
+  await page.getByLabel("Custom tool colour").fill("#ab0123");
+  await button(
+    "Apply",
+    page.getByRole("dialog", { name: "Tool colour" }),
+  ).click();
+  await button("Draw", tools).click();
   const draw = await box(canvas);
   await page.mouse.move(draw.x + 25, draw.y + 30);
   await page.mouse.down();
@@ -534,13 +566,36 @@ try {
   await page.mouse.up();
   await page.waitForFunction(() =>
     window.actions.some(
-      (c) => c.mark?.kind === "ink" && c.mark.path.length >= 2,
+      (c) =>
+        c.mark?.kind === "ink" &&
+        c.mark.path.length >= 2 &&
+        c.color === "#ab0123",
     ),
   );
   await button("Stop drawing").click();
-  await tools.selectOption("30");
+  await button("Show pointer").click();
+  await page.mouse.move(draw.x + 40, draw.y + 30);
   await page.waitForFunction(() =>
-    window.actions.some((c) => c.mark?.kind === "timer"),
+    window.actions.some(
+      (c) =>
+        c.action === "pointer" && c.point && !c.mark && c.color === "#ab0123",
+    ),
+  );
+  await button("Timer", tools).click();
+  const timerMenu = page.getByRole("dialog", { name: "Timer" });
+  await timerMenu.getByLabel("Minutes").fill("60");
+  await timerMenu.getByLabel("Seconds").fill("01");
+  assert.ok(await button("Start timer", timerMenu).isDisabled());
+  await timerMenu.getByLabel("Minutes").fill("0");
+  await timerMenu.getByLabel("Seconds").fill("0");
+  assert.ok(await button("Start timer", timerMenu).isDisabled());
+  await timerMenu.getByLabel("Minutes").fill("2");
+  await timerMenu.getByLabel("Seconds").fill("17");
+  await button("Start timer", timerMenu).click();
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (c) => c.mark?.kind === "timer" && c.mark.seconds === 137,
+    ),
   );
   await button("Stop live").click();
   await page.waitForFunction(

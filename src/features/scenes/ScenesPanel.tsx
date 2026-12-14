@@ -42,7 +42,7 @@ import { useRunSession } from "./use-run-session";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
-import { MarkSurface } from "./LiveTools";
+import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { PictureLibrary } from "./PictureLibrary";
 import type { DisplayRow } from "./display-status";

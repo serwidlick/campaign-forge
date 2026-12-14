@@ -99,19 +99,22 @@ export function SceneCanvas({
     null,
   );
   const canvas = useRef<HTMLDivElement>(null);
-  const visible = scene.items.filter((item) => !item.hidden);
-  const activeMap = visible.find(
-    (item) =>
+  const visible = scene.items
+    .filter((item) => !item.hidden)
+    .map((item) => ({ item, ...describe(item, sources) }));
+  const activeLayer = visible.find(
+    ({ item, warning }) =>
       interacting &&
       item.id === selected &&
       item.kind === "map" &&
       !item.locked &&
-      !describe(item, sources).warning,
+      !warning,
   );
+  const activeMap = activeLayer?.item;
   const wheelTarget = useMapWheel(
     scene,
     activeMap,
-    activeMap && sources.map.find((s) => s.id === activeMap.sourceId)?.aspect,
+    activeLayer?.source?.aspect,
     (next, merge) => {
       if (!gesture.current) update(next, merge);
     },
@@ -120,7 +123,7 @@ export function SceneCanvas({
   const font = useLayerFont(
     campaignId,
     visible.some(
-      (s) =>
+      ({ item: s }) =>
         s.kind === "text" ||
         s.kind === "handout" ||
         s.kind === "initiative" ||
@@ -238,10 +241,7 @@ export function SceneCanvas({
       dy: 0,
       aspect:
         mode === "pan"
-          ? mapAspect(
-              event.currentTarget,
-              sources.map.find((s) => s.id === item.sourceId)?.aspect,
-            )
+          ? mapAspect(event.currentTarget, source?.aspect)
           : undefined,
     };
   }
@@ -365,13 +365,8 @@ export function SceneCanvas({
               {scene.items.length ? "All items hidden" : "Add the first item"}
             </button>
           )}
-          {visible.map((item) => {
-            const { warning, label } = describe(item, sources);
+          {visible.map(({ item, warning, label, source }) => {
             const frame = frameSize(scene.canvas, item.rect);
-            const source =
-              item.kind === "text"
-                ? undefined
-                : sources[item.kind].find((s) => s.id === item.sourceId);
             const active = selected === item.id;
             const included =
               active || (!interacting && group.includes(item.id));
@@ -607,7 +602,7 @@ export function SceneCanvas({
             update={update}
             navigation={navigation}
           />
-        ) : visible.some((item) => describe(item, sources).warning) ? (
+        ) : visible.some(({ warning }) => warning) ? (
           <span className="text-amber-300">
             Choose, relink or hide unavailable items before preview.
           </span>

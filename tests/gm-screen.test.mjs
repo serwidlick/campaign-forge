@@ -609,6 +609,53 @@ function multi(
   return { ...connected, target, screens, expiredTargets: [] };
 }
 
+test("unchanged screen polls stay silent while paint, size and connection changes still publish", async () => {
+  const status = multi(1);
+  const second = status.screens[1];
+  second.display = "sending";
+  second.dimensions = [720, 1280];
+  let reads = 0;
+  let offline = false;
+  const controller = createScreenController(
+    async () => {
+      reads++;
+      if (offline) throw new Error("offline");
+      return structuredClone(status);
+    },
+    async () => true,
+  );
+  await controller.poll();
+  const initial = controller.state.getState();
+  const updates = [];
+  const unsubscribe = controller.state.subscribe((state) =>
+    updates.push(state),
+  );
+  for (let i = 0; i < 5; i++) await controller.poll();
+  assert.equal(reads, 6);
+  assert.equal(controller.state.getState(), initial);
+  assert.equal(updates.length, 0);
+
+  // An unselected display can acknowledge paint or rotate without a new revision.
+  second.display = "showing";
+  await controller.poll();
+  second.dimensions = [1280, 720];
+  await controller.poll();
+  await controller.poll();
+  assert.equal(updates.length, 2);
+  assert.equal(updates[0].status.screens[1].display, "showing");
+  assert.deepEqual(updates[1].status.screens[1].dimensions, [1280, 720]);
+
+  offline = true;
+  await controller.poll();
+  offline = false;
+  await controller.poll();
+  assert.deepEqual(
+    updates.slice(2).map((state) => state.uncertain),
+    [true, false],
+  );
+  unsubscribe();
+});
+
 test("scene previews are private, size-bound, and invalid after a changed destination", async () => {
   const calls = [];
   const scene = { name: "Unsent", items: [], notes: "my notes" };

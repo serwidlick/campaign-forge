@@ -495,14 +495,80 @@ export function startScreen(window, send, onView) {
   }
 
   const pointer = byId("pointer");
+  const pings = byId("pings");
   const drawing = byId("drawing");
   const stroke = byId("stroke");
   const countdown = byId("countdown");
   let pointerTimer, position, mark;
   let pointerSeq = 0;
+  const markLifetime = 2000;
+  const pingLimit = 12;
+  const activePings = new Map();
+
+  function toolColor(color) {
+    return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+      ? color
+      : "#ffb347";
+  }
+
+  function removePing(seq) {
+    const ping = activePings.get(seq);
+    if (!ping) return;
+    window.clearTimeout(ping.timer);
+    ping.node.remove();
+    activePings.delete(seq);
+  }
+
+  function clearPings() {
+    for (const seq of activePings.keys()) removePing(seq);
+    pings.hidden = true;
+  }
+
+  // A poll can cover several clicks. Keep existing nodes and their original
+  // deadlines, so a new click never restarts a ring or revives an expired one.
+  function receivePings(sample, previous, elapsed) {
+    const batch = sample.pings ?? [sample];
+    if (!Array.isArray(batch) || batch.length > pingLimit) return false;
+    if (sample.pings) {
+      const current = new Set(batch.map((ping) => ping?.seq));
+      for (const seq of activePings.keys()) {
+        if (!current.has(seq)) removePing(seq);
+      }
+    }
+    for (const ping of batch) {
+      if (
+        !Number.isSafeInteger(ping?.seq) ||
+        ping.seq <= previous ||
+        ping.seq > sample.seq ||
+        activePings.has(ping.seq) ||
+        !validPoint(ping.point) ||
+        !Number.isFinite(ping.remainingMs)
+      )
+        continue;
+      const remaining = Math.min(markLifetime, ping.remainingMs) - elapsed;
+      if (remaining <= 0) continue;
+      // Older hosts send one ping at a time, without the bounded snapshot.
+      if (activePings.size === pingLimit)
+        removePing(activePings.keys().next().value);
+      const node = document.createElement("span");
+      Object.assign(node.style, {
+        color: toolColor(ping.color),
+        left: ping.point[0] * 100 + "%",
+        top: ping.point[1] * 100 + "%",
+        animationDelay: remaining - markLifetime + "ms",
+      });
+      pings.append(node);
+      activePings.set(ping.seq, {
+        node,
+        timer: window.setTimeout(() => removePing(ping.seq), remaining),
+      });
+    }
+    return activePings.size > 0;
+  }
 
   function hidePointer() {
     window.clearTimeout(pointerTimer);
+    clearPings();
     pointer.hidden = true;
     drawing.hidden = countdown.hidden = true;
     countdown.textContent = "";
@@ -521,7 +587,6 @@ export function startScreen(window, send, onView) {
       countdown.hidden = false;
       return;
     }
-    pointer.classList.toggle("ping", mark?.kind === "ping");
     pointer.classList.toggle(
       "smooth",
       !mark && smooth.checked && !reduced?.matches,
@@ -529,26 +594,22 @@ export function startScreen(window, send, onView) {
     // The picture uses object-fit: contain, including portrait screens.
     const { naturalWidth: w, naturalHeight: h } = visibleImage;
     const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
-    if (mark?.kind === "ink") {
-      if (mark.path.length > 1) {
-        Object.assign(drawing.style, {
-          width: w * scale + "px",
-          height: h * scale + "px",
-          left: (window.innerWidth - w * scale) / 2 + "px",
-          top: (window.innerHeight - h * scale) / 2 + "px",
-        });
-        stroke.setAttribute(
-          "points",
-          mark.path.map(([x, y]) => [x * 1000, y * 1000].join(",")).join(" "),
-        );
-        drawing.hidden = false;
-        return;
-      }
+    if (mark) {
+      const overlay = mark.kind === "ping" ? pings : drawing;
+      Object.assign(overlay.style, {
+        width: w * scale + "px",
+        height: h * scale + "px",
+        left: (window.innerWidth - w * scale) / 2 + "px",
+        top: (window.innerHeight - h * scale) / 2 + "px",
+      });
+      overlay.hidden = false;
+      return;
     }
     const x = window.innerWidth / 2 + (position[0] - 0.5) * w * scale;
     const y = window.innerHeight / 2 + (position[1] - 0.5) * h * scale;
+    // The cursor's tip is at (2, 2) in its 32-unit SVG viewBox.
     pointer.style.transform =
-      "translate(" + x + "px," + y + "px) translate(-50%,-50%)";
+      "translate(" + x + "px," + y + "px) translate(-6.25%,-6.25%)";
     pointer.hidden = false;
   }
 
@@ -575,9 +636,11 @@ export function startScreen(window, send, onView) {
     if (!sample || !Number.isSafeInteger(sample.seq) || sample.seq < 0)
       return hidePointer();
     const { seq, point } = sample;
-    const lifetime = sample.mark ? sample.remainingMs : 2000;
-    const remaining = Math.min(2000, lifetime) - (performance.now() - started);
+    const lifetime = sample.mark ? sample.remainingMs : markLifetime;
+    const elapsed = performance.now() - started;
+    const remaining = Math.min(markLifetime, lifetime) - elapsed;
     if (seq === pointerSeq) return placePointer();
+    const previous = pointerSeq;
     pointerSeq = seq;
     if (
       remaining <= 0 ||
@@ -588,6 +651,18 @@ export function startScreen(window, send, onView) {
       return hidePointer();
     mark = sample.mark;
     position = point;
+    if (mark?.kind === "ping") {
+      if (!receivePings(sample, previous, elapsed)) return hidePointer();
+    } else {
+      clearPings();
+      if (mark?.kind === "ink") {
+        drawing.style.color = toolColor(sample.color);
+        const path = mark.path.map(([x, y]) => [x * 1000, y * 1000].join(","));
+        // Round caps also render a single click as a dot.
+        if (path.length === 1) path.push(path[0]);
+        stroke.setAttribute("points", path.join(" "));
+      } else if (!mark) pointer.style.color = toolColor(sample.color);
+    }
     placePointer();
     window.clearTimeout(pointerTimer);
     pointerTimer = window.setTimeout(hidePointer, remaining);

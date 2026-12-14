@@ -11,7 +11,7 @@ pub(crate) use records::save_beat_ids;
 mod tests;
 mod trash;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -449,7 +449,15 @@ struct Layout {
 
 fn layout(path: PathBuf, requested: Option<&str>) -> Result<Option<Layout>, String> {
     let data = prefix(&path, MAX_DOCUMENT)?;
-    let text = std::str::from_utf8(&data);
+    parse_layout(path, &data, |id| requested.is_none() || requested == id)
+}
+
+fn parse_layout(
+    path: PathBuf,
+    data: &[u8],
+    selected: impl FnOnce(Option<&str>) -> bool,
+) -> Result<Option<Layout>, String> {
+    let text = std::str::from_utf8(data);
     // A malformed body must not hide a valid ID. Only use the valid prefix
     // for identification, never to display or rewrite a damaged document.
     let readable = match text {
@@ -465,21 +473,19 @@ fn layout(path: PathBuf, requested: Option<&str>) -> Result<Option<Layout>, Stri
         });
     // Revalidate a live scene independently of unrelated drafts. An ID on
     // a newer version still counts, preventing accidental replacement.
-    if let Some(id) = requested
-        && parsed
-            .as_ref()
-            .ok()
-            .and_then(|(header, _)| header["id"].as_str())
-            != Some(id)
-    {
+    let id = parsed
+        .as_ref()
+        .ok()
+        .and_then(|(header, _)| header["id"].as_str());
+    if !selected(id) {
         return Ok(None);
     }
-    check_size(&data, MAX_DOCUMENT)?;
+    check_size(data, MAX_DOCUMENT)?;
     text.map_err(error)?;
     let (header, notes) = parsed?;
     let mut scene: Scene = yaml::from_value(header.clone()).map_err(error)?;
     scene.notes = notes.to_owned();
-    scene.revision = Some(digest(&data));
+    scene.revision = Some(digest(data));
     check_id(&scene.id)?;
     validate(&scene)?;
     Ok(Some(Layout {
@@ -545,6 +551,33 @@ pub fn read_scene(state: &AppState, id: &str) -> Result<Scene, String> {
     find(&state.root().map_err(error)?, id)?
         .map(|entry| entry.scene)
         .ok_or_else(|| "Scene is missing.".into())
+}
+
+/// Only unique, readable copies can count as saved on a screen. A file we
+/// cannot read at all could be a duplicate of any ID, so fail the whole scan.
+pub(crate) fn read_saved_scenes<'a>(
+    state: &AppState,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, Scene>, String> {
+    let mut remaining: HashSet<_> = ids.into_iter().collect();
+    let mut saved = HashMap::new();
+    for path in files(&state.root().map_err(error)?, SCENES)? {
+        let data = prefix(&path, MAX_DOCUMENT)?;
+        let entry = parse_layout(path, &data, |id| {
+            let Some(id) = id else { return false };
+            // Claim the ID before validating the body. Even a damaged
+            // sibling makes a previous or subsequent match ambiguous.
+            if remaining.remove(id) {
+                return true;
+            }
+            saved.remove(id);
+            false
+        });
+        if let Ok(Some(layout)) = entry {
+            saved.insert(layout.scene.id.clone(), layout.scene);
+        }
+    }
+    Ok(saved)
 }
 
 /// Preserve future keys on the same layer even after a reorder. Recognised

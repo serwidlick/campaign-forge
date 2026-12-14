@@ -297,6 +297,55 @@ async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_pict
 }
 
 #[tokio::test]
+async fn slow_tv_receives_overlapping_pings_on_poll_and_frame_renewal() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let (show, _) = review(&table, &sample(), 1).await;
+    command(s, show).await.unwrap();
+    let picture = paint(&table, 1, &token).await;
+    let revision = picture["revision"].as_u64().unwrap();
+    let poll = |ack: u64, seq: u64| {
+        request(
+            &table.http,
+            &table.origin,
+            "poll",
+            &token,
+            json!({"pages":1,"dimensions":[1280,720],"ack":ack,"pointerSeq":seq,"tableMarks":true}),
+        )
+    };
+    // A previous sequence number forces an immediate capabilities refresh.
+    let _ = read(poll(revision, 99).await).await;
+    let edit = command(s, json!({"action":"editLive"})).await.unwrap();
+    for (x, color) in [(0.2, "#FF9933"), (0.8, "#3366ff")] {
+        let status = command(
+            s,
+            json!({
+                "action":"pointer","proof":edit["liveProof"],"point":[x,0.4],
+                "mark":{"kind":"ping"},"color":color
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status["revision"], revision);
+    }
+    let latest = read(poll(revision, 0).await).await;
+    assert_eq!(latest["state"], "pointer");
+    let full = read(poll(0, 0).await).await;
+    assert_eq!(full["frame"], picture["frame"]);
+    for payload in [&latest, &full["pointer"]] {
+        assert_eq!(payload["point"], json!([0.8, 0.4]));
+        assert_eq!(payload["color"], "#3366ff");
+        assert_eq!(payload["mark"], json!({"kind":"ping"}));
+        assert_eq!(payload["pings"][0]["color"], "#FF9933");
+        assert_eq!(payload["pings"][1]["color"], "#3366ff");
+        assert_eq!(payload["pings"][1]["seq"], payload["seq"]);
+    }
+    table.close().await;
+}
+
+#[tokio::test]
 async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
     let table = plain_table().await;
     let s = &table.served;
