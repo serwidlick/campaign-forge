@@ -22,19 +22,104 @@ fn native_clip_preview_seeks_in_webview2() {
         clip["id"].as_str().unwrap(),
         clip["revision"].as_str().unwrap()
     );
+    let mut tracks = vec![("audio", key)];
+    // Exercise both prepared stream timebases in the same WebView2 event
+    // loop. Some FFmpeg distributions don't include the required encoders.
+    let can_prepare = clips::test_ffmpeg().is_ok_and(|mut cmd| {
+        let output = cmd.arg("-encoders").output().unwrap();
+        assert!(output.status.success(), "Could not list FFmpeg encoders.");
+        let encoders = String::from_utf8_lossy(&output.stdout);
+        ["libx264", "aac"].iter().all(|&codec| {
+            encoders
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(codec))
+        })
+    });
+    if can_prepare {
+        let mut cmd = clips::test_ffmpeg().unwrap();
+        let video = temp.path().join("movie.mp4");
+        assert!(
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=30:duration=120",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=120",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&video)
+            .status()
+            .unwrap()
+            .success()
+        );
+        let id = add(&state, &video, None).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let campaign = state.current_campaign().unwrap().id;
+        let library = library(&state);
+        let movie = library["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        let cut = clips::prepare(
+            &state,
+            &campaign,
+            &id,
+            movie["revision"].as_str().unwrap(),
+            0,
+            120_000,
+            Some(0),
+        )
+        .unwrap();
+        for kind in ["video", "audio"] {
+            tracks.push((
+                kind,
+                format!(
+                    "{campaign}.{id}.{}.{}.{kind}",
+                    cut["id"].as_str().unwrap(),
+                    cut["revision"].as_str().unwrap()
+                ),
+            ));
+        }
+    } else {
+        eprintln!("Skipping prepared WebView2 previews. FFmpeg with libx264 and AAC is required.");
+    }
     let js = r#"
-        const player = document.querySelector("audio");
-        player.muted = true;
-        player.onerror = () => document.title = "error " + player.error.message;
-        player.onloadedmetadata = () => {player.currentTime = 85;};
-        player.onseeked = () => {
-          if (Math.abs(player.currentTime - 85) < 0.1) document.title = "seeked";
-        };
-        try {
-          player.src = window.__TAURI_INTERNALS__.convertFileSrc("KEY", "sceneclip");
-        } catch(e) { document.title = "error " + e.message; }
+        const tracks = TRACKS;
+        function next() {
+          if (!tracks.length) { document.title = "seeked"; return; }
+          const [kind, key] = tracks.shift();
+          const player = document.createElement(kind);
+          player.preload = "metadata";
+          player.muted = true;
+          document.body.replaceChildren(player);
+          player.onerror = () => document.title = "error " + player.error.message;
+          player.onloadedmetadata = () => {
+            if (key.endsWith(kind) && Math.abs(player.duration - 120) > 0.1) {
+              document.title = "error wrong " + kind + " duration " + player.duration;
+              return;
+            }
+            player.currentTime = 85;
+          };
+          player.onseeked = () => {
+            if (Math.abs(player.currentTime - 85) < 0.1) next();
+          };
+          player.src = window.__TAURI_INTERNALS__.convertFileSrc(key, "sceneclip");
+        }
+        next();
     "#
-    .replace("KEY", &key);
+    .replace("TRACKS", &serde_json::to_string(&tracks).unwrap());
     let config: Value = serde_json::from_str(include_str!("../../../../tauri.conf.json")).unwrap();
     let policy = config["app"]["security"]["csp"]
         .as_str()
@@ -55,9 +140,7 @@ fn native_clip_preview_seeks_in_webview2() {
                 Response::builder()
                     .header("Content-Type", "text/html")
                     .header("Content-Security-Policy", &policy)
-                    .body(
-                        b"<audio preload=metadata></audio><script src=/check.js></script>".to_vec(),
-                    )
+                    .body(b"<body><script src=/check.js></script>".to_vec())
                     .unwrap()
             }
         })

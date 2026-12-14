@@ -34,6 +34,17 @@ impl Campaign {
         summary(&self.state, &media::original(&self.root, id).unwrap()).unwrap()
     }
 
+    fn preview_bytes(&self, clip_id: &str, cut: &prepared::Cut, part: &str) -> Vec<u8> {
+        let key = format!(
+            "{}.{}.{}.{}.{}",
+            self.campaign_id, clip_id, cut.id, cut.revision, part
+        );
+        let mut output = preview(&self.state, &key).unwrap();
+        let bytes = output.read(0, output.size - 1).unwrap();
+        assert!(!bytes.is_empty());
+        bytes
+    }
+
     fn set_approval(&self, id: &str, cut: &prepared::Cut, value: bool) -> Result<(), String> {
         approve(
             &self.state,
@@ -301,6 +312,169 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
     (summary(state, &item).unwrap(), files)
 }
 
+fn assert_sidx(index: &[u8], scale: u32, fragment_sizes: &[usize]) {
+    assert_eq!(index.len(), 32 + 12 * fragment_sizes.len());
+    assert_eq!(index[..4], (index.len() as u32).to_be_bytes());
+    assert_eq!(&index[4..8], b"sidx");
+    assert_eq!(index[8], 0);
+    assert_eq!(index[12..16], 1u32.to_be_bytes());
+    assert_eq!(index[16..20], scale.to_be_bytes());
+    assert_eq!(index[30..32], (fragment_sizes.len() as u16).to_be_bytes());
+    for (entry, &size) in index[32..].as_chunks::<12>().0.iter().zip(fragment_sizes) {
+        assert_eq!(entry[..4], (size as u32).to_be_bytes());
+    }
+}
+
+fn words(name: &[u8; 4], values: &[u32]) -> Vec<u8> {
+    atom(
+        name,
+        &values
+            .iter()
+            .flat_map(|v| v.to_be_bytes())
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn preview_uses_the_track_clock_when_the_last_sample_run_is_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("track.mp4");
+    let sidecar = temp.path().join("index.json");
+    let header = atom(b"trak", &atom(b"mdia", &words(b"mdhd", &[0, 0, 0, 44_100])));
+    let fragment = |start| {
+        [
+            atom(b"moof", &atom(b"traf", &words(b"tfdt", &[0, start]))),
+            atom(b"mdat", b"audio"),
+        ]
+        .concat()
+    };
+    // tfdt starts a fraction of a millisecond after zero. No trun is
+    // available, so the last reference must end at the 100 ms selection.
+    let first = fragment(1);
+    let second = fragment(1025);
+    let init = [atom(b"ftyp", b"test"), atom(b"moov", &header)].concat();
+    let track = [&init[..], &first, &second].concat();
+    let size = track.len() as u64;
+    fs::write(&file, &track).unwrap();
+    let (_, json) = fragments::Index::build(&file, false, |_| Ok(())).unwrap();
+    fs::write(&sidecar, &json).unwrap();
+    let index = fragments::Index::load(&sidecar, &digest(&json), size).unwrap();
+    let timing = index.timing(&file, size).unwrap();
+    assert!(timing.is_none());
+    let local = index.preview_index(size, false, 100, timing).unwrap();
+    assert_sidx(&local.bytes, 44_100, &[first.len(), second.len()]);
+    assert_eq!(local.bytes[20..24], 1u32.to_be_bytes());
+    assert_eq!(local.bytes[36..40], 1024u32.to_be_bytes());
+    assert_eq!(local.bytes[48..52], 3385u32.to_be_bytes());
+}
+
+#[test]
+fn index_preserves_fractional_endpoints_and_groups_a_dependent_tail() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("track.mp4");
+    let sidecar = temp.path().join("index.json");
+    let header = atom(b"trak", &atom(b"mdia", &words(b"mdhd", &[0, 0, 0, 90_000])));
+    let init = [
+        atom(b"ftyp", b"test"),
+        atom(b"moov", &[header, atom(b"avcC", &[1, 77, 64, 31])].concat()),
+    ]
+    .concat();
+    let fragment = |start, nal| {
+        let traf = [
+            words(b"tfdt", &[0, start]),
+            words(b"tfhd", &[8, 1, 3003]),
+            words(b"trun", &[0, 1]),
+        ]
+        .concat();
+        [
+            atom(b"moof", &atom(b"traf", &traf)),
+            atom(b"mdat", &[0, 0, 0, 1, nal]),
+        ]
+        .concat()
+    };
+    let first = fragment(0, 0x65);
+    let second = fragment(3003, 0x65);
+    let tail = fragment(6006, 0x41);
+    let track = [&init[..], &first, &second, &tail].concat();
+    let size = track.len() as u64;
+    fs::write(&file, &track).unwrap();
+    // The normal encoder path must still reject the trial's Main profile.
+    assert!(fragments::Index::build(&file, true, |_| Ok(())).is_err());
+    let build = || fragments::Index::index_track(&file, true, Some("4D401F"), |_| Ok(()));
+    let (hash, json) = build().unwrap();
+    assert_eq!(hash, digest(&track));
+    fs::write(&sidecar, &json).unwrap();
+    let index = fragments::Index::load(&sidecar, &digest(&json), size).unwrap();
+    assert_eq!(index.times(), vec![0, 33]);
+    assert_eq!(
+        index.read(&file, size, 2).unwrap(),
+        [second.clone(), tail.clone()].concat()
+    );
+    let timing = index.timing(&file, size).unwrap().unwrap();
+    assert_eq!(timing.bounds_ms(), (67, 101));
+    let local = index.preview_index(size, true, 120, Some(timing)).unwrap();
+    assert_sidx(
+        &local.bytes,
+        90_000,
+        &[first.len(), second.len() + tail.len()],
+    );
+    assert_eq!(local.bytes[36..40], 3003u32.to_be_bytes());
+    assert_eq!(local.bytes[48..52], 6006u32.to_be_bytes());
+    for malformed in [
+        vec![fragment(0, 0x41)],
+        vec![fragment(0, 0x06)],
+        vec![first.clone(), fragment(6006, 0x65)],
+    ] {
+        fs::write(&file, [&init[..], &malformed.concat()].concat()).unwrap();
+        assert!(build().is_err());
+    }
+}
+
+#[test]
+fn local_cut_ranges_include_the_seek_index_without_reenabling_a_private_copy() {
+    let c = Campaign::new();
+    let (clip, files) = test_cut(&c.state);
+    c.set_approval(&clip.id, &clip.cuts[0], false).unwrap();
+    let cut = &c.clip(&clip.id).cuts[0];
+    assert!(!cut.approved);
+    let original = fs::read(files.media(false)).unwrap();
+    let request = |range: &str| {
+        let req = tauri::http::Request::builder()
+            .uri(format!(
+                "http://sceneclip.localhost/{}.{}.{}.{}.audio",
+                c.campaign_id, clip.id, cut.id, cut.revision
+            ))
+            .header("Range", range)
+            .body(vec![])
+            .unwrap();
+        crate::scene_media::response(&c.state, &req).unwrap()
+    };
+    // test_cut has a 24-byte init segment and one 44-byte sidx box.
+    let index = request("bytes=24-67").into_body();
+    assert_sidx(&index, 48_000, &[original.len() - 24]);
+    assert!(resolve(&c.state, &clip.id, &cut.id, false).is_err());
+    let local = [&original[..24], &index, &original[24..]].concat();
+    assert_eq!(request("bytes=0-67").body(), &local[..68]);
+    for (range, expected) in [
+        ("bytes=22-26", &local[22..27]),
+        ("bytes=65-70", &local[65..71]),
+        ("bytes=-7", &local[local.len() - 7..]),
+        ("bytes=0-", &local[..]),
+    ] {
+        let response = request(range);
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.body(), expected);
+    }
+    let last = local.len() - 1;
+    assert_eq!(
+        request("bytes=-7").headers()["content-range"],
+        format!("bytes {}-{last}/{}", last - 6, local.len())
+    );
+    assert!(!c.clip(&clip.id).cuts[0].approved);
+    assert!(resolve(&c.state, &clip.id, &cut.id, false).is_err());
+    assert_eq!(fs::read(files.media(false)).unwrap(), original);
+}
+
 #[test]
 fn cancelling_playback_index_stops_between_fragments() {
     let c = Campaign::new();
@@ -542,10 +716,13 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
             },
         );
         assert!(last >= stop.min(99));
+        if (95..=99).contains(&stop) {
+            assert_eq!(last, stop, "skipped preparation stage");
+        }
         result
     };
-    // Snapshot, both running encoders, final index and the publication gate.
-    for stop in [0, 10, 30, 95, 99] {
+    // Snapshot, both encoders, indexing, poster, source check and publication.
+    for stop in [0, 10, 30, 95, 96, 97, 98, 99] {
         assert_eq!(copy(stop).unwrap_err(), "cancelled");
         assert!(c.clip(&clip.id).cuts.is_empty());
     }
@@ -554,20 +731,61 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
     assert_eq!(result["id"], cut.id);
     assert_eq!(result["approved"], true);
     assert!(cut.approved);
+    let picture = c.preview_bytes(&clip.id, cut, "video");
+    let sound = c.preview_bytes(&clip.id, cut, "audio");
     let (poster, _) = poster(&c.state, &clip.id, &cut.id).unwrap();
     assert!(media::decode(&poster).unwrap().to_rgb8().get_pixel(32, 32)[2] > 220);
-    for video in [true, false] {
+    for (video, local) in [(true, picture), (false, sound)] {
         let stream = resolve(&c.state, &clip.id, &cut.id, video).unwrap();
         assert_eq!(stream.duration_ms, 1500);
+        let (last, end) = stream.sample_bounds_ms.unwrap();
+        assert!(last < end);
+        if video {
+            assert_eq!((last, end), (1467, 1500));
+        } else {
+            assert!((1500..=1550).contains(&end));
+        }
         assert_eq!(stream.times.len(), 2, "video={video} {:?}", stream.times);
         let mut bytes = vec![];
+        let mut sizes = vec![];
         for index in 0..=stream.times.len() {
-            bytes.extend(stream.segment(&c.state, index).unwrap());
+            let part = stream.segment(&c.state, index).unwrap();
+            sizes.push(part.len());
+            bytes.extend(part);
         }
+        let init = sizes[0];
+        let index_end = init + 32 + 12 * stream.times.len();
+        let scale = if video { 90_000 } else { 48_000 };
+        assert_sidx(&local[init..index_end], scale, &sizes[1..]);
+        assert_eq!(local[..init], bytes[..init]);
+        assert_eq!(local[index_end..], bytes[init..]);
         let file = Files::new(&c.root, &clip.id, &cut.id, false)
             .unwrap()
             .media(video);
         assert_eq!(bytes, fs::read(&file).unwrap());
+        // Remove optional timing fields to simulate an old sidecar. A cold
+        // open must recover the same endpoints without regenerating media.
+        let files = Files::new(&c.root, &clip.id, &cut.id, false).unwrap();
+        let mut legacy: Vec<Value> =
+            serde_json::from_slice(&fs::read(files.index(video)).unwrap()).unwrap();
+        for part in &mut legacy {
+            let part = part.as_object_mut().unwrap();
+            part.remove("ticks");
+            part.remove("timing");
+            part.remove("scale");
+        }
+        let body = serde_json::to_vec(&legacy).unwrap();
+        let path = c.dir.path().join("legacy.json");
+        fs::write(&path, &body).unwrap();
+        let index = fragments::Index::load(&path, &digest(&body), bytes.len() as u64).unwrap();
+        assert_eq!(
+            index
+                .timing(&file, bytes.len() as u64)
+                .unwrap()
+                .unwrap()
+                .bounds_ms(),
+            (last, end)
+        );
         assert!(!bytes.windows(11).any(|w| w == b"PRIVATE_TAG"));
         assert!(
             !bytes

@@ -142,9 +142,41 @@ struct Checked {
     digest: String,
 }
 
+struct CachedIndex {
+    source: PathBuf,
+    revision: String,
+    video: bool,
+    derived: Arc<DerivedIndex>,
+}
+
+// Keep only the derived timing and desktop seek table. LAN playback must
+// still verify its sidecar and each requested fragment against the record.
+#[derive(Default)]
+struct DerivedIndex {
+    timing: std::sync::OnceLock<Option<fragments::Timing>>,
+    #[cfg(desktop)]
+    header: Mutex<Option<Arc<fragments::PreviewIndex>>>,
+}
+
+impl DerivedIndex {
+    fn timing(
+        &self,
+        index: &fragments::Index,
+        media: &Path,
+        size: u64,
+    ) -> Result<Option<fragments::Timing>, String> {
+        if let Some(value) = self.timing.get() {
+            return Ok(*value);
+        }
+        let value = index.timing(media, size)?;
+        Ok(*self.timing.get_or_init(|| value))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Checks {
     verified: Mutex<HashMap<PathBuf, Checked>>,
+    indexes: Mutex<std::collections::VecDeque<CachedIndex>>,
 }
 
 impl Checks {
@@ -152,6 +184,68 @@ impl Checks {
         if let Ok(mut entries) = self.verified.lock() {
             entries.retain(|_, e| paths.contains(&e.owner));
         }
+        if let Ok(mut entries) = self.indexes.lock() {
+            entries.retain(|e| paths.contains(&e.source));
+        }
+    }
+
+    // Every request passes load(Deliver) first. Its revision binds the
+    // cut, source and output fingerprints. Never hold this lock for I/O.
+    fn derived_index(
+        &self,
+        source: &Path,
+        revision: &str,
+        video: bool,
+    ) -> Result<Arc<DerivedIndex>, String> {
+        let mut entries = self.indexes.lock().map_err(error)?;
+        if let Some(pos) = entries
+            .iter()
+            .position(|e| e.source == source && e.revision == revision && e.video == video)
+        {
+            let entry = entries.remove(pos).ok_or(CHANGED)?;
+            let derived = entry.derived.clone();
+            entries.push_back(entry);
+            return Ok(derived);
+        }
+        // A four-hour table is under 174 KiB. Bound memory across scenes.
+        if entries.len() >= 32 {
+            entries.pop_front();
+        }
+        let derived = Arc::new(DerivedIndex::default());
+        entries.push_back(CachedIndex {
+            source: source.to_owned(),
+            revision: revision.to_owned(),
+            video,
+            derived: derived.clone(),
+        });
+        Ok(derived)
+    }
+
+    #[cfg(desktop)]
+    pub(super) fn preview_index(
+        &self,
+        source: &Path,
+        data: &Loaded,
+        video: bool,
+        output: &Output,
+    ) -> Result<Arc<fragments::PreviewIndex>, String> {
+        let derived = self.derived_index(source, &data.cut.revision, video)?;
+        // Coalesce simultaneous cold range requests for this track alone.
+        let mut cached = derived.header.lock().map_err(error)?;
+        if let Some(header) = cached.as_ref() {
+            return Ok(header.clone());
+        }
+        let size = output.media.size;
+        let index = fragments::Index::load(&data.files.index(video), &output.index.sha256, size)?;
+        let timing = derived.timing(&index, &data.files.media(video), size)?;
+        let header = Arc::new(index.preview_index(
+            size,
+            video,
+            data.cut.end_ms - data.cut.start_ms,
+            timing,
+        )?);
+        *cached = Some(header.clone());
+        Ok(header)
     }
 
     pub(super) fn matches(
@@ -225,6 +319,28 @@ impl Checks {
         );
         Ok(matches)
     }
+}
+
+#[test]
+fn derived_indexes_are_bounded_and_isolated_by_source_revision_and_track() {
+    let checks = Checks::default();
+    let source = Path::new("clip.mp4");
+    let get = |revision: &str, video| checks.derived_index(source, revision, video).unwrap();
+    let audio = get("first", false);
+    assert!(Arc::ptr_eq(&audio, &get("first", false)));
+    assert!(!Arc::ptr_eq(&audio, &get("first", true)));
+    assert!(!Arc::ptr_eq(&audio, &get("second", false)));
+    let other = checks
+        .derived_index(Path::new("other.mp4"), "first", false)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&audio, &other));
+    for n in 0..32 {
+        get(&n.to_string(), true);
+    }
+    let fresh = get("first", false);
+    assert!(!Arc::ptr_eq(&audio, &fresh));
+    checks.retain(&HashSet::new());
+    assert!(!Arc::ptr_eq(&fresh, &get("first", false)));
 }
 
 pub(super) struct Loaded {
@@ -391,6 +507,7 @@ pub(super) fn list(state: &AppState, item: &media::Original) -> Result<Vec<Cut>,
 pub(crate) struct Stream {
     pub mime: String,
     pub duration_ms: u64,
+    pub sample_bounds_ms: Option<(u64, u64)>,
     pub times: Vec<u64>,
     pub revision: String,
     root: PathBuf,
@@ -431,6 +548,11 @@ pub(crate) fn resolve(
     Ok(Stream {
         mime: mime.to_owned(),
         duration_ms: data.cut.end_ms - data.cut.start_ms,
+        sample_bounds_ms: state
+            .clip_checks
+            .derived_index(&item.path, &data.cut.revision, video)?
+            .timing(&index, &data.files.media(video), output.media.size)?
+            .map(|t| t.bounds_ms()),
         times: index.times(),
         revision: data.cut.revision,
         root,

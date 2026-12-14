@@ -117,10 +117,13 @@ Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. Th
 
 ### Prepare a playback copy
 
+You can play an original privately as soon as you import it. For screens, Campaign Forge makes a seekable copy of just the selected range. It removes private metadata, keeps picture and sound separate and encodes H.264 Baseline for the screen player. Even an H.264 download can need conversion. Shorter selections take less time to prepare.
+
 Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.
 
-In **Media**, select a recording and choose **Prepare for scenes**. Once conversion and file checks finish, you can use the copy immediately. The original stays private and nothing plays on a TV until you choose **Show**. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
+In **Media**, select a recording and choose **Prepare for scenes**. Media shows the current step and elapsed time. Once conversion and file checks finish, you can use the copy immediately. The original stays private and nothing plays on a TV until you choose **Show**. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
 
+- Under **Prepare another copy**, choose **Preview existing copy** if the trim and soundtrack match. This opens the saved copy immediately and leaves its screen access unchanged.
 - To use part of a recording, open **Trim audio** or **Trim & soundtrack**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours. For MP4, choose **Silent video** or one soundtrack.
 - **Preview copy** is optional. A TV can receive the background video on its own, so keep anything private out of the cut even if a map or caption covers it.
 - Under **Manage copy**, **Revoke screen access** interrupts affected presentations. Use **Enable for scenes** to restore access to an unchanged copy or make an older private copy available.

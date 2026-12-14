@@ -129,20 +129,93 @@ async function checkYouTubeImport({ page, open, button }) {
   );
 }
 
+async function checkPreparationStage(page, dialog, percent, label) {
+  await page.evaluate((n) => window.preparationProgress(n), percent);
+  await dialog.getByText(label, { exact: true }).waitFor();
+}
+
 async function checkMediaRefresh({ page, open, button }) {
   await open(1280, "media");
   const dialog = page.getByRole("dialog", { name: "Media" });
   await button("Media · 1").click();
-  await page.evaluate(() => window.pickedFiles.push("river.mp3"));
+  await page.evaluate(() => {
+    window.pickedFiles.push("river.mp3");
+    window.holdPreparation = true;
+  });
   await button("Import files", dialog).click();
   await button("Prepare for scenes", dialog).click();
+  await dialog.getByText("Checking original…").waitFor();
+  await dialog.getByText(/\d+:\d\d elapsed/).waitFor();
+  await checkPreparationStage(page, dialog, 35, "Encoding audio…");
+  await checkPreparationStage(page, dialog, 95, "Checking audio…");
+  await checkPreparationStage(page, dialog, 98, "Verifying original…");
+  await checkPreparationStage(page, dialog, 99, "Saving playback copy…");
+  await page.evaluate(() => {
+    window.holdPreparation = false;
+    window.finishPreparation();
+  });
   const previewCopy = button("Preview copy", dialog);
   await previewCopy.waitFor();
+  await dialog.getByText(/Prepared in \d+:\d\d/).waitFor();
   const previous = await page.evaluate(
     () => window.clips.find((c) => c.id === "river").cuts[0].id,
   );
-  await dialog.getByText("Prepare another copy").click();
-  await dialog.locator("summary").filter({ hasText: "Trim audio" }).click();
+  const review = dialog.getByLabel("Preview prepared audio");
+  assert.equal(await review.count(), 0);
+  await previewCopy.click();
+  // A GM can spend any amount of time reading the controls after preload.
+  // Metadata must be measured before Play and startup only after that click.
+  await page.waitForFunction(
+    () =>
+      performance.getEntriesByName("Playback preview metadata · audio").length,
+  );
+  const timings = await review.evaluate(async (el) => {
+    const starts = () =>
+      performance.getEntriesByName("Playback preview start · audio");
+    const metadata = performance.getEntriesByName(
+      "Playback preview metadata · audio",
+    )[0];
+    const before = starts().length;
+    el.muted = true;
+    const clicked = performance.now();
+    await el.play();
+    const entry = starts()[0];
+    // Playing can fire again after a seek or a cancelled attempt.
+    el.dispatchEvent(new Event("playing"));
+    el.dispatchEvent(new Event("play"));
+    el.dispatchEvent(new Event("pause"));
+    el.dispatchEvent(new Event("playing"));
+    return {
+      stages: performance.getEntriesByName("Playback preparation")[0]?.detail,
+      before,
+      clicked,
+      metadata: metadata.toJSON(),
+      startup: entry?.toJSON(),
+      unchanged: starts().length === 1 && starts()[0] === entry,
+    };
+  });
+  assert.deepEqual(Object.keys(timings.stages), [
+    "Checking original",
+    "Encoding audio",
+    "Checking audio",
+    "Verifying original",
+    "Saving playback copy",
+  ]);
+  assert.ok(Object.values(timings.stages).every((ms) => ms >= 0));
+  assert.equal(timings.before, 0);
+  assert.ok(timings.metadata.duration >= 0);
+  assert.ok(
+    timings.metadata.startTime + timings.metadata.duration <= timings.clicked,
+  );
+  assert.ok(timings.startup.startTime >= timings.clicked);
+  assert.ok(timings.startup.duration >= 0);
+  assert.ok(timings.unchanged);
+  await button("Hide preview", dialog).click();
+  const another = dialog.getByText("Prepare another copy", { exact: true });
+  const trim = dialog.locator("summary").filter({ hasText: "Trim audio" });
+  await another.click();
+  if (!(await dialog.getByLabel("Start in seconds").isVisible()))
+    await trim.click();
   await dialog.getByLabel("Start in seconds").fill("0.1");
   await page.evaluate(() => (window.holdList = true));
   await button("Prepare for scenes", dialog).click();
@@ -150,11 +223,40 @@ async function checkMediaRefresh({ page, open, button }) {
   // While the fresh library is delayed the old copy must not be offered.
   await button("Refresh media", dialog).waitFor();
   assert.equal(await previewCopy.count(), 0);
-  await page.evaluate(() => window.finishList());
+  await page.evaluate(() => {
+    // An edited record may still have intact files. Its stale approval
+    // must not hide a valid match later in the list.
+    const cuts = window.clips.find((c) => c.id === "river").cuts;
+    cuts.unshift({
+      ...cuts[0],
+      id: crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+      status: "settingsChanged",
+      previousApproval: true,
+      approved: false,
+    });
+    window.finishList();
+  });
   await previewCopy.waitFor();
   const copies = dialog.getByLabel("Playback copy");
   assert.notEqual(await copies.inputValue(), previous);
   assert.match(await copies.locator(":checked").innerText(), /Ready/);
+  // An exact match opens the original prepared copy without encoding again.
+  await another.click();
+  if (!(await dialog.getByLabel("Start in seconds").isVisible()))
+    await trim.click();
+  await dialog.getByLabel("Start in seconds").fill("0");
+  const existing = button("Preview existing copy", dialog);
+  await existing.click();
+  await review.waitFor();
+  assert.equal(await copies.inputValue(), previous);
+  assert.equal(await copies.locator("option").count(), 3);
+  assert.equal(
+    await page.evaluate(
+      () => performance.getEntriesByName("Playback preparation").length,
+    ),
+    1,
+  );
   await button("Close", dialog).click();
 
   // Revoking the automatically selected take must not switch to a different
@@ -169,6 +271,13 @@ async function checkMediaRefresh({ page, open, button }) {
   await button("Revoke screen access", dialog).click();
   await button("Enable for scenes", dialog).waitFor();
   assert.equal(await copies.inputValue(), pinned);
+  assert.equal(await button("Add music", dialog).count(), 0);
+  // Reopening a revoked take must not restore scene access.
+  await another.click();
+  await existing.click();
+  await review.waitFor();
+  assert.equal(await copies.inputValue(), pinned);
+  assert.ok(await button("Enable for scenes", dialog).isVisible());
   assert.equal(await button("Add music", dialog).count(), 0);
   await button("Close", dialog).click();
   await button("Close", picker).click();
@@ -253,10 +362,14 @@ async function checkBackgroundMedia({ page, open, button }) {
   assert.equal(await endTime.inputValue(), "10800");
   await dialog.getByLabel("Soundtrack").selectOption("1");
   await button("Prepare for scenes", dialog).click();
-  await dialog.getByText("Preparing playback copy…").waitFor();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 10, "Encoding audio…");
+  await checkPreparationStage(page, dialog, 26, "Checking audio…");
+  await checkPreparationStage(page, dialog, 30, "Encoding video…");
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing while importing");
-  await button("Preparing · 35%").click();
+  await button("Preparing · 30%").click();
+  await checkPreparationStage(page, dialog, 95, "Checking video…");
   await button("Cancel preparation", dialog).click();
   await dialog.getByText("Preparation cancelled").waitFor();
   assert.equal(await dialog.getByLabel("Playback copy").count(), 0);
@@ -266,7 +379,13 @@ async function checkBackgroundMedia({ page, open, button }) {
   );
   assert.equal(await dialog.getByLabel("Start in seconds").inputValue(), "900");
   assert.equal(await dialog.getByLabel("Soundtrack").inputValue(), "1");
+  await dialog.getByLabel("Soundtrack").selectOption("-1");
   await button("Prepare for scenes", dialog).click();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 10, "Encoding video…");
+  await checkPreparationStage(page, dialog, 97, "Creating poster…");
+  await checkPreparationStage(page, dialog, 98, "Verifying original…");
+  await checkPreparationStage(page, dialog, 99, "Saving playback copy…");
   await button("Run in background", dialog).click();
   await title.fill("Editing during preparation");
   await page.evaluate(() => window.finishPreparation());
@@ -277,6 +396,28 @@ async function checkBackgroundMedia({ page, open, button }) {
     /Ready for scenes/,
   );
   assert.equal(await dialog.locator("video").count(), 1);
+  await dialog.getByText("Prepare another copy", { exact: true }).click();
+  const existing = button("Preview existing copy", dialog);
+  await existing.click();
+  await dialog.getByLabel("Preview prepared video").waitFor();
+  assert.equal(await dialog.getByLabel("Playback copy").count(), 0);
+  await button("Hide preview", dialog).click();
+  if (!(await dialog.getByLabel("Soundtrack").isVisible()))
+    await dialog
+      .locator("summary")
+      .filter({ hasText: "Trim & soundtrack" })
+      .click();
+  await dialog.getByLabel("Soundtrack").selectOption("1");
+  assert.equal(await existing.count(), 0);
+  await dialog.getByLabel("Soundtrack").selectOption("-1");
+  await existing.waitFor();
+  await page.evaluate(() => {
+    window.clips.find((c) => c.id === "three-hours").cuts[0].status = "changed";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await dialog.getByText(/The original or playback copy changed/).waitFor();
+  assert.equal(await existing.count(), 0);
+  assert.ok(await button("Prepare for scenes", dialog).isEnabled());
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing during preparation");
 

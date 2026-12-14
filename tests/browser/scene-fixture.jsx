@@ -117,11 +117,11 @@ if (params.has("media")) {
       const { id, revision, startMs, endMs, audioTrack } = args.request;
       const clip = clips.find((c) => c.id === id && c.revision === revision);
       if (!clip) throw Error("Stale clip");
-      if (clip.durationMs === 10_800_000) {
+      if (clip.durationMs === 10_800_000 || window.holdPreparation) {
         await new Promise((resolve, reject) => {
           pending = { job: args.job, reject };
           window.finishPreparation = resolve;
-          args.progress.onmessage(35);
+          window.preparationProgress = (n) => args.progress.onmessage(n);
         });
         pending = undefined;
       }

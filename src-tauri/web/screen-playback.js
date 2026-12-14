@@ -21,25 +21,45 @@ export function trackPosition(program, track, now) {
   const loopStart = track.loopStartMs ?? 0;
   if (track.loop && at >= loopEnd && loopStart < loopEnd)
     at = loopStart + ((at - loopEnd) % (loopEnd - loopStart));
+  // Loop, end actions and fades belong to the shared selection. Only the
+  // decoder's seek position is limited to the samples in this track.
+  const position = at;
   const finished = !manual && at >= track.durationMs;
   const video = track.video;
   if (video && (manual || (finished && video.end === "poster")))
     at = video.posterMs;
-  // Seeking past the last sample can turn the final frame into black.
-  at = Math.min(at, Math.max(0, track.durationMs - 20));
+  const last = track.lastSampleMs;
+  const known = Number.isSafeInteger(last) && last >= 0;
+  const limit = known
+    ? Math.min(last, track.durationMs - 1)
+    : track.durationMs - 20;
+  at = Math.min(at, Math.max(0, limit));
   const waiting =
     !manual && !program.paused && (elapsed < delay || now < program.startMs);
   const playing = !program.paused && !finished && !manual && !waiting;
+  // A seek into the silent tail must not replay the final AAC packet.
+  const audioEnded =
+    !video &&
+    known &&
+    Number.isSafeInteger(track.mediaEndMs) &&
+    track.mediaEndMs > last &&
+    position >= track.mediaEndMs;
   let gain = 1;
   if (track.fadeInMs)
     gain = Math.min(gain, Math.max(0, elapsed - delay) / track.fadeInMs);
   if (track.fadeOutMs && !track.loop)
-    gain = Math.min(gain, (track.durationMs - at) / rate / track.fadeOutMs);
+    gain = Math.min(
+      gain,
+      Math.max(0, track.durationMs - position) / rate / track.fadeOutMs,
+    );
   return {
     at,
     playing,
     waiting,
     finished,
+    // Keep the final picture still if the soundtrack outlasts the video.
+    holdFrame: !!video && known && at === limit,
+    audioEnded,
     manual,
     gain,
     hidden: finished && video?.end === "blank",
@@ -150,7 +170,10 @@ function createChannel(window, program, track, load, context, fail) {
         track,
         pending ? program.startMs : now,
       );
-      const { at } = cursor;
+      // There is no packet to seek to in a silent tail. A new decoder
+      // still needs its muted autoplay probe, which can use the start.
+      const silentTail = cursor.audioEnded && checked;
+      const at = cursor.audioEnded && !checked ? 0 : cursor.at;
       const start = track.triggerMs ?? program.startMs;
       const jump =
         lastPosition == null ||
@@ -159,13 +182,14 @@ function createChannel(window, program, track, load, context, fail) {
         at - lastPosition > 500;
       lastPosition = at;
       previousStart = start;
-      stream.seek(at);
+      if (!silentTail) stream.seek(at, track);
       if (track.video) player.hidden = !!cursor.hidden;
       if (blocked) return "blocked";
       // A new seek can cancel the fragment needed by a previous one. In
       // that case the decoder will never finish the old seek on its own.
       const drift = at - player.currentTime * 1000;
-      const playing = !pending && cursor.playing;
+      const playing =
+        !pending && cursor.playing && !cursor.holdFrame && !cursor.audioEnded;
       // A seek may take several ticks to decode. Quiet and pause the old
       // position immediately, including during that buffering interval.
       if (!playing && checked && !player.paused) player.pause();
@@ -180,16 +204,41 @@ function createChannel(window, program, track, load, context, fail) {
           previousPan = track.pan;
         }
       }
+      if (silentTail) {
+        if (pending) return "ready";
+        if (program.paused) return "paused";
+        return cursor.finished ? "finished" : "playing";
+      }
+      // Freeze a frame that's already visible without decoding its entire
+      // keyframe group again. A real jump still needs to land on it.
+      const onFinalFrame =
+        cursor.holdFrame &&
+        drift <= 1 &&
+        player.currentTime * 1000 < track.mediaEndMs;
+      const seekFinalFrame =
+        cursor.holdFrame &&
+        !onFinalFrame &&
+        requestedSeek !== at &&
+        Math.abs(drift) > 1;
+      const outOfSync =
+        Math.abs(drift) > (jump || !playing ? 25 : 180) &&
+        (jump || requestedSeek == null || Math.abs(requestedSeek - at) > 100);
       if (
         player.readyState >= 1 &&
         (jump || (!player.seeking && !starting)) &&
-        Math.abs(drift) > (jump || !playing ? 25 : 180) &&
-        (jump || requestedSeek == null || Math.abs(requestedSeek - at) > 100)
+        (seekFinalFrame || (!onFinalFrame && outOfSync))
       ) {
         requestedSeek = at;
         player.currentTime = at / 1000;
       }
-      if (player.readyState < 2 || player.seeking) return "buffering";
+      // A MIME probe only admits a proposal. Wait for current data and
+      // valid video dimensions before the host can commit the switch.
+      if (
+        player.readyState < 2 ||
+        player.seeking ||
+        (video && !(player.videoWidth > 0 && player.videoHeight > 0))
+      )
+        return "buffering";
       if (!checked) {
         if (context && context.state !== "running") {
           blocked = true;
@@ -201,6 +250,7 @@ function createChannel(window, program, track, load, context, fail) {
       if (pending) return "ready";
       if (!playing) {
         if (program.paused) return "paused";
+        if (cursor.playing) return "playing";
         return cursor.finished ? "finished" : "ready";
       }
       // Correct small drift gradually, reserving visible seeks for large
@@ -240,7 +290,10 @@ export function createPlayback(window, post) {
   const supported = (type) =>
     !!(URL?.createObjectURL && MediaSource?.isTypeSupported?.(type));
   const audio = supported('audio/mp4; codecs="mp4a.40.2"');
+  // The original wire flag means Baseline level 4.0, including for older
+  // hosts. Never infer support for one profile from the other.
   const video = supported('video/mp4; codecs="avc1.42C028"');
+  const avcMain31 = supported('video/mp4; codecs="avc1.4D401F"');
   let context, token, current, pending, tail, visible, canvas, held;
   let needsGesture = false;
   let clock = 0,
@@ -503,10 +556,11 @@ export function createPlayback(window, post) {
       enable.removeEventListener("click", unlock);
     },
     report() {
-      if (!audio && !video) return undefined;
+      if (!audio && !video && !avcMain31) return undefined;
       return {
         audio,
         video,
+        ...(avcMain31 && { avcMain31 }),
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),
