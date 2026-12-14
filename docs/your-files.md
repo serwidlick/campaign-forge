@@ -59,20 +59,22 @@ Cheap ale, good gossip, never ask about the cellar.
 
 The part between the `---` lines is YAML frontmatter. Keys the app knows:
 
-| Key                                                                         | On        | Meaning                                                                              |
-| --------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------ |
-| `id`, `type`, `name`                                                        | all       | Identity. Never edit `id`.                                                           |
-| `tags`                                                                      | all       | List of strings.                                                                     |
-| `shared`                                                                    | all       | `true` makes the element visible to players.                                         |
-| `portrait`                                                                  | all       | Path of the picture under `assets/images/`.                                          |
-| `sheet`                                                                     | character | The D&D 5e sheet: role, class, level, abilities, ac, hp, saves, skills.              |
-| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                     | session   | See [sessions](sessions-and-journals.md).                                            |
-| `status`                                                                    | arc       | `active` or `complete`.                                                              |
-| `status`, `round`, `turn`, `combatants`                                     | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions. |
-| `when`, `until`                                                             | event     | In-world dates `{ year, month, day }`.                                               |
-| `date`, `worldDate`, `scope`                                                | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session. |
-| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.               |
-| `file`, `fileName`, `fileBytes`                                             | document  | The PDF under `assets/docs/`.                                                        |
+| Key                                                                         | On        | Meaning                                                                                              |
+| --------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| `id`, `type`, `name`                                                        | all       | Identity. Never edit `id`.                                                                           |
+| `tags`                                                                      | all       | List of strings.                                                                                     |
+| `shared`                                                                    | all       | `true` shares the element with its audience.                                                         |
+| `audience`                                                                  | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
+| `portrait`                                                                  | all       | Path of the picture under `assets/images/`.                                                          |
+| `role`, `sheet`                                                             | character | PC or NPC role and the D&D 5e character sheet.                                                       |
+| `statblock`                                                                 | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
+| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                     | session   | See [sessions](sessions-and-journals.md).                                                            |
+| `status`                                                                    | arc       | `active` or `complete`.                                                                              |
+| `status`, `round`, `turn`, `combatants`                                     | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                 |
+| `when`, `until`                                                             | event     | In-world dates `{ year, month, day }`.                                                               |
+| `date`, `worldDate`, `scope`                                                | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
+| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
+| `file`, `fileName`, `fileBytes`                                             | document  | The PDF under `assets/docs/`.                                                                        |
 
 Unknown keys are preserved, so other tools can add their own.
 
@@ -94,7 +96,9 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 
 On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
 
-Keep this archive private. It includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+
+To give players a handout today, [share the relevant page at the table](playing-at-the-table.md#what-players-see). The [export plan](plans/campaign-and-handout-exports.md) describes proposed print, PDF and offline HTML options for public material.
 
 To restore, extract the ZIP to a **new, empty folder**. From the welcome screen, open the folder containing `campaign.json`. Check your notes and assets there before replacing any files in the original. To recover one overwritten note, you can copy its text from the extracted Markdown file.
 
@@ -104,4 +108,6 @@ You can keep the campaign folder in Dropbox, OneDrive, iCloud Drive or Google Dr
 
 ## Editing files by hand
 
-Go ahead. The app reads the file again when it is selected and after the assistant edits it. If you edit a file while it is open in the editor, reselect it to see the change. Keep the frontmatter valid YAML and keep the `id`.
+The app watches the campaign folder for changes to Markdown files. Keep the frontmatter valid YAML and preserve each `id`. If an open page changes elsewhere while you are editing it, the app can pause saving and show a conflict.
+
+Copy any text you need from both versions before choosing. **Load their version** takes the version on disk and discards your pending edits. **Keep mine** writes your edits over the other version. Neither choice merges the two.

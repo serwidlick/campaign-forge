@@ -1,0 +1,39 @@
+# Campaign Forge feature plans
+
+The [roadmap](../../ROADMAP.md) tracks progress on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097). For step-by-step instructions, use the [campaign guide](../README.md). Installed versions may differ.
+
+## Feature plans
+
+| Plan                                                            | Status on development                                                                              | Next work                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them. | Verify live updates and recovery on physical TVs with different resolutions.                           |
+| [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                   | Open a scene from a session beat or the command palette. Add protected map reveals after the fog work. |
+| [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                       | Protect drafts during navigation, then add Ctrl+K or Cmd+K, side-column navigation and GM commands.    |
+| [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                               | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder.       |
+| [Map fog of war](map-fog-of-war.md)                             | Proposed. Sharing a map can reveal the whole base image.                                           | Mask pixels on the host and filter annotations before adding reveal tools to screens and exports.      |
+
+## Delivery order
+
+1. **Verify current presentation.** Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.
+2. **Protect drafts before adding shortcuts.** Check failed reads, pane changes and unsaved work. The palette can then open [screen controls](screen-mode.md#available-on-development) or a saved scene in **Prepare** without publishing anything.
+3. **Reuse the public renderer for exports.** Start with handouts, comparing private previews to the public output with hosting turned off. This work can proceed independently of the palette.
+4. **Protect maps before revealing them.** Complete [roadmap item 6](../../ROADMAP.md#foundations) and verify older hosts cannot disclose protected originals. Enable [host-rendered fog](map-fog-of-war.md) for players, direct presentation, scenes and exports only after each output passes its privacy tests.
+
+## Public content rules
+
+A shared TV and a file handed to the group have the same audience. Keep [share.rs](../../src-tauri/src/table/share.rs) responsible for deciding what everyone may see. Call it directly with `viewer = None` and use Rust storage for reads. A GM preview may explain omissions privately. Only approved fields and rendered bytes belong in the result.
+
+- **Check identity and audience.** Read all candidate files before the normal index chooses between duplicate IDs. Block ambiguous selections and dependencies. Check each page, child, mention and asset independently. Exclude private pages, author-only notes, named audiences and malformed restrictions.
+- **Parse the original body once.** The [screen handout renderer](../../src-tauri/src/table/share/handout.rs) already parses Markdown. General player sharing still uses the line-based `player_body`, which can mistake a fenced example for a real section or miss an indented closing heading. Recognise real Markdown headings outside code, including valid closing headings. Carry the result through preview and delivery. An absent section means the whole body with a warning. A present section contributes only its contents, even when empty. Block ambiguous boundaries.
+- **Resolve mentions before removing links.** A private name can survive as plain text in general player sharing. Replace the entire mention with neutral text for private, restricted or unresolved targets. A public page omitted by choice may keep its label. Escape text and exclude raw HTML, remote resources, local paths and unapproved fields.
+- **Check the source of each image.** Look for aliases of protected files across all raw elements, even private ones, retained map fields after a kind change and document attachments. Check file identity and digest. Use fresh static images with neutral names, no metadata or extra frames and only permitted pixels. Omit any image that cannot be rendered safely.
+- **Recheck before delivery.** Bind approval to the campaign, GM authority, selected IDs, dependencies, source versions, audiences and image digests. Revalidate on the host before sending or publishing. On mismatch stop, clear the affected presentation and request a new preview.
+
+Use the same test campaign for screens and exports. Include a fenced example before a real `## Players know`, a secret after an indented closing heading, an empty public section, a restricted mention, a malformed audience and a portrait that points to a covered map. Compare transmitted bytes and exported files, then change a permission or image after preview. Neither output may disclose the fixture secrets. A [campaign backup](../your-files.md#backups-and-cloud-drives) must still preserve the originals.
+
+## Existing table design notes
+
+- [LAN connections and live updates](table-communication.md)
+- [Players and presence](table-roster.md)
+- [Table messages](table-messages.md)
+- [Table games](table-games.md)

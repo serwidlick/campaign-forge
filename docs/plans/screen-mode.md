@@ -1,0 +1,87 @@
+# GM-controlled screen mode
+
+**Available on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097) · 14 December 2026 · [Roadmap item 20](../../ROADMAP.md#playing-together) · [Scenes](scenes.md)**
+
+A GM can show a map, picture or clue on one TV while another keeps showing a letter. The [table guide](../playing-at-the-table.md#controlling-tvs-and-projectors) covers the controls. This plan records how the screens work, what to verify and which outputs remain planned.
+
+## Available on development
+
+[PR #60](https://github.com/serwidlick/campaign-forge/pull/60) introduced multi-screen control. [PR #61](https://github.com/serwidlick/campaign-forge/pull/61) added the scene editor, media, live editing and the installed receiver. [PR #62](https://github.com/serwidlick/campaign-forge/pull/62) added layer backgrounds and improved preview, layout and live update handling.
+
+| Address                 | Purpose                                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                     | Players browse shared content. **Show to players** offers a spotlight and leaves TVs alone.                                        |
+| `/gm`                   | An authorised GM can prepare and present from a second device. The hosting computer controls access and delivery.                  |
+| `/screen` or `/screen/` | A browser on the same network displays the approved content. The installed app also offers **Join as screen** on its welcome page. |
+
+- **Pair.** In **Scenes**, choose **Connect a screen**. While hosting, you can also open **Manage screens**. Scan the QR code, open the screen URL or select the table in the installed app. Keep the address scheme, port and any leading zeroes in the six-digit room code. Even a discoverable table requires the code. Check the screen number and matching phrase, then choose **Allow screen** within two minutes. The TV starts blank.
+- **Add screens.** Pair up to eight TVs one at a time. **Add screen** leaves existing displays alone. Pick a numbered TV or **All screens**. Only displays in the reviewed group receive the presentation. A replacement needs separate approval.
+- **Present text.** Choose **Go to scene editor** after pairing. Add a **Text** item for a clue or a **Handout** for a page shared with everyone. When the handout is the only visible item, **Preview as pages** offers plain text. Check the whole-body warning if the public heading is absent. Choose **Show**, then use **Previous** and **Next** in **Manage screens** for each TV. Page counts depend on the display size.
+- **Clear.** **Blank** clears the selected TV and **Blank all** clears every approved TV. Both keep pairings. **Disconnect** ends one pairing. **Replace screen** waits for the old display's clear receipt or permission expiry before reopening that slot. A warning about a possibly frozen TV stays visible until dismissed.
+
+## Show a map or image directly
+
+1. Open a map or a page with a portrait and choose **Show on screen…**. This opens a one-item scene in **Prepare**. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. Presenting requires no saved layout. If nothing is paired, use **Private preview** or **Connect a screen**.
+2. Choose **Arrange** to position the frame. **Fit** shows the whole image and **Fill** crops it. Each layer has a **Solid** or **Transparent** background. The GM can enable **Shared pins, routes and territories** on a public map without fog.
+3. Switch to **Interact** to pan, zoom, reset the view or follow a map location. Following a linked page opens it privately for the GM. A nested map replaces the map in the frame. Framing changes leave the campaign map intact.
+4. Select a numbered screen or **All screens**. Preview the public picture at each destination aspect ratio and check what it will replace. Choose **Show on Screen 2** or **Show on all screens**. TVs fit the same frame and letterbox spare space. A group presentation is confirmed when every selected TV has acknowledged its revision.
+5. To change the view privately, stay in **Prepare**, adjust the map and preview the replacement. For immediate updates choose **Edit live**. Use **Stop live** to keep the last picture on the TV while preparing privately again. **Save scene** keeps the layout for later without assigning a TV.
+
+The [Scenes workspace](scenes.md#run-and-swap-during-play) also supports layered arrangements, swaps, a live pointer and separate drafts for a saved scene and its live copy.
+
+## Screen media library
+
+Campaign maps and portraits use stable element IDs and roles. For loose artwork, choose **Pictures** and **Import picture**. [Rust storage](../../src-tauri/src/storage/scenes/media.rs) assigns a media ID, keeps the original under `assets/screen/` and writes a private record to `screen-media/<id>.md`. The scene stores the ID. Private backups include these files.
+
+- Imports start private. Review the picture and mark it **Available for screens**. Approval binds to the file digest. Replacing the file requires another review even if the name and dimensions match. Removing permission clears affected displays. The library identifies saved scenes that reference a picture before deletion.
+- Campaign sources must be visible to everyone. The host checks aliases and matching file digests across campaign assets, including private and reclassified elements. An imported copy cannot bypass a protected source. Even approved screen artwork and matching copies stay off player download routes.
+- Imports accept static PNG and JPEG files up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. The decoder applies image orientation before cropping. Reject unsupported formats, animation, oversized images and remote sources. Keep rendered frames in memory.
+
+## Rendering and delivery
+
+The [Rust scene renderer](../../src-tauri/src/table/share/scene.rs) handles both single pictures and complete scenes, including offline preparation. Authorisation goes through [share.rs](../../src-tauri/src/table/share.rs). Future outputs must follow the [public content rules](README.md#public-content-rules).
+
+1. Resolve visible dependencies from disk. Include only eligible public annotations. Maps with fog remain blocked until a [verified reveal](map-fog-of-war.md#what-leaves-the-host) can replace the base image safely.
+2. Flatten the visible layers onto an opaque background and encode a fresh PNG. A transparent item reveals lower public layers. Keep hidden pixels, source files, local paths, map geometry, page IDs and GM notes off the TV. Limit each scene to 16 items, each rendered picture to 10 MiB and concurrent host renders to two.
+3. Bind preview approval to the campaign, controller, exact paired devices, revisions, destination dimensions, sources and rendered content. Recheck before **Show**. A failed validation cannot publish a replacement. A preview for one TV cannot authorise a broadcast.
+4. The authenticated poll may carry the approved PNG directly. A receiver can also fetch it with the opaque frame reference and display credential. The receiver confirms the revision after decoding and before drawing. Keep credentials out of URLs and logs. Use `Cache-Control: no-store`, same-origin browser requests and `img-src blob:` for the TV. Release object URLs on clear, replacement or expiry.
+5. A compatible TV reports its dimensions. A **Text only** receiver can still display paged handouts. Reconnect or update incompatible TVs before sending pictures to the group. Resizing fits the approved frame within the new bounds without requesting additional source pixels.
+
+## Pairing and access
+
+The [host](../../src-tauri/src/table/server/screen.rs) runs a separate long poll for each display. It rate-limits room-code attempts and issues an in-memory credential after a valid code. Until approval, the credential permits waiting for that pairing only. It never creates a player seat or grants access to the library, raw assets or GM commands. Use HTTPS throughout on a secure table and require the TV to trust the certificate.
+
+A TV's credential selects its session. A screen number is a GM-facing label. Reusing that number must never revive a previous credential or approval. Reloading, an expired pairing, a campaign switch or a host restart requires fresh approval.
+
+## Keeping controllers in sync
+
+The [GM controller](../../src/features/table/screen-controller.ts) checks status every two seconds and on focus. The host tracks the hosting session, revisions, destinations, presentation source, page and last acknowledgement. Keep the saved layout, working draft and each TV's live snapshot separate. Never preload future scenes or private previews on a TV.
+
+- **Edit live** starts from the confirmed picture. For a group, every TV must show the same scene. A pending edit keeps only the latest queued change. The host checks the controller and selected TVs before accepting the frame and waits for all selected TVs to confirm paint before approving another edit. A handout that would reveal its whole body requires a private preview and an explicit **Show**.
+- A change to the selected displays, a failed acknowledgement or another GM taking over stops live editing. Queued edits stay private. Resizing an unrelated TV leaves the link intact. If a draft loses its last live copy while another screen loads, preserve it for the GM to save.
+- **Show pointer** shares a position on the approved picture. Pointer movement cannot renew display permission. The [receiver](../../src-tauri/web/screen.js) smooths eligible moves between approved pictures. It cancels obsolete animation and receipt callbacks. Reduced-motion displays can opt in at pairing.
+
+## Failure and recovery
+
+The screen poll targets a four-second interval, including validation. Display permission lasts **at most 15 seconds** from the start of the TV request on its monotonic clock. Recheck content, audience, controller and media bytes before renewal, even without a watcher event. A download or paint cannot extend permission. Reject stale replies, late decodes and acknowledgements from earlier revisions.
+
+On connection loss, expiry, render failure, page hide or revocation, clear the affected display. Reconnect with a fresh authenticated snapshot. A changed, missing or inaccessible source requires a fresh preview. If a portrait becomes private, clear every TV using it and leave unrelated TVs alone.
+
+Cancel a timed-out **Show** before treating a status read as confirmation. A later **Blank**, replacement, disconnect or loss of access wins over a queued render. Acknowledge clearing only after removing the old frame. **Clear unconfirmed** remains until acknowledgement or expiry. Expiry cannot prove that a frozen display cleared or recall a screenshot.
+
+**Planned for protected maps.** Only a successful, deliberate **Apply to map** may automatically refresh a reveal on live views. Record the verified old and new reveal revisions with the save. Recompute permitted pixels and overlays separately for each approved composition and viewport. Recheck the other dependencies, controller, screens and presentation revisions. Withhold renewal of the old frame during the update. If permission expires first, cancel the render, clear and require another preview. A newer **Blank** or replacement always wins.
+
+## Delivery and acceptance
+
+The first four rows cover regression and device checks for existing features. Physical LAN tests still need real displays. The final two rows describe future milestones.
+
+| Milestone                | Evidence required                                                                                                                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text and controls        | Retain room-code, HTTPS, host and remote GM, public-section, two-TV isolation, timeout and recovery tests. Exercise a real LAN with two physical displays and a player. Check 720p and 1080p, spotlight isolation, revoked GM access and Wi-Fi loss.                                           |
+| Pictures and portraits   | Show one public portrait and one approved standalone image. Render with the real TV content security policy. Inspect bytes for metadata and hidden pixels. Test private aliases and reapproval after replacement. Revoke access or change the file in place during preview, fetch and renewal. |
+| Direct maps              | Show a shared map without fog. Verify shared annotations, fit, zoom, movement, reset and independent views on two TVs. Confirm a protected map cannot fall back to the original.                                                                                                               |
+| Prepared scenes          | Run the [two-TV walkthrough](scenes.md#one-evening-at-the-table). Exercise a swap, partial device failure, group membership change, a late image after Blank and a slow render racing a newer scene. Clear the last live copy while another screen loads and check the draft survives.         |
+| Protected maps (planned) | Inspect a two-colour fixture for hidden pixels and annotations. Apply a reveal to multiple live views. Repeat during renewal, after a concurrent edit and while another GM blanks a screen.                                                                                                    |
+| Later formats (planned)  | Add one rendered PDF page and public turn order separately. Never send a whole PDF, private initiative entries or GM combat notes.                                                                                                                                                             |
+
+The [table guide](../playing-at-the-table.md#controlling-tvs-and-projectors) describes current behaviour. Update it with each delivered milestone.

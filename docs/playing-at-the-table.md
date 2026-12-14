@@ -1,17 +1,17 @@
 # Playing at the table
 
-Campaign Forge has two faces. The GM's is everything in this guide. The **player view** is a read-only bible of what the GM has shared, and players on the same network can watch it live from their own copy of the app.
+The GM hosts the campaign. Players on the same network can join from the app or a browser, read shared pages, write [notes](#notes), edit [assigned characters](#your-own-character) and use [table chat](#messages).
 
 ## What players see
 
-Nothing, until you share it.
+Choose who can see a page before making it shared.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
 - Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
-- On a shared **map**, each pin, route and territory has its own **Shared** checkbox, so a world map can go out without the hidden places on it.
-- Links are filtered. If a shared element mentions a private one, players see plain text where the link was, and the private element's name appears nowhere else.
+- Sharing a [map](maps.md#sharing-a-map) sends the whole base image. The **Shared** checkbox on each pin, route and territory affects that annotation.
+- Links to private pages become plain text. **The label can still reveal a name.** Check the wording of public mentions before sharing.
 - Session **beats** stay private even when the session is shared.
-- A **picture** or a document's **PDF** goes out only with its element.
+- A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
 ### Secure table connections
 
@@ -31,7 +31,11 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Before sharing, use **Add a Players know section** to append a separate section after your existing notes. Replace the placeholder with what the party knows. The strip under the header explains what players receive. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
+**Without a recognised heading, the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header explains what players receive.
+
+Write `## Players know` on its own line, starting in the first column with a space after the hashes. The section ends at the next heading of the same or a higher level. “What players know”, “What the players know” and “Player-facing” also work.
+
+Keep private headings flush left too. The current sharing code reads lines, so it can miss an indented closing heading or mistake a heading in a code example for the start of a public section. For sensitive material, keep a separate public page and check it in [Preview](#preview-as-a-player).
 
 Backlinks on the player side are computed from the player-facing part only.
 
@@ -128,6 +132,8 @@ The TV clears when it detects a lost connection and checks with the host before 
 
 If you see **Clear unconfirmed** or **Expired**, check the physical display. A frozen browser may still be showing the last frame. After replacement, **Check previous TV** stays visible until you dismiss it or stop hosting.
 
+The [screen plan](plans/screen-mode.md) and [Scenes plan](plans/scenes.md) describe how pairing, public previews and live updates work together.
+
 ## Joining a table
 
 On the welcome screen, in the **Join a table** card:
@@ -221,7 +227,7 @@ Once shared, the dropdown reads **Visible to** and changes apply immediately. To
 
 ## Your own character
 
-Every shared player character shows its whole sheet to everyone at the table, read-only: scores, saves, skills, attacks, spells and the **What to roll** guide, so the party can see each other's characters, and the list says what each one is ("Level 3 Half-elf Bard"). Shared NPCs show a summary line only. The GM can hand a character to a player: on the character's sheet, the **Player** field lists the paired players; pick one. From then on, when that player opens the character at the table the sheet is editable. Hit points, slots, inventory (items added, named, counted and dropped), death saves, all of it saves straight into the GM's file and shows up for the GM within a second. The character still has to be **Shared**, and the player sees only the Players know part of its body like anyone else.
+Players in a character’s audience can read a shared player character’s sheet, including scores, saves, skills, attacks, spells and **What to roll**. Shared NPCs show a summary line. On the character’s sheet, the GM can choose a paired player in the **Player** field. Share the page with that player too. They can then edit the sheet at the table and save changes directly to the GM’s file. The [body sharing rules](#players-know) still apply.
 
 The same works from a phone or tablet joined through the web page, with no app installed. There the owner gets the at-the-table part of the sheet to edit: current and temporary hit points, hit dice, death saves, inspiration, conditions, exhaustion, spell slots, item counts and coins, with big buttons made for a thumb. The rest of the sheet (abilities, skills, attacks, features, spells) is the GM's to change in the app. Each change saves on its own a moment after you make it; the page says Saving and Saved, and if the table is not reachable it keeps the change and offers Retry.
 
@@ -254,7 +260,7 @@ The files can live on one machine while you run the session from another: a desk
 3. On the hosting machine, pair the laptop's row with **Pair as new player** (yourself, under your own name).
 4. In the **Players** section, press **Make GM** on that player.
 
-The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Only three things stay with the hosting machine: opening or creating a campaign, starting and stopping the table, and the folder itself. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
+The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Opening or creating a campaign, starting and stopping the table and making a [ZIP backup](your-files.md#backups-and-cloud-drives) stay on the hosting machine. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
 
 **Revoke GM** drops the laptop back to the player view immediately, connected or not. If the hosting machine stops hosting or goes to sleep, the laptop's strip says the connection was lost and edits wait until it is back; the usual version check keeps a late save from overwriting a newer one.
 
@@ -264,16 +270,18 @@ The laptop does not need the app. The hosting panel's **Phones and tablets** sec
 
 Nobody else gets in. The GM page seats only a browser that is paired with a player marked GM; any other device, code or not, is turned away with a note saying what the GM would have to do. Players use the main page, which is the player view. If you press **Revoke GM** while the laptop is on the GM page, it is sent back to that note at once.
 
-The browser is one device, whichever of the two pages it opens: pairing it on the phone page pairs it for the GM page too, and it stays paired as long as the site's storage is kept (a private window or cleared site data counts as a new device). Two things differ from the app. The assistant's API key is kept by that browser tab only, not in the operating system's credential store: closing the tab forgets it, and you enter it again next time. The page is plain HTTP at a name every table shares, so only put the key into a browser you own, on a network you trust. And building elements from a book with the PDF import runs in the app on the hosting machine; attaching a PDF to a document, pictures and map images from the laptop's disk all work from the browser.
+The browser is one device, whichever of the two pages it opens: pairing it on the phone page pairs it for the GM page too, and it stays paired as long as the site's storage is kept (a private window or cleared site data counts as a new device). Two things differ from the app. The assistant's API key is kept by that browser tab only, not in the operating system's credential store: closing the tab forgets it, and you enter it again next time. Use a browser you control on a trusted network and check the [connection settings](#secure-table-connections) before entering a key. And building elements from a book with the PDF import runs in the app on the hosting machine; attaching a PDF to a document, pictures and map images from the laptop's disk all work from the browser.
 
 A GM device sees and changes everything, like your own window, so only make players you trust with the whole campaign a GM. The same six-digit code and same-network rules apply as for everyone else.
 
 ## Showing something to everyone
 
-While hosting, every element header has a **Show to players** button. Press it and every player gets a bar across the top of their screen saying what you are showing, with **Look** and **Not now**. Nothing moves until they choose, so a player halfway through reading something is not yanked away. On a private element the button reads **Share and show** and does both. The button turns green with **Showing** while it is the current one; the hosting panel names it and has **Stop showing**. A player who joins late is offered the current one on arrival. Showing the same thing again raises the bar again for anyone who waved it away.
+While hosting, choose **Show to players** on an element. Players who can see it get a prompt with **Look** and **Not now**. On a private page, check the recipients before pressing **Share and show**. This also shares the page.
+
+The active page is marked **Showing**. Choose **Stop showing** in the hosting panel to end the offer. Players who join while the offer is active can see it if they are in the audience. Showing the same page again renews the offer.
 
 ## Across devices
 
-A Windows GM with Mac or Linux players, or any other mix, is fine: the protocol is plain HTTP and the data is text and image bytes. Each side's operating system asks its own permission once: the Windows firewall for the host, and recent macOS versions ask the app for local-network access when it browses or hosts.
+Windows, macOS and Linux can share a table. Use the [address shown by the host](#secure-table-connections). Allow local-network access when prompted on the devices involved.
 
-Both sides must be on the same network without client isolation. Home routers are fine; guest and corporate networks often block device-to-device traffic, which is what the typed address is for.
+If discovery fails, try the address directly. Guest or corporate Wi-Fi with client isolation can prevent devices reaching each other even with the correct address.
