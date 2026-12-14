@@ -27,7 +27,7 @@ import {
   type ScreenReceipt,
 } from "@/features/table/screen-controller";
 import { errorMessage } from "@/lib/tauri";
-import type { ScreenSummary } from "@/lib/types";
+import type { PagedScreenSource, ScreenSummary } from "@/lib/types";
 
 import type { Library, Scene } from "./model";
 import { useScenePreview } from "./use-scene-preview";
@@ -40,7 +40,7 @@ import { title } from "./scene-style";
 
 type Props = {
   scene: Scene;
-  handoutId?: string;
+  pageSource?: PagedScreenSource;
   library: Library;
   saved: boolean;
   liveOnly: boolean;
@@ -91,7 +91,7 @@ export function SceneOutput(props: Props) {
 
 function Output({
   scene,
-  handoutId,
+  pageSource,
   library,
   saved,
   liveOnly,
@@ -119,7 +119,7 @@ function Output({
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const liveStatus = useRef<HTMLDivElement>(null);
   const { request, dismiss, frame, approved, pages, preparing, problem } =
-    useScenePreview(controller, scene, library, handoutId);
+    useScenePreview(controller, scene, library, pageSource);
   const [pending, setPending] = useState<Receipt | null>(null);
   const [base, setBase] = useState<Receipt | null>(null);
 
@@ -274,7 +274,7 @@ function Output({
   ]);
 
   function review(trigger: HTMLButtonElement, asPages = false) {
-    if (asPages && (!handoutId || !connected)) return;
+    if (asPages && (!pageSource || !connected)) return;
     actionTrigger.current = trigger;
     setLiveError("");
     void request(connected && (asPages || canSend) ? status : null, asPages);
@@ -440,7 +440,7 @@ function Output({
           <div
             className={
               "flex min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0 " +
-              (handoutId
+              (pageSource
                 ? "@min-[56rem]:min-w-[36rem]"
                 : "@min-[56rem]:min-w-[27rem]")
             }
@@ -466,16 +466,16 @@ function Output({
               {connected && !canSend && (
                 <span
                   className="text-amber-200"
-                  title="Reconnect the selected screens to show pictures."
+                  title="Use one handout or a single text clue of up to 2,000 characters. Reconnect the selected screens to show pictures."
                 >
                   Text only
-                  <span className={handoutId ? "sr-only" : undefined}>
+                  <span className={pageSource ? "sr-only" : undefined}>
                     {" "}
                     · reconnect for pictures
                   </span>
                 </span>
               )}
-              {!liveEdit && handoutId && connected && (
+              {!liveEdit && pageSource && connected && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -608,11 +608,15 @@ function Output({
             <div className="min-w-0 flex-[3_1_30rem] space-y-3">
               {pages ? (
                 <article
-                  aria-label="Public handout"
+                  aria-label={
+                    pages.source.message ? "Public text" : "Public handout"
+                  }
                   tabIndex={0}
                   className="max-h-[55dvh] overflow-auto rounded-lg bg-ink-950 p-5 break-words text-ink-100"
                 >
-                  <h3 className="mb-3 font-serif text-2xl">{pages.title}</h3>
+                  {!pages.source.message && (
+                    <h3 className="mb-3 font-serif text-2xl">{pages.title}</h3>
+                  )}
                   <p className="whitespace-pre-wrap text-base leading-relaxed">
                     {pages.text}
                   </p>
@@ -644,7 +648,11 @@ function Output({
             </div>
             <div className="min-w-0 flex-[1_1_14rem] space-y-3">
               <h3 className="break-words font-medium text-ink-100">
-                {pages ? "Paged handout" : scene.name || "Untitled scene"}
+                {pages
+                  ? pages.source.message
+                    ? "Paged text"
+                    : "Paged handout"
+                  : scene.name || "Untitled scene"}
               </h3>
               {approved ? (
                 <>

@@ -1,7 +1,7 @@
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import {
-  screenAudience,
+  lastLiveCopies,
   type createScreenController,
 } from "@/features/table/screen-controller";
 import { sceneCommand } from "@/lib/tauri";
@@ -23,19 +23,6 @@ export function LiveCopies({
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const saving = useStore(controller.state, (s) => s.busy === "preserve");
   const saved = useStore(controller.state, (s) => s.preserved);
-  const { screens, targets } = screenAudience(status);
-  // Offer one copy per disappearing layout, including a group replacement.
-  const lost = targets.filter(
-    (s, i) =>
-      s.variant &&
-      !targets.slice(0, i).some((t) => t.variant === s.variant) &&
-      !screens.some(
-        (t) =>
-          !targets.includes(t) &&
-          t.variant === s.variant &&
-          t.display === "showing",
-      ),
-  );
 
   async function save(s: ScreenSummary) {
     if (!s.variant || !campaignId) return;
@@ -52,7 +39,7 @@ export function LiveCopies({
 
   return (
     <>
-      {lost.map((s) => (
+      {lastLiveCopies(status).map((s) => (
         <div key={s.target} className="text-amber-200">
           {s.variant && saved.includes(s.variant) ? (
             <span role="status" className="text-green-300">

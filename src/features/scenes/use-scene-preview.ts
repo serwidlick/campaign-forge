@@ -3,7 +3,11 @@ import { useStore } from "zustand";
 
 import type { createScreenController } from "@/features/table/screen-controller";
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
-import type { ScreenSource, ScreenStatus } from "@/lib/types";
+import type {
+  PagedScreenSource,
+  ScreenSource,
+  ScreenStatus,
+} from "@/lib/types";
 import { previewRevision, type Library, type Scene } from "./model";
 
 type Render = { data: string; wholeBody: boolean };
@@ -18,13 +22,13 @@ const changed = {
   error: "The campaign changed. Preview this scene again before showing it.",
 };
 
-/** A paged handout can belong to many drafts. Keep the exact draft and
+/** A paged clue or handout can belong to many drafts. Keep the exact draft and
  * request that opened the dialog, even while waiting for the host to render. */
 export function useScenePreview(
   controller: ReturnType<typeof createScreenController>,
   scene: Scene,
   library: Library,
-  handoutId: string | undefined,
+  pageSource: PagedScreenSource | undefined,
 ) {
   const [result, setResult] = useState<Review | { error: string } | null>(null);
   const review = result && "scene" in result ? result : null;
@@ -35,7 +39,7 @@ export function useScenePreview(
   );
   const approved =
     review?.source && preview?.source === review.source ? preview : null;
-  const pages = approved?.source.id ? approved : null;
+  const pages = approved && !approved.source.scene ? approved : null;
 
   // No library scans while moving layers. An unrelated refresh (including
   // saving another live copy) can keep the current approval.
@@ -46,7 +50,9 @@ export function useScenePreview(
   if (
     review &&
     (review.scene !== scene ||
-      (review.source?.id && review.source.id !== handoutId) ||
+      (review.source?.id && review.source.id !== pageSource?.id) ||
+      (review.source?.message &&
+        review.source.message !== pageSource?.message) ||
       (review.source && !loading && !approved))
   ) {
     setResult(null);
@@ -79,11 +85,13 @@ export function useScenePreview(
   }, [controller, review]);
 
   async function request(status: ScreenStatus | null, asPages: boolean) {
-    const source: ScreenSource | undefined = status
-      ? asPages && handoutId
-        ? { id: handoutId }
-        : { scene }
-      : undefined;
+    let source: ScreenSource | undefined;
+    if (asPages) {
+      if (!status || !pageSource) return;
+      source = { ...pageSource };
+    } else if (status) {
+      source = { scene };
+    }
     const next = { scene, source, revision: previewRevision(scene, library) };
     setResult(next);
     if (status && source) {
@@ -111,7 +119,7 @@ export function useScenePreview(
     problem: result && "error" in result ? result.error : null,
     preparing:
       review && !approved && !review.privateCopy
-        ? review.source?.id
+        ? review.source && !review.source.scene
           ? "pages"
           : "preview"
         : null,

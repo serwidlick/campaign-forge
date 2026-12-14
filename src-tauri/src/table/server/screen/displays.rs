@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Displays {
     pub(super) slots: [Session; MAX_SCREENS],
     pub(super) stopped: bool,
+    pub(super) layouts_checked_at: u64,
     last_approval: u64,
 }
 
@@ -14,6 +15,7 @@ impl Displays {
         Self {
             slots: std::array::from_fn(|_| Session::new(now)),
             stopped: false,
+            layouts_checked_at: 0,
             last_approval: 0,
         }
     }
@@ -33,6 +35,21 @@ impl Displays {
     // Slot revisions never reset, including across a disconnect and reuse.
     pub(super) fn group_revision(&self) -> u64 {
         self.slots.iter().map(|s| s.revision).sum()
+    }
+
+    // Mirror LiveCopies: a spare TV only protects this layout after paint.
+    // If it disappears before Show or Disconnect, ask for a fresh review.
+    pub(super) fn last_copy(&self, index: usize, target: usize) -> Option<&str> {
+        let variant = |i: usize| self.slots[i].item.as_ref()?.picture.as_ref()?.variant();
+        let copy = variant(index)?;
+        let has_spare = target != 0
+            && self.slots.iter().enumerate().any(|(i, slot)| {
+                i != index
+                    && slot.phase == Phase::Connected
+                    && slot.ack == Some(slot.revision)
+                    && variant(i) == Some(copy)
+            });
+        (!has_spare).then_some(copy)
     }
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
@@ -227,6 +244,12 @@ impl Displays {
                 // The only multi-recipient action here is Blank. Every slot
                 // was checked to be connected while holding this same lock.
                 for i in slots {
+                    if matches!(cmd.action, Action::Disconnect)
+                        && let Some(copy) = self.last_copy(i, target)
+                        && cmd.proof.as_deref() != Some(copy)
+                    {
+                        return Err("This is now the last live copy. Save it or choose to disconnect again.".into());
+                    }
                     self.slots[i].apply(cmd.action, cmd.page, now)?;
                 }
                 if matches!(cmd.action, Action::Allow) {

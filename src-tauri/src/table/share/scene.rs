@@ -17,6 +17,7 @@ use super::{
 };
 
 mod geometry;
+mod pins;
 mod raster;
 #[cfg(test)]
 mod tests;
@@ -42,11 +43,16 @@ pub(crate) fn protected(extra: &Extra) -> bool {
     extra.contains_key("fog")
 }
 
+struct PublicLink {
+    name: Option<String>,
+    is_map: bool,
+}
+
 /// None denotes a duplicate ID. Keep only the metadata needed for permission
 /// checks and the selected sources. Never index a conflict by picking a winner.
 struct Sources {
     pages: HashMap<String, Option<(String, bool)>>,
-    public_names: HashMap<String, String>,
+    public_links: HashMap<String, PublicLink>,
     selected: HashMap<String, Element>,
     protected: HashSet<String>,
     campaign: (String, String),
@@ -57,7 +63,7 @@ impl Sources {
         let campaign = state.live_campaign_meta().map_err(|e| e.to_string())?;
         Ok(Self {
             pages: HashMap::new(),
-            public_names: HashMap::new(),
+            public_links: HashMap::new(),
             selected: HashMap::new(),
             protected: HashSet::new(),
             campaign: (campaign.id, campaign.path),
@@ -70,7 +76,7 @@ impl Sources {
         selected: &HashSet<&str>,
     ) -> Result<Self, String> {
         let mut pages = HashMap::new();
-        let mut public_names = HashMap::new();
+        let mut public_links = HashMap::new();
         let mut sources = HashMap::new();
         let mut assets = Vec::new();
         let campaign = state
@@ -79,10 +85,13 @@ impl Sources {
                 let id = meta.id.to_ascii_lowercase();
                 // Protection follows a file across a change of element kind.
                 let public = can_see(&meta.kind, &meta.extra, viewer) && !protected(&meta.extra);
-                // A map may link to a page outside the selected layers. Keep
-                // only bounded names, never its body, notes or frontmatter.
-                if !selected.is_empty() && public && meta.name.len() <= text::MAX_CAPTION_BYTES {
-                    public_names.insert(id.clone(), meta.name.clone());
+                // A pin can link to a map outside the selected layers, even
+                // when its name is too long to use as a caption.
+                if !selected.is_empty() && public {
+                    let name =
+                        (meta.name.len() <= text::MAX_CAPTION_BYTES).then(|| meta.name.clone());
+                    let is_map = meta.kind == "map";
+                    public_links.insert(id.clone(), PublicLink { name, is_map });
                 }
                 pages
                     .entry(id.clone())
@@ -121,7 +130,7 @@ impl Sources {
             .collect();
         Ok(Self {
             pages,
-            public_names,
+            public_links,
             selected: sources,
             protected,
             campaign: (campaign.id, campaign.path),
@@ -190,6 +199,7 @@ pub(crate) fn check_player_asset(
 struct Annotation<'a> {
     source: &'a Value,
     label: Option<&'a str>,
+    links_map: bool,
     // Navigation is for the GM editor only, never part of a screen proof.
     #[serde(skip)]
     element_id: Option<&'a str>,
@@ -233,7 +243,7 @@ impl Sources {
                 }
                 // A marker label can be a hidden page's name. Omit the
                 // whole annotation if its link isn't independently public.
-                let mut linked_name = None;
+                let mut linked = None;
                 let mut element_id = None;
                 if let Some(link) = fields.get("element").filter(|v| !v.is_null()) {
                     let Some(id) = link.as_str() else { continue };
@@ -244,10 +254,7 @@ impl Sources {
                     if key != "routes" && looks_like_uuid(id) {
                         element_id = Some(id);
                     }
-                    linked_name = self
-                        .public_names
-                        .get(&id.to_ascii_lowercase())
-                        .map(String::as_str);
+                    linked = self.public_links.get(&id.to_ascii_lowercase());
                 }
                 count += 1 + fields
                     .get("points")
@@ -263,12 +270,13 @@ impl Sources {
                         .get(key)
                         .and_then(Value::as_str)
                         .filter(|label| !label.trim().is_empty())
-                        .or(linked_name)
+                        .or(linked.and_then(|page| page.name.as_deref()))
                         .filter(|label| text::valid_caption(label))
                 });
                 group.push(Annotation {
                     source: item,
                     label,
+                    links_map: key == "pins" && linked.is_some_and(|page| page.is_map),
                     element_id,
                 });
             }
@@ -325,8 +333,66 @@ pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, Str
 fn resolve(
     state: &AppState,
     scene: &Scene,
-    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    canvas: Option<&mut tiny_skia::Pixmap>,
 ) -> Result<(String, bool, Geometry), String> {
+    let (sources, whole_body, geometry) = resolve_sources(state, scene, canvas)?;
+    Ok((scene_proof(sources, scene)?, whole_body, geometry))
+}
+
+fn scene_proof(mut sources: Sha256, scene: &Scene) -> Result<String, String> {
+    bind(&mut sources, scene)?;
+    Ok(format!("{:x}", sources.finalize()))
+}
+
+/// Verify the rendered bytes and the last confirmed picture before a live edit
+/// can replace it. A camera move, caption edit or resize needs just one scan:
+/// the same source digests must still prove the previous layout. A deliberate
+/// swap can change the source set, so check the previous one independently.
+pub(crate) fn check_render(
+    state: &AppState,
+    scene: &Scene,
+    rendered: &str,
+    previous: Option<(&Scene, &str)>,
+) -> Result<(), String> {
+    let (sources, _, _) = resolve_sources(state, scene, None)?;
+    if scene_proof(sources.clone(), scene)? != rendered {
+        return Err("A scene source changed during rendering. Preview again.".into());
+    }
+    if let Some((old, confirmed)) = previous {
+        let current = if dependencies(old).eq(dependencies(scene)) {
+            scene_proof(sources, old)?
+        } else {
+            fingerprint(state, old)?
+        };
+        if current != confirmed {
+            return Err(
+                "A source on the live screen changed. Preview the scene again before showing it."
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, bool)> {
+    scene
+        .items
+        .iter()
+        .filter(|item| !item.hidden && item.kind != "text")
+        .map(|item| {
+            (
+                item.kind.as_str(),
+                item.source_id.as_deref(),
+                item.annotations,
+            )
+        })
+}
+
+fn resolve_sources(
+    state: &AppState,
+    scene: &Scene,
+    mut canvas: Option<&mut tiny_skia::Pixmap>,
+) -> Result<(Sha256, bool, Geometry), String> {
     let visible = || scene.items.iter().filter(|item| !item.hidden);
     let sources = if visible().all(|item| item.kind == "text") {
         Sources::literal(state)?
@@ -404,8 +470,7 @@ fn resolve(
     if let Some(canvas) = canvas {
         geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
     }
-    bind(&mut hash, scene)?;
-    Ok((format!("{:x}", hash.finalize()), whole_body, geometry))
+    Ok((hash, whole_body, geometry))
 }
 
 struct Picture<'a> {

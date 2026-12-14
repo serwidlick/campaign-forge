@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Generate scene pin masks</title>
+<!-- After changing the pin set or Lucide, run pnpm dev and visit
+     http://localhost:1420/tests/generate-pin-icons.html in Chromium.
+     Replace src-tauri/src/table/share/scene/pin-icons.json with the download.
+     Refresh LUCIDE.txt there from node_modules/lucide-react/LICENSE. -->
+<a download="pin-icons.json">Generating scene pin masks…</a>
+<script type="module">
+  import { createElement } from "react";
+  import { renderToStaticMarkup } from "react-dom/server";
+  import {
+    GLYPH_SIZE,
+    GLYPH_STROKE,
+    PIN_ICONS,
+  } from "/src/features/map/pin-icons.tsx";
+
+  // Two reference pixels per CSS pixel. Rust only needs row-major alpha.
+  const size = 2 * GLYPH_SIZE;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const masks = {};
+  for (const { id, Icon } of PIN_ICONS) {
+    if (!Icon) continue;
+    const svg = renderToStaticMarkup(
+      createElement(Icon, { size, strokeWidth: GLYPH_STROKE }),
+    );
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+    await image.decode();
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, size, size).data;
+    const alpha = pixels.filter((_, index) => index % 4 === 3);
+    if (!alpha.some(Boolean)) throw new Error("Empty mask for " + id);
+    masks[id] = btoa(String.fromCharCode(...alpha));
+  }
+  const link = document.querySelector("a");
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(masks, null, 2), "\n"], {
+      type: "application/json",
+    }),
+  );
+  link.textContent = "Download pin-icons.json";
+</script>

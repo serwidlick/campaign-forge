@@ -116,6 +116,42 @@ test("replace and disconnect are visible immediately for individual screens only
   assert.doesNotMatch(management({}, null, 0), /Replace screen|Disconnect/);
 });
 
+test("each last live copy is offered once from a confirmed screen", () => {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "showing",
+    title: "Keep",
+    sceneId: "keep",
+    variant: "old",
+  };
+  const second = { ...first, target: 2 };
+  function render(target, a, b) {
+    return renderControls(
+      { ...a, target, screens: [a, b] },
+      { embedded: true },
+    );
+  }
+  assert.doesNotMatch(render(1, first, second), /Save as new scene/);
+  assert.match(
+    render(1, first, { ...second, display: "sending" }),
+    /Replacing Screen 1/,
+  );
+  const group = render(0, { ...first, display: "sending" }, second);
+  assert.match(group, /Replacing Screen 2/);
+  assert.equal(group.match(/Save as new scene/g)?.length, 1);
+  assert.equal(
+    render(0, first, { ...second, variant: "different" }).match(
+      /Save as new scene/g,
+    )?.length,
+    2,
+  );
+  assert.doesNotMatch(
+    render(0, { ...first, variant: null }, { ...second, variant: null }),
+    /Save as new scene/,
+  );
+});
+
 test("the current handout can be paged without exposing the next private preview", () => {
   const dialog = management(
     { title: "Letter", page: 2, pages: 3 },

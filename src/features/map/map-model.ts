@@ -89,6 +89,18 @@ export interface MapData {
 
 export const DEFAULT_PIN_COLOR = "#e69a57";
 
+/** Map editor, player map and scene overlays use the same saved path styles. */
+export function mapPathStyle(kind: "route" | "territory", selected = false) {
+  const opacity = selected ? 1 : 0.8;
+  return kind === "route"
+    ? { weight: selected ? 4 : 3, opacity }
+    : {
+        weight: selected ? 3 : 1.5,
+        opacity,
+        fillOpacity: selected ? 0.4 : 0.2,
+      };
+}
+
 /** Marker colours offered in the pin editor. */
 export const PIN_COLORS = [
   "#e69a57",

@@ -9,11 +9,16 @@ type Point = { x: number; y: number };
 type Path = { points: Point[]; color: string };
 export type Annotations = {
   routes: Path[];
-  territories: (Path & Partial<Point & { label: string }>)[];
-  pins: (Point & { label?: string; color: string })[];
+  territories: (Path & Partial<Point & { label: string; caption: string }>)[];
+  pins: (Point & {
+    label?: string;
+    color: string;
+    icon?: string;
+    linksMap?: boolean;
+  })[];
 };
 
-type Picture = {
+export type Picture = {
   data: string;
   mime: "image/jpeg" | "image/png";
   width: number;

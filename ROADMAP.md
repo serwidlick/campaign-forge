@@ -1,10 +1,10 @@
 # Campaign Forge roadmap
 
-Reviewed on 14 December 2026 against [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097). **Available** means present on that branch. Installed versions may differ. See the [user guide](docs/README.md) for instructions and [Releases](https://github.com/serwidlick/campaign-forge/releases) for published builds.
+Reviewed on 14 December 2026 against [development at `b151e5b`](https://github.com/serwidlick/campaign-forge/commit/b151e5b2fd149363a5a71ecaccb8af540092dda1). **Available** means present on that branch. Installed versions may differ. See the [user guide](docs/README.md) for instructions and [Releases](https://github.com/serwidlick/campaign-forge/releases) for published builds.
 
 ## What comes next
 
-[Screens](docs/plans/screen-mode.md) and [Scenes](docs/plans/scenes.md) now support live presentation. Test them together on a physical multi-display setup, including a dropped connection during a live edit.
+[Screens](docs/plans/screen-mode.md) and [Scenes](docs/plans/scenes.md) support live presentation. Complete the [two-display acceptance checks](docs/plans/screen-mode.md#delivery-and-acceptance) on a LAN with a browser and the Android TV app. Verify recovery after Wi-Fi loss during a live edit.
 
 Protect unsaved drafts when switching pages before adding the [command palette](docs/plans/command-palette.md). Reuse the screen handout checks for [player exports](docs/plans/campaign-and-handout-exports.md). Split the map tools and protect original images before enabling [fog of war](docs/plans/map-fog-of-war.md).
 

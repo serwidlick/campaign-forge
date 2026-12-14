@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createElement, Children, isValidElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -15,11 +16,118 @@ const { wrapLayerText } = await loadModule(
 const { SceneCanvas } = await loadModule(
   "/src/features/scenes/SceneCanvas.tsx",
 );
+const { SceneMapOverlay } = await loadModule(
+  "/src/features/scenes/SceneMapOverlay.tsx",
+);
+const { PIN_ICONS, GLYPH_SIZE, pinMarker } = await loadModule(
+  "/src/features/map/pin-icons.tsx",
+);
 const { mapMarks, visitMap, parentView, focusMark } = await loadModule(
   "/src/features/scenes/map-navigation.ts",
 );
 const source = { id: "bridge", name: "Bridge", available: true, revision: "1" };
 const tick = () => new Promise((resolve) => globalThis.setImmediate(resolve));
+
+test("every map glyph has a distinct full-HD mask for host-rendered screens", () => {
+  const masks = JSON.parse(
+    readFileSync(
+      new URL(
+        "../src-tauri/src/table/share/scene/pin-icons.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const icons = PIN_ICONS.filter(({ Icon }) => Icon);
+  assert.deepEqual(Object.keys(masks).sort(), icons.map(({ id }) => id).sort());
+  assert.equal(new Set(Object.values(masks)).size, icons.length);
+  for (const { id } of icons) {
+    const pixels = Buffer.from(masks[id], "base64");
+    assert.equal(pixels.length, (GLYPH_SIZE * 2) ** 2);
+    assert.ok(pixels.includes(0) && pixels.includes(255), id);
+  }
+});
+
+function drawOverlay(annotations, opts = {}) {
+  return renderToStaticMarkup(
+    createElement(SceneMapOverlay, {
+      width: 800,
+      height: 400,
+      font: "sans-serif",
+      view: { x: 0, y: 0, scale: 1 },
+      annotations,
+      ...opts,
+    }),
+  );
+}
+
+test("scene pins use the map editor's glyphs and a plain dot for unknown icons", () => {
+  for (const id of [...PIN_ICONS.map(({ id }) => id), "<svg>unknown</svg>"]) {
+    const pin = { x: 100, y: 150, color: "#00ff00", icon: id };
+    const leaflet = pinMarker(pin);
+    const scene = drawOverlay({ pins: [pin], territories: [], routes: [] });
+    const paths = (s) => [...s.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(paths(scene), paths(leaflet.html), id);
+    assert.equal(
+      scene.includes("lucide-"),
+      leaflet.html.includes("lucide-"),
+      id,
+    );
+    assert.ok(scene.includes(`rx="${leaflet.size - 2}"`));
+    assert.doesNotMatch(scene, /data-map-mark|unknown/);
+  }
+});
+
+test("scene map links, captions and path selection survive zoom and stay local to Interact", () => {
+  const points = [
+    { x: 50, y: 20 },
+    { x: 100, y: 50 },
+    { x: 50, y: 80 },
+  ];
+  const annotations = {
+    pins: [
+      {
+        x: 90,
+        y: 80,
+        label: "Keep",
+        linksMap: true,
+        color: "#fcaf12",
+        icon: "castle",
+      },
+      { x: 70, y: 5, label: "Gate", color: "#e69a57" },
+    ],
+    territories: [
+      {
+        points,
+        x: 66,
+        y: 50,
+        label: "West",
+        caption: "WEST",
+        color: "#6fcf8a",
+      },
+    ],
+    routes: [{ points, color: "#7dd3fc" }],
+  };
+  const navigation = { "route:0": { label: "River & Road" } };
+  const scene = drawOverlay(annotations, {
+    interactive: true,
+    selectedMark: "route:0",
+    view: { x: 0, y: 0, scale: 2 },
+    navigation,
+  });
+  assert.match(scene, /data-map-mark="pin:0"/);
+  assert.match(scene, /translate\(180 160\)/);
+  assert.match(scene, /rx="8" stroke="#0e0f13"/);
+  assert.match(scene, /translate\([^ ]+ 80\).*?>Keep<\/text>/);
+  assert.match(scene, /translate\([^ ]+ 40\).*?>Gate<\/text>/);
+  assert.match(scene, />WEST<\/text>/);
+  assert.match(scene, /<title>River &amp; Road<\/title>/);
+  assert.match(scene, /stroke="#7dd3fc" stroke-opacity="1"/);
+  assert.match(scene, /fill-opacity="0.2"/);
+  const arranged = drawOverlay(annotations, { navigation });
+  assert.match(arranged, /stroke="#7dd3fc" stroke-opacity="0.8"/);
+  assert.doesNotMatch(arranged, /data-map-mark|River/);
+});
 
 test("the first editor paint contains visible text with no renderer or timer", () => {
   const item = { ...newItem("text"), text: "The river <runs>" };

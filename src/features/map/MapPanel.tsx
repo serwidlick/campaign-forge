@@ -39,6 +39,7 @@ import {
   formatDistance,
   imageUrlFromDrag,
   isImagePath,
+  mapPathStyle,
   newId,
   parentMapsOf,
   pathPixelLength,
@@ -536,8 +537,7 @@ export function MapPanel({ element }: { element: Element }) {
       const selected = route.id === selectedRouteId;
       const line = L.polyline(route.points.map(toLatLng), {
         color: route.color,
-        weight: selected ? 4 : 3,
-        opacity: selected ? 1 : 0.8,
+        ...mapPathStyle("route", selected),
       });
       line.bindTooltip(route.name, {
         sticky: true,
@@ -563,10 +563,7 @@ export function MapPanel({ element }: { element: Element }) {
       const selected = t.id === selectedTerritoryId;
       const poly = L.polygon(t.points.map(toLatLng), {
         color: t.color,
-        weight: selected ? 3 : 1.5,
-        opacity: selected ? 1 : 0.8,
-        fillColor: t.color,
-        fillOpacity: selected ? 0.4 : 0.2,
+        ...mapPathStyle("territory", selected),
       });
       poly.bindTooltip(territoryName(t, elements), {
         permanent: true,

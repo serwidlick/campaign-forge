@@ -1,6 +1,6 @@
 # Scenes for the GM
 
-**Available on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
+**Core features on [development at `b151e5b`](https://github.com/serwidlick/campaign-forge/commit/b151e5b2fd149363a5a71ecaccb8af540092dda1) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
 
 A scene is a reusable arrangement of content for a shared display. A GM can prepare a tavern map, a portrait and a clue before the session, show the scene on Screen 1 and change just the portrait when someone else enters. Screen 2 can keep showing a letter throughout.
 
@@ -26,7 +26,7 @@ A scene is a reusable arrangement of content for a shared display. A GM can prep
 3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout** or **Text** item, or drag a source from **Campaign sources**. Use **Pictures** to import and approve loose artwork. Add a text layer for any caption players should see.
 4. In **Arrange**, drag, resize, align, lock, hide or reorder layers. The inspector offers numeric position and size, **Fit** and **Fill · crop**. Use the arrow keys to move a layer, Alt with arrows to resize and **Undo** or **Redo** to step through edits. Each **Background** starts **Solid**. **Transparent** lets lower layers show through empty space and transparent pixels.
 5. Switch to **Interact** to [explore a map](../playing-at-the-table.md#explore-a-map-in-a-scene) inside its frame. Pan, zoom, reset the view or follow a shared pin or territory into a nested map. Going back restores the parent view. Linked pages open privately. New maps include shared annotations by default.
-6. Check the public picture in preview. A draft may retain missing or private sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a long handout, make it the only visible layer and use **Preview as pages**.
+6. Check the public picture in preview. A draft may retain missing or private sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a text-only display, leave a single **Text** clue of up to 2,000 characters or a public **Handout** visible and choose **Preview as pages**.
 7. Choose **Save scene** to keep the layout. Use **Duplicate scene** for a separate copy. Leaving with unsaved edits offers **Save**, **Discard** or **Stay**. A failed save or file conflict keeps the draft available.
 
 The wide editor shows the library on the left, the canvas in the centre and the inspector on the right. Narrow screens use **Library**, **Prepare** and **Inspector** tabs. The destination strip below the editor keeps its height as screens connect, disconnect or change selection. Until a destination is selected, **Private preview** leaves every display alone.
@@ -65,6 +65,8 @@ Choose how players should see the change. **Prepare** lets you check the finishe
 | **Blank** or **Blank all**      | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
 
 **Live only** means the confirmed layout differs from the saved scene. It can be recovered through **Edit live** while still on a TV. Before replacing the last live copy in preview, use **Save as new scene** to preserve it. **Blank** acts immediately. If another GM clears the only copy while a different TV is loading, the editor protects the unsaved draft.
+
+Saving a newer layout privately can make the displayed version the last copy of the original. The [screen updates after `b151e5b`](screen-mode.md#available-on-development) recheck the save-copy offer before **Show**, **Replace screen** and **Disconnect**. If the last copy changes after preview, preview again before showing the replacement. A second TV protects the original only after confirming the picture. Emergency **Blank** always takes priority.
 
 When entering **Edit live** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it in Prepare. A handout that would expose its entire body still requires private preview and an explicit **Show**.
 
@@ -110,7 +112,7 @@ The captain is waiting behind the bar.
 
 ## Delivery and acceptance
 
-The first four milestones are available on development. These cases guide regression testing, including checks on physical displays. Protected maps remain planned.
+The first four milestones are available on development. The [physical display checks](screen-mode.md#delivery-and-acceptance) remain open. Protected maps remain planned.
 
 | Milestone          | Acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

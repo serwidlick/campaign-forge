@@ -197,6 +197,18 @@ pub(crate) struct ScreenHandout {
     pub fingerprint: String,
 }
 
+/// A single text layer can also be sent to a display that only accepts pages.
+/// Apply the same plain-text rules as the scene renderer.
+pub(crate) fn screen_message(message: &str) -> Result<&str, String> {
+    if message.trim().is_empty() || message.chars().count() > 2000 {
+        return Err("Use between 1 and 2,000 characters for paged text.".into());
+    }
+    if !handout::plain(message) {
+        return Err("Use plain text without file paths or links in the scene.".into());
+    }
+    Ok(message.trim())
+}
+
 /// Build a public handout directly from disk, even with the listener stopped.
 /// The player API has already stripped the targeting information we need.
 pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout, String> {
