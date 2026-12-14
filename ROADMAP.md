@@ -1,10 +1,12 @@
 # Campaign Forge roadmap
 
-Reviewed on 13 December 2026 against [development at `f60b29c`](https://github.com/serwidlick/campaign-forge/commit/f60b29cafebd46b4e57c5597b4974d50eb1f617e). **Available** means present on that branch. Installed versions may differ. See the [user guide](docs/README.md) for instructions and [Releases](https://github.com/serwidlick/campaign-forge/releases) for published builds.
+Reviewed on 13 December 2026 against [development at `bcbcbdc`](https://github.com/serwidlick/campaign-forge/commit/bcbcbdc8621ecf8cb0e7193b345d9f8529e34ab1). **Available** means present on that branch. Installed versions may differ. See the [user guide](docs/README.md) for instructions and [Releases](https://github.com/serwidlick/campaign-forge/releases) for published builds.
 
 ## What comes next
 
-Start by protecting unsaved work during page changes and making Markdown sharing boundaries reliable. Then build the [command palette](docs/plans/command-palette.md). Prepare public content once in Rust for [screen mode](docs/plans/screen-mode.md) and [player exports](docs/plans/campaign-and-handout-exports.md). Split the map editor before adding [fog of war](docs/plans/map-fog-of-war.md).
+Extend [screen mode](docs/plans/screen-mode.md) with direct image and map presentation. Reuse that renderer in [Scenes](docs/plans/scenes.md) so a GM can prepare layouts, switch scenes and change one item during play. Keep protected maps unavailable until [fog of war](docs/plans/map-fog-of-war.md) is safe to publish.
+
+Continue the [command palette](docs/plans/command-palette.md), Markdown safeguards and [player exports](docs/plans/campaign-and-handout-exports.md) alongside this work.
 
 The [feature plans](docs/plans/README.md) give the delivery order, shared privacy rules and acceptance tests. The numbers below preserve earlier roadmap references. They do not set a release date.
 
@@ -35,13 +37,14 @@ The [feature plans](docs/plans/README.md) give the delivery order, shared privac
 
 [Sharing](docs/playing-at-the-table.md#what-players-see) supports named audiences, preview by player and a private default for malformed restrictions. Review section boundaries and private link labels before adding shared outputs. The [public content rules](docs/plans/README.md#public-content-rules) cover cases a GM must be able to trust on a TV or in a permanent copy.
 
-| Item                                                  | Status    | Current behaviour and remaining work                                                                                                                                                                                   |
-| ----------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 12. Player contributions                              | Partial   | [Notes](docs/playing-at-the-table.md#notes) save to the campaign. [Chat](docs/playing-at-the-table.md#messages) lasts for the session. Promoting a note to a journal entry and broadcasting rolls remain open.         |
-| 13. [Map fog of war](docs/plans/map-fog-of-war.md)    | Planned   | Current sharing exposes the complete base image. After item 6, mask pixels on the host, filter annotations and protect originals from older clients and duplicate references.                                          |
-| 14. Browser access                                    | Available | Players can [join by phone](docs/playing-at-the-table.md#phones-and-tablets) or use the Android app. A paired GM can [work in a browser](docs/playing-at-the-table.md#from-a-browser-with-nothing-installed) at `/gm`. |
-| 15. Instant handouts                                  | Backlog   | [Show to players](docs/playing-at-the-table.md#showing-something-to-everyone) offers an existing page to its audience. Sending a standalone image or one rendered PDF page is still open.                              |
-| 20. [GM-controlled screen](docs/plans/screen-mode.md) | Planned   | Pair a TV at `/screen` using the room code and GM approval. Start with a message, a paged public handout and **Blank**. Follow with remote GM controls, portraits and maps.                                            |
+| Item                                                   | Status    | Current behaviour and remaining work                                                                                                                                                                                   |
+| ------------------------------------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 12. Player contributions                               | Partial   | [Notes](docs/playing-at-the-table.md#notes) save to the campaign. [Chat](docs/playing-at-the-table.md#messages) lasts for the session. Promoting a note to a journal entry and broadcasting rolls remain open.         |
+| 13. [Map fog of war](docs/plans/map-fog-of-war.md)     | Planned   | Current sharing exposes the complete base image. After item 6, mask pixels on the host, filter annotations and protect originals from older clients and duplicate references.                                          |
+| 14. Browser access                                     | Available | Players can [join by phone](docs/playing-at-the-table.md#phones-and-tablets) or use the Android app. A paired GM can [work in a browser](docs/playing-at-the-table.md#from-a-browser-with-nothing-installed) at `/gm`. |
+| 15. Instant handouts                                   | Backlog   | [Show to players](docs/playing-at-the-table.md#showing-something-to-everyone) offers an existing page to its audience. Sending a standalone image or one rendered PDF page is still open.                              |
+| 20. [GM-controlled screens](docs/plans/screen-mode.md) | Partial   | [Pair up to eight TVs](docs/playing-at-the-table.md#controlling-tvs-and-projectors) and show text on one or all from the host or a remote GM. Add portraits, standalone pictures and maps with zoom and movement.      |
+| 21. [Scenes](docs/plans/scenes.md)                     | Planned   | Prepare reusable layouts offline. Show a scene on a selected TV or all approved screens. Swap one item or switch the whole scene while other displays keep their content.                                              |
 
 ## Exports and recovery
 

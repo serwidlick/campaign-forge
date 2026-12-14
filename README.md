@@ -9,13 +9,13 @@ Built with Tauri 2, React, TypeScript and Tailwind.
 - **Prepare a campaign.** Organise the [world bible](docs/world-bible.md) with tags, stable links, backlinks, pictures and PDFs. Search names, tags and notes offline. Open pages side by side or explore connections in the graph.
 - **Plan and run sessions.** Group [sessions](docs/sessions-and-journals.md) into arcs, link beats to [encounters](docs/encounters.md), track turns and conditions and record what happened in a journal. Use generic templates or D&D 5e character sheets, the character builder and creature stat blocks.
 - **Explore the world.** Add pins, routes, territories and sub-maps to [image maps](docs/maps.md). Measure distances and travel times. Place events, sessions and journals on a [custom calendar](docs/timeline-and-calendar.md).
-- **Host a LAN table.** [Share pages with everyone or selected players](docs/playing-at-the-table.md), preview their view and offer a page during play. Players can join by app or browser, write notes, edit assigned characters, chat and play optional minigames. A paired GM can run the session from a second device.
+- **Host a LAN table.** [Share pages with everyone or selected players](docs/playing-at-the-table.md), preview their view and offer a page during play. Players can join by app or browser, write notes, edit assigned characters, chat and play optional minigames. A paired GM can run the session from a second device. [Pair up to eight displays](docs/playing-at-the-table.md#controlling-tvs-and-projectors) and present text on one or all of them.
 - **Protect your files.** Review conflicting edits, restore recently deleted pages and [back up the campaign](docs/your-files.md#backups-and-cloud-drives) to a ZIP. Keep the archive private because it includes GM material.
 - **Use the optional [assistant](docs/assistant.md).** Supply your own Anthropic API key and choose which operations to allow.
 
 ## Roadmap and plans
 
-The [roadmap](ROADMAP.md) tracks completed work and open items. The [plan index](docs/plans/README.md) explains the proposed order and shared privacy rules for the [command palette](docs/plans/command-palette.md), [GM-controlled TV screen](docs/plans/screen-mode.md), [campaign and handout exports](docs/plans/campaign-and-handout-exports.md) and [map fog of war](docs/plans/map-fog-of-war.md). All four are proposals.
+The [roadmap](ROADMAP.md) tracks completed work and open items. The [plan index](docs/plans/README.md) covers delivery order and public content rules. Next for [screen mode](docs/plans/screen-mode.md) are direct map and picture presentation and a [Scenes workspace](docs/plans/scenes.md) for preparing layouts and swapping items during play. Other plans cover the [command palette](docs/plans/command-palette.md), [campaign and handout exports](docs/plans/campaign-and-handout-exports.md) and [map fog of war](docs/plans/map-fog-of-war.md).
 
 ## On-disk format
 

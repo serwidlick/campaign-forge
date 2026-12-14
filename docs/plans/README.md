@@ -1,25 +1,26 @@
 # Campaign Forge feature plans
 
-The [roadmap](../../ROADMAP.md) tracks progress against [development at `f60b29c`](https://github.com/serwidlick/campaign-forge/commit/f60b29cafebd46b4e57c5597b4974d50eb1f617e). The [user guide](../README.md) covers existing features. These four proposals describe work still to build.
+The [roadmap](../../ROADMAP.md) tracks progress against [development at `bcbcbdc`](https://github.com/serwidlick/campaign-forge/commit/bcbcbdc8621ecf8cb0e7193b345d9f8529e34ab1). The [user guide](../README.md) covers existing features. Screen pairing and text presentation are available. The plans below distinguish existing controls from proposed additions.
 
-## Proposed work
+## Feature plans
 
-| Plan                                                            | First usable milestone                                                                              | What follows                                                                |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [Command palette](command-palette.md)                           | Find a page with Ctrl+K or Cmd+K and open it in the main or a side column.                          | Run GM commands, search notes and open screen controls.                     |
-| [GM-controlled screen](screen-mode.md)                          | Join `/screen` on a TV with the room code and GM approval. Show or blank a message or text handout. | Control the display from a second GM device and present portraits and maps. |
-| [Campaign and handout exports](campaign-and-handout-exports.md) | Preview and print a public handout or save it as a PDF.                                             | Export recaps, arcs and an offline HTML campaign.                           |
-| [Map fog of war](map-fog-of-war.md)                             | Reveal an entrance, save and reopen the map. Verify that players receive only the revealed pixels.  | Brush and polygon editing, screen and export support.                       |
+| Plan                                                            | First usable milestone                                                                                            | What follows                                                                          |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [Command palette](command-palette.md)                           | Find a page with Ctrl+K or Cmd+K and open it in the main or a side column.                                        | Run GM commands, search notes and open screen controls.                               |
+| [GM-controlled screens](screen-mode.md)                         | Available now. Pair up to eight TVs. Show a message or handout on one or all from the host or a remote GM.        | Show a portrait, picture or map directly. Frame the view privately before presenting. |
+| [Scenes](scenes.md)                                             | Prepare and save a layout of maps, pictures and text offline. Preview and send it to one or all approved screens. | Swap a single item during play, save a variant and refresh authorised map reveals.    |
+| [Campaign and handout exports](campaign-and-handout-exports.md) | Preview and print a public handout or save it as a PDF.                                                           | Export recaps, arcs and an offline HTML campaign.                                     |
+| [Map fog of war](map-fog-of-war.md)                             | Reveal an entrance, save and reopen the map. Verify that players receive only the revealed pixels.                | Brush and polygon editing, screen and export support.                                 |
 
 ## Delivery order
 
-1. **Protect existing work.** Add regression tests for failed page changes, unsaved drafts and Markdown sharing boundaries. Fix the failures and run these tests in CI before adding new ways to navigate or publish.
-2. **Build the palette.** Start with page search and safe navigation, then add commands. Add **Open screen controls** once those controls exist.
-3. **Prepare public content in Rust.** Implement the rules below. Test with the LAN listener stopped so the same logic works for desktop exports and hosted screens.
-4. **Connect one screen.** Start with pairing, a quick message, paged text, **Blank** and recovery after disconnect. Then add control from an authorised GM browser.
-5. **Print and export.** Use the same content for preview, print and offline HTML. Leave protected maps out until the renderer is ready.
-6. **Separate the map tools, then add fog.** Complete [roadmap item 6](../../ROADMAP.md#foundations), prove older hosts keep protected originals private and test the masked output before enabling publication.
-7. **Extend the screen and exports.** Add portraits and maps. Verify hidden pixels and annotations stay out of every output, including thumbnails.
+1. **Protect existing work.** Keep regression coverage for unsaved drafts, Markdown sharing boundaries and the [current multi-screen controls](screen-mode.md#available-on-development). Verify them on a real network with multiple displays.
+2. **Extend public rendering in Rust.** Reuse the screen handout checks for offline [exports](campaign-and-handout-exports.md). Add a shared image renderer for portraits, imported pictures and public maps without fog. Test the same public output on a TV and with the LAN listener stopped.
+3. **Present media directly.** Make it possible to [show one map or image](screen-mode.md#show-a-map-or-image-directly) without saving a layout. Verify framing, privacy and independent control of two TVs.
+4. **Build Scenes.** Start with the [private editor](scenes.md#build-a-scene-before-play). Reuse the renderer for complete compositions. Add targeted presentation, scene changes and one-item swaps. Keep the current live picture independent from saved changes.
+5. **Add protected maps.** Complete [roadmap item 6](../../ROADMAP.md#foundations) and verify older hosts keep protected originals private. Enable [host-rendered fog](map-fog-of-war.md) for direct presentation, scenes and exports only after each output passes its privacy tests.
+
+The [command palette](command-palette.md) can be built independently. Its first screen command should open the existing controls. Add scene search when the editor is ready. Printing text handouts can also proceed independently of the visual editor.
 
 ## Public content rules
 

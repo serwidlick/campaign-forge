@@ -39,14 +39,15 @@ Recompute when summaries change. Preserve the highlighted ID across renames. If 
 
 Define commands with stable IDs, labels, aliases, availability checks and callbacks. Recheck availability when invoked. Route actions through existing UI handlers so their normal safeguards still apply.
 
-| Command                               | Behaviour                                                                                                                              |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| New character, location or other kind | Call `startNew` with the chosen kind and role and focus the name field. Submitting the existing form confirms creation.                |
-| Open timeline or graph                | Switch the existing Bible view.                                                                                                        |
-| Host table or manage table            | Open `HostPanel`. The host chooses broadcast and backup options there. Remote GMs can open table controls but cannot start hosting.    |
-| Toggle assistant                      | Call `toggleAgent` without sending a prompt.                                                                                           |
-| Switch theme                          | List `THEMES` and call `useThemeStore.setTheme` for this device.                                                                       |
-| Open screen controls                  | Once [screen mode](screen-mode.md) is available, open its authorised GM controls. The display changes only after a separate GM action. |
+| Command                               | Behaviour                                                                                                                                           |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New character, location or other kind | Call `startNew` with the chosen kind and role and focus the name field. Submitting the existing form confirms creation.                             |
+| Open timeline or graph                | Switch the existing Bible view.                                                                                                                     |
+| Host table or manage table            | Open `HostPanel`. The host chooses broadcast and backup options there. Remote GMs can open table controls but cannot start hosting.                 |
+| Toggle assistant                      | Call `toggleAgent` without sending a prompt.                                                                                                        |
+| Switch theme                          | List `THEMES` and call `useThemeStore.setTheme` for this device.                                                                                    |
+| Open screen controls                  | Open the authorised [screen controls](screen-mode.md#available-on-development) without changing a TV.                                               |
+| Open scene                            | Once [Scenes](scenes.md) is available, find a saved layout by its private name and open it in Prepare. Preview and Show remain separate GM actions. |
 
 ## Protect unfinished work
 

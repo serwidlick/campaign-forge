@@ -10,7 +10,7 @@ Campaign Forge stores your campaign in a folder you choose. You can prepare and 
 4. [Arcs, sessions and journals](sessions-and-journals.md): planning play and writing it up.
 5. [Encounters](encounters.md): build a turn order from your characters and creatures, then run the fight round by round.
 6. [Timeline and calendar](timeline-and-calendar.md): your own months and eras, events, in-world dates.
-7. [Playing at the table](playing-at-the-table.md): sharing with players, the player view, hosting over the network, running the table from a second machine, showing things to everyone.
+7. [Playing at the table](playing-at-the-table.md) covers hosting, sharing with players, running the table from another device and [controlling TVs and projectors](playing-at-the-table.md#controlling-tvs-and-projectors).
 8. [The assistant](assistant.md): an optional AI helper with your own API key and permissions you control.
 9. [Importing a PDF](importing-a-pdf.md): build a campaign's elements from a module, a setting guide or your own notes.
 10. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
@@ -25,4 +25,4 @@ Before hosting, [choose an audience and check the player view](playing-at-the-ta
 
 ## Planned features
 
-The [roadmap](../ROADMAP.md) tracks progress on the development branch. The [feature plans](plans/README.md) describe four proposals for future versions, covering the command palette, a GM-controlled TV screen, public exports and map fog of war.
+The [roadmap](../ROADMAP.md) and [feature plans](plans/README.md) track what comes next. [Direct picture and map presentation](plans/screen-mode.md#show-a-map-or-image-directly) and a [Scenes workspace](plans/scenes.md) for prepared layouts are planned additions to the current text controls.
