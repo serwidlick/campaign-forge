@@ -1,6 +1,7 @@
 // The campaign computer serves only approved fragments under the current
 // pairing. Neither a file path nor the display token belongs in a media URL.
 const maxFragment = 2 * 1024 * 1024;
+const maxAhead = 5;
 
 async function readFragment(response, signal) {
   if (
@@ -102,11 +103,12 @@ export function fragmentAt(times, ms) {
 // Reuse a decoded range for short loops or a repeated seek. MP4 times
 // are rounded to milliseconds and individual tracks can end one frame
 // before the exact trim boundary.
-function retained(ranges, from, to) {
+function retained(ranges, from, to, legacyEnd = false) {
+  const tolerance = Math.min(legacyEnd ? 50 : 2, (to - from) / 2);
   for (let i = 0; i < ranges.length; i++) {
     if (
       ranges.start(i) * 1000 <= from + 2 &&
-      ranges.end(i) * 1000 >= to - Math.min(50, (to - from) / 2)
+      ranges.end(i) * 1000 >= to - tolerance
     )
       return true;
   }
@@ -128,10 +130,22 @@ export function openStream(window, track, request, fail) {
   const media = new window.MediaSource();
   const url = window.URL.createObjectURL(media);
   let buffer, transfer;
-  let desired = 0,
-    next = 0,
-    lastDiscard = 0;
   const times = track.times;
+  // A seek may happen before sourceopen. Indices include the init segment
+  // (zero), whereas times[] starts at the first playable fragment (one).
+  let current = 1,
+    previousMs = 0,
+    next = 0,
+    through = 1,
+    keepFrom = 1,
+    keepThrough = 1,
+    trimFuture = false,
+    lastDiscard = 0;
+  const mediaEnd =
+    Number.isSafeInteger(track.mediaEndMs) &&
+    track.mediaEndMs > times[times.length - 1]
+      ? track.mediaEndMs
+      : track.durationMs;
   function error() {
     if (!signal.aborted) fail();
   }
@@ -139,29 +153,37 @@ export function openStream(window, track, request, fail) {
     if (signal.aborted || !buffer || buffer.updating || transfer) return;
     try {
       if (next > 0) {
-        const at = desired / 1000;
         const ranges = buffer.buffered;
+        // remove() may extend through the next keyframe. Keep the preceding
+        // fragment as well as the one being decoded, even across long GOPs.
+        const before = times[keepFrom - 1] / 1000;
         if (ranges.length) {
-          const start = ranges.start(0),
-            end = ranges.end(ranges.length - 1);
-          // Remove future data on a backward jump, including wraparound.
-          // Never trim the keyframe of the fragment currently being used.
-          if (end > at + 7) {
-            buffer.remove(at + 4, end);
-            return;
+          if (trimFuture) {
+            trimFuture = false;
+            const after = (times[keepThrough] ?? mediaEnd) / 1000;
+            const end = ranges.end(ranges.length - 1);
+            if (after < end - 0.002) {
+              buffer.remove(after, end);
+              return;
+            }
           }
-          if (start < at - 4 && lastDiscard !== at) {
-            lastDiscard = at;
-            buffer.remove(0, at - 2);
+          if (before > ranges.start(0) + 0.002 && lastDiscard !== before) {
+            lastDiscard = before;
+            buffer.remove(0, before);
             return;
           }
         }
         while (
-          next <= times.length &&
-          retained(ranges, times[next - 1], times[next] ?? track.durationMs)
+          next <= through &&
+          retained(
+            ranges,
+            times[next - 1],
+            times[next] ?? mediaEnd,
+            next === times.length && track.mediaEndMs == null,
+          )
         )
           next++;
-        if (next > times.length || times[next - 1] > desired + 2300) return;
+        if (next > through) return;
       }
       const id = next;
       const job = (transfer = new window.AbortController());
@@ -169,7 +191,7 @@ export function openStream(window, track, request, fail) {
         .then((bytes) => {
           if (signal.aborted || transfer !== job) return;
           transfer = null;
-          next = id === 0 ? fragmentAt(times, desired) : id + 1;
+          next = id === 0 ? current : id + 1;
           buffer.appendBuffer(bytes);
         })
         .catch(() => {
@@ -184,7 +206,7 @@ export function openStream(window, track, request, fail) {
     () => {
       try {
         buffer = media.addSourceBuffer(track.mime);
-        media.duration = track.durationMs / 1000;
+        media.duration = mediaEnd / 1000;
         buffer.addEventListener("updateend", pump, { signal });
         buffer.addEventListener("error", error, { signal });
         pump();
@@ -204,16 +226,57 @@ export function openStream(window, track, request, fail) {
   return {
     player,
     freeze,
-    seek(ms) {
-      const jump = ms < desired - 25 || ms - desired > 500;
-      desired = ms;
-      if (next > 0) {
-        const wanted = fragmentAt(times, ms);
-        if (next < wanted || (jump && wanted < next)) {
-          transfer?.abort();
-          transfer = null;
-          next = wanted;
+    seek(ms, settings = track) {
+      const rate = settings.rate ?? 1;
+      const wanted = fragmentAt(times, ms);
+      // Small clock corrections can cross a group boundary. Keep an
+      // already buffered previous group without disturbing the transfer.
+      const backward =
+        wanted < current &&
+        (ms < previousMs - 25 ||
+          !buffer ||
+          !retained(buffer.buffered, times[wanted - 1], times[wanted]));
+      previousMs = ms;
+      if (backward) {
+        trimFuture = true;
+        lastDiscard = 0;
+      }
+      current = wanted;
+      // Aim for 2.3 seconds of wall time. Include at least the next group,
+      // but bound prefetch for closely spaced keyframes and fast playback.
+      through = Math.min(
+        times.length,
+        current + maxAhead,
+        Math.max(current + 1, fragmentAt(times, ms + 2300 * rate)),
+      );
+      keepFrom = Math.max(1, current - 1);
+      keepThrough = through;
+      // Loop settings can change without reopening the channel. Never
+      // prefetch past an active loop. Keep a short loop resident across
+      // wraps if it fits in the normal six-fragment window.
+      const end = settings.loopEndMs ?? track.durationMs;
+      if (settings.loop && ms < end) {
+        const first = fragmentAt(times, settings.loopStartMs ?? 0);
+        const last = fragmentAt(times, end - 1);
+        through = Math.min(through, last);
+        keepThrough = through;
+        if (current >= first && last - first <= maxAhead) {
+          keepFrom = Math.min(keepFrom, first);
+          keepThrough = last;
         }
+      }
+      // When all intervening groups are present, a transfer still inside
+      // the new window is useful. Prioritise an unbuffered seek otherwise.
+      const useful =
+        backward &&
+        transfer &&
+        next > current &&
+        next <= through &&
+        retained(buffer.buffered, times[current - 1], times[next - 1]);
+      if (next > 0 && (next < current || (backward && !useful))) {
+        transfer?.abort();
+        transfer = null;
+        next = current;
       }
       pump();
     },

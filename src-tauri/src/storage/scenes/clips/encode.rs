@@ -7,6 +7,9 @@ use std::ops::Range;
 use std::process::{Command, Stdio};
 use tempfile::TempPath;
 
+#[cfg(test)]
+mod trial;
+
 const TOOL: &str = "Install FFmpeg with libx264 and AAC support on the campaign computer. Put ffmpeg on PATH or set CAMPAIGN_FORGE_FFMPEG to its full path.";
 
 pub(crate) fn ffmpeg() -> Result<Command, String> {
@@ -22,6 +25,22 @@ pub(crate) fn ffmpeg() -> Result<Command, String> {
         "file",
     ]);
     Ok(cmd)
+}
+
+// Leave CPU capacity for decoding and the live table. Limit only the
+// output encoder here, independently of the input and filter threads.
+fn video_threads(cpus: usize) -> usize {
+    if cpus == 1 {
+        return 1;
+    }
+    cpus.div_ceil(2).clamp(2, 8)
+}
+
+#[test]
+fn video_encoding_scales_with_available_cpus_and_caps_at_eight() {
+    for (cpus, threads) in [(1, 1), (2, 2), (4, 2), (8, 4), (16, 8), (64, 8)] {
+        assert_eq!(video_threads(cpus), threads);
+    }
 }
 
 fn run(
@@ -98,8 +117,6 @@ impl Encoder<'_> {
                 "-dn",
                 "-fflags",
                 "+bitexact",
-                "-threads",
-                "2",
             ]);
         let seconds = |ms: u64| format!("{}.{:03}", ms / 1000, ms % 1000);
         let trim = format!(
@@ -108,7 +125,7 @@ impl Encoder<'_> {
             seconds(self.range.end)
         );
         if let Some(track) = audio {
-            cmd.arg("-map")
+            cmd.args(["-threads", "2", "-map"])
                 .arg(format!("0:a:{track}"))
                 .args(["-vn", "-af"])
                 .arg(format!("atrim={trim},asetpts=PTS-STARTPTS"))
@@ -132,7 +149,11 @@ impl Encoder<'_> {
             let fit = r"scale=w=min(iw\,1920):h=min(ih\,1080):force_original_aspect_ratio=decrease";
             let even = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1";
             let filter = format!("trim={trim},fps=30,setpts=PTS-STARTPTS,{fit},{even}");
-            cmd.args(["-map", "0:v:0", "-an", "-vf", &filter])
+            let threads =
+                std::thread::available_parallelism().map_or(2, |n| video_threads(n.get()));
+            cmd.arg("-threads")
+                .arg(threads.to_string())
+                .args(["-map", "0:v:0", "-an", "-vf", &filter])
                 .args([
                     "-c:v",
                     "libx264",
@@ -173,14 +194,16 @@ impl Encoder<'_> {
                 ]);
         }
         cmd.args(["-f", "mp4"]);
-        // Reserve the last four points of each track for indexing and hashing.
+        // Leave room for the index, poster (97), source check (98) and save (99).
         let check = window.end - 4;
         let duration_ms = self.range.end - self.range.start;
         let media = run(cmd, self.dir, Some(duration_ms), |p| {
             progress(window.start + (u16::from(p) * u16::from(check - window.start) / 100) as u8)
         })?;
-        let (sha256, index) = fragments::Index::build(&media, video, |p| progress(check + p / 25))?;
-        progress(window.end - 1)?;
+        let indexed = (window.end - 1).min(if video { 96 } else { 97 });
+        let (sha256, index) =
+            fragments::Index::build(&media, video, |p| progress((check + p / 25).min(indexed)))?;
+        progress(indexed)?;
         let mut sidecar = desktop::staging_file(self.dir)?;
         sidecar.write_all(&index).map_err(error)?;
         sidecar.as_file().sync_all().map_err(error)?;
@@ -199,6 +222,7 @@ impl Encoder<'_> {
         &mut self,
         progress: &mut dyn FnMut(u8) -> Result<(), String>,
     ) -> Result<Fingerprint, String> {
+        progress(97)?;
         let video = &self.staged.last().ok_or(CONFLICT)?.0;
         let mut cmd = ffmpeg()?;
         cmd.args(["-f", "mov", "-i"]).arg(video).args([
@@ -220,7 +244,7 @@ impl Encoder<'_> {
             "-f",
             "image2pipe",
         ]);
-        let file = run(cmd, self.dir, None, |_| progress(98))?;
+        let file = run(cmd, self.dir, None, |_| progress(97))?;
         let frame = bytes(&file, media::MAX_BYTES)?;
         media::decode(&frame)?;
         let fingerprint = describe(&file, digest(&frame))?;

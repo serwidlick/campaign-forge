@@ -34,6 +34,7 @@ pub(crate) struct Preview {
     pub mime: &'static str,
     pub size: u64,
     file: File,
+    index: Option<std::sync::Arc<fragments::PreviewIndex>>,
 }
 
 impl Preview {
@@ -44,9 +45,28 @@ impl Preview {
             return Err("Invalid media range.".into());
         }
         let len = (end.min(self.size - 1) - start + 1).min(CHUNK as u64);
-        self.file.seek(SeekFrom::Start(start)).map_err(error)?;
         let mut data = vec![0; len as usize];
-        self.file.read_exact(&mut data).map_err(error)?;
+        if let Some(index) = &self.index {
+            // Translate both ends of the virtual range. The disk bytes on
+            // either side of the inserted sidx are contiguous in the file.
+            let skipped = |pos: u64| {
+                pos.saturating_sub(index.offset)
+                    .min(index.bytes.len() as u64)
+            };
+            let left = skipped(start);
+            let right = skipped(start + len);
+            let before = index.offset.saturating_sub(start).min(len) as usize;
+            let after = before + (right - left) as usize;
+            data[before..after].copy_from_slice(&index.bytes[left as usize..right as usize]);
+            self.file
+                .seek(SeekFrom::Start(start - left))
+                .map_err(error)?;
+            self.file.read_exact(&mut data[..before]).map_err(error)?;
+            self.file.read_exact(&mut data[after..]).map_err(error)?;
+        } else {
+            self.file.seek(SeekFrom::Start(start)).map_err(error)?;
+            self.file.read_exact(&mut data).map_err(error)?;
+        }
         Ok(data)
     }
 }
@@ -71,13 +91,22 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
         if data.cut.revision != revision || data.cut.status != "ready" {
             return Err(CONFLICT.into());
         }
+        let index = state
+            .clip_checks
+            .preview_index(&item.path, &data, video, output)?;
+        let size = output
+            .media
+            .size
+            .checked_add(index.bytes.len() as u64)
+            .ok_or(CONFLICT)?;
         let file = File::open(data.files.media(video)).map_err(error)?;
         if campaign(state, campaign_id)? != root {
             return Err(CONFLICT.into());
         }
         return Ok(Preview {
             file,
-            size: output.media.size,
+            size,
+            index: Some(index),
             mime: if video { "video/mp4" } else { "audio/mp4" },
         });
     }
@@ -103,6 +132,7 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
         file,
         mime,
         size: info.size,
+        index: None,
     })
 }
 

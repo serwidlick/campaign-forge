@@ -540,6 +540,7 @@ export interface ScreenSummary {
   mediaCapabilities?: {
     audio: boolean;
     video: boolean;
+    avcMain31?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };

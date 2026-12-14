@@ -1,22 +1,26 @@
 import { Files } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { useCampaignStore } from "@/stores/campaign-store";
-import { cancelMediaWork, useMediaWork, type Progress } from "./media-jobs";
+import {
+  cancelMediaWork,
+  preparationStage,
+  useMediaWork,
+  type Progress,
+} from "./media-jobs";
+import { clock } from "./media-model";
 
 // The host reserves ranges for each stage. Don't claim a measured percentage
 // while the downloader or encoder is still estimating the total.
-function stage({ kind, percent, number, total, name }: Progress) {
-  if (kind === "file")
+function stage(progress: Progress) {
+  const { kind, percent } = progress;
+  if (kind === "file") {
+    const { number, total, name } = progress;
     return { label: number + " of " + total + " · " + name, value: percent };
-  if (kind === "prepare") {
-    if (percent < 10) return { label: "Checking original…", value: percent };
-    if (percent < 95)
-      return { label: "Preparing playback copy…", value: percent };
-    if (percent < 99)
-      return { label: "Checking playback copy…", value: percent };
-    return { label: "Saving playback copy…", value: percent };
   }
+  if (kind === "prepare")
+    return { label: preparationStage(progress, percent) + "…", value: percent };
   if (percent < 3) return { label: "Connecting to YouTube…" };
   if (percent < 80)
     return {
@@ -79,6 +83,19 @@ export function MediaButton({
   );
 }
 
+function Elapsed({ start }: { start: number }) {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(performance.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span aria-live="off" className="ml-auto shrink-0 tabular-nums">
+      {clock(Math.floor((now - start) / 1000) * 1000)} elapsed
+    </span>
+  );
+}
+
 export function MediaJobProgress({ background }: { background: () => void }) {
   const work = useCurrentWork();
   const progress = work?.progress;
@@ -91,6 +108,7 @@ export function MediaJobProgress({ background }: { background: () => void }) {
         <span className="truncate">
           {work?.cancelling ? "Cancelling " + task + "…" : label}
         </span>
+        {progress.kind === "prepare" && <Elapsed start={progress.startedAt} />}
         {value !== undefined && <span className="tabular-nums">{value}%</span>}
       </div>
       <progress

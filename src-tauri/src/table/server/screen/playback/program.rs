@@ -58,6 +58,10 @@ impl Voice {
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
             "rate":t.video.as_ref().map_or(1.,|v|v.rate),
         });
+        if let Some((last, end)) = self.stream.sample_bounds_ms {
+            wire["lastSampleMs"] = json!(last);
+            wire["mediaEndMs"] = json!(end);
+        }
         if include_index {
             wire["times"] = json!(self.stream.times);
         }
@@ -115,7 +119,7 @@ impl Program {
     pub fn compatible(&self, caps: Capabilities) -> bool {
         self.voices.iter().all(|v| {
             if v.visual {
-                caps.video && !caps.reduced_motion
+                caps.supports_video(&v.stream.mime)
             } else {
                 caps.audio
             }

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { launchBrowser } from "./harness.mjs";
 
 const duration = 12;
-function fixture(video) {
+function fixture(video, longGroups = false) {
   const source = video
     ? "testsrc2=size=160x90:rate=24"
     : "sine=frequency=440:sample_rate=48000";
@@ -24,11 +24,14 @@ function fixture(video) {
         "-c:v",
         "libx264",
         "-profile:v",
-        "baseline",
+        longGroups ? "main" : "baseline",
         "-level:v",
-        "4.0",
+        longGroups ? "3.1" : "4.0",
+        "-bf",
+        "0",
         "-g",
-        "24",
+        longGroups ? "144" : "24",
+        ...(longGroups ? ["-force_key_frames", "0,5,11,17,22"] : []),
         "-sc_threshold",
         "0",
         "-video_track_timescale",
@@ -46,7 +49,7 @@ function fixture(video) {
       "-i",
       source,
       "-t",
-      String(duration),
+      String(longGroups ? 24 : duration),
       ...options,
       "-movflags",
       "empty_moov+default_base_moof+skip_trailer+frag_keyframe",
@@ -72,11 +75,19 @@ function fixture(video) {
     times.push(Math.floor(ticks / (video ? 90 : 48)));
   }
   data.push(out.subarray(start));
-  assert.ok(times.length >= duration);
+  if (longGroups) {
+    assert.deepEqual(times, [0, 5000, 11000, 17000, 22000]);
+    const profile = out.indexOf("avcC") + 5;
+    assert.equal(out.toString("hex", profile, profile + 3), "4d401f");
+  } else assert.ok(times.length >= duration);
   return { data, times };
 }
 
-const sources = { video: fixture(true), audio: fixture(false) };
+const sources = {
+  video: fixture(true),
+  audio: fixture(false),
+  long: fixture(true, true),
+};
 const documentText = readFileSync("src-tauri/web/screen.html", "utf8");
 const modules = new Map(
   ["screen-playback.js", "screen-media-stream.js"].map((file) => [
@@ -91,6 +102,7 @@ const errors = [];
 page.on("pageerror", (error) => errors.push(String(error)));
 const fetches = [];
 let deferred, staleSeek;
+const firstMainFrame = Promise.withResolvers();
 await page.route("**/*", async (route) => {
   const req = route.request(),
     url = new URL(req.url());
@@ -119,6 +131,7 @@ await page.route("**/*", async (route) => {
     await new Promise((resolve) => {
       staleSeek = resolve;
     });
+  if (playbackId === "long-gops" && index === 1) await firstMainFrame.promise;
   if (
     playbackId === "next" &&
     trackId === "ambience" &&
@@ -128,7 +141,13 @@ await page.route("**/*", async (route) => {
     await new Promise((resolve) => {
       deferred = resolve;
     });
-  const body = (trackId === "film" ? sources.video : sources.audio).data[index];
+  const source =
+    playbackId === "long-gops"
+      ? sources.long
+      : trackId === "film"
+        ? sources.video
+        : sources.audio;
+  const body = source.data[index];
   assert.ok(body);
   await route.fulfill({
     body,
@@ -330,8 +349,118 @@ async function checkCut() {
   await page.evaluate(() => sync(null, null));
 }
 
+async function checkLongGroups() {
+  const waiting = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api/screen/media") &&
+      req.postDataJSON().playbackId === "long-gops" &&
+      req.postDataJSON().index === 1,
+  );
+  await page.evaluate((times) => {
+    const track = {
+      ...filmTrack,
+      mime: 'video/mp4; codecs="avc1.4D401F"',
+      times,
+      rate: 2,
+      durationMs: 24061,
+      mediaEndMs: 24000,
+      lastSampleMs: 23959,
+    };
+    program = {
+      id: "long-gops",
+      seq: 1,
+      tracks: [track],
+      startMs: Date.now(),
+      positionMs: 0,
+      paused: true,
+      volume: 1,
+    };
+    sync(null, program);
+  }, sources.long.times);
+  await waiting;
+  assert.equal(
+    await page.evaluate(() => receiver.report().pending.status),
+    "buffering",
+    "An init segment alone cannot prove this display can decode Main",
+  );
+  firstMainFrame.resolve();
+  await page.waitForFunction(
+    () => receiver.report().pending?.status === "ready",
+  );
+  const pixel = await page.evaluate(() => {
+    const video = players.at(-1);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(video, 0, 0);
+    return [...ctx.getImageData(36, 30, 1, 1).data];
+  });
+  assert.ok(
+    pixel[0] > 175 && pixel[1] < 70 && pixel[2] < 70,
+    "Ready requires a decoded frame before the switch",
+  );
+  await page.evaluate(async () => {
+    program = { ...program, seq: 2, startMs: Date.now() };
+    sync(program, null);
+    await paint();
+  });
+  const received = () =>
+    fetches.filter((f) => f.playbackId === "long-gops").map((f) => f.index);
+  async function seek(ms, start, end) {
+    await page.evaluate((ms) => {
+      program = {
+        ...program,
+        seq: program.seq + 1,
+        positionMs: ms / 2,
+        paused: true,
+      };
+      sync(program, null);
+    }, ms);
+    await page.waitForFunction(
+      ({ ms, start, end }) => {
+        const video = document.querySelector("#film video");
+        const ranges = video.buffered;
+        return (
+          !video.seeking &&
+          video.readyState >= 2 &&
+          Math.abs(video.currentTime * 1000 - Math.min(ms, 23959)) < 3 &&
+          ranges.length === 1 &&
+          Math.abs(ranges.start(0) - start) < 0.01 &&
+          Math.abs(ranges.end(0) - end) < 0.01
+        );
+      },
+      { ms, start, end },
+    );
+  }
+  // The next complete group may extend well beyond seven seconds ahead.
+  await seek(4400, 0, 11);
+  await page.evaluate(() => {
+    program = {
+      ...program,
+      seq: program.seq + 1,
+      startMs: Date.now(),
+      paused: false,
+    };
+    sync(program, null);
+  });
+  await page.waitForFunction(() => {
+    const video = document.querySelector("#film video");
+    return (
+      !video.paused &&
+      video.currentTime > 5.3 &&
+      Math.abs(video.playbackRate - 2) < 0.1
+    );
+  });
+  await seek(10000, 0, 17);
+  await seek(15000, 5, 22);
+  await seek(24030, 17, 24);
+  assert.deepEqual(received(), [0, 1, 2, 3, 4, 5]);
+  await seek(900, 0, 11);
+  assert.deepEqual(received(), [0, 1, 2, 3, 4, 5, 1, 2]);
+  await page.evaluate(() => sync(null, null));
+}
+
 async function checkVideo() {
   await checkCut();
+  await checkLongGroups();
   const film = page.locator("#film video");
   for (const fit of ["cover", "contain"]) {
     await presentFilm("test-" + fit, fit);
@@ -521,6 +650,7 @@ try {
   await page.getByRole("button", { name: "Connect" }).click();
   const caps = await page.evaluate(() => receiver.report());
   assert.ok(caps?.audio && caps.video, "Requires H.264 + AAC MSE");
+  assert.equal(caps.avcMain31, true, "Requires H.264 Main level 3.1");
   await page.evaluate(() => sync(null, program));
   await page.waitForFunction(
     () => receiver.report().pending?.status === "ready",
@@ -704,6 +834,9 @@ try {
       kind: "effect",
       manual: true,
       id: "chime",
+      durationMs: 24000,
+      lastSampleMs: 12010,
+      mediaEndMs: 12022,
     };
     window.board = {
       ...nextProgram,
@@ -789,6 +922,75 @@ try {
     ).length,
     1,
   );
+  // Seek into a selection longer than its twelve-second AAC track. Leave
+  // the Show running in silence and resume sound on a seek back into it.
+  await page.evaluate(() => {
+    board = {
+      ...board,
+      seq: 5,
+      positionMs: 18000,
+      startMs: Date.now(),
+      tracks: [{ ...chime, manual: false }],
+    };
+    sync(board, null);
+  });
+  await page.waitForFunction(() => {
+    const audio = players.find((el) => el.src);
+    return (
+      audio.paused &&
+      !audio.seeking &&
+      receiver.report().current?.status === "playing"
+    );
+  });
+  assert.ok(
+    !fetches.some((f) => f.playbackId === "approved" && f.index === 12),
+  );
+  await page.evaluate(() => {
+    board = { ...board, seq: 6, positionMs: 500, startMs: Date.now() };
+    sync(board, null);
+  });
+  await page.waitForFunction(() => {
+    const audio = players.find((el) => el.src);
+    return !audio.paused && !audio.seeking && audio.currentTime < 3;
+  });
+  await page.evaluate(() => sync(null, null));
+  // A loop spanning several keyframes must never evict the start as it
+  // approaches the wrap, or download pictures past its exclusive end.
+  await page.evaluate(async () => {
+    program = {
+      id: "film-loop",
+      seq: 1,
+      positionMs: 0,
+      startMs: Date.now(),
+      volume: 1,
+      tracks: [
+        {
+          ...filmTrack,
+          loop: true,
+          loopStartMs: 100,
+          loopEndMs: 2800,
+          rate: 2,
+        },
+      ],
+    };
+    sync(program, null);
+    await paint();
+    const video = document.querySelector("#film video");
+    window.wraps = 0;
+    let nearEnd = false;
+    video.addEventListener("timeupdate", () => {
+      if (video.currentTime > 2) nearEnd = true;
+      if (nearEnd && video.currentTime < 1) {
+        nearEnd = false;
+        wraps++;
+      }
+    });
+  });
+  await page.waitForFunction(() => wraps >= 2);
+  assert.deepEqual(
+    fetches.filter((f) => f.playbackId === "film-loop").map((f) => f.index),
+    [0, 1, 2, 3],
+  );
   await page.evaluate(() => sync(null, null));
   assert.ok(
     (await page.evaluate(() => playersInfo())).every(
@@ -798,7 +1000,7 @@ try {
   await checkVideo();
   assert.deepEqual(errors, []);
   console.log(
-    "Two tracks and H.264 video, bounded seek, deferred switch, crossfade, stop, silent film, interruption, blocked autoplay, overlapping cues, short loops, 720p/1080p/portrait fit and crop, all video endings and media withdrawal passed",
+    "Two tracks and H.264 video, bounded seek, long GOPs at 2×, deferred switch, crossfade, stop, silent film, interruption, blocked autoplay, overlapping cues, short loops, 720p/1080p/portrait fit and crop, all video endings and media withdrawal passed",
   );
 } catch (error) {
   console.error(
@@ -813,5 +1015,6 @@ try {
 } finally {
   deferred?.();
   staleSeek?.();
+  firstMainFrame.resolve();
   await browser.close();
 }
