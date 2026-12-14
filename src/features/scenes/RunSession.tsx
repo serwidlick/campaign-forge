@@ -11,6 +11,7 @@ import { field, icon, title } from "./scene-style";
 import type { DisplayRow } from "./display-status";
 import type { useRunSession } from "./use-run-session";
 import { SceneThumbnail } from "./SceneThumbnail";
+import { MediaButton } from "./MediaJobStatus";
 
 type Run = ReturnType<typeof useRunSession>;
 type Props = { run: Run; edit: (fresh: boolean) => void };
@@ -105,7 +106,13 @@ export function RunQueue({
   rows,
   revision,
   modern,
-}: Props & { rows: DisplayRow[]; revision: number; modern: boolean }) {
+  media,
+}: Props & {
+  rows: DisplayRow[];
+  revision: number;
+  modern: boolean;
+  media?: () => void;
+}) {
   const [search, setSearch] = useState("");
   const { queue, index, stage, playlist, playlists, select, active, loading } =
     run;
@@ -236,6 +243,7 @@ export function RunQueue({
           </div>
         ))}
       </div>
+      {media && <MediaButton open={media} />}
     </div>
   );
 }

@@ -49,6 +49,12 @@ import { NowPlaying } from "@/features/table/NowPlaying";
 import { ScenesPanel } from "@/features/scenes/ScenesPanel";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
 import { leaveSceneEditor } from "@/features/scenes/leave";
+import { MediaButton } from "@/features/scenes/MediaJobStatus";
+import {
+  resetMediaWork,
+  stopMediaWorkForExit,
+  mediaBusy,
+} from "@/features/scenes/media-jobs";
 import {
   makeScreenController,
   SceneScreens,
@@ -92,6 +98,7 @@ const SEPARATOR_CLASS =
 
 export function BibleScreen() {
   const campaign = useCampaignStore((s) => s.campaign);
+  useEffect(() => resetMediaWork, [campaign?.id]);
   const elements = useCampaignStore((s) => s.elements);
   const trash = useCampaignStore((s) => s.trash);
   const selectedId = useCampaignStore((s) => s.selectedId);
@@ -129,6 +136,7 @@ export function BibleScreen() {
   const [screenOpen, setScreenOpen] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<{
     initial?: Scene;
+    openMedia?: boolean;
   } | null>(null);
   const screenSession = hosting?.code;
   const session = useMemo(
@@ -394,17 +402,17 @@ export function BibleScreen() {
     setMancerName(null);
   }
 
-  async function openScenes(kind?: "map" | "portrait") {
+  async function openScenes(kind?: "map" | "portrait" | "media") {
     if (workspace) return;
     if (!(await leaveSceneEditor()) || !(await flushCampaignSaves())) return;
     const initial =
-      kind && selected
+      kind && kind !== "media" && selected
         ? {
             ...newScene("blank", selected.name || "New scene"),
             items: [newItem(kind, selected.id)],
           }
         : undefined;
-    setWorkspace({ initial });
+    setWorkspace({ initial, openMedia: kind === "media" });
   }
 
   async function leaveWorkspace() {
@@ -471,7 +479,10 @@ export function BibleScreen() {
           )}
         </div>
         <SceneScreens.Provider value={screens}>
-          <ScenesPanel initial={workspace.initial} />
+          <ScenesPanel
+            initial={workspace.initial}
+            openMedia={workspace.openMedia}
+          />
         </SceneScreens.Provider>
         {connecting && !hosting && (
           <SceneDialog
@@ -639,8 +650,15 @@ export function BibleScreen() {
                     void leaveTable();
                     return;
                   }
-                  if (!(await flushCampaignSaves())) return;
+                  if (!(await stopMediaWorkForExit())) return;
                   if (
+                    !(await leaveSceneEditor()) ||
+                    !(await flushCampaignSaves())
+                  )
+                    return;
+                  if (
+                    useCampaignStore.getState().campaign?.id !== campaign.id ||
+                    mediaBusy() ||
                     useTableStore.getState().hostBusy ||
                     useCampaignStore.getState().backingUp
                   )
@@ -658,6 +676,9 @@ export function BibleScreen() {
               </h1>
               {campaign.system && (
                 <p className="text-xs text-ink-400">{campaign.system}</p>
+              )}
+              {!remoteGm && (
+                <MediaButton open={() => void openScenes("media")} />
               )}
             </header>
             <nav className="flex-1 overflow-y-auto px-2 py-2">

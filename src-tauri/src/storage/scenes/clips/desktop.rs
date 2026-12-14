@@ -129,31 +129,36 @@ pub(crate) fn preview<'a>(state: &'a AppState, key: &str) -> Result<Preview<'a>,
 }
 
 pub(super) fn campaign(state: &AppState, campaign_id: &str) -> Result<PathBuf, String> {
-    let open = state
-        .current_campaign()
-        .filter(|c| c.id == campaign_id)
-        .ok_or("The open campaign changed.")?;
-    Ok(PathBuf::from(open.path))
+    // Called on each download/encode poll and preview range request. Avoid
+    // cloning all campaign settings while holding the shared campaign lock.
+    state
+        .lock()
+        .map_err(error)?
+        .as_ref()
+        .filter(|open| open.meta.id == campaign_id)
+        .map(|open| open.root.clone())
+        .ok_or_else(|| "The open campaign changed.".into())
 }
 
-// Copy and hash without blocking saves, screen polling or the UI. The
-// temporary file owns cleanup on cancellation and every early return.
-pub(super) fn stage(
-    source: &Path,
-    dir: &Path,
+pub(super) fn staging_file(dir: &Path) -> Result<NamedTempFile, String> {
+    tempfile::Builder::new()
+        .prefix(".scene-import-")
+        .suffix(".tmp")
+        .tempfile_in(dir)
+        .map_err(error)
+}
+
+// Hash the complete input and optionally copy it in the same bounded pass.
+fn hash_into(
+    input: &mut File,
+    mut output: impl Write,
     progress: &mut impl FnMut(u8) -> Result<(), String>,
-) -> Result<(NamedTempFile, u64, String), String> {
-    let mut input = File::open(source).map_err(error)?;
+) -> Result<(u64, String), String> {
     let before = input.metadata().map_err(error)?;
     let size = before.len();
     if !before.is_file() || size == 0 {
         return Err("Choose a non-empty media file.".into());
     }
-    let mut tmp = tempfile::Builder::new()
-        .prefix(".scene-import-")
-        .suffix(".tmp")
-        .tempfile_in(dir)
-        .map_err(error)?;
     let mut buf = vec![0; CHUNK];
     let mut sha = Sha256::new();
     let mut copied = 0;
@@ -163,7 +168,7 @@ pub(super) fn stage(
         if n == 0 || copied + n as u64 > size {
             return Err(CONFLICT.into());
         }
-        tmp.write_all(&buf[..n]).map_err(error)?;
+        output.write_all(&buf[..n]).map_err(error)?;
         sha.update(&buf[..n]);
         copied += n as u64;
     }
@@ -171,9 +176,46 @@ pub(super) fn stage(
     if size != after.len() || before.modified().ok() != after.modified().ok() {
         return Err(CONFLICT.into());
     }
+    Ok((size, hex_digest(&sha.finalize().into())))
+}
+
+// Files selected by the GM and playback snapshots must always be copied.
+pub(super) fn stage(
+    source: &Path,
+    dir: &Path,
+    progress: &mut impl FnMut(u8) -> Result<(), String>,
+) -> Result<(NamedTempFile, u64, String), String> {
+    let mut input = File::open(source).map_err(error)?;
+    let mut tmp = staging_file(dir)?;
+    let (size, sha) = hash_into(&mut input, &mut tmp, progress)?;
     tmp.as_file().sync_all().map_err(error)?;
     progress(95)?;
-    Ok((tmp, size, hex_digest(&sha.finalize().into())))
+    Ok((tmp, size, sha))
+}
+
+// Only the importer's disposable FFmpeg output may move. Rename onto our
+// own reserved temp path so cancellation still removes the unpublished
+// bytes. A campaign on another volume needs the ordinary streaming copy.
+fn stage_download(
+    source: &Path,
+    dir: &Path,
+    progress: &mut impl FnMut(u8) -> Result<(), String>,
+) -> Result<(NamedTempFile, u64, String), String> {
+    let path = staging_file(dir)?.into_temp_path();
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .open(source)
+        .map_err(error)?;
+    if fs::rename(source, &path).is_err() {
+        drop(file);
+        drop(path);
+        return stage(source, dir, progress);
+    }
+    let (size, sha) = hash_into(&mut file, std::io::sink(), progress)?;
+    file.sync_all().map_err(error)?;
+    progress(95)?;
+    Ok((NamedTempFile::from_parts(file, path), size, sha))
 }
 
 // Existing picture records don't have a source checksum until approval.
@@ -213,11 +255,41 @@ fn duplicate(
     Ok(None)
 }
 
+enum Input<'a> {
+    Local { relink_id: Option<&'a str> },
+    Download,
+}
+
 pub(crate) fn import(
     state: &AppState,
     campaign_id: &str,
     source: &Path,
     relink_id: Option<&str>,
+    progress: impl FnMut(u8) -> Result<(), String>,
+) -> Result<Value, String> {
+    import_file(
+        state,
+        campaign_id,
+        source,
+        Input::Local { relink_id },
+        progress,
+    )
+}
+
+pub(super) fn import_download(
+    state: &AppState,
+    campaign_id: &str,
+    output: &Path,
+    progress: impl FnMut(u8) -> Result<(), String>,
+) -> Result<Value, String> {
+    import_file(state, campaign_id, output, Input::Download, progress)
+}
+
+fn import_file(
+    state: &AppState,
+    campaign_id: &str,
+    source: &Path,
+    input: Input<'_>,
     mut progress: impl FnMut(u8) -> Result<(), String>,
 ) -> Result<Value, String> {
     let root = campaign(state, campaign_id)?;
@@ -246,7 +318,10 @@ pub(crate) fn import(
         return Err("Choose a PNG or JPEG up to 16 MiB.".into());
     }
     let originals = folder(&root, ORIGINALS, true)?;
-    let (tmp, size, sha) = stage(source, &originals, &mut progress)?;
+    let ((tmp, size, sha), relink_id) = match input {
+        Input::Local { relink_id } => (stage(source, &originals, &mut progress)?, relink_id),
+        Input::Download => (stage_download(source, &originals, &mut progress)?, None),
+    };
     // Close the writer before recording its modification time on Windows.
     let tmp = tmp.into_temp_path();
     let clip = if image {

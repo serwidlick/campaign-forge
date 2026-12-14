@@ -82,7 +82,7 @@ Check actual decoding and audible playback on each device. Offer **Enable sound*
 **Implemented on the campaign computer**
 
 - The [Media library](../../src/features/scenes/MediaLibrary.tsx) accepts multiple files by picker or drop. [Codec inspection](../../src-tauri/src/storage/scenes/probe.rs) checks MP3, integer PCM WAV and H.264 MP4 with optional AAC. A valid container does not guarantee playback on every device. MP3 duration can be an estimate.
-- Imports report progress, reuse matching originals and clean up cancelled copies. The GM can inspect file size, duration, source, storage and references. A [local WebView preview](../../src-tauri/src/scene_media.rs) reads up to 512 KiB per request. Only approved copies are eligible for scene playback.
+- [Background media jobs](../../src/features/scenes/media-jobs.ts) report progress and support cancellation during import and playback preparation. Closing Media or leaving Scenes keeps the job running in the open campaign. Imports reuse matching originals and clean up cancelled copies. The GM can inspect file size, duration, source, storage and references. A [local WebView preview](../../src-tauri/src/scene_media.rs) reads up to 512 KiB per request. Only approved copies are eligible for scene playback.
 - Private version 2 clip records sit alongside existing picture records. An exact copy can restore a missing original under its existing ID. [Campaign backups](../your-files.md#backups-and-cloud-drives) include finished records and originals. See the [storage checks](../../src-tauri/src/storage/scenes/tests/clips.rs), [backup test](../../src-tauri/src/storage/backup.rs) and [browser workflow](../../tests/browser/scene-media.mjs).
 
 **Windows preview check, 14 December 2026.** A hidden, muted WebView2 window loaded a synthetic two-minute MP3 through the desktop protocol and sought to 85 seconds. Run `pnpm rust:test native_clip_preview -- --ignored --nocapture` to repeat this with a temporary campaign. This checks seeking independently of audible output and TV delivery.
@@ -90,6 +90,8 @@ Check actual decoding and audible playback on each device. Offer **Enable sound*
 **Remaining platform checks.** Verify audible playback and video on each desktop platform. Test WebM, M4A, OGG and FLAC before advertising support.
 
 Prepare playback files on the host before Preview. Evaluate local FFmpeg and ffprobe packaging, licensing and device support here, independently of the downloader. Remove metadata and unused streams. Cut or re-encode where necessary to exclude out-of-range samples, frames and private pixels. Prepare a silent video copy for destinations excluded from the soundtrack. Keep generated files visible in the campaign folder and show their disk cost.
+
+For late video cuts, FFmpeg seeks close to the selected start and trims on the original timeline. Audio still decodes from the beginning because seeking can change the decoded samples. After preparation, the library waits for the new copy to load before offering approval.
 
 Bind each approval to the source digest, cut, selected streams and digest of the prepared output. Have the GM review that output. Verify the approved segments on delivery through [share.rs](../../src-tauri/src/table/share.rs). Keep conversion and full-file hashing outside the [five-second Show and four-second polling paths](../../src-tauri/src/table/server/screen.rs). Invalidate dependent approvals when the source or prepared bytes change.
 
@@ -172,6 +174,7 @@ Run the [project checks](../../AGENTS.md#checks) and `pnpm test:scenes`. With FF
 
 ```sh
 pnpm rust:test native_clip_preview -- --ignored --nocapture
+pnpm rust:test three_hour_video -- --ignored --nocapture
 pnpm rust:test ffmpeg_cut -- --ignored --nocapture
 pnpm rust:test prepared_audio_over_the_lan -- --ignored --nocapture
 pnpm rust:test browser_display_walkthrough -- --ignored --nocapture

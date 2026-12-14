@@ -5,6 +5,8 @@ import click from "../../src-tauri/web/click.mp3?inline";
 
 import { useCampaignStore } from "@/stores/campaign-store";
 import { ScenesPanel } from "@/features/scenes/ScenesPanel";
+import { MediaButton } from "@/features/scenes/MediaJobStatus";
+import { handleWindowClose } from "@/lib/window-close";
 import { SceneScreens } from "@/features/scenes/screen-context";
 import { createScreenController } from "@/features/table/screen-controller";
 import { NowPlaying } from "@/features/table/NowPlaying";
@@ -63,6 +65,19 @@ if (params.has("picture")) {
   ferry.items = [newItem("image", "pic")];
 }
 if (params.has("media")) {
+  window.closeWithMedia = async () => {
+    let prevented = false;
+    await handleWindowClose({
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    return !prevented;
+  };
+  window.showCampaign = () =>
+    board.render(
+      <MediaButton open={() => board.render(<ScenesPanel openMedia />)} />,
+    );
   const clip = (name) => ({
     id: name.split(".")[0],
     name,
@@ -70,7 +85,7 @@ if (params.has("media")) {
     extension: name.split(".").pop(),
     codec: name.endsWith(".mp4") ? "H.264 + AAC" : "MP3",
     audioTracks: name.endsWith(".mp4") ? 2 : 1,
-    durationMs: 960,
+    durationMs: name === "three-hours.mp4" ? 10_800_000 : 960,
     size: 11520,
     status: "ready",
   });
@@ -88,6 +103,10 @@ if (params.has("media")) {
   window.mediaCommand = async (command, args) => {
     if (command === "cancel_scene_import") {
       if (pending?.job === args.job) {
+        if (window.delayCancel)
+          await new Promise((resolve) => {
+            window.finishCancel = resolve;
+          });
         pending.reject(Error("Cancelled"));
         pending = undefined;
       }
@@ -95,17 +114,24 @@ if (params.has("media")) {
     }
     if (args.campaignId !== "fixture") throw Error("Wrong campaign");
     if (command === "prepare_scene_clip") {
-      const clip = clips.find(
-        (c) => c.id === args.id && c.revision === args.revision,
-      );
+      const { id, revision, startMs, endMs, audioTrack } = args.request;
+      const clip = clips.find((c) => c.id === id && c.revision === revision);
       if (!clip) throw Error("Stale clip");
+      if (clip.durationMs === 10_800_000) {
+        await new Promise((resolve, reject) => {
+          pending = { job: args.job, reject };
+          window.finishPreparation = resolve;
+          args.progress.onmessage(35);
+        });
+        pending = undefined;
+      }
       const cut = {
         id: crypto.randomUUID(),
         revision: crypto.randomUUID(),
-        startMs: args.startMs,
-        endMs: args.endMs,
+        startMs,
+        endMs,
         approved: false,
-        audioTrack: args.audioTrack,
+        audioTrack,
         video: clip.extension === "mp4",
         status: "ready",
         size: 12345,
@@ -143,6 +169,15 @@ if (params.has("media")) {
       name = args.path.split(/[\\/]/).pop();
     } else throw Error(command);
     window.imports.push(name);
+    if (name === "three-hours.mp4") {
+      await new Promise((resolve, reject) => {
+        pending = { job: args.job, reject };
+        window.finishImport = resolve;
+        window.importProgress = (n) => args.progress.onmessage(n);
+        window.importProgress(20);
+      });
+      pending = undefined;
+    }
     if (name === "delayed.mp4")
       await new Promise((resolve) => (window.registerImport = resolve));
     if (name === "slow.mp4" || name === "delayed.mp4")

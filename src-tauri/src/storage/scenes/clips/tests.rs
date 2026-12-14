@@ -56,6 +56,94 @@ impl Campaign {
 }
 
 #[test]
+fn converted_output_moves_once_and_cancellation_removes_staging() {
+    let c = Campaign::new();
+    let output = c.dir.path().join("converted.mp3");
+    let data: &[u8] = include_bytes!("../../../../web/click.mp3");
+    let originals = c.root.join(ORIGINALS);
+    fs::write(&output, data.repeat(120)).unwrap();
+    let cancelled = desktop::import_download(&c.state, &c.campaign_id, &output, |p| {
+        if p > 0 && p < 95 {
+            return Err("cancelled".into());
+        }
+        Ok(())
+    });
+    assert_eq!(cancelled.unwrap_err(), "cancelled");
+    assert!(!output.exists());
+    assert_eq!(fs::read_dir(&originals).unwrap().count(), 0);
+    assert!(files(&c.root, RECORDS).unwrap().is_empty());
+
+    fs::write(&output, data).unwrap();
+    let result = desktop::import_download(&c.state, &c.campaign_id, &output, |_| Ok(())).unwrap();
+    assert!(!output.exists());
+    let id = result["id"].as_str().unwrap();
+    let item = media::original(&c.root, id).unwrap();
+    assert_eq!(fs::read(&item.path).unwrap(), data);
+    assert_eq!(metadata(&item).unwrap().sha256, digest(data));
+    assert_eq!(c.clip(id).status, "ready");
+
+    // An ordinary file picker import of those bytes must leave its source.
+    fs::write(&output, data).unwrap();
+    assert_eq!(c.import(&output).id, id);
+    assert_eq!(fs::read(&output).unwrap(), data);
+    assert_eq!(fs::read_dir(&originals).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "requires local FFmpeg with libx264"]
+fn three_hour_video_import_keeps_campaign_available_during_copy() {
+    let c = Campaign::new();
+    let source = c.dir.path().join("three hours.mp4");
+    // A moving pattern crosses several copy chunks even at one frame per
+    // second. Exercise real MP4 timestamps without a large fixture.
+    let status = encode::ffmpeg()
+        .unwrap()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=1:duration=10800",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+        ])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut mid_copy = false;
+    let result = desktop::import(&c.state, &c.campaign_id, &source, None, |p| {
+        if p > 0 && p < 95 {
+            assert!(c.state.inner.try_lock().is_ok());
+            mid_copy = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(mid_copy);
+    let clip = c.clip(result["id"].as_str().unwrap());
+    assert_eq!(clip.status, "ready");
+    assert_eq!(clip.duration_ms, 3 * 60 * 60 * 1000);
+    assert_eq!(clip.audio_tracks, 0);
+    assert_eq!(clip.size, source.metadata().unwrap().len());
+    let late = prepare(
+        &c.state,
+        &c.campaign_id,
+        &clip.id,
+        &clip.revision,
+        clip.duration_ms - 3000,
+        clip.duration_ms - 1000,
+        None,
+    )
+    .unwrap();
+    assert_eq!(late["endMs"], 10_799_000);
+    assert_eq!(late["approved"], false);
+    assert_eq!(late["status"], "ready");
+}
+
+#[test]
 #[ignore = "requires Node.js, installed ytdl-core and local FFmpeg"]
 fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
     let test = Campaign::new();
@@ -191,7 +279,7 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
     ]
     .concat();
     fs::write(files.media(false), data).unwrap();
-    let (sha, index) = fragments::Index::build(&files.media(false), false).unwrap();
+    let (sha, index) = fragments::Index::build(&files.media(false), false, |_| Ok(())).unwrap();
     fs::write(files.index(false), &index).unwrap();
     let record = Record {
         spec: Spec {
@@ -215,6 +303,23 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
     };
     fs::write(&files.record, document(&record, "private notes").unwrap()).unwrap();
     (summary(state, &item).unwrap(), files)
+}
+
+#[test]
+fn cancelling_playback_index_stops_between_fragments() {
+    let c = Campaign::new();
+    let (_, files) = test_cut(&c.state);
+    let mut checked = Vec::new();
+    let result = fragments::Index::build(&files.media(false), false, |percent| {
+        checked.push(percent);
+        if percent > 0 {
+            return Err("cancelled".into());
+        }
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(checked.len(), 2);
+    assert_eq!(checked[0], 0);
 }
 
 #[test]
@@ -353,15 +458,15 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
             "-f",
             "lavfi",
             "-i",
-            "color=red:size=160x90:rate=30:duration=3",
+            "color=red:size=160x90:rate=30:duration=13",
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=660:duration=3",
+            "sine=frequency=660:duration=13",
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=900:duration=3",
+            "sine=frequency=900:duration=13",
             "-map",
             "0:v:0",
             "-map",
@@ -369,11 +474,16 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
             "-map",
             "2:a:0",
             "-vf",
-            "drawbox=c=blue:t=fill:enable='between(t,0.6,2.4)'",
+            "drawbox=c=blue:t=fill:enable='between(t,10.6,12.4)'",
             "-filter:a:1",
-            "volume=0:enable='between(t,0.6,2.4)'",
+            "volume=0:enable='between(t,10.6,12.4)'",
             "-metadata",
             "title=PRIVATE_TAG",
+            // The cut must start between keyframes, after the input seek.
+            "-g",
+            "90",
+            "-sc_threshold",
+            "0",
             "-pix_fmt",
             "yuv420p",
             "-c:v",
@@ -387,16 +497,33 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
     assert!(status.success());
     let clip = c.import(&source);
     assert_eq!(clip.audio_tracks, 2);
-    let result = prepare(
-        &c.state,
-        &c.campaign_id,
-        &clip.id,
-        &clip.revision,
-        750,
-        2250,
-        Some(1),
-    )
-    .unwrap();
+    let copy = |stop| {
+        let mut last = 0;
+        let result = prepare_with_progress(
+            &c.state,
+            &c.campaign_id,
+            &clip.id,
+            &clip.revision,
+            10_750..12_250,
+            Some(1),
+            &mut |percent| {
+                assert!(percent >= last && percent <= 99);
+                last = percent;
+                if percent >= stop {
+                    return Err("cancelled".into());
+                }
+                Ok(())
+            },
+        );
+        assert!(last >= stop.min(99));
+        result
+    };
+    // Snapshot, both running encoders, final index and the publication gate.
+    for stop in [0, 10, 30, 95, 99] {
+        assert_eq!(copy(stop).unwrap_err(), "cancelled");
+        assert!(c.clip(&clip.id).cuts.is_empty());
+    }
+    let result = copy(100).unwrap();
     let cut = &c.clip(&clip.id).cuts[0];
     assert_eq!(result["id"], cut.id);
     c.review(&clip.id, cut, "video");

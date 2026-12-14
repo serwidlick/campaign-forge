@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
+import { useUpdateStore } from "@/features/updates/updater";
 import {
   canManageMedia,
   errorMessage,
@@ -10,6 +11,8 @@ import {
   sceneCommand,
 } from "@/lib/tauri";
 
+import { MediaJobProgress } from "./MediaJobStatus";
+import { useMediaComplete, useMediaWork } from "./media-jobs";
 import { ClipPreview } from "./ClipPreview";
 import { references, type Library, type Media, type Scene } from "./model";
 import { field } from "./scene-style";
@@ -23,57 +26,49 @@ interface Inspection {
   revision: string;
 }
 
-// The host reserves different parts of the progress range for each stage.
-// Leave <progress> indeterminate when no size or duration estimate is known.
-function youtubeStage(percent: number) {
-  if (percent < 3) return { label: "Connecting to YouTube…" };
-  if (percent < 80)
-    return {
-      label: "Downloading…",
-      value: percent === 3 ? undefined : percent,
-    };
-  if (percent < 90) return { label: "Converting…" };
-  return { label: "Saving to Media…", value: percent };
-}
-
 function MediaImport({
   imports,
   disabled,
+  background,
+  installing,
+  retry,
 }: {
   imports: ReturnType<typeof useMediaImport>;
   disabled: boolean;
+  background: () => void;
+  installing: boolean;
+  retry?: () => Promise<void>;
 }) {
-  const { dropZone, hover, progress, result } = imports;
+  const { dropZone, hover, result } = imports;
   const [youtube, setYoutube] = useState(false);
   const blocked = disabled || imports.busy;
-  const stage =
-    youtube && progress ? youtubeStage(progress.percent) : undefined;
+  if (installing)
+    return (
+      <p role="status">
+        Import and preparation will be available after the update restarts the
+        app.
+      </p>
+    );
+  if (retry)
+    return (
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <p role="status">
+          Waiting for the saved {result?.cutId ? "playback copy" : "file"} to
+          appear in Media…
+        </p>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="shrink-0"
+          onClick={() => void retry()}
+        >
+          Refresh media
+        </Button>
+      </div>
+    );
   return (
     <div className="space-y-2 text-xs text-ink-300">
-      {progress && (
-        <div role="status" className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate">
-              {stage?.label ??
-                `${progress.number} of ${progress.total} · ${progress.name}`}
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="shrink-0"
-              onClick={imports.cancel}
-            >
-              Cancel import
-            </Button>
-          </div>
-          <progress
-            className="w-full accent-ember-400"
-            aria-label="File progress"
-            max={100}
-            value={stage ? stage.value : progress.percent}
-          />
-        </div>
-      )}
+      <MediaJobProgress background={background} />
       {youtube ? (
         <YouTubeImport
           disabled={blocked}
@@ -86,7 +81,7 @@ function MediaImport({
           }}
         />
       ) : (
-        !progress && (
+        !imports.busy && (
           <div
             ref={dropZone}
             className={
@@ -166,12 +161,20 @@ export function MediaLibrary({
 }) {
   // The scene item picker only accepts pictures. Clips are kept on the host.
   const manage = !choose && canManageMedia();
+  const installing = useUpdateStore(
+    (s) => s.phase === "downloading" || s.phase === "ready",
+  );
   const clips = manage ? (library.clips ?? []) : [];
   const file = useRef<HTMLInputElement>(null);
-  const [selected, setSelected] = useState(
-    library.media[0]?.id ?? clips[0]?.id,
-  );
   const [busy, setBusy] = useState(false);
+  const imports = useMediaImport(campaignId, manage && !busy && !installing);
+  const result = manage ? imports.result : undefined;
+  const [selected, setSelected] = useState(() => {
+    const work = useMediaWork.getState();
+    if (manage && work.campaignId === campaignId && work.preparation)
+      return work.preparation.id;
+    return result?.selected ?? library.media[0]?.id ?? clips[0]?.id;
+  });
   const [error, setError] = useState("");
   const [inspection, setInspection] = useState<{
     revision: string;
@@ -181,6 +184,14 @@ export function MediaLibrary({
   const [deleting, setDeleting] = useState("");
   const picture = library.media.find((m) => m.id === selected);
   const clip = clips.find((m) => m.id === selected);
+  // The host can finish before the new library arrives. Don't offer the
+  // previous copy's player or actions while waiting for the requested ID.
+  const waiting =
+    result?.selected &&
+    result.selected === selected &&
+    (result.cutId
+      ? !clip?.cuts?.some((cut) => cut.id === result.cutId)
+      : !clip && !picture);
   const id = picture?.id;
   const revision = picture?.revision;
   const matching =
@@ -202,12 +213,17 @@ export function MediaLibrary({
     clip?.cuts?.map((c) => [c.id, c.revision]),
     savedReferences,
   ]);
-  const imports = useMediaImport(campaignId, manage && !busy, async (next) => {
+  useMediaComplete(manage ? campaignId : undefined, (result) => {
     setError("");
     setDeleting("");
-    await refresh();
-    if (next) setSelected(next);
+    if (result.selected) setSelected(result.selected);
   });
+
+  function dismiss() {
+    if (busy) return;
+    if (manage && !imports.busy) imports.clear();
+    close();
+  }
 
   async function remove() {
     if (clip) {
@@ -252,7 +268,7 @@ export function MediaLibrary({
   }, [campaignId, id, revision, refresh]);
 
   async function run(job: () => Promise<string | undefined>) {
-    imports.clear();
+    if (manage) imports.clear();
     setBusy(true);
     setError("");
     try {
@@ -283,21 +299,25 @@ export function MediaLibrary({
   }
 
   return (
-    <SceneDialog
-      title={manage ? "Media" : "Screen pictures"}
-      close={() => {
-        if (!busy && !imports.busy) close();
-      }}
-    >
+    <SceneDialog title={manage ? "Media" : "Screen pictures"} close={dismiss}>
       {manage ? (
-        <MediaImport imports={imports} disabled={busy} />
+        <MediaImport
+          imports={imports}
+          disabled={busy}
+          background={dismiss}
+          installing={installing}
+          retry={waiting ? refresh : undefined}
+        />
       ) : (
         <p className="text-xs text-ink-300">
           Imported pictures start private. Review each file before making it
           available for screens.
         </p>
       )}
-      <fieldset disabled={busy || imports.busy} className="min-w-0 space-y-3">
+      <fieldset
+        disabled={busy || (manage && (imports.busy || installing))}
+        className="min-w-0 space-y-3"
+      >
         {!manage && (
           <div className="flex items-center gap-2">
             <input
@@ -358,7 +378,7 @@ export function MediaLibrary({
               value={selected ?? ""}
               className={field}
               onChange={(event) => {
-                imports.clear();
+                if (manage) imports.clear();
                 setSelected(event.target.value);
                 setError("");
                 setDeleting("");
@@ -390,7 +410,7 @@ export function MediaLibrary({
             </select>
           </>
         )}
-        {clip && (
+        {clip && !waiting && (
           <ClipPreview
             key={JSON.stringify([
               campaignId,
@@ -483,7 +503,8 @@ export function MediaLibrary({
             Remove all playback copies before deleting the original.
           </p>
         )}
-        {(picture || clip) &&
+        {!waiting &&
+          (picture || clip) &&
           (deleting === deletionKey ? (
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setDeleting("")}>

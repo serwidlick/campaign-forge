@@ -106,8 +106,16 @@ function useScenePointer(origin: Scene | null) {
   return point;
 }
 
-export function ScenesPanel({ initial }: { initial?: Scene }) {
-  const [modal, setModal] = useState<Modal>();
+export function ScenesPanel({
+  initial,
+  openMedia,
+}: {
+  initial?: Scene;
+  openMedia?: boolean;
+}) {
+  const [modal, setModal] = useState<Modal | undefined>(
+    openMedia ? "pictures" : undefined,
+  );
   const connection = useContext(SceneScreens);
   const controller = connection?.controller;
   const offline = !!connection?.offline;
@@ -423,6 +431,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             <RunQueue
               run={run}
               edit={editPlaylist}
+              media={mediaEnabled ? () => setModal("pictures") : undefined}
               rows={liveRows}
               revision={editor.thumbnailVersion}
               modern={(library.sceneVersion ?? 1) >= 2}

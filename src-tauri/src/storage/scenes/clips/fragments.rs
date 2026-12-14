@@ -116,14 +116,16 @@ mod build {
         pub(in super::super) fn build(
             path: &Path,
             video: bool,
+            mut progress: impl FnMut(u8) -> Result<(), String>,
         ) -> Result<(String, Vec<u8>), String> {
             let mut file = File::open(path).map_err(error)?;
             let size = file.metadata().map_err(error)?.len();
             let mut sha = Sha256::new();
             let mut parts = Vec::new();
             let mut data = Vec::new();
-            let mut offset = 0;
+            let mut offset = 0_u64;
             while offset < size {
+                progress((offset.saturating_mul(100) / size) as u8)?;
                 if parts.len() >= MAX_PARTS {
                     return Err(INVALID.into());
                 }

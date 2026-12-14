@@ -3,15 +3,11 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
-import {
-  approveSceneCut,
-  prepareSceneClip,
-  removeSceneCut,
-  sceneCutUrl,
-} from "@/lib/tauri";
+import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
 import type { Clip, Cut, Scene } from "./model";
 import { clock, cutLabel } from "./media-model";
+import { preparePlayback, useMediaComplete, useMediaWork } from "./media-jobs";
 import { usePrivatePlayer } from "./private-playback";
 import { choice, field } from "./scene-style";
 
@@ -36,11 +32,29 @@ export function ClipPreparation({
   const audio =
     clip.audioTracks ??
     Number(clip.extension !== "mp4" || clip.codec.includes("AAC"));
-  const [stream, setStream] = useState(audio ? 0 : -1);
-  const [start, setStart] = useState("0");
-  const [end, setEnd] = useState(String(clip.durationMs / 1000));
-  const [selected, setSelected] = useState<string>();
-  const [preparing, setPreparing] = useState(false);
+  const previous = useMediaWork((s) =>
+    s.campaignId === campaignId &&
+    s.preparation?.id === clip.id &&
+    s.preparation.revision === clip.revision
+      ? s.preparation
+      : undefined,
+  );
+  const [stream, setStream] = useState(
+    previous ? (previous.audioTrack ?? -1) : audio ? 0 : -1,
+  );
+  const [start, setStart] = useState(String((previous?.startMs ?? 0) / 1000));
+  const [end, setEnd] = useState(
+    String((previous?.endMs ?? clip.durationMs) / 1000),
+  );
+  const [selected, setSelected] = useState(() => {
+    const { campaignId: owner, result } = useMediaWork.getState();
+    return owner === campaignId && result?.selected === clip.id
+      ? result.cutId
+      : undefined;
+  });
+  useMediaComplete(campaignId, (result) => {
+    if (result.selected === clip.id && result.cutId) setSelected(result.cutId);
+  });
   const cuts = clip.cuts ?? [];
   const cut = cuts.find((c) => c.id === selected) ?? cuts[0];
   const startMs = Math.round(Number(start) * 1000);
@@ -59,21 +73,12 @@ export function ClipPreparation({
 
   function prepare() {
     original.current?.pause();
-    run(async () => {
-      setPreparing(true);
-      try {
-        const result = await prepareSceneClip(
-          campaignId,
-          clip.id,
-          clip.revision,
-          startMs,
-          endMs,
-          stream < 0 ? null : stream,
-        );
-        setSelected(result.id);
-      } finally {
-        setPreparing(false);
-      }
+    void preparePlayback(campaignId, {
+      id: clip.id,
+      revision: clip.revision,
+      startMs,
+      endMs,
+      audioTrack: stream < 0 ? null : stream,
     });
   }
 
@@ -150,14 +155,13 @@ export function ClipPreparation({
                 ? clock(endMs - startMs) + " selected"
                 : "Check the start and end times."}
             </span>
-            <Button size="sm" disabled={!valid || preparing} onClick={prepare}>
+            <Button size="sm" disabled={!valid} onClick={prepare}>
               <Scissors size={13} />
               Prepare copy
             </Button>
           </div>
         </details>
       )}
-      {preparing && <p role="status">Preparing on this computer…</p>}
       {cut && (
         <>
           <label className="block space-y-1">

@@ -4,15 +4,16 @@ mod convert;
 #[cfg(test)]
 mod tests;
 
-use super::{AppState, Path, Value, desktop, encode};
+use super::{AppState, Path, Value, desktop, encode, wait_for_child};
 use serde::Deserialize;
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
-use std::process::{Child, ExitStatus, Stdio};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
 const ADDRESS: &str = "Paste an HTTPS link to a single YouTube video.";
 const TOOL: &str = "Install a supported Node.js version (22.22.2+, 24.15+ or 26+) on the campaign computer. Put node on PATH or set CAMPAIGN_FORGE_NODE to its full path.";
 const LIMIT: &str = "Choose a shorter video or a lower quality. The limit is 4 hours and 2 GiB.";
@@ -87,35 +88,12 @@ impl Request {
     }
 }
 
-// Never let a stalled transfer or encoder keep the job slot indefinitely.
-fn wait_for_child(
-    child: &mut Child,
-    mut check: impl FnMut() -> Result<(), String>,
-) -> Result<ExitStatus, String> {
-    let start = Instant::now();
-    let err = loop {
-        if let Err(err) = check() {
-            break err;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {}
-            Err(_) => break FAILED.to_owned(),
-        }
-        if start.elapsed() >= Duration::from_secs(3600) {
-            break "Media import timed out. Try a shorter video.".into();
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let _ = child.kill();
-    let _ = child.wait();
-    Err(err)
-}
-
 #[derive(Deserialize)]
 struct Header {
     title: String,
     total: u64,
+    #[serde(default, rename = "durationMs")]
+    duration_ms: Option<u64>,
     #[serde(default)]
     muxed: bool,
 }
@@ -133,8 +111,8 @@ fn receive(
     dir: &Path,
     mode: Mode,
     progress: &AtomicU8,
-) -> Result<String, String> {
-    let mut input = BufReader::new(input);
+) -> Result<Header, String> {
+    let mut input = BufReader::with_capacity(128 * 1024, input);
     let mut buffer = vec![0; 65536];
     let len = size(&mut input)?;
     if len > 2048 {
@@ -153,7 +131,8 @@ fn receive(
     };
     let mut total = 0;
     for file in files {
-        let mut output = File::create_new(dir.join(file)).map_err(|_| DISK)?;
+        let file = File::create_new(dir.join(file)).map_err(|_| DISK)?;
+        let mut output = BufWriter::with_capacity(512 * 1024, file);
         let before = total;
         loop {
             let n = size(&mut input)?;
@@ -176,13 +155,14 @@ fn receive(
         if total == before {
             return Err(FAILED.into());
         }
+        output.flush().map_err(|_| DISK)?;
     }
     if (header.total != 0 && total != header.total)
         || input.read(&mut buffer[..1]).map_err(|_| FAILED)? != 0
     {
         return Err(FAILED.into());
     }
-    Ok(header.title)
+    Ok(header)
 }
 
 fn download(
@@ -191,7 +171,7 @@ fn download(
     dir: &Path,
     request: &Request,
     progress: &mut impl FnMut(u8) -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<Header, String> {
     if !helper.is_absolute() || !helper.is_file() {
         return Err(
             "The desktop YouTube importer is missing. Rebuild or reinstall Campaign Forge.".into(),
@@ -224,7 +204,9 @@ fn download(
     let percent = AtomicU8::new(2);
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| receive(pipe, dir, request.mode, &percent));
-        let status = wait_for_child(&mut child, || progress(percent.load(Ordering::Relaxed)))?;
+        let status = wait_for_child(&mut child, DOWNLOAD_TIMEOUT, || {
+            progress(percent.load(Ordering::Relaxed))
+        })?;
         let received = reader.join().map_err(|_| FAILED)?;
         match status.code() {
             Some(0) => received,
@@ -268,13 +250,7 @@ pub(crate) fn import(
 ) -> Result<Value, String> {
     let id = request.video_id()?;
     let root = desktop::campaign(state, campaign_id)?;
-    let mut check = |percent| {
-        progress(percent)?;
-        if desktop::campaign(state, campaign_id)? != root {
-            return Err("The open campaign changed.".into());
-        }
-        Ok(())
-    };
+    let mut check = |p| super::campaign_progress(state, campaign_id, &root, &mut progress, p);
     check(1)?;
     encode::ffmpeg()?;
     let temp = tempfile::Builder::new()
@@ -282,19 +258,21 @@ pub(crate) fn import(
         .tempdir()
         .map_err(|_| DISK)?;
     let inputs = tempfile::tempdir_in(temp.path()).map_err(|_| DISK)?;
-    let title = download(helper, &id, inputs.path(), &request, &mut check)?;
-    let output = temp.path().join(filename(&title, &id, request.mode));
+    let header = download(helper, &id, inputs.path(), &request, &mut check)?;
+    let output = temp.path().join(filename(&header.title, &id, request.mode));
     convert::convert(
         inputs.path(),
         request.mode,
         request.quality,
         &output,
+        header.duration_ms,
         &mut check,
     )?;
-    // Release up to 2 GiB before the library stages its atomic copy.
+    // Drop the source streams before staging the result. The library moves
+    // the temporary output on the same volume and copies it across volumes.
     inputs
         .close()
         .map_err(|_| "Could not remove temporary media streams.")?;
     check(90)?;
-    desktop::import(state, campaign_id, &output, None, |p| progress(90 + p / 10))
+    desktop::import_download(state, campaign_id, &output, |p| progress(90 + p / 10))
 }

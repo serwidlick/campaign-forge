@@ -1,11 +1,17 @@
 //! Private media on the campaign computer. A clip is never a picture or a
 //! playback approval. No source path outside the campaign goes in its record.
 use super::*;
+#[cfg(desktop)]
+use std::process::{Child, ExitStatus};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
+#[cfg(desktop)]
+use std::time::{Duration, Instant};
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+mod ffmpeg_progress;
 mod fragments;
 mod prepared;
 #[cfg(all(test, desktop))]
@@ -21,8 +27,55 @@ pub(crate) use tests::test_playback_clip;
 mod encode;
 #[cfg(desktop)]
 pub(crate) use desktop::{import, preview, remove};
+#[cfg(all(test, desktop))]
+pub(crate) use encode::prepare;
 #[cfg(desktop)]
-pub(crate) use encode::{approve, prepare, remove_cut};
+pub(crate) use encode::{approve, prepare_with_progress, remove_cut};
+
+// Stop long jobs when the GM switches campaigns. During the final locked
+// publish, the caller already checks the campaign and polls progress directly.
+#[cfg(desktop)]
+fn campaign_progress(
+    state: &AppState,
+    campaign_id: &str,
+    root: &Path,
+    progress: &mut dyn FnMut(u8) -> Result<(), String>,
+    percent: u8,
+) -> Result<(), String> {
+    progress(percent)?;
+    if desktop::campaign(state, campaign_id)? != root {
+        return Err("The open campaign changed.".into());
+    }
+    Ok(())
+}
+
+// Always reap the child before dropping its temporary files, even when
+// cancellation arrives while the child is stalled and no bytes are moving.
+#[cfg(desktop)]
+fn wait_for_child(
+    child: &mut Child,
+    timeout: Duration,
+    mut check: impl FnMut() -> Result<(), String>,
+) -> Result<ExitStatus, String> {
+    let start = Instant::now();
+    let err = loop {
+        if let Err(err) = check() {
+            break err;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(_) => break "Could not wait for media processing.".into(),
+        }
+        if start.elapsed() >= timeout {
+            break "Media processing timed out. Try a shorter clip.".into();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(err)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
