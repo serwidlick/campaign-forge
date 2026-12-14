@@ -1,5 +1,7 @@
+export type ScreenAction = "pair" | "poll" | "frame" | "segment" | "media";
+
 export type ScreenTransport = (
-  action: "pair" | "poll" | "frame",
+  action: ScreenAction,
   body: Record<string, unknown>,
   signal: AbortSignal,
   token?: string,

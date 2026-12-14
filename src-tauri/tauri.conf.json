@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.anthropic.com; frame-src 'self' blob:; object-src 'self' blob:; media-src 'self' blob:; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.anthropic.com; frame-src 'self' blob:; object-src 'self' blob:; media-src 'self' blob: sceneclip: http://sceneclip.localhost; base-uri 'self'; form-action 'self'"
     }
   },
   "plugins": {
@@ -36,7 +36,9 @@
   "bundle": {
     "resources": {
       "src/table/share/scene/UFL.txt": "Ubuntu-Light-license.txt",
-      "src/table/share/scene/LUCIDE.txt": "Lucide-license.txt"
+      "src/table/share/scene/LUCIDE.txt": "Lucide-license.txt",
+      "youtube/": "youtube/",
+      "youtube-runtime/": "youtube/"
     },
     "active": true,
     "createUpdaterArtifacts": true,

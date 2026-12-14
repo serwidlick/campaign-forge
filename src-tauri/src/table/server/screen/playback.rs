@@ -1,0 +1,442 @@
+//! Only a reviewed Show may introduce a new source or audience. Receiver
+//! reports, playback commands and transfers never renew display permission.
+use super::*;
+use crate::storage::scenes::{Track, clips};
+use std::collections::BTreeMap;
+
+mod commands;
+mod program;
+mod transition;
+pub(super) use commands::Control;
+use program::{Program, Voice};
+use transition::Pending;
+
+pub(super) fn clock() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum StatusCode {
+    Buffering,
+    Ready,
+    Playing,
+    Paused,
+    Stopped,
+    Blocked,
+    Failed,
+    Interrupted,
+    Finished,
+}
+
+#[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Capabilities {
+    audio: bool,
+    video: bool,
+    #[serde(default)]
+    reduced_motion: bool,
+}
+
+#[derive(Deserialize)]
+struct Report {
+    id: String,
+    seq: u64,
+    status: StatusCode,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Receipt {
+    #[serde(flatten)]
+    capabilities: Capabilities,
+    current: Option<Report>,
+    pending: Option<Report>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Segment {
+    playback_id: String,
+    track_id: String,
+    index: usize,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub(super) struct Routing {
+    audio_target: usize,
+    tracks: BTreeMap<String, Vec<usize>>,
+    pub(super) poster: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Calibration {
+    volume: f64,
+    muted: bool,
+    delay_ms: u64,
+}
+
+impl Default for Calibration {
+    fn default() -> Self {
+        Self {
+            volume: 1.,
+            muted: false,
+            delay_ms: 0,
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Summary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_show: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playback: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_playback: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playback_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_capabilities: Option<Capabilities>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calibration: Option<Calibration>,
+}
+
+#[derive(Default)]
+pub(super) struct Playback {
+    media_show: Option<String>,
+    capabilities: Option<Capabilities>,
+    calibration: Calibration,
+    current: Option<Program>,
+    pending: Option<Pending>,
+    tail: Option<(Program, u64)>,
+    pub(super) held_video: Option<Arc<HeldVideo>>,
+    error: Option<String>,
+    generation: u64,
+}
+
+// Keep only a proof for the already decoded frame. This snapshot is never
+// consulted by find(), so it cannot grant new fragment requests or playback.
+pub(super) struct HeldVideo {
+    program: Program,
+    item: Presentation,
+    revision: u64,
+    until: Instant,
+}
+
+impl HeldVideo {
+    fn capture(slot: &Session) -> Option<Arc<Self>> {
+        let program = slot.playback.current.as_ref()?;
+        if slot.ack != Some(slot.revision)
+            || slot.revealing
+            || program.interrupted
+            || !program.has_video()
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
+            program: program.clone(),
+            item: slot.item.clone()?,
+            revision: slot.revision,
+            until: slot.lease?,
+        }))
+    }
+
+    pub(super) fn valid(&self, hub: &ScreenHub, state: &AppState, ack: Option<u64>) -> bool {
+        ack == Some(self.revision)
+            && Instant::now() < self.until
+            && self.program.validate(state, &hub.campaign).is_ok()
+            && hub.verify_delivery(state, &self.item).is_ok()
+    }
+}
+
+impl Playback {
+    pub(super) fn clear(&mut self) {
+        self.media_show = None;
+        self.current = None;
+        self.tail = None;
+        self.held_video = None;
+        self.cancel_pending();
+        self.error = None;
+    }
+    pub(super) fn cancel_pending(&mut self) {
+        if self.pending.take().is_some() {
+            self.generation += 1;
+        }
+    }
+    pub(super) fn binding(&self) -> impl Serialize {
+        (self.generation, self.capabilities)
+    }
+    pub(super) fn needs_update(&self, receipt: Option<&Receipt>) -> bool {
+        let actual = receipt
+            .and_then(|r| r.current.as_ref())
+            .map(|p| (&p.id, p.seq));
+        let wanted = self
+            .current
+            .as_ref()
+            .filter(|p| !p.interrupted)
+            .map(|p| (&p.id, p.seq));
+        let buffering = receipt
+            .and_then(|r| r.pending.as_ref())
+            .map(|p| (&p.id, p.seq));
+        let proposal = self
+            .pending
+            .as_ref()
+            .map(|p| &p.program)
+            .filter(|p| !p.voices.is_empty())
+            .map(|p| (&p.id, p.seq));
+        buffering != proposal || actual != wanted
+    }
+    pub(super) fn can_send_pointer(&self, receipt: Option<&Receipt>) -> bool {
+        self.pending.is_none() && !self.needs_update(receipt)
+    }
+    pub(super) fn wait(&self) -> Option<Duration> {
+        if self.pending.is_some() {
+            Some(Duration::from_millis(180))
+        } else if self.current.is_some() || self.tail.is_some() {
+            Some(Duration::from_millis(850))
+        } else {
+            None
+        }
+    }
+    pub(super) fn observe(&mut self, receipt: Option<&Receipt>, painting: bool) {
+        self.capabilities = receipt.map(|r| r.capabilities);
+        if let Some(p) = &mut self.pending
+            && !p.program.voices.is_empty()
+        {
+            // A reloaded page loses its buffer. Never count its previous
+            // Ready report towards a coordinated cut.
+            let report = receipt.and_then(|r| r.pending.as_ref());
+            p.program
+                .observe(report, p.program.status != StatusCode::Ready);
+        }
+        if let Some(p) = &mut self.current {
+            let switching = receipt.and_then(|r| r.pending.as_ref()).is_some_and(|r| {
+                r.id == p.id && r.seq.checked_add(1) == Some(p.seq) && r.status == StatusCode::Ready
+            });
+            p.observe(
+                receipt.and_then(|r| r.current.as_ref()),
+                painting || switching,
+            );
+            if receipt.is_none() || !p.compatible(self.capabilities.unwrap_or_default()) {
+                p.interrupt(StatusCode::Interrupted);
+            }
+            if p.interrupted {
+                self.tail = None;
+            }
+        }
+    }
+    pub(super) fn summary(&self) -> Summary {
+        Summary {
+            media_show: self.media_show.clone(),
+            playback: self.current.as_ref().map(Program::summary),
+            pending_playback: self
+                .pending
+                .as_ref()
+                .map(|p| json!({"id":p.program.id,"sceneId":p.program.scene.scene.id,"name":p.item.title,"status":p.program.status})),
+            playback_error: self.error.clone(),
+            media_capabilities: self.capabilities,
+            calibration: self.capabilities.map(|_| self.calibration),
+        }
+    }
+    pub(super) fn attach(
+        &mut self,
+        frame: &mut Value,
+        receipt: Option<&Receipt>,
+        held: Option<&Arc<HeldVideo>>,
+        now: Instant,
+    ) {
+        if frame.get("soundTest").is_some() {
+            frame["calibration"] = json!(self.calibration);
+        }
+        if self.capabilities.is_none() || (self.current.is_none() && self.pending.is_none()) {
+            return;
+        }
+        if let Some(p) = &mut self.current {
+            p.issued = true;
+        }
+        if let Some(p) = &mut self.pending {
+            p.program.issued = true;
+        }
+        // The receiver already holds the immutable segment index for the
+        // reported sequence. Don't rebuild or send it every poll.
+        let manifest = |p: &Program, report: Option<&Report>| {
+            let known = report.is_some_and(|r| r.id == p.id && r.seq == p.seq);
+            p.manifest(self.calibration, !known)
+        };
+        frame["playback"] = json!({
+            "nowMs":clock(),
+            "current":self.current.as_ref().filter(|p|!p.interrupted).map(|p|manifest(p,receipt.and_then(|r|r.current.as_ref()))),
+            "pending":self.pending.as_ref().filter(|p|!p.program.voices.is_empty()).map(|p|manifest(&p.program,receipt.and_then(|r|r.pending.as_ref()))),
+            "tailId":self.tail.as_ref().filter(|(_,until)|clock()<*until).map(|(p,_)|&p.id),
+        });
+        if let Some(held) = held
+            && now < held.until
+            && self
+                .held_video
+                .as_ref()
+                .is_some_and(|h| Arc::ptr_eq(h, held))
+            && self.current.as_ref().is_some_and(|p| !p.interrupted)
+        {
+            frame["playback"]["holdVideoId"] = json!(held.program.id);
+        }
+    }
+
+    fn find(&self, id: &str) -> Option<&Program> {
+        self.current
+            .iter()
+            .chain(self.pending.iter().map(|p| &p.program))
+            .chain(
+                self.tail
+                    .iter()
+                    .filter(|(_, until)| clock() < *until)
+                    .map(|(p, _)| p),
+            )
+            .find(|p| p.id == id && !p.interrupted)
+    }
+}
+
+pub(super) struct Plan {
+    voices: Vec<Voice>,
+    routing: Routing,
+    pub(super) proof: String,
+}
+
+impl Plan {
+    pub(super) fn resolve(
+        state: &AppState,
+        scene: Option<&Scene>,
+        route: &Routing,
+    ) -> Result<Option<Self>, String> {
+        let Some(scene) = scene.filter(|s| s.has_media()) else {
+            return Ok(None);
+        };
+        scenes::validate(scene)?;
+        let mut voices = vec![];
+        for t in &scene.tracks {
+            if t.video.as_ref().is_some_and(|v| v.hidden) {
+                continue;
+            }
+            if let Some(video) = &t.video {
+                if route.poster {
+                    continue;
+                }
+                voices.push(Voice::resolve(state, t, true)?);
+                if !video.audio {
+                    continue;
+                }
+            }
+            voices.push(Voice::resolve(state, t, false)?);
+        }
+        if voices.is_empty() {
+            return Ok(None);
+        }
+        let outputs: Vec<_> = voices.iter().map(|v| (&v.id, &v.stream.revision)).collect();
+        let proof = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(outputs, route)).map_err(|_| STALE)?)
+        );
+        Ok(Some(Self {
+            voices,
+            routing: route.clone(),
+            proof,
+        }))
+    }
+    fn for_slot(&self, i: usize) -> Vec<Voice> {
+        let target = i + 1;
+        self.voices
+            .iter()
+            .filter(|v| {
+                v.visual
+                    || (self.routing.audio_target == 0 || self.routing.audio_target == target)
+                        && self
+                            .routing
+                            .tracks
+                            .get(&v.track.id)
+                            .is_none_or(|route| route.contains(&target))
+            })
+            .cloned()
+            .collect()
+    }
+    pub(super) fn check_targets(
+        &self,
+        displays: &Displays,
+        slots: &[usize],
+        now: Instant,
+    ) -> Result<(), String> {
+        let selected = |n: usize| n > 0 && slots.contains(&(n - 1));
+        if (self.routing.audio_target != 0 && !selected(self.routing.audio_target))
+            || self.routing.tracks.iter().any(|(id, out)| {
+                out.iter().any(|i| !selected(*i))
+                    || !self.voices.iter().any(|v| v.track.id == *id && !v.visual)
+            })
+        {
+            return Err("Review the selected sound destinations again.".into());
+        }
+        for &i in slots {
+            let s = &displays.slots[i];
+            let caps = s.playback.capabilities.unwrap_or_default();
+            if now.duration_since(s.last_seen) >= LEASE {
+                return Err(format!("Reconnect Screen {} before showing media.", i + 1));
+            }
+            for v in self.for_slot(i) {
+                if v.visual && (!caps.video || caps.reduced_motion) {
+                    return Err(format!(
+                        "Screen {} needs a still poster. Review the first frame or choose another display.",
+                        i + 1
+                    ));
+                }
+                if !v.visual && !caps.audio {
+                    return Err(format!(
+                        "Screen {} cannot play this audio. Choose another sound destination.",
+                        i + 1
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ScreenHub {
+    pub(super) fn media_bytes(
+        &self,
+        state: &AppState,
+        token: &str,
+        req: &Segment,
+    ) -> Result<Vec<u8>, String> {
+        self.check_campaign(state)?;
+        let snapshot = |s: &Session, now: Instant| -> Result<_, String> {
+            if s.phase != Phase::Connected
+                || s.token.as_deref() != Some(token)
+                || now.duration_since(s.last_seen) >= LEASE
+            {
+                return Err(STALE.into());
+            }
+            let p = s.playback.find(&req.playback_id).ok_or(STALE)?;
+            let v = p
+                .voices
+                .iter()
+                .find(|v| v.id == req.track_id && (v.visual || !p.stopped))
+                .ok_or(STALE)?;
+            Ok((v.stream.clone(), p.owner.clone()))
+        };
+        let (stream, owner) = self.with_tv(token, |s, now| snapshot(s, now))?;
+        let bytes = share::playback_segment(state, &stream, req.index)?;
+        self.check_campaign(state)?;
+        let _seat = owner
+            .as_ref()
+            .map(|o| o.authorise(state, &self.campaign))
+            .transpose()?;
+        self.with_tv(token, |s, now| {
+            let (current, _) = snapshot(s, now)?;
+            if !Arc::ptr_eq(&stream, &current) {
+                return Err(STALE.into());
+            }
+            Ok(bytes)
+        })
+    }
+}

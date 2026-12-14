@@ -4,8 +4,9 @@
   "version": "0.7.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "stage:youtube": "node scripts/stage-youtube.mjs",
+    "dev": "node scripts/stage-youtube.mjs && vite",
+    "build": "tsc && node scripts/stage-youtube.mjs && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -58,6 +59,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
+    "@distube/ytdl-core": "5.2.3",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/cli": "^2",

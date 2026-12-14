@@ -5,6 +5,7 @@ import {
   MonitorOff,
   Copy,
   PanelsTopLeft,
+  Volume2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -15,8 +16,14 @@ import { LiveCopies } from "@/features/scenes/LiveCopies";
 import { makeScreenController } from "@/features/scenes/screen-context";
 import type { HostStatus, ScreenStatus } from "@/lib/types";
 
-import { displayLabel, pairingScreen } from "./screen-status";
+import {
+  displayLabel,
+  pairingScreen,
+  soundTestRunning,
+  soundTestSelection,
+} from "./screen-status";
 import { ScreenTargets } from "./ScreenTargets";
+import { Calibration, NowPlaying } from "./NowPlaying";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
 
@@ -83,7 +90,36 @@ export function ScreenControls({
     !busy &&
     !uncertain &&
     status?.screens?.some((screen) => screen.display === "sending");
-  const pollDelay = waitingForPaint ? 120 : 2000;
+  const checkingSound =
+    open && !busy && !uncertain && status?.screens?.some(soundTestRunning);
+  const buffering = status?.screens?.some((s) => s.pendingPlayback);
+  const playing = status?.screens?.some((s) => s.playback);
+  const pollDelay = waitingForPaint
+    ? 120
+    : buffering
+      ? 250
+      : checkingSound
+        ? 500
+        : playing
+          ? 850
+          : 2000;
+  useEffect(() => {
+    function stop(event: KeyboardEvent) {
+      if (
+        !event.ctrlKey ||
+        !event.shiftKey ||
+        event.code !== "KeyM" ||
+        event.repeat
+      )
+        return;
+      const current = controller.state.getState().status;
+      if (!current) return;
+      event.preventDefault();
+      void controller.stopAudio(current);
+    }
+    window.addEventListener("keydown", stop, true);
+    return () => window.removeEventListener("keydown", stop, true);
+  }, [controller]);
   useEffect(() => {
     const id = window.setInterval(() => void controller.poll(), pollDelay);
     return () => window.clearInterval(id);
@@ -187,6 +223,7 @@ export function ScreenControls({
             </span>
           )}
           <span className="flex-1" />
+          <NowPlaying controller={controller} />
           {blank}
         </div>
       )}
@@ -212,6 +249,7 @@ export function ScreenControls({
               </h2>
               {summary}
             </div>
+            <NowPlaying controller={controller} />
             {blank}
             <Button
               autoFocus
@@ -480,6 +518,7 @@ function ScreenManagement({
 }) {
   const all = status.target === 0;
   const pairing = !!pairingScreen(status);
+  const sound = soundTestSelection(status);
   const changePage = (page: number) =>
     void controller.run(status, { action: "page", page });
   return (
@@ -494,6 +533,36 @@ function ScreenManagement({
           . Select a screen to manage it individually.
         </p>
       )}
+      {sound && (
+        <div className="flex min-h-8 items-center gap-3">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="shrink-0 border border-ink-700"
+            disabled={disabled || !sound.canStart}
+            onClick={() => void controller.run(status, { action: "testSound" })}
+          >
+            <Volume2 size={14} aria-hidden /> Test sound
+          </Button>
+          <span role="status" className="text-xs text-ink-300">
+            {sound.hint}
+          </span>
+        </div>
+      )}
+      {status.screens
+        ?.filter(
+          (s) => s.phase === "connected" && (all || s.target === status.target),
+        )
+        .map((screen) => (
+          <Calibration
+            key={[status.epoch, screen.target, screen.pairingRevision].join(
+              "-",
+            )}
+            screen={screen}
+            status={status}
+            controller={controller}
+          />
+        ))}
       {!all &&
         status.display === "showing" &&
         status.sceneId == null &&

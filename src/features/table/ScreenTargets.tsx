@@ -9,6 +9,7 @@ import {
   displayLabel,
   maxScreens,
   pairingScreen,
+  pendingCue,
   screenAudience,
 } from "./screen-status";
 
@@ -87,7 +88,11 @@ export function ScreenTargets({
           }
         >
           {row.map((s) => {
-            const description = uncertain ? unconfirmed : summary(s, compact);
+            const description = uncertain
+              ? unconfirmed
+              : [summary(s, compact), pendingCue(s)]
+                  .filter(Boolean)
+                  .join(" · ");
             const paged =
               compact &&
               !uncertain &&

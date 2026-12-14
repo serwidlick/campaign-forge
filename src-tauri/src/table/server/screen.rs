@@ -9,8 +9,10 @@ mod displays;
 mod fog;
 mod live_edit;
 mod media;
+mod playback;
 mod pointer;
 mod renewal;
+mod sound_test;
 mod source_save;
 use delivery::Poll;
 pub(super) use delivery::routes;
@@ -52,6 +54,9 @@ enum Action {
     Pointer,
     CancelShow,
     Page,
+    TestSound,
+    Playback,
+    StopAudio,
     Blank,
     Disconnect,
 }
@@ -67,6 +72,9 @@ pub struct Command {
     #[serde(default)]
     fade: bool,
     action: Action,
+    #[serde(default)]
+    routing: playback::Routing,
+    playback: Option<playback::Control>,
     target: Option<usize>,
     epoch: Option<String>,
     revision: Option<u64>,
@@ -122,12 +130,16 @@ struct LastPaint {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    #[serde(flatten)]
+    playback: playback::Summary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sound_test: Option<sound_test::State>,
     fades: bool,
     table_marks: bool,
     motion_frame: bool,
     pairing_revision: u64,
     last_paint: Option<LastPaint>,
-    live_eligibility: Option<&'static str>,
+    live_eligibility: Option<live_edit::LiveEligibility>,
     dimensions: Option<[u32; 2]>,
     scene_id: Option<String>,
     variant: Option<String>,
@@ -223,6 +235,8 @@ struct Motion {
 }
 
 struct Session {
+    playback: playback::Playback,
+    sound_test: sound_test::SoundTest,
     revealing: bool,
     // Unlike the current paint receipt, this survives a receiver retry
     // and a chain of verified redraws of the same confirmed scene.
@@ -266,6 +280,8 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            playback: Default::default(),
+            sound_test: Default::default(),
             revealing: false,
             source_confirmed: false,
             #[cfg(test)]
@@ -326,6 +342,14 @@ impl Session {
     }
 
     fn clear(&mut self) {
+        self.playback.clear();
+        self.clear_picture();
+    }
+
+    fn clear_picture(&mut self) {
+        // Cancelling an uncommitted Show only advances the command
+        // revision. A real clear or replacement also stops the sound.
+        self.sound_test.reset();
         self.failed = false;
         self.item = None;
         self.next_check = None;
@@ -336,6 +360,8 @@ impl Session {
     }
 
     fn retire(&mut self, reason: &'static str) {
+        self.playback = Default::default();
+        self.sound_test = Default::default();
         self.dimensions = None;
         self.can_scale = false;
         self.fades = false;
@@ -353,6 +379,7 @@ impl Session {
 
     fn expire(&mut self, now: Instant) {
         self.expire_pointer(now);
+        self.sound_test.expire(now, self.ack == Some(self.revision));
         match self.phase {
             Phase::Pending | Phase::Pairing if now >= self.deadline => {
                 self.retire("Pairing expired. Ask the GM to connect again.");
@@ -382,6 +409,9 @@ impl Session {
         let display = match self.phase {
             Phase::Closing => "clearing",
             _ if self.expired => "expired",
+            // A sound test changes the command revision but leaves the
+            // confirmed blank picture in place while waiting for its poll.
+            Phase::Connected if self.sound_test.active() => "blank",
             Phase::Connected if self.ack == Some(self.revision) => {
                 if self.item.is_some() {
                     "showing"
@@ -395,6 +425,8 @@ impl Session {
         };
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
+            sound_test: self.sound_test.state,
+            playback: self.playback.summary(),
             fades: self.fades,
             table_marks: self.table_marks,
             motion_frame: picture.is_some_and(|p| p.motion_frame),
@@ -402,7 +434,7 @@ impl Session {
             last_paint: self.last_paint.clone(),
             live_eligibility: picture
                 .filter(|_| display == "showing")
-                .map(|p| if p.whole_body { "wholeBody" } else { "ready" }),
+                .map(|p| p.live_eligibility()),
             dimensions: self.dimensions,
             scene_id: picture.map(|p| p.scene.id.clone()),
             variant: picture.and_then(|p| p.variant()).map(str::to_owned),
@@ -452,7 +484,14 @@ impl Session {
                 self.advance();
                 self.approved_at = self.revision;
             }
-            (Phase::Connected, Action::Blank) => self.clear(),
+            (Phase::Connected, Action::Blank) => {
+                // A test has no picture lease. Preserve the original deadline
+                // for an unconfirmed stop, never for further segment access.
+                if let Some(until) = self.sound_test.clear_deadline() {
+                    self.lease = Some(until);
+                }
+                self.clear();
+            }
             (Phase::Connected, Action::Disconnect) => {
                 self.clear();
                 self.phase = Phase::Closing;
@@ -534,6 +573,7 @@ impl ScreenHub {
         for screen in &mut displays.slots {
             screen.expire(now);
         }
+        displays.expire_pending(now);
         f(&mut displays, now)
     }
 
@@ -541,7 +581,7 @@ impl ScreenHub {
         &self,
         state: &AppState,
         owner: Option<Controller>,
-        cmd: Command,
+        mut cmd: Command,
         received: Instant,
     ) -> Result<Status, String> {
         self.check_campaign(state)?;
@@ -566,11 +606,23 @@ impl ScreenHub {
         if matches!(cmd.action, Action::ReadLive | Action::EditLive) {
             return self.open_live(state, owner.as_ref(), &cmd, target);
         }
+        if matches!(cmd.action, Action::Playback | Action::StopAudio) {
+            return self.control_playback(state, owner.as_ref(), &cmd, target);
+        }
         if matches!(cmd.action, Action::Pointer) {
             let _seat = check_seat()?;
             return self.update_pointer(&cmd, target, owner.as_ref());
         }
         let updating = matches!(cmd.action, Action::UpdateLive);
+        if !updating
+            && cmd.routing.poster
+            && let Some(scene) = &mut cmd.scene
+        {
+            if scene.video().is_none() {
+                return Err("Select a visible video to use a poster.".into());
+            }
+            scene.still = true;
+        }
         if !matches!(
             cmd.action,
             Action::Preview | Action::Show | Action::UpdateLive
@@ -585,6 +637,11 @@ impl ScreenHub {
             }
             let _seat = check_seat()?;
             return self.change(|displays, now| {
+                if matches!(cmd.action, Action::TestSound)
+                    && now.saturating_duration_since(received) >= SHOW_LIMIT
+                {
+                    return Err("The sound test timed out. Try again.".into());
+                }
                 if disconnect && version != state.version() {
                     return Err(STALE.into());
                 }
@@ -611,7 +668,11 @@ impl ScreenHub {
             if updating {
                 let picture = self.live_picture(displays, &slots, target, owner.as_ref(), &cmd)?;
                 if cmd.scene.as_ref().is_none_or(|scene| {
-                    scene.id != picture.scene.id || scene.version < picture.scene.version
+                    scene.id != picture.scene.id
+                        || scene.version < picture.scene.version
+                        || scene.tracks != picture.scene.tracks
+                        || scene.master != picture.scene.master
+                        || scene.crossfade_ms != picture.scene.crossfade_ms
                 }) {
                     return Err(STALE.into());
                 }
@@ -636,6 +697,11 @@ impl ScreenHub {
             )))
         })?;
         let version = state.version();
+        let plan = if updating {
+            None
+        } else {
+            playback::Plan::resolve(state, cmd.scene.as_ref(), &cmd.routing)?
+        };
         let mut picture = None;
         let mut data = None;
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
@@ -688,6 +754,9 @@ impl ScreenHub {
                 return Err(STALE.into());
             }
             if !updating {
+                if let Some(plan) = &plan {
+                    plan.check_targets(displays, &slots, now)?;
+                }
                 // Bind the proof to the precise group, including each TV's current
                 // pairing and revision. A single-TV preview cannot be broadcast.
                 let audience: Vec<_> = slots
@@ -700,6 +769,7 @@ impl ScreenHub {
                             s.revision,
                             cmd.scene.as_ref().and(s.dimensions),
                             displays.last_copy(i, target),
+                            s.playback.binding(),
                         )
                     })
                     .collect();
@@ -714,6 +784,7 @@ impl ScreenHub {
                     owner.as_ref().map(|o| (&o.token, o.epoch, &o.player)),
                     &cmd.id,
                     &fingerprint,
+                    plan.as_ref().map(|plan| &plan.proof),
                 ))
                 .map_err(|e| e.to_string())?;
                 let proof = format!("{:x}", Sha256::digest(binding));
@@ -759,7 +830,14 @@ impl ScreenHub {
                 && !updating
                 && item.picture.is_some()
                 && slots.iter().all(|i| displays.slots[*i].fades);
+            if let Some(plan) = plan {
+                displays.stage_playback(&slots, target, item, plan, now)?;
+                return Ok(displays.status(&self.epoch, target));
+            }
             for i in slots {
+                if !updating {
+                    displays.slots[i].playback.clear();
+                }
                 displays.slots[i].present(&item, updating, now);
                 displays.slots[i].fade = fade;
             }

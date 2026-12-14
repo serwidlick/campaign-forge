@@ -45,6 +45,7 @@ import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
+import { NowPlaying } from "@/features/table/NowPlaying";
 import { ScenesPanel } from "@/features/scenes/ScenesPanel";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
 import { leaveSceneEditor } from "@/features/scenes/leave";
@@ -454,6 +455,7 @@ export function BibleScreen() {
           </Button>
           <span className="truncate">{campaign.name} / Scenes</span>
           <span className="flex-1" />
+          {hosting && <NowPlaying controller={session.controller} />}
           {hosting && (
             <Button
               size="sm"

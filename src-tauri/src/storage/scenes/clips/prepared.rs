@@ -1,0 +1,491 @@
+//! Validation shared by the private library and the host's presentation
+//! policy. Resolving a stream verifies a small record and a digest-bound
+//! fragment index. Neither polling nor seeking hashes an entire movie.
+use super::*;
+use std::sync::Arc;
+
+const PRIVATE: &str = "Review and approve the playback copy in Media first.";
+const CHANGED: &str = "The approved media changed. Check the file in Media.";
+pub(super) const MAX_DURATION: u64 = 4 * 60 * 60 * 1000;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Fingerprint {
+    pub size: u64,
+    pub modified_ns: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Output {
+    pub media: Fingerprint,
+    pub index: Fingerprint,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Spec {
+    pub version: u32,
+    pub clip_id: String,
+    pub id: String,
+    pub source: Fingerprint,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub audio_track: Option<usize>,
+    pub video: Option<Output>,
+    pub audio: Option<Output>,
+    pub poster: Option<Fingerprint>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Record {
+    pub spec: Spec,
+    pub approval: Option<String>,
+    // A re-approval cannot validate an old preview or late segment request.
+    pub nonce: String,
+    #[serde(flatten)]
+    pub extra: yaml::Mapping,
+}
+
+impl Record {
+    pub(super) fn binding(&self) -> Result<String, String> {
+        Ok(digest(
+            &serde_json::to_vec(&(&self.spec, &self.nonce)).map_err(error)?,
+        ))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Cut {
+    pub id: String,
+    pub revision: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub audio_track: Option<usize>,
+    pub video: bool,
+    pub approved: bool,
+    pub previous_approval: bool,
+    pub size: u64,
+    pub status: &'static str,
+}
+
+pub(super) fn records(clip_id: &str) -> String {
+    format!("{RECORDS}/cuts/{clip_id}")
+}
+
+pub(super) struct Files {
+    pub record: PathBuf,
+    pub assets: PathBuf,
+    id: String,
+}
+
+impl Files {
+    pub(super) fn new(root: &Path, clip_id: &str, id: &str, create: bool) -> Result<Self, String> {
+        check_id(clip_id)?;
+        check_id(id)?;
+        let dir = folder(root, &records(clip_id), create)?;
+        let assets = folder(root, &format!("{ORIGINALS}/prepared/{clip_id}"), create)?;
+        Ok(Self {
+            record: dir.join(format!("{id}.md")),
+            assets,
+            id: id.to_owned(),
+        })
+    }
+    pub(super) fn media(&self, video: bool) -> PathBuf {
+        self.assets.join(format!(
+            "{}.{}.mp4",
+            self.id,
+            if video { "video" } else { "audio" }
+        ))
+    }
+    pub(super) fn index(&self, video: bool) -> PathBuf {
+        self.record
+            .with_extension(if video { "video.json" } else { "audio.json" })
+    }
+    pub(super) fn poster(&self) -> PathBuf {
+        self.assets.join(format!("{}.poster.jpg", self.id))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    // A changed file time may just mean a restore. Only library work and
+    // explicit approval can perform a new whole-file checksum.
+    Inspect,
+    Deliver,
+    #[cfg(desktop)]
+    Verify,
+}
+
+struct Checked {
+    owner: PathBuf,
+    stamp: (u64, u64),
+    digest: String,
+}
+
+#[derive(Default)]
+pub(crate) struct Checks {
+    verified: Mutex<HashMap<PathBuf, Checked>>,
+    #[cfg(desktop)]
+    seen: Mutex<HashMap<PathBuf, (PathBuf, String, u8)>>,
+}
+
+impl Checks {
+    pub(crate) fn retain(&self, paths: &HashSet<PathBuf>) {
+        if let Ok(mut entries) = self.verified.lock() {
+            entries.retain(|_, e| paths.contains(&e.owner));
+        }
+        #[cfg(desktop)]
+        if let Ok(mut entries) = self.seen.lock() {
+            entries.retain(|_, e| paths.contains(&e.0));
+        }
+    }
+
+    #[cfg(desktop)]
+    pub(super) fn mark_reviewed(
+        &self,
+        record: &Path,
+        source: &Path,
+        revision: &str,
+        video: bool,
+    ) -> Result<(), String> {
+        let mut seen = self.seen.lock().map_err(error)?;
+        let entry = seen
+            .entry(record.to_owned())
+            .or_insert_with(|| (source.to_owned(), revision.to_owned(), 0));
+        if entry.1 != revision {
+            entry.1 = revision.to_owned();
+            entry.2 = 0;
+        }
+        entry.2 |= if video { 2 } else { 1 };
+        Ok(())
+    }
+
+    #[cfg(desktop)]
+    pub(super) fn reviewed(&self, record: &Path, cut: &Cut) -> Result<bool, String> {
+        let mask = u8::from(cut.audio_track.is_some()) | (u8::from(cut.video) << 1);
+        Ok(self
+            .seen
+            .lock()
+            .map_err(error)?
+            .get(record)
+            .is_some_and(|(_, rev, seen)| rev == &cut.revision && *seen == mask))
+    }
+
+    pub(super) fn matches(
+        &self,
+        owner: &Path,
+        path: &Path,
+        expected: &Fingerprint,
+        current: (u64, u64),
+        mode: Mode,
+    ) -> Result<bool, String> {
+        if current.0 != expected.size || expected.size == 0 || expected.sha256.len() != 64 {
+            return Ok(false);
+        }
+        let verify = match mode {
+            Mode::Deliver | Mode::Inspect => false,
+            #[cfg(desktop)]
+            Mode::Verify => true,
+        };
+        if !verify {
+            if let Some(entry) = self
+                .verified
+                .lock()
+                .map_err(error)?
+                .get(path)
+                .filter(|e| e.stamp == current)
+            {
+                return Ok(entry.digest == expected.sha256);
+            }
+            if current.1 == expected.modified_ns {
+                return Ok(true);
+            }
+            if mode == Mode::Deliver {
+                return Ok(false);
+            }
+        }
+        let mut file = File::open(path)
+            .map_err(error)?
+            .take(expected.size.saturating_add(1));
+        let mut sha = Sha256::new();
+        if std::io::copy(&mut file, &mut sha).map_err(error)? != expected.size
+            || stamp(path)? != Some(current)
+        {
+            return Err(CHANGED.into());
+        }
+        let hash = hex_digest(&sha.finalize().into());
+        let matches = hash == expected.sha256;
+        self.verified.lock().map_err(error)?.insert(
+            path.to_owned(),
+            Checked {
+                owner: owner.to_owned(),
+                stamp: current,
+                digest: hash,
+            },
+        );
+        Ok(matches)
+    }
+}
+
+pub(super) struct Loaded {
+    pub files: Files,
+    pub record: Record,
+    pub cut: Cut,
+    #[cfg(desktop)]
+    pub raw: Vec<u8>,
+}
+
+pub(super) fn load(
+    state: &AppState,
+    root: &Path,
+    item: &media::Original,
+    id: &str,
+    mode: Mode,
+) -> Result<Loaded, String> {
+    let info = metadata(item)?;
+    let files = Files::new(root, &item.record.id, id, false)?;
+    let raw = bytes(&files.record, MAX_DOCUMENT)?;
+    let (header, _body) = frontmatter::split(std::str::from_utf8(&raw).map_err(error)?)
+        .ok_or("Missing cut record.")?;
+    let record: Record = yaml::from_str(header).map_err(error)?;
+    let spec = &record.spec;
+    if spec.version != 1
+        || spec.id != id
+        || spec.clip_id != item.record.id
+        || spec.end_ms <= spec.start_ms
+        || spec.end_ms - spec.start_ms > MAX_DURATION
+        || spec.audio_track.is_some() != spec.audio.is_some()
+        || spec.video.is_some() != spec.poster.is_some()
+        || spec.video.is_none() && spec.audio.is_none()
+    {
+        return Err("Invalid playback copy record.".into());
+    }
+    let mut checked = verify(
+        state,
+        &item.path,
+        &files,
+        spec,
+        mode,
+        &item.record_revision,
+        &raw,
+    )?;
+    if spec.source.sha256 != info.sha256
+        || spec.end_ms > info.duration_ms
+        || spec.video.is_some() != (item.record.extension == "mp4")
+        || spec
+            .audio_track
+            .is_some_and(|track| track >= info.audio_tracks())
+    {
+        checked.status = "changed";
+    }
+    let cut = Cut {
+        id: spec.id.clone(),
+        revision: checked.revision,
+        start_ms: spec.start_ms,
+        end_ms: spec.end_ms,
+        audio_track: spec.audio_track,
+        video: spec.video.is_some(),
+        size: checked.size,
+        previous_approval: record.approval.is_some(),
+        status: checked.status,
+        approved: checked.status == "ready"
+            && record.approval.as_deref() == Some(&record.binding()?),
+    };
+    Ok(Loaded {
+        files,
+        record,
+        cut,
+        #[cfg(desktop)]
+        raw,
+    })
+}
+
+struct Verification {
+    revision: String,
+    size: u64,
+    status: &'static str,
+}
+
+// Compare the exact record bytes and file stamps to the approved snapshot.
+// Active playback can reuse the parsed spec without reparsing two Markdown
+// files per track, per poll and on both sides of every fragment read.
+fn verify(
+    state: &AppState,
+    source: &Path,
+    files: &Files,
+    spec: &Spec,
+    mode: Mode,
+    source_revision: &str,
+    raw: &[u8],
+) -> Result<Verification, String> {
+    let mut stamps = Vec::with_capacity(6);
+    let mut size = 0;
+    let mut changed = false;
+    let mut verify = |path: &Path, expected: &Fingerprint| -> Result<u64, String> {
+        let current = stamp(path)?;
+        stamps.push(current);
+        let Some(current) = current else {
+            return Ok(0);
+        };
+        changed |= !state
+            .clip_checks
+            .matches(source, path, expected, current, mode)?;
+        Ok(current.0)
+    };
+    verify(source, &spec.source)?;
+    if let Some(poster) = &spec.poster {
+        size += verify(&files.poster(), poster)?;
+    }
+    for (video, output) in [(false, &spec.audio), (true, &spec.video)] {
+        if let Some(output) = output {
+            size += verify(&files.media(video), &output.media)?;
+            size += verify(&files.index(video), &output.index)?;
+        }
+    }
+    let status = if changed {
+        "changed"
+    } else if stamps.iter().any(Option::is_none) {
+        "missing"
+    } else {
+        "ready"
+    };
+    let base = digest(raw);
+    let revision = digest(format!("{source_revision}:{base}:{stamps:?}").as_bytes());
+    Ok(Verification {
+        revision,
+        size,
+        status,
+    })
+}
+
+pub(super) fn list(state: &AppState, item: &media::Original) -> Result<Vec<Cut>, String> {
+    let root = item
+        .record_path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(CONFLICT)?;
+    let mut cuts = vec![];
+    for path in files(root, &records(&item.record.id))? {
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if check_id(id).is_err() {
+            continue;
+        }
+        // A broken cut doesn't prevent importing or relinking its original.
+        if let Ok(data) = load(state, root, item, id, Mode::Inspect) {
+            cuts.push(data.cut);
+        }
+    }
+    cuts.sort_by(|a, b| (a.start_ms, a.end_ms, &a.id).cmp(&(b.start_ms, b.end_ms, &b.id)));
+    Ok(cuts)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Stream {
+    pub mime: String,
+    pub duration_ms: u64,
+    pub times: Vec<u64>,
+    pub revision: String,
+    root: PathBuf,
+    spec: Arc<Spec>,
+    source: PathBuf,
+    source_record: PathBuf,
+    path: PathBuf,
+    size: u64,
+    index: Arc<fragments::Index>,
+}
+
+pub(crate) fn resolve(
+    state: &AppState,
+    clip_id: &str,
+    cut_id: &str,
+    video: bool,
+) -> Result<Stream, String> {
+    let root = state.root().map_err(error)?;
+    let item = media::original(&root, clip_id)?;
+    let data = load(state, &root, &item, cut_id, Mode::Deliver)?;
+    if !data.cut.approved {
+        return Err(PRIVATE.into());
+    }
+    let spec = &data.record.spec;
+    let output = if video { &spec.video } else { &spec.audio }
+        .as_ref()
+        .ok_or(PRIVATE)?;
+    let index = fragments::Index::load(
+        &data.files.index(video),
+        &output.index.sha256,
+        output.media.size,
+    )?;
+    let mime = if video {
+        r#"video/mp4; codecs="avc1.42C028""#
+    } else {
+        r#"audio/mp4; codecs="mp4a.40.2""#
+    };
+    Ok(Stream {
+        mime: mime.to_owned(),
+        duration_ms: data.cut.end_ms - data.cut.start_ms,
+        times: index.times(),
+        revision: data.cut.revision,
+        root,
+        source: item.path,
+        source_record: item.record_path,
+        path: data.files.media(video),
+        size: output.media.size,
+        spec: Arc::new(data.record.spec),
+        index: Arc::new(index),
+    })
+}
+
+pub(crate) fn poster(
+    state: &AppState,
+    clip_id: &str,
+    cut_id: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let root = state.root().map_err(error)?;
+    let item = media::original(&root, clip_id)?;
+    let data = load(state, &root, &item, cut_id, Mode::Deliver)?;
+    if !data.cut.approved {
+        return Err(PRIVATE.into());
+    }
+    let poster = data.record.spec.poster.ok_or(PRIVATE)?;
+    let frame = bytes(&data.files.poster(), media::MAX_BYTES)?;
+    if digest(&frame) != poster.sha256 || !frame.starts_with(&[0xff, 0xd8]) {
+        return Err(CHANGED.into());
+    }
+    Ok((frame, data.cut.revision))
+}
+
+impl Stream {
+    pub fn check(&self, state: &AppState) -> Result<(), String> {
+        if state.root().map_err(error)? != self.root {
+            return Err(CHANGED.into());
+        }
+        // Re-check parent directories for links, including both originals.
+        let files = Files::new(&self.root, &self.spec.clip_id, &self.spec.id, false)?;
+        let source_revision = digest(&bytes(&self.source_record, MAX_DOCUMENT)?);
+        let raw = bytes(&files.record, MAX_DOCUMENT)?;
+        let data = verify(
+            state,
+            &self.source,
+            &files,
+            &self.spec,
+            Mode::Deliver,
+            &source_revision,
+            &raw,
+        )?;
+        if data.status != "ready" || data.revision != self.revision {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    }
+
+    pub fn segment(&self, state: &AppState, index: usize) -> Result<Vec<u8>, String> {
+        self.check(state)?;
+        let bytes = self.index.read(&self.path, self.size, index)?;
+        self.check(state)?;
+        Ok(bytes)
+    }
+}

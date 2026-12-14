@@ -1,9 +1,11 @@
 // Run from the ignored Rust browser_display_walkthrough test. The test
 // creates the temporary campaign and binds the host to the loopback interface.
+/* global process, URL, document, window, MutationObserver, structuredClone, console */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser } from "./harness.mjs";
+import { checkSound } from "./screen-sound.mjs";
+import { screenClient } from "./screen-client.mjs";
 
 if (process.stdin.isTTY)
   throw Error(
@@ -13,44 +15,10 @@ const { origin, token, code, map, scene, encounter } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const { id, extra } = map;
-assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-async function gm(command, input) {
-  const result = await fetch(origin + "/api/gm/call", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + token,
-    },
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-    body: JSON.stringify({
-      command,
-      args: { input: { ...input, sceneVersion: 2, mapAnnotationsV1: true } },
-    }),
-  });
-  if (!result.ok)
-    throw Error(
-      (input.action ?? command) +
-        " failed (" +
-        result.status +
-        ") " +
-        (await result.text()),
-    );
-  return result.json();
-}
-const status = (target) => gm("table_screen", { action: "status", target });
-async function send(action, target, input = {}, seen) {
-  const { epoch, revision } = seen ?? (await status(target));
-  return gm("table_screen", { action, target, epoch, revision, ...input });
-}
-async function receipt(target, display) {
-  for (let retry = 0; retry < 80; retry++) {
-    const current = await status(target);
-    if (current.display === display && current.dimensions) return current;
-    await delay(50);
-  }
-  throw Error("No " + display + " receipt from Screen " + target);
-}
+const { gm, status, send, receipt, connect } = screenClient(
+  { origin, token, code },
+  2,
+);
 
 const browser = await launchBrowser();
 const errors = [];
@@ -90,16 +58,7 @@ async function pair(target, viewport, reduce) {
       attributeFilter: ["hidden"],
     });
   });
-  await send("open", target);
-  await page.getByLabel("Room code").fill(code);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await page.locator("#phrase").waitFor();
-  const pending = await status(target);
-  assert.equal(pending.phase, "pending");
-  assert.equal(await page.locator("#phrase").innerText(), pending.phrase);
-  await send("allow", target, {}, pending);
-  await page.locator("#idle").waitFor();
-  const ready = await receipt(target, "blank");
+  const ready = await connect(page, target);
   assert.equal(ready.fades, !reduce);
   assert.equal(ready.tableMarks, true);
   return page;
@@ -138,6 +97,7 @@ async function centre(page) {
 try {
   const left = await pair(1, { width: 1280, height: 720 }, false);
   const right = await pair(2, { width: 720, height: 1280 }, true);
+  await checkSound(left, right, { status, send, receipt });
   // Keep the first centre clear of the hole in the synthetic left reveal.
   await show(1, 0.35, true);
   await show(2, 0.75, false);

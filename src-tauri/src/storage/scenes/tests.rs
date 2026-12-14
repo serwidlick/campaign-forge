@@ -1,3 +1,6 @@
+#[cfg(desktop)]
+#[path = "tests/clips.rs"]
+mod clip_imports;
 use super::*;
 use base64::prelude::*;
 use std::io::Cursor;
@@ -30,6 +33,150 @@ fn draft() -> Value {
 
 fn save_scene(state: &AppState, scene: &Value) -> Result<Value, String> {
     command(state, json!({"action":"save", "scene":scene}))
+}
+
+fn mixed_draft() -> Value {
+    let mut scene = draft();
+    scene["version"] = json!(3);
+    scene["master"] = json!(0.6);
+    scene["crossfadeMs"] = json!(800);
+    let track = |kind: &str| {
+        json!({
+            "id":Uuid::new_v4().to_string(),"clipId":Uuid::new_v4().to_string(),"cutId":Uuid::new_v4().to_string(),
+            "kind":kind,"name":"The harbour","level":0.5,"pan":-0.4,"muted":false,
+            "manual":false,"loop":true,"loopStartMs":120,"loopEndMs":500,
+            "fadeInMs":100,"fadeOutMs":200,"delayMs":0,"continueOnShow":true
+        })
+    };
+    let mut video = track("video");
+    video["video"] = json!({
+        "rect":[0.1,0.2,0.4,0.8],"fit":"cover","hidden":false,"locked":true,
+        "rate":1.5,"posterMs":120,"end":"poster","audio":false
+    });
+    scene["tracks"] = json!([track("ambience"), video]);
+    scene
+}
+
+#[test]
+fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes() {
+    let (_dir, state, root) = setup();
+    let save = |scene: &Value| {
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":3,"scene":scene}),
+        )
+    };
+    let first = save(&mixed_draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let mut entry = layout(path.clone(), None).unwrap().unwrap();
+    entry.header["tracks"][0]["mood"] = "tense".into();
+    entry.header["tracks"][1]["video"]["future"] = "retain".into();
+    fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
+    assert!(save(&first).unwrap_err().starts_with("conflict:"));
+    let list = || command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let mut changed = list()["scenes"][0].clone();
+    assert_eq!(changed["tracks"], first["tracks"]);
+    changed["tracks"].as_array_mut().unwrap().reverse();
+    for key in ["loopStartMs", "loopEndMs", "continueOnShow"] {
+        changed["tracks"][1].as_object_mut().unwrap().remove(key);
+    }
+    let mut saved = save(&changed).unwrap();
+    assert_eq!(list()["scenes"][0], saved);
+    let after = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(after.header["tracks"][0]["video"]["future"], "retain");
+    assert_eq!(after.header["tracks"][1]["mood"], "tense");
+    assert_eq!(after.scene.notes, draft()["notes"]);
+    for key in ["tracks", "master", "crossfadeMs"] {
+        saved.as_object_mut().unwrap().remove(key);
+    }
+    let cleared = save(&saved).unwrap();
+    assert_eq!(list()["scenes"][0], cleared);
+    let after = layout(path, None).unwrap().unwrap();
+    for key in ["tracks", "master", "crossfadeMs"] {
+        assert!(after.header.get(key).is_none());
+    }
+}
+
+#[test]
+fn older_scene_editors_cannot_save_downgrade_delete_or_restore_a_mix() {
+    let (_dir, state, _root) = setup();
+    let scene = mixed_draft();
+    let save = |scene: &Value, version: u32| {
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":version,"scene":scene}),
+        )
+    };
+    let legacy = || {
+        command(
+            &state,
+            json!({"action":"list","sceneVersion":2,"mapAnnotationsV1":true}),
+        )
+        .unwrap()
+    };
+    let plain = save_scene(&state, &draft()).unwrap();
+    assert!(plain.get("tracks").is_none());
+    assert!(save(&scene, 2).is_err());
+    let mut earlier = scene.clone();
+    earlier["version"] = json!(2);
+    assert!(save(&earlier, 3).is_err());
+    let saved = save(&scene, 3).unwrap();
+    let list = legacy();
+    assert_eq!(list["scenes"], json!([plain]));
+    assert!(list["warnings"][0].is_string());
+    let mut downgraded = draft();
+    downgraded["id"] = saved["id"].clone();
+    downgraded["revision"] = saved["revision"].clone();
+    assert!(save(&downgraded, 2).is_err());
+    let move_scene = |action: &str, version: u32| {
+        command(
+            &state,
+            json!({"action":action,"id":saved["id"],"revision":saved["revision"],"sceneVersion":version}),
+        )
+    };
+    assert!(move_scene("delete", 2).is_err());
+    assert_eq!(move_scene("delete", 3).unwrap(), saved);
+    assert_eq!(legacy()["trash"], json!([]));
+    assert!(move_scene("restore", 2).is_err());
+    assert_eq!(move_scene("restore", 3).unwrap(), saved);
+}
+
+#[cfg(desktop)]
+#[test]
+fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
+    let (_dir, state, root) = setup();
+    let scene = command(
+        &state,
+        json!({"action":"save","sceneVersion":3,"scene":mixed_draft()}),
+    )
+    .unwrap();
+    let clip = scene["tracks"][0]["clipId"].as_str().unwrap();
+    let cut = scene["tracks"][0]["cutId"].as_str().unwrap();
+    let other = Uuid::new_v4().to_string();
+    let check = || {
+        assert!(check_clip_references(&root, clip, None).is_err());
+        assert!(check_clip_references(&root, clip, Some(cut)).is_err());
+        assert!(check_clip_references(&root, clip, Some(&other)).is_ok());
+        assert!(check_clip_references(&root, &other, Some(cut)).is_ok());
+    };
+    check();
+    let move_scene = |action: &str| {
+        command(
+            &state,
+            json!({"action":action,"id":scene["id"],"revision":scene["revision"],"sceneVersion":3}),
+        )
+        .unwrap()
+    };
+    move_scene("delete");
+    check();
+    let mut restored = move_scene("restore");
+    restored["tracks"].as_array_mut().unwrap().remove(0);
+    command(
+        &state,
+        json!({"action":"save","sceneVersion":3,"scene":restored}),
+    )
+    .unwrap();
+    assert!(check_clip_references(&root, clip, None).is_ok());
 }
 
 fn picture(color: u8) -> Vec<u8> {
@@ -106,8 +253,13 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
     let pixels = decoded(&state);
-    let (_, local) =
-        command_with_guard(&state, json!({"action":"save", "scene":draft()}), || Ok(())).unwrap();
+    let (_, local) = command_with_guard(
+        &state,
+        json!({"action":"save", "scene":draft()}),
+        true,
+        || Ok(()),
+    )
+    .unwrap();
     assert!(local.scene_files_only && local.scenes_changed);
     assert_eq!(state.changes_since(before), local);
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
@@ -443,6 +595,23 @@ fn nested_private_files_only_block_matching_bytes() {
     assert!(matches_screen_media(&state, &picture(4), None).unwrap());
     fs::write(copy, &image).unwrap();
     assert!(matches_screen_media(&state, &image, Some(id)).unwrap());
+}
+
+#[test]
+fn picture_approval_preserves_user_clip_fields_and_notes() {
+    let (_dir, state, root) = setup();
+    let picture = import(&state, &picture(37));
+    let id = picture["id"].as_str().unwrap();
+    let path = root.join(RECORDS).join(format!("{id}.md"));
+    let record = fs::read_to_string(&path).unwrap();
+    let content = record.replacen("---\n", "---\nclip: a private annotation\n", 1);
+    fs::write(&path, format!("{content}# Notes\nMy original text.")).unwrap();
+    let list = library(&state);
+    assert_eq!(list["clips"], json!([]));
+    approve(&state, &list["media"][0], true).unwrap();
+    let updated = fs::read_to_string(path).unwrap();
+    assert!(updated.contains("clip: a private annotation"));
+    assert!(updated.ends_with("# Notes\nMy original text."));
 }
 
 #[test]

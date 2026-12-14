@@ -74,6 +74,31 @@ pub(super) fn thumbnail(canvas: &Pixmap) -> Result<Vec<u8>, String> {
     encode(small)
 }
 
+/// A video background is approved for standalone viewing. Only the same
+/// public, fully redacted layers are composited above it on the display.
+pub(super) fn encode_overlay(mut canvas: Pixmap) -> Result<Vec<u8>, String> {
+    for pixel in canvas.data_mut().as_chunks_mut::<4>().0 {
+        let a = u32::from(pixel[3]);
+        if a == 0 {
+            pixel[..3].fill(0);
+        } else if a != 255 {
+            for c in &mut pixel[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    let mut png = vec![];
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Sub)
+        .write_image(
+            canvas.data(),
+            canvas.width(),
+            canvas.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|_| "Could not encode the scene overlay.")?;
+    Ok(png)
+}
+
 pub(in crate::table::share) fn encode(canvas: Pixmap) -> Result<Vec<u8>, String> {
     // Explicit RGB output discards the alpha channel entirely. No input PNG
     // chunks, embedded profiles, EXIF thumbnails or other metadata survive.

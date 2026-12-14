@@ -22,12 +22,15 @@ import {
 } from "react";
 
 import { Button } from "@/components/Button";
+import { canManageMedia } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
   catalog,
   describe,
   maxItems,
+  maxTracks,
+  type SceneTrack,
   pagedSource,
   type Kind,
   type Scene,
@@ -44,7 +47,11 @@ import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
 import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
-import { PictureLibrary } from "./PictureLibrary";
+import { MediaLibrary } from "./MediaLibrary";
+import { TrackPicker } from "./TrackPicker";
+import { TrackInspector } from "./TrackInspector";
+import { SaveMix } from "./SaveMix";
+import { withTrack } from "./media-model";
 import type { DisplayRow } from "./display-status";
 import { useLiveSources } from "./use-live-sources";
 import { SceneAlert } from "./SceneAlert";
@@ -69,6 +76,7 @@ type Modal =
   | "add"
   | "pictures"
   | "import"
+  | { video: boolean; replace?: SceneTrack }
   | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
 const noScreen = () => () => {};
@@ -116,6 +124,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     modal || editor.prompt ? null : editor.liveOrigin,
   );
   const { scene, selected, patch, prompt, pending, library } = editor;
+  const campaignId = useCampaignStore((s) => s.campaign?.id);
   const elements = useCampaignStore((s) => s.elements);
   const sources = useMemo(
     () => catalog(elements, library.media),
@@ -137,6 +146,14 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   const [replacement, setReplacement] = useState<SceneItem>();
   const [dragging, setDragging] = useState<[keyof Sources, string]>();
   const textInput = useRef<HTMLTextAreaElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
+  const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
+  const video = scene.tracks?.find((t) => t.video);
+  const canAddVideo =
+    mediaEnabled &&
+    !broadcasting &&
+    !video &&
+    (scene.tracks?.length ?? 0) < maxTracks;
   const [tab, setTab] = useState<(typeof tabs)[number]>("Prepare");
   const [interacting, setInteracting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -153,6 +170,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     editor.setSelected(id);
   }
   function toggle(id: string) {
+    if (video?.id === id) return setSelected(id);
     const next = group.includes(id)
       ? group.filter((i) => i !== id)
       : [...group, id];
@@ -197,7 +215,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   }
 
   function pick(item?: SceneItem) {
-    if (!item && full) {
+    if (!item && full && !canAddVideo) {
       editor.setError(
         "Remove a layer before adding another. Scenes can hold 16 items.",
       );
@@ -209,6 +227,17 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
   }
 
   function update(item: SceneItem, merge: boolean | string = false) {
+    if (video?.video && video.id === item.id) {
+      if (!broadcasting && !video.video.locked)
+        patch(
+          withTrack(scene, {
+            ...video,
+            video: { ...video.video, rect: item.rect },
+          }),
+          merge,
+        );
+      return;
+    }
     const original = scene.items.find((i) => i.id === item.id);
     const apply = () =>
       patch(
@@ -528,7 +557,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               size="sm"
               variant="ghost"
               className="border border-ink-700"
-              disabled={full}
+              disabled={full && !canAddVideo}
               onClick={() => pick()}
             >
               <Plus size={14} />
@@ -573,6 +602,9 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           >
             <SceneCanvas
               scene={scene}
+              library={library}
+              player={player}
+              videoEditing={mediaEnabled && !broadcasting}
               navigation={navigation}
               interacting={explore}
               onPoint={point}
@@ -618,7 +650,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               "flex min-h-8 shrink-0 flex-wrap content-center items-center gap-1 px-3 pb-2"
             }
           >
-            {scene.items.length > 0 && (
+            {(scene.items.length > 0 || !!scene.tracks?.length) && (
               <Button
                 size="sm"
                 disabled={offline || editor.invalid}
@@ -669,6 +701,29 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             " w-full min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable] border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:block @min-[56rem]:w-56 @min-[70rem]:w-64"
           }
         >
+          {mediaEnabled && (
+            <TrackInspector
+              editor={editor}
+              open={(s) => void open(s)}
+              player={player}
+              select={setSelected}
+              pick={(video, replace) => setModal({ video, replace })}
+              live={broadcasting}
+            />
+          )}
+          {!mediaEnabled &&
+            !broadcasting &&
+            (library.sceneVersion ?? 1) >= 3 && (
+              <div className="mx-3 space-y-1 text-xs">
+                {!!scene.tracks?.length && (
+                  <p className="py-2 text-ink-300">
+                    Audio & video · {scene.tracks.length}. Edit playback copies
+                    on the campaign computer.
+                  </p>
+                )}
+                <SaveMix editor={editor} open={(s) => void open(s)} />
+              </div>
+            )}
           <Inspector
             separateDetails={library.mapAnnotationsV1 === true}
             checkingMap={checkingMap}
@@ -750,7 +805,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
         onStatus={reportLive}
         onSaveCopy={editor.saveCopy}
       />
-      {typeof modal === "object" && (
+      {typeof modal === "object" && "pageId" in modal && (
         <SceneMapPage
           key={modal.pageId}
           id={modal.pageId}
@@ -776,6 +831,8 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       )}
       {modal === "create" && (
         <NewScene
+          library={library}
+          media={() => setModal("pictures")}
           modern={(library.sceneVersion ?? 1) >= 2}
           templates={recordsOf(library.records, "template")}
           order={editor.endOrder}
@@ -785,6 +842,8 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       )}
       {modal === "add" && (
         <ItemPicker
+          video={canAddVideo ? () => setModal({ video: true }) : undefined}
+          full={full}
           modern={(library.sceneVersion ?? 1) >= 2}
           item={replacement}
           live={broadcasting}
@@ -795,8 +854,37 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           pictures={() => setModal("import")}
         />
       )}
-      {(modal === "pictures" || modal === "import") && (
-        <PictureLibrary
+      {typeof modal === "object" && "video" in modal && (
+        <TrackPicker
+          library={library}
+          video={modal.video}
+          replace={modal.replace}
+          choose={(track) => {
+            if (broadcasting || !mediaEnabled) return;
+            if (modal.replace) {
+              if (!scene.tracks?.includes(modal.replace)) return;
+              patch(withTrack(scene, track));
+            } else {
+              if (
+                (scene.tracks?.length ?? 0) >= maxTracks ||
+                (track.video && video)
+              )
+                return;
+              patch({ tracks: [...(scene.tracks ?? []), track] });
+            }
+            setSelected(track.id);
+            setModal(undefined);
+            setInteracting(false);
+            setTab("Inspector");
+          }}
+          media={() => setModal("pictures")}
+          close={() => setModal(undefined)}
+        />
+      )}
+      {campaignId && (modal === "pictures" || modal === "import") && (
+        <MediaLibrary
+          key={campaignId}
+          campaignId={campaignId}
           scene={scene}
           library={library}
           refresh={editor.refresh}

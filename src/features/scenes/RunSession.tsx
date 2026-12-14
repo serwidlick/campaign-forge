@@ -228,6 +228,11 @@ export function RunQueue({
                 Sending {row.proposal}
               </p>
             )}
+            {row.pendingCue && (
+              <p role="status" className="break-words text-amber-200">
+                {row.pendingCue}
+              </p>
+            )}
           </div>
         ))}
       </div>

@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -25,6 +26,8 @@ import { FrameBorder } from "./FrameAppearance";
 import { LayerText } from "./LayerText";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
+import { VideoPoster } from "./MediaPreview";
+import { backgroundFrame, trackCut } from "./media-model";
 import { SceneMapControls } from "./SceneMapControls";
 import { mapAspect, useMapWheel, zoomAtPointer } from "./use-map-wheel";
 
@@ -36,6 +39,7 @@ import {
   sourceType,
   zoomMap,
   type Scene,
+  type Library,
   type SceneItem,
   type Source,
   type Sources,
@@ -43,6 +47,9 @@ import {
 
 interface Props {
   scene: Scene;
+  library: Library;
+  player: RefObject<HTMLVideoElement | null>;
+  videoEditing: boolean;
   navigation: MapNavigation;
   interacting: boolean;
   sources: Sources;
@@ -67,6 +74,9 @@ interface Props {
 
 export function SceneCanvas({
   scene,
+  library,
+  player,
+  videoEditing,
   navigation,
   interacting,
   sources,
@@ -102,6 +112,20 @@ export function SceneCanvas({
   const visible = scene.items
     .filter((item) => !item.hidden)
     .map((item) => ({ item, ...describe(item, sources) }));
+  const video = scene.tracks?.find((t) => t.video && !t.video.hidden);
+  if (video?.video) {
+    const item = backgroundFrame(video, video.video);
+    if (!videoEditing) item.locked = true;
+    visible.unshift({
+      item,
+      label: video.name,
+      warning:
+        videoEditing && !trackCut(video, library)
+          ? "Review video in Media"
+          : null,
+      source: undefined,
+    });
+  }
   const activeLayer = visible.find(
     ({ item, warning }) =>
       interacting &&
@@ -156,11 +180,13 @@ export function SceneCanvas({
     const ownEdit =
       g.scene.id === scene.id &&
       g.scene.revision === scene.revision &&
-      !g.scene.items.includes(g.latest) &&
-      scene.items.includes(g.latest);
+      ((!g.scene.items.includes(g.latest) && scene.items.includes(g.latest)) ||
+        (video?.id === g.item.id &&
+          video.video?.rect === g.latest.rect &&
+          videoEditing));
     if (!ownEdit) return cancelDrag();
     g.scene = scene;
-  }, [cancelDrag, scene, selected]);
+  }, [cancelDrag, scene, selected, video, videoEditing]);
 
   function point(event: PointerEvent<HTMLDivElement>) {
     if (!onPoint || !event.isPrimary) return;
@@ -223,7 +249,7 @@ export function SceneCanvas({
     }
     const canvasBounds = canvas.current!.getBoundingClientRect();
     gesture.current = {
-      original: scene.items,
+      original: video?.id === item.id ? [...scene.items, item] : scene.items,
       group: group.includes(item.id) ? group : [item.id],
       item,
       latest: item,
@@ -362,10 +388,13 @@ export function SceneCanvas({
                 className="rounded-full border border-ink-600 p-1.5"
                 size={32}
               />
-              {scene.items.length ? "All items hidden" : "Add the first item"}
+              {scene.items.length || scene.tracks?.some((t) => t.video)
+                ? "All items hidden"
+                : "Add the first item"}
             </button>
           )}
           {visible.map(({ item, warning, label, source }) => {
+            const background = video?.id === item.id;
             const frame = frameSize(scene.canvas, item.rect);
             const active = selected === item.id;
             const included =
@@ -378,7 +407,9 @@ export function SceneCanvas({
                 key={item.id}
                 ref={activeMap === item ? wheelTarget : undefined}
                 type="button"
-                disabled={interacting && !navigable}
+                disabled={
+                  (interacting && !navigable) || (background && !videoEditing)
+                }
                 aria-label={choose || label}
                 aria-pressed={included}
                 title={
@@ -420,7 +451,8 @@ export function SceneCanvas({
                     swap(item);
                 }}
                 onDoubleClick={(event) => {
-                  if (item.locked || choose || dragged.current) return;
+                  if (background || item.locked || choose || dragged.current)
+                    return;
                   if (item.kind === "text") return editingText(item);
                   if (!navigable) return swap(item);
                   if (pressedMark.current) {
@@ -501,7 +533,14 @@ export function SceneCanvas({
                   if (next) update(next, event.repeat);
                 }}
               >
-                {choose ? (
+                {background ? (
+                  <VideoPoster
+                    key={video.cutId}
+                    track={video}
+                    library={library}
+                    playerRef={player}
+                  />
+                ) : choose ? (
                   <span className="flex max-w-full items-center gap-1 rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-ember-300">
                     <Plus size={14} />
                     <span className="truncate">{choose}</span>
@@ -559,7 +598,13 @@ export function SceneCanvas({
                 />
                 {active && !interacting && (
                   <span className="pointer-events-none absolute left-0 top-0 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950">
-                    {item.locked ? <Lock size={12} /> : labels[item.kind]}
+                    {item.locked ? (
+                      <Lock size={12} />
+                    ) : background ? (
+                      "Video"
+                    ) : (
+                      labels[item.kind]
+                    )}
                   </span>
                 )}
                 {active && movable(item) && !interacting && (

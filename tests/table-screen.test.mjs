@@ -12,7 +12,7 @@ const html = readFileSync(
 
 // Run the actual TV script. The browser supplies column measurements and
 // paint frames independently of network responses and timer callbacks.
-function television(media = false, reduced = false, send) {
+function television(media = false, reduced = false, send, audio) {
   const elements = {};
   for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
     const classes = new Set();
@@ -129,6 +129,10 @@ function television(media = false, reduced = false, send) {
           body: JSON.parse(options.body),
           // Deliberately allow replies to aborted requests to exercise stale callbacks.
           respond(data, status = 200, frame) {
+            if (data instanceof Response) {
+              resolve(data);
+              return setImmediate();
+            }
             resolve({
               ok: status === 200,
               headers: {
@@ -151,6 +155,7 @@ function television(media = false, reduced = false, send) {
       }),
   });
   const views = [];
+  Object.assign(window, audio);
   const stop = startScreen(window, send, (view) => views.push(view));
   return {
     views,
@@ -216,6 +221,141 @@ const message = {
 
 const picture = { state: "present", revision: 4, frame: "opaque" };
 const png = { type: "image/png", size: 128 };
+
+const testFrame = { state: "blank", revision: 3, soundTest: true };
+const click = readFileSync(
+  new URL("../src-tauri/web/click.mp3", import.meta.url),
+);
+const segment = (bytes, offset = "1500") =>
+  new Response(bytes, {
+    headers: { "Content-Type": "audio/mpeg", "X-Screen-Start": offset },
+  });
+
+// Stub the decoder boundary only. The two-browser walkthrough runs a real
+// decoder. Here the test clock can suspend timers and reorder replies.
+async function soundScreen() {
+  let source,
+    buffer,
+    attempts = 0,
+    appended = 0;
+  const tv = television(false, false, undefined, {
+    Audio: class extends EventTarget {
+      play() {
+        attempts++;
+        return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      }
+      pause() {}
+      load() {}
+      removeAttribute() {}
+    },
+    MediaSource: class extends EventTarget {
+      static isTypeSupported(type) {
+        return type === "audio/mpeg";
+      }
+      constructor() {
+        super();
+        source = this;
+      }
+      readyState = "open";
+      addSourceBuffer() {
+        buffer = Object.assign(new EventTarget(), {
+          buffered: { length: 0 },
+          appendBuffer() {
+            appended++;
+          },
+        });
+        return buffer;
+      }
+    },
+  });
+  await tv.pair();
+  await tv.receive(testFrame);
+  const poll = tv.calls.at(-1);
+  assert.equal(poll.body.soundTest.status, "buffering");
+  source.dispatchEvent(new Event("sourceopen"));
+  const download = tv.calls.at(-1);
+  assert.equal(download.url, "/api/screen/segment");
+  assert.equal(download.headers.Authorization, "Bearer tv-only");
+  assert.deepEqual(download.body, { revision: 3, index: 0 });
+  return {
+    tv,
+    poll,
+    download,
+    buffer,
+    attempts: () => attempts,
+    appended: () => appended,
+  };
+}
+
+test("retiring a pending Show keeps the original test and Blank cancels its download", async () => {
+  const { tv, poll, download } = await soundScreen();
+  await poll.respond({ ...testFrame, revision: 4, soundRevision: 3 });
+  tv.paint();
+  assert.equal(download.signal.aborted, false);
+  const receipt = tv.calls.at(-1).body;
+  assert.equal(receipt.ack, 4);
+  assert.equal(receipt.soundTest.revision, 3);
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(download.signal.aborted, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  tv.stop();
+});
+
+test("unlocking during the last pulse asks for another test instead of playing only silence", async () => {
+  const { tv, poll, download, buffer, attempts } = await soundScreen();
+  await download.respond(segment(click, "0"));
+  buffer.dispatchEvent(new Event("updateend"));
+  tv.advance(0);
+  await setImmediate();
+  assert.equal(tv.enableSound.hidden, false);
+  tv.advance(6900);
+  tv.enableSound.dispatchEvent(new Event("click"));
+  assert.equal(attempts(), 1);
+  assert.equal(tv.enableSound.hidden, true);
+  await poll.respond(testFrame);
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.soundTest.status, "timedOut");
+  tv.stop();
+});
+
+test("test audio rejects corrupt, oversized and mistimed segments without dropping the screen", async () => {
+  const corrupt = Buffer.from(click);
+  corrupt[0] ^= 1;
+  for (const reply of [
+    segment(corrupt),
+    segment(Buffer.concat([click, click])),
+    segment(click, "1501"),
+  ]) {
+    const { tv, poll, download, appended } = await soundScreen();
+    await download.respond(reply);
+    assert.equal(appended(), 0);
+    assert.equal(poll.signal.aborted, false);
+    await poll.respond(testFrame);
+    tv.paint();
+    assert.equal(tv.calls.at(-1).body.soundTest.status, "failed");
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    await tv.receive({ state: "blank", revision: 4 });
+    assert.equal(tv.soundStatus.hidden, true);
+    assert.equal(tv.idle.hidden, false);
+    tv.stop();
+  }
+});
+
+test("hiding the TV cancels the pending clip and a reconnect cannot replay it", async () => {
+  const { tv, download, appended } = await soundScreen();
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(download.signal.aborted, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  await download.respond(segment(click));
+  assert.equal(appended(), 0);
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  await tv.receive(testFrame);
+  assert.equal(tv.calls.at(-1).body.soundTest.status, "interrupted");
+  tv.stop();
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+});
 
 test("stopping a receiver removes its handlers and releases an interrupted pairing just once", async () => {
   const requests = [];

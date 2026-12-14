@@ -1,6 +1,6 @@
 # GM-controlled screen mode
 
-**Core features on [development at `593203c`](https://github.com/serwidlick/campaign-forge/commit/593203cca342d85158ebf76f957a3f346cfc9948) · 14 December 2026 · [Roadmap item 20](../../ROADMAP.md#playing-together) · [Scenes](scenes.md)**
+**Core features on [development at `b237cce`](https://github.com/serwidlick/campaign-forge/commit/b237cce16bd8db3fdfb2ef9a8189b32df3306bc4) · 14 December 2026 · [Roadmap item 20](../../ROADMAP.md#playing-together) · [Scenes](scenes.md)**
 
 A GM can show a map, picture or clue on one TV while another keeps showing a letter. The [table guide](../playing-at-the-table.md#controlling-tvs-and-projectors) covers the controls. This plan records how the screens work, what to verify and which outputs remain planned.
 
@@ -8,7 +8,7 @@ A GM can show a map, picture or clue on one TV while another keeps showing a let
 
 [PR #60](https://github.com/serwidlick/campaign-forge/pull/60) introduced multi-screen control. [PR #61](https://github.com/serwidlick/campaign-forge/pull/61) added the scene editor, media, live editing and the installed receiver. [PR #62](https://github.com/serwidlick/campaign-forge/pull/62) added layer backgrounds and improved preview, layout and live update handling.
 
-[PR #64](https://github.com/serwidlick/campaign-forge/pull/64) added paged text clues, cancelled pending live edits on leaving the controls and improved checks for changed artwork and unsaved copies. This checkout adds the six [scene workflow phases](scene-workflows.md#implementation-and-verification) including recovery, session controls and [measured movement changes](scene-performance.md).
+[PR #64](https://github.com/serwidlick/campaign-forge/pull/64) added paged text clues, cancelled pending live edits on leaving the controls and improved checks for changed artwork and unsaved copies. [PR #68](https://github.com/serwidlick/campaign-forge/pull/68) added the six [scene workflow phases](scene-workflows.md#implementation-and-verification) including recovery, session controls and [measured movement changes](scene-performance.md).
 
 | Address                 | Purpose                                                                                                                            |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -33,7 +33,9 @@ The [Scenes workspace](scenes.md#run-and-swap-during-play) also supports layered
 
 ## Screen media library
 
-Campaign maps and portraits use stable element IDs and roles. For loose artwork, choose **Pictures** and **Import picture**. [Rust storage](../../src-tauri/src/storage/scenes/media.rs) assigns a media ID, keeps the original under `assets/screen/` and writes a private record to `screen-media/<id>.md`. The scene stores the ID. Private backups include these files.
+Campaign maps and portraits use stable element IDs and roles. For loose artwork, choose **Media → Import files** on the host or **Pictures → Import picture** as a remote GM. [Rust storage](../../src-tauri/src/storage/scenes/media.rs) assigns a media ID, keeps the original under `assets/screen/` and writes a private record to `screen-media/<id>.md`. The scene stores the ID. Private backups include these files.
+
+[Audio and video](scene-media.md) use separately approved playback copies. The GM previews the selected destinations. After Show, compatible displays buffer silently and switch together when ready. The host can send silent video to every screen and its soundtrack to just one. Playback has its own receipts and command sequence. A picture redraw leaves its timeline alone. Use **Now playing** to pause or adjust it, **Stop all audio** to silence it or **Blank** to clear the selected display.
 
 - Imports start private. Review the picture and mark it **Available for screens**. Approval binds to the file digest. Replacing the file requires another review even if the name and dimensions match. Removing permission clears affected displays. The library identifies saved scenes that reference a picture before deletion.
 - Campaign sources must be visible to everyone. The host checks aliases and matching file digests across campaign assets, including private and reclassified elements. An imported copy cannot bypass a protected source. Even approved screen artwork and matching copies stay off player download routes.
@@ -44,7 +46,7 @@ Campaign maps and portraits use stable element IDs and roles. For loose artwork,
 The [Rust scene renderer](../../src-tauri/src/table/share/scene.rs) handles both single pictures and complete scenes, including offline preparation. Authorisation goes through [share.rs](../../src-tauri/src/table/share.rs). Future outputs must follow the [public content rules](README.md#public-content-rules).
 
 1. Resolve visible dependencies from disk. Include only eligible public annotations. A protected map requires a [verified reveal](map-fog-of-war.md#what-leaves-the-host) before it can appear. The original is never a fallback.
-2. Flatten the visible layers onto an opaque background and encode a fresh PNG. A transparent item reveals lower public layers. Keep hidden pixels, source files, local paths, map geometry, page IDs and GM notes off the TV. Limit each scene to 16 items, each rendered picture to 10 MiB and concurrent host renders to two.
+2. Encode a fresh PNG from visible public layers. Ordinary scenes use an opaque background. [Moving video](scene-media.md#7-add-looping-video-behind-scene-layers) uses a transparent foreground over an independently approved clip. Keep hidden pixels, source files, local paths, map geometry, page IDs and GM notes off the TV. Limit each scene to 16 items, each rendered picture to 10 MiB and concurrent host renders to two.
 3. Bind preview approval to the campaign, controller, exact paired devices, revisions, destination dimensions, sources and rendered content. Recheck before **Show**. A failed validation cannot publish a replacement. A preview for one TV cannot authorise a broadcast.
 4. The authenticated poll may carry the approved PNG directly. A receiver can also fetch it with the opaque frame reference and display credential. The receiver checks permission after decoding and reports paint separately. Only that second receipt confirms display. Keep credentials out of URLs and logs. Use `Cache-Control: no-store`, same-origin browser requests and `img-src blob:` for the TV. Release object URLs on clear, replacement or expiry.
 5. A compatible TV reports its dimensions. If any selected TV is **Text only**, require **Preview as pages** for one eligible handout or plain clue. Reconnect or update incompatible TVs before sending pictures to the group. Resizing fits the approved frame within the new bounds without requesting additional source pixels.

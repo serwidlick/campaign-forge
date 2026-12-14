@@ -3,13 +3,35 @@
 use super::*;
 use futures_util::future::select_all;
 
+#[derive(Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum LiveEligibility {
+    Ready,
+    WholeBody,
+    Poster,
+}
+
+impl Picture {
+    pub(super) fn live_eligibility(&self) -> LiveEligibility {
+        if self.whole_body {
+            LiveEligibility::WholeBody
+        } else if self.scene.still {
+            LiveEligibility::Poster
+        } else {
+            LiveEligibility::Ready
+        }
+    }
+}
+
 impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
         let confirmed = updating && self.source_confirmed;
-        self.clear();
+        // A redraw changes the picture only. A new Show or Blank clears
+        // playback explicitly, independently of picture revisions.
+        self.clear_picture();
         self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
@@ -59,8 +81,20 @@ impl ScreenHub {
             {
                 return Err("Update the GM app to open this scene.".into());
             }
-            if editing && picture.whole_body {
-                return Err("This handout shows its whole body. Use Preview then Show.".into());
+            if editing {
+                match picture.live_eligibility() {
+                    LiveEligibility::Ready => {}
+                    LiveEligibility::WholeBody => {
+                        return Err(
+                            "This handout shows its whole body. Use Preview then Show.".into()
+                        );
+                    }
+                    LiveEligibility::Poster => {
+                        return Err(
+                            "This screen shows a still poster. Use Preview then Show.".into()
+                        );
+                    }
+                }
             }
             let item = displays.slots[*slots.first().ok_or(STALE)?]
                 .item
@@ -109,7 +143,7 @@ impl ScreenHub {
     ) -> Result<&'a Picture, String> {
         let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
         if picture.scene.version > cmd.scene_version.unwrap_or(1)
-            || picture.whole_body
+            || picture.live_eligibility() != LiveEligibility::Ready
             || cmd.proof.as_ref() != Some(&proof)
         {
             return Err(STALE.into());

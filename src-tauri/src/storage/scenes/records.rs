@@ -113,11 +113,15 @@ impl Record {
                     })
                     .collect();
                 validate(&Scene {
+                    still: false,
                     id: String::new(),
                     name: self.name.clone(),
                     version: 2,
                     order: 0.,
                     canvas: *canvas,
+                    tracks: vec![],
+                    master: None,
+                    crossfade_ms: None,
                     items,
                     notes: String::new(),
                     revision: None,

@@ -76,7 +76,7 @@ test("native host and remote GM route the same screen input to the host", async 
     revision: 4,
   };
   await native.table.screen(live);
-  const capabilities = { sceneVersion: 2, mapAnnotationsV1: true };
+  const capabilities = { sceneVersion: 3, mapAnnotationsV1: true };
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
@@ -608,6 +608,113 @@ function multi(
 ) {
   return { ...connected, target, screens, expiredTargets: [] };
 }
+
+test("the sound check targets one blank TV or all eligible TVs with a single command", async () => {
+  const first = { ...connected, target: 1, soundTest: "ready" };
+  const second = { ...first, target: 2 };
+  const calls = [];
+  let status = multi(1, [first, { ...second, display: "showing" }]);
+  const controller = createScreenController(
+    async (input) => {
+      if (input.action !== "status") calls.push(input);
+      return status;
+    },
+    () => assert.fail("sound check should not flush the scene"),
+  );
+  const testSound = { action: "testSound" };
+  await controller.poll();
+  await controller.run(status, testSound);
+  const command = { ...testSound, epoch: status.epoch, revision: 4 };
+  assert.deepEqual(calls, [{ ...command, target: 1 }]);
+  const previous = status;
+  status = multi(0, status.screens);
+  await controller.select(previous, 0);
+  await controller.run(status, testSound);
+  for (const soundTest of [undefined, "unsupported", "buffering", "playing"]) {
+    status = multi(0, [first, { ...second, soundTest }]);
+    await controller.poll();
+    await controller.run(status, testSound);
+  }
+  assert.equal(calls.length, 1);
+  status = multi(0, [
+    { ...first, soundTest: "timedOut" },
+    { ...second, soundTest: "finished" },
+  ]);
+  await controller.poll();
+  await controller.run(status, testSound);
+  assert.deepEqual(calls.slice(1), [{ ...command, target: 0 }]);
+});
+
+test("a sound test delayed past the watchdog cannot start after recovery", async (t) => {
+  const timers = t.mock.method(globalThis, "setTimeout", () => undefined);
+  const slow = Promise.withResolvers();
+  const calls = [];
+  const ready = multi(1, [{ ...connected, target: 1, soundTest: "ready" }]);
+  let live = ready;
+  let started = false;
+  const controller = createScreenController(async (input) => {
+    calls.push(input);
+    if (input.action === "testSound") {
+      await slow.promise;
+      started = input.revision === live.revision;
+    }
+    if (input.action === "cancelShow" && input.revision === live.revision)
+      live = { ...live, revision: live.revision + 1 };
+    return live;
+  });
+  await controller.poll();
+  const pending = controller.run(ready, { action: "testSound" });
+  timers.mock.calls.at(-1).arguments[0]();
+  await pending;
+  assert.deepEqual(calls.at(-1), {
+    action: "cancelShow",
+    epoch: ready.epoch,
+    target: ready.target,
+    revision: ready.revision,
+  });
+  assert.equal(controller.state.getState().uncertain, false);
+  slow.resolve();
+  await slow.promise;
+  await controller.poll();
+  assert.equal(started, false);
+});
+
+test("a rejected sound check leaves the original screen revision alone", async () => {
+  const calls = [];
+  const ready = multi(1, [{ ...connected, target: 1, soundTest: "ready" }]);
+  const controller = createScreenController(async ({ action }) => {
+    calls.push(action);
+    if (action === "testSound") throw new Error("Wait for a blank screen.");
+    return ready;
+  });
+  await controller.poll();
+  await controller.run(ready, { action: "testSound" });
+  assert.deepEqual(calls, ["status", "testSound", "status"]);
+  assert.match(controller.state.getState().error, /blank screen/);
+});
+
+test("Blank interrupts a slow sound check and never follows it onto a new picture", async () => {
+  const pending = Promise.withResolvers();
+  const calls = [];
+  const ready = multi(1, [{ ...connected, target: 1, soundTest: "ready" }]);
+  let status = ready;
+  const controller = createScreenController(async (input) => {
+    if (input.action !== "status") calls.push(input.action);
+    if (input.action === "testSound") return pending.promise;
+    if (input.action === "blank") status = { ...ready, revision: 6 };
+    return status;
+  });
+  await controller.poll();
+  const testing = controller.run(ready, { action: "testSound" });
+  await controller.run(ready, { action: "blank" });
+  pending.resolve({ ...ready, revision: 5, soundTest: "buffering" });
+  await testing;
+  assert.equal(controller.state.getState().status.revision, 6);
+  status = { ...ready, revision: 7, display: "showing" };
+  await controller.poll();
+  await controller.run(ready, { action: "blank" });
+  assert.deepEqual(calls, ["testSound", "blank"]);
+});
 
 test("unchanged screen polls stay silent while paint, size and connection changes still publish", async () => {
   const status = multi(1);

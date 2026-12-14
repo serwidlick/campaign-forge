@@ -417,7 +417,78 @@ export type PagedScreenSource =
   | { message: string; id?: never; scene?: never };
 
 export type ScreenSource =
-  PagedScreenSource | { scene: Scene; id?: never; message?: never };
+  | PagedScreenSource
+  | { scene: Scene; routing?: PlaybackRouting; id?: never; message?: never };
+
+export interface PlaybackRouting {
+  audioTarget: number;
+  tracks: Record<string, number[]>;
+  poster: boolean;
+}
+
+export interface PlaybackControl {
+  op:
+    | "play"
+    | "pause"
+    | "restart"
+    | "seek"
+    | "retry"
+    | "stop"
+    | "resumeAudio"
+    | "takeover"
+    | "cancel"
+    | "calibrate"
+    | "level"
+    | "pan"
+    | "mute"
+    | "solo"
+    | "trigger"
+    | "duck"
+    | "group"
+    | "fadeIn"
+    | "fadeOut";
+  id?: string;
+  seq?: number;
+  sequences?: Record<number, number>;
+  trackId?: string;
+  value?: number;
+  muted?: boolean;
+  delayMs?: number;
+}
+
+export interface Playback {
+  id: string;
+  seq: number;
+  sceneId: string;
+  revision?: string | null;
+  name: string;
+  status: string;
+  paused: boolean;
+  stopped: boolean;
+  hasAudio?: boolean;
+  interrupted: boolean;
+  positionMs: number;
+  seekMaxMs: number;
+  master: number;
+  duck: boolean;
+  controller: string | null;
+  groups: Record<string, number>;
+  tracks: {
+    id: string;
+    clipId: string;
+    cutId: string;
+    kind: string;
+    name: string;
+    level: number;
+    pan: number;
+    muted: boolean;
+    solo: boolean;
+    manual: boolean;
+    durationMs: number;
+    fadeInMs: number;
+    fadeOutMs: number;
+  }[];
+}
 
 export type TableMark =
   | { kind: "ping" }
@@ -426,11 +497,18 @@ export type TableMark =
 
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
+  | {
+      action: "playback";
+      epoch: string;
+      revision: number;
+      playback: PlaybackControl;
+    }
+  | { action: "stopAudio"; epoch: string }
   | { action: "status" }
   | { action: "cancelShow"; epoch: string; revision: number }
   | ({ epoch: string; revision: number } & (
       | {
-          action: "open" | "cancel" | "allow" | "deny" | "blank";
+          action: "open" | "cancel" | "allow" | "deny" | "blank" | "testSound";
         }
       | { action: "disconnect"; proof?: string }
       | ({ action: "preview" } & ScreenSource)
@@ -450,6 +528,32 @@ export type ScreenRequest = { target?: number } & (
 );
 
 export interface ScreenSummary {
+  mediaShow?: string;
+  playback?: Playback;
+  pendingPlayback?: {
+    id: string;
+    sceneId?: string;
+    name: string;
+    status: string;
+  };
+  playbackError?: string;
+  mediaCapabilities?: {
+    audio: boolean;
+    video: boolean;
+    reducedMotion: boolean;
+  };
+  calibration?: { volume: number; muted: boolean; delayMs: number };
+  /** Per receiver. Audio receipts are independent of picture confirmation. */
+  soundTest?:
+    | "unsupported"
+    | "ready"
+    | "buffering"
+    | "playing"
+    | "blocked"
+    | "timedOut"
+    | "failed"
+    | "finished"
+    | "interrupted";
   motionFrame?: boolean;
   tableMarks?: boolean;
   fades?: boolean;
@@ -460,7 +564,7 @@ export interface ScreenSummary {
     title: string | null;
     variant: string | null;
   } | null;
-  liveEligibility?: "ready" | "wholeBody" | null;
+  liveEligibility?: "ready" | "wholeBody" | "poster" | null;
   dimensions?: [number, number] | null;
   sceneId?: string | null;
   variant?: string | null;

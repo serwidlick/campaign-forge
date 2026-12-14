@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowUp,
   Columns2,
+  Files,
   Image,
   Layers,
   ListMusic,
@@ -15,10 +16,12 @@ import {
   SquareDashed,
   TriangleAlert,
   UserRound,
+  Video,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { canManageMedia } from "@/lib/tauri";
 
 import {
   describe,
@@ -41,23 +44,32 @@ import {
 } from "./records";
 import { SceneThumbnail } from "./SceneThumbnail";
 import { SceneDialog } from "./SceneDialog";
+import { availableTakes, cutLabel, newTrack } from "./media-model";
+import type { Library } from "./model";
 import type { useScenes } from "./use-scenes";
 
 export function NewScene({
   order,
   templates = [],
   modern,
+  library,
+  media,
   create,
   close,
 }: {
   order: number;
   templates?: RecordOf<"template">[];
   modern?: boolean;
+  library: Library;
+  media: () => void;
   create: (scene: Scene) => void;
   close: () => void;
 }) {
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState<Template>("blank");
+  const [template, setTemplate] = useState<Template | "video">("blank");
+  const [cutId, setCutId] = useState("");
+  const videos = availableTakes(library, true);
+  const selected = videos.find(({ cut }) => cut.id === cutId);
   const [customId, setCustomId] = useState("");
   const custom = templates.find((t) => t.id === customId);
   const [portrait, setPortrait] = useState(false);
@@ -69,6 +81,15 @@ export function NewScene({
           event.preventDefault();
           if (custom) {
             create(instantiate(custom, name.trim(), order));
+            return;
+          }
+          if (template === "video") {
+            if (selected)
+              create({
+                ...newScene("blank", name.trim(), order, portrait),
+                version: 3,
+                tracks: [newTrack(selected, "video")],
+              });
             return;
           }
           create(newScene(template, name.trim(), order, portrait));
@@ -94,9 +115,15 @@ export function NewScene({
               ["side", "Map + side panel", PanelRight],
               ["split", "Split view", Columns2],
               ["introduction", "Character introduction", UserRound],
+              ["video", "Video", Video],
             ] as const
           )
             .filter(([id]) => id !== "introduction" || modern)
+            .filter(
+              ([id]) =>
+                id !== "video" ||
+                ((library.sceneVersion ?? 1) >= 3 && canManageMedia()),
+            )
             .map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -116,6 +143,35 @@ export function NewScene({
               </button>
             ))}
         </div>
+        {template === "video" && !custom && (
+          <div className="space-y-2">
+            {videos.length ? (
+              <label className="block space-y-1">
+                <span>Approved video</span>
+                <select
+                  className={field}
+                  required
+                  value={cutId}
+                  onChange={(e) => setCutId(e.target.value)}
+                >
+                  <option value="">Choose a playback copy</option>
+                  {videos.map(({ clip, cut }) => (
+                    <option key={cut.id} value={cut.id}>
+                      {clip.name} · {cutLabel(cut)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <>
+                <p>Prepare and approve a video in Media first.</p>
+                <Button size="sm" onClick={media}>
+                  Open Media
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         {templates.length > 0 && (
           <label className="block">
             Saved template
@@ -155,7 +211,12 @@ export function NewScene({
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!name.trim()}>
+          <Button
+            type="submit"
+            disabled={
+              !name.trim() || (!custom && template === "video" && !selected)
+            }
+          >
             Prepare scene
           </Button>
         </div>
@@ -179,7 +240,9 @@ const SceneSummary = memo(function SceneSummary({
   const issue = s.items.some(
     (item) => !item.hidden && describe(item, sources).warning,
   );
-  const visible = s.items.filter((i) => !i.hidden).length;
+  const visible =
+    s.items.filter((i) => !i.hidden).length +
+    Number(!!s.tracks?.some((t) => t.video && !t.video.hidden));
   return (
     <>
       <SceneThumbnail scene={s} revision={revision} />
@@ -198,7 +261,13 @@ const SceneSummary = memo(function SceneSummary({
           {onScreen ? (
             <span className="text-green-300">{onScreen}</span>
           ) : (
-            visible + " visible"
+            visible +
+            " visible" +
+            (s.tracks?.length
+              ? " · " +
+                s.tracks.length +
+                (s.tracks.length === 1 ? " track" : " tracks")
+              : "")
           )}
         </span>
       </span>
@@ -235,7 +304,7 @@ export function SceneLibrary({
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const {
     scene,
-    library: { scenes, warnings, media },
+    library: { scenes, warnings, media, clips },
     index,
     loaded,
     saved,
@@ -479,8 +548,15 @@ export function SceneLibrary({
           className="w-full justify-center border border-ink-700"
           onClick={pictures}
         >
-          <Image size={14} />
-          Pictures · {media.length}
+          {canManageMedia() ? (
+            <>
+              <Files size={14} /> Media · {media.length + (clips?.length ?? 0)}
+            </>
+          ) : (
+            <>
+              <Image size={14} /> Pictures · {media.length}
+            </>
+          )}
         </Button>
       </div>
     </div>

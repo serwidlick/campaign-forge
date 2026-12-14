@@ -111,7 +111,9 @@ export function useScenes(
   const [draft, setDraft] = useState(() =>
     initial ? openDraft(initial, null) : openDraft(newScene()),
   );
-  const [selected, setSelected] = useState(initial?.items[0]?.id);
+  const [selected, setSelected] = useState(
+    initial?.items[0]?.id ?? initial?.tracks?.[0]?.id,
+  );
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false);
   const request = useRef(0);
@@ -225,7 +227,7 @@ export function useScenes(
   ) {
     setInvalid(false);
     setDraft(openDraft(next, mode === "saved" ? next : null));
-    setSelected(next.items[0]?.id);
+    setSelected(next.items[0]?.id ?? next.tracks?.[0]?.id);
     // The screen receipt and controller identify the exact host response,
     // even when the editor can use a newer, otherwise identical disk copy.
     confirm(mode === "live" ? source : null, proof);
@@ -249,8 +251,13 @@ export function useScenes(
       if (!background) {
         setDraft(saved);
         setSelected(
-          updated.items[scene.items.findIndex((item) => item.id === selected)]
-            ?.id ?? updated.items[0]?.id,
+          updated.tracks?.[
+            scene.tracks?.findIndex((t) => t.id === selected) ?? -1
+          ]?.id ??
+            updated.items[scene.items.findIndex((item) => item.id === selected)]
+              ?.id ??
+            updated.items[0]?.id ??
+            updated.tracks?.[0]?.id,
         );
         if (updated.id !== scene.id) {
           confirm(null);
@@ -598,8 +605,16 @@ export function useScenes(
     const restored = next.scene.items.find(
       (i) => !scene.items.some((s) => s.id === i.id),
     );
-    if (restored || !next.scene.items.some((i) => i.id === selected))
-      setSelected(restored?.id);
+    const restoredTrack = next.scene.tracks?.find(
+      (t) => !scene.tracks?.some((s) => s.id === t.id),
+    );
+    if (
+      restored ||
+      restoredTrack ||
+      (!next.scene.items.some((i) => i.id === selected) &&
+        !next.scene.tracks?.some((t) => t.id === selected))
+    )
+      setSelected(restored?.id ?? restoredTrack?.id);
     setInvalid(false);
     setDraft(next);
   }

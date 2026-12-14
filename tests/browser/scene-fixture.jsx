@@ -1,11 +1,13 @@
 import React from "react";
 import "@/index.css";
 import { createRoot } from "react-dom/client";
+import click from "../../src-tauri/web/click.mp3?inline";
 
 import { useCampaignStore } from "@/stores/campaign-store";
 import { ScenesPanel } from "@/features/scenes/ScenesPanel";
 import { SceneScreens } from "@/features/scenes/screen-context";
 import { createScreenController } from "@/features/table/screen-controller";
+import { NowPlaying } from "@/features/table/NowPlaying";
 import { newScene, newItem } from "@/features/scenes/model";
 const root = document.getElementById("board");
 const board = createRoot(root);
@@ -59,6 +61,113 @@ if (params.has("picture")) {
     { id: "pic", name: "Picture", revision: "original", approved: true },
   ];
   ferry.items = [newItem("image", "pic")];
+}
+if (params.has("media")) {
+  const clip = (name) => ({
+    id: name.split(".")[0],
+    name,
+    revision: "original",
+    extension: name.split(".").pop(),
+    codec: name.endsWith(".mp4") ? "H.264 + AAC" : "MP3",
+    audioTracks: name.endsWith(".mp4") ? 2 : 1,
+    durationMs: 960,
+    size: 11520,
+    status: "ready",
+  });
+  const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
+  window.pickedFiles = [];
+  window.imports = [];
+  window.youtubeRequests = [];
+  // Use the bundled click for playback. Video tests cover controls only.
+  window.mediaUrl = (path, scheme) => {
+    if (scheme !== "sceneclip" || !path.startsWith("fixture."))
+      throw Error("Unexpected media URL");
+    return click;
+  };
+  let pending;
+  window.mediaCommand = async (command, args) => {
+    if (command === "cancel_scene_import") {
+      if (pending?.job === args.job) {
+        pending.reject(Error("Cancelled"));
+        pending = undefined;
+      }
+      return;
+    }
+    if (args.campaignId !== "fixture") throw Error("Wrong campaign");
+    if (command === "prepare_scene_clip") {
+      const clip = clips.find(
+        (c) => c.id === args.id && c.revision === args.revision,
+      );
+      if (!clip) throw Error("Stale clip");
+      const cut = {
+        id: crypto.randomUUID(),
+        revision: crypto.randomUUID(),
+        startMs: args.startMs,
+        endMs: args.endMs,
+        approved: false,
+        audioTrack: args.audioTrack,
+        video: clip.extension === "mp4",
+        status: "ready",
+        size: 12345,
+      };
+      (clip.cuts ??= []).push(cut);
+      return cut;
+    }
+    if (command === "approve_scene_cut" || command === "remove_scene_cut") {
+      const clip = clips.find((c) => c.id === args.id);
+      const cut = clip?.cuts?.find(
+        (c) => c.id === args.cutId && c.revision === args.revision,
+      );
+      if (!cut) throw Error("Stale copy");
+      if (command === "approve_scene_cut") {
+        cut.approved = args.approved;
+        cut.revision = crypto.randomUUID();
+      } else {
+        clip.cuts = clip.cuts.filter((c) => c.id !== cut.id);
+      }
+      return;
+    }
+    if (command === "remove_scene_clip") {
+      const index = clips.findIndex(
+        (c) => c.id === args.id && c.revision === args.revision,
+      );
+      if (index === -1) throw Error("Stale delete");
+      clips.splice(index, 1);
+      return;
+    }
+    let name;
+    if (command === "import_youtube_media") {
+      window.youtubeRequests.push(args.request);
+      name = window.youtubeFile;
+    } else if (command === "import_scene_media") {
+      name = args.path.split(/[\\/]/).pop();
+    } else throw Error(command);
+    window.imports.push(name);
+    if (name === "delayed.mp4")
+      await new Promise((resolve) => (window.registerImport = resolve));
+    if (name === "slow.mp4" || name === "delayed.mp4")
+      return new Promise((_, reject) => {
+        pending = { job: args.job, reject };
+        window.importProgress = (value) => args.progress.onmessage(value);
+        if (name === "delayed.mp4") window.importProgress(1);
+        else window.importProgress(args.request ? 3 : 45);
+      });
+    args.progress.onmessage(45);
+    if (name === "broken.mp4") throw Error("Unsupported codec");
+    const existing = clips.find((c) => c.name === name);
+    if (args.relinkId) {
+      if (existing?.id !== args.relinkId) throw Error("Original required");
+      existing.status = "ready";
+      existing.revision = "relinked";
+    } else if (existing) return { id: existing.id, duplicate: true };
+    else clips.push(clip(name));
+    if (name === "committed.mp4")
+      await new Promise((resolve) => {
+        window.finishImport = resolve;
+        args.progress.onmessage(99);
+      });
+    return { id: existing?.id ?? clips.at(-1).id, duplicate: false };
+  };
 }
 const split = {
   ...newScene("side", "Map and guide"),
@@ -142,10 +251,11 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: 2,
+      sceneVersion: params.has("media") ? 3 : 2,
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
+      clips: window.clips,
       records,
       trash: [],
     });
@@ -174,7 +284,9 @@ window.project = async (input) => {
       index === -1 ? 0 : 1,
       saved,
     );
-    return saved;
+    if (input.scene) window.lastSavedScene = saved;
+    // Native command replies are independent of future file changes.
+    return structuredClone(saved);
   }
   if (input.action === "checkLayer") {
     if (window.artChanged) throw Error("This source is no longer available.");
@@ -269,6 +381,9 @@ let seats = Array.from(
   target,
   tableMarks: true,
   fades: true,
+  ...(params.has("media") && {
+    mediaCapabilities: { audio: true, video: true, reducedMotion: false },
+  }),
   revision: 8,
   phase: "connected",
   display: "showing",
@@ -279,6 +394,60 @@ let seats = Array.from(
   variant: null,
 }));
 let current = initial;
+if (params.has("mix")) {
+  const effect = {
+    id: "creak",
+    name: "Door creak",
+    kind: "effect",
+    clipId: "one",
+    cutId: "one-cut",
+    manual: true,
+    solo: false,
+    pan: 0,
+    muted: false,
+    level: 0.5,
+    durationMs: 3200,
+    fadeInMs: 0,
+    fadeOutMs: 0,
+  };
+  const music = {
+    ...effect,
+    id: "theme",
+    kind: "music",
+    manual: false,
+    name: "Inn theme",
+  };
+  const film = { ...effect, id: "film", name: "The view", kind: "video" };
+  seats = seats.map((s) => ({
+    ...s,
+    calibration: { muted: false, volume: 1, delayMs: 0 },
+    playback: {
+      id: "shared",
+      name: "The inn",
+      seekMaxMs: 3200,
+      sceneId: "inn",
+      revision: "saved-inn",
+      seq: 4 + s.target,
+      status: "playing",
+      paused: false,
+      stopped: false,
+      interrupted: false,
+      positionMs: 250,
+      master: 0.5,
+      duck: false,
+      controller: null,
+      groups: {},
+      tracks: params.has("film")
+        ? s.target === 1
+          ? [film, effect]
+          : [film]
+        : s.target === 1
+          ? [effect]
+          : [effect, music],
+      hasAudio: !params.has("film") || s.target === 1,
+    },
+  }));
+}
 const snapshot = (target = 1) => ({
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
@@ -292,6 +461,40 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (params.has("mix") && cmd.action === "stopAudio") {
+      seats = seats.map((s) => ({
+        ...s,
+        playback: { ...s.playback, stopped: true, seq: s.playback.seq + 1 },
+      }));
+    }
+    if (params.has("mix") && cmd.action === "playback") {
+      const control = cmd.playback;
+      seats = seats.map((s) => {
+        if (cmd.target && s.target !== cmd.target) return s;
+        if ((control.sequences?.[s.target] ?? control.seq) !== s.playback.seq)
+          throw Error("Stale command");
+        return {
+          ...s,
+          playback: {
+            ...s.playback,
+            seq: s.playback.seq + 1,
+            ...(params.has("film") && {
+              ...(control.op === "pause" && { paused: true }),
+              ...(control.op === "play" && { paused: false }),
+              ...(control.op === "resumeAudio" && { stopped: false }),
+            }),
+          },
+          calibration:
+            control.op === "calibrate"
+              ? {
+                  muted: control.muted ?? s.calibration.muted,
+                  volume: control.value ?? s.calibration.volume,
+                  delayMs: control.delayMs ?? s.calibration.delayMs,
+                }
+              : s.calibration,
+        };
+      });
+    }
     if (cmd.action === "preview")
       return { ...snapshot(cmd.target), preview: frame() };
     if (cmd.action === "editLive") {
@@ -362,6 +565,7 @@ async function mount() {
       <SceneScreens.Provider
         value={{ controller, hosting: true, offline, connect() {} }}
       >
+        {params.has("mix") && <NowPlaying controller={controller} />}
         <ScenesPanel initial={initial} />
       </SceneScreens.Provider>,
     );

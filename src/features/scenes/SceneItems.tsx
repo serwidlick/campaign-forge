@@ -18,6 +18,7 @@ import {
   Replace,
   Trash2,
   Type,
+  Video,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
@@ -66,6 +67,8 @@ export function ItemPicker({
   modern,
   problem,
   live,
+  video,
+  full,
 }: {
   modern?: boolean;
   problem?: string;
@@ -75,6 +78,8 @@ export function ItemPicker({
   choose: (kind: Kind, id?: string, text?: string) => void;
   close: () => void;
   pictures: () => void;
+  video?: () => void;
+  full?: boolean;
 }) {
   const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
   const [caption, setCaption] = useState("");
@@ -91,26 +96,39 @@ export function ItemPicker({
         </p>
       )}
       <div className="flex flex-wrap gap-1">
-        {(Object.keys(kinds) as Kind[]).map((type) => {
-          if (type === "initiative" && !modern) return null;
-          const Icon = kinds[type];
-          return (
-            <button
-              className={choice}
-              key={type}
-              disabled={!!item && emptySlot(item) && type !== item.kind}
-              aria-pressed={kind === type}
-              onClick={() => {
-                setKind(type);
-                setSearch("");
-              }}
-            >
-              <Icon size={15} />
-              {labels[type]}
-            </button>
-          );
-        })}
+        {video && !item && (
+          <button className={choice} type="button" onClick={video}>
+            <Video size={15} />
+            Video
+          </button>
+        )}
+        {(!full || !!item) &&
+          (Object.keys(kinds) as Kind[]).map((type) => {
+            if (type === "initiative" && !modern) return null;
+            const Icon = kinds[type];
+            return (
+              <button
+                className={choice}
+                key={type}
+                disabled={!!item && emptySlot(item) && type !== item.kind}
+                aria-pressed={kind === type}
+                onClick={() => {
+                  setKind(type);
+                  setSearch("");
+                }}
+              >
+                <Icon size={15} />
+                {labels[type]}
+              </button>
+            );
+          })}
       </div>
+      {full && !item && (
+        <p>
+          The 16 foreground layers are full. You can still add one video behind
+          them.
+        </p>
+      )}
       {kind === "initiative" && (
         <p className="text-sm text-ink-300">
           In <strong>Encounters → Turn order</strong>, tick{" "}
@@ -120,7 +138,7 @@ export function ItemPicker({
           names, initiative and conditions. Preview each new turn.
         </p>
       )}
-      {kind === "text" ? (
+      {full && !item ? null : kind === "text" ? (
         <>
           <label className="block space-y-2">
             <span>New caption</span>
@@ -219,7 +237,7 @@ const alignments: [string, LucideIcon, (r: Rect) => Rect][] = [
   ["Align bottom", AlignEndHorizontal, ([x, , w, h]) => [x, 1 - h, w, h]],
 ];
 
-function Position({
+export function Position({
   item,
   change,
   invalid,

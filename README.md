@@ -18,6 +18,8 @@ Built with Tauri 2, React, TypeScript and Tailwind.
 
 [Run a session](docs/playing-at-the-table.md#run-a-session) from a private playlist. Reuse layouts, save camera positions, reveal [parts of a map](docs/maps.md#fog-of-war) and show [turn order](docs/encounters.md#turn-order-on-a-tv). Review the [six phases and outstanding device checks](docs/plans/scene-workflows.md#implementation-and-verification) before using a build at a live table.
 
+[Prepare local soundtracks and video](docs/playing-at-the-table.md#prepare-a-playback-copy), review a trimmed copy and route its sound separately from the picture. Use **Now playing** to adjust a live mix while staging the next scene. Preparing new copies requires a local FFmpeg with AAC and libx264 on the campaign computer. The optional [YouTube importer](docs/playing-at-the-table.md#import-from-youtube) also requires Node.js and FFmpeg with MP3 encoding. See the [media plan and remaining device checks](docs/plans/scene-media.md).
+
 ## Roadmap and plans
 
 The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](docs/plans/README.md) links the designs for [screens](docs/plans/screen-mode.md), [Scenes](docs/plans/scenes.md) and [map fog of war](docs/plans/map-fog-of-war.md). Proposals cover the [command palette](docs/plans/command-palette.md) and [campaign and handout exports](docs/plans/campaign-and-handout-exports.md).
@@ -37,8 +39,8 @@ The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](doc
   assets/
     maps/
       sword-coast.png
-    screen/                original artwork for screens
-  screen-media/            picture names and screen approvals
+    screen/                artwork, original clips and prepared playback files
+  screen-media/            private media records and screen approvals
   scenes/                  private layouts, notes, playlists, templates, collections, bookmarks and scene trash
   conversations/
     <id>.json              saved assistant conversations (GM-only)

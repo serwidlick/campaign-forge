@@ -15,6 +15,14 @@ mod receiver;
 mod server;
 pub mod share;
 
+// Shared by the host clock and installed transport. The bundled MP3
+// contains forty 24 ms frames. Keep the browser's screen-sound.js in sync.
+mod sound_timing {
+    pub(super) const SEGMENTS: u8 = 8;
+    pub(super) const CLIP_MS: i32 = 960 * SEGMENTS as i32;
+    pub(super) const LEAD_MS: i32 = 1500;
+}
+
 use std::sync::Mutex;
 
 use serde::Serialize;

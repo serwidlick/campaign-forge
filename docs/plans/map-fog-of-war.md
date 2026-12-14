@@ -1,12 +1,12 @@
 # Map fog of war
 
-**Implemented in this checkout · 14 December 2026 · [Roadmap items 6](../../ROADMAP.md#foundations) and [13](../../ROADMAP.md#playing-together)**
+**Implemented on development · 14 December 2026 · [Roadmap items 6](../../ROADMAP.md#foundations) and [13](../../ROADMAP.md#playing-together)**
 
 A GM preparing a dungeon wants the players to see the entrance, then the next room as they explore. They should be able to inspect the player view before revealing a secret passage. The same exploration state should be there when the group meets again.
 
 ## Implementation and verification
 
-Follow the [GM guide](../maps.md#fog-of-war). The [drawing tools](../../src/features/map/fog-drawing.ts) operate on a private draft. The [host](../../src-tauri/src/table/server/screen/fog.rs) grants one renewable 60-second edit lease per map. [Storage](../../src-tauri/src/storage/fog.rs) validates image bounds, digest and up to 256 regions with 2,048 vertices in total. The [public renderer](../../src-tauri/src/table/share/fog.rs) filters geometry, covers edges conservatively and emits freshly encoded pixels. [Screen renewal](../../src-tauri/src/table/server/screen/fog/renewal.rs) checks each existing layout independently.
+Follow the [GM guide](../maps.md#fog-of-war). The [drawing tools](../../src/features/map/fog-drawing.ts) operate on a private draft. The [host](../../src-tauri/src/table/server/screen/fog.rs) grants one renewable 60-second edit lease per map. [Storage](../../src-tauri/src/storage/fog.rs) validates image bounds, digest and up to 256 regions with 2,048 vertices in total. The [public renderer](../../src-tauri/src/table/share/fog.rs) filters geometry, covers edges conservatively and emits freshly encoded pixels. [Screen renewal](../../src-tauri/src/table/server/screen/renewal.rs) checks each existing layout independently.
 
 - [Browser tests](../../tests/browser/maps.mjs) exercise drawing, keyboard input, preview, conflicts, disconnection and recovery. [Loopback tests](../../src-tauri/src/table/server/live/tests/screens/pictures/fog.rs) use two different views, coloured regions, alias checks, a legacy player and concurrent blanking. The [two-browser walkthrough](scene-workflows.md#implementation-and-verification) checks actual displayed pixels before and after Apply and a disconnect mid-pan.
 - A compatibility check built the previous 0.7.0 host from `593203c` against a campaign saved by this checkout. Player summaries, element reads and asset lookup omitted the protected source. That host rejected a fog command and left an unsupported v2 scene unchanged after attempted saves. This exercised host code only.

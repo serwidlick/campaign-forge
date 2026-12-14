@@ -6,14 +6,27 @@ use axum::http::Uri;
 // Keep /screen self-contained and hash the exact module the browser receives.
 // The installed app loads the same markup and starts the module with native I/O.
 static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    include_str!("../../../../web/screen.html").replace(
-        "<!-- screen-receiver -->",
-        concat!(
-            "<script type=\"module\">\n",
-            include_str!("../../../../web/screen.js"),
-            "\nstartScreen(window);\n</script>",
-        ),
-    )
+    include_str!("../../../../web/screen.html")
+        .replace(
+            "<!-- screen-receiver -->",
+            concat!(
+                "<script type=\"module\">\n",
+                include_str!("../../../../web/screen.js"),
+                "\nstartScreen(window);\n</script>",
+            ),
+        )
+        .replace(
+            "import { createSoundTest } from \"./screen-sound.js\";",
+            include_str!("../../../../web/screen-sound.js"),
+        )
+        .replace(
+            "import { createPlayback } from \"./screen-playback.js\";",
+            include_str!("../../../../web/screen-playback.js"),
+        )
+        .replace(
+            "import { fragmentQueue, openStream } from \"./screen-media-stream.js\";",
+            include_str!("../../../../web/screen-media-stream.js"),
+        )
 });
 
 pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
@@ -23,6 +36,8 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
         .route("/api/screen/pair", post(pair::<R>))
         .route("/api/screen/poll", post(poll::<R>))
         .route("/api/screen/frame", post(frame::<R>))
+        .route("/api/screen/segment", post(segment::<R>))
+        .route("/api/screen/media", post(media_segment::<R>))
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -33,7 +48,7 @@ async fn page() -> Response {
         let styles = inline_hashes(&SCREEN, "<style>", "</style>");
         format!(
             "default-src 'none'; script-src{scripts}; style-src{styles}; \
-             connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+             connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )
     });
     let mut response = served("text/html; charset=utf-8", SCREEN.as_str(), Some(csp));
@@ -129,6 +144,8 @@ async fn pair<R: tauri::Runtime>(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Poll {
+    pub(super) playback: Option<playback::Receipt>,
+    pub(super) sound_test: Option<sound_test::Receipt>,
     #[serde(default)]
     pub(super) leave: bool,
     pub(super) dimensions: Option<[u32; 2]>,
@@ -150,6 +167,12 @@ impl Session {
     // Count the scan, response and paint towards the polling interval. A
     // 3.5s scan followed by a full 4s wait would miss the TV's 7s deadline.
     pub(super) fn poll_wait(&self, now: Instant) -> Duration {
+        if let Some(wait) = self.playback.wait() {
+            return wait;
+        }
+        if self.sound_test.active() {
+            return Duration::from_millis(500);
+        }
         self.next_check
             .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
     }
@@ -177,6 +200,9 @@ impl Session {
             return Ok(false);
         }
         self.last_seen = now;
+        self.playback
+            .observe(req.playback.as_ref(), req.ack.is_some());
+        self.observe_sound(req);
         self.can_scale = req.motion && req.inline_frame;
         self.fades = req.fades;
         self.table_marks = req.table_marks && req.pointer_seq.is_some();
@@ -220,6 +246,7 @@ impl Session {
                     self.changed.send_replace(());
                 }
                 self.ack = req.ack;
+                self.playback.held_video = None;
                 self.source_confirmed = self.item.is_some();
                 self.motion = None;
                 self.fade = false;
@@ -293,6 +320,8 @@ impl Session {
                             "message": item.source.is_none()
                         })
                     }
+                } else if let Some(sound) = self.sound_test.issue(revision) {
+                    json!({"state": "blank", "revision": revision, "soundTest": true, "soundRevision": sound})
                 } else {
                     json!({"state": "blank", "revision": revision})
                 }
@@ -305,7 +334,7 @@ impl Session {
 }
 
 impl ScreenHub {
-    fn with_tv<T>(
+    pub(super) fn with_tv<T>(
         &self,
         token: &str,
         f: impl FnOnce(&mut Session, Instant) -> Result<T, String>,
@@ -315,7 +344,7 @@ impl ScreenHub {
 
     // Check files outside the display lock. Keep the seat guard alive
     // through the final revision and lease checks under that lock.
-    fn verify_delivery<'a>(
+    pub(super) fn verify_delivery<'a>(
         &self,
         state: &AppState,
         item: &'a Presentation,
@@ -396,19 +425,25 @@ impl ScreenHub {
         // would exceed the polling interval, ask the TV for a fresh request
         // instead of using up its remaining time on a second slow read.
         let validation = Instant::now();
+        self.renew_playback(state, token)?;
         for _ in 0..3 {
             let checking = Instant::now();
             let version = state.version();
-            let candidate = self.with_tv(token, |s, _| {
+            let (candidate, held) = self.with_tv(token, |s, _| {
                 if s.revealing {
                     return Err(STALE.into());
                 }
-                Ok(if s.token.as_deref() == Some(token) {
-                    s.item.as_ref().map(|item| (s.revision, item.clone()))
-                } else {
-                    None
-                })
+                if s.token.as_deref() != Some(token) {
+                    return Ok((None, None));
+                }
+                Ok((
+                    s.item.as_ref().map(|item| (s.revision, item.clone())),
+                    s.playback.held_video.clone(),
+                ))
             })?;
+            // Revalidate the outgoing picture and film before taking the
+            // incoming presentation's seat guard. Both may use the same lock.
+            let held = held.filter(|h| h.valid(self, state, req.ack));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -434,13 +469,20 @@ impl ScreenHub {
                     }
                 }
                 let mut frame = s.frame(token, verified, started, now)?;
+                if s.token.as_deref() == Some(token) && s.phase == Phase::Connected {
+                    s.playback
+                        .attach(&mut frame, req.playback.as_ref(), held.as_ref(), now);
+                }
                 let mut png = None;
                 // Only attach a hint to the validated public frame, and only
                 // if this poll says the TV still displays its predecessor.
                 if frame.get("frame").is_some() {
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
-                    if req.inline_frame && req.ack != Some(s.revision) {
+                    if req.inline_frame
+                        && frame.get("playback").is_none()
+                        && req.ack != Some(s.revision)
+                    {
                         png = s
                             .item
                             .as_ref()
@@ -489,7 +531,7 @@ async fn poll<R: tauri::Runtime>(
         .screen
         .with_tv(&token, |screen, now| {
             let wait = screen.acknowledge(&token, &req, now)?;
-            let delay = if wait {
+            let delay = if wait && !screen.playback.needs_update(req.playback.as_ref()) {
                 screen.poll_wait(now).min(screen.pointer_wait(&req, now))
             } else {
                 Duration::ZERO
@@ -521,6 +563,9 @@ async fn poll<R: tauri::Runtime>(
         && let Some(pointer) = s
             .screen
             .with_tv(&token, |screen, now| {
+                if !screen.playback.can_send_pointer(req.playback.as_ref()) {
+                    return Ok(None);
+                }
                 Ok(screen.pointer_reply(&token, &req, now))
             })
             .map_err(unauthorized)?
@@ -640,6 +685,75 @@ fn png_response(bytes: Bytes) -> Response {
         bytes,
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Segment {
+    revision: u64,
+    index: u8,
+}
+
+async fn media_segment<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<playback::Segment>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    let token = bearer(&headers).to_owned();
+    let data = tokio::task::spawn_blocking(move || {
+        s.screen
+            .media_bytes(&s.app.state::<AppState>(), &token, &req)
+    })
+    .await
+    .map_err(|_| poisoned())?
+    .map_err(|_| ApiError(StatusCode::CONFLICT, STALE.into()))?;
+    let mut response = (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        data,
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-screen-time", HeaderValue::from(playback::clock()));
+    Ok(response)
+}
+
+async fn segment<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<Segment>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    s.screen
+        .check_campaign(&s.app.state::<AppState>())
+        .map_err(|e| ApiError(StatusCode::GONE, e))?;
+    let token = bearer(&headers);
+    let delay = s
+        .screen
+        .with_tv(token, |screen, now| {
+            screen.sound_segment_delay(token, req.revision, req.index, now)
+        })
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    let mut response = (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "audio/mpeg"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Bytes::from_static(include_bytes!("../../../../web/click.mp3")),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-screen-start", HeaderValue::from(delay));
+    Ok(response)
 }
 
 // The metadata is exactly the public poll response. The TV still confirms

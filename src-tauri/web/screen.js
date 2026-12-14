@@ -1,3 +1,6 @@
+import { createSoundTest } from "./screen-sound.js";
+import { createPlayback } from "./screen-playback.js";
+
 // The browser and installed app share pairing, screen leases and paint receipts.
 // In the app, use only the local display document and the native screen transport.
 export function startScreen(window, send, onView) {
@@ -16,6 +19,8 @@ export function startScreen(window, send, onView) {
   let pendingUrl = null;
   const requestLimit = 7000;
   const displayLimit = 15000;
+  const sound = createSoundTest(window, post);
+  const playback = createPlayback(window, post);
   const redrawLimit = 1500;
   let redraw = null;
   let session = null;
@@ -73,6 +78,8 @@ export function startScreen(window, send, onView) {
 
   function reset(message = "") {
     cancel();
+    sound.reset();
+    playback.reset();
     session = null;
     show("join");
     code.value = "";
@@ -85,6 +92,8 @@ export function startScreen(window, send, onView) {
 
   function interrupted() {
     cancel();
+    sound.interrupt();
+    playback.interrupt();
     if (!session) return reset("Could not reach the table. Try again.");
     session.ack = null;
     showStatus(
@@ -106,6 +115,7 @@ export function startScreen(window, send, onView) {
   }
 
   async function superseded(response, attempt, started) {
+    sound.interrupt();
     const painted = redraw?.revision ?? session.ack;
     let keep = false;
     if (visibleImage && !picture.hidden && Number.isSafeInteger(painted)) {
@@ -129,12 +139,16 @@ export function startScreen(window, send, onView) {
       } else {
         redraw = {
           revision: painted,
-          timer: window.setTimeout(() => show("idle"), redrawLimit),
+          timer: window.setTimeout(() => {
+            playback.interrupt();
+            show("idle");
+          }, redrawLimit),
         };
         poll();
       }
       return;
     }
+    playback.interrupt();
     show("idle");
     if (session.refreshing) timeout = window.setTimeout(poll, 2000);
     else {
@@ -176,6 +190,7 @@ export function startScreen(window, send, onView) {
   listen(document.querySelector("form"), "submit", async (event) => {
     event.preventDefault();
     if (request || session || !/^[0-9]{6}$/.test(code.value)) return;
+    playback.unlock();
     const attempt = begin();
     const started = performance.now();
     const value = code.value;
@@ -475,6 +490,7 @@ export function startScreen(window, send, onView) {
     stopTween();
     if (
       canAnimate() &&
+      !playback.hasVideo() &&
       hint &&
       hint.previous === session.ack &&
       visibleImage &&
@@ -702,6 +718,11 @@ export function startScreen(window, send, onView) {
     }
     if (request !== attempt) return;
     if (expired(started)) return interrupted();
+    // A coordinated Show can still be cancelled while waiting for the
+    // clock. Confirm the layout after that wait, immediately before paint.
+    await playback.beforePaint(attempt.signal);
+    if (request !== attempt) return;
+    if (expired(started)) return interrupted();
     const current = await post(
       "frame",
       { frame, revision, confirm: true },
@@ -713,6 +734,7 @@ export function startScreen(window, send, onView) {
     if (!current.ok || expired(started)) return interrupted();
     endRedraw();
     const old = visibleUrl;
+    playback.paint(image);
     present(image, data.motion);
     visibleUrl = pendingUrl;
     pendingUrl = null;
@@ -811,6 +833,8 @@ export function startScreen(window, send, onView) {
           pointerSeq: size ? pointerSeq : undefined,
           tableMarks: size ? true : undefined,
           fades: size && supportsFade() ? true : undefined,
+          soundTest: sound.report(),
+          playback: size ? playback.report() : undefined,
         },
         attempt.signal,
         token,
@@ -842,6 +866,10 @@ export function startScreen(window, send, onView) {
         return interrupted();
       }
       const receivedAt = performance.now();
+      // Stop before any replacement picture fetch or paint. A segment
+      // download never blocks the next poll or extends this deadline.
+      sound.sync(data, token, started + displayLimit);
+      playback.sync(data, token, started + displayLimit);
       if (data.state === "pointer") {
         if (revision !== ack || !visibleImage || picture.hidden)
           return interrupted();
@@ -869,6 +897,10 @@ export function startScreen(window, send, onView) {
       if (data.state === "present" && revision === ack) {
         if (isPicture) {
           if (!visibleImage) return interrupted();
+          await playback.beforePaint(attempt.signal);
+          if (request !== attempt) return;
+          if (expired(started)) return interrupted();
+          playback.paint(visibleImage);
           receivePointer(data.pointer, receivedAt);
         } else if (display.hidden || typeof data.text !== "string")
           return interrupted();
@@ -931,6 +963,7 @@ export function startScreen(window, send, onView) {
   listen(window, "resize", () => {
     if (!picture.hidden) {
       placePointer();
+      playback.resize();
       // Keep fitting the approved pixels. Report the new aspect ratio
       // on the next poll without restarting a download or the lease.
       return;
@@ -956,5 +989,6 @@ export function startScreen(window, send, onView) {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
     leave();
+    playback.dispose();
   };
 }

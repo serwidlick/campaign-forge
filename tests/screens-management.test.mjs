@@ -116,6 +116,60 @@ test("replace and disconnect are visible immediately for individual screens only
   assert.doesNotMatch(management({}, null, 0), /Replace screen|Disconnect/);
 });
 
+test("sound tests show per-TV playback and keep Blank available through blocked playback", () => {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "blank",
+    soundTest: "ready",
+  };
+  function dialog(soundTest, display = "blank", firstSound = "ready") {
+    const second = { ...first, target: 2, soundTest, display };
+    return renderControls({
+      ...first,
+      target: 0,
+      screens: [{ ...first, soundTest: firstSound }, second],
+    });
+  }
+  function testButton(markup) {
+    return markup
+      .match(/<button\b.*?<\/button>/gs)
+      ?.find((button) => button.includes("Test sound"));
+  }
+  assert.equal(testButton(dialog("ready", "showing")), undefined);
+  for (const display of ["offline", "clearing"]) {
+    assert.match(testButton(dialog("ready", display)), /disabled=/);
+  }
+  for (const state of ["ready", "finished", "failed", "interrupted"]) {
+    const markup = dialog(state);
+    assert.match(markup, /gentle pulses for 8 seconds/);
+    assert.doesNotMatch(testButton(markup), /disabled=/);
+  }
+  for (const state of [undefined, "unsupported", "buffering", "playing"]) {
+    const markup = dialog(state);
+    assert.match(testButton(markup), /disabled=/);
+    assert.match(markup, /Blank all/);
+  }
+  assert.match(dialog("unsupported"), /Screen 2 needs a compatible/);
+  assert.match(dialog("playing"), /Blank · Playing test/);
+  const blocked = dialog("blocked");
+  assert.match(blocked, /Sound blocked/);
+  assert.match(blocked, /Enable sound on Screen 2/);
+  assert.match(blocked, /Blank all stops the test/);
+  assert.doesNotMatch(testButton(blocked), /disabled=/);
+  const mixed = dialog("unsupported", "blank", "blocked");
+  assert.match(testButton(mixed), /disabled=/);
+  assert.match(mixed, /Screen 2 needs a compatible/);
+  assert.doesNotMatch(mixed, /Enable sound on Screen 1/);
+  const late = dialog("timedOut");
+  assert.match(late, /Blank · Test timed out/);
+  assert.match(
+    late,
+    /Screen 2 missed the test\. Choose Test sound to try again/,
+  );
+  assert.doesNotMatch(testButton(late), /disabled=/);
+});
+
 test("each last live copy is offered once from a confirmed screen", () => {
   const first = {
     target: 1,

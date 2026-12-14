@@ -1,8 +1,8 @@
 # Scenes for the GM
 
-**Core features on [development at `593203c`](https://github.com/serwidlick/campaign-forge/commit/593203cca342d85158ebf76f957a3f346cfc9948) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
+**Core features on [development at `b237cce`](https://github.com/serwidlick/campaign-forge/commit/b237cce16bd8db3fdfb2ef9a8189b32df3306bc4) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
 
-The six [scene workflow phases](scene-workflows.md#implementation-and-verification) extend this baseline in the current checkout. See the [GM guide](../playing-at-the-table.md#run-a-session) for session controls.
+The six [scene workflow phases](scene-workflows.md#implementation-and-verification) are on development. This checkout adds [scene audio and video](scene-media.md). See the [GM guide](../playing-at-the-table.md#run-a-session) for session controls.
 
 A scene is a reusable arrangement of content for a shared display. A GM can prepare a tavern map, a portrait and a clue before the session, show the scene on Screen 1 and change just the portrait when someone else enters. Screen 2 can keep showing a letter throughout.
 
@@ -25,7 +25,7 @@ A scene is a reusable arrangement of content for a shared display. A GM can prep
 
 1. Open **Scenes** in the GM workspace, or choose **Go to scene editor** after pairing in **Manage screens**. The searchable library shows layout thumbnails, reference warnings and an **On screen** indicator. You can create, duplicate, rename, reorder and delete scenes offline.
 2. Choose **New scene**, give it a private name and pick **Blank**, **Full screen**, **Map + side panel**, **Split view**, **Character introduction** or a saved template. Choose landscape or portrait and select **Prepare scene**.
-3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout**, **Turn order** or **Text** item, or drag a source from **Campaign sources**. Use **Pictures** to import and approve loose artwork. Add a text layer for any caption players should see.
+3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout**, **Turn order** or **Text** item, or drag a source from **Campaign sources**. Import and approve loose artwork in [Media](../playing-at-the-table.md#import-and-preview-media) on the host or **Pictures** as a remote GM. Add a text layer for any caption players should see.
 4. In **Arrange**, drag, resize, align, lock, hide or reorder layers. Expand **Position & size** to enter percentages or **Image fit** to choose **Fit** or **Fill · crop**. Use the arrow keys to move a layer, Alt with arrows to resize and **Undo** or **Redo** to step through edits. Each **Background** starts **Solid**. **Transparent** lets lower layers show through empty space and transparent pixels.
 5. Switch to **Interact** to [explore a map](../playing-at-the-table.md#explore-a-map-in-a-scene) inside its frame. Pan, zoom, reset the view or follow a shared pin or territory into a nested map. Going back restores the parent view. Linked pages open privately. New maps include shared annotations by default. Each layer controls **Pins**, **Routes** and **Territories** independently in the editor and on screens.
 6. Check the public picture in preview. A draft may retain missing or private sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a text-only display, leave a single **Text** clue of up to 2,000 characters or a public **Handout** visible and choose **Preview as pages**.
@@ -62,7 +62,7 @@ Choose how players should see the change. **Prepare** lets you check the finishe
 | **Show on all screens**         | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
 | **Edit live**                   | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
 | **Swap item**                   | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
-| **Show pointer**                | Show a ring at the cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.   |
+| **Show pointer**                | Show a coloured cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.      |
 | **Stop live**                   | Leave the last confirmed picture on screen and return to **Prepare**. Preview later edits and choose **Update on Screen 1** if the same live version is still there.       |
 | **Blank** or **Blank all**      | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
 
@@ -112,11 +112,12 @@ The captain is waiting behind the bar.
 - [Rust storage](../../src-tauri/src/storage/scenes.rs) validates layer IDs, bounds and versions. Writes check the full document revision and retain unknown scene and layer fields on updates. The [campaign backup](../your-files.md#backups-and-cloud-drives) includes layouts, imported pictures and their approval records. Remote GM operations go through the host.
 - A changed saved revision invalidates a pending presentation. A confirmed live snapshot can still be edited under its own display approval. Saving a stale draft over a newer file is blocked. Use **Save as new scene** to keep both versions.
 - The table host holds each approved snapshot in memory. Saving a layout leaves live pictures alone. Deleting the scene or revoking a dependency clears affected displays. Pairings, credentials, preview approvals and rendered pictures stay out of scene files.
-- TVs receive a flattened picture or approved pages from a handout or a single text clue. Scene records, GM notes, hidden layers and the library stay private. Direct items and scenes share [public content checks](README.md#public-content-rules) and [recovery rules](screen-mode.md#failure-and-recovery).
+- [Version 3](scene-media.md) adds up to 16 tracks, including one video behind the visual layers. Scenes keep clip and cut IDs, the default mix and timing. The host keeps routing, calibration and temporary controls with the current presentation.
+- TVs receive a flattened picture, a transparent foreground over a reviewed silent video, approved sound channels or paged text. Scene records, GM notes, hidden layers and the library stay private. Direct items and scenes share [public content checks](README.md#public-content-rules) and [recovery rules](screen-mode.md#failure-and-recovery).
 
 ## Delivery and acceptance
 
-The first four milestones are available on development. This checkout adds [last-copy protection](scene-workflows.md#phase-1-reliability) and protected maps. The [physical display checks](screen-mode.md#delivery-and-acceptance) remain open.
+All five milestones are available on development, including [last-copy protection](scene-workflows.md#phase-1-reliability) and protected maps. The [physical display checks](screen-mode.md#delivery-and-acceptance) remain open.
 
 | Milestone          | Acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

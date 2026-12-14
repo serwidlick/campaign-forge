@@ -39,6 +39,23 @@ mod handout;
 mod map;
 pub mod roster;
 pub(crate) mod scene;
+
+/// A display receives one verified prepared fragment, never an original,
+/// path or a disk offset selected by the receiver.
+pub(crate) fn playback_segment(
+    state: &crate::storage::AppState,
+    stream: &crate::storage::scenes::clips::Stream,
+    index: usize,
+) -> Result<Vec<u8>, String> {
+    if index > stream.times.len() {
+        return Err("Unknown media segment.".into());
+    }
+    let bytes = stream.segment(state, index)?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return Err("Invalid prepared media segment.".into());
+    }
+    Ok(bytes)
+}
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};

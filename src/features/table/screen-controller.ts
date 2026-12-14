@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type {
+  PlaybackControl,
   ScreenRequest,
   ScreenSource,
   ScreenStatus,
@@ -23,6 +24,7 @@ import {
   sameTarget,
   screenAudience,
   screenSnapshot,
+  soundTestSelection,
   type ScreenReceipt,
   type ScreenSnapshot,
 } from "./screen-status";
@@ -44,7 +46,7 @@ export type PrepareLive = () => Promise<
 >;
 type Command = Exclude<
   ScreenRequest,
-  { action: "status" | "cancelShow" | "pointer" }
+  { action: "status" | "cancelShow" | "pointer" | "playback" | "stopAudio" }
 >;
 type Intent =
   | {
@@ -90,6 +92,8 @@ export class LostLiveCopy extends Error {
   }
 }
 
+class CommandTimeout extends Error {}
+
 // Release the polling and command guards even when the browser never gets a
 // response. A late result cannot win the race or start a deferred Show.
 function watchdog(
@@ -98,7 +102,7 @@ function watchdog(
 ) {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeout);
+    timer = setTimeout(() => reject(new CommandTimeout(message)), timeout);
   });
   return {
     wait: <T>(work: Promise<T>) => Promise.race([work, deadline]),
@@ -206,8 +210,8 @@ export function createScreenController(
     const ticket = generation;
     const timer = watchdog();
     try {
-      // A status read can overtake a Show that is still scanning the folder.
-      // Retry cancellation until the host has retired that revision.
+      // A status read can overtake a delayed Show or sound test. Retry
+      // cancellation until the host has retired that revision.
       const recovering = cancelShow;
       const status = await timer.wait(
         send(
@@ -398,22 +402,26 @@ export function createScreenController(
     const { status, preview, busy, uncertain } = state.getState();
     if (!status || !sameRevision(seen, status)) return;
     const { action } = intent;
-    if (seen.target === 0 && !["preview", "show", "blank"].includes(action))
+    if (
+      seen.target === 0 &&
+      !["preview", "show", "blank", "testSound"].includes(action)
+    )
       return;
     if (action !== "blank" && (busy || uncertain)) return;
+    if (action === "testSound" && !soundTestSelection(status)?.canStart) return;
     if (action === "show" && !preview) return;
     invalidate();
     const ticket = generation;
     let timer = watchdog();
+    const version = {
+      epoch: seen.epoch,
+      revision: seen.revision,
+      ...(seen.target !== undefined && { target: seen.target }),
+    };
     if (action === "preview") previewing = intent.source;
     replacing = action === "disconnect" && !!intent.replace;
     state.setState({ busy: action, error: null, preview: null });
     try {
-      const version = {
-        epoch: seen.epoch,
-        revision: seen.revision,
-        ...(seen.target !== undefined && { target: seen.target }),
-      };
       let command: Command;
       if (action === "preview" || action === "show") {
         if (!(await timer.wait(flush()))) {
@@ -469,6 +477,10 @@ export function createScreenController(
       return next;
     } catch (err) {
       if (ticket !== generation) return;
+      // A timed-out request can still reach the host. Retire only its
+      // original revision, and leave explicitly rejected tests alone.
+      if (action === "testSound" && err instanceof CommandTimeout)
+        cancelShow = { action: "cancelShow", ...version };
       previewing = undefined;
       replacing = false;
       state.setState({ busy: null, error: errorMessage(err), uncertain: true });
@@ -760,6 +772,58 @@ export function createScreenController(
     }
   }
 
+  // The transport is independent of the picture editor's busy/undo state.
+  // Pairing, playback ID and sequence are checked again by the host.
+  async function playback(
+    seen: ScreenStatus,
+    screen: ScreenSummary,
+    command: PlaybackControl,
+    group?: ScreenSummary[],
+  ) {
+    if (state.getState().status?.epoch !== seen.epoch)
+      throw new Error("The table changed.");
+    const timer = watchdog();
+    try {
+      await timer.wait(
+        send({
+          action: "playback",
+          epoch: seen.epoch,
+          revision: screen.revision,
+          target: group ? 0 : screen.target,
+          playback: {
+            id: screen.playback?.id,
+            seq: screen.playback?.seq,
+            ...command,
+            ...(group && {
+              sequences: Object.fromEntries(
+                group.map((s) => [s.target, s.playback!.seq]),
+              ),
+            }),
+          },
+        }),
+      );
+    } finally {
+      timer.stop();
+      await poll();
+    }
+  }
+
+  async function stopAudio(seen: ScreenStatus) {
+    if (typeof window !== "undefined")
+      window.dispatchEvent(new Event("scene-audition"));
+    const timer = watchdog();
+    try {
+      await timer.wait(
+        send({ action: "stopAudio", epoch: seen.epoch, target: 0 }),
+      );
+    } catch (err) {
+      state.setState({ error: "Stop unconfirmed. " + errorMessage(err) });
+    } finally {
+      timer.stop();
+      await poll();
+    }
+  }
+
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
     if (target === seen.target) return run(seen, { action: "blank" });
@@ -807,6 +871,8 @@ export function createScreenController(
     updateLive,
     preserve,
     blank,
+    playback,
+    stopAudio,
     invalidate,
     dismissPreview,
     disconnected,
