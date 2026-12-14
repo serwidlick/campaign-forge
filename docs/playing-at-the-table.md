@@ -105,6 +105,14 @@ Select a clip and press **Play** to listen or watch privately on this computer. 
 
 Imports copy files into the campaign and reuse matching originals. Expand **Source** to find a clip's campaign copy. If it goes missing, choose **Relink file** and select an identical copy. If it changed, move the changed copy aside first. Import a different recording as a new file.
 
+### Import from YouTube
+
+On the desktop campaign computer, open **Scenes → Media → Import from YouTube**. Paste a single HTTPS video link, choose **Video with audio**, **Silent video** or **Audio only**, then choose a maximum picture quality. Confirm that you have permission for automated access, download and use. Choose **Import** to connect. You can cancel while downloading or converting.
+
+This optional importer needs [Node.js](https://nodejs.org/) 22.22.2 or later on 22.x, 24.15 or later on 24.x, or 26+, and FFmpeg with libx264, AAC and libmp3lame. Put both programs on `PATH` or set `CAMPAIGN_FORGE_NODE` and `CAMPAIGN_FORGE_FFMPEG` to the executable paths. Restart Campaign Forge after changing them.
+
+Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. The importer saves a private MP4 or MP3. You can disconnect the internet after import. Prepare and approve a playback copy below before sharing. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
+
 ### Prepare a playback copy
 
 Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.

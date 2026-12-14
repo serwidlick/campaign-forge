@@ -4,7 +4,7 @@ Reviewed on 14 December 2026 against [development at `b237cce`](https://github.c
 
 ## What comes next
 
-[Screens](docs/plans/screen-mode.md) and [Scenes](docs/plans/scenes.md) support live presentation. The [six-phase scene plan](docs/plans/scene-workflows.md) delivered live copy recovery, playlists, reusable layouts, [measured motion improvements](docs/plans/scene-performance.md), protected maps and presentation controls. [Scene audio and video](docs/plans/scene-media.md) are in this checkout. Complete the [two-display acceptance checks](docs/plans/screen-mode.md#delivery-and-acceptance) on a LAN with a browser and the Android TV app. Verify recovery after Wi-Fi loss during a live edit.
+[Screens](docs/plans/screen-mode.md) and [Scenes](docs/plans/scenes.md) support live presentation. The [six-phase scene plan](docs/plans/scene-workflows.md) delivered live copy recovery, playlists, reusable layouts, [measured motion improvements](docs/plans/scene-performance.md), protected maps and presentation controls. [Scene audio and video](docs/plans/scene-media.md) are in this checkout. The optional [desktop YouTube importer](docs/plans/scene-media-import.md) still needs a live service test. Complete the [two-display acceptance checks](docs/plans/screen-mode.md#delivery-and-acceptance) on a LAN with a browser and the Android TV app. Verify recovery after Wi-Fi loss during a live edit.
 
 Protect unsaved drafts when switching pages before adding the [command palette](docs/plans/command-palette.md). Reuse the screen handout checks for [player exports](docs/plans/campaign-and-handout-exports.md). Keep [fog of war](docs/plans/map-fog-of-war.md) maps out of public file exports until the exporter uses the same host renderer.
 

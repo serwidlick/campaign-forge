@@ -30,6 +30,7 @@ pub(super) struct Probe {
     pub(super) codec: String,
     pub(super) duration_ms: u64,
     pub(super) audio_tracks: usize,
+    pub(super) short_edge: Option<u16>,
 }
 
 // A video can be several GiB. Allow seeks over the payload but cap bytes
@@ -109,12 +110,17 @@ pub(super) fn probe(path: &Path, extension: &str) -> Result<Probe, String> {
         .iter()
         .filter(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
         .count();
+    let short_edge = tracks.iter().find_map(|t| {
+        let video = t.codec_params.as_ref()?.video()?;
+        Some(video.width?.min(video.height?))
+    });
     let duration_ms = duration_ms(reader.as_mut(), expected == FORMAT_ID_MP3)
         .ok_or_else(|| format!("Cannot determine the running time. {hint}"))?;
     Ok(Probe {
         codec: codec.to_owned(),
         duration_ms,
         audio_tracks,
+        short_edge,
     })
 }
 
@@ -234,6 +240,7 @@ mod tests {
             .unwrap();
         let report = inspect(&mp4, "mp4").unwrap();
         assert_eq!(report.codec, "H.264");
+        assert_eq!(report.short_edge, Some(128));
         assert_eq!(report.duration_ms, 100);
         let config = mp4.windows(4).position(|tag| tag == b"avcC").unwrap();
         mp4[config..config + 4].copy_from_slice(b"free");

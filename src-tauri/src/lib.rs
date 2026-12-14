@@ -84,6 +84,8 @@ pub fn run() {
             #[cfg(desktop)]
             scene_media::import_scene_media,
             #[cfg(desktop)]
+            scene_media::import_youtube_media,
+            #[cfg(desktop)]
             scene_media::cancel_scene_import,
             #[cfg(desktop)]
             scene_media::remove_scene_clip,

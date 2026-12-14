@@ -17,6 +17,47 @@ pub(crate) async fn import_scene_media(
     progress: Channel<u8>,
     relink_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    run_import(app, job, progress, move |state, report| {
+        clips::import(
+            state,
+            &campaign_id,
+            Path::new(&path),
+            relink_id.as_deref(),
+            report,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn import_youtube_media(
+    app: AppHandle,
+    campaign_id: String,
+    request: clips::youtube::Request,
+    job: String,
+    progress: Channel<u8>,
+) -> Result<serde_json::Value, String> {
+    let helper = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "Could not locate the YouTube importer.")?
+        .join("youtube/import.mjs");
+    run_import(app, job, progress, move |state, report| {
+        clips::youtube::import(state, &campaign_id, &helper, request, report)
+    })
+    .await
+}
+
+type ImportResult = Result<serde_json::Value, String>;
+
+async fn run_import(
+    app: AppHandle,
+    job: String,
+    progress: Channel<u8>,
+    run: impl FnOnce(&AppState, &mut dyn FnMut(u8) -> Result<(), String>) -> ImportResult
+    + Send
+    + 'static,
+) -> ImportResult {
     {
         let imports = app.state::<Imports>();
         let mut active = imports.0.lock().map_err(|_| "Import unavailable.")?;
@@ -31,30 +72,24 @@ pub(crate) async fn import_scene_media(
         let state = worker.state::<AppState>();
         let imports = worker.state::<Imports>();
         let mut last = None;
-        clips::import(
-            &state,
-            &campaign_id,
-            Path::new(&path),
-            relink_id.as_deref(),
-            |percent| {
-                if imports
-                    .0
-                    .lock()
-                    .map_err(|_| "Import unavailable.")?
-                    .as_ref()
-                    != Some(&key)
-                {
-                    return Err("Import cancelled.".into());
-                }
-                if last != Some(percent) {
-                    progress
-                        .send(percent)
-                        .map_err(|_| "Import window closed.")?;
-                    last = Some(percent);
-                }
-                Ok(())
-            },
-        )
+        run(&state, &mut |percent| {
+            if imports
+                .0
+                .lock()
+                .map_err(|_| "Import unavailable.")?
+                .as_ref()
+                != Some(&key)
+            {
+                return Err("Import cancelled.".into());
+            }
+            if last != Some(percent) {
+                progress
+                    .send(percent)
+                    .map_err(|_| "Import window closed.")?;
+                last = Some(percent);
+            }
+            Ok(())
+        })
     })
     .await;
     cancel_scene_import(app.state::<Imports>(), job)?;

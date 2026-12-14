@@ -1,8 +1,34 @@
 //! Local import and audition. Mobile builds never open a campaign folder.
 use super::*;
 use std::io::{Seek, SeekFrom};
+use std::process::Command;
 
 const CHUNK: usize = 512 * 1024;
+
+/// Resolve from an explicit setting or an absolute PATH entry. Never search
+/// relative to a campaign folder or open a console while the GM is presenting.
+pub(super) fn media_tool(name: &str, setting: &str, missing: &str) -> Result<Command, String> {
+    let from_path = || {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(&file))
+            .find(|p| p.is_file())
+    };
+    let path = std::env::var_os(setting)
+        .map(PathBuf::from)
+        .or_else(from_path)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or(missing)?;
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.stdin(std::process::Stdio::null());
+    Ok(cmd)
+}
 
 struct Review<'a> {
     checks: &'a Checks,

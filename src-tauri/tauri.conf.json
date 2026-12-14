@@ -36,7 +36,9 @@
   "bundle": {
     "resources": {
       "src/table/share/scene/UFL.txt": "Ubuntu-Light-license.txt",
-      "src/table/share/scene/LUCIDE.txt": "Lucide-license.txt"
+      "src/table/share/scene/LUCIDE.txt": "Lucide-license.txt",
+      "youtube/": "youtube/",
+      "youtube-runtime/": "youtube/"
     },
     "active": true,
     "createUpdaterArtifacts": true,

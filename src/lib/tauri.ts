@@ -220,9 +220,16 @@ export async function pickSceneMedia(): Promise<string[]> {
   );
 }
 
+export interface YouTubeImportRequest {
+  url: string;
+  mode: "video" | "silent" | "audio";
+  quality: 360 | 720 | 1080;
+  authorised: true;
+}
+
 export async function importSceneMedia(
   campaignId: string,
-  path: string,
+  source: string | YouTubeImportRequest,
   signal: AbortSignal,
   onProgress: (percent: number) => void,
   relinkId?: string,
@@ -231,19 +238,31 @@ export async function importSceneMedia(
   signal.throwIfAborted();
   const job = crypto.randomUUID();
   const progress = new Channel<number>();
-  progress.onmessage = onProgress;
   const cancel = () => {
     void ipc("cancel_scene_import", { job }).catch(() => undefined);
   };
+  // Cancel can reach the host before the async import registers its job.
+  // Progress confirms registration, so retry once if cancellation raced it.
+  let retried = false;
+  progress.onmessage = (percent) => {
+    if (!signal.aborted) onProgress(percent);
+    else if (!retried) {
+      retried = true;
+      cancel();
+    }
+  };
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    return await ipc<{ id: string; duplicate: boolean }>("import_scene_media", {
-      campaignId,
-      path,
-      job,
-      progress,
-      relinkId,
-    });
+    const local = typeof source === "string";
+    return await ipc<{ id: string; duplicate: boolean }>(
+      local ? "import_scene_media" : "import_youtube_media",
+      {
+        campaignId,
+        job,
+        progress,
+        ...(local ? { path: source, relinkId } : { request: source }),
+      },
+    );
   } finally {
     signal.removeEventListener("abort", cancel);
   }

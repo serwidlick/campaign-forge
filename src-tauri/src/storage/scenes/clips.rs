@@ -10,6 +10,8 @@ mod fragments;
 mod prepared;
 #[cfg(all(test, desktop))]
 mod tests;
+#[cfg(desktop)]
+pub(crate) mod youtube;
 #[cfg(all(test, desktop))]
 pub(crate) use encode::ffmpeg as test_ffmpeg;
 pub(crate) use prepared::{Checks, Stream, poster, resolve};

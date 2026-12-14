@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "youtube/": null,
+      "youtube-runtime/": null
+    }
+  }
+}

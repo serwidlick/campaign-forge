@@ -77,6 +77,7 @@ if (params.has("media")) {
   const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
   window.pickedFiles = [];
   window.imports = [];
+  window.youtubeRequests = [];
   // Use the bundled click for playback. Video tests cover controls only.
   window.mediaUrl = (path, scheme) => {
     if (scheme !== "sceneclip" || !path.startsWith("fixture."))
@@ -85,9 +86,11 @@ if (params.has("media")) {
   };
   let pending;
   window.mediaCommand = async (command, args) => {
-    if (command === "cancel_scene_import" && pending?.job === args.job) {
-      pending.reject(Error("Cancelled"));
-      pending = undefined;
+    if (command === "cancel_scene_import") {
+      if (pending?.job === args.job) {
+        pending.reject(Error("Cancelled"));
+        pending = undefined;
+      }
       return;
     }
     if (args.campaignId !== "fixture") throw Error("Wrong campaign");
@@ -132,12 +135,24 @@ if (params.has("media")) {
       clips.splice(index, 1);
       return;
     }
-    if (command !== "import_scene_media") throw Error(command);
-    const name = args.path.split(/[\\/]/).pop();
+    let name;
+    if (command === "import_youtube_media") {
+      window.youtubeRequests.push(args.request);
+      name = window.youtubeFile;
+    } else if (command === "import_scene_media") {
+      name = args.path.split(/[\\/]/).pop();
+    } else throw Error(command);
     window.imports.push(name);
+    if (name === "delayed.mp4")
+      await new Promise((resolve) => (window.registerImport = resolve));
+    if (name === "slow.mp4" || name === "delayed.mp4")
+      return new Promise((_, reject) => {
+        pending = { job: args.job, reject };
+        window.importProgress = (value) => args.progress.onmessage(value);
+        if (name === "delayed.mp4") window.importProgress(1);
+        else window.importProgress(args.request ? 3 : 45);
+      });
     args.progress.onmessage(45);
-    if (name === "slow.mp4")
-      return new Promise((_, reject) => (pending = { job: args.job, reject }));
     if (name === "broken.mp4") throw Error("Unsupported codec");
     const existing = clips.find((c) => c.name === name);
     if (args.relinkId) {
@@ -146,6 +161,11 @@ if (params.has("media")) {
       existing.revision = "relinked";
     } else if (existing) return { id: existing.id, duplicate: true };
     else clips.push(clip(name));
+    if (name === "committed.mp4")
+      await new Promise((resolve) => {
+        window.finishImport = resolve;
+        args.progress.onmessage(99);
+      });
     return { id: existing?.id ?? clips.at(-1).id, duplicate: false };
   };
 }

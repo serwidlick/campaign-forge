@@ -55,6 +55,100 @@ impl Campaign {
     }
 }
 
+#[test]
+#[ignore = "requires Node.js, installed ytdl-core and local FFmpeg"]
+fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
+    let test = Campaign::new();
+    let folder = test.dir.path();
+    // Test the real download stream against a synthetic response. No
+    // account, live URL, network request or published media is involved.
+    let fixture = folder.join("tone.m4a");
+    assert!(
+        encode::ffmpeg()
+            .unwrap()
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "aac",
+                "-f",
+                "mp4"
+            ])
+            .arg(&fixture)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let script = folder.join("import fixture.mjs");
+    let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("youtube/import.mjs");
+    let source = reqwest::Url::from_file_path(module).unwrap();
+    fs::write(&script, r#"
+        import { createClient, download } from "HELPER";
+        import { readFileSync } from "node:fs";
+        const data = readFileSync(new URL("tone.m4a", import.meta.url));
+        const [id, mode, quality, limit] = process.argv.slice(2);
+        const client = await createClient(async () => new Response(data, {
+            headers: { "content-length": String(data.length), "content-type": "audio/mp4" }
+        }));
+        client.getInfo = async () => ({
+            videoDetails: {id, title:"Test tone", lengthSeconds:1},
+            expiresAt: Date.now() + 3600000,
+            formats:[{client:"tv", container:"mp4", hasAudio:true, hasVideo:false, itag:140,
+                contentLength:data.length, url:"https://example.invalid/audio"}],
+        });
+        process.exitCode = await download(client,id,mode,Number(quality),Number(limit),process.stdout);
+    "#.replace("HELPER",source.as_str())).unwrap();
+    // Match Tauri resource_dir(), including the Windows verbatim path prefix.
+    let script = script.canonicalize().unwrap();
+    let input = || {
+        serde_json::from_value(json!({
+            "url":"https://youtu.be/abC-D_12345","mode":"audio","quality":720,"authorised":true
+        }))
+        .unwrap()
+    };
+    let cancelled = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
+        if p >= 2 {
+            return Err("cancelled".into());
+        }
+        Ok(())
+    });
+    assert_eq!(cancelled.unwrap_err(), "cancelled");
+    assert!(!test.root.join("screen-media").exists());
+    let mut last = 0;
+    let first = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
+        assert!(p >= last);
+        last = p;
+        Ok(())
+    })
+    .unwrap();
+    assert!(last >= 99);
+    let clip = test.clip(first["id"].as_str().unwrap());
+    assert_eq!(clip.name, "YouTube - Test tone.mp3");
+    assert!(clip.cuts.is_empty());
+    assert!(read_media(&test.state, &clip.id).is_err());
+    let second =
+        youtube::import(&test.state, &test.campaign_id, &script, input(), |_| Ok(())).unwrap();
+    assert_eq!(second, json!({"id":clip.id,"duplicate":true}));
+    let mut switched = false;
+    let changed = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
+        if !switched && p >= 80 {
+            switched = true;
+            test.state
+                .create_campaign(
+                    folder.join("other").to_str().unwrap().into(),
+                    "Other".into(),
+                    None,
+                )
+                .unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(changed.unwrap_err(), "The open campaign changed.");
+    assert!(!folder.join("other/screen-media").exists());
+}
+
 // A tiny synthetic container tests fragment boundaries, checksums and state
 // transitions on CI even when FFmpeg isn't installed.
 fn atom(name: &[u8; 4], data: &[u8]) -> Vec<u8> {

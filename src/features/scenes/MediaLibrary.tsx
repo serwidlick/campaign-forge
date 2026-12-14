@@ -1,4 +1,4 @@
-import { FileImage, Trash2, Upload } from "lucide-react";
+import { FileImage, Link2, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
@@ -15,11 +15,25 @@ import { references, type Library, type Media, type Scene } from "./model";
 import { field } from "./scene-style";
 import { SceneDialog } from "./SceneDialog";
 import { useMediaImport } from "./use-media-import";
+import { YouTubeImport } from "./YouTubeImport";
 
 interface Inspection {
   data: string;
   mime: string;
   revision: string;
+}
+
+// The host reserves different parts of the progress range for each stage.
+// Leave <progress> indeterminate when no size or duration estimate is known.
+function youtubeStage(percent: number) {
+  if (percent < 3) return { label: "Connecting to YouTube…" };
+  if (percent < 80)
+    return {
+      label: "Downloading…",
+      value: percent === 3 ? undefined : percent,
+    };
+  if (percent < 90) return { label: "Converting…" };
+  return { label: "Saving to Media…", value: percent };
 }
 
 function MediaImport({
@@ -30,13 +44,18 @@ function MediaImport({
   disabled: boolean;
 }) {
   const { dropZone, hover, progress, result } = imports;
+  const [youtube, setYoutube] = useState(false);
+  const blocked = disabled || imports.busy;
+  const stage =
+    youtube && progress ? youtubeStage(progress.percent) : undefined;
   return (
     <div className="space-y-2 text-xs text-ink-300">
-      {progress ? (
+      {progress && (
         <div role="status" className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate">
-              {progress.number} of {progress.total} · {progress.name}
+              {stage?.label ??
+                `${progress.number} of ${progress.total} · ${progress.name}`}
             </span>
             <Button
               size="sm"
@@ -51,31 +70,56 @@ function MediaImport({
             className="w-full accent-ember-400"
             aria-label="File progress"
             max={100}
-            value={progress.percent}
+            value={stage ? stage.value : progress.percent}
           />
         </div>
+      )}
+      {youtube ? (
+        <YouTubeImport
+          disabled={blocked}
+          submit={async (request) => {
+            if (await imports.start(request)) setYoutube(false);
+          }}
+          back={() => {
+            imports.clear();
+            setYoutube(false);
+          }}
+        />
       ) : (
-        <div
-          ref={dropZone}
-          className={
-            "flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-3 " +
-            (hover
-              ? "border-ember-400 bg-ember-500/10"
-              : "border-ink-700 bg-ink-950")
-          }
-        >
-          <Button
-            size="sm"
-            disabled={disabled || imports.busy}
-            onClick={() => void imports.start()}
+        !progress && (
+          <div
+            ref={dropZone}
+            className={
+              "space-y-2 rounded-lg border border-dashed p-3 " +
+              (hover
+                ? "border-ember-400 bg-ember-500/10"
+                : "border-ink-700 bg-ink-950")
+            }
           >
-            <Upload size={14} /> Import files
-          </Button>
-          <div>
-            <p className="font-medium text-ink-100">Or drop files here</p>
-            <p>PNG, JPEG (up to 16 MB) · MP3, WAV, MP4</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={blocked}
+                onClick={() => void imports.start()}
+              >
+                <Upload size={14} /> Import files
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="border border-ink-700"
+                disabled={blocked}
+                onClick={() => {
+                  imports.clear();
+                  setYoutube(true);
+                }}
+              >
+                <Link2 size={14} /> Import from YouTube
+              </Button>
+            </div>
+            <p>Or drop files here · PNG, JPEG (up to 16 MB) · MP3, WAV, MP4</p>
           </div>
-        </div>
+        )
       )}
       {result?.message && <p role="status">{result.message}</p>}
       {!!result?.errors.length && (

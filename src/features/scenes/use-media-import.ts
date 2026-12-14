@@ -2,7 +2,12 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { inTauri } from "@/lib/platform";
-import { errorMessage, importSceneMedia, pickSceneMedia } from "@/lib/tauri";
+import {
+  errorMessage,
+  importSceneMedia,
+  pickSceneMedia,
+  type YouTubeImportRequest,
+} from "@/lib/tauri";
 
 interface Progress {
   name: string;
@@ -33,7 +38,10 @@ export function useMediaImport(
 
   // Keep only one copy in flight. Cancellation preserves finished imports and
   // stops both the current copy and the rest of the queue.
-  async function start(dropped?: string[], relinkId?: string) {
+  async function start(
+    selection?: string[] | YouTubeImportRequest,
+    relinkId?: string,
+  ) {
     if (!enabled || active.current) return;
     const job = new AbortController();
     active.current = job;
@@ -44,19 +52,23 @@ export function useMediaImport(
     let reused = 0;
     let added = 0;
     try {
-      const paths = dropped ?? (await pickSceneMedia());
-      if (!paths.length || job.signal.aborted) return;
-      if (relinkId && paths.length !== 1)
+      const input = selection ?? (await pickSceneMedia());
+      const files = Array.isArray(input) ? input : [input];
+      if (!files.length || job.signal.aborted) return;
+      if (relinkId && files.length !== 1)
         throw new Error("Choose one file to relink.");
-      for (const [index, path] of paths.entries()) {
+      for (const [index, source] of files.entries()) {
         if (job.signal.aborted) break;
-        const name = path.split(/[\\/]/).pop() || "File";
-        const item = { name, number: index + 1, total: paths.length };
+        const name =
+          typeof source === "string"
+            ? source.split(/[\\/]/).pop() || "File"
+            : "YouTube import";
+        const item = { name, number: index + 1, total: files.length };
         setProgress({ ...item, percent: 0 });
         try {
           const file = await importSceneMedia(
             campaignId,
-            path,
+            source,
             job.signal,
             (percent) => {
               // A late channel event must never rewind the next file.
@@ -78,8 +90,11 @@ export function useMediaImport(
         }
       }
       if (active.current !== job) return;
+      // A late cancel cannot undo a file the host already committed.
+      const cancelled =
+        job.signal.aborted && added + reused + errors.length < files.length;
       const message = [
-        job.signal.aborted && "Import cancelled",
+        cancelled && "Import cancelled",
         added && (relinkId ? "File relinked" : added + " imported"),
         reused &&
           (reused === 1 ? "1 duplicate reused" : reused + " duplicates reused"),
@@ -89,6 +104,7 @@ export function useMediaImport(
       setProgress(undefined);
       setResult({ message, errors });
       await complete(selected);
+      return selected;
     } catch (err) {
       if (active.current === job)
         setResult({ message: "", errors: [errorMessage(err)] });

@@ -1,10 +1,139 @@
 import assert from "node:assert/strict";
 
+async function checkYouTubeImport({ page, open, button }) {
+  await open(390, "media");
+  await button("Library").click();
+  await button("Media · 1").click();
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  const youtube = button("Import from YouTube", dialog);
+  const url = dialog.getByLabel("YouTube URL");
+  const mode = dialog.getByLabel("Import as");
+  const quality = dialog.getByLabel("Maximum quality");
+  const consent = dialog.getByRole("checkbox", {
+    name: /permission for automated access/,
+  });
+  const submit = button("Import", dialog);
+  const cancel = button("Cancel import", dialog);
+  const progress = dialog.getByLabel("File progress");
+  const requests = () => page.evaluate(() => window.youtubeRequests);
+  const download = async (result) => {
+    await page.evaluate((file) => {
+      window.youtubeFile = file;
+    }, result);
+    await submit.click();
+  };
+
+  await youtube.click();
+  await url.waitFor();
+  assert.ok(
+    await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  );
+  assert.equal(await mode.inputValue(), "video");
+  assert.equal(await quality.inputValue(), "720");
+  await url.fill("missing video URL");
+  await consent.check();
+  await submit.click();
+  assert.ok(await url.evaluate((input) => input.validity.typeMismatch));
+  assert.deepEqual(await requests(), []);
+  await url.fill("https://www.youtube.com/watch?v=AAAAAAAAAAA");
+  assert.ok(await submit.isDisabled());
+  await consent.check();
+  await url.fill("https://youtu.be/BBBBBBBBBBB");
+  assert.ok(!(await consent.isChecked()));
+  await mode.selectOption("audio");
+  assert.equal(await quality.count(), 0);
+  await consent.check();
+  assert.deepEqual(await requests(), []);
+  await download("clip.mp3");
+  await dialog.getByLabel("Preview clip.mp3").waitFor();
+  assert.deepEqual(await requests(), [
+    {
+      url: "https://youtu.be/BBBBBBBBBBB",
+      mode: "audio",
+      quality: 720,
+      authorised: true,
+    },
+  ]);
+  assert.match(
+    await dialog.getByLabel("Media file").locator(":checked").innerText(),
+    /Private/,
+  );
+
+  await youtube.click();
+  await url.fill("https://www.youtube.com/watch?v=CCCCCCCCCCC");
+  await mode.selectOption("silent");
+  await quality.selectOption("1080");
+  await consent.check();
+
+  // Cancel reaches the host before the async import registers the job.
+  await download("delayed.mp4");
+  await dialog.getByText("Connecting to YouTube…").waitFor();
+  assert.equal(await progress.getAttribute("value"), null);
+  await cancel.click();
+  await dialog.getByText("Cancelling import…").waitFor();
+  await page.evaluate(() => window.registerImport());
+  await dialog.getByText("Import cancelled").waitFor();
+  assert.equal(await page.evaluate(() => window.clips.length), 2);
+
+  await download("slow.mp4");
+  await dialog.getByText("Downloading…").waitFor();
+  assert.ok(await submit.isDisabled());
+  assert.equal(await progress.getAttribute("value"), null);
+  await page.evaluate(() => window.importProgress(45));
+  await dialog.locator('progress[value="45"]').waitFor();
+  await page.evaluate(() => window.importProgress(82));
+  await dialog.getByText("Converting…").waitFor();
+  assert.equal(await progress.getAttribute("value"), null);
+  await cancel.click();
+  await dialog.getByText("Import cancelled").waitFor();
+  assert.deepEqual((await requests()).at(-1), {
+    url: "https://www.youtube.com/watch?v=CCCCCCCCCCC",
+    mode: "silent",
+    quality: 1080,
+    authorised: true,
+  });
+  await download("broken.mp4");
+  await dialog
+    .getByRole("alert")
+    .filter({ hasText: "Unsupported codec" })
+    .waitFor();
+  assert.equal(await quality.inputValue(), "1080");
+  await mode.selectOption("video");
+  await download("lake.mp4");
+  await dialog.getByLabel("Preview lake.mp4").waitFor();
+  assert.equal((await requests()).at(-1).mode, "video");
+  await youtube.click();
+  await url.fill("https://youtu.be/CCCCCCCCCCC");
+  await consent.check();
+  await download("lake.mp4");
+  await dialog.getByText("1 duplicate reused").waitFor();
+
+  // A late cancellation cannot undo an already committed library entry.
+  await youtube.click();
+  await url.fill("https://youtu.be/DDDDDDDDDDD");
+  await consent.check();
+  await download("committed.mp4");
+  await dialog.getByText("Saving to Media…").waitFor();
+  await cancel.click();
+  await page.evaluate(() => window.finishImport());
+  await dialog.getByText("1 imported", { exact: true }).waitFor();
+  await dialog.getByLabel("Preview committed.mp4").waitFor();
+  await youtube.click();
+  await button("Back to files", dialog).click();
+  await button("Import files", dialog).waitFor();
+  await button("Close", dialog).click();
+  console.log(
+    "Desktop YouTube import requires permission and supports mode, quality, progress, cancellation, retry and duplicate reuse",
+  );
+}
+
 export async function checkSceneMedia({ page, open, button }) {
   await open(1280);
   await button("Pictures · 0").click();
   await button("Import picture").waitFor();
   assert.equal(await button("Import files").count(), 0);
+  assert.equal(await button("Import from YouTube").count(), 0);
+  await checkYouTubeImport({ page, open, button });
 
   await open(1280, "media");
   await button("Media · 1").click();
@@ -102,6 +231,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Import or review pictures").click();
   await button("Import picture").waitFor();
   assert.equal(await page.getByLabel("Media file").count(), 0);
+  assert.equal(await button("Import from YouTube").count(), 0);
   assert.equal(await page.locator("audio,video").count(), 0);
   await button("Close").click();
   await button("Close").click();

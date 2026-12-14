@@ -9,25 +9,7 @@ use tempfile::TempPath;
 const TOOL: &str = "Install FFmpeg with libx264 and AAC support on the campaign computer. Put ffmpeg on PATH or set CAMPAIGN_FORGE_FFMPEG to its full path.";
 
 pub(crate) fn ffmpeg() -> Result<Command, String> {
-    let path = if let Some(path) = std::env::var_os("CAMPAIGN_FORGE_FFMPEG") {
-        PathBuf::from(path)
-    } else {
-        let paths = std::env::var_os("PATH").ok_or(TOOL)?;
-        std::env::split_paths(&paths)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)))
-            .find(|p| p.is_file())
-            .ok_or(TOOL)?
-    };
-    if !path.is_absolute() || !path.is_file() {
-        return Err(TOOL.into());
-    }
-    let mut cmd = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    let mut cmd = desktop::media_tool("ffmpeg", "CAMPAIGN_FORGE_FFMPEG", TOOL)?;
     cmd.args([
         "-nostdin",
         "-hide_banner",
@@ -53,7 +35,6 @@ fn run(mut cmd: Command, dir: &Path) -> Result<TempPath, String> {
     let file = temporary(dir)?;
     let status = cmd
         .arg("pipe:1")
-        .stdin(Stdio::null())
         .stdout(file.reopen().map_err(error)?)
         .stderr(Stdio::null())
         .status()
