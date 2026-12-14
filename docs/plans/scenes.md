@@ -113,7 +113,7 @@ The captain is waiting behind the bar.
 - A changed saved revision invalidates a pending presentation. A confirmed live snapshot can still be edited under its own display approval. Saving a stale draft over a newer file is blocked. Use **Save as new scene** to keep both versions.
 - The table host holds each approved snapshot in memory. Saving a layout leaves live pictures alone. Deleting the scene or revoking a dependency clears affected displays. Pairings, credentials, preview approvals and rendered pictures stay out of scene files.
 - [Version 3](scene-media.md) adds up to 16 tracks, including one video behind the visual layers. Scenes keep clip and cut IDs, the default mix and timing. The host keeps routing, calibration and temporary controls with the current presentation.
-- TVs receive a flattened picture, a transparent foreground over a reviewed silent video, approved sound channels or paged text. Scene records, GM notes, hidden layers and the library stay private. Direct items and scenes share [public content checks](README.md#public-content-rules) and [recovery rules](screen-mode.md#failure-and-recovery).
+- TVs receive a flattened picture, a transparent foreground over a prepared silent video, approved sound channels or paged text. Scene records, GM notes, hidden layers and the library stay private. Direct items and scenes share [public content checks](README.md#public-content-rules) and [recovery rules](screen-mode.md#failure-and-recovery).
 
 ## Delivery and acceptance
 

@@ -1,4 +1,4 @@
-import { Check, Scissors, Trash2 } from "lucide-react";
+import { CheckCircle2, Play, Scissors, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/Button";
@@ -6,12 +6,19 @@ import { formatBytes } from "@/features/documents/document-model";
 import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
 import type { Clip, Cut, Scene } from "./model";
-import { clock, cutLabel } from "./media-model";
+import { canUseCut, clock, cutLabel, type TakeAction } from "./media-model";
 import { preparePlayback, useMediaComplete, useMediaWork } from "./media-jobs";
 import { usePrivatePlayer } from "./private-playback";
 import { choice, field } from "./scene-style";
 
 type Action = (job: () => Promise<void>) => void;
+
+function copyStatus(cut: Cut) {
+  if (cut.status === "settingsChanged") return "Settings changed";
+  if (cut.status !== "ready") return cut.status;
+  return cut.approved ? "Ready" : "Private";
+}
+
 type Props = {
   campaignId: string;
   clip: Clip;
@@ -19,6 +26,7 @@ type Props = {
   draft: Scene;
   original: RefObject<HTMLMediaElement | null>;
   run: Action;
+  picker?: TakeAction;
 };
 
 export function ClipPreparation({
@@ -28,6 +36,7 @@ export function ClipPreparation({
   draft,
   original,
   run,
+  picker,
 }: Props) {
   const audio =
     clip.audioTracks ??
@@ -46,6 +55,11 @@ export function ClipPreparation({
   const [end, setEnd] = useState(
     String((previous?.endMs ?? clip.durationMs) / 1000),
   );
+  // Keep the disclosure independent of partial numeric input. Clearing an
+  // end time and typing its first valid digit must not collapse the field.
+  const [trimOpen, setTrimOpen] = useState(
+    !!previous || clip.durationMs > 14_400_000,
+  );
   const [selected, setSelected] = useState(() => {
     const { campaignId: owner, result } = useMediaWork.getState();
     return owner === campaignId && result?.selected === clip.id
@@ -56,7 +70,10 @@ export function ClipPreparation({
     if (result.selected === clip.id && result.cutId) setSelected(result.cutId);
   });
   const cuts = clip.cuts ?? [];
-  const cut = cuts.find((c) => c.id === selected) ?? cuts[0];
+  const cut =
+    cuts.find((c) => c.id === selected) ??
+    (picker && cuts.find((c) => canUseCut(clip, c, picker.video))) ??
+    cuts[0];
   const startMs = Math.round(Number(start) * 1000);
   const endMs = Math.round(Number(end) * 1000);
   const valid =
@@ -66,6 +83,7 @@ export function ClipPreparation({
     endMs > startMs &&
     endMs <= clip.durationMs &&
     endMs - startMs <= 14_400_000;
+  const trimmed = startMs !== 0 || endMs !== clip.durationMs;
   const inUse = (scene: Scene) =>
     scene.tracks?.some((t) => t.clipId === clip.id && t.cutId === cut?.id);
   const usedBy = scenes.filter(inUse);
@@ -82,90 +100,119 @@ export function ClipPreparation({
     });
   }
 
+  const options = (
+    <div className="space-y-2">
+      <details
+        open={trimOpen}
+        onToggle={(event) => setTrimOpen(event.currentTarget.open)}
+        className="space-y-2"
+      >
+        <summary className="cursor-pointer text-ink-200">
+          {clip.extension === "mp4" ? "Trim & soundtrack" : "Trim audio"}
+          <span className="ml-2 text-ink-400">
+            {valid
+              ? trimmed
+                ? clock(startMs) + " – " + clock(endMs)
+                : "Full clip"
+              : "Up to 4 hours"}
+            {clip.extension === "mp4" &&
+              (stream < 0 ? " · Silent" : " · Audio " + (stream + 1))}
+          </span>
+        </summary>
+        <div className="grid grid-cols-2 gap-2">
+          {["Start", "End"].map((name, i) => {
+            const set = i ? setEnd : setStart;
+            return (
+              <div key={name}>
+                <label className="space-y-1">
+                  <span>{name} in seconds</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={clip.durationMs / 1000}
+                    step="0.001"
+                    className={field}
+                    value={i ? end : start}
+                    onChange={(e) => set(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="mt-1 text-ember-300"
+                  aria-label={"Set " + name.toLowerCase() + " from playhead"}
+                  onClick={() =>
+                    set(
+                      String(
+                        Math.min(
+                          Math.round(
+                            (original.current?.currentTime ?? 0) * 1000,
+                          ),
+                          clip.durationMs,
+                        ) / 1000,
+                      ),
+                    )
+                  }
+                >
+                  Use playhead
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {clip.extension === "mp4" && (
+          <label className="block space-y-1">
+            <span>Soundtrack</span>
+            <select
+              value={stream}
+              className={field}
+              onChange={(e) => setStream(Number(e.target.value))}
+            >
+              <option value={-1}>Silent video</option>
+              {Array.from({ length: audio }, (_, index) => (
+                <option key={index} value={index}>
+                  Audio track {index + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </details>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={valid ? "text-ink-300" : "text-amber-200"}>
+          {valid
+            ? "The original stays private."
+            : endMs - startMs > 14_400_000
+              ? "Trim to four hours or less."
+              : "Check the start and end times."}
+        </span>
+        <Button size="sm" disabled={!valid} onClick={prepare}>
+          <Scissors size={13} />
+          Prepare for scenes
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-3 border-t border-ink-700 pt-3 text-xs">
-      {clip.status === "ready" && (
-        <details open={!cuts.length} className="space-y-2">
-          <summary className="cursor-pointer font-semibold text-ink-100">
-            Prepare a playback copy
-          </summary>
-          <p>
-            Choose the part to share. The original stays private. Each copy can
-            be up to four hours long.
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            {["Start", "End"].map((name, i) => {
-              const set = i ? setEnd : setStart;
-              return (
-                <div key={name}>
-                  <label className="space-y-1">
-                    <span>{name} in seconds</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max={clip.durationMs / 1000}
-                      step="0.001"
-                      className={field}
-                      value={i ? end : start}
-                      onChange={(e) => set(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    className="mt-1 text-ember-300"
-                    aria-label={"Set " + name.toLowerCase() + " from playhead"}
-                    onClick={() =>
-                      set(
-                        String(
-                          Math.min(
-                            Math.round(
-                              (original.current?.currentTime ?? 0) * 1000,
-                            ),
-                            clip.durationMs,
-                          ) / 1000,
-                        ),
-                      )
-                    }
-                  >
-                    Use playhead
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          {clip.extension === "mp4" && (
-            <label className="block space-y-1">
-              <span>Soundtrack</span>
-              <select
-                value={stream}
-                className={field}
-                onChange={(e) => setStream(Number(e.target.value))}
-              >
-                <option value={-1}>Silent video</option>
-                {Array.from({ length: audio }, (_, index) => (
-                  <option key={index} value={index}>
-                    Audio track {index + 1}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className={valid ? "text-ink-300" : "text-amber-200"}>
-              {valid
-                ? clock(endMs - startMs) + " selected"
-                : "Check the start and end times."}
-            </span>
-            <Button size="sm" disabled={!valid} onClick={prepare}>
-              <Scissors size={13} />
-              Prepare copy
-            </Button>
-          </div>
-        </details>
-      )}
       {cut && (
-        <>
-          <label className="block space-y-1">
-            <span>Playback copies · {cuts.length}</span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-ink-100">Playback copy</span>
+            {clip.status === "ready" &&
+              (cut.status === "ready" || cut.status === "settingsChanged") &&
+              (cut.approved ? (
+                <span
+                  role="status"
+                  className="flex items-center gap-1 text-emerald-300"
+                >
+                  <CheckCircle2 size={13} />
+                  Ready for scenes
+                </span>
+              ) : (
+                <span className="text-ink-300">{copyStatus(cut)}</span>
+              ))}
+          </div>
+          {cuts.length > 1 ? (
             <select
               aria-label="Playback copy"
               className={field}
@@ -174,17 +221,16 @@ export function ClipPreparation({
             >
               {cuts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {cutLabel(c)} ·{" "}
-                  {c.status !== "ready"
-                    ? c.status
-                    : c.approved
-                      ? "Approved"
-                      : "Private"}
+                  {cutLabel(c)} · {copyStatus(c)}
                 </option>
               ))}
             </select>
-          </label>
-          <CutReview
+          ) : (
+            <p className="tabular-nums text-ink-300">
+              {cutLabel(cut)} · {formatBytes(cut.size)}
+            </p>
+          )}
+          <CutActions
             key={
               cut.id + cut.revision + clip.revision + cut.status + clip.status
             }
@@ -192,42 +238,206 @@ export function ClipPreparation({
             clip={clip}
             cut={cut}
             original={original}
-            run={run}
+            run={(job) => {
+              // Keep the current copy selected even if revoking access makes
+              // a different copy the picker's preferred match.
+              setSelected(cut.id);
+              run(job);
+            }}
+            picker={picker}
             inUse={!!usedBy.length || !!staged}
           />
-          <p className="text-ink-300">
-            {usedBy.length
-              ? "Used in " +
-                usedBy.map((s) => "“" + s.name + "”").join(", ") +
-                "."
-              : "No saved scenes use this copy."}
-            {staged && " This copy is in Prepare."}
-          </p>
-        </>
+          {(usedBy.length > 0 || staged) && (
+            <p className="wrap-anywhere text-ink-300">
+              {usedBy.length > 0 &&
+                "Used in " +
+                  usedBy.map((s) => "“" + s.name + "”").join(", ") +
+                  "."}
+              {staged && " In the open draft."}
+            </p>
+          )}
+        </div>
       )}
+      {clip.status === "ready" &&
+        (cut ? (
+          <details
+            key={cuts.length}
+            className="space-y-2"
+            open={!!previous && !selected}
+          >
+            <summary className="cursor-pointer text-ink-200">
+              Prepare another copy
+            </summary>
+            {options}
+          </details>
+        ) : (
+          options
+        ))}
     </div>
   );
 }
 
-function CutReview({
+type CopyProps = Pick<Props, "campaignId" | "clip" | "original"> & { cut: Cut };
+
+function CutActions({
   campaignId,
   clip,
   cut,
-  run,
   original,
+  run,
   inUse,
-}: Pick<Props, "campaignId" | "clip" | "run" | "original"> & {
-  cut: Cut;
-  inUse: boolean;
-}) {
+  picker,
+}: CopyProps & Pick<Props, "run" | "picker"> & { inUse: boolean }) {
   const [deleting, setDeleting] = useState(false);
-  const [heard, setHeard] = useState(false);
-  const [seen, setSeen] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const player = useRef<HTMLMediaElement | null>(null);
+  const [preview, setPreview] = useState(false);
   const ready = clip.status === "ready" && cut.status === "ready";
   const canRevoke = cut.approved || cut.previousApproval;
-  const reviewed = (!cut.video || seen) && (cut.audioTrack === null || heard);
+  return (
+    <>
+      {ready ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={preview}
+            className="border border-ink-700"
+            onClick={() => setPreview(!preview)}
+          >
+            <Play size={13} /> {preview ? "Hide preview" : "Preview copy"}
+          </Button>
+          {picker && canUseCut(clip, cut, picker.video) && (
+            <Button
+              size="sm"
+              className="ml-auto"
+              onClick={() => picker.choose({ clip, cut })}
+            >
+              {picker.label}
+            </Button>
+          )}
+          {picker && cut.approved && !canUseCut(clip, cut, picker.video) && (
+            <span className="text-amber-200">
+              {picker.video
+                ? "Choose a video for this layer."
+                : "This copy has no sound."}
+            </span>
+          )}
+          {!canRevoke && (
+            <Button
+              size="sm"
+              className="ml-auto"
+              onClick={() =>
+                run(() =>
+                  approveSceneCut(
+                    campaignId,
+                    clip.id,
+                    cut.id,
+                    cut.revision,
+                    true,
+                  ),
+                )
+              }
+            >
+              Enable for scenes
+            </Button>
+          )}
+        </div>
+      ) : cut.status === "settingsChanged" ? (
+        <p className="text-amber-200">
+          The saved settings no longer match this copy. Prepare another copy to
+          use the new settings.
+        </p>
+      ) : (
+        <p className="text-amber-200">
+          The original or playback copy changed or is missing. Restore the files
+          or prepare a new copy.
+        </p>
+      )}
+      {ready && preview && (
+        <CutPreview
+          campaignId={campaignId}
+          clip={clip}
+          cut={cut}
+          original={original}
+        />
+      )}
+      <details
+        className="space-y-2 text-ink-300"
+        onToggle={(e) => {
+          if (!e.currentTarget.open) setDeleting(false);
+        }}
+      >
+        <summary className="cursor-pointer">Manage copy</summary>
+        {clip.cuts && clip.cuts.length > 1 && <p>{formatBytes(cut.size)}</p>}
+        {canRevoke && <p>Revoking access interrupts affected screens.</p>}
+        {deleting ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setDeleting(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={inUse}
+              onClick={() =>
+                run(() =>
+                  removeSceneCut(campaignId, clip.id, cut.id, cut.revision),
+                )
+              }
+            >
+              Delete playback copy permanently
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {canRevoke && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() =>
+                  run(() =>
+                    approveSceneCut(
+                      campaignId,
+                      clip.id,
+                      cut.id,
+                      cut.revision,
+                      false,
+                    ),
+                  )
+                }
+              >
+                Revoke screen access
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={inUse}
+              onClick={() => setDeleting(true)}
+              title={
+                inUse
+                  ? "Remove this copy from scenes before deleting"
+                  : undefined
+              }
+            >
+              <Trash2 size={12} /> Delete copy
+            </Button>
+          </div>
+        )}
+        <p className="text-ink-400">
+          Remove all playback copies before deleting the original.
+        </p>
+      </details>
+    </>
+  );
+}
+
+function CutPreview({ campaignId, clip, cut, original }: CopyProps) {
+  const [failed, setFailed] = useState(false);
+  const player = useRef<HTMLMediaElement | null>(null);
   const [stream, setStream] = useState<"video" | "audio">(
     cut.video ? "video" : "audio",
   );
@@ -244,127 +454,49 @@ function CutReview({
     controlsList: "nodownload noremoteplayback",
     disableRemotePlayback: true,
     preload: "metadata" as const,
-    "aria-label": "Review prepared " + stream,
-    src: ready
-      ? sceneCutUrl(campaignId, clip.id, cut.id, cut.revision, stream)
-      : undefined,
+    "aria-label": "Preview prepared " + stream,
+    src: sceneCutUrl(campaignId, clip.id, cut.id, cut.revision, stream),
     onPlay: () => original.current?.pause(),
-    onPlaying: () => (stream === "audio" ? setHeard(true) : setSeen(true)),
     onError: () => setFailed(true),
     ref: (node: HTMLMediaElement | null) => {
       player.current = node;
     },
   };
   return (
-    <>
-      {ready && (
-        <>
-          <div className="flex items-center gap-1">
-            {cut.video &&
-              cut.audioTrack !== null &&
-              (["video", "audio"] as const).map((s) => (
-                <button
-                  key={s}
-                  className={choice}
-                  aria-pressed={stream === s}
-                  onClick={() => {
-                    player.current?.pause();
-                    setStream(s);
-                    setFailed(false);
-                  }}
-                >
-                  {s === "video" ? "Picture" : "Sound"}
-                  {(s === "video" ? seen : heard) && <Check size={12} />}
-                </button>
-              ))}
-            <span className="ml-auto text-ink-300">
-              {formatBytes(cut.size)}
-            </span>
-          </div>
-          {stream === "video" ? (
-            <video
-              {...controls}
-              className="h-44 w-full rounded-lg bg-ink-950"
-              playsInline
-              disablePictureInPicture
-            />
-          ) : (
-            <audio {...controls} className="w-full" />
-          )}
-          {failed && (
-            <p role="alert" className="text-red-300">
-              This device could not play the prepared copy.
-            </p>
-          )}
-          {!canRevoke && (
-            <p>
-              {cut.video && cut.audioTrack !== null
-                ? "Play both Picture and Sound. "
-                : "Play the prepared copy. "}
-              Check everything in the cut before approving it for screens.
-            </p>
-          )}
-        </>
+    <div className="space-y-2">
+      {cut.video && cut.audioTrack !== null && (
+        <div className="flex items-center gap-1">
+          {(["video", "audio"] as const).map((s) => (
+            <button
+              key={s}
+              className={choice}
+              aria-pressed={stream === s}
+              onClick={() => {
+                player.current?.pause();
+                setStream(s);
+                setFailed(false);
+              }}
+            >
+              {s === "video" ? "Picture" : "Sound"}
+            </button>
+          ))}
+        </div>
       )}
-      {!ready && (
-        <p className="text-amber-200">
-          The original or prepared copy changed or is missing. Check the files
-          before sharing again.
+      {stream === "video" ? (
+        <video
+          {...controls}
+          className="h-44 w-full rounded-lg bg-ink-950"
+          playsInline
+          disablePictureInPicture
+        />
+      ) : (
+        <audio {...controls} className="w-full" />
+      )}
+      {failed && (
+        <p role="alert" className="text-red-300">
+          This device could not play the prepared copy.
         </p>
       )}
-      {deleting ? (
-        <div className="flex justify-end gap-2">
-          <Button size="sm" variant="ghost" onClick={() => setDeleting(false)}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={inUse}
-            onClick={() =>
-              run(() =>
-                removeSceneCut(campaignId, clip.id, cut.id, cut.revision),
-              )
-            }
-          >
-            Delete playback copy permanently
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap justify-between gap-2">
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={inUse}
-            onClick={() => setDeleting(true)}
-            title={
-              inUse ? "Remove this copy from scenes before deleting" : undefined
-            }
-          >
-            <Trash2 size={12} />
-            Delete copy
-          </Button>
-          <Button
-            size="sm"
-            variant={canRevoke ? "danger" : "primary"}
-            disabled={!canRevoke && (!ready || !reviewed || failed)}
-            onClick={() =>
-              run(() =>
-                approveSceneCut(
-                  campaignId,
-                  clip.id,
-                  cut.id,
-                  cut.revision,
-                  !canRevoke,
-                ),
-              )
-            }
-          >
-            {canRevoke ? "Revoke screen access" : "Approve for screens"}
-          </Button>
-        </div>
-      )}
-      {canRevoke && <p>Revoking access interrupts affected screens.</p>}
-    </>
+    </div>
   );
 }

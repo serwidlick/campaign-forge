@@ -526,12 +526,12 @@ async fn prepared_audio_over_the_lan_matches_the_reviewed_bytes() {
     )
     .unwrap();
     let cut = listed()["cuts"][0].clone();
+    assert_eq!(cut["approved"], true);
     let cut_id = cut["id"].as_str().unwrap();
     let rev = cut["revision"].as_str().unwrap();
     let key = format!("{campaign}.{id}.{cut_id}.{rev}.audio");
     let mut review = clips::preview(&state, &key).unwrap();
     let expected = review.read(0, review.size - 1).unwrap();
-    clips::approve(&state, &campaign, id, cut_id, rev, true).unwrap();
     let scene = save_mix(&state, id, cut_id);
     let token = connect(&table, 1).await;
     let active = begin(&table, &token, &scene, 1).await;

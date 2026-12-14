@@ -60,7 +60,7 @@ export function VideoPoster({
       <span className="text-xs text-ink-300">
         {!local
           ? "Preview video on the campaign computer"
-          : "Choose an approved video copy"}
+          : "Choose a video prepared for scenes"}
       </span>
     );
   return (

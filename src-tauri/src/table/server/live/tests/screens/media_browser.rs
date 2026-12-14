@@ -39,13 +39,7 @@ fn movie_scene(table: &Table) -> Value {
     let rev = library["clips"][0]["revision"].as_str().unwrap();
     let cut = clips::prepare(&state, &campaign, id, rev, 1000, 25000, Some(0)).unwrap();
     let cut_id = cut["id"].as_str().unwrap();
-    let revision = cut["revision"].as_str().unwrap();
-    for output in ["video", "audio"] {
-        let key = format!("{campaign}.{id}.{cut_id}.{revision}.{output}");
-        let mut preview = clips::preview(&state, &key).unwrap();
-        assert!(!preview.read(0, preview.size - 1).unwrap().is_empty());
-    }
-    clips::approve(&state, &campaign, id, cut_id, revision, true).unwrap();
+    assert_eq!(cut["approved"], true);
 
     // Two solid halves let Chromium prove that a live pan actually painted.
     let image = "assets/maps/bay.png";

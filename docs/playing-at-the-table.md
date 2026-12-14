@@ -113,22 +113,24 @@ On the desktop campaign computer, open **Scenes → Media → Import from YouTub
 
 This optional importer needs [Node.js](https://nodejs.org/) 22.22.2 or later on 22.x, 24.15 or later on 24.x, or 26+, and FFmpeg with libx264, AAC and libmp3lame. Put both programs on `PATH` or set `CAMPAIGN_FORGE_NODE` and `CAMPAIGN_FORGE_FFMPEG` to the executable paths. Restart Campaign Forge after changing them.
 
-Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. The importer saves a private MP4 or MP3. You can disconnect the internet after import. Prepare and approve a playback copy below before sharing. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
+Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. The importer saves a private MP4 or MP3. You can disconnect the internet after import. [Prepare a playback copy](#prepare-a-playback-copy) to use it in a scene. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
 
 ### Prepare a playback copy
 
 Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.
 
-1. In **Media**, select the original and expand **Prepare a playback copy**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours.
-2. For MP4, choose **Silent video** or one soundtrack. Choose **Prepare copy** and wait for conversion. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
-3. Play the prepared copy. If it has a soundtrack, check **Picture** and **Sound** separately. Check the cut boundaries and everything visible or audible, including areas you intend to cover with a map or caption. A TV can receive the background on its own.
-4. Choose **Approve for screens**. This makes the reviewed copy available in the scene editor. It stays off the TVs until you show a scene.
+In **Media**, select a recording and choose **Prepare for scenes**. Once conversion and file checks finish, you can use the copy immediately. The original stays private and nothing plays on a TV until you choose **Show**. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
 
-Several scenes can reuse one copy. To change a trim or choose different sound, prepare and approve another copy, then use **Replace** in the scene. **Used in** lists the saved scenes that reference a copy. **Revoke screen access** interrupts affected presentations. Remove references before deleting a copy, then delete any remaining playback copies before deleting the original. Check **Recently deleted** if a recoverable scene still uses it.
+- To use part of a recording, open **Trim audio** or **Trim & soundtrack**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours. For MP4, choose **Silent video** or one soundtrack.
+- **Preview copy** is optional. A TV can receive the background video on its own, so keep anything private out of the cut even if a map or caption covers it.
+- Under **Manage copy**, **Revoke screen access** interrupts affected presentations. Use **Enable for scenes** to restore access to an unchanged copy or make an older private copy available.
+- **Settings changed** means the saved trim or soundtrack no longer matches the prepared files. Choose **Prepare another copy** and set the range and soundtrack you want.
+
+Several scenes can reuse one copy. To change the trim or soundtrack, prepare another copy and use **Replace** in the scene. **Used in** lists the saved scenes that reference a copy. Remove references before deleting a copy, then delete any remaining playback copies before deleting the original. Check **Recently deleted** if a recoverable scene still uses it.
 
 ### Build a soundtrack
 
-On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then an approved recording. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
+On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then a prepared recording. **Open Media** lets you prepare a recording without losing your track settings. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
 
 - Adjust each track's level or mute it in the track list. Select a track to rename it or adjust pan. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
 - Choose **Start on Show** or **Manual**. **Timing** sets delay and fades. Give each effect a recognisable **Soundboard name** and choose whether another trigger restarts it or overlaps the previous play.
@@ -137,17 +139,21 @@ On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pi
 
 ### Prepare a video
 
-Use **New scene → Video** for a full-screen clip. Choose an approved copy and **Prepare scene**. To add a looping background behind existing layers, choose **Scene → Add item → Video**. A background starts with its soundtrack off.
+Use **New scene → Video** for a full-screen clip. Select a copy under **Scene video** and choose **Prepare scene**. If you need a new clip, choose **Open Media**, prepare the copy and select **Use video**. Your scene name and orientation stay in place.
+
+To add a looping background behind existing layers, choose **Scene → Add item → Video**. A background starts with its soundtrack off.
 
 Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. Set the speed, fit or fill, position and size. Choose **Loop** or an end behaviour of **Hold**, **Poster** or **Blank**.
 
-If the approved copy has sound, turn on **Include soundtrack**. Choose **Edit soundtrack** to adjust its mix in **Audio**. The video and its soundtrack share one track. **Hide** removes both from the next presentation. Independent tracks keep their settings.
+If the copy has sound, turn on **Include soundtrack**. Choose **Edit soundtrack** to adjust its mix in **Audio**. The video and its soundtrack share one track. **Hide** removes both from the next presentation. Independent tracks keep their settings.
 
 ### Choose where a scene plays
 
-1. Select a numbered TV or **All screens** and choose **Preview**. In **Playback destinations**, **Follow scene** sends sound to every selected TV. Untick individual destinations per track, or choose **Sound on one screen** to send all sound to just one TV. Muting a TV leaves its sound stream available for unmuting.
-2. For a TV that cannot play video or requests reduced motion, choose **First frame only · video sound off** or change displays. This uses the first frame of the prepared cut, which may differ from your chosen poster. Other audio tracks keep their destinations.
-3. Choose **Review preview**. Check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
+1. Select a numbered TV or **All screens** and choose **Preview**. One compatible TV with default settings goes straight to the private preview. Choose **Playback settings** there to change the sound or video.
+2. For multiple TVs or incompatible settings, **Playback destinations** opens first. Adjust the settings and choose **Review preview**.
+   - **Follow scene** sends sound to every selected TV. Untick destinations per track or choose **Sound on one screen**. Muting a TV still lets it receive the sound stream.
+   - For a TV that cannot play video or requests reduced motion, choose **First frame only · video sound off** or change displays. This uses the first frame of the cut, which may differ from your poster. Other audio tracks keep their destinations. After **Show**, the next preview of that video layer on the same screens keeps the still frame, even if you replace the clip. Use **Playback settings** to switch back to motion.
+3. In the private preview, check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
 4. Check the playback status for each TV as well as picture confirmation. While **Buffering…** is visible, you can open it and choose **Cancel switch**. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
 
 ### Control live sound and video
@@ -194,7 +200,7 @@ Drag or resize frames in **Arrange**. Shift-click to select several layers, or u
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
 
-**Prepare** is private. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the approved clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
+**Prepare** is private. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
 
 1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
 2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.

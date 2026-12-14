@@ -37,6 +37,7 @@ import {
   layout,
   placeholderAction,
   sourceType,
+  visibleVideo,
   zoomMap,
   type Scene,
   type Library,
@@ -112,7 +113,7 @@ export function SceneCanvas({
   const visible = scene.items
     .filter((item) => !item.hidden)
     .map((item) => ({ item, ...describe(item, sources) }));
-  const video = scene.tracks?.find((t) => t.video && !t.video.hidden);
+  const video = visibleVideo(scene);
   if (video?.video) {
     const item = backgroundFrame(video, video.video);
     if (!videoEditing) item.locked = true;
@@ -121,7 +122,7 @@ export function SceneCanvas({
       label: video.name,
       warning:
         videoEditing && !trackCut(video, library)
-          ? "Review video in Media"
+          ? "Check video in Media"
           : null,
       source: undefined,
     });

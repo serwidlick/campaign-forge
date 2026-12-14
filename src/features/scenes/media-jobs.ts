@@ -225,7 +225,7 @@ export function preparePlayback(
       });
       const cut = await prepareSceneClip(campaignId, request, signal, report);
       return {
-        message: "Playback copy ready for review",
+        message: cut.approved ? "Ready for scenes" : "Playback copy saved",
         errors: [],
         selected: request.id,
         cutId: cut.id,

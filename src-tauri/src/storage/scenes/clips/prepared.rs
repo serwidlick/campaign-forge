@@ -4,7 +4,7 @@
 use super::*;
 use std::sync::Arc;
 
-const PRIVATE: &str = "Review and approve the playback copy in Media first.";
+const PRIVATE: &str = "Enable screen access for this playback copy in Media.";
 const CHANGED: &str = "The approved media changed. Check the file in Media.";
 pub(super) const MAX_DURATION: u64 = 4 * 60 * 60 * 1000;
 
@@ -41,6 +41,9 @@ pub(super) struct Spec {
 pub(super) struct Record {
     pub spec: Spec,
     pub approval: Option<String>,
+    // Revocation clears access, but keeps the original settings check.
+    #[serde(rename = "revokedBinding", skip_serializing_if = "Option::is_none")]
+    pub revoked_binding: Option<String>,
     // A re-approval cannot validate an old preview or late segment request.
     pub nonce: String,
     #[serde(flatten)]
@@ -48,6 +51,21 @@ pub(super) struct Record {
 }
 
 impl Record {
+    // Preparing a cut makes just these encoded streams available. Publish
+    // their binding with the record, never as a second step after a preview.
+    #[cfg(desktop)]
+    pub(super) fn for_screens(spec: Spec) -> Result<Self, String> {
+        let mut record = Self {
+            spec,
+            approval: None,
+            revoked_binding: None,
+            nonce: Uuid::new_v4().to_string(),
+            extra: yaml::Mapping::new(),
+        };
+        record.approval = Some(record.binding()?);
+        Ok(record)
+    }
+
     pub(super) fn binding(&self) -> Result<String, String> {
         Ok(digest(
             &serde_json::to_vec(&(&self.spec, &self.nonce)).map_err(error)?,
@@ -127,8 +145,6 @@ struct Checked {
 #[derive(Default)]
 pub(crate) struct Checks {
     verified: Mutex<HashMap<PathBuf, Checked>>,
-    #[cfg(desktop)]
-    seen: Mutex<HashMap<PathBuf, (PathBuf, String, u8)>>,
 }
 
 impl Checks {
@@ -136,41 +152,6 @@ impl Checks {
         if let Ok(mut entries) = self.verified.lock() {
             entries.retain(|_, e| paths.contains(&e.owner));
         }
-        #[cfg(desktop)]
-        if let Ok(mut entries) = self.seen.lock() {
-            entries.retain(|_, e| paths.contains(&e.0));
-        }
-    }
-
-    #[cfg(desktop)]
-    pub(super) fn mark_reviewed(
-        &self,
-        record: &Path,
-        source: &Path,
-        revision: &str,
-        video: bool,
-    ) -> Result<(), String> {
-        let mut seen = self.seen.lock().map_err(error)?;
-        let entry = seen
-            .entry(record.to_owned())
-            .or_insert_with(|| (source.to_owned(), revision.to_owned(), 0));
-        if entry.1 != revision {
-            entry.1 = revision.to_owned();
-            entry.2 = 0;
-        }
-        entry.2 |= if video { 2 } else { 1 };
-        Ok(())
-    }
-
-    #[cfg(desktop)]
-    pub(super) fn reviewed(&self, record: &Path, cut: &Cut) -> Result<bool, String> {
-        let mask = u8::from(cut.audio_track.is_some()) | (u8::from(cut.video) << 1);
-        Ok(self
-            .seen
-            .lock()
-            .map_err(error)?
-            .get(record)
-            .is_some_and(|(_, rev, seen)| rev == &cut.revision && *seen == mask))
     }
 
     pub(super) fn matches(
@@ -206,13 +187,30 @@ impl Checks {
                 return Ok(false);
             }
         }
-        let mut file = File::open(path)
-            .map_err(error)?
-            .take(expected.size.saturating_add(1));
+        self.verify(owner, path, expected, current, || Ok(()))
+    }
+
+    // Bypass the stamp cache for a fresh check, including after a long encode.
+    pub(super) fn verify(
+        &self,
+        owner: &Path,
+        path: &Path,
+        expected: &Fingerprint,
+        current: (u64, u64),
+        mut check: impl FnMut() -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let mut file = File::open(path).map_err(error)?;
         let mut sha = Sha256::new();
-        if std::io::copy(&mut file, &mut sha).map_err(error)? != expected.size
-            || stamp(path)? != Some(current)
-        {
+        let mut remaining = expected.size;
+        while remaining > 0 {
+            check()?;
+            let chunk = remaining.min(512 * 1024);
+            if std::io::copy(&mut (&mut file).take(chunk), &mut sha).map_err(error)? != chunk {
+                return Err(CHANGED.into());
+            }
+            remaining -= chunk;
+        }
+        if stamp(path)? != Some(current) {
             return Err(CHANGED.into());
         }
         let hash = hex_digest(&sha.finalize().into());
@@ -280,6 +278,13 @@ pub(super) fn load(
     {
         checked.status = "changed";
     }
+    // Legacy private copies have no binding until first enabled.
+    if checked.status == "ready"
+        && let Some(binding) = record.approval.as_ref().or(record.revoked_binding.as_ref())
+        && *binding != record.binding()?
+    {
+        checked.status = "settingsChanged";
+    }
     let cut = Cut {
         id: spec.id.clone(),
         revision: checked.revision,
@@ -290,8 +295,7 @@ pub(super) fn load(
         size: checked.size,
         previous_approval: record.approval.is_some(),
         status: checked.status,
-        approved: checked.status == "ready"
-            && record.approval.as_deref() == Some(&record.binding()?),
+        approved: checked.status == "ready" && record.approval.is_some(),
     };
     Ok(Loaded {
         files,

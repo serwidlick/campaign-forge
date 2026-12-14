@@ -7,7 +7,7 @@
 1. In **Scenes → Media**, choose **Import from YouTube**. Paste one HTTPS link, choose video with sound, silent video or audio only, and select a maximum picture quality of 360p, 720p or 1080p.
 2. Confirm permission for automated access, download and reuse, including any soundtrack. Review the [YouTube terms](https://www.youtube.com/static?gl=GB&template=terms) first. Editing the URL clears the confirmation. Only **Import** starts the online request.
 3. Choose **Run in background** or close Media to keep editing. The scene library and campaign sidebar show progress. Select the progress button to reopen Media and check or cancel the job. Keep the campaign open until it finishes.
-4. Review the private original. [Prepare and approve a playback copy](../playing-at-the-table.md#prepare-a-playback-copy) before adding it to a scene. Importing never sends a new clip straight to a screen.
+4. Select the private original and choose [Prepare for scenes](../playing-at-the-table.md#prepare-a-playback-copy). When the copy is ready, add it to a scene. Importing and preparation leave screens unchanged.
 
 **Import files** remains available offline. Use a creator-supplied file or [export your own uploads](https://support.google.com/youtube/answer/56100?hl=en-GB) if the source or runtime is unsupported.
 

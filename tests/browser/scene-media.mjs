@@ -135,29 +135,55 @@ async function checkMediaRefresh({ page, open, button }) {
   await button("Media · 1").click();
   await page.evaluate(() => window.pickedFiles.push("river.mp3"));
   await button("Import files", dialog).click();
-  await button("Prepare copy", dialog).click();
-  const review = dialog.getByLabel("Review prepared audio");
-  await review.evaluate(async (el) => {
-    el.muted = true;
-    await el.play();
-  });
-  const approve = button("Approve for screens", dialog);
-  assert.ok(await approve.isEnabled());
-  const copies = dialog.getByLabel("Playback copy");
-  const previous = await copies.inputValue();
-  await dialog.getByText("Prepare a playback copy", { exact: true }).click();
+  await button("Prepare for scenes", dialog).click();
+  const previewCopy = button("Preview copy", dialog);
+  await previewCopy.waitFor();
+  const previous = await page.evaluate(
+    () => window.clips.find((c) => c.id === "river").cuts[0].id,
+  );
+  await dialog.getByText("Prepare another copy").click();
+  await dialog.locator("summary").filter({ hasText: "Trim audio" }).click();
   await dialog.getByLabel("Start in seconds").fill("0.1");
   await page.evaluate(() => (window.holdList = true));
-  await button("Prepare copy", dialog).click();
+  await button("Prepare for scenes", dialog).click();
   await page.waitForFunction(() => !!window.finishList);
-  // A previously reviewed take cannot stand in for the just-created copy.
-  assert.equal(await approve.count(), 0);
-  assert.equal(await review.count(), 0);
+  // While the fresh library is delayed the old copy must not be offered.
   await button("Refresh media", dialog).waitFor();
+  assert.equal(await previewCopy.count(), 0);
   await page.evaluate(() => window.finishList());
-  await review.waitFor();
+  await previewCopy.waitFor();
+  const copies = dialog.getByLabel("Playback copy");
   assert.notEqual(await copies.inputValue(), previous);
-  assert.ok(await approve.isDisabled());
+  assert.match(await copies.locator(":checked").innerText(), /Ready/);
+  await button("Close", dialog).click();
+
+  // Revoking the automatically selected take must not switch to a different
+  // ready copy or leave an Add button for the wrong take.
+  await page.getByRole("tab", { name: "Audio", exact: true }).click();
+  await button("Add track").click();
+  const picker = page.getByRole("dialog", { name: "Add audio track" });
+  await button("Open Media", picker).click();
+  await dialog.getByLabel("Media file").selectOption("river");
+  const pinned = await copies.inputValue();
+  await dialog.getByText("Manage copy").click();
+  await button("Revoke screen access", dialog).click();
+  await button("Enable for scenes", dialog).waitFor();
+  assert.equal(await copies.inputValue(), pinned);
+  assert.equal(await button("Add music", dialog).count(), 0);
+  await button("Close", dialog).click();
+  await button("Close", picker).click();
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
+
+  await page.evaluate((id) => {
+    const river = window.clips.find((clip) => clip.id === "river");
+    river.cuts.find((cut) => cut.id === id).status = "settingsChanged";
+  }, pinned);
+  await button("Refresh scenes").click();
+  await button("Media · 2").click();
+  await dialog.getByLabel("Media file").selectOption("river");
+  await copies.selectOption(pinned);
+  await dialog.getByText(/saved settings no longer match/).waitFor();
+  assert.equal(await button("Enable for scenes", dialog).count(), 0);
   await button("Close", dialog).click();
 
   // A background job finishing during scene navigation must not invalidate
@@ -189,7 +215,7 @@ async function checkMediaRefresh({ page, open, button }) {
   await dialog.getByLabel("Preview three-hours.mp4").waitFor();
   await button("Close", dialog).click();
   console.log(
-    "Delayed media refresh protects playback review and scene navigation",
+    "Delayed media refresh protects copy selection and scene navigation",
   );
 }
 
@@ -211,13 +237,22 @@ async function checkBackgroundMedia({ page, open, button }) {
   await page.evaluate(() => window.finishImport());
   await button("Media · 1 imported").click();
   await dialog.getByLabel("Preview three-hours.mp4").waitFor();
+  await dialog
+    .locator("summary")
+    .filter({ hasText: "Trim & soundtrack" })
+    .click();
   assert.equal(await dialog.getByLabel("End in seconds").inputValue(), "10800");
   assert.deepEqual(await page.evaluate(() => window.imports), [
     "three-hours.mp4",
   ]);
   await dialog.getByLabel("Start in seconds").fill("900");
+  const endTime = dialog.getByLabel("End in seconds");
+  await endTime.fill("");
+  await endTime.pressSequentially("10800");
+  assert.ok(await endTime.isVisible());
+  assert.equal(await endTime.inputValue(), "10800");
   await dialog.getByLabel("Soundtrack").selectOption("1");
-  await button("Prepare copy", dialog).click();
+  await button("Prepare for scenes", dialog).click();
   await dialog.getByText("Preparing playback copy…").waitFor();
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing while importing");
@@ -231,13 +266,17 @@ async function checkBackgroundMedia({ page, open, button }) {
   );
   assert.equal(await dialog.getByLabel("Start in seconds").inputValue(), "900");
   assert.equal(await dialog.getByLabel("Soundtrack").inputValue(), "1");
-  await button("Prepare copy", dialog).click();
+  await button("Prepare for scenes", dialog).click();
   await button("Run in background", dialog).click();
   await title.fill("Editing during preparation");
   await page.evaluate(() => window.finishPreparation());
   await button("Media · Copy ready").click();
-  await dialog.getByLabel("Review prepared video").waitFor();
-  assert.ok(await button("Approve for screens", dialog).isDisabled());
+  await button("Preview copy", dialog).waitFor();
+  assert.match(
+    await dialog.getByLabel("Media file").locator(":checked").innerText(),
+    /Ready for scenes/,
+  );
+  assert.equal(await dialog.locator("video").count(), 1);
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing during preparation");
 
@@ -282,7 +321,7 @@ async function checkBackgroundMedia({ page, open, button }) {
   assert.equal(await page.evaluate(() => window.youtubeRequests.length), 1);
   await button("Close", dialog).click();
   console.log(
-    "Long imports and playback jobs survive dismissal, allow editing and support cancel, retry and review",
+    "Long imports and playback jobs survive dismissal, allow editing and support cancel, retry and automatic readiness",
   );
 }
 
@@ -297,6 +336,10 @@ async function checkAudioWorkspace({ page, button }) {
   const output = page.getByRole("region", { name: "On screen" });
 
   assert.equal(await scene.getAttribute("aria-selected"), "true");
+  assert.equal(await button("Interact").count(), 0);
+  await button("GM notes · private").click();
+  await page.getByLabel("Private GM notes").fill("Keep the tide secret");
+  await button("GM notes · private").click();
   assert.equal(await button("Add track").count(), 0);
   await caption.fill("Road at dusk");
   const width = page.getByLabel("Width %", { exact: true });
@@ -359,6 +402,7 @@ async function checkAudioWorkspace({ page, button }) {
   const saved = await page.evaluate(() => window.lastSavedScene);
   assert.equal(saved.version, 3);
   assert.equal(saved.items[0].text, "Road at dusk");
+  assert.equal(saved.notes, "Keep the tide secret");
   assert.equal(saved.tracks[0].clipId, "river");
   assert.equal(saved.tracks[0].muted, false);
   console.log(
@@ -495,37 +539,65 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Close").click();
   await button("Media · 3").click();
   await file.selectOption("river");
-  await button("Prepare copy", dialog).click();
-  const approve = button("Approve for screens", dialog);
-  await approve.waitFor();
-  assert.equal(await approve.isEnabled(), false);
-  await dialog.getByLabel("Review prepared audio").evaluate(async (el) => {
-    el.muted = true;
-    await el.play();
-  });
-  await approve.click();
-  await button("Revoke screen access", dialog).waitFor();
+  await button("Prepare for scenes", dialog).click();
+  await button("Preview copy", dialog).waitFor();
+  assert.equal(await dialog.locator("audio").count(), 1);
+  assert.equal(await button("Approve for screens", dialog).count(), 0);
+  await dialog.getByText("Manage copy").click();
+  await button("Revoke screen access", dialog).click();
+  await button("Enable for scenes", dialog).waitFor();
+  assert.match(await file.locator(":checked").innerText(), /Private/);
+  await button("Close", dialog).click();
+  await audioTab.click();
+  await button("Add track").click();
+  const picker = page.getByRole("dialog", { name: "Add audio track" });
+  assert.equal(await button(/river\.mp3/, picker).count(), 0);
+  await button("Effect", picker).click();
+  await picker.getByLabel("Find a recording").fill("river");
+  await button("Open Media", picker).click();
+  await file.selectOption("river");
+  await button("Enable for scenes", dialog).click();
+  await button("Add effect", dialog).waitFor();
+  await button("Close", dialog).click();
+  assert.equal(
+    await button("Effect", picker).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await picker.getByLabel("Find a recording").inputValue(),
+    "river",
+  );
+  await button(/river\.mp3/, picker).waitFor();
+  await button("Open Media", picker).click();
+  assert.equal(await file.inputValue(), "river");
+  await button("Add effect", dialog).click();
+  await page.getByText("Soundboard name").waitFor();
+  await button("Undo").click();
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
+  await button("Media · 3").click();
   await file.selectOption("coast");
+  await dialog
+    .locator("summary")
+    .filter({ hasText: "Trim & soundtrack" })
+    .click();
   await dialog.getByLabel("Soundtrack").selectOption("1");
   await dialog.getByLabel("Start in seconds").fill("0.1");
-  await button("Prepare copy", dialog).click();
-  await dialog.getByLabel("Review prepared video").evaluate(async (el) => {
-    el.muted = true;
-    await el.play();
-  });
-  assert.equal(await approve.isEnabled(), false);
+  await button("Prepare for scenes", dialog).click();
+  await button("Preview copy", dialog).waitFor();
+  assert.match(await file.locator(":checked").innerText(), /Ready for scenes/);
+  assert.equal(await dialog.locator("video").count(), 1);
+  await button("Preview copy", dialog).click();
+  await dialog.getByLabel("Preview prepared video").waitFor();
   await button("Sound", dialog).click();
-  await dialog.getByLabel("Review prepared audio").evaluate(async (el) => {
-    el.muted = true;
-    await el.play();
-  });
-  await approve.click();
-  await button("Revoke screen access", dialog).waitFor();
+  await dialog.getByLabel("Preview prepared audio").waitFor();
+  await button("Hide preview", dialog).click();
+  assert.equal(await dialog.locator("audio").count(), 0);
   const prepared = await page.evaluate(
     () => window.clips.find((clip) => clip.id === "coast").cuts[0],
   );
   assert.equal(prepared.audioTrack, 1);
   assert.equal(prepared.startMs, 100);
+  assert.ok(prepared.approved);
   await button("Close").click();
   await checkAudioWorkspace({ page, button });
   // Save mix reads the current file again and applies chosen channels only.
@@ -599,13 +671,34 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Media · 3").click();
   await file.selectOption("river");
   await dialog.getByText(/Used in .*Hill road.*Hill road \(copy\)/).waitFor();
+  await dialog.getByText("Manage copy").click();
   assert.equal(await button("Delete copy", dialog).isDisabled(), true);
   await button("Close").click();
   await button("New scene").click();
   const create = page.getByRole("dialog", { name: "New scene" });
   await create.getByPlaceholder("The Lantern Inn").fill("Harbour");
   await button("Video", create).click();
-  await create.getByLabel("Approved video").selectOption({ index: 1 });
+  await button(/Portrait/, create).click();
+  await button("Open Media", create).click();
+  assert.equal(await file.inputValue(), "coast");
+  await file.selectOption("river");
+  await dialog.getByText("Choose a video for this layer.").waitFor();
+  assert.equal(await button("Use video", dialog).count(), 0);
+  await file.selectOption("coast");
+  await button("Use video", dialog).click();
+  assert.equal(
+    await create.getByPlaceholder("The Lantern Inn").inputValue(),
+    "Harbour",
+  );
+  assert.equal(
+    await button(/Portrait/, create).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await create.getByLabel("Scene video").inputValue(),
+    prepared.id,
+  );
+  await button(/Landscape/, create).click();
   await button("Prepare scene").click();
   const canvas = page.locator("[data-scene-canvas]");
   const background = canvas.getByRole("button", { name: "coast.mp4" });
@@ -662,10 +755,53 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Add").click();
   await canvas.getByRole("button", { name: "Over the ocean" }).waitFor();
   await player.waitFor();
+  const lastRoute = () =>
+    page.evaluate(
+      () => window.actions.findLast((cmd) => cmd.action === "preview")?.routing,
+    );
+  const routing = page.getByRole("dialog", { name: "Playback destinations" });
+  const singlePreview = page.getByRole("dialog", {
+    name: "Private preview for Screen 1",
+  });
+  await button("Preview for Screen 1").click();
+  await singlePreview.getByLabel("Poster for coast.mp4").waitFor();
+  assert.deepEqual(await lastRoute(), {
+    audioTarget: 0,
+    tracks: {},
+    poster: false,
+  });
+  await button("Playback settings", singlePreview).click();
+  await button("Cancel", routing).click();
+  await button("Playback settings", singlePreview).click();
+  await routing.getByText(/First frame only/).click();
+  await button("Review preview", routing).click();
+  await singlePreview.getByText(/First frame only/).waitFor();
+  assert.deepEqual(await lastRoute(), {
+    audioTarget: 0,
+    tracks: {},
+    poster: true,
+  });
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((cmd) => cmd.action === "show"),
+    ),
+    false,
+  );
+  await button("Show on Screen 1", singlePreview).click();
+  await singlePreview.waitFor({ state: "detached" });
+  await button("Preview for Screen 1").click();
+  await singlePreview.getByText(/First frame only/).waitFor();
+  assert.equal((await lastRoute()).poster, true);
+  assert.equal(await singlePreview.locator("video").count(), 0);
+  assert.equal(
+    await button("Audition mix · this device", singlePreview).count(),
+    0,
+  );
+  await button("Close", singlePreview).click();
   // Review the video with one audio destination, then as a silent still.
   await button(/^All screens/).click();
   await button("Preview for all screens").click();
-  const routing = page.getByRole("dialog", { name: "Playback destinations" });
+
   await routing.getByLabel("Sound destinations").selectOption("1");
   await button("Review preview", routing).click();
   const review = page.getByRole("dialog", {
@@ -673,10 +809,6 @@ export async function checkSceneMedia({ page, open, button }) {
   });
   await review.getByLabel("Poster for coast.mp4").waitFor();
   await button("Audition mix · this device", review).waitFor();
-  const lastRoute = () =>
-    page.evaluate(
-      () => window.actions.findLast((cmd) => cmd.action === "preview")?.routing,
-    );
   assert.deepEqual(await lastRoute(), {
     audioTarget: 1,
     tracks: {},
@@ -706,16 +838,18 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await review.locator("video").count(), 0);
   assert.equal(await button("Audition mix · this device", review).count(), 0);
   await button("Close", review).click();
-  assert.equal(
+  assert.deepEqual(
     await page.evaluate(() =>
-      window.actions.some((cmd) =>
-        ["show", "updateLive", "testSound", "playback"].includes(cmd.action),
-      ),
+      window.actions
+        .map((cmd) => cmd.action)
+        .filter((action) =>
+          ["show", "updateLive", "testSound", "playback"].includes(action),
+        ),
     ),
-    false,
+    ["show"],
   );
   console.log(
-    "Private media, approvals, mixer, shared copies and cinematic backgrounds",
+    "One-step preparation, reversible access, picker continuity and playback destinations",
   );
   await checkNowPlaying({ page, open, button });
 }

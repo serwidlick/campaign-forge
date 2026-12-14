@@ -51,32 +51,37 @@ export interface Take {
   cut: Cut;
 }
 
+export interface TakeAction {
+  video: boolean;
+  label: string;
+  choose: (take: Take) => void;
+}
+
+export function canUseCut(clip: Clip, cut: Cut, video: boolean) {
+  return (
+    clip.status === "ready" &&
+    cut.status === "ready" &&
+    cut.approved &&
+    (video ? cut.video : cut.audioTrack != null)
+  );
+}
+
 export function availableTakes(library: Library, video: boolean) {
   return (library.clips ?? []).flatMap((clip) =>
-    clip.status !== "ready"
-      ? []
-      : (clip.cuts ?? [])
-          .filter(
-            (cut) =>
-              cut.status === "ready" &&
-              cut.approved &&
-              (video ? cut.video : cut.audioTrack != null),
-          )
-          .map((cut) => ({ clip, cut })),
+    (clip.cuts ?? [])
+      .filter((cut) => canUseCut(clip, cut, video))
+      .map((cut) => ({ clip, cut })),
   );
 }
 
 export function trackCut(track: SceneTrack, library: Library) {
   const clip = library.clips?.find((c) => c.id === track.clipId);
-  if (clip?.status !== "ready") return;
+  if (!clip) return;
   return clip.cuts?.find(
     (c) =>
       c.id === track.cutId &&
-      c.approved &&
-      c.status === "ready" &&
-      (track.video
-        ? c.video && (!track.video.audio || c.audioTrack != null)
-        : c.audioTrack != null),
+      canUseCut(clip, c, !!track.video) &&
+      (!track.video?.audio || c.audioTrack != null),
   );
 }
 

@@ -7,7 +7,7 @@ import { sceneClipUrl } from "@/lib/tauri";
 
 import { ClipPreparation } from "./ClipPreparation";
 import type { Clip, Scene } from "./model";
-import { clock } from "./media-model";
+import { clock, type TakeAction } from "./media-model";
 import { usePrivatePlayer } from "./private-playback";
 
 export function ClipPreview({
@@ -17,7 +17,9 @@ export function ClipPreview({
   run,
   draft,
   scenes,
+  picker,
 }: {
+  picker?: TakeAction;
   campaignId: string;
   clip: Clip;
   relink: () => void;
@@ -70,7 +72,7 @@ export function ClipPreview({
           {...controls}
           disablePictureInPicture
           playsInline
-          className="h-52 w-full rounded-lg bg-ink-950 object-contain"
+          className="h-[clamp(7rem,23dvh,13rem)] w-full rounded-lg bg-ink-950 object-contain"
         />
       ) : (
         <audio {...controls} className="w-full" />
@@ -92,6 +94,7 @@ export function ClipPreview({
         clip={clip}
         run={run}
         original={player}
+        picker={picker}
         draft={draft}
         scenes={scenes}
       />

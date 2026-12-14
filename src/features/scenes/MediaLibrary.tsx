@@ -1,5 +1,5 @@
 import { FileImage, Link2, Trash2, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
@@ -14,6 +14,7 @@ import {
 import { MediaJobProgress } from "./MediaJobStatus";
 import { useMediaComplete, useMediaWork } from "./media-jobs";
 import { ClipPreview } from "./ClipPreview";
+import { canUseCut, type TakeAction } from "./media-model";
 import { references, type Library, type Media, type Scene } from "./model";
 import { field } from "./scene-style";
 import { SceneDialog } from "./SceneDialog";
@@ -116,7 +117,9 @@ function MediaImport({
           </div>
         )
       )}
-      {result?.message && <p role="status">{result.message}</p>}
+      {result?.message && !result.cutId && (
+        <p role="status">{result.message}</p>
+      )}
       {!!result?.errors.length && (
         <ul
           role="alert"
@@ -144,6 +147,14 @@ function readPicture(file: File) {
   });
 }
 
+interface MediaActions {
+  close: () => void;
+  choose?: (id: string) => void;
+  picker?: TakeAction;
+}
+
+export type RenderMedia = (actions: MediaActions) => ReactNode;
+
 export function MediaLibrary({
   campaignId,
   library,
@@ -151,13 +162,12 @@ export function MediaLibrary({
   refresh,
   close,
   choose,
-}: {
+  picker,
+}: MediaActions & {
   campaignId: string;
   library: Library;
   scene: Scene;
   refresh: () => Promise<void>;
-  close: () => void;
-  choose?: (id: string) => void;
 }) {
   // The scene item picker only accepts pictures. Clips are kept on the host.
   const manage = !choose && canManageMedia();
@@ -173,7 +183,21 @@ export function MediaLibrary({
     const work = useMediaWork.getState();
     if (manage && work.campaignId === campaignId && work.preparation)
       return work.preparation.id;
-    return result?.selected ?? library.media[0]?.id ?? clips[0]?.id;
+    if (result?.selected) return result.selected;
+    if (picker) {
+      const ready = clips.find((clip) =>
+        clip.cuts?.some((cut) => canUseCut(clip, cut, picker.video)),
+      );
+      const source =
+        ready ??
+        clips.find(
+          (c) =>
+            c.status === "ready" &&
+            (picker.video ? c.extension === "mp4" : c.audioTracks !== 0),
+        );
+      if (source) return source.id;
+    }
+    return library.media[0]?.id ?? clips[0]?.id;
   });
   const [error, setError] = useState("");
   const [inspection, setInspection] = useState<{
@@ -400,7 +424,7 @@ export function MediaLibrary({
                   {c.name} ·{" "}
                   {c.status === "ready"
                     ? c.cuts?.some((t) => t.approved && t.status === "ready")
-                      ? "Approved copy"
+                      ? "Ready for scenes"
                       : "Private"
                     : c.status === "missing"
                       ? "Missing"
@@ -420,6 +444,15 @@ export function MediaLibrary({
             ])}
             campaignId={campaignId}
             clip={clip}
+            picker={
+              picker && {
+                ...picker,
+                choose: (take) => {
+                  imports.clear();
+                  picker.choose(take);
+                },
+              }
+            }
             draft={scene}
             scenes={library.scenes}
             run={(job) =>
@@ -498,13 +531,8 @@ export function MediaLibrary({
             </div>
           </>
         )}
-        {clip && !!clip.cuts?.length && (
-          <p className="text-xs text-ink-400">
-            Remove all playback copies before deleting the original.
-          </p>
-        )}
         {!waiting &&
-          (picture || clip) &&
+          (picture || (clip && !clip.cuts?.length)) &&
           (deleting === deletionKey ? (
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setDeleting("")}>
