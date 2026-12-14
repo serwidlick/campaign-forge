@@ -1,0 +1,123 @@
+# Scenes for the GM
+
+**Available on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097) · 14 December 2026 · [Roadmap item 21](../../ROADMAP.md#playing-together) · [Screen mode](screen-mode.md)**
+
+A scene is a reusable arrangement of content for a shared display. A GM can prepare a tavern map, a portrait and a clue before the session, show the scene on Screen 1 and change just the portrait when someone else enters. Screen 2 can keep showing a letter throughout.
+
+[Preparing and switching scenes](../playing-at-the-table.md#prepare-and-switch-scenes) works from the GM workspace. For [direct presentation](screen-mode.md#show-a-map-or-image-directly), choose **Show on screen…** on a shared map or portrait, or place an approved picture in an empty scene. This opens a private draft. You can present it without saving, or choose **Save scene** to reuse the layout.
+
+## One evening at the table
+
+| GM action                                                                                        | Screen 1 · projector                       | Screen 2 · table TV  |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------ | -------------------- |
+| Prepare **The Lantern Inn** and **Cellar** before hosting                                        | No connection needed                       | No connection needed |
+| Pair the displays and show **The Lantern Inn** on Screen 1                                       | Inn map with the innkeeper's portrait      | Blank                |
+| Preview and show the intercepted letter as a handout on Screen 2                                 | Inn and innkeeper                          | Letter               |
+| Reopen the inn in **Prepare**, select Screen 1, choose **Swap item** for the captain and preview | Inn and innkeeper                          | Letter               |
+| Choose **Show on Screen 1**                                                                      | Same map and framing, now with the captain | Letter               |
+| Save a copy of the inn if needed, then open **Cellar** privately                                 | Inn and captain                            | Letter               |
+| Preview **Cellar** for **All screens**, then show it                                             | Cellar entrance                            | Cellar entrance      |
+| Blank Screen 2, select Screen 1, choose **Edit live** and zoom in                                | Close-up of the staircase                  | Blank                |
+
+## Build a scene before play
+
+1. Open **Scenes** in the GM workspace, or choose **Go to scene editor** after pairing in **Manage screens**. The searchable library shows layout thumbnails, reference warnings and an **On screen** indicator. You can create, duplicate, rename, reorder and delete scenes offline.
+2. Choose **New scene**, give it a private name and pick **Blank**, **Full screen**, **Map + side panel** or **Split view**. Choose landscape or portrait and select **Prepare scene**.
+3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout** or **Text** item, or drag a source from **Campaign sources**. Use **Pictures** to import and approve loose artwork. Add a text layer for any caption players should see.
+4. In **Arrange**, drag, resize, align, lock, hide or reorder layers. The inspector offers numeric position and size, **Fit** and **Fill · crop**. Use the arrow keys to move a layer, Alt with arrows to resize and **Undo** or **Redo** to step through edits. Each **Background** starts **Solid**. **Transparent** lets lower layers show through empty space and transparent pixels.
+5. Switch to **Interact** to [explore a map](../playing-at-the-table.md#explore-a-map-in-a-scene) inside its frame. Pan, zoom, reset the view or follow a shared pin or territory into a nested map. Going back restores the parent view. Linked pages open privately. New maps include shared annotations by default.
+6. Check the public picture in preview. A draft may retain missing or private sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a long handout, make it the only visible layer and use **Preview as pages**.
+7. Choose **Save scene** to keep the layout. Use **Duplicate scene** for a separate copy. Leaving with unsaved edits offers **Save**, **Discard** or **Stay**. A failed save or file conflict keeps the draft available.
+
+The wide editor shows the library on the left, the canvas in the centre and the inspector on the right. Narrow screens use **Library**, **Prepare** and **Inspector** tabs. The destination strip below the editor keeps its height as screens connect, disconnect or change selection. Until a destination is selected, **Private preview** leaves every display alone.
+
+### Example workspace
+
+Here the GM has selected a new portrait. Both TVs still show the last confirmed content.
+
+```text
+Scenes             Prepare · The Lantern Inn           Selected item
+                   +------------------+----------+
+> The Lantern Inn  |                  | Captain  |     Portrait
+  Cellar           |     Inn map      |          |     [Swap item]
+  Market square    |                  |          |     [Fit] [Fill · crop]
+                   +------------------+----------+
+[New scene]        [Save scene]                         [Solid] [Transparent]
+
+Destination   (x) Screen 1   ( ) Screen 2   ( ) All screens    [Add screen]
+              [Edit live]   [Blank]   [Blank all]   [Preview for Screen 1]
+```
+
+## Run and swap during play
+
+Choose how players should see the change. **Prepare** lets you check the finished result before sending it. **Edit live** sends visible changes as you type, drag or swap an item.
+
+| Control                         | Result                                                                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Library entry or **Next scene** | Open the layout privately. Switching scenes ends live editing and leaves the displayed pictures in place.                                                                  |
+| **Preview for Screen 1**        | Check the public picture, destination and current content. Changing the draft, artwork or destination invalidates the preview.                                             |
+| **Show on Screen 1**            | Send the approved picture to that TV. Other screens and player spotlights stay unchanged.                                                                                  |
+| **Show on all screens**         | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
+| **Edit live**                   | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
+| **Swap item**                   | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
+| **Show pointer**                | Show a ring at the cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.   |
+| **Stop live**                   | Leave the last confirmed picture on screen and return to **Prepare**. Preview later edits and choose **Update on Screen 1** if the same live version is still there.       |
+| **Blank** or **Blank all**      | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
+
+**Live only** means the confirmed layout differs from the saved scene. It can be recovered through **Edit live** while still on a TV. Before replacing the last live copy in preview, use **Save as new scene** to preserve it. **Blank** acts immediately. If another GM clears the only copy while a different TV is loading, the editor protects the unsaved draft.
+
+When entering **Edit live** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it in Prepare. A handout that would expose its entire body still requires private preview and an explicit **Show**.
+
+The controller sends one live update at a time and keeps the latest pending edit. The host waits for every selected TV to paint. A changed audience, a resized target or an unconfirmed update stops publication and leaves queued edits private. The receiver can smooth eligible moves and map changes between approved frames. Replacements and clears take effect in a single step.
+
+A failed preview leaves the current authorised picture alone. The TV checks a replacement before drawing it. A failed decode or expired permission clears that display. Check **Last confirmed** while a change is pending. If one TV fails after a group presentation, select that TV and preview again. Successful TVs keep their pictures.
+
+## Files and ownership
+
+Campaign Forge writes `scenes/<slug>-<scene-id>.md` outside the player element index. The versioned layout lives in YAML frontmatter and the Markdown body holds GM notes. A rename preserves the file path and scene ID. A duplicate gets a new scene ID and new layer IDs and reuses the underlying sources.
+
+```yaml
+---
+version: 1
+id: 73887020-dad4-40a6-ad8f-734b27c30f21
+name: The Lantern Inn
+order: 10
+canvas: [16, 9]
+items:
+  - id: 79cde2f4-f283-4ccf-aad9-0538fc4aa422
+    kind: map
+    sourceId: db2fd801-a37a-4537-a58e-2522646bdfc5
+    rect: [0, 0, 0.7, 1]
+    fit: contain
+    annotations: true
+    view: { center: [0.5, 0.5], zoom: 1 }
+  - id: 03236427-b13a-4112-8f88-4db61bfbf46a
+    kind: portrait
+    sourceId: 7a7a5f8e-7654-437c-a9ec-a8fefade120b
+    rect: [0.7, 0, 0.3, 1]
+    fit: contain
+    transparent: true
+---
+The captain is waiting behind the bar.
+```
+
+- `rect` stores left, top, width and height as fractions of the canvas. Array order runs back to front. Map centres use source image fractions, with zoom from 1× to 8×. TVs fit the entire canvas and leave margins where proportions differ. A missing `transparent` flag means a solid background, so older scenes keep their appearance.
+- Each `sourceId` identifies an element or [screen media record](screen-mode.md#screen-media-library) by ID. Text layers store their literal text. Use **Relink** or **Remove item** to repair missing references.
+- [Rust storage](../../src-tauri/src/storage/scenes.rs) validates layer IDs, bounds and versions. Writes check the full document revision and retain unknown scene and layer fields on updates. The [campaign backup](../your-files.md#backups-and-cloud-drives) includes layouts, imported pictures and their approval records. Remote GM operations go through the host.
+- A changed saved revision invalidates a pending presentation. A confirmed live snapshot can still be edited under its own display approval. Saving a stale draft over a newer file is blocked. Use **Save as new scene** to keep both versions.
+- The table host holds each approved snapshot in memory. Saving a layout leaves live pictures alone. Deleting the scene or revoking a dependency clears affected displays. Pairings, credentials, preview approvals and rendered pictures stay out of scene files.
+- TVs receive a flattened picture or an approved paged handout. Scene records, GM notes, hidden layers and the library stay private. Direct items and scenes share [public content checks](README.md#public-content-rules) and [recovery rules](screen-mode.md#failure-and-recovery).
+
+## Delivery and acceptance
+
+The first four milestones are available on development. These cases guide regression testing, including checks on physical displays. Protected maps remain planned.
+
+| Milestone          | Acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Direct media    | Show a public portrait, imported picture and map without saving a scene. Verify the [media acceptance cases](screen-mode.md#delivery-and-acceptance).                                                                                                                                                                                                                                                                                  |
+| 2. Private builder | Build the inn offline, close and reopen, rename the map, duplicate the scene and restore a backup. Verify placement, notes, layer backgrounds and links. Older layouts must open with solid backgrounds. Exercise keyboard editing, missing files, conflicts and a failed save.                                                                                                                                                        |
+| 3. Present scenes  | Run the two-TV example from the desktop and an authorised GM browser. Verify a portrait TV and a landscape TV, independent updates, all-screen approval, a new pairing during preview and a replacement in the same numbered slot and stable canvas dimensions when no TV is selected.                                                                                                                                                 |
+| 4. Live swaps      | Swap a portrait while the saved layout and second TV retain the original. Have a second GM edit the saved scene. Verify a stale live copy cannot overwrite it. Save a variant without publishing. Blank during slow rendering, revoke the GM or unshare a source. Verify no partial frame or stale acknowledgement can restore old content. Clear the only unsaved copy while another TV is loading and check that the draft survives. |
+| 5. Protected maps  | After [fog of war](map-fog-of-war.md) is available, test an explicit reveal while two scenes use the same map with different framing. Verify every visible pixel and annotation, including thumbnails. Repeat with a private change, failed render and simultaneous Blank.                                                                                                                                                             |
+
+Later, let a [session beat](../sessions-and-journals.md) suggest a scene by ID and the [command palette](command-palette.md) open it in Prepare. Keep publishing explicit. Timed slideshows, authored animations and interactive tabletop tokens remain outside the current scope.

@@ -63,4 +63,8 @@ Nothing extra is stored for nesting; it is derived from the links, so removing t
 
 ## Sharing a map
 
-Mark the map **Shared** and players get the image. Then choose which pins, routes and territories they may see with the **Shared** checkbox on each. A pin or territory linked to a private element still shows, but without the link.
+Sharing a map sends the **whole base image** to its audience. If it shows secret rooms or labels, make a separate spoiler-free image before sharing. Hiding a pin, route or territory only hides that annotation.
+
+Choose which annotations to show with the **Shared** checkbox on each one. A shared pin or territory linked to a private element can still show its label without the link. Check the result in [player preview](playing-at-the-table.md#preview-as-a-player).
+
+The [fog of war plan](plans/map-fog-of-war.md) proposes masking unrevealed areas on the host before the image reaches players.
