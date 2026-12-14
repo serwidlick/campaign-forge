@@ -7,7 +7,12 @@ import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
 import type { Clip, Cut, Scene } from "./model";
 import { clock, cutLabel } from "./media-model";
-import { preparePlayback, useMediaComplete, useMediaWork } from "./media-jobs";
+import {
+  measurePreview,
+  preparePlayback,
+  useMediaComplete,
+  useMediaWork,
+} from "./media-jobs";
 import { usePrivatePlayer } from "./private-playback";
 import { choice, field } from "./scene-style";
 
@@ -48,17 +53,24 @@ export function ClipPreparation({
   );
   const [selected, setSelected] = useState(() => {
     const { campaignId: owner, result } = useMediaWork.getState();
-    return owner === campaignId && result?.selected === clip.id
+    return previous && owner === campaignId && result?.selected === clip.id
       ? result.cutId
       : undefined;
   });
   useMediaComplete(campaignId, (result) => {
-    if (result.selected === clip.id && result.cutId) setSelected(result.cutId);
+    if (
+      result.selected === clip.id &&
+      result.cutId &&
+      useMediaWork.getState().preparation?.revision === clip.revision
+    )
+      setSelected(result.cutId);
   });
   const cuts = clip.cuts ?? [];
   const cut = cuts.find((c) => c.id === selected) ?? cuts[0];
   const startMs = Math.round(Number(start) * 1000);
   const endMs = Math.round(Number(end) * 1000);
+  const audioTrack = stream < 0 ? null : stream;
+  const video = clip.extension === "mp4";
   const valid =
     !!start &&
     !!end &&
@@ -66,6 +78,22 @@ export function ClipPreparation({
     endMs > startMs &&
     endMs <= clip.durationMs &&
     endMs - startMs <= 14_400_000;
+  // Rust checks each ready cut against this clip's source digest. Selecting
+  // it still opens the revision-bound player and never changes approval.
+  const existing =
+    valid &&
+    clip.status === "ready" &&
+    cuts.find(
+      (c) =>
+        c.status === "ready" &&
+        // An edited record can still reference intact media from a different cut.
+        (!c.previousApproval || c.approved) &&
+        c.video === video &&
+        c.startMs === startMs &&
+        c.endMs === endMs &&
+        c.audioTrack === audioTrack,
+    );
+  const copyPicker = useRef<HTMLSelectElement>(null);
   const inUse = (scene: Scene) =>
     scene.tracks?.some((t) => t.clipId === clip.id && t.cutId === cut?.id);
   const usedBy = scenes.filter(inUse);
@@ -73,12 +101,12 @@ export function ClipPreparation({
 
   function prepare() {
     original.current?.pause();
-    void preparePlayback(campaignId, {
+    void preparePlayback(campaignId, video, {
       id: clip.id,
       revision: clip.revision,
       startMs,
       endMs,
-      audioTrack: stream < 0 ? null : stream,
+      audioTrack,
     });
   }
 
@@ -90,8 +118,9 @@ export function ClipPreparation({
             Prepare a playback copy
           </summary>
           <p>
-            Choose the part to share. The original stays private. Each copy can
-            be up to four hours long.
+            Choose up to four hours to share. The original stays private.
+            Screens can play the picture and sound separately. You can reuse one
+            copy across scenes.
           </p>
           <div className="grid grid-cols-2 gap-2">
             {["Start", "End"].map((name, i) => {
@@ -132,7 +161,7 @@ export function ClipPreparation({
               );
             })}
           </div>
-          {clip.extension === "mp4" && (
+          {video && (
             <label className="block space-y-1">
               <span>Soundtrack</span>
               <select
@@ -155,9 +184,26 @@ export function ClipPreparation({
                 ? clock(endMs - startMs) + " selected"
                 : "Check the start and end times."}
             </span>
-            <Button size="sm" disabled={!valid} onClick={prepare}>
+            {existing && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  original.current?.pause();
+                  setSelected(existing.id);
+                  copyPicker.current?.focus();
+                }}
+              >
+                Review existing copy
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant={existing ? "ghost" : "primary"}
+              disabled={!valid}
+              onClick={prepare}
+            >
               <Scissors size={13} />
-              Prepare copy
+              {existing ? "Prepare another copy" : "Prepare copy"}
             </Button>
           </div>
         </details>
@@ -167,6 +213,7 @@ export function ClipPreparation({
           <label className="block space-y-1">
             <span>Playback copies · {cuts.length}</span>
             <select
+              ref={copyPicker}
               aria-label="Playback copy"
               className={field}
               value={cut.id}
@@ -234,10 +281,15 @@ function CutReview({
   usePrivatePlayer(player, stream);
   useLayoutEffect(() => {
     const node = player.current;
+    if (!node) return;
+    const stopMeasuring = measurePreview(node, stream);
     const source = original.current;
-    const stop = () => node?.pause();
+    const stop = () => node.pause();
     source?.addEventListener("play", stop);
-    return () => source?.removeEventListener("play", stop);
+    return () => {
+      stopMeasuring();
+      source?.removeEventListener("play", stop);
+    };
   }, [original, stream]);
   const controls = {
     controls: true,

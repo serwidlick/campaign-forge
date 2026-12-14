@@ -35,8 +35,62 @@ enum StatusCode {
 struct Capabilities {
     audio: bool,
     video: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    avc_main31: bool,
     #[serde(default)]
     reduced_motion: bool,
+}
+
+impl Capabilities {
+    // A delayed poll may overlap a new probe. Only send tracks both
+    // support, without dropping audio for an unrelated video change.
+    fn common(self, other: Self) -> Self {
+        Self {
+            audio: self.audio && other.audio,
+            video: self.video && other.video,
+            avc_main31: self.avc_main31 && other.avc_main31,
+            reduced_motion: self.reduced_motion || other.reduced_motion,
+        }
+    }
+
+    fn supports_video(self, mime: &str) -> bool {
+        !self.reduced_motion
+            && match mime {
+                r#"video/mp4; codecs="avc1.42C028""# => self.video,
+                r#"video/mp4; codecs="avc1.4D401F""# => self.avc_main31,
+                _ => false,
+            }
+    }
+}
+
+#[test]
+fn a_receiver_must_advertise_the_requested_avc_profile() {
+    let baseline = r#"video/mp4; codecs="avc1.42C028""#;
+    let main = r#"video/mp4; codecs="avc1.4D401F""#;
+    let legacy = json!({"audio": true, "video": true, "reducedMotion": false});
+    let caps: Capabilities = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(json!(caps), legacy);
+    assert!(caps.supports_video(baseline));
+    assert!(!caps.supports_video(main));
+    let new_probe = Capabilities {
+        audio: true,
+        avc_main31: true,
+        ..Default::default()
+    };
+    let common = caps.common(new_probe);
+    assert!(common.audio);
+    assert!(!common.supports_video(baseline));
+    assert!(!common.supports_video(main));
+    let mut caps: Capabilities =
+        serde_json::from_value(json!({"audio": false, "video": false, "avcMain31": true})).unwrap();
+    assert!(caps.supports_video(main));
+    assert!(!caps.supports_video(baseline));
+    assert!(!caps.supports_video(r#"video/mp4; codecs="avc1.4D4028""#));
+    caps.video = true;
+    caps.reduced_motion = true;
+    assert!(!new_probe.common(caps).supports_video(main));
+    assert!(!caps.supports_video(baseline));
+    assert!(!caps.supports_video(main));
 }
 
 #[derive(Deserialize)]
@@ -212,6 +266,9 @@ impl Playback {
             let report = receipt.and_then(|r| r.pending.as_ref());
             p.program
                 .observe(report, p.program.status != StatusCode::Ready);
+            if !p.program.compatible(self.capabilities.unwrap_or_default()) {
+                p.program.interrupt(StatusCode::Interrupted);
+            }
         }
         if let Some(p) = &mut self.current {
             let switching = receipt.and_then(|r| r.pending.as_ref()).is_some_and(|r| {
@@ -252,26 +309,37 @@ impl Playback {
         if frame.get("soundTest").is_some() {
             frame["calibration"] = json!(self.calibration);
         }
-        if self.capabilities.is_none() || (self.current.is_none() && self.pending.is_none()) {
+        // A delayed poll must not inherit another receiver's profile probe.
+        let (Some(receipt), Some(latest)) = (receipt, self.capabilities) else {
             return;
-        }
-        if let Some(p) = &mut self.current {
-            p.issued = true;
-        }
-        if let Some(p) = &mut self.pending {
-            p.program.issued = true;
+        };
+        let caps = latest.common(receipt.capabilities);
+        if self.current.is_none() && self.pending.is_none() {
+            return;
         }
         // The receiver already holds the immutable segment index for the
         // reported sequence. Don't rebuild or send it every poll.
-        let manifest = |p: &Program, report: Option<&Report>| {
+        let manifest = |p: &mut Program, report: Option<&Report>| {
+            if p.interrupted || p.voices.is_empty() || !p.compatible(caps) {
+                return None;
+            }
+            p.issued = true;
             let known = report.is_some_and(|r| r.id == p.id && r.seq == p.seq);
-            p.manifest(self.calibration, !known)
+            Some(p.manifest(self.calibration, !known))
         };
+        let current = self
+            .current
+            .as_mut()
+            .and_then(|p| manifest(p, receipt.current.as_ref()));
+        let pending = self
+            .pending
+            .as_mut()
+            .and_then(|p| manifest(&mut p.program, receipt.pending.as_ref()));
         frame["playback"] = json!({
             "nowMs":clock(),
-            "current":self.current.as_ref().filter(|p|!p.interrupted).map(|p|manifest(p,receipt.and_then(|r|r.current.as_ref()))),
-            "pending":self.pending.as_ref().filter(|p|!p.program.voices.is_empty()).map(|p|manifest(&p.program,receipt.and_then(|r|r.pending.as_ref()))),
-            "tailId":self.tail.as_ref().filter(|(_,until)|clock()<*until).map(|(p,_)|&p.id),
+            "current":current,
+            "pending":pending,
+            "tailId":self.tail.as_ref().filter(|(p,until)|clock()<*until && p.compatible(caps)).map(|(p,_)|&p.id),
         });
         if let Some(held) = held
             && now < held.until
@@ -279,13 +347,15 @@ impl Playback {
                 .held_video
                 .as_ref()
                 .is_some_and(|h| Arc::ptr_eq(h, held))
-            && self.current.as_ref().is_some_and(|p| !p.interrupted)
+            && current.is_some()
+            && held.program.compatible(caps)
         {
             frame["playback"]["holdVideoId"] = json!(held.program.id);
         }
     }
 
     fn find(&self, id: &str) -> Option<&Program> {
+        let caps = self.capabilities?;
         self.current
             .iter()
             .chain(self.pending.iter().map(|p| &p.program))
@@ -295,7 +365,7 @@ impl Playback {
                     .filter(|(_, until)| clock() < *until)
                     .map(|(p, _)| p),
             )
-            .find(|p| p.id == id && !p.interrupted)
+            .find(|p| p.id == id && !p.interrupted && p.compatible(caps))
     }
 }
 
@@ -383,7 +453,7 @@ impl Plan {
                 return Err(format!("Reconnect Screen {} before showing media.", i + 1));
             }
             for v in self.for_slot(i) {
-                if v.visual && (!caps.video || caps.reduced_motion) {
+                if v.visual && !caps.supports_video(&v.stream.mime) {
                     return Err(format!(
                         "Screen {} needs a still poster. Review the first frame or choose another display.",
                         i + 1

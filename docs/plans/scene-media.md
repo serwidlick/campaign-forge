@@ -93,6 +93,8 @@ Prepare playback files on the host before Preview. Evaluate local FFmpeg and ffp
 
 For late video cuts, FFmpeg seeks close to the selected start and trims on the original timeline. Audio still decodes from the beginning because seeking can change the decoded samples. After preparation, the library waits for the new copy to load before offering approval.
 
+The [long-video performance plan](scene-media-performance.md) covers faster review of existing copies, playback timing, conversion and the privacy decision required before reusing compressed streams.
+
 Bind each approval to the source digest, cut, selected streams and digest of the prepared output. Have the GM review that output. Verify the approved segments on delivery through [share.rs](../../src-tauri/src/table/share.rs). Keep conversion and full-file hashing outside the [five-second Show and four-second polling paths](../../src-tauri/src/table/server/screen.rs). Invalidate dependent approvals when the source or prepared bytes change.
 
 **Pass when** duplicate imports offer reuse, cancellation leaves no usable partial file and moving or restoring the campaign preserves IDs. Reassemble the delivered segments and compare their digest with the approved output. Inspect test files for markers outside the trim, an excluded voice track and private metadata. None may reach the receiver.

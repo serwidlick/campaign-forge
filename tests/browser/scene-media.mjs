@@ -129,20 +129,80 @@ async function checkYouTubeImport({ page, open, button }) {
   );
 }
 
+async function checkPreparationStage(page, dialog, percent, label) {
+  await page.evaluate((n) => window.preparationProgress(n), percent);
+  await dialog.getByText(label, { exact: true }).waitFor();
+}
+
 async function checkMediaRefresh({ page, open, button }) {
   await open(1280, "media");
   const dialog = page.getByRole("dialog", { name: "Media" });
   await button("Media · 1").click();
-  await page.evaluate(() => window.pickedFiles.push("river.mp3"));
+  await page.evaluate(() => {
+    window.pickedFiles.push("river.mp3");
+    window.holdPreparation = true;
+  });
   await button("Import files", dialog).click();
   await button("Prepare copy", dialog).click();
+  await dialog.getByText("Checking original…").waitFor();
+  await dialog.getByText(/\d+:\d\d elapsed/).waitFor();
+  await checkPreparationStage(page, dialog, 35, "Encoding audio…");
+  await checkPreparationStage(page, dialog, 95, "Checking audio…");
+  await checkPreparationStage(page, dialog, 99, "Saving playback copy…");
+  await page.evaluate(() => {
+    window.holdPreparation = false;
+    window.finishPreparation();
+  });
   const review = dialog.getByLabel("Review prepared audio");
-  await review.evaluate(async (el) => {
+  // A GM can spend any amount of time reading the controls after preload.
+  // Metadata must be measured before Play and startup only after that click.
+  await page.waitForFunction(
+    () =>
+      performance.getEntriesByName("Playback preview metadata · audio").length,
+  );
+  const timings = await review.evaluate(async (el) => {
+    const starts = () =>
+      performance.getEntriesByName("Playback preview start · audio");
+    const metadata = performance.getEntriesByName(
+      "Playback preview metadata · audio",
+    )[0];
+    const before = starts().length;
     el.muted = true;
+    const clicked = performance.now();
     await el.play();
+    const entry = starts()[0];
+    // Playing can fire again after a seek or a cancelled attempt.
+    el.dispatchEvent(new Event("playing"));
+    el.dispatchEvent(new Event("play"));
+    el.dispatchEvent(new Event("pause"));
+    el.dispatchEvent(new Event("playing"));
+    return {
+      stages: performance.getEntriesByName("Playback preparation")[0]?.detail,
+      before,
+      clicked,
+      metadata: metadata.toJSON(),
+      startup: entry?.toJSON(),
+      unchanged: starts().length === 1 && starts()[0] === entry,
+    };
   });
   const approve = button("Approve for screens", dialog);
   assert.ok(await approve.isEnabled());
+  await dialog.getByText(/Playback copy ready for review · /).waitFor();
+  assert.deepEqual(Object.keys(timings.stages), [
+    "Checking original",
+    "Encoding audio",
+    "Checking audio",
+    "Saving playback copy",
+  ]);
+  assert.ok(Object.values(timings.stages).every((ms) => ms >= 0));
+  assert.equal(timings.before, 0);
+  assert.ok(timings.metadata.duration >= 0);
+  assert.ok(
+    timings.metadata.startTime + timings.metadata.duration <= timings.clicked,
+  );
+  assert.ok(timings.startup.startTime >= timings.clicked);
+  assert.ok(timings.startup.duration >= 0);
+  assert.ok(timings.unchanged);
   const copies = dialog.getByLabel("Playback copy");
   const previous = await copies.inputValue();
   await dialog.getByText("Prepare a playback copy", { exact: true }).click();
@@ -154,10 +214,40 @@ async function checkMediaRefresh({ page, open, button }) {
   assert.equal(await approve.count(), 0);
   assert.equal(await review.count(), 0);
   await button("Refresh media", dialog).waitFor();
-  await page.evaluate(() => window.finishList());
+  await page.evaluate(() => {
+    // An edited record may still have intact files. Its stale approval
+    // must not hide a valid match later in the list.
+    const cuts = window.clips.find((c) => c.id === "river").cuts;
+    cuts.unshift({
+      ...cuts[0],
+      id: crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+      previousApproval: true,
+      approved: false,
+    });
+    window.finishList();
+  });
   await review.waitFor();
   assert.notEqual(await copies.inputValue(), previous);
   assert.ok(await approve.isDisabled());
+  // Returning to the previous range should select its copy immediately.
+  // The helper must not run again or approve anything on the GM's behalf.
+  await dialog.getByText("Prepare a playback copy", { exact: true }).click();
+  await dialog.getByLabel("Start in seconds").fill("0");
+  await button("Review existing copy", dialog).click();
+  assert.equal(await copies.inputValue(), previous);
+  assert.equal(await copies.locator("option").count(), 3);
+  assert.ok(await approve.isDisabled());
+  await button("Prepare another copy", dialog).click();
+  await copies.locator("option").nth(3).waitFor({ state: "attached" });
+  assert.notEqual(await copies.inputValue(), previous);
+  assert.ok(await approve.isDisabled());
+  assert.equal(
+    await page.evaluate(
+      () => performance.getEntriesByName("Playback preparation").length,
+    ),
+    1,
+  );
   await button("Close", dialog).click();
 
   // A background job finishing during scene navigation must not invalidate
@@ -218,10 +308,14 @@ async function checkBackgroundMedia({ page, open, button }) {
   await dialog.getByLabel("Start in seconds").fill("900");
   await dialog.getByLabel("Soundtrack").selectOption("1");
   await button("Prepare copy", dialog).click();
-  await dialog.getByText("Preparing playback copy…").waitFor();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 10, "Encoding audio…");
+  await checkPreparationStage(page, dialog, 26, "Checking audio…");
+  await checkPreparationStage(page, dialog, 30, "Encoding video…");
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing while importing");
-  await button("Preparing · 35%").click();
+  await button("Preparing · 30%").click();
+  await checkPreparationStage(page, dialog, 95, "Checking video…");
   await button("Cancel preparation", dialog).click();
   await dialog.getByText("Preparation cancelled").waitFor();
   assert.equal(await dialog.getByLabel("Playback copy").count(), 0);
@@ -231,13 +325,32 @@ async function checkBackgroundMedia({ page, open, button }) {
   );
   assert.equal(await dialog.getByLabel("Start in seconds").inputValue(), "900");
   assert.equal(await dialog.getByLabel("Soundtrack").inputValue(), "1");
+  await dialog.getByLabel("Soundtrack").selectOption("-1");
   await button("Prepare copy", dialog).click();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 10, "Encoding video…");
+  await checkPreparationStage(page, dialog, 98, "Creating poster…");
+  await checkPreparationStage(page, dialog, 99, "Saving playback copy…");
   await button("Run in background", dialog).click();
   await title.fill("Editing during preparation");
   await page.evaluate(() => window.finishPreparation());
   await button("Media · Copy ready").click();
   await dialog.getByLabel("Review prepared video").waitFor();
   assert.ok(await button("Approve for screens", dialog).isDisabled());
+  await dialog.getByText("Prepare a playback copy", { exact: true }).click();
+  await button("Review existing copy", dialog).waitFor();
+  await dialog.getByLabel("Soundtrack").selectOption("1");
+  await button("Prepare copy", dialog).waitFor();
+  assert.equal(await button("Review existing copy", dialog).count(), 0);
+  await dialog.getByLabel("Soundtrack").selectOption("-1");
+  await button("Review existing copy", dialog).waitFor();
+  await page.evaluate(() => {
+    window.clips.find((c) => c.id === "three-hours").cuts[0].status = "changed";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await dialog.getByText(/The original or prepared copy changed/).waitFor();
+  assert.equal(await button("Review existing copy", dialog).count(), 0);
+  assert.ok(await button("Prepare copy", dialog).isEnabled());
   await button("Close", dialog).click();
   assert.equal(await title.inputValue(), "Editing during preparation");
 

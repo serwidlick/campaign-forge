@@ -9,6 +9,7 @@ import {
 import {
   fragmentAt,
   fragmentQueue,
+  openStream,
 } from "../src-tauri/web/screen-media-stream.js";
 
 const program = { startMs: 1000, positionMs: 0, delayMs: 30 };
@@ -86,6 +87,139 @@ test("fragment boundaries skip init and choose the keyframe at or before a seek"
     [-1, 0, 1002, 1003, 2040, 2070, 3300].map((t) => fragmentAt(times, t)),
     [1, 1, 1, 2, 2, 3, 4],
   );
+});
+
+test("clock corrections and buffered rewinds keep useful transfers, missing groups take priority", async () => {
+  const track = { times: [0, 1000, 2000, 4500, 5500], durationMs: 6500 };
+  const requests = [];
+  const buffer = new EventTarget();
+  buffer.buffered = { length: 0 };
+  buffer.appendBuffer = (index) => {
+    if (index)
+      buffer.buffered = {
+        length: 1,
+        start: () => 1,
+        end: () => track.times[index] / 1000,
+      };
+    queueMicrotask(() => buffer.dispatchEvent(new Event("updateend")));
+  };
+  const window = {
+    AbortController,
+    document: {
+      createElement: () => Object.assign(new EventTarget(), { pause() {} }),
+    },
+    MediaSource: class extends EventTarget {
+      addSourceBuffer() {
+        return buffer;
+      }
+    },
+    URL: {
+      createObjectURL(media) {
+        queueMicrotask(() => media.dispatchEvent(new Event("sourceopen")));
+        return "blob:test";
+      },
+    },
+  };
+  const request = async (index, signal) => {
+    requests.push({ index, signal });
+    // Complete init and groups 2–3. Hold later requests until cancelled.
+    if (index === 1 || index === 4)
+      await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    return index;
+  };
+  const stream = openStream(window, track, request, () =>
+    assert.fail("stream error"),
+  );
+  const indices = () => requests.map((r) => r.index);
+  stream.seek(1010);
+  await setImmediate();
+  stream.seek(2010);
+  assert.deepEqual(indices(), [0, 2, 3, 4]);
+  const fourth = requests.at(-1).signal;
+  stream.seek(1985); // 25 ms correction puts group 4 just outside prefetch.
+  assert.equal(fourth.aborted, false);
+  stream.seek(2050);
+  stream.seek(1200, { rate: 2 }); // Resident through 4500 ms, group 4 still useful.
+  assert.equal(fourth.aborted, false);
+  assert.deepEqual(indices(), [0, 2, 3, 4]);
+  stream.seek(850, { rate: 2 }); // Group 1 is missing, even with 4 in range.
+  assert.equal(fourth.aborted, true);
+  assert.deepEqual(indices(), [0, 2, 3, 4, 1]);
+  stream.freeze();
+});
+
+test("an AVC Main probe never changes the legacy Baseline capability", () => {
+  function report(codec) {
+    const button = new EventTarget();
+    const receiver = createPlayback({
+      document: { getElementById: () => button },
+      clearTimeout,
+      URL: { createObjectURL() {} },
+      MediaSource: {
+        isTypeSupported: (mime) => mime === 'video/mp4; codecs="' + codec + '"',
+      },
+    });
+    const result = receiver.report();
+    receiver.dispose();
+    return result;
+  }
+  const baseline = report("avc1.42C028");
+  assert.equal(baseline.video, true);
+  assert.equal("avcMain31" in baseline, false);
+  const main = report("avc1.4D401F");
+  assert.equal(main.video, false);
+  assert.equal(main.avcMain31, true);
+  assert.equal(report("avc1.4D4028"), undefined);
+});
+
+test("a shorter picture holds without moving the Show clock, audio fades or loop", () => {
+  const durationMs = 7_628_615;
+  const film = {
+    durationMs,
+    video: { end: "hold", posterMs: 900 },
+    lastSampleMs: 7_628_520,
+    mediaEndMs: 7_628_554,
+  };
+  const audio = { durationMs, lastSampleMs: 7_628_592, fadeOutMs: 100 };
+  const at = (positionMs, track) =>
+    trackPosition({ positionMs, startMs: 0, paused: true }, track, 8000);
+  assert.equal(at(durationMs - 100, film).holdFrame, false);
+  const held = at(durationMs - 40, film);
+  assert.equal(held.at, film.lastSampleMs);
+  assert.equal(held.holdFrame, true);
+  assert.equal(held.finished, false);
+  assert.equal(at(durationMs - 40, audio).at, durationMs - 40);
+  assert.equal(at(durationMs - 10, audio).gain, 0.1);
+  assert.equal(at(durationMs, film).finished, true);
+  assert.equal(at(durationMs, { ...film, loop: true }).at, 0);
+  assert.equal(at(durationMs, { ...audio, loop: true }).at, 0);
+  const fast = { ...film, rate: 2, loop: true };
+  assert.equal(at((durationMs - 5) / 2, fast).at, film.lastSampleMs);
+  assert.equal(at((durationMs + 5) / 2, fast).at, 5);
+  assert.equal(
+    at(durationMs, { ...audio, lastSampleMs: durationMs + 8 }).at,
+    durationMs - 1,
+  );
+  for (const lastSampleMs of [null, undefined, -1, "0", NaN]) {
+    assert.equal(at(durationMs, { ...film, lastSampleMs }).at, durationMs - 20);
+  }
+});
+
+test("a seek past shorter audio stays silent until the shared clock wraps", () => {
+  const audio = {
+    durationMs: 10000,
+    lastSampleMs: 2006,
+    mediaEndMs: 2022,
+    loop: true,
+  };
+  const at = (positionMs) =>
+    trackPosition({ positionMs, startMs: 0 }, audio, 0);
+  assert.equal(at(2021).audioEnded, false);
+  assert.equal(at(2022).audioEnded, true);
+  assert.equal(at(8000).audioEnded, true);
+  assert.equal(at(8000).finished, false);
+  assert.equal(at(10000).audioEnded, false);
+  assert.equal(at(10000).at, 0);
 });
 
 const fragment = (bytes = Uint8Array.of(9), headers = {}) =>

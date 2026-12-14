@@ -117,10 +117,12 @@ Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. Th
 
 ### Prepare a playback copy
 
+You can play an original privately as soon as you import it. For screens, Campaign Forge makes a seekable copy of just the selected range. It removes private metadata, keeps picture and sound separate and encodes H.264 Baseline for the screen player. Even an H.264 download can need conversion. Shorter selections take less time to prepare.
+
 Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.
 
 1. In **Media**, select the original and expand **Prepare a playback copy**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours.
-2. For MP4, choose **Silent video** or one soundtrack. Choose **Prepare copy** and wait for conversion. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
+2. For MP4, choose **Silent video** or one soundtrack. If the range and sound match an existing copy, choose **Review existing copy** to skip conversion. Otherwise choose **Prepare copy**. Media shows which track is being encoded or checked. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
 3. Play the prepared copy. If it has a soundtrack, check **Picture** and **Sound** separately. Check the cut boundaries and everything visible or audible, including areas you intend to cover with a map or caption. A TV can receive the background on its own.
 4. Choose **Approve for screens**. This makes the reviewed copy available in the scene editor. It stays off the TVs until you show a scene.
 

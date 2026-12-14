@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(all(test, desktop))]
+mod eligibility;
 #[cfg(desktop)]
 mod ffmpeg_progress;
 mod fragments;

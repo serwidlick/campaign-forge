@@ -1,5 +1,6 @@
 //! Real loopback polls and transfers. The normal suite uses a tiny indexed
-//! fixture. The opt-in FFmpeg case compares every byte to the GM's preview.
+//! fixture. The opt-in FFmpeg case compares every init and media byte to
+//! the GM's preview, excluding only its virtual desktop seek table.
 use super::*;
 use crate::storage::scenes::{self, clips};
 use uuid::Uuid;
@@ -338,6 +339,34 @@ async fn regrouping_music_continues_only_a_shared_position() {
 }
 
 #[tokio::test]
+async fn audio_survives_an_unrelated_video_probe_but_stops_when_support_is_lost() {
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let (id, cut, _) = clips::test_playback_clip(&state);
+    let scene = save_mix(&state, &id, &cut);
+    let tv = connect(&table, 1).await;
+    let active = begin(&table, &tv, &scene, 1).await;
+    for audio in [true, false] {
+        let input = json!({"pages":1,"dimensions":[1280,720],
+            "playback":{"audio":audio,"video":false,"avcMain31":true,
+            "current":report(&active, "playing")}});
+        let frame = read(request(&table.http, &table.origin, "poll", &tv, input).await).await;
+        assert_eq!(frame["playback"]["current"].is_object(), audio);
+        assert_eq!(
+            fetch(&table, &tv, &active, 1).await.status().is_success(),
+            audio
+        );
+    }
+    let status = command(&table.served, json!({"action":"status","target":1}))
+        .await
+        .unwrap();
+    assert_eq!(status["playback"]["interrupted"], true);
+    let retry = poll(&table, &tv, report(&active, "playing"), Value::Null).await;
+    assert!(retry["playback"]["current"].is_null());
+    table.close().await;
+}
+
+#[tokio::test]
 async fn interrupted_while_adjusting_a_speaker_requires_a_deliberate_retry() {
     let table = plain_table().await;
     let host = &table.served;
@@ -535,12 +564,27 @@ async fn prepared_audio_over_the_lan_matches_the_reviewed_bytes() {
     let scene = save_mix(&state, id, cut_id);
     let token = connect(&table, 1).await;
     let active = begin(&table, &token, &scene, 1).await;
-    let mut received = vec![];
-    for index in 0..=active["tracks"][0]["times"].as_array().unwrap().len() {
+    let track = &active["tracks"][0];
+    let parts = track["times"].as_array().unwrap().len();
+    assert!(track["lastSampleMs"].as_u64().unwrap() < track["mediaEndMs"].as_u64().unwrap());
+    let mut cursor = 0;
+    for index in 0..=parts {
         let response = fetch(&table, &token, &active, index).await;
         assert_eq!(response.status(), StatusCode::OK);
-        received.extend_from_slice(&response.bytes().await.unwrap());
+        let data = response.bytes().await.unwrap();
+        assert_eq!(&data[4..8], if index == 0 { b"ftyp" } else { b"moof" });
+        assert!(data[..] == expected[cursor..cursor + data.len()]);
+        cursor += data.len();
+        if index == 0 {
+            let index_len = 32 + 12 * parts;
+            assert_eq!(
+                expected[cursor..cursor + 4],
+                (index_len as u32).to_be_bytes()
+            );
+            assert_eq!(&expected[cursor + 4..cursor + 8], b"sidx");
+            cursor += index_len;
+        }
     }
-    assert!(received == expected);
+    assert_eq!(cursor, expected.len());
     table.close().await;
 }
