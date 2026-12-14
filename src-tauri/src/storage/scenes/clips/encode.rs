@@ -1,6 +1,6 @@
-//! Desktop preparation runs before the GM reviews any output. FFmpeg receives
-//! an immutable, checked local snapshot and a fixed demuxer. Only the selected
-//! stream is decoded and re-encoded. No input packet, chapter or tag is copied.
+//! FFmpeg receives an immutable, checked local snapshot and a fixed demuxer.
+//! Only the selected stream is decoded and re-encoded. No input packet,
+//! chapter or tag is copied.
 use super::prepared::{Files, Fingerprint, Mode, Output, Record, Spec};
 use super::*;
 use std::ops::Range;
@@ -352,23 +352,28 @@ pub(crate) fn prepare_with_progress(
     } else {
         (None, None)
     };
-    let record = Record {
-        spec: Spec {
-            version: 1,
-            id: cut_id.clone(),
-            clip_id: id.to_owned(),
-            source,
-            start_ms,
-            end_ms,
-            audio_track,
-            video,
-            audio,
-            poster,
-        },
-        approval: None,
-        nonce: Uuid::new_v4().to_string(),
-        extra: yaml::Mapping::new(),
-    };
+    // A sync client can replace the original while FFmpeg reads the snapshot,
+    // even preserving its timestamp. Check the bytes outside the campaign lock.
+    let current = stamp(&item.path)?.ok_or(CONFLICT)?;
+    if current != (source.size, source.modified_ns)
+        || !state
+            .clip_checks
+            .verify(&item.path, &item.path, &source, current, || check(98))?
+    {
+        return Err("The original changed. Relink it or import a new file.".into());
+    }
+    let record = Record::for_screens(Spec {
+        version: 1,
+        id: cut_id.clone(),
+        clip_id: id.to_owned(),
+        source,
+        start_ms,
+        end_ms,
+        audio_track,
+        video,
+        audio,
+        poster,
+    })?;
     let text = document(&record, "")?;
     check(99)?;
     change(state, &root, campaign_id, || {
@@ -394,17 +399,13 @@ pub(crate) fn approve(
     approved: bool,
 ) -> Result<(), String> {
     let root = desktop::campaign(state, campaign_id)?;
-    let item = media::original(&root, id)?;
     if approved {
-        let reviewed = prepared::load(state, &root, &item, cut_id, Mode::Verify)?;
-        if reviewed.cut.revision != expected || reviewed.cut.status != "ready" {
+        // Older private copies and revoked copies may have changed on disk.
+        // Verify the bytes outside the campaign lock before restoring access.
+        let item = media::original(&root, id)?;
+        let verified = prepared::load(state, &root, &item, cut_id, Mode::Verify)?;
+        if verified.cut.revision != expected || verified.cut.status != "ready" {
             return Err(CONFLICT.into());
-        }
-        if !state
-            .clip_checks
-            .reviewed(&reviewed.files.record, &reviewed.cut)?
-        {
-            return Err("Preview each prepared output before approving the playback copy.".into());
         }
     }
     change(state, &root, campaign_id, || {
@@ -413,18 +414,24 @@ pub(crate) fn approve(
         if data.cut.revision != expected || (approved && data.cut.status != "ready") {
             return Err(CONFLICT.into());
         }
-        data.record.nonce = Uuid::new_v4().to_string();
-        data.record.approval = if approved {
-            Some(data.record.binding()?)
-        } else {
-            None
-        };
+        if approved {
+            data.record.nonce = Uuid::new_v4().to_string();
+            data.record.approval = Some(data.record.binding()?);
+            data.record.revoked_binding = None;
+        } else if let Some(binding) = data.record.approval.take() {
+            data.record.revoked_binding = Some(binding);
+        }
         // Preserve handwritten notes and unknown fields at every depth.
         let (header, body) =
             frontmatter::split(std::str::from_utf8(&data.raw).map_err(error)?).ok_or(CONFLICT)?;
         let mut header: yaml::Value = yaml::from_str(header).map_err(error)?;
         header["nonce"] = data.record.nonce.into();
         header["approval"] = yaml::to_value(data.record.approval).map_err(error)?;
+        if let Some(binding) = data.record.revoked_binding {
+            header["revokedBinding"] = binding.into();
+        } else if let Some(fields) = header.as_mapping_mut() {
+            fields.remove("revokedBinding");
+        }
         let text = document(&header, body)?;
         write(
             &data.files.record,

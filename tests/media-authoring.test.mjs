@@ -20,6 +20,9 @@ const {
 } = await loadModule("/src/features/scenes/model.ts");
 const { newTrack, trackCut, replaceTake, availableTakes, mixDefaults } =
   await loadModule("/src/features/scenes/media-model.ts");
+const { singleScreenRoute } = await loadModule(
+  "/src/features/scenes/playback-routing.ts",
+);
 
 const cut = {
   id: "cut",
@@ -49,6 +52,44 @@ const saved = {
 const music = newTrack({ clip, cut }, "music");
 const movie = newTrack({ clip, cut }, "video", true);
 const mixed = { ...saved, tracks: [music, movie], version: 3 };
+
+test("direct screen preview needs compatible playback and respects excluded tracks", () => {
+  const caps = { audio: true, video: true, reducedMotion: false };
+  const screen = { target: 1, mediaCapabilities: caps };
+  const defaults = { audioTarget: 0, tracks: {}, poster: false };
+  assert.deepEqual(singleScreenRoute(mixed, screen), defaults);
+  const still = { ...defaults, poster: true };
+  assert.deepEqual(singleScreenRoute(mixed, screen, still), still);
+  assert.deepEqual(
+    singleScreenRoute({ ...mixed, tracks: [movie] }, { target: 1 }, still),
+    still,
+  );
+  for (const change of [
+    { video: false },
+    { audio: false },
+    { reducedMotion: true },
+  ]) {
+    assert.equal(
+      singleScreenRoute(mixed, {
+        ...screen,
+        mediaCapabilities: { ...caps, ...change },
+      }),
+      undefined,
+    );
+  }
+  assert.equal(singleScreenRoute(mixed, { target: 1 }), undefined);
+  assert.equal(
+    singleScreenRoute(mixed, screen, {
+      ...defaults,
+      tracks: { [music.id]: [] },
+    }),
+    undefined,
+  );
+  assert.deepEqual(
+    singleScreenRoute(mixed, screen, { ...defaults, tracks: { old: [] } }),
+    defaults,
+  );
+});
 
 test("adding or adjusting audio is a reversible private edit, independent of pictures", () => {
   const start = openDraft(saved);

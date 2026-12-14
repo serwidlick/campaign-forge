@@ -117,7 +117,7 @@ export function TrackInspector({
         <p className="text-ink-300">{cutLabel(cut)}</p>
       ) : (
         <p className="text-amber-200">
-          This copy is missing or unapproved. Relink or review it in Media.
+          This copy is missing or private. Relink or enable it in Media.
         </p>
       )}
       {!linked && (

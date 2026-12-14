@@ -8,7 +8,9 @@ import {
   kinds,
   newTrack,
   replaceTake,
+  type Take,
 } from "./media-model";
+import type { RenderMedia } from "./MediaLibrary";
 import { type Library, type SceneTrack } from "./model";
 import { SceneDialog } from "./SceneDialog";
 import { choice, field } from "./scene-style";
@@ -26,12 +28,29 @@ export function TrackPicker({
   replace?: SceneTrack;
   choose: (track: SceneTrack) => void;
   close: () => void;
-  media: () => void;
+  media: RenderMedia;
 }) {
   const [kind, setKind] = useState<SceneTrack["kind"]>(
     replace?.kind ?? (video ? "video" : "music"),
   );
   const [query, setQuery] = useState("");
+  const [mediaOpen, setMediaOpen] = useState(false);
+  function chooseTake(take: Take) {
+    choose(replace ? replaceTake(replace, take) : newTrack(take, kind, video));
+  }
+  if (mediaOpen)
+    return media({
+      close: () => setMediaOpen(false),
+      picker: {
+        video,
+        label: replace
+          ? "Replace track"
+          : video
+            ? "Add video"
+            : "Add " + kinds[kind].toLowerCase(),
+        choose: chooseTake,
+      },
+    });
   const takes = availableTakes(library, video).filter(({ clip }) =>
     clip.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -65,7 +84,7 @@ export function TrackPicker({
           ? "The video sits behind the other layers. Make sure the entire clip is safe to see without anything covering it. Sound starts off."
           : kind === "effect"
             ? "Trigger this effect from the live soundboard."
-            : "Choose an approved copy. Only the sound from a video is used."}
+            : "Choose a recording or use the sound from a video."}
       </p>
       <input
         type="search"
@@ -81,13 +100,7 @@ export function TrackPicker({
           <button
             key={take.cut.id}
             className="flex w-full items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 hover:bg-ink-800"
-            onClick={() => {
-              choose(
-                replace
-                  ? replaceTake(replace, take)
-                  : newTrack(take, kind, video),
-              );
-            }}
+            onClick={() => chooseTake(take)}
           >
             {video ? <Film size={16} /> : <Music2 size={16} />}
             <span className="min-w-0 flex-1">
@@ -105,9 +118,9 @@ export function TrackPicker({
           <div className="p-4 text-center text-xs text-ink-300">
             {query
               ? "No matches"
-              : "Prepare and approve a " +
-                (video ? "video" : "sound") +
-                " copy in Media first."}
+              : video
+                ? "Prepare a video in Media to use it here."
+                : "Prepare a recording in Media to use it here."}
           </div>
         )}
       </div>
@@ -115,7 +128,7 @@ export function TrackPicker({
         variant="ghost"
         size="sm"
         className="border border-ink-700"
-        onClick={media}
+        onClick={() => setMediaOpen(true)}
       >
         Open Media
       </Button>

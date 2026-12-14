@@ -6,6 +6,7 @@ import {
   Play,
   Radio,
   ScanEye,
+  Settings2,
   Square,
 } from "lucide-react";
 import {
@@ -27,8 +28,14 @@ import {
 import { errorMessage } from "@/lib/tauri";
 import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
-import { hasSceneOutput, type Library, type Scene } from "./model";
+import {
+  hasSceneOutput,
+  visibleVideo,
+  type Library,
+  type Scene,
+} from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
+import { singleScreenRoute } from "./playback-routing";
 import { Audition, MediaPreview } from "./MediaPreview";
 import { LiveTools } from "./LiveTools";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
@@ -136,9 +143,12 @@ function Output({
   const [routingFor, setRoutingFor] = useState<{
     scene: Scene;
     audience: string;
+    initial: PlaybackRouting;
+    previewProof?: string;
   }>();
   const [lastRoute, setLastRoute] = useState<{
     audience: string;
+    videoId?: string;
     route: PlaybackRouting;
   }>();
   const audience = JSON.stringify([
@@ -163,6 +173,8 @@ function Output({
     (!canSend ||
       uncertain ||
       offline ||
+      (routingFor.previewProof &&
+        routingFor.previewProof !== approved?.proof) ||
       routingFor.audience !== audience ||
       routingFor.scene !== scene)
   )
@@ -205,7 +217,28 @@ function Output({
     setFade(false);
     setLiveError("");
     if (!asPages && canSend && media) {
-      setRoutingFor({ scene, audience });
+      const previous =
+        lastRoute?.audience === audience
+          ? {
+              ...lastRoute.route,
+              poster:
+                lastRoute.route.poster &&
+                !!lastRoute.videoId &&
+                lastRoute.videoId === visibleVideo(scene)?.id,
+            }
+          : undefined;
+      const direct = single && singleScreenRoute(scene, single, previous);
+      if (direct) void request(status, false, direct);
+      else
+        setRoutingFor({
+          scene,
+          audience,
+          initial: previous ?? {
+            poster: false,
+            audioTarget: 0,
+            tracks: {},
+          },
+        });
       return;
     }
     void request(connected && (asPages || canSend) ? status : null, asPages);
@@ -242,7 +275,12 @@ function Output({
       action: "show",
       fade: fade && !pages && targets.every((t) => t.fades),
     });
-    if (next && routing) setLastRoute({ audience, route: routing });
+    if (next && routing)
+      setLastRoute({
+        audience,
+        route: routing,
+        videoId: visibleVideo(scene)?.id,
+      });
     presented(next, !!pages);
   }
 
@@ -563,9 +601,7 @@ function Output({
       {routingFor && canSend && (
         <MediaDestinations
           key={audience}
-          previous={
-            lastRoute?.audience === audience ? lastRoute.route : undefined
-          }
+          initial={routingFor.initial}
           scene={scene}
           targets={targets}
           close={() => setRoutingFor(undefined)}
@@ -651,12 +687,31 @@ function Output({
                     : "Paged handout"
                   : scene.name || "Untitled scene"}
               </h3>
-              {routing && (
-                <RoutingSummary
-                  scene={scene}
-                  targets={targets}
-                  route={routing}
-                />
+              {routing && approved && (
+                <div className="space-y-2">
+                  <RoutingSummary
+                    scene={scene}
+                    targets={targets}
+                    route={routing}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="border border-ink-700"
+                    aria-haspopup="dialog"
+                    disabled={disabled}
+                    onClick={() =>
+                      setRoutingFor({
+                        scene,
+                        audience,
+                        initial: routing,
+                        previewProof: approved.proof,
+                      })
+                    }
+                  >
+                    <Settings2 size={14} /> Playback settings
+                  </Button>
+                </div>
               )}
               {media && !pages && (
                 <Audition

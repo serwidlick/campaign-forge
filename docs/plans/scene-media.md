@@ -31,11 +31,11 @@ Each scene owns its soundtrack, effects and video. The GM prepares the mix once 
 
 ## What belongs where
 
-- **Campaign media library.** Keep one private original per media ID. Several scenes can reuse it. Prepare a separate playback copy for each distinct cut and selection of streams. Record exactly which copy the GM approved.
+- **Campaign media library.** Keep one private original per media ID. Several scenes can reuse it. **Prepare for scenes** creates a playback copy for the chosen cut and streams. Record exactly which files passed the checks.
 - **Saved scene.** Store track IDs, media references, mix defaults, effects, video layers and transitions in the scene's Markdown frontmatter. A duplicate gets fresh scene, layer and track IDs and keeps the same media references.
 - **Live presentation.** The host keeps the selected pairings, playback position, active effects and temporary mixer changes in memory. A single **Show** to multiple screens shares a timeline. Separate Shows of the same saved scene can run independently. Never save TV numbers or device credentials in the scene.
 
-**Follow scene** is the default for every track, including video sound. Selecting one screen sends the scene's sound there. **All screens** sends it to every display reviewed in Preview. A new or replacement TV starts blank. The GM can choose **Sound on one screen** in Preview while showing the picture everywhere. An excluded TV receives no audio bytes. Muting a TV only changes its volume.
+**Follow scene** is the default for every track, including video sound. One compatible screen using these defaults goes straight to private preview, where **Playback settings** can change the route. Multiple screens or incompatible settings open **Playback destinations** first. The GM can choose **Sound on one screen** while showing the picture everywhere. An excluded TV receives no audio bytes. Muting a TV only changes its volume. A new or replacement TV starts blank.
 
 ## Review against the current implementation
 
@@ -91,15 +91,15 @@ Check actual decoding and audible playback on each device. Offer **Enable sound*
 
 Prepare playback files on the host before Preview. Evaluate local FFmpeg and ffprobe packaging, licensing and device support here, independently of the downloader. Remove metadata and unused streams. Cut or re-encode where necessary to exclude out-of-range samples, frames and private pixels. Prepare a silent video copy for destinations excluded from the soundtrack. Keep generated files visible in the campaign folder and show their disk cost.
 
-For late video cuts, FFmpeg seeks close to the selected start and trims on the original timeline. Audio still decodes from the beginning because seeking can change the decoded samples. After preparation, the library waits for the new copy to load before offering approval.
+For late video cuts, FFmpeg seeks close to the selected start and trims on the original timeline. Audio still decodes from the beginning because seeking can change the decoded samples.
 
-Bind each approval to the source digest, cut, selected streams and digest of the prepared output. Have the GM review that output. Verify the approved segments on delivery through [share.rs](../../src-tauri/src/table/share.rs). Keep conversion and full-file hashing outside the [five-second Show and four-second polling paths](../../src-tauri/src/table/server/screen.rs). Invalidate dependent approvals when the source or prepared bytes change.
+On successful preparation, bind approval to the source digest, cut, selected streams and digest of the prepared output. **Preview copy** is optional. An older private or revoked copy stays unavailable until the GM chooses **Enable for scenes** and the files pass verification. Verify each segment on delivery through [share.rs](../../src-tauri/src/table/share.rs). Keep conversion and full-file hashing outside the [five-second Show and four-second polling paths](../../src-tauri/src/table/server/screen.rs). Invalidate dependent approvals when the source or prepared bytes change.
 
-**Pass when** duplicate imports offer reuse, cancellation leaves no usable partial file and moving or restoring the campaign preserves IDs. Reassemble the delivered segments and compare their digest with the approved output. Inspect test files for markers outside the trim, an excluded voice track and private metadata. None may reach the receiver.
+**Pass when** duplicate imports offer reuse, cancellation leaves no usable partial file and moving or restoring the campaign preserves IDs. Add a new copy to a scene without first playing it locally. Revoke it and verify that reopening the library leaves it revoked. Reassemble the delivered segments and compare their digest with the approved output. Inspect test files for markers outside the trim, an excluded voice track and private metadata. None may reach the receiver.
 
 ### 3. Play one scene track on a chosen screen
 
-Add **Audio** to the scene inspector. Start with one track, level, loop, fade in and out, and **Start on Show** or **Manual**. Keep track records separate from the 16 visual layers. Make **Prepare** silent until the GM explicitly auditions the mix locally. Label the preview output. **Next**, editing, undo, save and duplicate leave live playback alone.
+Use **Scenes → Audio** to add tracks and set level, loop, fade in and out, and **Start on Show** or **Manual**. Keep track records separate from the 16 visual layers. Make **Prepare** silent until the GM explicitly auditions the mix locally. Label the preview output. **Next**, editing, undo, save and duplicate leave live playback alone.
 
 Extend the [scene model](../../src/features/scenes/model.ts), [Rust validation](../../src-tauri/src/storage/scenes.rs) and [GM capability negotiation](../../src/lib/tauri.ts) together. Version media scenes, preserve unknown fields and prevent older editors from dropping media on save. Include authored audio in unsaved-change detection, undo, duplication, recovery, preview invalidation and deletion checks. Keep picture comparisons independent of mixer changes.
 
@@ -164,7 +164,7 @@ The [renderer](../../src-tauri/src/table/share/scene/raster.rs) uses an opaque P
 
 ### 8. Evaluate optional YouTube import
 
-The [desktop importer](scene-media-import.md) uses the DisTube fork of ytdl-core for explicitly authorised, single-video imports. See the [GM guide](../playing-at-the-table.md#import-from-youtube) for setup and local alternatives. A download still needs the preparation and approval in step 2.
+The [desktop importer](scene-media-import.md) uses the DisTube fork of ytdl-core for explicitly authorised, single-video imports. See the [GM guide](../playing-at-the-table.md#import-from-youtube) for setup and local alternatives. Use **Prepare for scenes** from step 2 on the downloaded file.
 
 **Pass when** an authorised import plays with the internet disconnected, failed or cancelled downloads leave no library entry and no online request occurs during campaign open, preview, Show or reconnect. Local import must remain usable if the downloader is unavailable.
 

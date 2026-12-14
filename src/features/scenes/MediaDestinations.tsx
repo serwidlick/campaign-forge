@@ -2,23 +2,10 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
 import type { Scene } from "./model";
+import { audible, audioTracks, playbackOptions } from "./playback-routing";
 import { SceneDialog } from "./SceneDialog";
 
 type Props = { scene: Scene; targets: ScreenSummary[] };
-
-function audioTracks(scene: Scene, poster: boolean) {
-  return (
-    scene.tracks?.filter(
-      (t) => !t.video || (t.video.audio && !t.video.hidden && !poster),
-    ) ?? []
-  );
-}
-
-function audible(route: PlaybackRouting, track: string, target: number) {
-  return route.audioTarget
-    ? route.audioTarget === target
-    : (route.tracks[track]?.includes(target) ?? true);
-}
 
 export function RoutingSummary({
   scene,
@@ -47,32 +34,16 @@ export function RoutingSummary({
 export function MediaDestinations({
   scene,
   targets,
-  previous,
+  initial,
   close,
   review,
 }: Props & {
-  previous?: PlaybackRouting;
+  initial: PlaybackRouting;
   close: () => void;
   review: (route: PlaybackRouting) => void;
 }) {
-  const [route, setRoute] = useState<PlaybackRouting>({
-    poster: false,
-    audioTarget: previous?.audioTarget ?? 0,
-    tracks: previous?.tracks ?? {},
-  });
-  const video = scene.tracks?.find((t) => t.video && !t.video.hidden);
-  const tracks = audioTracks(scene, route.poster);
-  const unavailable = targets.flatMap((s) => {
-    const caps = s.mediaCapabilities;
-    const problems = [];
-    if (video && !route.poster && (!caps?.video || caps.reducedMotion))
-      problems.push("choose a still frame or another screen");
-    if (!caps?.audio && tracks.some((t) => audible(route, t.id, s.target)))
-      problems.push("change sound destinations");
-    return problems.length
-      ? ["Screen " + s.target + " · " + problems.join(" and ")]
-      : [];
-  });
+  const [route, setRoute] = useState(initial);
+  const { video, tracks, unavailable } = playbackOptions(scene, targets, route);
   function toggle(id: string, target: number) {
     const list = route.tracks[id] ?? targets.map((s) => s.target);
     const next = list.includes(target)

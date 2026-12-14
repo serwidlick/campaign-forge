@@ -30,22 +30,13 @@ pub(super) fn media_tool(name: &str, setting: &str, missing: &str) -> Result<Com
     Ok(cmd)
 }
 
-struct Review<'a> {
-    checks: &'a Checks,
-    record: PathBuf,
-    source: PathBuf,
-    revision: String,
-    video: bool,
-}
-
-pub(crate) struct Preview<'a> {
+pub(crate) struct Preview {
     pub mime: &'static str,
     pub size: u64,
     file: File,
-    review: Option<Review<'a>>,
 }
 
-impl Preview<'_> {
+impl Preview {
     // A WebView may request everything from the current playback position.
     // Cap the response even for an open-ended range.
     pub fn read(&mut self, start: u64, end: u64) -> Result<Vec<u8>, String> {
@@ -56,16 +47,11 @@ impl Preview<'_> {
         self.file.seek(SeekFrom::Start(start)).map_err(error)?;
         let mut data = vec![0; len as usize];
         self.file.read_exact(&mut data).map_err(error)?;
-        // HEAD requests and invalid ranges do not count as an audition.
-        if let Some(r) = self.review.take() {
-            r.checks
-                .mark_reviewed(&r.record, &r.source, &r.revision, r.video)?;
-        }
         Ok(data)
     }
 }
 
-pub(crate) fn preview<'a>(state: &'a AppState, key: &str) -> Result<Preview<'a>, String> {
+pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
     let (campaign_id, rest) = key.split_once('.').ok_or(CONFLICT)?;
     let (id, expected) = rest.split_once('.').ok_or(CONFLICT)?;
     let root = campaign(state, campaign_id)?;
@@ -93,13 +79,6 @@ pub(crate) fn preview<'a>(state: &'a AppState, key: &str) -> Result<Preview<'a>,
             file,
             size: output.media.size,
             mime: if video { "video/mp4" } else { "audio/mp4" },
-            review: Some(Review {
-                checks: &state.clip_checks,
-                record: data.files.record,
-                source: item.path,
-                revision: revision.to_owned(),
-                video,
-            }),
         });
     }
     let current = stamp(&item.path)?;
@@ -124,7 +103,6 @@ pub(crate) fn preview<'a>(state: &'a AppState, key: &str) -> Result<Preview<'a>,
         file,
         mime,
         size: info.size,
-        review: None,
     })
 }
 

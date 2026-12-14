@@ -43,6 +43,7 @@ import {
 } from "./records";
 import { SceneThumbnail } from "./SceneThumbnail";
 import { MediaButton } from "./MediaJobStatus";
+import type { RenderMedia } from "./MediaLibrary";
 import { SceneDialog } from "./SceneDialog";
 import { availableTakes, cutLabel, newTrack } from "./media-model";
 import type { Library } from "./model";
@@ -61,7 +62,7 @@ export function NewScene({
   templates?: RecordOf<"template">[];
   modern?: boolean;
   library: Library;
-  media: () => void;
+  media: RenderMedia;
   create: (scene: Scene) => void;
   close: () => void;
 }) {
@@ -73,6 +74,19 @@ export function NewScene({
   const [customId, setCustomId] = useState("");
   const custom = templates.find((t) => t.id === customId);
   const [portrait, setPortrait] = useState(false);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  if (mediaOpen)
+    return media({
+      close: () => setMediaOpen(false),
+      picker: {
+        video: true,
+        label: "Use video",
+        choose: ({ cut }) => {
+          setCutId(cut.id);
+          setMediaOpen(false);
+        },
+      },
+    });
   return (
     <SceneDialog title="New scene" close={close}>
       <form
@@ -144,14 +158,14 @@ export function NewScene({
             ))}
         </div>
         {template === "video" && !custom && (
-          <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-2">
             {videos.length ? (
-              <label className="block space-y-1">
-                <span>Approved video</span>
+              <label className="block min-w-40 flex-1 space-y-1">
+                <span>Scene video</span>
                 <select
                   className={field}
                   required
-                  value={cutId}
+                  value={selected?.cut.id ?? ""}
                   onChange={(e) => setCutId(e.target.value)}
                 >
                   <option value="">Choose a playback copy</option>
@@ -163,13 +177,18 @@ export function NewScene({
                 </select>
               </label>
             ) : (
-              <>
-                <p>Prepare and approve a video in Media first.</p>
-                <Button size="sm" onClick={media}>
-                  Open Media
-                </Button>
-              </>
+              <p className="flex-1 self-center text-xs text-ink-300">
+                Prepare a video in Media to use it here.
+              </p>
             )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 border border-ink-700"
+              onClick={() => setMediaOpen(true)}
+            >
+              Open Media
+            </Button>
           </div>
         )}
         {templates.length > 0 && (

@@ -110,7 +110,7 @@ export interface Cut {
   approved: boolean;
   previousApproval?: boolean;
   size: number;
-  status: Clip["status"];
+  status: Clip["status"] | "settingsChanged";
 }
 
 export interface Library {
@@ -625,13 +625,17 @@ export function sameMix(a: Scene, b: Scene) {
   );
 }
 
+export function visibleVideo(scene: Scene) {
+  return scene.tracks?.find((t) => t.video && !t.video.hidden);
+}
+
 // Notes, layer locks, names and invisible items never trigger a live render.
 export function samePicture(a: Scene, b: Scene) {
   if (a === b) return true;
   if (!sameCanvas(a, b)) return false;
   if (a.tracks !== b.tracks) {
-    const videoA = a.tracks?.find((t) => t.video && !t.video.hidden);
-    const videoB = b.tracks?.find((t) => t.video && !t.video.hidden);
+    const videoA = visibleVideo(a);
+    const videoB = visibleVideo(b);
     if (
       videoA?.clipId !== videoB?.clipId ||
       videoA?.cutId !== videoB?.cutId ||

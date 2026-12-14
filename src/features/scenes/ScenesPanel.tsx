@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  ChevronRight,
   Copy,
   Film,
   Hand,
@@ -46,7 +47,7 @@ import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
 import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
-import { MediaLibrary } from "./MediaLibrary";
+import { MediaLibrary, type RenderMedia } from "./MediaLibrary";
 import { TrackPicker } from "./TrackPicker";
 import { AudioWorkspace } from "./AudioWorkspace";
 import { TrackInspector } from "./TrackInspector";
@@ -172,6 +173,7 @@ export function ScenesPanel({
   const [zoom, setZoom] = useState(1);
   const panelId = useId();
   const [mixing, setMixing] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const audio = mediaEnabled && mixing && !broadcasting;
   const compact = !audio && tab === "Inspector";
   const group = scene.items
@@ -373,6 +375,18 @@ export function ScenesPanel({
   );
   const pickTrack = (video: boolean, replace?: SceneTrack) =>
     setModal({ video, replace });
+  // The picker owns the return path, so opening Media preserves the form.
+  const renderMedia: RenderMedia = (actions) =>
+    campaignId && (
+      <MediaLibrary
+        key={campaignId}
+        campaignId={campaignId}
+        scene={scene}
+        library={library}
+        refresh={editor.refresh}
+        {...actions}
+      />
+    );
   const videoSelected = video && selected === video.id;
 
   return (
@@ -560,50 +574,52 @@ export function ScenesPanel({
                       "flex flex-wrap items-center gap-1.5 px-3 py-2"
                     }
                   >
-                    <div
-                      role="group"
-                      aria-label="Canvas mode"
-                      className="flex shrink-0 items-center rounded-lg border border-ink-700 bg-ink-900 p-0.5"
-                    >
-                      <button
-                        type="button"
-                        className={choice}
-                        aria-pressed={!explore}
-                        title="Move and resize scene layers"
-                        onClick={() => changeMode(false)}
-                      >
-                        <MousePointer2
-                          size={13}
-                          className="@max-[28rem]:hidden"
-                        />{" "}
-                        Arrange
-                      </button>
-                      <button
-                        type="button"
-                        className={choice}
-                        aria-pressed={explore}
-                        title={
-                          maps.length
-                            ? "Pan, zoom and follow map links"
-                            : "Add or unlock a visible map to interact"
-                        }
-                        disabled={!maps.length}
-                        onClick={() => changeMode(true)}
-                      >
-                        <Hand size={13} className="@max-[28rem]:hidden" />{" "}
-                        Interact
-                      </button>
-                    </div>
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="border border-ink-700"
+                      className="border border-ember-400/40 bg-ember-500/10 text-ember-300"
                       disabled={full && !canAddVideo}
                       onClick={() => pick()}
                     >
                       <Plus size={14} />
                       Add item
                     </Button>
+                    {scene.items.some((item) => item.kind === "map") && (
+                      <div
+                        role="group"
+                        aria-label="Canvas mode"
+                        className="flex shrink-0 items-center rounded-lg border border-ink-700 bg-ink-900 p-0.5"
+                      >
+                        <button
+                          type="button"
+                          className={choice}
+                          aria-pressed={!explore}
+                          title="Move and resize scene layers"
+                          onClick={() => changeMode(false)}
+                        >
+                          <MousePointer2
+                            size={13}
+                            className="@max-[28rem]:hidden"
+                          />{" "}
+                          Arrange
+                        </button>
+                        <button
+                          type="button"
+                          className={choice}
+                          aria-pressed={explore}
+                          title={
+                            maps.length
+                              ? "Pan, zoom and follow map links"
+                              : "Add or unlock a visible map to interact"
+                          }
+                          disabled={!maps.length}
+                          onClick={() => changeMode(true)}
+                        >
+                          <Hand size={13} className="@max-[28rem]:hidden" />{" "}
+                          Interact
+                        </button>
+                      </div>
+                    )}
                     <button
                       className={choice + " @min-[56rem]:hidden"}
                       aria-label="New from template"
@@ -691,54 +707,74 @@ export function ScenesPanel({
                   <div
                     className={
                       (compact ? "@max-[56rem]:hidden " : "") +
-                      "flex min-h-8 shrink-0 flex-wrap content-center items-center gap-1 px-3 pb-2"
+                      "@container/footer shrink-0 border-t border-ink-800 px-3 py-1 text-xs text-ink-300"
                     }
                   >
-                    {(scene.items.length > 0 || !!scene.tracks?.length) && (
-                      <Button
-                        size="sm"
-                        disabled={offline || editor.invalid}
-                        variant="ghost"
-                        onClick={() => {
-                          editor.setError("");
-                          setModal("variant");
-                        }}
+                    <div className="flex min-h-7 items-center gap-1">
+                      <button
+                        type="button"
+                        className="mr-auto flex min-w-0 items-center gap-1 rounded py-1 hover:text-ink-100"
+                        aria-label="GM notes · private"
+                        aria-expanded={notesOpen}
+                        onClick={() => setNotesOpen(!notesOpen)}
                       >
-                        Save variant
-                      </Button>
-                    )}
-                    {!run.running && next && (
-                      <Button
-                        size="sm"
-                        className="ml-auto"
-                        variant="ghost"
-                        onClick={() => void open(next)}
-                      >
-                        Next scene
-                        <ArrowRight size={14} />
-                      </Button>
+                        <ChevronRight
+                          size={13}
+                          className={notesOpen ? "rotate-90" : ""}
+                        />
+                        <span className="truncate">
+                          GM notes
+                          <span className="@max-[24rem]/footer:hidden">
+                            {" "}
+                            · private
+                          </span>
+                        </span>
+                        {scene.notes.trim() && !notesOpen && (
+                          <span
+                            className="size-1.5 shrink-0 rounded-full bg-ember-400"
+                            title="Notes added"
+                          />
+                        )}
+                      </button>
+                      {(scene.items.length > 0 || !!scene.tracks?.length) && (
+                        <Button
+                          className="shrink-0"
+                          size="sm"
+                          disabled={offline || editor.invalid}
+                          variant="ghost"
+                          onClick={() => {
+                            editor.setError("");
+                            setModal("variant");
+                          }}
+                        >
+                          Save variant
+                        </Button>
+                      )}
+                      {!run.running && next && (
+                        <Button
+                          size="sm"
+                          className="shrink-0"
+                          variant="ghost"
+                          onClick={() => void open(next)}
+                        >
+                          Next scene
+                          <ArrowRight size={14} />
+                        </Button>
+                      )}
+                    </div>
+                    {notesOpen && (
+                      <textarea
+                        aria-label="Private GM notes"
+                        rows={4}
+                        className={field + " mt-2"}
+                        value={scene.notes}
+                        onBlur={editor.endBurst}
+                        onChange={(event) =>
+                          patch({ notes: event.target.value }, "notes")
+                        }
+                      />
                     )}
                   </div>
-                  <details
-                    className={
-                      (compact ? "@max-[56rem]:hidden " : "") +
-                      "border-t border-ink-800 px-3 py-2 text-xs text-ink-300"
-                    }
-                  >
-                    <summary className="cursor-pointer">
-                      GM notes · private
-                    </summary>
-                    <textarea
-                      aria-label="Private GM notes"
-                      rows={4}
-                      className={field + " mt-2"}
-                      value={scene.notes}
-                      onBlur={editor.endBurst}
-                      onChange={(event) =>
-                        patch({ notes: event.target.value }, "notes")
-                      }
-                    />
-                  </details>
                 </div>
                 <aside
                   aria-label="Scene inspector"
@@ -918,7 +954,7 @@ export function ScenesPanel({
       {modal === "create" && (
         <NewScene
           library={library}
-          media={() => setModal("pictures")}
+          media={renderMedia}
           modern={(library.sceneVersion ?? 1) >= 2}
           templates={recordsOf(library.records, "template")}
           order={editor.endOrder}
@@ -969,21 +1005,15 @@ export function ScenesPanel({
               changeWorkspace(true);
             }
           }}
-          media={() => setModal("pictures")}
+          media={renderMedia}
           close={() => setModal(undefined)}
         />
       )}
-      {campaignId && (modal === "pictures" || modal === "import") && (
-        <MediaLibrary
-          key={campaignId}
-          campaignId={campaignId}
-          scene={scene}
-          library={library}
-          refresh={editor.refresh}
-          close={() => setModal(modal === "import" ? "add" : undefined)}
-          choose={modal === "import" ? (id) => choose("image", id) : undefined}
-        />
-      )}
+      {(modal === "pictures" || modal === "import") &&
+        renderMedia({
+          close: () => setModal(modal === "import" ? "add" : undefined),
+          choose: modal === "import" ? (id) => choose("image", id) : undefined,
+        })}
       {prompt && (
         <SceneDialog title={prompt.title} close={() => prompt.resolve("stay")}>
           <p>{prompt.message}</p>

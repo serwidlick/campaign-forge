@@ -1,5 +1,5 @@
 //! Turn the selected local streams into one private original. Screen playback
-//! still requires a separate, reviewed cut through the normal preparation flow.
+//! still requires a separate cut through the normal preparation flow.
 use super::super::{encode::ffmpeg, ffmpeg_progress, prepared::MAX_DURATION};
 use super::{MAX_BYTES, Mode};
 use crate::storage::scenes::probe::{mp4_input, probe};

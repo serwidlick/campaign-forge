@@ -130,7 +130,7 @@ if (params.has("media")) {
         revision: crypto.randomUUID(),
         startMs,
         endMs,
-        approved: false,
+        approved: true,
         audioTrack,
         video: clip.extension === "mp4",
         status: "ready",
