@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   UserRound,
 } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
 
@@ -24,6 +24,7 @@ import {
   describe,
   labels,
   newScene,
+  searchByName,
   sourceType,
   type Scene,
   type Sources,
@@ -241,21 +242,27 @@ export function SceneLibrary({
   } = editor;
   const [filter, setFilter] = useState("");
   const modern = (editor.library.sceneVersion ?? 1) >= 2;
-  const groups = recordsOf(editor.library.records, "collection");
-  const favourites =
-    groups.find((g) => g.data.favourites) ??
-    record("Favourites", {
-      kind: "collection",
-      favourites: true,
-      scenes: [] as string[],
-    });
-  const collection =
-    filter === "stars" ? favourites : groups.find((g) => g.id === filter);
-  const needle = search.trim().toLowerCase();
-  const matches = scenes.filter(
-    (s) =>
-      (!needle || s.name.toLowerCase().includes(needle)) &&
-      (!collection || collection.data.scenes.includes(s.id)),
+  const { groups, favourites, starred } = useMemo(() => {
+    const groups = recordsOf(editor.library.records, "collection");
+    const favourites =
+      groups.find((g) => g.data.favourites) ??
+      record("Favourites", {
+        kind: "collection",
+        favourites: true,
+        scenes: [] as string[],
+      });
+    return { groups, favourites, starred: new Set(favourites.data.scenes) };
+  }, [editor.library.records]);
+  const matches = useMemo(() => {
+    const group = groups.find((g) => g.id === filter);
+    const ids =
+      filter === "stars" ? starred : group && new Set(group.data.scenes);
+    const results = searchByName(scenes, search);
+    return ids ? results.filter((s) => ids.has(s.id)) : results;
+  }, [scenes, search, filter, starred, groups]);
+  const matchingSources = useMemo(
+    () => (sourcesOpen ? searchByName(sources[kind], query) : []),
+    [kind, query, sources, sourcesOpen],
   );
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -363,7 +370,7 @@ export function SceneLibrary({
               <button
                 type="button"
                 aria-label={"Favourite " + s.name}
-                aria-pressed={favourites.data.scenes.includes(s.id)}
+                aria-pressed={starred.has(s.id)}
                 title="Favourite scene"
                 onClick={() =>
                   void editor.saveRecord(toggleMember(favourites, s.id))
@@ -372,11 +379,7 @@ export function SceneLibrary({
               >
                 <Star
                   size={14}
-                  fill={
-                    favourites.data.scenes.includes(s.id)
-                      ? "currentColor"
-                      : "none"
-                  }
+                  fill={starred.has(s.id) ? "currentColor" : "none"}
                 />
               </button>
             )}
@@ -419,33 +422,28 @@ export function SceneLibrary({
           onChange={(e) => setQuery(e.target.value)}
         />
         <p className="text-ink-400">Click or drag onto the canvas.</p>
-        {sourcesOpen &&
-          sources[kind]
-            .filter((s) =>
-              s.name.toLowerCase().includes(query.trim().toLowerCase()),
-            )
-            .map((source) => (
-              <button
-                type="button"
-                key={source.id}
-                className="flex w-full cursor-grab items-center gap-2 rounded border border-ink-700 px-2 py-1.5 hover:bg-ink-800 disabled:opacity-40"
-                draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = "copy";
-                  event.dataTransfer.setData(sourceType, "source");
-                  drag([kind, source.id]);
-                }}
-                onDragEnd={() => drag()}
-                onClick={() => insert(kind, source.id)}
-              >
-                <span className="min-w-0 flex-1 truncate text-left">
-                  {source.name}
-                </span>
-                {!source.available && (
-                  <span className="text-amber-300">Private</span>
-                )}
-              </button>
-            ))}
+        {matchingSources.map((source) => (
+          <button
+            type="button"
+            key={source.id}
+            className="flex w-full cursor-grab items-center gap-2 rounded border border-ink-700 px-2 py-1.5 hover:bg-ink-800 disabled:opacity-40"
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = "copy";
+              event.dataTransfer.setData(sourceType, "source");
+              drag([kind, source.id]);
+            }}
+            onDragEnd={() => drag()}
+            onClick={() => insert(kind, source.id)}
+          >
+            <span className="min-w-0 flex-1 truncate text-left">
+              {source.name}
+            </span>
+            {!source.available && (
+              <span className="text-amber-300">Private</span>
+            )}
+          </button>
+        ))}
       </details>
       <div className="shrink-0 space-y-2 border-t border-ink-800 p-3">
         {index >= 0 && (

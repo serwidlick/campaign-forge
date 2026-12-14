@@ -1,5 +1,6 @@
 import type { FrameStyle, SceneItem } from "./model";
-import { field } from "./scene-style";
+import { InspectorSection } from "./InspectorSection";
+import { field, choice } from "./scene-style";
 
 const base: FrameStyle = {
   border: "none",
@@ -39,8 +40,16 @@ export function FrameAppearance({
     </label>
   );
   return (
-    <details className="space-y-2 rounded-md border border-ink-700 p-2">
-      <summary className="cursor-pointer">Frame style</summary>
+    <InspectorSection
+      label="Frame style"
+      value={
+        style.border === "none"
+          ? "No border"
+          : style.border === "gold"
+            ? "Gold"
+            : "White"
+      }
+    >
       {control("border", "Border")}
       {text && (
         <>
@@ -58,7 +67,85 @@ export function FrameAppearance({
         </button>
       )}
       <p className="text-ink-400">Save as a template to reuse this style.</p>
-    </details>
+    </InspectorSection>
+  );
+}
+
+export function LayerBackground({
+  transparent: value,
+  onChange,
+}: {
+  transparent: boolean;
+  onChange: (transparent: boolean) => void;
+}) {
+  return (
+    <InspectorSection
+      label="Background"
+      initiallyOpen
+      value={value ? "Transparent" : "Solid"}
+    >
+      <div className="flex gap-1.5">
+        {[false, true].map((transparent) => {
+          const label = transparent ? "Transparent" : "Solid";
+          return (
+            <button
+              key={label}
+              type="button"
+              className={choice + " flex-1"}
+              aria-pressed={value === transparent}
+              onClick={() => {
+                if (value !== transparent) onChange(transparent);
+              }}
+            >
+              <span
+                aria-hidden
+                className={
+                  "size-3 shrink-0 rounded-xs ring-1 ring-ink-500 " +
+                  (transparent
+                    ? "bg-[repeating-conic-gradient(#a1a1aa_0_25%,#52525b_0_50%)] bg-size-[6px_6px]"
+                    : "bg-[#101218]")
+                }
+              />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </InspectorSection>
+  );
+}
+
+export function ImageFit({
+  value,
+  onChange,
+}: {
+  value: SceneItem["fit"];
+  onChange: (fit: SceneItem["fit"]) => void;
+}) {
+  return (
+    <InspectorSection
+      label="Image fit"
+      value={value === "contain" ? "Fit" : "Fill · crop"}
+    >
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          className={choice + " flex-1"}
+          aria-pressed={value === "contain"}
+          onClick={() => onChange("contain")}
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          className={choice + " flex-1"}
+          aria-pressed={value === "cover"}
+          onClick={() => onChange("cover")}
+        >
+          Fill · crop
+        </button>
+      </div>
+    </InspectorSection>
   );
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { sceneCaption } from "@/features/map/map-display";
 import { sceneCommand } from "@/lib/tauri";
 
 // The host's Ubuntu Light font has 1000 units/em, ascent 932, descent 189.
@@ -54,15 +55,21 @@ function measure(font: string) {
     (ctx ? ctx.measureText(word).width / 100 : word.length * 0.52) * unit;
 }
 
-// Match the tracking of territory names and the padding of pin tooltips.
-export const territorySpacing = 1.25;
-export function mapCaptionWidth(
+// Measure once per label, even while the camera moves. The host uses
+// the same tracking for territory names and padding for pin tooltips.
+export function mapCaptionSizes(
   font: string,
   label: string,
   territory: boolean,
 ) {
-  const extra = territory ? Array.from(label).length * territorySpacing : 28;
-  return measure(font)(label) * 24 + extra;
+  const advance = measure(font)(label);
+  const count = territory ? Array.from(label).length : 0;
+  return sceneCaption.sizes.map(({ fontSize, pinHeight, tracking }) => ({
+    fontSize,
+    tracking,
+    width: advance * fontSize + (territory ? count * tracking : 28),
+    height: territory ? fontSize + 8 : pinHeight,
+  }));
 }
 
 // Mirror the host's discrete type sizes, paragraph breaks, and alignment.

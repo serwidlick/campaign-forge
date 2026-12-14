@@ -11,8 +11,34 @@ const root = document.getElementById("board");
 const board = createRoot(root);
 
 const params = new URLSearchParams(location.search);
-const pixels =
+let pixels =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+const fog = params.has("fog");
+if (fog) {
+  const art = document.createElement("canvas");
+  art.width = 500;
+  art.height = 250;
+  const ctx = art.getContext("2d");
+  ctx.fillStyle = "#00ff00";
+  ctx.fillRect(0, 0, 250, 250);
+  // A partially transparent strip shows if No fog composites the original
+  // twice on top of the already revealed pixels.
+  ctx.clearRect(0, 0, 250, 80);
+  ctx.fillStyle = "rgba(0, 255, 0, 0.5)";
+  ctx.fillRect(0, 0, 250, 80);
+  ctx.fillStyle = "#ff0000";
+  ctx.fillRect(250, 0, 250, 250);
+  const original = atob(art.toDataURL().split(",")[1]);
+  window.assetReads = [];
+  window.readAsset = (path) => {
+    window.assetReads.push(path);
+    return Uint8Array.from(original, (c) => c.charCodeAt(0)).buffer;
+  };
+  // The host only returns the masked PNG for layers, thumbnails and previews.
+  ctx.fillStyle = "#101218";
+  ctx.fillRect(250, 0, 250, 250);
+  pixels = art.toDataURL().split(",")[1];
+}
 const road = {
   ...newScene("blank", "Hill road"),
   id: "road",
@@ -64,11 +90,28 @@ useCampaignStore.setState({
     {
       id: "map",
       name: "The coast",
-      shared: true,
+      shared: !fog,
       type: "map",
       image: "map.png",
       width: 500,
-      height: 500,
+      height: fog ? 250 : 500,
+      ...(fog && {
+        fog: {
+          version: 1,
+          published: true,
+          imageDigest: "b".repeat(64),
+          revealed: [
+            {
+              outer: [
+                [0, 0],
+                [250, 0],
+                [250, 250],
+                [0, 250],
+              ],
+            },
+          ],
+        },
+      }),
       links: [],
       updatedAt: "rev1",
     },
@@ -91,6 +134,7 @@ const initial = params.has("template")
     : road;
 const frame = () => ({ data: pixels, wholeBody: false, proof: "reviewed" });
 window.actions = [];
+window.mapReads = 0;
 window.project = async (input) => {
   if (input.action === "list") {
     if (window.holdList) {
@@ -99,6 +143,7 @@ window.project = async (input) => {
     }
     return structuredClone({
       sceneVersion: 2,
+      mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
       records,
@@ -137,11 +182,14 @@ window.project = async (input) => {
   }
   if (input.action === "cameraRevision")
     return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
+  if (input.action === "layer" && fog && input.item.kind === "map")
+    return { data: pixels, mime: "image/png", width: 500, height: 250 };
   if (
     input.action === "layer" &&
     params.has("details") &&
     input.item.kind === "map"
   ) {
+    window.mapReads++;
     const strokes = [
       [
         { x: 0, y: 20 },
@@ -158,7 +206,7 @@ window.project = async (input) => {
       width: 500,
       height: 250,
       annotations: {
-        pins: [],
+        pins: [{ x: 350, y: 130, label: "Harbour", color: "#fbbf24" }],
         routes: [{ points: strokes.flat(), strokes, color: "#7dd3fc" }],
         territories: [
           {
@@ -299,6 +347,10 @@ const controller = (window.controller = createScreenController(
   },
   async () => true,
 ));
+window.refreshPicture = () => {
+  seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
+  return controller.poll();
+};
 async function mount() {
   await controller.poll();
   if (params.has("none"))

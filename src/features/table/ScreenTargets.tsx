@@ -4,11 +4,13 @@ import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
 import type { ScreenSummary } from "@/lib/types";
+import type { createScreenController } from "./screen-controller";
 import {
   displayLabel,
   maxScreens,
-  type createScreenController,
-} from "./screen-controller";
+  pairingScreen,
+  screenAudience,
+} from "./screen-status";
 
 type Controller = ReturnType<typeof createScreenController>;
 
@@ -57,10 +59,8 @@ export function ScreenTargets({
   }, [target, compact]);
   if (!status) return null;
   const screens = status.screens ?? [];
-  const connected = screens.filter((s) => s.phase === "connected");
-  const waiting = screens.find(
-    (s) => s.phase === "pending" || s.phase === "pairing",
-  );
+  const { screens: connected } = screenAudience(status);
+  const waiting = pairingScreen(status);
   const selected = connected.find((s) => s.target === target);
   const row = compact ? connected : screens;
   const unconfirmed = compact ? "Unconfirmed · Retrying…" : "Unconfirmed";

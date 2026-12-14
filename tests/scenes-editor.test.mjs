@@ -23,6 +23,7 @@ const {
   references,
   sameLayout,
   samePicture,
+  searchByName,
   swap,
   transform,
   undo,
@@ -431,6 +432,46 @@ test("a preview survives an unrelated save but expires when its artwork changes"
   assert.equal(preview.frame, undefined);
 });
 
+test("refreshing an edited scene preserves other rows and the media catalog until they change", async (t) => {
+  const library = {
+    scenes: ["inn", "road"].map((id) => ({
+      ...newScene(),
+      id,
+      revision: "one",
+    })),
+    media: [{ id: "door", name: "Door", approved: true, revision: "a" }],
+  };
+  let editor, useScenes;
+  await mount(
+    t,
+    () => {
+      editor = useScenes();
+    },
+    async () => {
+      mockIPC(() => globalThis.structuredClone(library), {
+        shouldMockEvents: true,
+      });
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  const { scenes, media } = editor.library;
+  const version = editor.thumbnailVersion;
+  library.scenes[0].revision = "two";
+  await act(() => editor.refresh());
+  assert.equal(editor.library.scenes[0].revision, "two");
+  assert.equal(editor.library.scenes[1], scenes[1]);
+  assert.equal(editor.library.media, media);
+  assert.equal(editor.thumbnailVersion, version);
+  library.media[0].name = "New door";
+  await act(() => editor.refresh());
+  assert.equal(editor.library.media[0].name, "New door");
+  assert.equal(editor.thumbnailVersion, version);
+  library.media[0].approved = false;
+  await act(() => editor.refresh());
+  assert.equal(editor.library.media[0].approved, false);
+  assert.equal(editor.thumbnailVersion, version + 1);
+});
+
 test("saving a scene keeps the conflict banner hidden until the library catches up", async (t) => {
   const initial = { ...newScene(), id: "inn", revision: "one" };
   const refreshed = Promise.withResolvers();
@@ -749,7 +790,7 @@ test("Ctrl/Cmd+S sees focused percentage edits before blur and undo restores the
     const inspector = find(panel, (props) => props.arrange);
     const position = find(
       inspector.type(inspector.props),
-      (props) => props.change,
+      (props) => props.change && props.invalid,
     );
     const label = find(
       position.type(position.props),
@@ -788,7 +829,10 @@ test("an out-of-bounds width keeps the old rectangle and blocks keyboard save un
     panel = ScenesPanel({ initial });
     editor = find(panel, (p) => p.editor).props.editor;
     const inspector = find(panel, (p) => p.arrange);
-    const position = find(inspector.type(inspector.props), (p) => p.change);
+    const position = find(
+      inspector.type(inspector.props),
+      (p) => p.change && p.invalid,
+    );
     width = find(
       position.type(position.props),
       (p) => p["aria-label"] === "Width %",
@@ -840,7 +884,11 @@ test("background changes affect only the selected layer, support undo and surviv
     const panel = ScenesPanel({ initial });
     editor = find(panel, (props) => props.editor).props.editor;
     const inspector = find(panel, (props) => props.arrange);
-    controls = inspector.type(inspector.props);
+    const background = find(
+      inspector.type(inspector.props),
+      (p) => typeof p.transparent === "boolean" && p.onChange,
+    );
+    controls = background.type(background.props);
   });
   const option = (label) =>
     find(
@@ -925,6 +973,45 @@ test("templates and copies have independent UUIDs on a LAN HTTP origin", (t) => 
   assert.equal(newScene().items.length, 0);
   assert.deepEqual(newScene("full").items[0].rect, [0, 0, 1, 1]);
   assert.deepEqual(newScene("split").items[1].rect, [0.5, 0, 0.5, 1]);
+});
+
+test("all eight map detail combinations round-trip and only newly enabled categories require live checks", async () => {
+  const { addsDetails, categories, setDetail } = await loadModule(
+    "/src/features/scenes/map-details.ts",
+  );
+  const map = newItem("map", "harbour");
+  const saved = { ...newScene(), id: "scene", revision: "r1", items: [map] };
+  for (let bits = 0; bits < 8; bits++) {
+    const wanted = {
+      pins: !!(bits & 1),
+      routes: !!(bits & 2),
+      territories: !!(bits & 4),
+    };
+    let annotations = true;
+    for (const [key, on] of Object.entries(wanted))
+      annotations = setDetail(annotations, key, on);
+    assert.deepEqual(categories(annotations), wanted);
+    if (bits === 0 || bits === 7) assert.equal(annotations, !!bits);
+    const item = { ...map, annotations };
+    const draft = edit(openDraft(saved), { items: [item] });
+    const copy = JSON.parse(JSON.stringify(draft.scene));
+    assert.ok(sameLayout(draft.scene, copy));
+    assert.ok(samePicture(draft.scene, copy));
+    assert.equal(samePicture(saved, copy), bits === 7);
+    assert.deepEqual(swap(item, "map", "quay").annotations, annotations);
+    assert.deepEqual(duplicate(copy, 11).items[0].annotations, annotations);
+    for (const [key, on] of Object.entries(wanted)) {
+      const changed = setDetail(annotations, key, !on);
+      assert.equal(addsDetails(annotations, changed), !on);
+      assert.equal(
+        samePicture(copy, {
+          ...copy,
+          items: [{ ...item, annotations: changed }],
+        }),
+        false,
+      );
+    }
+  }
 });
 
 test("new map layers include shared details, while stored opt-outs survive reopening and relinking", () => {
@@ -1152,6 +1239,42 @@ test("a confirmed live scene must match the full saved layout including the base
   assert.ok(!sameLayout(newScene(), newScene()));
 });
 
+test("library and picker searches preserve play order, private labels and unfiltered lists", () => {
+  const entries = [
+    { name: "South Gate", available: true },
+    { name: "Market", available: true },
+    { name: "North Gate", available: false },
+  ];
+  assert.equal(searchByName(entries, "   "), entries);
+  assert.deepEqual(searchByName(entries, "  gaTe "), [entries[0], entries[2]]);
+});
+
+test("draft and presentation checks share one lookup per source list and respect replacement snapshots", () => {
+  const pages = Array.from({ length: 500 }, (_, i) => ({
+    id: String(i),
+    name: String(i).padStart(3, "0"),
+    shared: true,
+  }));
+  const sources = catalog(pages, []);
+  let reads = 0;
+  sources.handout = new Proxy(sources.handout, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const page = newItem("handout", "499");
+  const scene = { ...newScene(), items: [page] };
+  for (let i = 0; i < 100; i++) {
+    assert.equal(describe(page, sources).label, "499");
+    assert.deepEqual(pagedSource(scene, sources), { id: "499" });
+  }
+  assert.ok(reads <= pages.length, "should inspect each page at most once");
+  const updated = catalog([{ ...pages.at(-1), shared: false }], []);
+  assert.equal(describe(page, updated).warning, "Private");
+  assert.equal(pagedSource(scene, updated), undefined);
+});
+
 test("private and missing layers stay repairable by source ID and role", () => {
   const sources = catalog(
     [
@@ -1176,6 +1299,7 @@ test("private and missing layers stay repairable by source ID and role", () => {
   assert.deepEqual(describe(newItem("map", "map"), sources), {
     label: "Renamed",
     warning: null,
+    source: sources.map[0],
   });
   assert.equal(
     describe(newItem("map", "char"), sources).warning,

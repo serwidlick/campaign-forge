@@ -9,14 +9,9 @@ import {
   type PointerEvent,
 } from "react";
 import { Button } from "@/components/Button";
-import {
-  bounded,
-  clamp,
-  outline,
-  type Operation,
-  type Tool,
-} from "./fog-drawing";
-import type { FogEdit, Pixel, Region } from "./fog-model";
+import { bounded, clamp, type Operation, type Tool } from "./fog-drawing";
+import { FogMask } from "./FogMask";
+import { outline, type FogEdit, type Pixel, type Region } from "./fog-model";
 
 interface Props {
   edit: FogEdit;
@@ -227,21 +222,7 @@ export function FogCanvas({
         }}
         className={`h-full w-full touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ember-400 ${tool === "pan" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"}`}
       >
-        <defs>
-          <mask
-            id={mask}
-            maskUnits="userSpaceOnUse"
-            x={0}
-            y={0}
-            width={width}
-            height={height}
-          >
-            <rect width={width} height={height} fill="white" />
-            {paths.map((d, i) => (
-              <path key={i} d={d} fillRule="evenodd" fill="black" />
-            ))}
-          </mask>
-        </defs>
+        <FogMask id={mask} width={width} height={height} paths={paths} />
         <Artwork edit={edit} />
         <rect
           width={width}

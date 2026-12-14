@@ -14,7 +14,7 @@ type Slot = {
   rect: Rect;
   fit: SceneItem["fit"];
   transparent: boolean;
-  annotations: boolean;
+  annotations: SceneItem["annotations"];
   style?: FrameStyle | null;
 };
 

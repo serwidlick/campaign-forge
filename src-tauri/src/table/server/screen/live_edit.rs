@@ -8,7 +8,9 @@ impl Session {
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
+        let confirmed = updating && self.source_confirmed;
         self.clear();
+        self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
             self.pointer = pointer;
@@ -47,10 +49,14 @@ impl ScreenHub {
         target: usize,
     ) -> Result<Status, String> {
         let editing = matches!(cmd.action, Action::EditLive);
+        let version = state.version();
         let (snapshot, proof) = self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if picture.scene.version > cmd.scene_version.unwrap_or(1) {
+            if !picture
+                .scene
+                .supported_by(cmd.scene_version.unwrap_or(1), cmd.map_annotations)
+            {
                 return Err("Update the GM app to open this scene.".into());
             }
             if editing && picture.whole_body {
@@ -62,7 +68,6 @@ impl ScreenHub {
                 .ok_or(STALE)?;
             Ok((item.clone(), proof))
         })?;
-        let version = state.version();
         let valid = !editing
             || snapshot
                 .picture
@@ -80,9 +85,7 @@ impl ScreenHub {
             }
             if !valid {
                 for i in slots {
-                    let slot = &mut displays.slots[i];
-                    slot.clear();
-                    slot.failed = true;
+                    displays.slots[i].fail();
                 }
                 return Err("A source changed. Preview the scene again before showing it.".into());
             }
@@ -94,7 +97,27 @@ impl ScreenHub {
         })
     }
 
-    pub(super) fn confirmed_picture<'a>(
+    // Both a pointer sample and a live edit must refer to this exact
+    // confirmed picture. Neither can bypass a whole-body handout preview.
+    pub(super) fn live_picture<'a>(
+        &self,
+        displays: &'a Displays,
+        slots: &[usize],
+        target: usize,
+        owner: Option<&Controller>,
+        cmd: &Command,
+    ) -> Result<&'a Picture, String> {
+        let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
+        if picture.scene.version > cmd.scene_version.unwrap_or(1)
+            || picture.whole_body
+            || cmd.proof.as_ref() != Some(&proof)
+        {
+            return Err(STALE.into());
+        }
+        Ok(picture)
+    }
+
+    fn confirmed_picture<'a>(
         &self,
         displays: &'a Displays,
         slots: &[usize],
@@ -123,7 +146,7 @@ impl ScreenHub {
             }
             audience.push((i, &s.token, s.revision, s.dimensions));
         }
-        let (picture, fingerprint) = shared.ok_or(STALE)?;
+        let (picture, _) = shared.ok_or(STALE)?;
         // Separate from the proof for a single preview + Show. A TV only
         // receives its own opaque frame key, never the GM's approval.
         let binding = serde_json::to_vec(&(
@@ -135,7 +158,9 @@ impl ScreenHub {
             audience,
             owner.map(|o| (&o.token, o.epoch, &o.player)),
             &picture.digest,
-            fingerprint,
+            // The approved picture stays the same across a pixel-identical
+            // source save. Each send still checks the current source fingerprint.
+            &picture.approved_sources,
         ))
         .map_err(|e| e.to_string())?;
         Ok((picture, format!("{:x}", Sha256::digest(binding))))

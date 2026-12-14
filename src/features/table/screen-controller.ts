@@ -9,52 +9,34 @@ import type {
   ScreenSummary,
 } from "@/lib/types";
 
-import { createLivePointer } from "./live-pointer";
+import { createLivePointer, defaultToolColor } from "./live-pointer";
+import {
+  hasLiveCopy,
+  lastLiveCopies,
+  liveRestriction,
+  nextScreen,
+  pairingScreen,
+  sameDisplays,
+  samePaint,
+  sameRevision,
+  sameSnapshot,
+  sameTarget,
+  screenAudience,
+  screenSnapshot,
+  type ScreenReceipt,
+  type ScreenSnapshot,
+} from "./screen-status";
 
-export function displayLabel(
-  status: Pick<ScreenSummary, "phase" | "display">,
-): string {
-  if (status.display === "clearing") return "Clear unconfirmed";
-  if (status.display === "expired") return "Expired";
-  switch (status.phase) {
-    case "idle":
-      return "Disconnected";
-    case "pairing":
-      return "Waiting for a screen";
-    case "pending":
-      return "Check pairing phrase";
-    case "closing":
-      return "Disconnecting";
-    case "connected":
-      switch (status.display) {
-        case "sending":
-          return "Sending…";
-        case "showing":
-          return "On screen";
-        case "blank":
-          return "Blank";
-        case "mixed":
-          return "Different items";
-        default:
-          return "Screen offline";
-      }
-  }
-}
-
-export const maxScreens = 8;
-
-export function nextScreen(status: ScreenStatus) {
-  const screens = status.screens;
-  if (
-    !screens ||
-    screens.some((s) => s.phase === "pairing" || s.phase === "pending")
-  )
-    return null;
-  for (let target = 1; target <= maxScreens; target++) {
-    if (!screens.some((s) => s.target === target)) return target;
-  }
-  return null;
-}
+export {
+  displayLabel,
+  hasLiveCopy,
+  lastLiveCopies,
+  liveRestriction,
+  maxScreens,
+  nextScreen,
+  screenAudience,
+  type ScreenReceipt,
+} from "./screen-status";
 
 type Preview = NonNullable<ScreenStatus["preview"]> & { source: ScreenSource };
 export type PrepareLive = () => Promise<
@@ -85,8 +67,8 @@ type Intent =
 export type LiveTool =
   { kind: "ink" | "ping" } | { kind: "timer"; until: number };
 
-interface ScreenState {
-  status: ScreenStatus | null;
+interface ScreenState extends ScreenSnapshot {
+  toolColor: string;
   liveEdit: {
     origin: Scene;
     confirmed: Scene;
@@ -97,58 +79,7 @@ interface ScreenState {
   preview: Preview | null;
   busy: Command["action"] | "select" | "preserve" | null;
   uncertain: boolean;
-  checkPreviousScreen: boolean;
-  previousTargets: number[];
-  /** Live copies already saved from Scenes or Manage screens. */
-  preserved: string[];
   error: string | null;
-}
-
-function sameTarget(a: ScreenStatus, b: ScreenStatus) {
-  return a.epoch === b.epoch && (a.target ?? 1) === (b.target ?? 1);
-}
-
-function sameRevision(a: ScreenStatus, b: ScreenStatus) {
-  return sameTarget(a, b) && a.revision === b.revision;
-}
-
-/** Target zero includes all connected TVs. Older hosts default to TV one. */
-export function screenAudience(status: ScreenStatus | null) {
-  const screens = status?.screens?.filter((s) => s.phase === "connected") ?? [];
-  const target = status?.target ?? 1;
-  const targets =
-    target === 0 ? screens : screens.filter((s) => s.target === target);
-  return { screens, targets };
-}
-
-export function liveRestriction(status: ScreenStatus) {
-  const { targets } = screenAudience(status);
-  if (targets.some((s) => s.liveEligibility === "wholeBody"))
-    return "A handout uses its whole body. Use Preview then Show to review every change.";
-  if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
-    return "Update the table host to check which scenes can be edited live.";
-}
-
-// Send a disconnect acknowledgement only for a copy the GM was warned about.
-export function lastLiveCopies(status: ScreenStatus) {
-  const { screens, targets } = screenAudience(status);
-  // A duplicate still painting can't supply a recoverable scene. Prefer a
-  // confirmed screen for each layout and skip any with a confirmed spare.
-  const lost = new Map<string, ScreenSummary>();
-  for (const screen of targets) {
-    if (!screen.variant) continue;
-    if (lost.get(screen.variant)?.display !== "showing")
-      lost.set(screen.variant, screen);
-  }
-  for (const screen of screens) {
-    if (
-      screen.variant &&
-      screen.display === "showing" &&
-      !targets.includes(screen)
-    )
-      lost.delete(screen.variant);
-  }
-  return [...lost.values()];
 }
 
 export class LostLiveCopy extends Error {
@@ -157,74 +88,6 @@ export class LostLiveCopy extends Error {
       "The previous live copy is gone. Save your draft before switching screens.",
     );
   }
-}
-
-export type ScreenReceipt = { epoch: string; targets: ScreenSummary[] };
-
-// The same unsaved layout can survive on a different TV after a group
-// presentation. A receipt from another hosting session never matches.
-export function hasLiveCopy(status: ScreenStatus, receipt: ScreenReceipt) {
-  return (
-    status.epoch === receipt.epoch &&
-    !!status.screens?.some(
-      (s) =>
-        s.phase === "connected" &&
-        s.display === "showing" &&
-        receipt.targets.some(
-          (t) =>
-            (s.target === t.target &&
-              s.pairingRevision === t.pairingRevision &&
-              s.revision === t.revision) ||
-            (s.target !== t.target && !!s.variant && s.variant === t.variant),
-        ),
-    )
-  );
-}
-
-// Dimensions can change without a revision bump, including while the host
-// waits for paint. Match by TV so reordering the summaries is harmless.
-function sameDisplays(before: ScreenStatus, after: ScreenStatus) {
-  if (!before.screens || !after.screens)
-    return before.screens === after.screens;
-  const previous = screenAudience(before).targets;
-  const current = screenAudience(after).targets;
-  return (
-    previous.length === current.length &&
-    previous.every((a) =>
-      current.some(
-        (b) =>
-          a.target === b.target &&
-          a.pairingRevision === b.pairingRevision &&
-          a.dimensions?.[0] === b.dimensions?.[0] &&
-          a.dimensions?.[1] === b.dimensions?.[1],
-      ),
-    )
-  );
-}
-
-function previousScreenWarnings(current: ScreenState, status: ScreenStatus) {
-  const last = current.status;
-  const sameHost = last?.epoch === status.epoch;
-  const targets = new Set(
-    sameHost && current.checkPreviousScreen ? current.previousTargets : [],
-  );
-  // Acknowledge a missed clear once, even while controlling another TV.
-  // Keep it visible through pairing the next TV until the GM dismisses it.
-  for (const target of status.expiredTargets ?? []) {
-    if (!sameHost || !last.expiredTargets?.includes(target))
-      targets.add(target);
-  }
-  if (
-    !status.expiredTargets &&
-    status.phase === "idle" &&
-    status.display === "expired" &&
-    (!last || !sameRevision(last, status))
-  )
-    targets.add(status.target ?? 1);
-  return {
-    previousTargets: [...targets],
-    checkPreviousScreen: targets.size > 0,
-  };
 }
 
 // Release the polling and command guards even when the browser never gets a
@@ -251,6 +114,7 @@ export function createScreenController(
 ) {
   const state = createStore<ScreenState>(() => ({
     status: null,
+    toolColor: defaultToolColor,
     liveEdit: null,
     preview: null,
     busy: null,
@@ -270,8 +134,9 @@ export function createScreenController(
     null;
 
   const pointer = createLivePointer(send);
-  state.subscribe(({ liveEdit, status }, previous) => {
-    if (liveEdit === previous.liveEdit) return;
+  state.subscribe(({ liveEdit, status, toolColor }, previous) => {
+    if (liveEdit === previous.liveEdit && toolColor === previous.toolColor)
+      return;
     if (
       previous.liveEdit?.tool !== liveEdit?.tool ||
       previous.liveEdit?.pointer !== liveEdit?.pointer
@@ -287,8 +152,14 @@ export function createScreenController(
           }
         : null,
       !!(liveEdit?.pointer || liveEdit?.tool),
+      toolColor,
     );
   });
+
+  function setToolColor(color: string) {
+    if (/^#[0-9a-f]{6}$/i.test(color) && color !== state.getState().toolColor)
+      state.setState({ toolColor: color });
+  }
 
   function togglePointer() {
     const { liveEdit } = state.getState();
@@ -379,17 +250,19 @@ export function createScreenController(
         status.phase === "idle" &&
         status.revision === last.revision + 1;
       if (changed) replacing = false;
+      const snapshot = screenSnapshot(current, status);
+      if (
+        !changed &&
+        !lostLink &&
+        !current.busy &&
+        !current.uncertain &&
+        sameSnapshot(current, snapshot)
+      )
+        return;
       state.setState({
-        status,
+        ...snapshot,
         busy: null,
         uncertain: false,
-        ...previousScreenWarnings(current, status),
-        preserved:
-          last?.epoch === status.epoch
-            ? current.preserved.filter((id) =>
-                status.screens?.some((s) => s.variant === id),
-              )
-            : [],
         ...(changed && {
           preview: null,
           error: recovering ? current.error : null,
@@ -465,9 +338,7 @@ export function createScreenController(
   async function connect() {
     const { status } = state.getState();
     if (!status) return;
-    const waiting = status.screens?.find(
-      (s) => s.phase === "pairing" || s.phase === "pending",
-    );
+    const waiting = pairingScreen(status);
     if (waiting) {
       if (waiting.target !== status.target)
         await select(status, waiting.target);
@@ -587,8 +458,7 @@ export function createScreenController(
         throw new Error("The screen changed. Preview again before showing.");
       }
       state.setState({
-        status: next,
-        ...previousScreenWarnings(state.getState(), next),
+        ...screenSnapshot(state.getState(), next),
         busy: null,
         uncertain: false,
         preview:
@@ -631,10 +501,8 @@ export function createScreenController(
         latest?.epoch !== seen.epoch ||
         !latest.screens?.some(
           (s) =>
-            s.target === screen.target &&
-            s.revision === screen.revision &&
+            samePaint(s, screen) &&
             s.phase === "connected" &&
-            s.pairingRevision === screen.pairingRevision &&
             s.display === "showing",
         )
       )
@@ -826,16 +694,17 @@ export function createScreenController(
       cancelShow = null;
       const latest = queued;
       queued = null;
+      const active = state.getState().liveEdit;
       state.setState({
         busy: null,
-        status: next,
+        ...screenSnapshot(state.getState(), next),
         liveEdit: {
           origin,
           confirmed: outgoing,
           proof: liveProof,
-          pointer: !!state.getState().liveEdit?.pointer,
+          pointer: !!active?.pointer,
+          tool: next.tableMarks ? active?.tool : undefined,
         },
-        ...previousScreenWarnings(state.getState(), next),
       });
       if (latest) void updateLive(origin, latest.scene, latest.moving);
     } catch (err) {
@@ -933,6 +802,7 @@ export function createScreenController(
     stopLive,
     togglePointer,
     setTool,
+    setToolColor,
     point: pointer.move,
     updateLive,
     preserve,

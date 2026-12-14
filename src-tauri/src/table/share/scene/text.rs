@@ -2,6 +2,8 @@
 //! of OS fonts. Ubuntu Light © 2011 Canonical Ltd., see UFL.txt.
 use std::sync::LazyLock;
 
+use super::map::STYLES;
+
 use ab_glyph::{Font, FontRef, ScaleFont, point};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
@@ -20,7 +22,7 @@ fn measure(text: &str, size: f32) -> f32 {
 enum Style {
     Body,
     Pin,
-    Territory,
+    Territory(f32),
 }
 
 fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Style) {
@@ -29,7 +31,7 @@ fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Sty
     let bytes = tile.data_mut();
     let color = match style {
         Style::Body => [249; 3],
-        Style::Pin | Style::Territory => [236, 238, 242],
+        Style::Pin | Style::Territory(_) => STYLES.caption.color,
     };
     let mut blend = |x: i32, y: i32, alpha: f32, rgb: [u8; 3]| {
         if (0..w).contains(&x) && (0..h).contains(&y) {
@@ -46,8 +48,8 @@ fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Sty
         let id = font.glyph_id(c);
         let glyph = id.with_scale_and_position(size, point(x, y + font.ascent()));
         x += font.h_advance(id);
-        if matches!(style, Style::Territory) {
-            x += TERRITORY_SPACING;
+        if let Style::Territory(tracking) = style {
+            x += tracking;
         }
         let Some(glyph) = font.outline_glyph(glyph) else {
             continue;
@@ -59,13 +61,18 @@ fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Sty
             if alpha <= 0.0 {
                 return;
             }
-            if matches!(style, Style::Territory) {
+            if matches!(style, Style::Territory(_)) {
                 for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                     blend(x + dx, y + dy, alpha, [14, 15, 19]);
                 }
                 foreground.push((x, y, alpha));
             } else {
                 blend(x, y, alpha, color);
+                // A thin Ubuntu Light stroke otherwise fades to grey when
+                // the screen scales the full-HD frame down to a window.
+                if matches!(style, Style::Pin) {
+                    blend(x + 1, y, alpha * 0.8, color);
+                }
             }
         });
     }
@@ -165,10 +172,6 @@ pub(super) fn valid_caption(label: &str) -> bool {
             .any(|c| c.is_control() || FONT.glyph_id(c).0 == 0)
 }
 
-const CAPTION_SIZE: f32 = 24.0;
-const TERRITORY_SPACING: f32 = 1.25;
-const PIN_LABEL_HEIGHT: f32 = 40.0;
-
 // Keep the editor overlay and rendered frame on the same spelling, even
 // when uppercase expands a character or requires a missing glyph.
 pub(super) fn territory_label(label: &str) -> String {
@@ -182,28 +185,51 @@ pub(super) fn territory_label(label: &str) -> String {
 
 pub(super) fn territory_caption(tile: &mut Pixmap, label: &str, x: f32, y: f32) {
     let label = territory_label(label);
-    let width = measure(&label, CAPTION_SIZE) + label.chars().count() as f32 * TERRITORY_SPACING;
-    if width > tile.width() as f32 || y < 16.0 || y + 16.0 > tile.height() as f32 {
-        return;
+    let count = label.chars().count() as f32;
+    for size in &STYLES.caption.sizes {
+        let half_height = size.font_size / 2.0 + 4.0;
+        if y < half_height || y + half_height > tile.height() as f32 {
+            continue;
+        }
+        let width = measure(&label, size.font_size) + count * size.tracking;
+        if width <= tile.width() as f32 {
+            let left = (x - width / 2.0).clamp(0.0, tile.width() as f32 - width);
+            line(
+                tile,
+                &label,
+                size.font_size,
+                left,
+                y - size.font_size / 2.0,
+                Style::Territory(size.tracking),
+            );
+            break;
+        }
     }
-    let left = (x - width / 2.0).clamp(0.0, tile.width() as f32 - width);
-    line(tile, &label, CAPTION_SIZE, left, y - 12.0, Style::Territory);
 }
 
 pub(super) fn pin_caption(tile: &mut Pixmap, label: &str, x: f32, y: f32, radius: f32) {
     let gap = radius + 16.0;
-    let above = y - gap - PIN_LABEL_HEIGHT;
-    let top = if above >= 0.0 { above } else { y + gap };
-    let width = measure(label, CAPTION_SIZE) + 28.0;
-    if width > tile.width() as f32 || top + PIN_LABEL_HEIGHT > tile.height() as f32 {
+    let Some((size, width, top, above)) = STYLES.caption.sizes.iter().find_map(|size| {
+        let above = y >= gap + size.pin_height;
+        let top = if above {
+            y - gap - size.pin_height
+        } else {
+            y + gap
+        };
+        if top + size.pin_height > tile.height() as f32 {
+            return None;
+        }
+        let width = measure(label, size.font_size) + 28.0;
+        (width <= tile.width() as f32).then_some((size, width, top, above))
+    }) else {
         return;
-    }
+    };
     let left = (x - width / 2.0).clamp(0.0, tile.width() as f32 - width);
     if let Some(rect) = super::raster::rounded_rect(
         left + 1.0,
         top + 1.0,
         width - 2.0,
-        PIN_LABEL_HEIGHT - 2.0,
+        size.pin_height - 2.0,
         8.0,
     ) {
         let mut paint = Paint::default();
@@ -223,8 +249,8 @@ pub(super) fn pin_caption(tile: &mut Pixmap, label: &str, x: f32, y: f32, radius
         tile.stroke_path(&rect, &paint, &border, Transform::identity(), None);
         // Keep the pointer on the straight part of a clamped label.
         let center = left + (x - left).clamp(14.0, width - 14.0);
-        let (edge, tip) = if above >= 0.0 {
-            (top + PIN_LABEL_HEIGHT, y - radius - 4.0)
+        let (edge, tip) = if above {
+            (top + size.pin_height, y - radius - 4.0)
         } else {
             (top, y + radius + 4.0)
         };
@@ -246,9 +272,9 @@ pub(super) fn pin_caption(tile: &mut Pixmap, label: &str, x: f32, y: f32, radius
     line(
         tile,
         label,
-        CAPTION_SIZE,
+        size.font_size,
         left + 14.0,
-        top + 8.0,
+        top + (size.pin_height - size.font_size) / 2.0,
         Style::Pin,
     );
 }

@@ -96,11 +96,20 @@ pub(super) fn source_digest(root: &Path, extra: &Extra) -> Option<String> {
 
 pub(super) fn guard(
     existing: &Element,
-    next: Option<&Extra>,
+    next: Option<&mut Extra>,
     editing: bool,
 ) -> Result<(), StorageError> {
     let old = &existing.meta.extra;
     let Some(next) = next else { return Ok(()) };
+    // The JS editor round-trips coordinates such as 20.0 as 20. Only
+    // accept the exact same validated mask and keep the disk representation.
+    if let Some(original) = old.get("fog")
+        && Some(original) != next.get("fog")
+        && let (Ok(a), Ok(b)) = (Mask::read(old), Mask::read(next))
+        && a == b
+    {
+        next.insert("fog".into(), original.clone());
+    }
     let changed = |key: &str| old.get(key) != next.get(key);
     if changed("fog")
         || ((old.contains_key("fog") || editing)

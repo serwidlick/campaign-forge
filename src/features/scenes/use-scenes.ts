@@ -52,7 +52,7 @@ function updateLibrary(
 
   // A manual or focus refresh can discover a changed picture even if the
   // folder watcher missed it. The host returns a consistently sorted list.
-  const sameMedia =
+  const samePictures =
     next.media.length === library.media.length &&
     next.media.every(({ id, revision, approved }, i) => {
       const previous = library.media[i]!;
@@ -62,9 +62,18 @@ function updateLibrary(
         approved === previous.approved
       );
     });
+  // Keep the memoized source catalog and unchanged library rows intact on
+  // a scene-only save. A media rename changes picker labels but not pixels.
+  const sameMedia =
+    samePictures &&
+    next.media.every((m, i) => m.name === library.media[i]!.name);
+  const scenes = next.scenes.map((scene, i) => {
+    const previous = library.scenes[i];
+    return previous && sameLayout(scene, previous) ? previous : scene;
+  });
   return {
-    library: next,
-    thumbnailVersion: sameMedia ? thumbnailVersion : thumbnailVersion + 1,
+    library: { ...next, scenes, media: sameMedia ? library.media : next.media },
+    thumbnailVersion: samePictures ? thumbnailVersion : thumbnailVersion + 1,
   };
 }
 
@@ -110,7 +119,10 @@ export function useScenes(
   const [loading, setLoading] = useState(false);
   const { scene } = draft;
   const { scenes } = library;
-  const index = scenes.findIndex((s) => s.id === scene.id);
+  const index = useMemo(
+    () => scenes.findIndex((s) => s.id === scene.id),
+    [scenes, scene.id],
+  );
   const current = scenes[index];
   // A save can return the new revision before the refreshed library does.
   // Keep the previous conflict state until both sides have settled.

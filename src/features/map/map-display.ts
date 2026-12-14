@@ -4,6 +4,8 @@ import type { Point } from "./map-model";
 // The host consumes this same palette and stroke specification for PNGs.
 // Values are in map CSS pixels. The TV uses two reference pixels per unit.
 export const DEFAULT_PIN_COLOR = styles.pin;
+// Scene captions use the host's full-HD font metrics, largest first.
+export const sceneCaption = styles.caption;
 export const ROUTE_COLORS = styles.route.colors;
 export const TERRITORY_COLORS = styles.territory.colors;
 export type PathKind = "route" | "territory";

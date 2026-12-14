@@ -80,8 +80,10 @@ The paged handout shows plain text from the public section of the saved page. **
 ### Show a map or picture
 
 1. Open a map or a page with a portrait and choose **Show on screen…**. The page must be shared with everyone. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
-2. Use **Arrange** to move and resize layers. Choose **Fit** to see the whole image or **Fill** to crop it. Switch to **Interact** above the canvas to explore a map without moving its frame.
+2. Use **Arrange** to move and resize layers. In the Inspector, expand **Image fit** and choose **Fit** to see the whole image or **Fill · crop** to fill the frame. Switch to **Interact** above the canvas to explore a map without moving its frame.
 3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
+
+Select any Inspector heading to fold or reopen its controls. For example, collapse **Background** and **Position & size** to make room for the map controls. Folding sections keeps your edits and leaves live screens alone.
 
 For loose artwork, open **Pictures** in Scenes and choose **Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
 
@@ -93,11 +95,15 @@ In **Interact**, drag to pan and scroll to zoom around the pointer. You can also
 - Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
 - Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
 
-New map layers show shared details by default. Existing scenes keep their saved **Shared pins, routes and territories** setting. This checkbox only controls the layer. It never shares private details.
+On a map with [fog of war](maps.md#fog-of-war), select the layer and find **GM map view** in the Inspector. **Players** shows the saved reveal. **Grey fog** lets you see covered areas in grey while revealed areas stay in colour. **No fog** shows the original artwork. Both GM views keep the same public pins, routes and territories. The choice resets to **Players** when you leave the layer. Previews and connected screens always keep the saved fog, even during live editing.
 
-**Missing a route or area?** Select the map layer in **Arrange** or **Interact**. In the Inspector, expand **hidden map details** to see how many pins, routes and territories were excluded and why. In [Maps](maps.md#sharing-a-map), select each detail you want players to see and tick **Shared**. Check any linked page too. If the detail appears under **Map locations** but is outside the current view, choose **Reset view** in **Interact**.
+Select the map layer and use **Shared map details** in the Inspector to turn **Pins**, **Routes** and **Territories** on or off independently. For example, leave only **Routes** on to show the journey without revealing destinations. These choices apply to this layer, including its preview and live screens. They never change sharing on the source map.
 
-Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. You cannot pan or zoom past the cover to see hidden artwork.
+New maps start with all three on. Older scenes keep all three on or off to match the previous switch. If you still see a single switch, update the host. Other GMs also need an updated app to open scenes and templates with mixed settings.
+
+**Missing a route or area?** Select the map layer in **Arrange** or **Interact**. Check that its category is on, then expand **hidden map details** to see how many pins, routes and territories were excluded and why. In [Maps](maps.md#sharing-a-map), select each detail you want players to see and tick **Shared**. Check any linked page too. If the detail appears under **Map locations** but is outside the current view, choose **Reset view** in **Interact**.
+
+Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. Panning and zooming never reveal covered artwork to players.
 
 **If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
 
@@ -120,11 +126,20 @@ Select a layer and choose its **Background** in the inspector. **Solid** gives t
 
 If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps you in Prepare. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
 
-To point out a location, choose **Show pointer** during **Edit live**, then move over the canvas. A gold ring follows your pointer on the selected TV or on **All screens**. Only the position inside the scene is shared. Moving off the canvas or switching away hides the ring. Select **Pointer on** to turn it off. Each new live edit starts with the pointer off.
+### Point, draw or start a timer
 
-The **Table tools** menu in **Edit live** lets you **Ping** a spot, **Draw briefly** or start a 30-second, 1-minute, 3-minute or 5-minute countdown. Choose **Stop** to clear the tool. These marks and timers are temporary. They do not become part of the scene.
+During **Edit live**, use the toolbar beside **Blank**. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
 
-If a TV is slower than your edits, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
+- **Show pointer** sends an arrow to the selected screen or **All screens**. Its tip follows your position inside the canvas. Moving outside hides the arrow. Choose **Pointer on** to turn it off.
+- **Ping** lets you click or tap several spots. Each ring keeps its original colour and disappears after two seconds. Up to 12 pings can overlap. Screens with reduced motion show static rings.
+- **Draw** lets you drag a temporary line over the scene. Select **Draw** or **Ping** again to stop that tool.
+- **Timer** offers one-tap presets of 30 seconds, 1 minute, 3 minutes and 5 minutes. For a custom countdown enter minutes and seconds, then select **Start timer**. Choose any duration from one second to one hour. The countdown replaces the timer button. Select it to stop early.
+
+Switching tools clears the previous tool. These controls are temporary and leave the saved scene unchanged.
+
+If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
+
+During live editing, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
 
 If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
 
@@ -136,14 +151,14 @@ Saving a private revision can leave the original on just one TV. If a **Live onl
 
 - Star a saved scene to find it under **Favourites**. Open the folder beside the filter for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
 - **Save variant** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
-- In **Prepare**, open the Inspector for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
+- In **Prepare**, expand **Scene actions** in the Inspector for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
 
 ### Run a session
 
 1. Open **Run session**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
 2. Choose a cue or use **Previous** and **Next**. This stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
 3. Check the note, prepare the picture and choose one TV or **All screens**. The other displays keep their pictures. Preview the exact destinations and choose **Show** when ready. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
-4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant.
+4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant. Once the scene is on screen, saving a new turn updates every screen showing that encounter. You can advance turns without reopening Scenes.
 
 If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
 

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::{
     AppState, Element, Extra,
     fog::{Mask, Point, dimensions},
-    scenes::{self, Scene, SceneItem},
+    scenes::{self, MapAnnotations, Scene, SceneItem},
 };
 
 use super::{
@@ -26,6 +26,7 @@ use super::{
 pub(crate) mod timings {
     use std::sync::atomic::{AtomicU64, Ordering};
     pub(crate) static SCANS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static IMAGE_CHECKS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static RENDER: AtomicU64 = AtomicU64::new(0);
     pub(crate) static ENCODE: AtomicU64 = AtomicU64::new(0);
     pub(crate) fn take() -> [u64; 3] {
@@ -34,6 +35,7 @@ pub(crate) mod timings {
 }
 mod geometry;
 mod initiative;
+pub(crate) use initiative::TurnOrder;
 mod paths;
 mod pins;
 pub(super) mod raster;
@@ -98,10 +100,10 @@ impl Sources {
         viewer: Option<&Viewer<'_>>,
         selected: &HashSet<&str>,
     ) -> Result<Self, String> {
-        Self::read_for_reveal(state, viewer, selected, None)
+        Self::read_for_source_edit(state, viewer, selected, None)
     }
 
-    fn read_for_reveal(
+    fn read_for_source_edit(
         state: &AppState,
         viewer: Option<&Viewer<'_>>,
         selected: &HashSet<&str>,
@@ -118,7 +120,7 @@ impl Sources {
         let campaign = state
             .visit_live_elements(|element| {
                 // Recheck the previously approved source set across a single
-                // verified Apply, without accepting unrelated file changes.
+                // verified source save, without accepting unrelated file changes.
                 let element = match previous {
                     Some((old, new_version))
                         if element.meta.id == old.meta.id && element.version == new_version =>
@@ -141,13 +143,16 @@ impl Sources {
                         originals.push((id.clone(), digest));
                     }
                     if !selected.is_empty() && meta.kind == "map" {
-                        let hash = meta
-                            .extra
-                            .get("image")
-                            .and_then(Value::as_str)
-                            .and_then(|path| scenes::asset_digest(state, path, &[]).ok().flatten())
-                            .map(|digest| scenes::hex_digest(&digest));
-                        public = fog::published(state, meta, hash.as_deref(), viewer).is_some();
+                        let read_digest = || {
+                            meta.extra
+                                .get("image")
+                                .and_then(Value::as_str)
+                                .and_then(|path| {
+                                    scenes::asset_digest(state, path, &[]).ok().flatten()
+                                })
+                                .map(|digest| scenes::hex_digest(&digest))
+                        };
+                        public = fog::published(state, meta, read_digest, viewer).is_some();
                     }
                 }
                 // A pin can link to a map outside the selected layers, even
@@ -319,14 +324,14 @@ impl Sources {
         &'a self,
         map: &'a Extra,
         mask: Option<&Mask>,
+        settings: MapAnnotations,
         hash: &mut Sha256,
     ) -> Result<Annotations<'a>, String> {
-        let selection = map::select(map, mask, |id| -> Result<_, String> {
-            let Some(version) = self.public_version(id)? else {
-                return Ok(false);
-            };
-            bind(hash, &(id, version))?;
-            Ok(true)
+        // Link visibility is checked on every scan. The projected marks below
+        // already bind each link, caption and icon, independent of unrelated
+        // changes to the linked page (e.g. an encounter turn).
+        let selection = map::select(map, mask, settings, |id| -> Result<_, String> {
+            Ok(self.public_version(id)?.is_some())
         })?;
         if selection.limited {
             return Err("Simplify this map or turn off its screen annotations.".into());
@@ -412,17 +417,24 @@ pub(crate) fn thumbnail(state: &AppState, scene: &Scene) -> Result<Vec<u8>, Stri
 /// Removing the final item while live must replace the previous picture with
 /// the empty matte. A new presentation still requires at least one item.
 pub(crate) fn render_live(state: &AppState, scene: &Scene) -> Result<Rendered, String> {
-    render_at(state, scene, false)
+    render_at(state, scene, false, TurnOrder::RequireNames)
 }
 
 /// Motion frames are still flattened, independently authorised public renders.
 /// The final frame always uses the standard full-resolution path.
-pub(crate) fn render_at(state: &AppState, scene: &Scene, moving: bool) -> Result<Rendered, String> {
+pub(crate) fn render_at(
+    state: &AppState,
+    scene: &Scene,
+    moving: bool,
+    order: TurnOrder,
+) -> Result<Rendered, String> {
     scenes::validate(scene)?;
     #[cfg(test)]
     let begin = std::time::Instant::now();
     let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
-    let (fingerprint, whole_body, geometry) = resolve(state, scene, Some(&mut canvas))?;
+    let (hash, whole_body, geometry) =
+        resolve_sources(state, scene, Some(&mut canvas), None, order)?;
+    let fingerprint = scene_proof(hash, scene)?;
     #[cfg(test)]
     let encoding = {
         timings::RENDER.store(
@@ -451,7 +463,8 @@ pub(crate) fn render_at(state: &AppState, scene: &Scene, moving: bool) -> Result
 /// decode, pixel pass or PNG encode on every TV poll.
 pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, String> {
     scenes::validate(scene)?;
-    resolve(state, scene, None).map(|(proof, _, _)| proof)
+    resolve_sources(state, scene, None, None, TurnOrder::OnScreen)
+        .and_then(|(hash, _, _)| scene_proof(hash, scene))
 }
 
 fn resolve(
@@ -459,7 +472,8 @@ fn resolve(
     scene: &Scene,
     canvas: Option<&mut tiny_skia::Pixmap>,
 ) -> Result<(String, bool, Geometry), String> {
-    let (sources, whole_body, geometry) = resolve_sources(state, scene, canvas, None)?;
+    let (sources, whole_body, geometry) =
+        resolve_sources(state, scene, canvas, None, TurnOrder::RequireNames)?;
     Ok((scene_proof(sources, scene)?, whole_body, geometry))
 }
 
@@ -478,7 +492,7 @@ pub(crate) fn check_render(
     rendered: &str,
     previous: Option<(&Scene, &str)>,
 ) -> Result<(), String> {
-    let (sources, _, _) = resolve_sources(state, scene, None, None)?;
+    let (sources, _, _) = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?;
     if scene_proof(sources.clone(), scene)? != rendered {
         return Err("A scene source changed during rendering. Preview again.".into());
     }
@@ -498,7 +512,7 @@ pub(crate) fn check_render(
     Ok(())
 }
 
-fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, bool)> {
+fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, MapAnnotations)> {
     scene
         .items
         .iter()
@@ -512,15 +526,15 @@ fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, bool
         })
 }
 
-/// Prove that only the authorised reveal changed under this live copy.
-pub(crate) fn prior_to_reveal(
+/// Prove that only the authorised source version changed under this live copy.
+pub(crate) fn prior_to_source_edit(
     state: &AppState,
     scene: &Scene,
     old: &Element,
     saved: &str,
     proof: &str,
 ) -> bool {
-    resolve_sources(state, scene, None, Some((old, saved)))
+    resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen)
         .and_then(|(hash, _, _)| scene_proof(hash, scene))
         .is_ok_and(|current| current == proof)
 }
@@ -530,6 +544,7 @@ fn resolve_sources(
     scene: &Scene,
     mut canvas: Option<&mut tiny_skia::Pixmap>,
     previous: Option<(&Element, &str)>,
+    order: TurnOrder,
 ) -> Result<(Sha256, bool, Geometry), String> {
     let visible = || scene.items.iter().filter(|item| !item.hidden);
     let sources = if visible().all(|item| item.kind == "text") {
@@ -538,7 +553,7 @@ fn resolve_sources(
         let selected = visible()
             .filter_map(|item| item.source_id.as_deref())
             .collect();
-        Sources::read_for_reveal(state, None, &selected, previous)?
+        Sources::read_for_source_edit(state, None, &selected, previous)?
     };
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
@@ -571,13 +586,25 @@ fn resolve_sources(
                 }
             }
             "initiative" => {
-                let order = sources.initiative(id, &mut hash)?;
+                let order = sources.initiative(id, &mut hash, order)?;
                 tile.as_mut().map_or(Ok(()), |t| draw_text(t, &order))
             }
             "handout" => {
                 let page = sources.handout(id)?;
                 whole_body |= page.whole_body;
-                bind(&mut hash, &page.fingerprint)?;
+                // A scene binds the exact handout plus its public text.
+                // Links are rechecked above. A turn or route change on a
+                // linked page cannot alter a handout's own link label.
+                bind(
+                    &mut hash,
+                    &(
+                        id,
+                        sources.public_version(id)?.ok_or(PRIVATE)?,
+                        &page.title,
+                        &page.text,
+                        page.whole_body,
+                    ),
+                )?;
                 tile.as_mut().map_or(Ok(()), |t| {
                     draw_text(t, &format!("{}\n\n{}", page.title, page.text))
                 })
@@ -632,30 +659,47 @@ fn resolve_sources(
     Ok((hash, whole_body, geometry))
 }
 
-/// Repeated layers of one map may use different annotation settings and
-/// framing. Share a bounded set of file reads only within this resolution.
+#[derive(Clone)]
+struct CheckedImage {
+    bytes: Arc<Vec<u8>>,
+    digest: [u8; 32],
+}
+
+/// Each owner has a single source and import policy in this resolution.
+/// Layer-specific permissions, annotations and framing remain independent.
 /// A delivery, renewal or post-render check always starts with a new set.
 #[derive(Default)]
 struct FrameReads {
     bytes: usize,
-    images: HashMap<[u8; 32], Arc<Vec<u8>>>,
+    images: HashMap<[u8; 32], CheckedImage>,
 }
 
 impl FrameReads {
     fn read(
         &mut self,
-        key: [u8; 32],
+        state: &AppState,
+        owner: [u8; 32],
+        imported: Option<&str>,
         read: impl FnOnce() -> Result<Vec<u8>, String>,
-    ) -> Result<Arc<Vec<u8>>, String> {
-        if let Some(data) = self.images.get(&key) {
-            return Ok(data.clone());
+    ) -> Result<CheckedImage, String> {
+        if let Some(image) = self.images.get(&owner) {
+            return Ok(image.clone());
         }
-        let data = Arc::new(read()?);
-        if self.bytes + data.len() <= 16 * 1024 * 1024 {
-            self.bytes += data.len();
-            self.images.insert(key, data.clone());
+        let bytes = Arc::new(read()?);
+        #[cfg(test)]
+        timings::IMAGE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if scenes::matches_screen_media(state, &bytes, imported)? {
+            return Err(CONFLICT.into());
         }
-        Ok(data)
+        let image = CheckedImage {
+            digest: Sha256::digest(bytes.as_slice()).into(),
+            bytes,
+        };
+        if self.bytes + image.bytes.len() <= 16 * 1024 * 1024 {
+            self.bytes += image.bytes.len();
+            self.images.insert(owner, image.clone());
+        }
+        Ok(image)
     }
 }
 
@@ -712,9 +756,8 @@ impl Sources {
         let mut read = || -> Result<_, String> {
             let mut mask = None;
             let mut annotations = Ok(Annotations::default());
-            let imported = item.kind == "image";
-            let bytes = if imported {
-                reads.read(owner, || scenes::read_media(state, id))?
+            let CheckedImage { bytes, digest } = if item.kind == "image" {
+                reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
             } else {
                 let version = self.public_version(id)?.ok_or(PRIVATE)?;
                 let element = self.selected.get(id).ok_or(PRIVATE)?;
@@ -734,8 +777,13 @@ impl Sources {
                     if element.meta.kind != "map" {
                         return Err("Choose a map for this frame.".into());
                     }
-                    if item.annotations {
-                        annotations = self.annotations(page, mask.as_ref().map(|m| &m.1), hash);
+                    if item.annotations.any() {
+                        annotations = self.annotations(
+                            page,
+                            mask.as_ref().map(|m| &m.1),
+                            item.annotations,
+                            hash,
+                        );
                     }
                     "image"
                 } else {
@@ -745,12 +793,8 @@ impl Sources {
                     .get(field)
                     .and_then(Value::as_str)
                     .ok_or("This page has no picture for this item.")?;
-                reads.read(owner, || scenes::read_source(state, path))?
+                reads.read(state, owner, None, || scenes::read_source(state, path))?
             };
-            if scenes::matches_screen_media(state, &bytes, imported.then_some(id))? {
-                return Err(CONFLICT.into());
-            }
-            let digest: [u8; 32] = Sha256::digest(bytes.as_slice()).into();
             if mask
                 .as_ref()
                 .is_some_and(|(_, m, _)| m.image_digest != scenes::hex_digest(&digest))
@@ -784,7 +828,7 @@ pub(crate) fn camera_revision(state: &AppState, item: &SceneItem) -> Result<Valu
     if state.version() != sources.epoch {
         return Err("The map changed. Try again.".into());
     }
-    Ok(json!({"imageDigest":format!("{:x}",Sha256::digest(picture.bytes.as_slice()))}))
+    Ok(json!({"imageDigest":scenes::hex_digest(&picture.digest)}))
 }
 
 /// The authenticated GM may reuse a checked source across local edits.
@@ -808,7 +852,7 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &HashSet::from([id]))?;
     let output = match item.kind.as_str() {
         "initiative" => {
-            let text = sources.initiative(id, &mut Sha256::new())?;
+            let text = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
             if check_only {
                 json!({"wholeBody":false})
             } else {

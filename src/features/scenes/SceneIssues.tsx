@@ -20,27 +20,22 @@ function LayerIssue({
   remove,
 }: Props & { item: SceneItem }) {
   const campaign = useCampaignStore((s) => s.campaign?.id);
-  const { label, warning } = describe(item, sources);
+  const { label, warning, source } = describe(item, sources);
   // Visible frames already subscribe to the same reader. Avoid fetching
   // hidden media just to build the reminders in the inspector.
-  const source =
-    item.kind !== "text" &&
-    (!item.hidden || item.kind === "handout" || item.kind === "initiative")
-      ? sources[item.kind].find((s) => s.id === item.sourceId)
-      : undefined;
+  const readLayer =
+    !item.hidden || item.kind === "handout" || item.kind === "initiative";
   const { layer: page } = useLayer(
     reader,
     campaign,
     item.kind === "text" ? "handout" : item.kind,
-    source,
+    readLayer ? source : undefined,
+    item.annotations,
   );
   const problem =
     warning ||
     (page && "error" in page && page.error) ||
-    (item.annotations &&
-      page &&
-      "annotationError" in page &&
-      page.annotationError);
+    (page && "annotationError" in page && page.annotationError);
   const review = page && "wholeBody" in page && page.wholeBody;
   if (!problem && !review) return null;
   return (

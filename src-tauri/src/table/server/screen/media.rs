@@ -1,4 +1,4 @@
-//! GM-only scene operations and read-only delivery of a single flattened frame.
+//! GM-only scene composition, library operations and media removal.
 //! Keep disk access and rendering out of the display and player locks.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ pub(super) struct Picture {
     pub geometry: share::scene::Geometry,
     pub saved: AtomicBool,
     pub digest: String,
+    pub approved_sources: String,
     pub png: Bytes,
 }
 
@@ -34,7 +35,7 @@ fn simple_pan(previous: &Scene, next: &Scene) -> bool {
     }
     let zoom = |layer: &scenes::SceneItem| layer.view.as_ref().map_or(1., |v| v.zoom);
     if map.kind != "map"
-        || map.annotations
+        || map.annotations.any()
         || map.style.is_some()
         || map.hidden
         || map.rect != [0., 0., 1., 1.]
@@ -51,23 +52,36 @@ fn simple_pan(previous: &Scene, next: &Scene) -> bool {
     &expected == next
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RenderMode {
+    Preview,
+    Live,
+    Motion,
+    Redraw,
+}
+
 fn render(
     state: &AppState,
     scene: &Scene,
-    live: bool,
-    moving: bool,
+    mode: RenderMode,
 ) -> Result<share::scene::Rendered, String> {
-    // Bound decoded images even when multiple GM devices are preparing at once.
-    let _permit = state
-        .scene_renders
-        .try_acquire()
-        .map_err(|_| "The host is rendering two pictures. Try again in a moment.")?;
-    let output = if moving {
-        share::scene::render_at(state, scene, true)?
-    } else if live {
-        share::scene::render_live(state, scene)?
+    // A committed source edit cannot be retried by the caller. Queue behind
+    // a busy preview on the blocking worker, without extending a TV lease.
+    const BUSY: &str = "The host is rendering two pictures. Try again in a moment.";
+    let _permit = if mode == RenderMode::Redraw {
+        tokio::runtime::Handle::current()
+            .block_on(tokio::time::timeout(POLL, state.scene_renders.acquire()))
+            .map_err(|_| BUSY)?
+            .map_err(|_| BUSY)?
     } else {
-        share::scene::render(state, scene)?
+        state.scene_renders.try_acquire().map_err(|_| BUSY)?
+    };
+    use share::scene::TurnOrder;
+    let output = match mode {
+        RenderMode::Motion => share::scene::render_at(state, scene, true, TurnOrder::RequireNames)?,
+        RenderMode::Redraw => share::scene::render_at(state, scene, false, TurnOrder::OnScreen)?,
+        RenderMode::Live => share::scene::render_live(state, scene)?,
+        RenderMode::Preview => share::scene::render(state, scene)?,
     };
     if output.png.len() > 10 * 1024 * 1024 {
         return Err("The rendered picture exceeds 10 MiB.".into());
@@ -77,14 +91,14 @@ fn render(
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, false, false)
+        Self::compose(state, scene, None, RenderMode::Preview)
     }
 
-    pub(super) fn after_reveal(
+    pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, false, true)
+        Self::compose(state, scene, None, RenderMode::Redraw)
     }
 
     pub(super) fn prepare_live(
@@ -98,8 +112,11 @@ impl Picture {
             state,
             scene,
             Some((previous, proof)),
-            moving && simple_pan(previous, scene),
-            true,
+            if moving && simple_pan(previous, scene) {
+                RenderMode::Motion
+            } else {
+                RenderMode::Live
+            },
         )
     }
 
@@ -107,12 +124,12 @@ impl Picture {
         state: &AppState,
         scene: &Scene,
         previous: Option<(&Scene, &str)>,
-        motion_frame: bool,
-        live: bool,
+        mode: RenderMode,
     ) -> Result<(Self, bool, String), String> {
-        let mut output = render(state, scene, live, motion_frame)?;
+        let mut output = render(state, scene, mode)?;
+        let motion_frame = mode == RenderMode::Motion;
         let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
-            output = render(state, scene, live, false)?;
+            output = render(state, scene, RenderMode::Live)?;
             false
         } else {
             motion_frame
@@ -125,7 +142,7 @@ impl Picture {
             false
         } else {
             let mut disk = scenes::read_scene(state, &scene.id)?;
-            if !live && disk.revision != scene.revision {
+            if mode == RenderMode::Preview && disk.revision != scene.revision {
                 return Err(
                     "The saved scene changed. Reopen it or save this as a new scene.".into(),
                 );
@@ -146,6 +163,7 @@ impl Picture {
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
                 saved: AtomicBool::new(saved),
                 digest,
+                approved_sources: output.fingerprint.clone(),
                 png: output.png.into(),
             },
             output.whole_body,
@@ -191,15 +209,12 @@ impl ScreenHub {
         if pictures.is_empty() {
             return Ok(());
         }
-        let mut files = HashMap::new();
+        let ids = pictures.iter().map(|picture| picture.scene.id.as_str());
+        let mut files = scenes::read_saved_scenes(state, ids).unwrap_or_default();
         let mut checked = Vec::new();
         for picture in pictures {
-            let id = &picture.scene.id;
-            let disk = files
-                .entry(id.clone())
-                .or_insert_with(|| scenes::read_scene(state, id).ok());
-            let saved = disk
-                .as_mut()
+            let saved = files
+                .get_mut(&picture.scene.id)
                 .is_some_and(|disk| same_layout(disk, &picture.scene));
             checked.push((picture, saved));
         }
@@ -231,112 +246,6 @@ impl ScreenHub {
             Ok(())
         })
     }
-
-    fn fetch(&self, state: &AppState, token: &str, req: &Frame) -> Result<Bytes, String> {
-        self.check_campaign(state)?;
-        let matches = |s: &Session, now: Instant| {
-            s.phase == Phase::Connected
-                && !s.revealing
-                && s.token.as_deref() == Some(token)
-                && s.revision == req.revision
-                && s.sent == Some(req.revision)
-                && s.frame_key == req.frame
-                && s.lease.is_some_and(|until| now < until)
-        };
-        let item = self.with_tv(token, |s, now| {
-            s.item
-                .clone()
-                .filter(|_| matches(s, now))
-                .ok_or_else(|| STALE.into())
-        })?;
-        let picture = item.picture.ok_or(STALE)?;
-        for _ in 0..3 {
-            let version = state.version();
-            let valid = picture.valid(state, &item.fingerprint);
-            let seat = item
-                .owner
-                .as_ref()
-                .map(|o| o.authorise(state, &self.campaign))
-                .transpose();
-            self.check_campaign(state)?;
-            let bytes = self.with_tv(token, |s, now| {
-                if !matches(s, now) {
-                    return Err(STALE.into());
-                }
-                if state.version() != version {
-                    return Ok(None);
-                }
-                if !valid || seat.is_err() {
-                    s.clear();
-                    s.failed = true;
-                    return Err(STALE.into());
-                }
-                // Neither download nor the final, post-decode check grants a lease.
-                Ok(Some(picture.png.clone()))
-            })?;
-            if let Some(bytes) = bytes {
-                return Ok(bytes);
-            }
-        }
-        Err(STALE.into())
-    }
-}
-
-#[derive(Deserialize)]
-pub(super) struct Frame {
-    frame: String,
-    revision: u64,
-    #[serde(default)]
-    confirm: bool,
-}
-
-pub(super) async fn frame<R: tauri::Runtime>(
-    State(s): State<Served<R>>,
-    uri: Uri,
-    headers: HeaderMap,
-    Json(req): Json<Frame>,
-) -> Result<Response, ApiError> {
-    check_origin(&s, &uri, &headers)?;
-    let token = bearer(&headers).to_owned();
-    let confirm = req.confirm;
-    let bytes = tokio::task::spawn_blocking(move || {
-        s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
-    })
-    .await
-    .map_err(|_| poisoned())?
-    .map_err(|_| ApiError(StatusCode::CONFLICT, STALE.into()))?;
-    if confirm {
-        return Ok(private(json!({"valid":true})));
-    }
-    Ok(png_response(bytes))
-}
-
-fn png_response(bytes: Bytes) -> Response {
-    (
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_TYPE, "image/png"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response()
-}
-
-// The metadata is exactly the public poll response. The TV still confirms
-// its frame key after decoding, before it can replace the previous picture.
-pub(super) fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
-    if let Some(bytes) = png {
-        let data = frame.to_string();
-        if data.len() <= 1024
-            && let Ok(value) = HeaderValue::from_str(&data)
-        {
-            let mut response = png_response(bytes);
-            response.headers_mut().insert("x-screen-frame", value);
-            return response;
-        }
-    }
-    private(frame)
 }
 
 // Reserve only the affected revisions. Emergency clearing and revocation
@@ -507,7 +416,7 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            let output = render(&state, &scene, false, false)?;
+            let output = render(&state, &scene, RenderMode::Preview)?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
         } else {

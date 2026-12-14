@@ -277,7 +277,10 @@ impl AppState {
     fn bump_with(&self, note: DiskChanges) {
         self.changes.send_modify(|v| {
             *v += 1;
-            self.scene_pixels.invalidate(*v);
+            // scene_files_only describes just the scene part of a watcher batch.
+            // Match the whole note so mixed and unclassified writes still evict.
+            let layouts_only = note == DiskChanges::scene_files();
+            self.scene_pixels.advance(*v, layouts_only);
             if let Ok(mut log) = self.log.lock() {
                 log.push_back((*v, note));
                 while log.len() > CHANGE_LOG_LEN {

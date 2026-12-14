@@ -180,8 +180,12 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return ipc<T>(command, args);
 }
 
+const sceneCapabilities = { sceneVersion: 2, mapAnnotationsV1: true };
+
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
-  return call<T>("scene_command", { input: { ...input, sceneVersion: 2 } });
+  return call<T>("scene_command", {
+    input: { ...input, ...sceneCapabilities },
+  });
 }
 
 /**
@@ -487,7 +491,7 @@ export const table = {
       "scene" in input ||
       ["editLive", "readLive", "pointer"].includes(input.action);
     return call<ScreenStatus>("table_screen", {
-      input: versioned ? { ...input, sceneVersion: 2 } : input,
+      input: versioned ? { ...input, ...sceneCapabilities } : input,
     });
   },
   /** The installed display talks only to the host's screen endpoints. */

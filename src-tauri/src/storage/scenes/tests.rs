@@ -1,7 +1,9 @@
 use super::*;
 use base64::prelude::*;
 use std::io::Cursor;
+use std::sync::Arc;
 use tempfile::TempDir;
+use tiny_skia::Pixmap;
 
 fn setup() -> (TempDir, AppState, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -53,14 +55,62 @@ fn approve(state: &AppState, media: &Value, approved: bool) -> Result<Value, Str
     )
 }
 
+// Keep the owner and digest fixed to exercise invalidation independently of
+// callers' per-request source verification.
+fn decoded(state: &AppState) -> Arc<Pixmap> {
+    state
+        .scene_pixels
+        .get(state.version(), [1; 32], [2; 32], || {
+            Ok(Pixmap::new(2, 2).unwrap())
+        })
+        .unwrap()
+}
+
+#[test]
+fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() {
+    let (_dir, state, _) = setup();
+    let mut scene = save_scene(&state, &draft()).unwrap();
+    assert_eq!(scene["items"][0]["annotations"], false);
+    for settings in [
+        json!(true),
+        json!({"pins":false,"routes":true,"territories":true}),
+        json!(false),
+    ] {
+        scene["items"][0]["annotations"] = settings.clone();
+        scene = save_scene(&state, &scene).unwrap();
+        let saved = library(&state);
+        assert_eq!(saved["mapAnnotationsV1"], true);
+        assert_eq!(saved["scenes"][0]["items"][0]["annotations"], settings);
+        let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
+        if settings.is_object() {
+            assert_eq!(legacy["scenes"], json!([]));
+            assert!(legacy["warnings"][0].is_string());
+        } else {
+            assert_eq!(legacy["scenes"], saved["scenes"]);
+        }
+    }
+    for invalid in [
+        json!(null),
+        json!([true, false, true]),
+        json!({"pins":true,"routes":false}),
+        json!({"pins":true,"routes":"false","territories":false}),
+        json!({"pins":true,"routes":false,"territories":false,"extra":true}),
+    ] {
+        scene["items"][0]["annotations"] = invalid;
+        assert!(save_scene(&state, &scene).is_err());
+    }
+}
+
 #[test]
 fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
+    let pixels = decoded(&state);
     let (_, local) =
         command_with_guard(&state, json!({"action":"save", "scene":draft()}), || Ok(())).unwrap();
     assert!(local.scene_files_only && local.scenes_changed);
     assert_eq!(state.changes_since(before), local);
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
     let layout = files(&root, SCENES).unwrap().pop().unwrap();
     assert_eq!(
         state
@@ -68,9 +118,11 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
             .unwrap(),
         local
     );
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
 
     let saved = state.version();
     import(&state, &picture(11));
+    assert!(!Arc::ptr_eq(&pixels, &decoded(&state)));
     let media = state.changes_since(saved);
     assert!(media.scenes_changed && !media.scene_files_only);
     assert_eq!(state.changes_since(before), media);
@@ -80,7 +132,9 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
         root.join("assets/portrait.png"),
     ] {
         for batch in [[layout.clone(), path.clone()], [path, layout.clone()]] {
+            let before_batch = decoded(&state);
             assert_eq!(state.apply_disk_changes(&batch).unwrap(), media);
+            assert!(!Arc::ptr_eq(&before_batch, &decoded(&state)));
         }
     }
     assert_eq!(state.changes_since(saved), media);
@@ -89,6 +143,51 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     older.merge(&local);
     assert_eq!(older, media);
     assert!(!DiskChanges::everything().scene_files_only);
+}
+
+#[test]
+fn playlist_edits_keep_pixels_but_revocation_and_campaign_switch_evict_them() {
+    let (dir, state, root) = setup();
+    let approved = approve(&state, &import(&state, &picture(11)), true).unwrap();
+    let pixels = decoded(&state);
+    let playlist = json!({"name":"Queue","version":1,"data":{"kind":"playlist","cues":[]}});
+    command(
+        &state,
+        json!({"action":"saveRecord","sceneVersion":2,"record":playlist}),
+    )
+    .unwrap();
+    let path = files(&root, "scenes/playlists").unwrap().pop().unwrap();
+    state.apply_disk_changes(&[path]).unwrap();
+    assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
+
+    approve(&state, &approved, false).unwrap();
+    let revoked = decoded(&state);
+    assert!(!Arc::ptr_eq(&pixels, &revoked));
+    let other = dir.path().join("other");
+    state
+        .create_campaign(other.to_str().unwrap().into(), "Other".into(), None)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&revoked, &decoded(&state)));
+}
+
+#[test]
+fn mixed_and_unclassified_change_notes_evict_decodes() {
+    let state = AppState::default();
+    for mut note in [
+        DiskChanges::element("map", "updated"),
+        DiskChanges::list(),
+        DiskChanges::campaign(),
+        serde_json::from_value(json!({"scenesChanged":true})).unwrap(),
+        serde_json::from_value(json!({"versions":{"map":"updated"}})).unwrap(),
+    ] {
+        note.merge(&DiskChanges::scene_files());
+        let prior = decoded(&state);
+        state.bump_with(note);
+        assert!(!Arc::ptr_eq(&prior, &decoded(&state)));
+    }
+    let prior = decoded(&state);
+    state.bump();
+    assert!(!Arc::ptr_eq(&prior, &decoded(&state)));
 }
 
 #[test]
@@ -217,6 +316,44 @@ fn unsupported_or_broken_siblings_do_not_replace_or_retire_a_valid_scene() {
         .is_err()
     );
     assert!(save_scene(&state, &current).is_ok());
+}
+
+#[test]
+fn batched_saved_scenes_match_individual_reads_even_with_damaged_siblings() {
+    let (_dir, state, root) = setup();
+    let save = || {
+        save_scene(&state, &draft()).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = save();
+    let second = save();
+    let duplicate = save();
+    let damaged = save();
+    let unrelated = save();
+    let missing = Uuid::new_v4().to_string();
+    let ids = [&first, &second, &first, &duplicate, &damaged, &missing];
+    let batch = || read_saved_scenes(&state, ids.iter().map(|id| id.as_str()));
+    let dir = root.join(SCENES);
+    let original = find(&root, &duplicate).unwrap().unwrap().path;
+    fs::copy(&original, dir.join("duplicate.md")).unwrap();
+    for id in [&damaged, &unrelated] {
+        let mut data = format!("---\nid: {id}\n---\n").into_bytes();
+        data.push(0xff);
+        fs::write(dir.join(format!("broken-{id}.md")), data).unwrap();
+    }
+    fs::write(dir.join("unfinished.md"), "no header").unwrap();
+    let saved = batch().unwrap();
+    assert_eq!(saved.len(), 2);
+    for id in ids {
+        assert_eq!(saved.get(id), read_scene(&state, id).ok().as_ref());
+    }
+
+    // An unreadable path has no trustworthy ID to isolate the failure to.
+    fs::create_dir(dir.join("unknown.md")).unwrap();
+    assert!(read_scene(&state, &first).is_err());
+    assert!(batch().is_err());
 }
 
 #[test]
@@ -464,7 +601,11 @@ fn symlinks_are_rejected_for_reads_and_writes() {
 }
 
 fn library(state: &AppState) -> Value {
-    command(state, json!({"action":"list","sceneVersion":2})).unwrap()
+    command(
+        state,
+        json!({"action":"list","sceneVersion":2,"mapAnnotationsV1":true}),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -553,15 +694,19 @@ fn scene_v2_requires_capability_and_cannot_be_downgraded() {
 #[test]
 fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     let (dir, state, root) = setup();
-    let scene = save_scene(&state, &draft()).unwrap();
+    let settings = json!({"pins":true,"routes":false,"territories":true});
+    let mut layout = draft();
+    layout["items"][0]["annotations"] = settings.clone();
+    let scene = save_scene(&state, &layout).unwrap();
     let save = |record: &Value| {
         command(
             &state,
             json!({"action":"saveRecord","sceneVersion":2,"record":record}),
         )
     };
-    let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":false,"sourceId":"SECRET","text":"GUARD"});
+    let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":settings,"sourceId":"SECRET","text":"GUARD"});
     let template=save(&json!({"name":"Frames","version":1,"data":{"kind":"template","canvas":[16,9],"slots":[slot]}})).unwrap();
+    assert_eq!(template["data"]["slots"][0]["annotations"], settings);
     assert!(template["data"]["slots"][0].get("sourceId").is_none());
     assert!(!template.to_string().contains("GUARD"));
     let cue = || json!({"id":Uuid::new_v4().to_string(),"sceneId":scene["id"],"note":"Secret order","sessionId":"weekend","beatId":"beat-id"});
@@ -603,6 +748,10 @@ fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     assert!(before["scenes"].as_array().unwrap().is_empty());
     assert_eq!(before["trash"][0], scene);
     assert_eq!(before["records"][0], template);
+    let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
+    assert_eq!(legacy["records"], json!([queue]));
+    assert_eq!(legacy["trash"], json!([]));
+    assert!(legacy["warnings"][0].is_string());
     assert!(state.table_entries().unwrap().is_empty());
     let path = dir.path().join("backup.zip");
     state

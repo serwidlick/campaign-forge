@@ -1,5 +1,12 @@
 {
   "pin": "#e69a57",
+  "caption": {
+    "color": [248, 250, 252],
+    "sizes": [
+      { "fontSize": 32, "pinHeight": 52, "tracking": 1.7 },
+      { "fontSize": 24, "pinHeight": 40, "tracking": 1.25 }
+    ]
+  },
   "route": {
     "colors": [
       "#e69a57",

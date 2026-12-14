@@ -11,7 +11,7 @@ pub(crate) use records::save_beat_ids;
 mod tests;
 mod trash;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,19 @@ pub struct Scene {
     pub revision: Option<String>,
 }
 
+impl Scene {
+    // An older GM editor treats any object as "show everything". Keep
+    // the whole scene out of that editor, including hidden layers.
+    pub(crate) fn supported_by(&self, version: u32, map_annotations: bool) -> bool {
+        self.version <= version
+            && (map_annotations
+                || !self
+                    .items
+                    .iter()
+                    .any(|item| item.annotations.is_selective()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneItem {
@@ -72,7 +85,43 @@ pub struct SceneItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<FrameStyle>,
     #[serde(default)]
-    pub annotations: bool,
+    pub annotations: MapAnnotations,
+}
+
+/// Older layouts use one switch for every category. A selective layout
+/// must specify all three choices so a missing field cannot enable a mark.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MapAnnotations {
+    All(bool),
+    Selected {
+        pins: bool,
+        routes: bool,
+        territories: bool,
+    },
+}
+
+impl Default for MapAnnotations {
+    fn default() -> Self {
+        Self::All(false)
+    }
+}
+
+impl MapAnnotations {
+    fn is_selective(self) -> bool {
+        matches!(self, Self::Selected { .. })
+    }
+
+    pub fn any(self) -> bool {
+        match self {
+            Self::All(value) => value,
+            Self::Selected {
+                pins,
+                routes,
+                territories,
+            } => pins || routes || territories,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -400,7 +449,15 @@ struct Layout {
 
 fn layout(path: PathBuf, requested: Option<&str>) -> Result<Option<Layout>, String> {
     let data = prefix(&path, MAX_DOCUMENT)?;
-    let text = std::str::from_utf8(&data);
+    parse_layout(path, &data, |id| requested.is_none() || requested == id)
+}
+
+fn parse_layout(
+    path: PathBuf,
+    data: &[u8],
+    selected: impl FnOnce(Option<&str>) -> bool,
+) -> Result<Option<Layout>, String> {
+    let text = std::str::from_utf8(data);
     // A malformed body must not hide a valid ID. Only use the valid prefix
     // for identification, never to display or rewrite a damaged document.
     let readable = match text {
@@ -416,21 +473,19 @@ fn layout(path: PathBuf, requested: Option<&str>) -> Result<Option<Layout>, Stri
         });
     // Revalidate a live scene independently of unrelated drafts. An ID on
     // a newer version still counts, preventing accidental replacement.
-    if let Some(id) = requested
-        && parsed
-            .as_ref()
-            .ok()
-            .and_then(|(header, _)| header["id"].as_str())
-            != Some(id)
-    {
+    let id = parsed
+        .as_ref()
+        .ok()
+        .and_then(|(header, _)| header["id"].as_str());
+    if !selected(id) {
         return Ok(None);
     }
-    check_size(&data, MAX_DOCUMENT)?;
+    check_size(data, MAX_DOCUMENT)?;
     text.map_err(error)?;
     let (header, notes) = parsed?;
     let mut scene: Scene = yaml::from_value(header.clone()).map_err(error)?;
     scene.notes = notes.to_owned();
-    scene.revision = Some(digest(&data));
+    scene.revision = Some(digest(data));
     check_id(&scene.id)?;
     validate(&scene)?;
     Ok(Some(Layout {
@@ -498,6 +553,33 @@ pub fn read_scene(state: &AppState, id: &str) -> Result<Scene, String> {
         .ok_or_else(|| "Scene is missing.".into())
 }
 
+/// Only unique, readable copies can count as saved on a screen. A file we
+/// cannot read at all could be a duplicate of any ID, so fail the whole scan.
+pub(crate) fn read_saved_scenes<'a>(
+    state: &AppState,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, Scene>, String> {
+    let mut remaining: HashSet<_> = ids.into_iter().collect();
+    let mut saved = HashMap::new();
+    for path in files(&state.root().map_err(error)?, SCENES)? {
+        let data = prefix(&path, MAX_DOCUMENT)?;
+        let entry = parse_layout(path, &data, |id| {
+            let Some(id) = id else { return false };
+            // Claim the ID before validating the body. Even a damaged
+            // sibling makes a previous or subsequent match ambiguous.
+            if remaining.remove(id) {
+                return true;
+            }
+            saved.remove(id);
+            false
+        });
+        if let Ok(Some(layout)) = entry {
+            saved.insert(layout.scene.id.clone(), layout.scene);
+        }
+    }
+    Ok(saved)
+}
+
 /// Preserve future keys on the same layer even after a reorder. Recognised
 /// fields always come from the draft, never from another item's position.
 fn preserve_unknown(current: &mut yaml::Value, old: &yaml::Value) {
@@ -563,7 +645,7 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     serde_json::to_value(scene).map_err(error)
 }
 
-fn list(root: &Path, version: u32) -> Result<Value, String> {
+fn list(root: &Path, version: u32, map_annotations: bool) -> Result<Value, String> {
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
@@ -575,7 +657,7 @@ fn list(root: &Path, version: u32) -> Result<Value, String> {
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
                     );
                 }
-                if entry.scene.version > version {
+                if !entry.scene.supported_by(version, map_annotations) {
                     warnings.push("A scene needs a newer version of Campaign Forge.".to_string());
                 } else {
                     scenes.push(entry.scene);
@@ -595,10 +677,25 @@ fn list(root: &Path, version: u32) -> Result<Value, String> {
             .then(a.id.cmp(&b.id))
     });
     let media = media::list(root, &mut warnings)?;
-    let mut result = json!({"scenes":scenes,"media":media,"sceneVersion":2,"mapFogV1":true});
+    let mut result = json!({
+        "scenes":scenes, "media":media, "sceneVersion":2,
+        "mapFogV1":true, "mapAnnotationsV1":true
+    });
     if version >= 2 {
-        result["records"] = json!(records::list(root, &mut warnings)?);
-        result["trash"] = json!(trash::entries(root, &mut warnings)?);
+        let mut records = records::list(root, &mut warnings)?;
+        let mut trash = trash::entries(root, &mut warnings)?;
+        if !map_annotations {
+            let total = records.len() + trash.len();
+            records.retain(|record| !record.needs_map_annotations());
+            trash.retain(|scene| scene.supported_by(version, map_annotations));
+            if records.len() + trash.len() != total {
+                warnings.push(
+                    "A template or deleted scene needs a newer version of Campaign Forge.".into(),
+                );
+            }
+        }
+        result["records"] = json!(records);
+        result["trash"] = json!(trash);
     }
     result["warnings"] = json!(warnings);
     Ok(result)
@@ -627,6 +724,7 @@ pub fn command_with_guard<G>(
     } else {
         1
     };
+    let map_annotations = input["mapAnnotationsV1"] == true;
     let action: Action = serde_json::from_value(input).map_err(error)?;
     if version < 2
         && (matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. })
@@ -637,7 +735,12 @@ pub fn command_with_guard<G>(
     let root = Path::new(&campaign.path);
     // Read-only work and expensive image validation need no campaign lock.
     let import = match &action {
-        Action::List => return Ok((list(root, version)?, DiskChanges::default())),
+        Action::List => {
+            return Ok((
+                list(root, version, map_annotations)?,
+                DiskChanges::default(),
+            ));
+        }
         Action::Inspect { id } => return Ok((media::inspect(root, id)?, DiskChanges::default())),
         Action::Import { name, data } => Some(media::prepare(name, data)?),
         Action::Approve {

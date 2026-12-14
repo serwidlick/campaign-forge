@@ -443,6 +443,7 @@ export type ScreenRequest = { target?: number } & (
           point: [number, number] | null;
           proof: string;
           mark?: TableMark;
+          color?: string;
         }
       | { action: "updateLive"; scene: Scene; proof: string; moving?: boolean }
     ))

@@ -5,6 +5,7 @@ import type { Point } from "@/features/map/map-model";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
+import { anyDetails, categories, type MapAnnotations } from "./map-details";
 import { newItem, type Kind, type SceneItem, type Source } from "./model";
 
 export type Annotations = {
@@ -50,6 +51,7 @@ interface Request {
   sourceId: string;
   revision?: string;
   links?: string[];
+  annotations?: MapAnnotations;
 }
 
 // Geometry and annotations are applied locally. A shared map used twice in
@@ -72,11 +74,14 @@ async function project({
   campaignId,
   kind,
   sourceId,
+  annotations,
 }: Request): Promise<Layer> {
+  const item = newItem(kind, sourceId);
+  if (annotations !== undefined) item.annotations = annotations;
   const layer = await sceneCommand<Picture | Page>({
     action: "layer",
     campaignId,
-    item: newItem(kind, sourceId),
+    item,
   });
   if ("text" in layer) return layer;
   const { data, mime, ...rest } = layer;
@@ -176,13 +181,77 @@ export function createLayerReader(read = project) {
   };
 }
 
+type Reader = ReturnType<typeof createLayerReader>;
+
+function useProjection(reader: Reader, key: string | undefined) {
+  const subscribe = useCallback(
+    (notify: () => void) => (key ? reader.subscribe(key, notify) : () => {}),
+    [key, reader],
+  );
+  return useSyncExternalStore(subscribe, () =>
+    key ? reader.peek(key) : undefined,
+  );
+}
+
+// A crowded map can exceed the host's limit for all details together.
+// Only then ask for the smaller selection, leaving normal toggles local.
+function subsetKey(
+  key: string | undefined,
+  layer: Layer | undefined,
+  setting: MapAnnotations,
+) {
+  if (
+    !key ||
+    !layer ||
+    !("annotationError" in layer) ||
+    !layer.annotationError ||
+    typeof setting === "boolean" ||
+    !anyDetails(setting)
+  )
+    return;
+  return JSON.stringify({
+    ...(JSON.parse(key) as Request),
+    annotations: setting,
+  });
+}
+
+export function peekMap(reader: Reader, key: string, setting: MapAnnotations) {
+  const base = reader.peek(key);
+  const subset = subsetKey(key, base, setting);
+  return subset ? reader.peek(subset) : base;
+}
+
+function filterDetails(
+  layer: Layer | undefined,
+  setting: MapAnnotations,
+): Layer | undefined {
+  if (!layer || !("src" in layer) || setting === true) return layer;
+  if (!anyDetails(setting))
+    return {
+      ...layer,
+      annotations: undefined,
+      hiddenMarks: undefined,
+      annotationError: undefined,
+    };
+  const { pins, routes, territories } = categories(setting);
+  const marks = layer.annotations;
+  // Omit entire categories so the host's per-kind link indexes stay valid.
+  const annotations = marks && {
+    pins: pins ? marks.pins : [],
+    routes: routes ? marks.routes : [],
+    territories: territories ? marks.territories : [],
+  };
+  return { ...layer, annotations };
+}
+
 // The canvas and its map controls must read the same projection. A geometry
 // change doesn't affect the source or require serializing its links again.
 export function useLayer(
-  reader: ReturnType<typeof createLayerReader>,
+  reader: Reader,
   campaignId: string | undefined,
   kind: KindWithSource,
   source: Source | undefined,
+  setting: MapAnnotations = true,
 ) {
   const key = useMemo(
     () =>
@@ -191,14 +260,18 @@ export function useLayer(
         : undefined,
     [campaignId, kind, source],
   );
-  const subscribe = useCallback(
-    (notify: () => void) => (key ? reader.subscribe(key, notify) : () => {}),
-    [key, reader],
+  const base = useProjection(reader, key);
+  const subset = useMemo(
+    () => subsetKey(key, base, setting),
+    [key, base, setting],
   );
-  const layer = useSyncExternalStore(subscribe, () =>
-    key ? reader.peek(key) : undefined,
+  const retry = useProjection(reader, subset);
+  const raw = subset ? retry : base;
+  const layer = useMemo(
+    () => (kind === "map" ? filterDetails(raw, setting) : raw),
+    [kind, raw, setting],
   );
-  return { key, layer };
+  return { key: subset ?? key, layer, raw };
 }
 
 // Use the same reference pixel boundaries as the public rasterizer, even

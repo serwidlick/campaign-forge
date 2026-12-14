@@ -5,6 +5,7 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import type { SceneItem } from "./model";
 import { record, recordsOf, type RecordOf } from "./records";
 import { SceneDialog } from "./SceneDialog";
+import { InspectorSection } from "./InspectorSection";
 import { field } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 
@@ -142,10 +143,7 @@ export function CameraBookmarks({
   }
   if (!mapId || item.hidden || item.locked) return null;
   return (
-    <details className="space-y-2 rounded-md border border-ink-700 p-2">
-      <summary className="cursor-pointer">
-        Camera bookmarks · {bookmarks.length}
-      </summary>
+    <InspectorSection label={`Camera bookmarks · ${bookmarks.length}`}>
       {live && <p>Stop live to prepare a bookmarked view privately.</p>}
       <fieldset
         disabled={live || busy || editor.pending}
@@ -193,6 +191,6 @@ export function CameraBookmarks({
           {message}
         </p>
       )}
-    </details>
+    </InspectorSection>
   );
 }

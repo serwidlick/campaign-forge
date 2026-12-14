@@ -56,7 +56,8 @@ struct Slot {
     rect: [f64; 4],
     fit: String,
     transparent: bool,
-    annotations: bool,
+    #[serde(default)]
+    annotations: MapAnnotations,
     style: Option<FrameStyle>,
 }
 
@@ -71,6 +72,10 @@ struct Cue {
 }
 
 impl Record {
+    pub(super) fn needs_map_annotations(&self) -> bool {
+        matches!(&self.data, Data::Template { slots, .. } if slots.iter().any(|slot| slot.annotations.is_selective()))
+    }
+
     fn directory(&self) -> &'static str {
         match self.data {
             Data::Template { .. } => DIRS[0],

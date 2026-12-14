@@ -164,6 +164,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
     let hub = ScreenHub {
         epoch: "host".into(),
         campaign: Default::default(),
+        source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
     };
     let waiting = hub.confirm_update(sent, None);
@@ -252,6 +253,7 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
             .unwrap(),
             saved: true.into(),
             digest: String::new(),
+            approved_sources: String::new(),
             png: Bytes::new(),
         })),
         source: None,
@@ -261,9 +263,20 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
         text: String::new(),
     };
     tv.present(&picture, false, now);
+    assert!(!tv.source_confirmed);
     tv.sent = Some(tv.revision);
-    tv.ack = tv.sent;
     tv.lease = Some(now + LEASE);
+    tv.acknowledge(
+        "tv",
+        &Poll {
+            ack: tv.sent,
+            dimensions: Some([1280, 720]),
+            ..Default::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(tv.source_confirmed);
     tv.next_check = Some(now + POLL);
     let mut request = Poll {
         ack: tv.ack,
@@ -285,6 +298,8 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
     assert_eq!(tv.pointer_wait(&request, now), Duration::from_secs(2));
 
     tv.present(&picture, true, now + Duration::from_secs(1));
+    assert!(tv.source_confirmed);
+    assert!(tv.ack.is_none());
     assert_eq!(tv.pointer.json(), json!({"seq":1,"point":[0.25,0.75]}));
     assert!(tv.pointer_reply("tv", &request, now).is_none());
     tv.expire(now + Duration::from_secs(2));
@@ -424,7 +439,12 @@ fn table_marks_are_bounded_and_do_not_follow_live_edits() {
     assert!(serde_json::from_value::<Mark>(json!({"kind":"ping","notes":"secret"})).is_err());
     let now = Instant::now();
     let mut tv = Session::new(now);
-    tv.set_mark(Some([0.25, 0.5]), Some(Mark::Timer { seconds: 40 }), now);
+    tv.set_mark(
+        Some([0.25, 0.5]),
+        Some(Mark::Timer { seconds: 40 }),
+        None,
+        now,
+    );
     assert_eq!(tv.pointer.json()["mark"]["seconds"], 40);
     assert_eq!(
         tv.pointer.cursor_only().json(),
@@ -432,4 +452,92 @@ fn table_marks_are_bounded_and_do_not_follow_live_edits() {
     );
     tv.expire_pointer(now + Duration::from_secs(3));
     assert_eq!(tv.pointer.json(), json!({"seq":2,"point":null}));
+}
+
+#[test]
+fn pointer_colours_are_literal_rgb_and_only_follow_visible_points() {
+    let input =
+        |color: Value| serde_json::from_value::<Command>(json!({"action":"pointer","color":color}));
+    for color in [
+        "#abc",
+        "ff00aa",
+        "#112233ff",
+        "#eez233",
+        "#abcdef\n",
+        "var(--a)",
+        "🐚abc",
+    ] {
+        assert!(input(json!(color)).is_err());
+    }
+    assert!(input(json!(123456)).is_err());
+    let color = input(json!("#01bBF0")).unwrap().color;
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    let point = Some([0.25, 0.5]);
+    tv.set_mark(point, None, color.clone(), now);
+    assert_eq!(tv.pointer.cursor_only().json()["color"], "#01bBF0");
+    tv.set_mark(
+        point,
+        Some(pointer::Mark::Ink {
+            path: vec![[0.25, 0.5]],
+        }),
+        color.clone(),
+        now,
+    );
+    assert_eq!(tv.pointer.json()["color"], "#01bBF0");
+    tv.set_mark(None, None, color, now);
+    assert_eq!(tv.pointer.json(), json!({"seq":3,"point":null}));
+}
+
+#[test]
+fn pings_expire_individually_and_a_burst_keeps_only_the_latest_twelve() {
+    use pointer::Mark;
+    let start = Instant::now();
+    let mut tv = Session::new(start);
+    let ping = |tv: &mut Session, ms, color| {
+        tv.set_mark(
+            Some([0.2, 0.5]),
+            Some(Mark::Ping {}),
+            color,
+            start + Duration::from_millis(ms),
+        );
+    };
+    ping(
+        &mut tv,
+        0,
+        Some(pointer::Color::try_from("#ffaa22".to_owned()).unwrap()),
+    );
+    ping(&mut tv, 500, None);
+    let both = tv.pointer.json_at(start + Duration::from_millis(1250));
+    assert_eq!(
+        both["pings"],
+        json!([
+            {"seq":1, "point":[0.2,0.5], "color":"#ffaa22", "remainingMs":750},
+            {"seq":2, "point":[0.2,0.5], "remainingMs":1250}
+        ])
+    );
+    let now = start + Duration::from_secs(2);
+    tv.expire_pointer(now);
+    let later = tv.pointer.json_at(now);
+    assert_eq!(
+        later["pings"],
+        json!([{"seq":2,"point":[0.2,0.5],"remainingMs":500}])
+    );
+    assert_eq!(later["remainingMs"], 500);
+    for _ in 0..14 {
+        ping(&mut tv, 2000, None);
+    }
+    let burst = tv.pointer.json_at(now);
+    assert_eq!(burst["pings"].as_array().unwrap().len(), 12);
+    assert_eq!(burst["pings"][0]["seq"], 5);
+    assert_eq!(burst["pings"][11]["seq"], 16);
+    assert!(tv.pointer.cursor_only().json().get("pings").is_none());
+    tv.set_pointer(Some([0.5, 0.5]), now);
+    ping(&mut tv, 2000, None);
+    assert_eq!(
+        tv.pointer.json_at(now)["pings"].as_array().unwrap().len(),
+        1
+    );
+    tv.expire_pointer(now + Duration::from_secs(2));
+    assert_eq!(tv.pointer.json(), json!({"seq":19,"point":null}));
 }

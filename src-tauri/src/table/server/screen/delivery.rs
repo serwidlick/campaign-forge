@@ -1,0 +1,659 @@
+//! Browser and installed-screen delivery. A poll, a separate download
+//! and a post-decode confirmation must all verify the same live sources.
+use super::*;
+use axum::http::Uri;
+
+// Keep /screen self-contained and hash the exact module the browser receives.
+// The installed app loads the same markup and starts the module with native I/O.
+static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    include_str!("../../../../web/screen.html").replace(
+        "<!-- screen-receiver -->",
+        concat!(
+            "<script type=\"module\">\n",
+            include_str!("../../../../web/screen.js"),
+            "\nstartScreen(window);\n</script>",
+        ),
+    )
+});
+
+pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
+    Router::new()
+        .route("/screen", get(page))
+        .route("/screen/", get(page))
+        .route("/api/screen/pair", post(pair::<R>))
+        .route("/api/screen/poll", post(poll::<R>))
+        .route("/api/screen/frame", post(frame::<R>))
+        .layer(DefaultBodyLimit::max(1024))
+}
+
+async fn page() -> Response {
+    static CSP: OnceLock<String> = OnceLock::new();
+    let csp = CSP.get_or_init(|| {
+        let scripts = inline_hashes(&SCREEN, "<script type=\"module\">", "</script>");
+        let styles = inline_hashes(&SCREEN, "<style>", "</style>");
+        format!(
+            "default-src 'none'; script-src{scripts}; style-src{styles}; \
+             connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+    });
+    let mut response = served("text/html; charset=utf-8", SCREEN.as_str(), Some(csp));
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    response
+}
+
+fn private(value: Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
+}
+
+fn check_origin<R: tauri::Runtime>(
+    s: &Served<R>,
+    uri: &Uri,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    if *s.closing.borrow() {
+        return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
+    }
+    // HTTP/2 carries :authority on the URI instead of a Host header.
+    let origin = match uri.authority() {
+        Some(authority) => authority_origin(s.secure, authority.as_str()),
+        None => request_origin(s.secure, headers),
+    };
+    if origin.is_none_or(|expected| {
+        headers
+            .get(header::ORIGIN)
+            .is_none_or(|v| v.as_bytes() != expected.as_bytes())
+    }) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Open the screen address shown by the GM.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    code: String,
+}
+
+async fn pair<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<Pair>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    s.screen
+        .check_campaign(&s.app.state::<AppState>())
+        .map_err(|e| ApiError(StatusCode::GONE, e))?;
+    let response = s
+        .screen
+        .change(|displays, now| {
+            let (index, screen) = displays
+                .slots
+                .iter_mut()
+                .enumerate()
+                .find(|(_, s)| s.phase == Phase::Pairing)
+                .ok_or("Pairing is closed. Ask the GM to connect a screen.")?;
+            let mut failures = s.failures.lock().map_err(|_| ENDED)?;
+            match code_attempt(&mut failures, peer.ip(), req.code == s.code, now) {
+                Attempt::Wrong => return Err("Incorrect room code. Check the six digits.".into()),
+                Attempt::Locked(_) => {
+                    return Err("Too many attempts. Try again in a minute.".into());
+                }
+                Attempt::Allowed => {}
+            }
+            let token = Uuid::new_v4().to_string();
+            let nonce = Uuid::new_v4();
+            let phrase = format!(
+                "{} {:04}",
+                [
+                    "Amber", "Ember", "Willow", "Birch", "Ivy", "Cedar", "Rowan", "Maple"
+                ][usize::from(nonce.as_bytes()[0] % 8)],
+                nonce.as_u128() % 10000
+            );
+            screen.token = Some(token.clone());
+            screen.phrase = Some(phrase.clone());
+            screen.phase = Phase::Pending;
+            screen.advance();
+            Ok(json!({"token": token, "phrase": phrase, "target": index + 1}))
+        })
+        .map_err(|e| ApiError(StatusCode::FORBIDDEN, e))?;
+    Ok(private(response))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Poll {
+    #[serde(default)]
+    pub(super) leave: bool,
+    pub(super) dimensions: Option<[u32; 2]>,
+    #[serde(default)]
+    pub(super) motion: bool,
+    #[serde(default)]
+    pub(super) inline_frame: bool,
+    #[serde(default)]
+    pub(super) table_marks: bool,
+    #[serde(default)]
+    pub(super) fades: bool,
+    pub(super) pointer_seq: Option<u64>,
+    pub(super) failed: Option<u64>,
+    pub(super) ack: Option<u64>,
+    pub(super) pages: u32,
+}
+
+impl Session {
+    // Count the scan, response and paint towards the polling interval. A
+    // 3.5s scan followed by a full 4s wait would miss the TV's 7s deadline.
+    pub(super) fn poll_wait(&self, now: Instant) -> Duration {
+        self.next_check
+            .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
+    }
+
+    // Acknowledge only a frame this display was actually sent. A Blank
+    // or new item supersedes every outstanding acknowledgement.
+    pub(super) fn acknowledge(
+        &mut self,
+        token: &str,
+        req: &Poll,
+        now: Instant,
+    ) -> Result<bool, String> {
+        if self.token.as_deref() != Some(token) {
+            if self.retired.as_ref().is_some_and(|(t, ..)| t == token) {
+                return Ok(false);
+            }
+            return Err(ENDED.into());
+        }
+        // An explicit leave confirms the TV has already cleared itself,
+        // including when a GM disconnect raced the local exit. A retired
+        // token may only read its closed frame, never evict its successor.
+        if req.leave {
+            self.expired = false;
+            self.retire("Screen disconnected.");
+            return Ok(false);
+        }
+        self.last_seen = now;
+        self.can_scale = req.motion && req.inline_frame;
+        self.fades = req.fades;
+        self.table_marks = req.table_marks && req.pointer_seq.is_some();
+        if !self.table_marks {
+            self.pointer = self.pointer.cursor_only();
+        }
+        self.dimensions = req
+            .dimensions
+            .filter(|d| d.iter().all(|x| (1..=32768).contains(x)));
+        if self.item.as_ref().is_some_and(|i| i.picture.is_some())
+            && (self.dimensions.is_none()
+                || (req.failed == Some(self.revision) && self.sent == req.failed))
+        {
+            self.fail();
+            return Ok(false);
+        }
+        if req.ack.is_none() && self.phase == Phase::Connected {
+            self.ack = None;
+            self.motion = None;
+            self.pointer = Pointer::default();
+            if self.item.is_some() {
+                self.render_due.get_or_insert(now + LEASE);
+            }
+        }
+        if req.ack != Some(self.revision) || self.sent != req.ack {
+            return Ok(false);
+        }
+        match self.phase {
+            Phase::Closing => {
+                self.retire("Screen disconnected.");
+                return Ok(false);
+            }
+            Phase::Connected => {
+                if self.ack != req.ack {
+                    #[cfg(test)]
+                    if let Some((start, elapsed)) = &mut self.last_delivery {
+                        *elapsed = now.duration_since(*start).as_micros() as u64;
+                    }
+                    // The acknowledged poll subscribes to changes only after
+                    // this notification, so it still waits for the next frame.
+                    self.changed.send_replace(());
+                }
+                self.ack = req.ack;
+                self.source_confirmed = self.item.is_some();
+                self.motion = None;
+                self.fade = false;
+                self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
+                let picture = self.item.as_ref().and_then(|item| item.picture.as_ref());
+                self.last_paint = Some(LastPaint {
+                    revision: self.revision,
+                    title: self.last_confirmed.clone(),
+                    scene_id: picture.map(|p| p.scene.id.clone()),
+                    variant: picture.and_then(|p| p.variant()).map(str::to_owned),
+                });
+                self.render_due = None;
+                self.expired = false;
+                if self.item.is_some() {
+                    self.pages = if self.item.as_ref().is_some_and(|i| i.picture.is_some()) {
+                        1
+                    } else {
+                        req.pages.clamp(1, 10000)
+                    };
+                    self.page = self.page.min(self.pages);
+                } else {
+                    self.lease = None;
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn frame(
+        &mut self,
+        token: &str,
+        verified: Option<u64>,
+        started: Instant,
+        now: Instant,
+    ) -> Result<Value, String> {
+        if self.token.as_deref() != Some(token) {
+            if let Some((old, revision, reason)) = &self.retired
+                && old == token
+            {
+                return Ok(json!({"state": "closed", "revision": revision, "reason": reason}));
+            }
+            return Err(ENDED.into());
+        }
+        if now.duration_since(started) >= LEASE {
+            return Err(ENDED.into());
+        }
+        let revision = self.revision;
+        let tv = match self.phase {
+            Phase::Pending => json!({"state": "pending", "revision": revision}),
+            Phase::Closing => {
+                json!({"state": "closed", "revision": revision, "reason": "The GM disconnected this screen."})
+            }
+            Phase::Connected => {
+                if let Some(item) = &self.item {
+                    // Never send the result of a read that raced a new Show.
+                    if verified != Some(revision) {
+                        return Err(STALE.into());
+                    }
+                    // Aborted and resized tabs can leave an older read in flight.
+                    self.lease = self.lease.max(Some(started + LEASE));
+                    if item.picture.is_some() {
+                        json!({"state":"present","revision":revision,"frame":self.frame_key})
+                    } else {
+                        json!({
+                            "state": "present",
+                            "revision": revision,
+                            "title": item.title,
+                            "text": item.text,
+                            "page": self.page,
+                            "message": item.source.is_none()
+                        })
+                    }
+                } else {
+                    json!({"state": "blank", "revision": revision})
+                }
+            }
+            _ => return Err(ENDED.into()),
+        };
+        self.sent = Some(revision);
+        Ok(tv)
+    }
+}
+
+impl ScreenHub {
+    fn with_tv<T>(
+        &self,
+        token: &str,
+        f: impl FnOnce(&mut Session, Instant) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.change(|displays, now| f(displays.by_token(token)?, now))
+    }
+
+    // Check files outside the display lock. Keep the seat guard alive
+    // through the final revision and lease checks under that lock.
+    fn verify_delivery<'a>(
+        &self,
+        state: &AppState,
+        item: &'a Presentation,
+    ) -> Result<Option<SeatGuard<'a>>, String> {
+        if let Some(picture) = &item.picture
+            && !picture.valid(state, &item.fingerprint)
+        {
+            return Err(STALE.into());
+        }
+        if let Some(id) = &item.source
+            && share::screen_handout(state, id)?.fingerprint != item.fingerprint
+        {
+            return Err(STALE.into());
+        }
+        item.owner
+            .as_ref()
+            .map(|o| o.authorise(state, &self.campaign))
+            .transpose()
+    }
+
+    // Let an in-flight save finish its permission checks. Keep the wait
+    // inside one request budget, including any preceding long poll.
+    async fn wait_for_redraw(&self, token: &str, deadline: Instant) {
+        let deadline = tokio::time::Instant::from_std(deadline);
+        while let Ok(Some(mut done)) = self.with_tv(token, |s, _| {
+            Ok((s.revealing && s.token.as_deref() == Some(token)).then(|| s.changed.subscribe()))
+        }) {
+            if !matches!(
+                tokio::time::timeout_at(deadline, done.changed()).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+        }
+    }
+
+    // A conflict can mean Blank, lost access, or a newer redraw. Only a
+    // continuing picture can name the last paint the TV may briefly keep.
+    // This reply never grants a lease or confirms the abandoned frame.
+    async fn stale_picture(&self, token: &str, deadline: Instant) -> Result<Response, ApiError> {
+        self.wait_for_redraw(token, deadline).await;
+        let revision = self.with_tv(token, |s, _| {
+            if s.token.as_deref() != Some(token)
+                || s.revealing
+                || !s.can_redraw()
+                || !s.item.as_ref().is_some_and(|item| item.picture.is_some())
+            {
+                return Ok(None);
+            }
+            Ok(s.last_paint.as_ref().map(|paint| paint.revision))
+        });
+        let Ok(Some(revision)) = revision else {
+            return Err(ApiError(StatusCode::CONFLICT, STALE.into()));
+        };
+        Ok((
+            StatusCode::CONFLICT,
+            private(json!({"retryPicture":revision})),
+        )
+            .into_response())
+    }
+
+    pub(super) fn refresh(
+        &self,
+        state: &AppState,
+        token: &str,
+        started: Instant,
+        req: &Poll,
+    ) -> Result<(Value, Option<Bytes>), String> {
+        // A campaign switch retires the token. Return its closed frame so
+        // the TV resets to the room-code form even if this host is still up.
+        if self.check_campaign(state).is_err() {
+            return self.with_tv(token, |s, now| {
+                Ok((s.frame(token, None, started, now)?, None))
+            });
+        }
+        // Snapshot under lock. Run the disk and authority checks without
+        // blocking Blank. Retry short races in this request. If another scan
+        // would exceed the polling interval, ask the TV for a fresh request
+        // instead of using up its remaining time on a second slow read.
+        let validation = Instant::now();
+        for _ in 0..3 {
+            let checking = Instant::now();
+            let version = state.version();
+            let candidate = self.with_tv(token, |s, _| {
+                if s.revealing {
+                    return Err(STALE.into());
+                }
+                Ok(if s.token.as_deref() == Some(token) {
+                    s.item.as_ref().map(|item| (s.revision, item.clone()))
+                } else {
+                    None
+                })
+            })?;
+            let approval = match &candidate {
+                Some((_, item)) => self.verify_delivery(state, item),
+                None => Ok(None),
+            };
+            let verified = candidate.as_ref().map(|(rev, _)| *rev);
+            // Inline delivery combines this source check with the download.
+            // As in fetch, recheck the campaign after disk access.
+            if req.inline_frame && verified != req.ack {
+                self.check_campaign(state)?;
+            }
+            let result = self.with_tv(token, |s, now| {
+                if verified == Some(s.revision) {
+                    if s.revealing {
+                        return Err(STALE.into());
+                    }
+                    if version != state.version() {
+                        return Err(STALE.to_owned());
+                    }
+                    if approval.is_err() {
+                        s.fail();
+                    } else {
+                        s.next_check = Some(checking + POLL);
+                    }
+                }
+                let mut frame = s.frame(token, verified, started, now)?;
+                let mut png = None;
+                // Only attach a hint to the validated public frame, and only
+                // if this poll says the TV still displays its predecessor.
+                if frame.get("frame").is_some() {
+                    // Capture the exact bytes under the same revision, lease
+                    // and seat checks. A renewal never resends the image.
+                    if req.inline_frame && req.ack != Some(s.revision) {
+                        png = s
+                            .item
+                            .as_ref()
+                            .and_then(|item| item.picture.as_ref())
+                            .map(|picture| picture.png.clone());
+                    }
+                    if req.fades && s.fade && req.ack != Some(s.revision) {
+                        frame["fade"] = json!(true);
+                    }
+                    if let Some(motion) = &s.motion
+                        && req.motion
+                        && req.ack == Some(motion.previous)
+                    {
+                        frame["motion"] = json!(motion);
+                    }
+                    if req.pointer_seq.is_some() {
+                        frame["pointer"] = s.pointer.json();
+                    }
+                }
+                Ok((frame, png))
+            });
+            if !matches!(&result, Err(e) if e == STALE)
+                || validation.elapsed() + checking.elapsed() >= POLL
+            {
+                return result;
+            }
+        }
+        Err(STALE.into())
+    }
+}
+
+/// Acknowledgement and the next request share one round trip. Waiting on
+/// the revision wakes the TV immediately on a GM action. A timeout still
+/// requires a fresh source check, even when the watcher missed an edit.
+async fn poll<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<Poll>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    let started = Instant::now();
+    let token = bearer(&headers).to_owned();
+    let unauthorized = |e| ApiError(StatusCode::UNAUTHORIZED, e);
+    let (wait, mut updates, mut pointers) = s
+        .screen
+        .with_tv(&token, |screen, now| {
+            let wait = screen.acknowledge(&token, &req, now)?;
+            let delay = if wait {
+                screen.poll_wait(now).min(screen.pointer_wait(&req, now))
+            } else {
+                Duration::ZERO
+            };
+            Ok((
+                delay,
+                screen.changed.subscribe(),
+                screen.pointer_changed.subscribe(),
+            ))
+        })
+        .map_err(unauthorized)?;
+    if !wait.is_zero() {
+        let mut closed = s.closing.clone();
+        tokio::select! {
+            _ = closed.changed() => return Ok(private(json!({
+                "state": "closed", "revision": req.ack, "reason": CLOSED_MESSAGE
+            }))),
+            _ = updates.changed() => {},
+            _ = pointers.changed(), if req.pointer_seq.is_some() => {},
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+    let redraw_deadline = started + Duration::from_secs(5);
+    s.screen.wait_for_redraw(&token, redraw_deadline).await;
+    if *s.closing.borrow() {
+        return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
+    }
+    if req.pointer_seq.is_some()
+        && let Some(pointer) = s
+            .screen
+            .with_tv(&token, |screen, now| {
+                Ok(screen.pointer_reply(&token, &req, now))
+            })
+            .map_err(unauthorized)?
+    {
+        return Ok(private(pointer));
+    }
+    let screen = s.screen.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        s.screen
+            .refresh(&s.app.state::<AppState>(), &token, started, &req)
+    })
+    .await
+    .map_err(|_| poisoned())?;
+    match result {
+        Ok((frame, png)) => Ok(poll_response(frame, png)),
+        Err(e) if e == STALE => {
+            screen
+                .stale_picture(bearer(&headers), redraw_deadline)
+                .await
+        }
+        Err(e) => Err(unauthorized(e)),
+    }
+}
+
+impl ScreenHub {
+    fn fetch(&self, state: &AppState, token: &str, req: &Frame) -> Result<Bytes, String> {
+        self.check_campaign(state)?;
+        let matches = |s: &Session, now: Instant| {
+            s.phase == Phase::Connected
+                && !s.revealing
+                && s.token.as_deref() == Some(token)
+                && s.revision == req.revision
+                && s.sent == Some(req.revision)
+                && s.frame_key == req.frame
+                && s.lease.is_some_and(|until| now < until)
+        };
+        for _ in 0..3 {
+            // A verified source save can update the source fingerprint without
+            // changing the frame key or pixels. Retry with a fresh snapshot.
+            let version = state.version();
+            let item = self.with_tv(token, |s, now| {
+                s.item
+                    .clone()
+                    .filter(|_| matches(s, now))
+                    .ok_or_else(|| STALE.to_owned())
+            })?;
+            let picture = item.picture.as_ref().ok_or(STALE)?;
+            let approval = self.verify_delivery(state, &item);
+            self.check_campaign(state)?;
+            let bytes = self.with_tv(token, |s, now| {
+                if !matches(s, now) {
+                    return Err(STALE.into());
+                }
+                if state.version() != version {
+                    return Ok(None);
+                }
+                if approval.is_err() {
+                    s.fail();
+                    return Err(STALE.into());
+                }
+                // Neither download nor the final, post-decode check grants a lease.
+                Ok(Some(picture.png.clone()))
+            })?;
+            if let Some(bytes) = bytes {
+                return Ok(bytes);
+            }
+        }
+        Err(STALE.into())
+    }
+}
+
+#[derive(Deserialize)]
+struct Frame {
+    frame: String,
+    revision: u64,
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn frame<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(req): Json<Frame>,
+) -> Result<Response, ApiError> {
+    check_origin(&s, &uri, &headers)?;
+    let token = bearer(&headers).to_owned();
+    // The receiver's seven-second watchdog also covers its preceding
+    // long poll and decode. Leave time for the replacement request.
+    let redraw_deadline = Instant::now() + Duration::from_secs(1);
+    let confirm = req.confirm;
+    let screen = s.screen.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
+    })
+    .await
+    .map_err(|_| poisoned())?;
+    match result {
+        Ok(_) if confirm => Ok(private(json!({"valid":true}))),
+        Ok(bytes) => Ok(png_response(bytes)),
+        Err(e) if e == STALE => {
+            screen
+                .stale_picture(bearer(&headers), redraw_deadline)
+                .await
+        }
+        Err(_) => Err(ApiError(StatusCode::CONFLICT, STALE.into())),
+    }
+}
+
+fn png_response(bytes: Bytes) -> Response {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "image/png"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+// The metadata is exactly the public poll response. The TV still confirms
+// its frame key after decoding, before it can replace the previous picture.
+fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
+    if let Some(bytes) = png {
+        let data = frame.to_string();
+        if data.len() <= 1024
+            && let Ok(value) = HeaderValue::from_str(&data)
+        {
+            let mut response = png_response(bytes);
+            response.headers_mut().insert("x-screen-frame", value);
+            return response;
+        }
+    }
+    private(frame)
+}

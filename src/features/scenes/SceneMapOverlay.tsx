@@ -1,6 +1,10 @@
 import { memo, useMemo, type CSSProperties } from "react";
 
-import { mapPath, type MapPath } from "@/features/map/map-display";
+import {
+  mapPath,
+  sceneCaption,
+  type MapPath,
+} from "@/features/map/map-display";
 import {
   GLYPH_SIZE,
   GLYPH_STROKE,
@@ -8,7 +12,7 @@ import {
   pinSize,
 } from "@/features/map/pin-icons";
 import type { Annotations, Picture, viewport } from "./editor-layers";
-import { mapCaptionWidth, territorySpacing, unit } from "./layer-type";
+import { mapCaptionSizes, unit } from "./layer-type";
 
 interface Props {
   annotations: Annotations;
@@ -25,7 +29,7 @@ interface Props {
 // The scene stays independent of the GM's UI theme.
 const ink = "#0e0f13";
 const light = "#eceef2";
-const pinLabelHeight = 40;
+const captionColor = `rgb(${sceneCaption.color.join(", ")})`;
 const clickable = "pointer-events-auto cursor-pointer hover:brightness-125";
 
 function subpath(points: MapPath["points"]) {
@@ -102,25 +106,33 @@ function MapCaption({
   label,
   font,
   width,
+  height,
   x,
-  top,
-  placement,
-}: Pick<Props, "font" | "width"> & {
+  y,
+  pinGap,
+}: Pick<Props, "font" | "width" | "height"> & {
   label: string;
   x: number;
-  top: number;
-  placement: "above" | "below" | "territory";
+  y: number;
+  pinGap?: number;
 }) {
-  const territory = placement === "territory";
-  const size = useMemo(
-    () => mapCaptionWidth(font, label, territory),
+  const territory = pinGap === undefined;
+  const sizes = useMemo(
+    () => mapCaptionSizes(font, label, territory),
     [font, label, territory],
   );
-  if (size > width) return null;
+  const room = territory
+    ? 2 * Math.min(y, height - y)
+    : Math.max(y, height - y) - pinGap;
+  const fit = sizes.find((s) => s.width <= width && s.height <= room);
+  if (!fit) return null;
+  const { width: size, height: box, fontSize, tracking } = fit;
   const left = Math.min(width - size, Math.max(0, x - size / 2));
   const center = Math.max(14, Math.min(x - left, size - 14));
-  const edge = placement === "above" ? pinLabelHeight : 0;
-  const tip = placement === "above" ? edge + 12 : -12;
+  const above = !territory && y >= box + pinGap;
+  const edge = above ? box : 0;
+  const tip = above ? edge + 12 : -12;
+  const top = territory ? y - box / 2 : above ? y - pinGap - box : y + pinGap;
   return (
     <g transform={`translate(${left} ${top})`}>
       {!territory && (
@@ -129,7 +141,7 @@ function MapCaption({
             x={1}
             y={1}
             width={size - 2}
-            height={pinLabelHeight - 2}
+            height={box - 2}
             rx={8}
             fill={ink}
             fillOpacity={0.85}
@@ -144,12 +156,13 @@ function MapCaption({
       )}
       <text
         x={territory ? 0 : 14}
-        y={territory ? 24 : 28}
-        fill={light}
-        stroke={territory ? ink : "none"}
-        strokeWidth={3}
+        y={(box - fontSize) / 2 + fontSize * (932 / 1121)}
+        fontSize={fontSize * unit}
+        fill={captionColor}
+        stroke={territory ? ink : captionColor}
+        strokeWidth={territory ? 3 : 0.8}
         fontWeight={territory ? 600 : 400}
-        letterSpacing={territory ? territorySpacing : undefined}
+        letterSpacing={territory ? tracking : undefined}
         paintOrder="stroke"
         style={{ fontKerning: "none" }}
       >
@@ -225,7 +238,6 @@ export function SceneMapOverlay({
       viewBox={"0 0 " + width + " " + height}
       preserveAspectRatio="none"
       fontFamily={font}
-      fontSize={24 * unit}
     >
       <g
         transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}
@@ -241,9 +253,8 @@ export function SceneMapOverlay({
       {annotations.territories.map((area, i) => {
         if (!area.label || area.x == null || area.y == null) return null;
         const left = x(area.x);
-        const top = y(area.y) - 16;
-        if (left < 0 || left >= width || top < 0 || top + 32 > height)
-          return null;
+        const top = y(area.y);
+        if (left < 0 || left >= width || top < 0 || top >= height) return null;
         return (
           <g
             key={i}
@@ -252,9 +263,9 @@ export function SceneMapOverlay({
           >
             <MapCaption
               x={left}
-              top={top}
+              y={top}
+              height={height}
               font={font}
-              placement="territory"
               label={area.caption ?? area.label}
               width={width}
             />
@@ -266,8 +277,6 @@ export function SceneMapOverlay({
           top = y(pin.y);
         if (left < 0 || left >= width || top < 0 || top >= height) return null;
         const gap = pinSize(pinIconById(pin.icon ?? "dot")) + 16;
-        const above = top - gap - pinLabelHeight;
-        const captionTop = above >= 0 ? above : top + gap;
         const key = "pin:" + i;
         return (
           <g
@@ -288,11 +297,12 @@ export function SceneMapOverlay({
               )}
               <Marker pin={pin} selected={key === selectedMark} />
             </g>
-            {pin.label && captionTop + pinLabelHeight <= height && (
+            {pin.label && (
               <MapCaption
                 x={left}
-                top={captionTop}
-                placement={above >= 0 ? "above" : "below"}
+                y={top}
+                height={height}
+                pinGap={gap}
                 font={font}
                 label={pin.label}
                 width={width}

@@ -25,19 +25,24 @@ pub(super) fn digest(text: &str) -> Option<[u8; 32]> {
     Some(result)
 }
 
-pub(super) fn published(
+pub(super) fn published<D: AsRef<str>>(
     state: &AppState,
     meta: &ElementMeta,
-    digest: Option<&str>,
+    read_digest: impl FnOnce() -> Option<D>,
     viewer: Option<&Viewer<'_>>,
 ) -> Option<Mask> {
     if meta.kind != "map" || !audience_matches(&meta.extra, viewer) {
         return None;
     }
-    let digest = digest?;
     let mask = Mask::read(&meta.extra).ok()?;
-    (mask.published
-        && mask.image_digest == digest
+    if !mask.published {
+        return None;
+    }
+    // A scene scan considers every possible map link. Only read and hash
+    // the underlying image if this viewer could see its published mask.
+    let digest = read_digest()?;
+    let digest = digest.as_ref();
+    (mask.image_digest == digest
         && state.fog_image_size(&meta.extra, digest)? == dimensions(&meta.extra).ok()?)
     .then_some(mask)
 }
@@ -52,7 +57,7 @@ fn reference(entry: &TableEntry, mask: &Mask) -> String {
 }
 
 pub(crate) fn overlay(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> Extra {
-    let Ok(selection) = map::select(extra, Some(mask), |id| {
+    let Ok(selection) = map::select(extra, Some(mask), scenes::MapAnnotations::All(true), |id| {
         Ok::<_, std::convert::Infallible>(visible.contains(id))
     });
     let mut output = Extra::new();
@@ -210,7 +215,7 @@ pub(crate) fn asset(
                 let mask = published(
                     state,
                     &entry.summary.meta,
-                    entry.image_digest.as_deref(),
+                    || entry.image_digest.as_deref(),
                     viewer,
                 )?;
                 (reference(&entry, &mask) == path).then_some((entry, mask))
@@ -386,6 +391,38 @@ mod tests {
             },
             bytes,
         )
+    }
+
+    #[test]
+    fn private_and_unpublished_masks_skip_the_image_read() {
+        let state = AppState::default();
+        let (mask, _) = sample(vec![]);
+        let mut meta: ElementMeta = serde_json::from_value(json!({
+            "id":"map", "name":"Map", "type":"map", "createdAt":"", "updatedAt":"",
+            "width":12, "height":12, "shared":false, "fog":mask, "audience":["gm"]
+        }))
+        .unwrap();
+        let unexpected = || -> Option<String> { panic!("read a private map") };
+        assert!(published(&state, &meta, unexpected, None).is_none());
+        meta.extra.remove("audience");
+        meta.extra.get_mut("fog").unwrap()["published"] = json!(false);
+        assert!(!Mask::read(&meta.extra).unwrap().published);
+        assert!(published(&state, &meta, unexpected, None).is_none());
+        meta.extra.get_mut("fog").unwrap()["published"] = json!(true);
+        let mut reads = 0;
+        assert!(
+            published(
+                &state,
+                &meta,
+                || {
+                    reads += 1;
+                    Some("changed")
+                },
+                None
+            )
+            .is_none()
+        );
+        assert_eq!(reads, 1);
     }
 
     #[test]

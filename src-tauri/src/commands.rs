@@ -160,8 +160,8 @@ pub fn create_element(
 }
 
 #[tauri::command]
-pub fn save_element(state: State<'_, AppState>, input: SaveElementInput) -> CommandResult<Element> {
-    state.save_element(input).map_err(to_command_error)
+pub async fn save_element(app: AppHandle, input: SaveElementInput) -> CommandResult<Element> {
+    crate::table::save_element(app, input).await
 }
 
 #[tauri::command]

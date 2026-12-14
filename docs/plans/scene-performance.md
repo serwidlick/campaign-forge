@@ -63,10 +63,34 @@ A fourth run used the same public, unprotected fixture after the host gained pro
 | 2         | 109.1 / 123.9 | 169.0 / 186.8 | 108.0 / 112.2 | 172.3 / 174.7 |
 | 8         | 109.9 / 125.2 | 171.6 / 185.9 | 108.7 / 125.0 | 188.0 / 202.5 |
 
+## Source edits across displays
+
+On 14 December 2026 the `scene_source_work` loopback test moved a shared pin on a 2048 × 1152 map. Each TV showed the same scene with two copies of the map, one plain and one annotated. The counts cover the GM save and host redraw. They exclude initial presentation, subsequent receiver polls and the independent preview used for comparison. Every received PNG matched that preview byte for byte and differed from the original.
+
+| TVs | Campaign scans before | Scans after | Image checks before | Checks after |
+| --- | --------------------: | ----------: | ------------------: | -----------: |
+| 1   |                     4 |           4 |                   8 |            4 |
+| 2   |                     6 |           5 |                  12 |            5 |
+| 8   |                    18 |          11 |                  36 |           11 |
+
+A scan visits the campaign elements to resolve sources. An image check compares a source against the screen media library and computes its digest. The test makes no latency estimate. Run this test by itself because its counters are process-wide.
+
+```powershell
+pnpm rust:test scene_source_work -- --ignored --nocapture --test-threads=1
+```
+
+### Where the work happens
+
+- The [editor catalog](../../src/features/scenes/model.ts) indexes each immutable source list on first use. Saving a scene keeps unchanged media and library entries. A source edit or revoked approval still invalidates affected previews.
+- The [GM controller](../../src/features/table/screen-controller.ts) compares [screen status](../../src/features/table/screen-status.ts) before notifying subscribers. Pairing, paint, size and connection changes can arrive without a new revision. A newer confirmed frame can bypass one stalled pointer request. Moves and Hide stay ordered on the same frame.
+- [Scene resolution](../../src-tauri/src/table/share/scene.rs) shares up to 16 MiB of checked images across repeated layers of the same source within one pass. Each layer still applies its own annotation choices. [Map publication](../../src-tauri/src/table/share/fog.rs) checks the audience and mask before reading the image for a possible map link.
+- [Source renewal](../../src-tauri/src/table/server/screen/renewal.rs) shares the render and the check of the previous source version only for matching scenes and approvals within the same save attempt. Each display still checks current sources, GM access, revision and lease. [Delivery](../../src-tauri/src/table/server/screen/delivery.rs) applies the same validation to polls and separate frame downloads.
+- [Saved copy checks](../../src-tauri/src/table/server/screen/media.rs) read the scene directory once for all displayed layouts in a refresh. An ambiguous, missing or unreadable scene cannot count as a saved copy.
+
 ## Decisions and reproduction
 
 - Keep the existing PNG Sub filter. Trying Up increased the single-receiver run from 439.53 to 521.05 MiB and the median pan from 79.9 to 81.4 ms.
-- Share repeated reads only within one source resolution. Bound decoded pixel reuse to 96 MiB and 32 entries, keyed by campaign, source and checked bytes. Invalidate on campaign writes and switch. Delivery, renewal and final render still perform independent permission and source checks. The single-map fixture does not isolate any benefit from sharing repeated reads.
+- Share repeated reads only within one source resolution. Bound decoded pixel reuse to 96 MiB and 32 entries, keyed by campaign, source and checked bytes. Keep only completed, successful decodes across private scene and playlist writes. Source, media, mixed or unknown changes and campaign switches clear the cache. Delivery, renewal and final render still perform independent permission and source checks.
 - Every movement frame has a new revision. A release or 160 ms pause requests a full frame, even at the same position. A later change, stop or Blank cancels obsolete work. The receiver can interpolate only compatible, already public pixels. No generic layout or protected geometry goes over the screen channel.
 
 Run on an idle machine from the repository root with the project Rust toolchain and Edge or Chrome. Set `SCENE_BROWSER` for an alternative Chromium executable. Use `CF_SCENE_SMOKE=1` for a short fixture check only. The full-frame control below uses the current implementation with motion sampling disabled. The original baseline predates the cache change.

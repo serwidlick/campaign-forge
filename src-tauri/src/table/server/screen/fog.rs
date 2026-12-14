@@ -1,13 +1,12 @@
 //! GM-only commands. The host owns the image digest, publication state,
 //! audience and editing lease. A preview or draft never changes a display.
-mod renewal;
+use super::renewal::{Renewal, SourceChange};
 use super::*;
 use crate::storage::{
     Element, Extra,
     fog::{INVALID, Mask, Region, dimensions},
 };
 use base64::prelude::*;
-use renewal::Renewal;
 use sha2::{Digest, Sha256};
 
 const CHANGED: &str = "conflict: the map or its artwork changed. Reopen the latest version.";
@@ -220,7 +219,9 @@ pub(super) fn command<G>(
         fields.insert("fog".into(), json!(mask));
     }
     fields.insert("shared".into(), json!(false));
-    let mut renewal = hub.map(|hub| Renewal::reserve(hub, id)).transpose()?;
+    let mut renewal = hub
+        .map(|hub| Renewal::reserve(hub, id, SourceChange::Fog))
+        .transpose()?;
     let saved = {
         let _seat = check()?;
         let session = if editing {

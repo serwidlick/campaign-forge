@@ -435,6 +435,7 @@ async fn scene_call(
     match call.command.as_str() {
         "table_screen" => screen::remote(s, &headers, who, call.args).await,
         "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
+        "save_element" => screen::remote_save(s, &headers, who, call.args).await,
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Unknown test command.".into(),

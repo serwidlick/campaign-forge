@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { createScreenController } from "@/features/table/screen-controller";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -15,14 +15,18 @@ export function useLiveSources(
 ) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const ticket = useRef(0);
+  const [checkingMap, setCheckingMap] = useState<SceneItem>();
+  const cancelCheck = useCallback(() => {
+    ticket.current++;
+    setCheckingMap(undefined);
+  }, []);
   useLayoutEffect(
-    () => () => {
-      ticket.current++;
-    },
-    [controller, campaignId, scene, sources, modal],
+    () => cancelCheck,
+    [controller, campaignId, scene, sources, modal, cancelCheck],
   );
-  return async function check(next: SceneItem, apply: () => void) {
+  async function checkSource(next: SceneItem, apply: () => void) {
     const request = ++ticket.current;
+    setCheckingMap(undefined);
     const live = controller?.state.getState().liveEdit;
     if (!live || next.hidden) return apply();
     const { warning, label } = describe(next, sources);
@@ -32,6 +36,9 @@ export function useLiveSources(
       );
     if (next.kind !== "text") {
       try {
+        // Keep rapid checkbox changes cumulative while the host checks
+        // the latest selection. The scene itself stays unchanged until then.
+        if (next.kind === "map") setCheckingMap(next);
         const page = await sceneCommand<{ wholeBody: boolean }>({
           action: "checkLayer",
           campaignId,
@@ -53,8 +60,11 @@ export function useLiveSources(
       } catch (e) {
         if (request === ticket.current) report(errorMessage(e));
         return;
+      } finally {
+        if (request === ticket.current) setCheckingMap(undefined);
       }
     }
     apply();
-  };
+  }
+  return { checkSource, checkingMap, cancelCheck };
 }

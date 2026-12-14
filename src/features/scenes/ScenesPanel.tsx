@@ -34,6 +34,7 @@ import {
   type SceneItem,
   type Sources,
 } from "./model";
+import { addsDetails } from "./map-details";
 import { emptySlot, placeLayer } from "./placement";
 import { PlaylistEditor } from "./PlaylistEditor";
 import { RunBar, RunQueue } from "./RunSession";
@@ -41,7 +42,7 @@ import { useRunSession } from "./use-run-session";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
-import { MarkSurface } from "./LiveTools";
+import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { PictureLibrary } from "./PictureLibrary";
 import type { DisplayRow } from "./display-status";
@@ -50,6 +51,7 @@ import { SceneAlert } from "./SceneAlert";
 import { SceneCanvas } from "./SceneCanvas";
 import { SceneDialog } from "./SceneDialog";
 import { SceneMapPage } from "./SceneMapPage";
+import { InspectorSection } from "./InspectorSection";
 import { Inspector, ItemPicker } from "./SceneItems";
 import { NewScene, SceneLibrary } from "./SceneLibrary";
 import { SceneMode, SceneOutput } from "./SceneOutput";
@@ -119,7 +121,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     () => catalog(elements, library.media),
     [elements, library.media],
   );
-  const checkSource = useLiveSources(
+  const { checkSource, checkingMap, cancelCheck } = useLiveSources(
     controller,
     scene,
     sources,
@@ -217,7 +219,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       original &&
       (original.sourceId !== item.sourceId ||
         (original.hidden && !item.hidden) ||
-        (!original.annotations && item.annotations))
+        addsDetails(original.annotations, item.annotations))
     )
       void checkSource(item, apply);
     else apply();
@@ -233,6 +235,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       setTab("Prepare");
     },
     (pageId) => setModal({ pageId }),
+    offline,
   );
 
   function changeMode(next: boolean) {
@@ -593,7 +596,12 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               editingText={(item) => {
                 setSelected(item.id);
                 setTab("Inspector");
-                requestAnimationFrame(() => textInput.current?.focus());
+                requestAnimationFrame(() => {
+                  const input = textInput.current;
+                  const section = input?.closest("details");
+                  if (section) section.open = true;
+                  input?.focus();
+                });
               }}
               dragging={dragging?.[0]}
               drop={(x, y) => {
@@ -655,12 +663,16 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           </details>
         </div>
         <aside
+          aria-label="Scene inspector"
           className={
             (tab === "Inspector" ? "block" : "hidden") +
-            " w-full min-h-0 min-w-0 flex-1 overflow-auto border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:block @min-[56rem]:w-56 @min-[70rem]:w-64"
+            " w-full min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable] border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:block @min-[56rem]:w-56 @min-[70rem]:w-64"
           }
         >
           <Inspector
+            separateDetails={library.mapAnnotationsV1 === true}
+            checkingMap={checkingMap}
+            cancelCheck={cancelCheck}
             live={broadcasting}
             camera={(item) =>
               (library.sceneVersion ?? 1) >= 2 && !offline ? (
@@ -690,34 +702,33 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
             arrange={(items) => patch({ items })}
           />
           {!run.running && scene.id && !editor.conflict && (
-            <section
-              aria-label="Scene actions"
-              className="mx-3 space-y-1 border-t border-ink-700 py-3 text-xs"
-            >
-              <h3 className="truncate font-medium text-ink-300">
-                Scene · {scene.name}
-              </h3>
-              <div className="flex flex-wrap items-center gap-1">
-                <Button
-                  size="sm"
-                  disabled={offline || editor.invalid}
-                  variant="ghost"
-                  onClick={() => void editor.copy()}
-                >
-                  <Copy size={14} />
-                  Duplicate scene
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={offline || editor.invalid}
-                  variant="danger"
-                  onClick={() => void editor.remove()}
-                >
-                  <Trash2 size={14} />
-                  Delete scene
-                </Button>
-              </div>
-            </section>
+            <div className="mx-3 border-t border-ink-800 py-1 text-xs">
+              <InspectorSection label="Scene actions" value={scene.name}>
+                <p className="truncate text-ink-300" title={scene.name}>
+                  {scene.name}
+                </p>
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    size="sm"
+                    disabled={offline || editor.invalid}
+                    variant="ghost"
+                    onClick={() => void editor.copy()}
+                  >
+                    <Copy size={14} />
+                    Duplicate scene
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={offline || editor.invalid}
+                    variant="danger"
+                    onClick={() => void editor.remove()}
+                  >
+                    <Trash2 size={14} />
+                    Delete scene
+                  </Button>
+                </div>
+              </InspectorSection>
+            </div>
           )}
         </aside>
       </div>

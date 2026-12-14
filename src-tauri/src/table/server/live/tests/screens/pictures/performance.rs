@@ -88,6 +88,75 @@ fn asset(table: &Table) -> Value {
     scene
 }
 
+// Run alone so the process-wide counters describe this save only. The
+// receivers do not fetch the changed frame until measurement has stopped.
+#[tokio::test]
+#[ignore = "isolated source redraw measurement"]
+async fn scene_source_work() {
+    for count in [1, 2, 8] {
+        let table = plain_table().await;
+        let host = &table.served;
+        let mut tokens = vec![pair_display(host, &table.http, &table.origin).await];
+        for target in 2..=count {
+            tokens.push(pending_display(&table, target).await);
+            command(host, json!({"action":"allow","target":target}))
+                .await
+                .unwrap();
+        }
+        for token in &tokens {
+            poll_media(&table, token, None).await;
+        }
+        let seat = table.seat("GM").await;
+        table.pair(&seat.token, "GM", true);
+        let mut scene = asset(&table);
+        let id = scene["items"][0]["sourceId"].as_str().unwrap().to_owned();
+        scene["items"][0]["rect"] = json!([0, 0, 0.5, 1]);
+        scene["items"][1] = json!({
+            "id":Uuid::new_v4().to_string(), "kind":"map","sourceId":id,
+            "rect":[0.5,0,0.5,1],"fit":"contain","annotations":true
+        });
+        let (show, before) = review(&table, &scene, 0).await;
+        command(host, show).await.unwrap();
+        join_all(
+            tokens
+                .iter()
+                .enumerate()
+                .map(|(i, token)| paint(&table, i + 1, token)),
+        )
+        .await;
+        let state = table.app.state::<AppState>();
+        let mut map = state.read_element(&id).unwrap();
+        map.meta.extra.get_mut("pins").unwrap()[0]["x"] = json!(70);
+        let input = json!({"id":id,"name":map.meta.name,"body":map.body,"tags":map.meta.tags,
+            "extra":map.meta.extra,"baseVersion":map.version});
+        timings::take();
+        timings::IMAGE_CHECKS.store(0, Ordering::Relaxed);
+        gm(&table, &seat.token, "save_element", input).await;
+        let [scans, ..] = timings::take();
+        let checks = timings::IMAGE_CHECKS.swap(0, Ordering::Relaxed);
+        println!("SOURCE receivers={count} scans={scans} imageChecks={checks}");
+        // One render and its recheck, one predecessor check, then a fresh
+        // validation per TV. A second layer must not double the image work.
+        assert_eq!(scans, 3 + count as u64);
+        assert_eq!(checks, scans);
+
+        let (_, expected) = review(&table, &scene, 0).await;
+        assert!(before != expected);
+        let frames = join_all(
+            tokens
+                .iter()
+                .enumerate()
+                .map(|(i, token)| paint(&table, i + 1, token)),
+        )
+        .await;
+        for (token, item) in tokens.iter().zip(frames) {
+            let bytes = frame(&table, token, &item).await.bytes().await.unwrap();
+            assert!(BASE64_STANDARD.encode(bytes) == expected);
+        }
+        table.close().await;
+    }
+}
+
 struct Operator<'a> {
     table: &'a Table,
     gm: &'a str,

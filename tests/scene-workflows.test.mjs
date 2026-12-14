@@ -16,6 +16,7 @@ test("templates keep only frame properties and instantiate independent IDs", () 
   scene.notes = "secret";
   Object.assign(scene.items[0], {
     sourceId: "map-id",
+    annotations: { pins: true, routes: false, territories: true },
     view: { center: [0.2, 0.4], zoom: 3 },
     locked: true,
     hidden: true,
@@ -46,6 +47,7 @@ test("templates keep only frame properties and instantiate independent IDs", () 
   assert.equal(a.id, "");
   assert.equal(a.notes, "");
   assert.equal(a.items[0].transparent, true);
+  assert.deepEqual(a.items[0].annotations, scene.items[0].annotations);
   assert.deepEqual(a.items[1].style, scene.items[1].style);
   assert.deepEqual(a.items[0].rect, scene.items[0].rect);
   assert.equal(a.items[0].locked, false);
