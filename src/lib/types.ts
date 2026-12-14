@@ -115,6 +115,8 @@ export interface SaveElementInput {
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
   scenesChanged?: boolean;
+  /** Only scene layouts or library records changed within the scene folders. */
+  sceneFilesOnly?: boolean;
   elementIds: string[];
   listChanged: boolean;
   campaignChanged: boolean;

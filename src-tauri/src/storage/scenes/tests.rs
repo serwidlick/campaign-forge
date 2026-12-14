@@ -54,6 +54,44 @@ fn approve(state: &AppState, media: &Value, approved: bool) -> Result<Value, Str
 }
 
 #[test]
+fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
+    let (_dir, state, root) = setup();
+    let before = state.version();
+    let (_, local) =
+        command_with_guard(&state, json!({"action":"save", "scene":draft()}), || Ok(())).unwrap();
+    assert!(local.scene_files_only && local.scenes_changed);
+    assert_eq!(state.changes_since(before), local);
+    let layout = files(&root, SCENES).unwrap().pop().unwrap();
+    assert_eq!(
+        state
+            .apply_disk_changes(std::slice::from_ref(&layout))
+            .unwrap(),
+        local
+    );
+
+    let saved = state.version();
+    import(&state, &picture(11));
+    let media = state.changes_since(saved);
+    assert!(media.scenes_changed && !media.scene_files_only);
+    assert_eq!(state.changes_since(before), media);
+    for path in [
+        root.join(RECORDS).join("record.md"),
+        root.join(ORIGINALS).join("picture.png"),
+        root.join("assets/portrait.png"),
+    ] {
+        for batch in [[layout.clone(), path.clone()], [path, layout.clone()]] {
+            assert_eq!(state.apply_disk_changes(&batch).unwrap(), media);
+        }
+    }
+    assert_eq!(state.changes_since(saved), media);
+
+    let mut older: DiskChanges = serde_json::from_value(json!({"scenesChanged":true})).unwrap();
+    older.merge(&local);
+    assert_eq!(older, media);
+    assert!(!DiskChanges::everything().scene_files_only);
+}
+
+#[test]
 fn layer_backgrounds_default_to_solid_and_round_trip_independently() {
     let (_dir, state, _) = setup();
     let mut scene = draft();

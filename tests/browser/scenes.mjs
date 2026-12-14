@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
+import { checkSceneControls } from "./scene-controls.mjs";
 
 const modules = {
   "@/lib/tauri": `export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
@@ -169,6 +170,7 @@ try {
   console.log(
     "Disconnect clears private previews, rejected swaps preserve live editing and a delayed entry protects the only copy",
   );
+  await checkSceneControls({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();

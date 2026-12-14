@@ -354,7 +354,7 @@ export function SceneLibrary({
             >
               <SceneSummary
                 scene={s}
-                revision={editor.artVersion}
+                revision={editor.thumbnailVersion}
                 sources={sources}
                 onScreen={onScreens(live, s.id)}
               />

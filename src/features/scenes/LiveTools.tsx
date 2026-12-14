@@ -101,6 +101,7 @@ function Drawing({
 
 export function LiveTools({ controller }: { controller: Controller }) {
   const tool = useStore(controller.state, (s) => s.liveEdit?.tool);
+  const menu = useRef<HTMLSelectElement>(null);
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!tool) return;
@@ -131,41 +132,58 @@ export function LiveTools({ controller }: { controller: Controller }) {
       stop();
     };
   }, [controller, tool]);
-  if (tool)
-    return (
-      <Button size="sm" variant="ghost" onClick={() => controller.setTool()}>
-        Stop{" "}
-        {tool.kind === "timer"
-          ? "timer · " + seconds + "s"
-          : tool.kind === "ink"
-            ? "drawing"
-            : "ping"}
-      </Button>
-    );
+  const stopLabel =
+    tool?.kind === "timer"
+      ? "Stop timer"
+      : tool?.kind === "ink"
+        ? "Stop drawing"
+        : "Stop ping";
   return (
-    <select
-      aria-label="Live table tools"
-      className={field + " max-w-36"}
-      value=""
-      onChange={(event) => {
-        const value = event.target.value;
-        if (value === "ping" || value === "ink")
-          controller.setTool({ kind: value });
-        else if (value)
-          controller.setTool({
-            kind: "timer",
-            until: performance.now() + Number(value) * 1000,
-          });
-      }}
-    >
-      <option value="">Table tools</option>
-      <option value="ping">Ping</option>
-      <option value="ink">Draw briefly</option>
-      {[30, 60, 180, 300].map((s) => (
-        <option value={s} key={s}>
-          Start {s < 60 ? s + "s" : s / 60 + " min"} timer
-        </option>
-      ))}
-    </select>
+    <div className="flex w-60 shrink-0 items-center justify-end gap-1">
+      {tool && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="min-w-0 flex-1 justify-center whitespace-nowrap tabular-nums"
+          aria-label={stopLabel}
+          onClick={() => {
+            controller.setTool();
+            menu.current?.focus({ preventScroll: true });
+          }}
+        >
+          {stopLabel}
+          {tool.kind === "timer" && " · " + seconds + "s"}
+        </Button>
+      )}
+      <select
+        ref={menu}
+        aria-label="Live table tools"
+        className={field + " max-w-30 shrink-0"}
+        value=""
+        onChange={(event) => {
+          const value = event.target.value;
+          if (value === "stop") controller.setTool();
+          else if (value === "ping" || value === "ink")
+            controller.setTool({ kind: value });
+          else if (value) {
+            setSeconds(Number(value));
+            controller.setTool({
+              kind: "timer",
+              until: performance.now() + Number(value) * 1000,
+            });
+          }
+        }}
+      >
+        <option value="">Table tools</option>
+        {tool && <option value="stop">{stopLabel}</option>}
+        <option value="ping">Ping</option>
+        <option value="ink">Draw briefly</option>
+        {[30, 60, 180, 300].map((s) => (
+          <option value={s} key={s}>
+            Start {s < 60 ? s + "s" : s / 60 + " min"} timer
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }

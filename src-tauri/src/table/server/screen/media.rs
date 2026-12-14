@@ -500,7 +500,9 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             }
             let image = share::scene::thumbnail(&state, &scene)?;
             if version != state.version() {
-                return Err(STALE.into());
+                // An unrelated save can interrupt the only request for this row.
+                // Retry under a fresh snapshot, including the revision check above.
+                return Err(BUSY.into());
             }
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
@@ -532,21 +534,15 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
                 .then(|| state.scene_renders.try_acquire())
                 .transpose()
                 .map_err(|_| "The host is processing two pictures. Try again in a moment.")?;
-            let output = scenes::command_with_guard(&state, input, check)?;
+            let (output, changes) = scenes::command_with_guard(&state, input, check)?;
             if let Some(mut reservation) = reservation.take() {
                 reservation.committed = true;
             }
             if revoke && let Some(hub) = &hub {
                 hub.clear_media(&id)?;
             }
-            if !matches!(action.as_str(), "list" | "inspect") {
-                let _ = app.emit(
-                    crate::watcher::FILES_CHANGED_EVENT,
-                    DiskChanges {
-                        scenes_changed: true,
-                        ..Default::default()
-                    },
-                );
+            if !changes.is_empty() {
+                let _ = app.emit(crate::watcher::FILES_CHANGED_EVENT, changes);
             }
             output
         };

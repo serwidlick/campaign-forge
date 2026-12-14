@@ -305,11 +305,18 @@ function Output({
                     (busy === "updateLive" ? "bg-amber-300" : "bg-green-300")
                   }
                 />
-                {busy === "updateLive"
-                  ? "Sending changes…"
-                  : status?.motionFrame
-                    ? "Moving · Full quality on release"
-                    : "Confirmed · Visible edits go straight to the screen."}
+                {busy === "updateLive" ? (
+                  "Sending changes…"
+                ) : (
+                  <span>
+                    {status?.motionFrame ? "Moving" : "Confirmed"}
+                    <span className="@min-[56rem]:@max-[65rem]:sr-only">
+                      {status?.motionFrame
+                        ? " · Full quality on release"
+                        : " · Visible edits go straight to the screen."}
+                    </span>
+                  </span>
+                )}
               </span>
             </div>
           ) : hosting && status && status.screens ? (
@@ -337,13 +344,15 @@ function Output({
           )}
           <div
             className={
-              "flex min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0 " +
-              (pageSource
-                ? "@min-[56rem]:min-w-[36rem]"
-                : "@min-[56rem]:min-w-[27rem]")
+              "flex min-h-8.5 min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0 " +
+              (liveEdit
+                ? "@min-[48rem]:flex-nowrap"
+                : pageSource
+                  ? "@min-[56rem]:min-w-[36rem]"
+                  : "@min-[56rem]:min-w-[27rem]")
             }
           >
-            <div className="flex min-h-6 w-full items-center justify-end gap-1 @min-[38rem]:contents">
+            <div className="flex min-h-8.5 w-full items-center justify-end gap-1 @min-[48rem]:contents">
               {uncertain && (
                 <span
                   role="alert"
@@ -422,14 +431,16 @@ function Output({
                 <Button
                   size="sm"
                   variant={liveEdit.pointer ? "primary" : "ghost"}
-                  className="min-w-30 justify-center"
+                  className="justify-center @min-[25rem]:min-w-30"
                   aria-pressed={liveEdit.pointer}
                   aria-label="Show pointer"
                   title={"Show your pointer over the scene on " + label}
                   onClick={controller.togglePointer}
                 >
                   <MousePointer2 size={14} />
-                  {liveEdit.pointer ? "Pointer on" : "Show pointer"}
+                  <span className="@max-[25rem]:sr-only">
+                    {liveEdit.pointer ? "Pointer on" : "Show pointer"}
+                  </span>
                 </Button>
               )}
             </div>

@@ -392,7 +392,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
               run={run}
               edit={editPlaylist}
               rows={liveRows}
-              revision={editor.artVersion}
+              revision={editor.thumbnailVersion}
               modern={(library.sceneVersion ?? 1) >= 2}
             />
           ) : (

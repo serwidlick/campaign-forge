@@ -232,10 +232,14 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn is_private_file(root: &Path, path: &Path) -> bool {
-    [SCENES, RECORDS, ORIGINALS]
-        .iter()
-        .any(|dir| path.starts_with(root.join(dir)))
+pub(super) fn file_changes(root: &Path, path: &Path) -> Option<DiskChanges> {
+    if path.starts_with(root.join(SCENES)) {
+        Some(DiskChanges::scene_files())
+    } else if path.starts_with(root.join(RECORDS)) || path.starts_with(root.join(ORIGINALS)) {
+        Some(DiskChanges::scene_assets())
+    } else {
+        None
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -602,7 +606,7 @@ fn list(root: &Path, version: u32) -> Result<Value, String> {
 
 #[cfg(test)]
 pub fn command(state: &AppState, input: Value) -> Result<Value, String> {
-    command_with_guard(state, input, || Ok(()))
+    command_with_guard(state, input, || Ok(())).map(|(output, _)| output)
 }
 
 /// Re-authorise remote writers after any expensive image work. Retain the
@@ -611,7 +615,7 @@ pub fn command_with_guard<G>(
     state: &AppState,
     input: Value,
     authorise: impl FnOnce() -> Result<G, String>,
-) -> Result<Value, String> {
+) -> Result<(Value, DiskChanges), String> {
     let campaign = state.current_campaign().ok_or("No campaign is open.")?;
     if let Some(id) = input.get("campaignId")
         && id.as_str() != Some(&campaign.id)
@@ -633,8 +637,8 @@ pub fn command_with_guard<G>(
     let root = Path::new(&campaign.path);
     // Read-only work and expensive image validation need no campaign lock.
     let import = match &action {
-        Action::List => return list(root, version),
-        Action::Inspect { id } => return media::inspect(root, id),
+        Action::List => return Ok((list(root, version)?, DiskChanges::default())),
+        Action::Inspect { id } => return Ok((media::inspect(root, id)?, DiskChanges::default())),
         Action::Import { name, data } => Some(media::prepare(name, data)?),
         Action::Approve {
             id,
@@ -654,6 +658,15 @@ pub fn command_with_guard<G>(
     {
         return Err("The open campaign changed.".into());
     }
+    // Return the same hint to the local window that remote GMs receive
+    // through the change log. Layout saves cannot invalidate other artwork.
+    let changes = match &action {
+        Action::Save { .. }
+        | Action::SaveRecord { .. }
+        | Action::Restore { .. }
+        | Action::Delete { .. } => DiskChanges::scene_files(),
+        _ => DiskChanges::scene_assets(),
+    };
     let output = match action {
         Action::Save { scene } => save(root, scene)?,
         Action::SaveRecord { record } => records::save(root, record)?,
@@ -681,9 +694,6 @@ pub fn command_with_guard<G>(
         Action::List | Action::Inspect { .. } => unreachable!(),
     };
     drop(guard);
-    state.bump_with(DiskChanges {
-        scenes_changed: true,
-        ..Default::default()
-    });
-    Ok(output)
+    state.bump_with(changes.clone());
+    Ok((output, changes))
 }

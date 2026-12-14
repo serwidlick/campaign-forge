@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -41,6 +42,32 @@ interface Prompt {
   resolve: (answer: Answer) => void;
 }
 
+function updateLibrary(
+  state: { library: Library; thumbnailVersion: number },
+  next: Library | "invalidateThumbnails",
+) {
+  const { library, thumbnailVersion } = state;
+  if (next === "invalidateThumbnails")
+    return { library, thumbnailVersion: thumbnailVersion + 1 };
+
+  // A manual or focus refresh can discover a changed picture even if the
+  // folder watcher missed it. The host returns a consistently sorted list.
+  const sameMedia =
+    next.media.length === library.media.length &&
+    next.media.every(({ id, revision, approved }, i) => {
+      const previous = library.media[i]!;
+      return (
+        id === previous.id &&
+        revision === previous.revision &&
+        approved === previous.approved
+      );
+    });
+  return {
+    library: next,
+    thumbnailVersion: sameMedia ? thumbnailVersion : thumbnailVersion + 1,
+  };
+}
+
 export function useScenes(
   initial?: Scene,
   modalOpen = false,
@@ -48,7 +75,13 @@ export function useScenes(
   offline = false,
 ) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const [library, setLibrary] = useState<Library>({ scenes: [], media: [] });
+  const [{ library, thumbnailVersion }, dispatchLibrary] = useReducer(
+    updateLibrary,
+    {
+      library: { scenes: [], media: [] },
+      thumbnailVersion: 0,
+    },
+  );
   const [artVersion, setArtVersion] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -109,7 +142,7 @@ export function useScenes(
     try {
       const next = await sceneCommand<Library>({ action: "list", campaignId });
       if (request.current !== ticket) return;
-      setLibrary(next);
+      dispatchLibrary(next);
       setLoaded(true);
     } catch (err) {
       if (request.current === ticket) setError(errorMessage(err));
@@ -128,13 +161,16 @@ export function useScenes(
     reload();
     window.addEventListener("focus", reload);
     const unlisten = storage.onFilesChanged((changes) => {
-      if (changes.scenesChanged) reload();
-      else if (
+      const sourcesChanged =
         changes.campaignChanged ||
         changes.listChanged ||
-        changes.elementIds.length
-      )
-        setArtVersion((prev) => prev + 1);
+        changes.elementIds.length > 0 ||
+        (changes.scenesChanged && !changes.sceneFilesOnly);
+      // A layout save already changes that scene's own thumbnail key. Assets
+      // and permissions can affect multiple scenes, including linked maps.
+      if (sourcesChanged) dispatchLibrary("invalidateThumbnails");
+      if (changes.scenesChanged) reload();
+      else if (sourcesChanged) setArtVersion((prev) => prev + 1);
     });
     return () => {
       window.removeEventListener("focus", reload);
@@ -404,7 +440,7 @@ export function useScenes(
         );
         return false;
       }
-      setLibrary(next);
+      dispatchLibrary(next);
       const target = next.scenes.find((s) => s.id === id);
       if (!target) throw Error("This scene is missing. Your draft stays here.");
       if (valid && !valid(next))
@@ -587,6 +623,7 @@ export function useScenes(
     endOrder,
     refresh,
     artVersion,
+    thumbnailVersion,
     saveRecord,
     restore,
     navigate,

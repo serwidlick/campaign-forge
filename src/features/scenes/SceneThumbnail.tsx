@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Image } from "lucide-react";
 import { thumbnailQueue } from "./thumbnail-queue";
 import { sceneCommand } from "@/lib/tauri";
@@ -18,11 +18,16 @@ export function SceneThumbnail({
   const wrapper = useRef<HTMLSpanElement>(null);
   const { controller, offline } = useContext(SceneScreens) ?? {};
   const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const [result, setResult] = useState<{ key: string; url: string }>();
-  const key = JSON.stringify([campaignId, scene.id, scene.revision, revision]);
   const { id, revision: base } = scene;
+  // A reconnect needs a fresh result even if the scene revision is unchanged.
+  const key = useMemo(
+    () => ({ campaignId, id, base, revision, offline, controller }),
+    [campaignId, id, base, revision, offline, controller],
+  );
+  const [result, setResult] = useState<{ key: typeof key; url: string }>();
 
   useEffect(() => {
+    const { campaignId, id, base, offline, controller } = key;
     const target = wrapper.current;
     if (
       offline ||
@@ -61,7 +66,7 @@ export function SceneThumbnail({
       observer.disconnect();
       cancel?.();
     };
-  }, [campaignId, id, base, key, controller, offline]);
+  }, [key]);
 
   return (
     <span

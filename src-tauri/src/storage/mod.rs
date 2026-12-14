@@ -141,6 +141,9 @@ pub struct DiskChanges {
     /// Private scene layouts, picture records or originals changed. Only
     /// GM windows receive this hint. Never surface their IDs as elements.
     pub scenes_changed: bool,
+    /// Every scene change in this batch is covered by saved scene revisions
+    /// or library records. Missing hints from older hosts stay conservative.
+    pub scene_files_only: bool,
     /// The file version each changed element now has, by id. A reader that
     /// already shows that version (it made the change) can skip the reload.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -159,6 +162,21 @@ impl DiskChanges {
         DiskChanges {
             element_ids: vec![id.to_owned()],
             versions: HashMap::from([(id.to_owned(), version.to_owned())]),
+            ..Default::default()
+        }
+    }
+
+    fn scene_files() -> Self {
+        Self {
+            scenes_changed: true,
+            scene_files_only: true,
+            ..Default::default()
+        }
+    }
+
+    fn scene_assets() -> Self {
+        Self {
+            scenes_changed: true,
             ..Default::default()
         }
     }
@@ -198,7 +216,11 @@ impl DiskChanges {
         }
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
-        self.scenes_changed |= other.scenes_changed;
+        if other.scenes_changed {
+            self.scene_files_only =
+                other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
+            self.scenes_changed = true;
+        }
     }
 }
 
@@ -870,8 +892,8 @@ impl AppState {
         let elements_dir = open.root.join(campaign::ELEMENTS_DIR);
 
         for path in paths {
-            if scenes::is_private_file(&open.root, path) {
-                changes.scenes_changed = true;
+            if let Some(note) = scenes::file_changes(&open.root, path) {
+                changes.merge(&note);
                 continue;
             }
             if path == &open.root.join(campaign::CAMPAIGN_FILE) {
@@ -889,7 +911,7 @@ impl AppState {
                 && path.extension().and_then(|e| e.to_str()) == Some("md");
             if !is_element {
                 if path.starts_with(open.root.join("assets")) {
-                    changes.scenes_changed = true;
+                    changes.merge(&DiskChanges::scene_assets());
                     for (id, entry) in &mut open.table_index {
                         let fields = &entry.summary.meta.extra;
                         if fields

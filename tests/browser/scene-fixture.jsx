@@ -19,6 +19,7 @@ const road = {
   revision: "saved",
   items: [{ ...newItem("text"), text: "Old road" }],
 };
+if (params.has("liveMap")) road.items = [newItem("map", "map")];
 const ferry = {
   ...newScene("blank", "Last ferry"),
   id: "ferry",
@@ -27,6 +28,12 @@ const ferry = {
     { ...newItem("text", undefined, [0.1, 0.1, 0.5, 0.5]), text: "The ferry" },
   ],
 };
+if (params.has("picture")) {
+  window.pictureList = [
+    { id: "pic", name: "Picture", revision: "original", approved: true },
+  ];
+  ferry.items = [newItem("image", "pic")];
+}
 const split = {
   ...newScene("side", "Map and guide"),
   id: "split",
@@ -41,7 +48,7 @@ if (params.has("library")) {
   for (let i = 0; i < 100; i++)
     scenes.push({ ...road, id: "extra-" + i, name: "Road stop " + i });
 }
-window.thumbnails = { active: 0, total: 0, peak: 0 };
+window.thumbnails = { active: 0, total: 0, peak: 0, ids: [] };
 const records = (window.playlists = []);
 window.sessionFile = {
   id: "crossing",
@@ -93,7 +100,7 @@ window.project = async (input) => {
     return structuredClone({
       sceneVersion: 2,
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
-      media: [],
+      media: window.pictureList ?? [],
       records,
       trash: [],
     });
@@ -193,6 +200,7 @@ window.project = async (input) => {
   if (input.action === "thumbnail") {
     const stats = window.thumbnails;
     stats.total++;
+    stats.ids.push(input.id);
     stats.peak = Math.max(stats.peak, ++stats.active);
     try {
       if (window.revoke) throw Error("Source removed");
