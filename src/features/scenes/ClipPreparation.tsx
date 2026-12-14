@@ -1,5 +1,11 @@
 import { CheckCircle2, Play, Scissors, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
@@ -60,6 +66,8 @@ export function ClipPreparation({
   const [end, setEnd] = useState(
     String((previous?.endMs ?? clip.durationMs) / 1000),
   );
+  const [fast, setFast] = useState(previous?.allowRemux ?? true);
+  const fastHelp = useId();
   // Keep the disclosure independent of partial numeric input. Clearing an
   // end time and typing its first valid digit must not collapse the field.
   const [trimOpen, setTrimOpen] = useState(
@@ -108,11 +116,13 @@ export function ClipPreparation({
     endMs <= clip.durationMs &&
     endMs - startMs <= 14_400_000;
   const trimmed = startMs !== 0 || endMs !== clip.durationMs;
+  const wholeVideo = valid && video && !trimmed;
   // Rust verifies the source and settings. Prefer a usable match, but
   // allow private copies to be previewed without granting screen access.
   const matches = (c: Cut) =>
     c.status === "ready" &&
     (!c.previousApproval || c.approved) &&
+    ((wholeVideo && fast) || (!c.remuxedVideo && !c.remuxedAudio)) &&
     c.video === video &&
     c.startMs === startMs &&
     c.endMs === endMs &&
@@ -134,6 +144,7 @@ export function ClipPreparation({
       startMs,
       endMs,
       audioTrack,
+      ...(wholeVideo && { allowRemux: fast }),
     });
   }
 
@@ -213,10 +224,28 @@ export function ClipPreparation({
           </label>
         )}
       </details>
+      {wholeVideo && (
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-ink-100">
+            <input
+              type="checkbox"
+              checked={fast}
+              onChange={(e) => setFast(e.target.checked)}
+              aria-describedby={fastHelp}
+            />
+            Use fast preparation
+          </label>
+          <p id={fastHelp} className="text-ink-300">
+            Compatible full videos can reuse compressed picture and sound,
+            including embedded information. Untick to convert for greater
+            privacy or older screens.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={valid ? "text-ink-300" : "text-amber-200"}>
           {valid
-            ? "The original stays private."
+            ? "The original file stays private."
             : endMs - startMs > 14_400_000
               ? "Trim to four hours or less."
               : "Check the start and end times."}
@@ -284,13 +313,13 @@ export function ClipPreparation({
             >
               {cuts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {cutLabel(c)} · {copyStatus(c)}
+                  {cutLabel(c, clip.durationMs)} · {copyStatus(c)}
                 </option>
               ))}
             </select>
           ) : (
             <p className="tabular-nums text-ink-300">
-              {cutLabel(cut)} · {formatBytes(cut.size)}
+              {cutLabel(cut, clip.durationMs)} · {formatBytes(cut.size)}
             </p>
           )}
           <CutActions

@@ -107,6 +107,9 @@ export interface Cut {
   endMs: number;
   audioTrack: number | null;
   video: boolean;
+  videoCodec?: string;
+  remuxedVideo?: boolean;
+  remuxedAudio?: boolean;
   approved: boolean;
   previousApproval?: boolean;
   size: number;

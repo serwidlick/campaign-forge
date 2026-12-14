@@ -134,6 +134,85 @@ async function checkPreparationStage(page, dialog, percent, label) {
   await dialog.getByText(label, { exact: true }).waitFor();
 }
 
+async function checkWholeVideo({ page, open, button }) {
+  await open(1280, "media");
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  const fast = dialog.getByRole("checkbox", { name: "Use fast preparation" });
+  const prepare = button("Prepare for scenes", dialog);
+  const another = dialog.getByText("Prepare another copy", { exact: true });
+  const existing = button("Preview existing copy", dialog);
+  await button("Media · 1").click();
+  await page.evaluate(() => {
+    window.pickedFiles.push("full.mp4");
+    window.holdPreparation = true;
+  });
+  await button("Import files", dialog).click();
+  await fast.waitFor();
+  assert.ok(await fast.isChecked());
+  await dialog.getByText(/embedded information/).waitFor();
+  await prepare.click();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 10, "Preparing video and audio…");
+  await checkPreparationStage(page, dialog, 30, "Preparing video and audio…");
+  await checkPreparationStage(page, dialog, 97, "Creating poster…");
+  await page.evaluate(() => window.finishPreparation());
+  await dialog.getByText(/Copied video and audio/).waitFor();
+  const fastId = await page.evaluate(
+    () => window.clips.find((c) => c.id === "full").cuts[0].id,
+  );
+  await another.click();
+  await existing.waitFor();
+  await fast.uncheck();
+  assert.equal(await existing.count(), 0);
+  await prepare.click();
+  await dialog.getByText("Checking original…").waitFor();
+  await checkPreparationStage(page, dialog, 30, "Encoding video…");
+  await button("Cancel preparation", dialog).click();
+  await dialog.getByText("Preparation cancelled").waitFor();
+  if (!(await fast.isVisible())) await another.click();
+  assert.equal(await fast.isChecked(), false);
+  await page.evaluate(() => (window.holdPreparation = false));
+  await prepare.click();
+  const copies = dialog.getByLabel("Playback copy");
+  await copies.waitFor();
+  const convertedId = await copies.inputValue();
+  assert.notEqual(convertedId, fastId);
+  assert.match(
+    await copies.locator(":checked").innerText(),
+    /Converted video and audio/,
+  );
+  await another.click();
+  await copies.selectOption(fastId);
+  await existing.click();
+  await dialog.getByLabel("Preview prepared video").waitFor();
+  assert.equal(await copies.inputValue(), convertedId);
+  assert.deepEqual(
+    await page.evaluate(() => window.preparations.map((r) => r.allowRemux)),
+    [true, false, false],
+  );
+  await button("Close", dialog).click();
+
+  // This receiver supports Baseline only. The selected High copy cannot
+  // use the single-screen shortcut, but its still frame remains available.
+  await button("New scene").click();
+  const create = page.getByRole("dialog", { name: "New scene" });
+  await create.getByPlaceholder("The Lantern Inn").fill("Full movie");
+  await button("Video", create).click();
+  await create.getByLabel("Scene video").selectOption(fastId);
+  await button("Prepare scene", create).click();
+  await page.getByLabel("Poster for full.mp4").waitFor();
+  await button("Preview for Screen 1").click();
+  const routing = page.getByRole("dialog", { name: "Playback destinations" });
+  await routing.getByText(/Use fast preparation/).waitFor();
+  assert.ok(await button("Review preview", routing).isDisabled());
+  await routing.getByText(/First frame only/).click();
+  assert.ok(await button("Review preview", routing).isEnabled());
+  await button("Cancel", routing).click();
+  console.log(
+    "Whole-video fast preparation, opt-out, verified reuse and stream-specific screen support",
+  );
+}
+
 async function checkMediaRefresh({ page, open, button }) {
   await open(1280, "media");
   const dialog = page.getByRole("dialog", { name: "Media" });
@@ -143,8 +222,12 @@ async function checkMediaRefresh({ page, open, button }) {
     window.holdPreparation = true;
   });
   await button("Import files", dialog).click();
+  assert.equal(await dialog.getByLabel("Use fast preparation").count(), 0);
   await button("Prepare for scenes", dialog).click();
   await dialog.getByText("Checking original…").waitFor();
+  assert.ok(
+    await page.evaluate(() => !("allowRemux" in window.preparations[0])),
+  );
   await dialog.getByText(/\d+:\d\d elapsed/).waitFor();
   await checkPreparationStage(page, dialog, 35, "Encoding audio…");
   await checkPreparationStage(page, dialog, 95, "Checking audio…");
@@ -361,8 +444,12 @@ async function checkBackgroundMedia({ page, open, button }) {
   assert.ok(await endTime.isVisible());
   assert.equal(await endTime.inputValue(), "10800");
   await dialog.getByLabel("Soundtrack").selectOption("1");
+  assert.equal(await dialog.getByLabel("Use fast preparation").count(), 0);
   await button("Prepare for scenes", dialog).click();
   await dialog.getByText("Checking original…").waitFor();
+  assert.ok(
+    await page.evaluate(() => !("allowRemux" in window.preparations[0])),
+  );
   await checkPreparationStage(page, dialog, 10, "Encoding audio…");
   await checkPreparationStage(page, dialog, 26, "Checking audio…");
   await checkPreparationStage(page, dialog, 30, "Encoding video…");
@@ -560,6 +647,7 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await button("Import from YouTube").count(), 0);
   await checkYouTubeImport({ page, open, button });
   await checkMediaRefresh({ page, open, button });
+  await checkWholeVideo({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
 
   // Live drawing and pointer tools require the canvas. Entering live

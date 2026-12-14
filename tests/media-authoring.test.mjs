@@ -18,9 +18,15 @@ const {
   sameMix,
   hasSceneOutput,
 } = await loadModule("/src/features/scenes/model.ts");
-const { newTrack, trackCut, replaceTake, availableTakes, mixDefaults } =
-  await loadModule("/src/features/scenes/media-model.ts");
-const { singleScreenRoute } = await loadModule(
+const {
+  newTrack,
+  trackCut,
+  replaceTake,
+  availableTakes,
+  mixDefaults,
+  cutLabel,
+} = await loadModule("/src/features/scenes/media-model.ts");
+const { singleScreenRoute, playbackOptions } = await loadModule(
   "/src/features/scenes/playback-routing.ts",
 );
 
@@ -52,6 +58,73 @@ const saved = {
 const music = newTrack({ clip, cut }, "music");
 const movie = newTrack({ clip, cut }, "video", true);
 const mixed = { ...saved, tracks: [music, movie], version: 3 };
+
+test("whole-video copies describe the streams actually copied or converted", () => {
+  const label = (changes) =>
+    cutLabel({ ...cut, startMs: 0, ...changes }, cut.endMs);
+  assert.match(label({}), /Converted video and audio$/);
+  assert.match(
+    label({ remuxedVideo: true, remuxedAudio: true }),
+    /Copied video and audio$/,
+  );
+  assert.match(
+    label({ remuxedVideo: true }),
+    /Copied video · converted audio$/,
+  );
+  assert.match(
+    label({ remuxedAudio: true }),
+    /Converted video · copied audio$/,
+  );
+  assert.match(
+    label({ audioTrack: null, remuxedVideo: true }),
+    /silent · Copied video$/,
+  );
+  assert.match(label({ audioTrack: null }), /silent · Converted video$/);
+  assert.doesNotMatch(cutLabel(cut, cut.endMs), /Copied|Converted/);
+});
+
+test("each screen must advertise the exact AVC profile for direct and grouped playback", () => {
+  const profiles = [
+    ["avc1.42C028", "video"],
+    ["avc1.4D401F", "avcMain31"],
+    ["avc1.640028", "avcHigh40"],
+  ];
+  const route = { poster: false, audioTarget: 0, tracks: {} };
+  for (const [codec, flag] of profiles) {
+    const screens = profiles.map(([, supported], idx) => ({
+      target: idx + 1,
+      mediaCapabilities: { audio: true, video: false, [supported]: true },
+    }));
+    for (const screen of screens) {
+      const direct = singleScreenRoute(mixed, screen, undefined, codec);
+      assert.deepEqual(
+        direct,
+        screen.mediaCapabilities[flag] ? route : undefined,
+      );
+      assert.equal(
+        singleScreenRoute(mixed, screen, undefined, "avc1.64001F"),
+        undefined,
+      );
+    }
+    assert.equal(
+      playbackOptions(mixed, screens, route, codec).unavailable.length,
+      2,
+    );
+    assert.deepEqual(
+      playbackOptions(mixed, screens, { ...route, poster: true }, codec)
+        .unavailable,
+      [],
+    );
+    const reduced = {
+      target: 1,
+      mediaCapabilities: { audio: true, [flag]: true, reducedMotion: true },
+    };
+    assert.equal(
+      singleScreenRoute(mixed, reduced, undefined, codec),
+      undefined,
+    );
+  }
+});
 
 test("direct screen preview needs compatible playback and respects excluded tracks", () => {
   const caps = { audio: true, video: true, reducedMotion: false };

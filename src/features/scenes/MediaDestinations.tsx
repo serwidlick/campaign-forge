@@ -35,15 +35,22 @@ export function MediaDestinations({
   scene,
   targets,
   initial,
+  videoCodec,
   close,
   review,
 }: Props & {
   initial: PlaybackRouting;
+  videoCodec?: string;
   close: () => void;
   review: (route: PlaybackRouting) => void;
 }) {
   const [route, setRoute] = useState(initial);
-  const { video, tracks, unavailable } = playbackOptions(scene, targets, route);
+  const { video, tracks, unavailable } = playbackOptions(
+    scene,
+    targets,
+    route,
+    videoCodec,
+  );
   function toggle(id: string, target: number) {
     const list = route.tracks[id] ?? targets.map((s) => s.target);
     const next = list.includes(target)

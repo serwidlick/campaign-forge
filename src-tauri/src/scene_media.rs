@@ -138,6 +138,8 @@ pub(crate) struct Preparation {
     start_ms: u64,
     end_ms: u64,
     audio_track: Option<usize>,
+    #[serde(default)]
+    allow_remux: bool,
 }
 
 #[tauri::command]
@@ -149,13 +151,13 @@ pub(crate) async fn prepare_scene_clip(
     progress: Channel<u8>,
 ) -> Result<serde_json::Value, String> {
     run_import(app, job, progress, move |state, report| {
-        clips::prepare_with_progress(
+        clips::prepare_selected(
             state,
             &campaign_id,
             &request.id,
             &request.revision,
             request.start_ms..request.end_ms,
-            request.audio_track,
+            (request.audio_track, request.allow_remux),
             report,
         )
     })

@@ -23,6 +23,14 @@ pub(super) struct Output {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Remux {
+    pub video_codec: String,
+    // None means silent video or separately converted audio.
+    pub audio_rate: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Spec {
     pub version: u32,
@@ -35,6 +43,9 @@ pub(super) struct Spec {
     pub video: Option<Output>,
     pub audio: Option<Output>,
     pub poster: Option<Fingerprint>,
+    // Omit this entirely from the canonical bytes of existing v1 approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remux: Option<Remux>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,7 +62,7 @@ pub(super) struct Record {
 }
 
 impl Record {
-    // Preparing a cut makes just these encoded streams available. Publish
+    // Preparing a cut makes just these verified streams available. Publish
     // their binding with the record, never as a second step after a preview.
     #[cfg(desktop)]
     pub(super) fn for_screens(spec: Spec) -> Result<Self, String> {
@@ -82,6 +93,10 @@ pub(super) struct Cut {
     pub end_ms: u64,
     pub audio_track: Option<usize>,
     pub video: bool,
+    pub remuxed_video: bool,
+    pub remuxed_audio: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
     pub approved: bool,
     pub previous_approval: bool,
     pub size: u64,
@@ -365,7 +380,21 @@ pub(super) fn load(
         .ok_or("Missing cut record.")?;
     let record: Record = yaml::from_str(header).map_err(error)?;
     let spec = &record.spec;
-    if spec.version != 1
+    let valid_format = match (spec.version, &spec.remux) {
+        (1, None) => true,
+        (2, Some(remux)) => {
+            spec.video.is_some()
+                && spec.start_ms == 0
+                && spec.end_ms == info.duration_ms
+                && matches!(remux.video_codec.as_str(), "42C028" | "4D401F" | "640028")
+                && remux
+                    .audio_rate
+                    .is_none_or(|rate| spec.audio_track.is_some() && matches!(rate, 44100 | 48000))
+                && (record.approval.is_some() || record.revoked_binding.is_some())
+        }
+        _ => false,
+    };
+    if !valid_format
         || spec.id != id
         || spec.clip_id != item.record.id
         || spec.end_ms <= spec.start_ms
@@ -408,6 +437,12 @@ pub(super) fn load(
         end_ms: spec.end_ms,
         audio_track: spec.audio_track,
         video: spec.video.is_some(),
+        remuxed_video: spec.remux.is_some(),
+        remuxed_audio: spec.remux.as_ref().is_some_and(|r| r.audio_rate.is_some()),
+        video_codec: spec
+            .remux
+            .as_ref()
+            .map(|r| format!("avc1.{}", r.video_codec)),
         size: checked.size,
         previous_approval: record.approval.is_some(),
         status: checked.status,
@@ -541,12 +576,13 @@ pub(crate) fn resolve(
         output.media.size,
     )?;
     let mime = if video {
-        r#"video/mp4; codecs="avc1.42C028""#
+        let codec = data.cut.video_codec.as_deref().unwrap_or("avc1.42C028");
+        format!(r#"video/mp4; codecs="{codec}""#)
     } else {
-        r#"audio/mp4; codecs="mp4a.40.2""#
+        r#"audio/mp4; codecs="mp4a.40.2""#.to_owned()
     };
     Ok(Stream {
-        mime: mime.to_owned(),
+        mime,
         duration_ms: data.cut.end_ms - data.cut.start_ms,
         sample_bounds_ms: state
             .clip_checks

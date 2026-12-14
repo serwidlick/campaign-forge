@@ -294,6 +294,7 @@ export function createPlayback(window, post) {
   // hosts. Never infer support for one profile from the other.
   const video = supported('video/mp4; codecs="avc1.42C028"');
   const avcMain31 = supported('video/mp4; codecs="avc1.4D401F"');
+  const avcHigh40 = supported('video/mp4; codecs="avc1.640028"');
   let context, token, current, pending, tail, visible, canvas, held;
   let needsGesture = false;
   let clock = 0,
@@ -556,11 +557,12 @@ export function createPlayback(window, post) {
       enable.removeEventListener("click", unlock);
     },
     report() {
-      if (!audio && !video && !avcMain31) return undefined;
+      if (!audio && !video && !avcMain31 && !avcHigh40) return undefined;
       return {
         audio,
         video,
         ...(avcMain31 && { avcMain31 }),
+        ...(avcHigh40 && { avcHigh40 }),
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),

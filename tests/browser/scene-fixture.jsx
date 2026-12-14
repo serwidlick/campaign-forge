@@ -92,6 +92,7 @@ if (params.has("media")) {
   const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
   window.pickedFiles = [];
   window.imports = [];
+  window.preparations = [];
   window.youtubeRequests = [];
   // Use the bundled click for playback. Video tests cover controls only.
   window.mediaUrl = (path, scheme) => {
@@ -114,6 +115,7 @@ if (params.has("media")) {
     }
     if (args.campaignId !== "fixture") throw Error("Wrong campaign");
     if (command === "prepare_scene_clip") {
+      window.preparations.push(args.request);
       const { id, revision, startMs, endMs, audioTrack } = args.request;
       const clip = clips.find((c) => c.id === id && c.revision === revision);
       if (!clip) throw Error("Stale clip");
@@ -133,6 +135,11 @@ if (params.has("media")) {
         approved: true,
         audioTrack,
         video: clip.extension === "mp4",
+        ...(args.request.allowRemux && {
+          videoCodec: "avc1.640028",
+          remuxedVideo: true,
+          ...(audioTrack === 0 && { remuxedAudio: true }),
+        }),
         status: "ready",
         size: 12345,
       };

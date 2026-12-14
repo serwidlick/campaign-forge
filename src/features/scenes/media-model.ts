@@ -33,17 +33,32 @@ export function clock(ms: number) {
   );
 }
 
-export function cutLabel(cut: Cut) {
-  return (
-    clock(cut.startMs) +
-    " – " +
-    clock(cut.endMs) +
-    (cut.video
-      ? cut.audioTrack == null
-        ? " · silent"
-        : " · audio " + (cut.audioTrack + 1)
-      : "")
-  );
+// A fast copy and a converted copy can share the exact same range and
+// soundtrack. Distinguish them in the library and the replacement picker.
+export function cutLabel(cut: Cut, durationMs?: number) {
+  const range = clock(cut.startMs) + " – " + clock(cut.endMs);
+  if (!cut.video) return range;
+  const label =
+    range +
+    (cut.audioTrack == null ? " · silent" : " · audio " + (cut.audioTrack + 1));
+  if (cut.remuxedVideo && cut.remuxedAudio)
+    return label + " · Copied video and audio";
+  if (cut.remuxedVideo)
+    return (
+      label +
+      (cut.audioTrack == null
+        ? " · Copied video"
+        : " · Copied video · converted audio")
+    );
+  if (cut.remuxedAudio) return label + " · Converted video · copied audio";
+  if (cut.startMs === 0 && cut.endMs === durationMs)
+    return (
+      label +
+      (cut.audioTrack == null
+        ? " · Converted video"
+        : " · Converted video and audio")
+    );
+  return label;
 }
 
 export interface Take {

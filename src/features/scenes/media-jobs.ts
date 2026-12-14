@@ -15,6 +15,7 @@ type Preparation = {
   number: 1;
   audio: boolean;
   video: boolean;
+  allowRemux: boolean;
   startedAt: number;
 };
 
@@ -31,6 +32,9 @@ export function preparationStage(item: Preparation, percent: number) {
   if (percent >= 99) return "Saving playback copy";
   if (percent >= 98) return "Verifying original";
   if (item.video && percent >= 97) return "Creating poster";
+  // The host can convert either stream after inspecting the source.
+  if (item.allowRemux)
+    return item.audio ? "Preparing video and audio" : "Preparing video";
   if (item.audio && (!item.video || percent < 30))
     return percent < (item.video ? 26 : 95)
       ? "Encoding audio"
@@ -305,6 +309,7 @@ export function preparePlayback(
         number: 1,
         audio: request.audioTrack !== null,
         video,
+        allowRemux: request.allowRemux === true,
         startedAt,
       };
       const report = startItem(item);

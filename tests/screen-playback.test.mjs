@@ -148,7 +148,7 @@ test("clock corrections and buffered rewinds keep useful transfers, missing grou
   stream.freeze();
 });
 
-test("an AVC Main probe never changes the legacy Baseline capability", () => {
+test("receivers report each AVC profile independently", () => {
   function report(codec) {
     const button = new EventTarget();
     const receiver = createPlayback({
@@ -169,6 +169,11 @@ test("an AVC Main probe never changes the legacy Baseline capability", () => {
   const main = report("avc1.4D401F");
   assert.equal(main.video, false);
   assert.equal(main.avcMain31, true);
+  assert.equal("avcHigh40" in main, false);
+  const high = report("avc1.640028");
+  assert.equal(high.video, false);
+  assert.equal("avcMain31" in high, false);
+  assert.equal(high.avcHigh40, true);
   assert.equal(report("avc1.4D4028"), undefined);
 });
 
