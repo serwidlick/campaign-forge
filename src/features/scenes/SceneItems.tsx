@@ -22,7 +22,7 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type Ref, type ReactNode } from "react";
+import { useLayoutEffect, useState, type Ref, type ReactNode } from "react";
 import { FrameAppearance, ImageFit, LayerBackground } from "./FrameAppearance";
 import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
@@ -256,6 +256,9 @@ export function Position({
     text: string;
     error: boolean;
   }>();
+  // Undo can keep this field mounted. Keep its validation until the value
+  // is corrected, or the inspector actually removes the field.
+  useLayoutEffect(() => () => invalid?.(false), [invalid]);
   return (
     <InspectorSection
       label="Position & size"
@@ -391,6 +394,7 @@ function Caption({
 }
 
 export function Inspector({
+  background,
   separateDetails,
   checkingMap,
   cancelCheck,
@@ -412,6 +416,7 @@ export function Inspector({
   invalid,
   endBurst,
 }: {
+  background?: ReactNode;
   separateDetails: boolean;
   checkingMap?: SceneItem;
   cancelCheck: () => void;
@@ -454,7 +459,7 @@ export function Inspector({
         }}
       />
       <InspectorSection
-        label={`Layers · ${items.length}`}
+        label={`Layers · ${items.length + (background ? 1 : 0)}`}
         initiallyOpen
         tools={
           group.length > 1 && (
@@ -464,7 +469,7 @@ export function Inspector({
           )
         }
       >
-        {!items.length && (
+        {!items.length && !background && (
           <p className="text-ink-300">
             Add an item or start with a template to arrange your scene.
           </p>
@@ -556,6 +561,7 @@ export function Inspector({
               </div>
             );
           })}
+          {background}
         </div>
       </InspectorSection>
       {item && info && (

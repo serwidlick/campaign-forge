@@ -496,6 +496,10 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (window.delaySwitch && cmd.action === "status" && cmd.target === 2)
+      await new Promise((resolve) => {
+        window.finishSwitch = resolve;
+      });
     if (params.has("mix") && cmd.action === "stopAudio") {
       seats = seats.map((s) => ({
         ...s,

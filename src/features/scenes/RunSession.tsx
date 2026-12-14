@@ -5,8 +5,10 @@ import {
   Plus,
   Settings2,
 } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Button } from "@/components/Button";
+import { NowPlaying } from "@/features/table/NowPlaying";
+import { SceneScreens } from "./screen-context";
 import { field, icon, title } from "./scene-style";
 import type { DisplayRow } from "./display-status";
 import type { useRunSession } from "./use-run-session";
@@ -17,6 +19,7 @@ type Run = ReturnType<typeof useRunSession>;
 type Props = { run: Run; edit: (fresh: boolean) => void };
 
 export function RunBar({ run, edit }: Props) {
+  const connection = useContext(SceneScreens);
   const { queue, index, stage, current, loading, blocked } = run;
   const prev = queue[index - 1];
   const next = queue[index + 1];
@@ -25,41 +28,48 @@ export function RunBar({ run, edit }: Props) {
       aria-label="Run session"
       className="shrink-0 border-b border-ink-700 bg-ink-900 px-2 py-1 text-xs"
     >
-      <div className="flex min-w-0 items-center gap-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={loading}
-          onClick={() => run.mode(false)}
-        >
-          Prepare
-        </Button>
-        <button
-          type="button"
-          className={icon + " min-w-0 flex-1 gap-1"}
-          disabled={loading || !prev}
-          onClick={() => void stage(index - 1)}
-        >
-          <ArrowLeft size={13} />
-          <span className="truncate">
-            Previous{prev ? " · " + prev.name : ""}
+      <div className="flex min-w-0 flex-col gap-1 @min-[56rem]:flex-row @min-[56rem]:items-center">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={loading}
+            onClick={() => run.mode(false)}
+          >
+            Prepare
+          </Button>
+          <button
+            type="button"
+            className={icon + " min-w-0 flex-1 gap-1"}
+            disabled={loading || !prev}
+            onClick={() => void stage(index - 1)}
+          >
+            <ArrowLeft size={13} className="hidden @min-[23rem]:block" />
+            <span className="truncate">
+              Previous{prev ? " · " + prev.name : ""}
+            </span>
+          </button>
+          <span className="shrink-0 tabular-nums text-ink-300">
+            {index + 1} / {queue.length}
           </span>
-        </button>
-        <span className="shrink-0 tabular-nums text-ink-300">
-          {index + 1} / {queue.length}
-        </span>
-        <button
-          type="button"
-          className={icon + " min-w-0 flex-1 gap-1"}
-          disabled={loading || !next}
-          onClick={() => void stage(index + 1)}
-        >
-          <span className="truncate">
-            {blocked ? "Skip" : "Next"}
-            {next ? " · " + next.name : ""}
-          </span>
-          <ArrowRight size={13} />
-        </button>
+          <button
+            type="button"
+            className={icon + " min-w-0 flex-1 gap-1"}
+            disabled={loading || !next}
+            onClick={() => void stage(index + 1)}
+          >
+            <span className="truncate">
+              {blocked ? "Skip" : "Next"}
+              {next ? " · " + next.name : ""}
+            </span>
+            <ArrowRight size={13} className="hidden @min-[23rem]:block" />
+          </button>
+        </div>
+        {connection?.hosting && !connection.offline && (
+          <div className="flex h-7 min-w-0 items-center border-ink-700 @min-[56rem]:w-[62%] @min-[56rem]:max-w-2xl @min-[56rem]:border-l @min-[56rem]:pl-2">
+            <NowPlaying controller={connection.controller} inline />
+          </div>
+        )}
       </div>
       {blocked ? (
         <div

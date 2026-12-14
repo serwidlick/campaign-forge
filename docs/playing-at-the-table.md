@@ -128,18 +128,20 @@ Several scenes can reuse one copy. To change a trim or choose different sound, p
 
 ### Build a soundtrack
 
-In **Scenes → Inspector**, expand **Audio & video** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then an approved recording. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
+On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then an approved recording. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
 
-- Select a track to rename it and set level, pan and mute. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
+- Adjust each track's level or mute it in the track list. Select a track to rename it or adjust pan. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
 - Choose **Start on Show** or **Manual**. **Timing** sets delay and fades. Give each effect a recognisable **Soundboard name** and choose whether another trigger restarts it or overlaps the previous play.
 - Adjust **Master** for the whole scene. Under **Mix settings**, set a crossfade for switching into this scene and adjust groups that have several tracks.
 - **Audition mix · this device** plays the automatic tracks privately on the campaign computer. Use **Audition track · this device** to check a manual cue. Opening another dialog or leaving the scene stops the audition. **Save scene** keeps your settings. Editing the saved mix leaves the live sound alone.
 
 ### Prepare a video
 
-Use **New scene → Video** for a full-screen clip. Choose an approved copy and **Prepare scene**. To add a looping background behind existing layers, choose **Add item → Video**. A background starts with its soundtrack off.
+Use **New scene → Video** for a full-screen clip. Choose an approved copy and **Prepare scene**. To add a looping background behind existing layers, choose **Scene → Add item → Video**. A background starts with its soundtrack off.
 
-Select the video under **Audio & video**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. Set the speed, fit or fill, position and size. Choose **Loop** or an end behaviour of **Hold**, **Poster** or **Blank**. **Include soundtrack** is available when you prepared sound. **Hide** removes both the picture and its sound from the next presentation. Independent tracks keep their settings.
+Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. Set the speed, fit or fill, position and size. Choose **Loop** or an end behaviour of **Hold**, **Poster** or **Blank**.
+
+If the approved copy has sound, turn on **Include soundtrack**. Choose **Edit soundtrack** to adjust its mix in **Audio**. The video and its soundtrack share one track. **Hide** removes both from the next presentation. Independent tracks keep their settings.
 
 ### Choose where a scene plays
 
@@ -150,13 +152,15 @@ Select the video under **Audio & video**. Use the silent timeline to play, pause
 
 ### Control live sound and video
 
+In **Run session**, the compact mixer shows the scene and destination with confirmed playback. Check the name before adjusting the live volume. The scene you have queued may be different.
+
 Open **Now playing** and select the group or one TV. You can pause, resume, restart, seek or mix while you prepare another scene. Group controls show channels shared by all members. Select one screen to change a track routed only there. If another GM is controlling playback, choose **Take over playback** before changing their mix.
 
 Use the named buttons to trigger manual cues. With focus inside the mixer, press **Alt+1** through **Alt+9** for the first nine. **Duck music** lowers the music for speech. Use **Solo** to hear a single channel, or expand **Fades** to adjust a track’s fade times.
 
 **Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
 
-To keep live levels, open the same saved scene in **Prepare → Audio & video**. Expand **Save mix as defaults** for the chosen screen. Select **Master** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
+To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Master** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
 
 ### Explore a map in a scene
 
@@ -183,6 +187,8 @@ Artwork imported through **Media** or **Pictures** is for screens only. Importin
 ### Prepare and switch scenes
 
 Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Clicking or dragging a campaign source fills a matching empty slot, even when the scene already has 16 items. **Text** opens a private caption field. Choose **Add** when the words are ready. Cancelling leaves the picture untouched. Use a paged handout for text that will not fit.
+
+On the desktop campaign computer, use **Scene** for visual layers and video framing and **Audio** for the [soundtrack](#build-a-soundtrack). Switching tabs keeps the same draft, undo history and screen selection. **Save scene** saves both the picture and the mix.
 
 Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
 

@@ -233,17 +233,6 @@ export function VideoInspector({
           invalid={invalid}
           endBurst={finish}
         />
-        {cut?.audioTrack != null && (
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              className="accent-ember-400"
-              checked={video.audio}
-              onChange={(e) => update({ audio: e.target.checked })}
-            />
-            Include soundtrack
-          </label>
-        )}
       </fieldset>
     </>
   );

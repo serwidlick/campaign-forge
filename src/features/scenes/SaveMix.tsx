@@ -9,7 +9,7 @@ import { Button } from "@/components/Button";
 import { sceneCommand, errorMessage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
-import { mixDefaults, mixMatches } from "./media-model";
+import { mixChannelLocked, mixDefaults, mixMatches } from "./media-model";
 import type { Library, Scene } from "./model";
 import { SceneScreens } from "./screen-context";
 import type { useScenes } from "./use-scenes";
@@ -86,7 +86,9 @@ export function SaveMix({
         const key = target + ":" + playback.id;
         const selectedMix = key + ":" + playback.seq;
         const channels =
-          selection?.id === selectedMix ? selection.channels : [];
+          selection?.id === selectedMix
+            ? selection.channels.filter((id) => !mixChannelLocked(scene, id))
+            : [];
         const canApply = mixMatches(scene, current, playback);
         async function apply() {
           if (blocked || !playback || !controller || !campaignId) return;
@@ -150,27 +152,35 @@ export function SaveMix({
                     muted: false,
                   },
                   ...playback.tracks,
-                ].map((t) => (
-                  <label key={t.id} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      className="accent-ember-400"
-                      checked={channels.includes(t.id)}
-                      onChange={(e) => {
-                        setSelection({
-                          id: selectedMix,
-                          channels: e.target.checked
-                            ? [...channels, t.id]
-                            : channels.filter((id) => id !== t.id),
-                        });
-                      }}
-                    />
-                    <span className="truncate">{t.name}</span>
-                    <span className="ml-auto tabular-nums text-ink-300">
-                      {t.muted ? "Muted" : Math.round(t.level * 100) + "%"}
-                    </span>
-                  </label>
-                ))}
+                ].map((t) => {
+                  const locked = mixChannelLocked(scene, t.id);
+                  return (
+                    <label key={t.id} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="accent-ember-400"
+                        disabled={locked}
+                        checked={channels.includes(t.id)}
+                        onChange={(e) => {
+                          setSelection({
+                            id: selectedMix,
+                            channels: e.target.checked
+                              ? [...channels, t.id]
+                              : channels.filter((id) => id !== t.id),
+                          });
+                        }}
+                      />
+                      <span className="truncate">{t.name}</span>
+                      <span className="ml-auto tabular-nums text-ink-300">
+                        {locked
+                          ? "Locked"
+                          : t.muted
+                            ? "Muted"
+                            : Math.round(t.level * 100) + "%"}
+                      </span>
+                    </label>
+                  );
+                })}
                 <Button
                   size="sm"
                   disabled={!channels.length}

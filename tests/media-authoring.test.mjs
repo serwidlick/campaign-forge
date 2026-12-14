@@ -205,6 +205,13 @@ test("mix defaults check scene, base revision, exact tracks and selected authore
     undefined,
   );
   const patch = mixDefaults(mixed, mixed, live, [music.id]);
+  const locked = { ...movie, video: { ...movie.video, locked: true } };
+  const draft = { ...mixed, tracks: [music, locked] };
+  assert.equal(
+    mixDefaults(draft, mixed, live, [music.id, movie.id]),
+    undefined,
+  );
+  assert.equal(mixDefaults(draft, mixed, live, [music.id]).tracks[1], locked);
   const routed = { ...live, tracks: [live.tracks[0]] };
   assert.deepEqual(mixDefaults(mixed, mixed, routed, [music.id]), patch);
   assert.equal(mixDefaults(mixed, mixed, routed, [movie.id]), undefined);
