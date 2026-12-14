@@ -69,17 +69,32 @@ test("native host and remote GM route the same screen input to the host", async 
   native.setRemoteGm(true);
   await native.table.screen(input);
   await native.sceneCommand(list);
+  const live = {
+    action: "editLive",
+    target: 1,
+    epoch: "session-a",
+    revision: 4,
+  };
+  await native.table.screen(live);
+  const capabilities = { sceneVersion: 2, mapAnnotationsV1: true };
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
-      ["scene_command", { input: { ...list, sceneVersion: 2 } }],
+      ["scene_command", { input: { ...list, ...capabilities } }],
       ["table_screen", { input }],
       ["table_gm_call", { command: "table_screen", args: { input } }],
       [
         "table_gm_call",
         {
           command: "scene_command",
-          args: { input: { ...list, sceneVersion: 2 } },
+          args: { input: { ...list, ...capabilities } },
+        },
+      ],
+      [
+        "table_gm_call",
+        {
+          command: "table_screen",
+          args: { input: { ...live, ...capabilities } },
         },
       ],
     ],

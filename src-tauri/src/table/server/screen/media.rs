@@ -12,6 +12,7 @@ pub(super) struct Picture {
     pub geometry: share::scene::Geometry,
     pub saved: AtomicBool,
     pub digest: String,
+    pub approved_sources: String,
     pub png: Bytes,
 }
 
@@ -34,7 +35,7 @@ fn simple_pan(previous: &Scene, next: &Scene) -> bool {
     }
     let zoom = |layer: &scenes::SceneItem| layer.view.as_ref().map_or(1., |v| v.zoom);
     if map.kind != "map"
-        || map.annotations
+        || map.annotations.any()
         || map.style.is_some()
         || map.hidden
         || map.rect != [0., 0., 1., 1.]
@@ -80,7 +81,7 @@ impl Picture {
         Self::compose(state, scene, None, false, false)
     }
 
-    pub(super) fn after_reveal(
+    pub(super) fn after_map_edit(
         state: &AppState,
         scene: &Scene,
     ) -> Result<(Self, bool, String), String> {
@@ -146,6 +147,7 @@ impl Picture {
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
                 saved: AtomicBool::new(saved),
                 digest,
+                approved_sources: output.fingerprint.clone(),
                 png: output.png.into(),
             },
             output.whole_body,
@@ -243,15 +245,17 @@ impl ScreenHub {
                 && s.frame_key == req.frame
                 && s.lease.is_some_and(|until| now < until)
         };
-        let item = self.with_tv(token, |s, now| {
-            s.item
-                .clone()
-                .filter(|_| matches(s, now))
-                .ok_or_else(|| STALE.into())
-        })?;
-        let picture = item.picture.ok_or(STALE)?;
         for _ in 0..3 {
+            // A verified map save can update the source fingerprint without
+            // changing the frame key or pixels. Retry with a fresh snapshot.
             let version = state.version();
+            let item = self.with_tv(token, |s, now| {
+                s.item
+                    .clone()
+                    .filter(|_| matches(s, now))
+                    .ok_or_else(|| STALE.to_owned())
+            })?;
+            let picture = item.picture.ok_or(STALE)?;
             let valid = picture.valid(state, &item.fingerprint);
             let seat = item
                 .owner

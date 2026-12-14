@@ -1,7 +1,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage } from "@/lib/tauri";
+import { useMapImage } from "./use-map-image";
 import type { ElementSummary } from "@/lib/types";
 import {
   portraitOf,
@@ -32,15 +32,7 @@ export function useMapView(
   data: MapData,
   { elements, readAsset, scope, locked = false, setError }: Options,
 ) {
-  const [loaded, setLoaded] = useState<{
-    path: string;
-    url: string;
-    readAsset: AssetLoader;
-  }>();
-  const imageUrl =
-    loaded && loaded.path === data.image && loaded.readAsset === readAsset
-      ? loaded.url
-      : null;
+  const imageUrl = useMapImage(data.image, readAsset, setError);
   const pages = useMemo(
     () => new Map(elements.map((page) => [page.id, page])),
     [elements],
@@ -75,28 +67,6 @@ export function useMapView(
     (ll: L.LatLng): Point => fromMapPoint(height, ll),
     [height],
   );
-
-  // ---- Image bytes -> blob URL -----------------------------------------
-  useEffect(() => {
-    let url: string | null = null;
-    let cancelled = false;
-    const path = data.image;
-    if (path) {
-      readAsset(path)
-        .then((buf) => {
-          if (cancelled) return;
-          url = URL.createObjectURL(new Blob([buf]));
-          setLoaded({ path, url, readAsset });
-        })
-        .catch((err) => {
-          if (!cancelled) setError?.(errorMessage(err));
-        });
-    }
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [data.image, readAsset, setError]);
 
   // ---- Create the Leaflet map once -------------------------------------
   useEffect(() => {

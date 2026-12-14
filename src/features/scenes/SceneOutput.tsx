@@ -40,6 +40,9 @@ import { ScreenTargets } from "@/features/table/ScreenTargets";
 import { SceneScreens } from "./screen-context";
 import { title } from "./scene-style";
 
+const changedPicture =
+  "The live picture changed. Reopen its live copy or save this version as a new scene before replacing it.";
+
 type Props = LiveDraft & {
   moving: boolean;
   scene: Scene;
@@ -130,6 +133,7 @@ function Output({
   const [opening, setOpening] = useState(false);
   const [fade, setFade] = useState(false);
   const [liveError, setLiveError] = useState("");
+  const [dismissedWarning, setDismissedWarning] = useState<string>();
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const liveStatus = useRef<HTMLDivElement>(null);
   const { request, dismiss, frame, approved, pages, preparing, problem } =
@@ -242,12 +246,12 @@ function Output({
       )}
     </>
   );
-  const warning = stale && (
-    <p role="alert" className="text-amber-200">
-      The live picture changed. Reopen its live copy or save this version as a
-      new scene before replacing it.
-    </p>
-  );
+  // Dismiss only this notification. Preview and Show still guard the live copy.
+  const warningKey =
+    stale && status
+      ? `${status.epoch}:${status.target}:${status.revision}`
+      : undefined;
+  const warn = warningKey && warningKey !== dismissedWarning;
   return (
     <section
       aria-label="On screen"
@@ -281,7 +285,7 @@ function Output({
       <div
         className={
           (compact && liveEdit ? "@max-[56rem]:hidden " : "") +
-          "flex flex-col gap-2 overflow-auto px-3"
+          "overflow-auto px-3"
         }
       >
         {/* Reserve the same destination and action rows through pairing,
@@ -476,9 +480,8 @@ function Output({
             )}
           </div>
         </div>
-        {!frame && warning}
       </div>
-      {!frame && (checkPreviousScreen || failure) && (
+      {!frame && (checkPreviousScreen || warn || failure) && (
         <div className="absolute right-3 bottom-full z-10 mb-2 flex max-h-[40dvh] max-w-[min(28rem,calc(100%-1.5rem))] flex-col items-end gap-2 overflow-auto overscroll-contain">
           {checkPreviousScreen && (
             <p
@@ -497,6 +500,15 @@ function Output({
                 Dismiss
               </Button>
             </p>
+          )}
+          {warn && (
+            <SceneAlert
+              inline
+              tone="warning"
+              message={changedPicture}
+              dismissLabel="Dismiss live copy warning"
+              dismiss={() => setDismissedWarning(warningKey)}
+            />
           )}
           {failure && (
             <SceneAlert
@@ -642,7 +654,11 @@ function Output({
                   saveCopy={onSaveCopy}
                 />
               )}
-              {warning}
+              {stale && (
+                <p role="alert" className="text-amber-200">
+                  {changedPicture}
+                </p>
+              )}
               {error && (
                 <p role="alert" className="text-red-300">
                   {error}

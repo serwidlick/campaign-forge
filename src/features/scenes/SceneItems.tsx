@@ -25,6 +25,7 @@ import { useState, type Ref, type ReactNode } from "react";
 import { FrameAppearance } from "./FrameAppearance";
 import { SceneIssues } from "./SceneIssues";
 import { MapVisibility } from "./MapVisibility";
+import { GmMapControls } from "./GmMapView";
 import { emptySlot } from "./placement";
 
 import { Button } from "@/components/Button";
@@ -369,6 +370,9 @@ function Caption({
 }
 
 export function Inspector({
+  separateDetails,
+  checkingMap,
+  cancelCheck,
   group,
   toggle,
   modern,
@@ -387,6 +391,9 @@ export function Inspector({
   invalid,
   endBurst,
 }: {
+  separateDetails: boolean;
+  checkingMap?: SceneItem;
+  cancelCheck: () => void;
   group: string[];
   toggle: (id: string) => void;
   modern: boolean;
@@ -565,6 +572,7 @@ export function Inspector({
               <Trash2 size={14} />
             </button>
           </div>
+          {navigation.gmView && <GmMapControls view={navigation.gmView} />}
           <fieldset
             className="min-w-0 space-y-3 disabled:opacity-60"
             disabled={item.locked}
@@ -693,21 +701,20 @@ export function Inspector({
                   />
                   <span className="tabular-nums">{view.zoom.toFixed(1)}×</span>
                 </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className="accent-ember-400"
-                    checked={item.annotations}
-                    onChange={(e) => change({ annotations: e.target.checked })}
-                  />
-                  Shared pins, routes and territories
-                </label>
-                {item.annotations && navigation.hiddenMarks && (
-                  <MapVisibility
-                    key={"marks-" + item.id + item.sourceId}
-                    hidden={navigation.hiddenMarks}
-                  />
-                )}
+                <MapVisibility
+                  key={"marks-" + item.id + item.sourceId}
+                  value={item.annotations}
+                  pending={
+                    checkingMap?.id === item.id &&
+                    checkingMap.sourceId === item.sourceId
+                      ? checkingMap.annotations
+                      : undefined
+                  }
+                  separateDetails={separateDetails}
+                  onChange={(annotations) => change({ annotations })}
+                  cancelCheck={cancelCheck}
+                  hidden={navigation.hiddenMarks}
+                />
                 {camera?.(item)}
                 {interacting && !!navigation.marks.length && (
                   <details>

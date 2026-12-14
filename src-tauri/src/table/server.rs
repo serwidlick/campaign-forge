@@ -1815,6 +1815,9 @@ async fn gm_call(
     if req.command == "scene_command" {
         return screen::remote_library(s, &headers, who, req.args).await;
     }
+    if req.command == "save_element" {
+        return screen::remote_save(s, &headers, who, req.args).await;
+    }
     gm::call(&s.app, &req.command, req.args).await.map(Json)
 }
 

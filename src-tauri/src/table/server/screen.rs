@@ -8,8 +8,11 @@ use uuid::Uuid;
 mod displays;
 mod fog;
 mod live_edit;
+mod map_save;
 mod media;
 mod pointer;
+pub(super) use map_save::remote_save;
+pub(in crate::table) use map_save::{map_save_candidate, save_map};
 use media::Picture;
 pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
@@ -54,6 +57,8 @@ enum Action {
 pub struct Command {
     #[serde(rename = "sceneVersion")]
     scene_version: Option<u32>,
+    #[serde(default, rename = "mapAnnotationsV1")]
+    map_annotations: bool,
     #[serde(default)]
     moving: bool,
     #[serde(default)]
@@ -211,6 +216,9 @@ struct Motion {
 
 struct Session {
     revealing: bool,
+    // Only a map redraw of a confirmed presentation can be superseded
+    // by another point edit before its paint receipt arrives.
+    pending_map_redraw: bool,
     #[cfg(test)]
     last_delivery: Option<(Instant, u64)>,
     fades: bool,
@@ -251,6 +259,7 @@ impl Session {
     fn new(now: Instant) -> Self {
         Self {
             revealing: false,
+            pending_map_redraw: false,
             #[cfg(test)]
             last_delivery: None,
             fades: false,
@@ -289,6 +298,7 @@ impl Session {
     fn advance(&mut self) {
         self.revision += 1;
         self.revealing = false;
+        self.pending_map_redraw = false;
         self.motion = None;
         self.fade = false;
         self.pointer = Pointer::default();
@@ -1032,6 +1042,7 @@ impl Session {
         }
         if req.ack.is_none() && self.phase == Phase::Connected {
             self.ack = None;
+            self.pending_map_redraw = false;
             self.motion = None;
             self.pointer = Pointer::default();
             if self.item.is_some() {
@@ -1057,6 +1068,7 @@ impl Session {
                     self.changed.send_replace(());
                 }
                 self.ack = req.ack;
+                self.pending_map_redraw = false;
                 self.motion = None;
                 self.fade = false;
                 self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
@@ -1162,6 +1174,7 @@ impl ScreenHub {
         let validation = Instant::now();
         for _ in 0..3 {
             let checking = Instant::now();
+            let version = state.version();
             let candidate = self.with_tv(token, |s, _| {
                 if s.revealing {
                     return Err(STALE.into());
@@ -1172,7 +1185,6 @@ impl ScreenHub {
                     None
                 })
             })?;
-            let version = state.version();
             let valid = candidate.as_ref().is_none_or(|(_, item)| {
                 item.picture
                     .as_ref()

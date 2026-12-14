@@ -8,6 +8,7 @@ import type {
   ScreenSource,
   ScreenStatus,
 } from "@/lib/types";
+import { anyDetails } from "./map-details";
 import { previewRevision, type Library, type Scene } from "./model";
 
 type Render = { data: string; wholeBody: boolean };
@@ -80,7 +81,7 @@ export function useScenePreview(
               (changes.elementIds.length > 0 &&
                 (i.kind === "handout" ||
                   i.kind === "initiative" ||
-                  (i.kind === "map" && i.annotations)))),
+                  (i.kind === "map" && anyDetails(i.annotations))))),
         )
       )
         return;

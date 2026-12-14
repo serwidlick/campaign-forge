@@ -112,7 +112,10 @@ async fn browser_display_walkthrough() {
         "annotations":false,"rect":[0,0,1,1],"fit":"contain"});
     let fixture = json!({
         "origin":table.origin, "token":seat.token, "code":table.served.code,
-        "id":page.meta.id, "baseVersion":page.version, "scene":scene
+        "map": {
+            "id":page.meta.id, "name":page.meta.name, "tags":page.meta.tags, "body":page.body,
+            "extra":page.meta.extra, "baseVersion":page.version
+        }, "scene":scene
     });
     let status = tokio::task::spawn_blocking(move || {
         let mut process = Command::new("node")
@@ -133,6 +136,37 @@ async fn browser_display_walkthrough() {
     .unwrap();
     table.close().await;
     assert!(status.success(), "Browser display walkthrough failed");
+}
+
+#[tokio::test]
+async fn selective_map_live_copies_require_a_capable_gm_editor() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let page = apply(&table, &map(&table, true), left()).await;
+    let mut scene = sample();
+    let settings = json!({"pins":false,"routes":true,"territories":false});
+    scene["items"][0] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
+        "rect":[0,0,1,1],"fit":"contain","annotations":settings
+    });
+    let (show, _) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    paint(&table, 1, &token).await;
+    for action in ["readLive", "editLive"] {
+        let mut request = json!({"action":action,"sceneVersion":2});
+        assert!(
+            command(s, request.clone())
+                .await
+                .unwrap_err()
+                .contains("Update the GM app")
+        );
+        request["mapAnnotationsV1"] = json!(true);
+        let status = command(s, request).await.unwrap();
+        assert_eq!(status["live"]["items"][0]["annotations"], settings);
+    }
+    table.close().await;
 }
 
 #[tokio::test]
@@ -316,6 +350,26 @@ async fn fog_projects_only_verified_pixels_links_and_labels_to_capable_clients()
     }
     assert_eq!(layer["navigation"]["route:0"]["label"], "West road");
     assert_eq!(layer["annotations"]["territories"][0]["label"], "Forest");
+    let mut roads = item.clone();
+    roads["annotations"] = json!({"pins":false,"routes":true,"territories":false});
+    let filtered = gm(&table, json!({"action":"layer","item":roads}))
+        .await
+        .unwrap();
+    assert_eq!(filtered["data"], layer["data"]);
+    assert_eq!(
+        filtered["annotations"]["routes"],
+        layer["annotations"]["routes"]
+    );
+    assert_eq!(filtered["annotations"]["pins"], json!([]));
+    assert_eq!(filtered["annotations"]["territories"], json!([]));
+    assert_eq!(
+        filtered["navigation"],
+        json!({"route:0":{"label":"West road"}})
+    );
+    assert_eq!(
+        filtered["hiddenMarks"],
+        json!({"fog":{"route":2},"invalid":{"route":1}})
+    );
     let on_disk = table._folder.path().join(FILE);
     let source = fs::read(&on_disk).unwrap();
     let epoch = state.version();
@@ -453,6 +507,114 @@ async fn fog_draft_survives_errors_and_blocks_conflicting_writes_and_aliases() {
         .change_element_kind(id, "map", &other.version)
         .unwrap();
     assert_eq!(map.meta.extra["fog"]["published"], false);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_pin_save_preserves_the_exact_fog_despite_js_number_formatting() {
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let page = apply(&table, &map(&table, true), left()).await;
+    let mut fields = page.meta.extra.clone();
+    let mut save = SaveElementInput {
+        id: page.meta.id.clone(),
+        name: page.meta.name.clone(),
+        tags: page.meta.tags.clone(),
+        body: page.body.clone(),
+        extra: None,
+        base_version: Some(page.version.clone()),
+    };
+    fields.get_mut("pins").unwrap()[0]["x"] = json!(13);
+    // JS writes integral coordinates without a decimal. An ordinary
+    // save still cannot move the edge of a reveal by even one pixel.
+    fields.get_mut("fog").unwrap()["revealed"] = left();
+    let mut changed = fields.clone();
+    changed.get_mut("fog").unwrap()["revealed"][0]["outer"][1][0] = json!(51);
+    save.extra = Some(changed);
+    assert!(state.save_element(save.clone()).is_err());
+    save.extra = Some(fields);
+    let saved = state.save_element(save).unwrap();
+    assert_eq!(saved.meta.extra["fog"], page.meta.extra["fog"]);
+    assert_eq!(saved.meta.extra["pins"][0]["x"], 13);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_camera() {
+    async fn move_gate(table: &Table, token: &str, mut page: Element, x: u32) -> Element {
+        page.meta.extra.get_mut("pins").unwrap()[0]["x"] = json!(x);
+        let input = SaveElementInput {
+            id: page.meta.id,
+            name: page.meta.name,
+            tags: page.meta.tags,
+            body: page.body,
+            extra: Some(page.meta.extra),
+            base_version: Some(page.version),
+        };
+        let saved = performance::gm(table, token, "save_element", json!(input)).await;
+        serde_json::from_value(saved).unwrap()
+    }
+
+    let table = plain_table().await;
+    let host = &table.served;
+    let page = map(&table, true);
+    let first = pair_display(host, &table.http, &table.origin).await;
+    let second = pending_display(&table, 2).await;
+    command(host, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &first, None).await;
+    poll_media(&table, &second, None).await;
+    let gm = table.seat("Map editor").await;
+    table.pair(&gm.token, "Map editor", true);
+
+    let (show, _) = review(&table, &sample(), 1).await;
+    command(host, show).await.unwrap();
+    let unrelated = paint(&table, 1, &first).await;
+    let mut scene = sample();
+    let view = json!({"center":[0.25,0.35],"zoom":2.0});
+    scene["items"][0] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
+        "rect":[0,0,1,1],"fit":"contain","view":view,
+        "annotations":{"pins":true,"routes":false,"territories":false}
+    });
+    let (show, original) = review(&table, &scene, 2).await;
+    command(host, show).await.unwrap();
+    let before = paint(&table, 2, &second).await;
+
+    // The second save arrives while the receiver is still painting the first.
+    let page = move_gate(&table, &gm.token, page, 18).await;
+    let pending = poll_media(&table, &second, before["revision"].as_u64()).await;
+    assert_eq!(pending["state"], "present");
+    assert_ne!(pending["revision"], before["revision"]);
+    let mut page = move_gate(&table, &gm.token, page, 32).await;
+    let latest = paint(&table, 2, &second).await;
+    assert_ne!(latest["revision"], pending["revision"]);
+    let live = command(
+        host,
+        json!({
+            "action":"readLive","target":2,"sceneVersion":2,"mapAnnotationsV1":true
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(live["failed"], false);
+    assert_eq!(live["live"]["items"][0]["view"], view);
+    let (_, expected) = review(&table, &scene, 2).await;
+    assert!(original != expected);
+    let bytes = frame(&table, &second, &latest).await.bytes().await.unwrap();
+    assert!(BASE64_STANDARD.encode(bytes) == expected);
+
+    // A mixed save is not permission to renew the old presentation.
+    page.meta.name = "Renamed fort".into();
+    move_gate(&table, &gm.token, page, 40).await;
+    assert_eq!(poll_media(&table, &second, None).await["state"], "blank");
+    assert!(
+        frame(&table, &first, &unrelated)
+            .await
+            .status()
+            .is_success()
+    );
     table.close().await;
 }
 

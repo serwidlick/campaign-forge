@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
+import { checkSceneFog } from "./scene-fog.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const modules = {
   "@/lib/tauri": `export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
+   readAsset:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(window.sessionFile),onFilesChanged:async callback=>{
      const listener=event=>callback(event.detail);
      window.addEventListener("fixture-change",listener);
@@ -171,7 +173,60 @@ try {
   console.log(
     "Disconnect clears private previews, rejected swaps preserve live editing and a delayed entry protects the only copy",
   );
+  for (const width of [390, 1280]) {
+    await open(width, "liveMap&details&count=1", 770);
+    const footer = page.getByRole("region", { name: "On screen" });
+    const preview = button("Preview for Screen 1");
+    const geometry = () =>
+      Promise.all([canvas, footer, button("Edit live"), preview].map(box));
+    const before = await geometry();
+    assert.ok(before.every(Boolean));
+    await button("Edit live").click();
+    await button("Stop live").waitFor();
+    assert.deepEqual(
+      await Promise.all([canvas, footer].map(box)),
+      before.slice(0, 2),
+      "Entering live moved the editor at " + width,
+    );
+    // A host redraw interrupts live editing and makes the local copy stale.
+    await page.evaluate(() => window.refreshPicture());
+    const warning = footer.getByText(/The live picture changed/);
+    await warning.waitFor();
+    await footer
+      .getByText(/Live editing stopped because the screen changed/)
+      .waitFor();
+    await preview.waitFor();
+    if (process.env.CF_SCENE_SHOTS)
+      await page.screenshot({
+        path: "src-tauri/target/stale-copy-" + width + ".png",
+      });
+    assert.deepEqual(
+      await geometry(),
+      before,
+      "Stale copy moved the editor at " + width,
+    );
+    await button("Dismiss", footer).click();
+    assert.deepEqual(await geometry(), before);
+    await button("Dismiss live copy warning", footer).click();
+    await warning.waitFor({ state: "hidden" });
+    assert.deepEqual(await geometry(), before);
+    await preview.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/The live picture changed/).waitFor();
+    assert.ok(await button("Show on Screen 1", dialog).isDisabled());
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await geometry(), before);
+    await warning.waitFor({ state: "hidden" });
+    await page.evaluate(() => window.refreshPicture());
+    await warning.waitFor();
+    assert.deepEqual(await geometry(), before);
+  }
+  console.log(
+    "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
+  );
   await checkSceneControls({ page, open, button, canvas });
+  await checkSceneFog({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();
@@ -267,17 +322,50 @@ try {
   await page.getByText("Not shared · 1 route, 2 territories").waitFor();
   await page.getByText("Unavailable link · 1 pin").waitFor();
   await page.getByText("Covered by fog · 1 route").waitFor();
-  const marks = page.getByLabel("Shared pins, routes and territories");
+  const details = page.getByRole("group", { name: "Shared map details" });
+  const pins = details.getByRole("checkbox", { name: "Shared pins" });
+  const routes = details.getByRole("checkbox", { name: "Shared routes" });
+  const territories = details.getByRole("checkbox", {
+    name: "Shared territories",
+  });
+  const harbour = canvas.getByText("Harbour", { exact: true });
   const coast = canvas.locator('path[stroke="#7dd3fc"]');
   const forest = canvas.locator('path[stroke="#6fcf8a"]');
+  await harbour.waitFor();
   assert.equal(await coast.getAttribute("d"), "M0,20 500,20M500,200 80,200");
   assert.equal(await forest.getAttribute("d"), "M0,80 200,80 200,160 0,160");
   assert.equal(await canvas.locator("[data-map-mark]").count(), 0);
-  await marks.uncheck();
-  await exclusions.waitFor({ state: "detached" });
+  await pins.uncheck();
+  await harbour.waitFor({ state: "detached" });
+  await page.getByText("4 hidden map details").waitFor();
+  assert.ok(await forest.isVisible());
+  assert.ok(await coast.isVisible());
+  await territories.uncheck();
+  await forest.waitFor({ state: "detached" });
+  await page.getByText("2 hidden map details").waitFor();
+  assert.ok(await coast.isVisible());
+  await routes.uncheck();
   await coast.waitFor({ state: "detached" });
-  await marks.check();
-  await exclusions.waitFor();
+  assert.equal(await page.getByText(/hidden map details?/).count(), 0);
+  await button("Undo").click();
+  await coast.waitFor();
+  assert.equal(await forest.count(), 0);
+  assert.equal(await harbour.count(), 0);
+  await territories.check();
+  await forest.waitFor();
+  assert.equal(await page.evaluate(() => window.mapReads), 1);
+  await button("Save scene").click();
+  await page
+    .getByRole("status")
+    .filter({ hasText: /^Saved$/ })
+    .waitFor();
+  await button(/^Last ferry/).click();
+  await button("The ferry", canvas).waitFor();
+  await button(/^Map and guide/).click();
+  await forest.waitFor();
+  assert.equal(await pins.isChecked(), false);
+  assert.ok(await coast.isVisible());
+  assert.equal(await harbour.count(), 0);
   await button("Interact").click();
   await canvas.locator('[data-map-mark="route:0"]').waitFor();
   // Both visible sections refer to the same route, without a hit area
@@ -297,8 +385,13 @@ try {
   await page.getByText("Map locations (2)").click();
   await button("Coast road Focus").waitFor();
   await button("Forest Focus").waitFor();
+  assert.equal(await button("Harbour Focus").count(), 0);
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({ path: "src-tauri/target/map-details.png" });
+  await pins.check();
+  await canvas.locator('[data-map-mark="pin:0"]').waitFor();
+  await button("Harbour Focus").waitFor();
+  await exclusions.waitFor();
   await page.evaluate(() => {
     window.sharedAll = true;
     window.dispatchEvent(
@@ -309,12 +402,67 @@ try {
   await coast.waitFor();
   assert.equal(await exclusions.count(), 0);
   console.log(
-    "Clipped map paths, GM exclusions, visibility and refreshed map links",
+    "Independent map details, undo, cached artwork, GM exclusions and refreshed map links",
   );
-  await open(1400, "template");
+  await open(1400, "liveMap&details");
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  await pins.uncheck();
+  await routes.uncheck();
+  await territories.uncheck();
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (c) =>
+        c.action === "updateLive" && c.scene.items[0].annotations === false,
+    ),
+  );
+  // Hold both checks so a second click must include the pending first click.
+  await page.evaluate(() => {
+    window.actions.length = 0;
+    window.mapChecks = [];
+    const project = window.project;
+    window.project = async (input) => {
+      if (input.action === "checkLayer")
+        await new Promise((finish) =>
+          window.mapChecks.push({ details: input.item.annotations, finish }),
+        );
+      return project(input);
+    };
+  });
+  await pins.check();
+  await routes.check();
+  const pinsOnly = { pins: true, routes: false, territories: false };
+  const both = { ...pinsOnly, routes: true };
+  assert.deepEqual(
+    await page.evaluate(() => window.mapChecks.map((check) => check.details)),
+    [pinsOnly, both],
+  );
+  await page.evaluate(() => window.mapChecks[0].finish());
+  assert.ok(await pins.isChecked());
+  assert.ok(await routes.isChecked());
+  assert.equal(await harbour.count(), 0);
+  await page.evaluate(() => window.mapChecks[1].finish());
+  await harbour.waitFor();
+  await coast.waitFor();
+  assert.equal(await forest.count(), 0);
+  await page.waitForFunction(() =>
+    window.actions.some((c) => c.action === "updateLive"),
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions
+        .filter((c) => c.action === "updateLive")
+        .map((c) => c.scene.items[0].annotations),
+    ),
+    [both],
+  );
+  console.log("Overlapping map checks publish only the final live selection");
+  await open(1400, "template&legacyMap");
   await page.getByText("Campaign sources", { exact: true }).click();
   await button("The coast").dragTo(button("Choose map", canvas));
   await button("The coast", canvas).waitFor();
+  await page.getByLabel("Shared pins, routes and territories").waitFor();
+  assert.equal(await details.count(), 0);
   assert.equal(await canvas.getByRole("button").count(), 2);
   await button("Undo").click();
   await button("Choose map", canvas).waitFor();

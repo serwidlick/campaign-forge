@@ -9,9 +9,8 @@ if (process.stdin.isTTY)
   throw Error(
     "Run pnpm rust:test browser_display_walkthrough -- --ignored --nocapture",
   );
-const { origin, token, code, id, baseVersion, scene } = JSON.parse(
-  readFileSync(0, "utf8"),
-);
+const { origin, token, code, map, scene } = JSON.parse(readFileSync(0, "utf8"));
+const { id, extra } = map;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 async function gm(command, input) {
   const result = await fetch(origin + "/api/gm/call", {
@@ -24,12 +23,16 @@ async function gm(command, input) {
     signal: AbortSignal.timeout(10000),
     body: JSON.stringify({
       command,
-      args: { input: { ...input, sceneVersion: 2 } },
+      args: { input: { ...input, sceneVersion: 2, mapAnnotationsV1: true } },
     }),
   });
   if (!result.ok)
     throw Error(
-      input.action + " failed (" + result.status + ") " + (await result.text()),
+      (input.action ?? command) +
+        " failed (" +
+        result.status +
+        ") " +
+        (await result.text()),
     );
   return result.json();
 }
@@ -121,12 +124,51 @@ try {
 
   // Inspect actual flattened pixels from the two independently framed
   // displays. The road crosses (20, 7.5), and (10, 32.5) is inside Forest.
-  await show(1, 0.2, false, 0.15, true);
-  await show(2, 0.1, false, 0.65, true);
+  const roads = { pins: false, routes: true, territories: false };
+  const areas = { pins: false, routes: false, territories: true };
+  await show(1, 0.2, false, 0.15, roads);
+  await show(2, 0.1, false, 0.65, areas);
   const [, roadGreen, roadBlue] = await centre(left);
   const [, forestGreen, forestBlue] = await centre(right);
   assert.ok(roadGreen >= 168 && roadBlue >= 200);
   assert.ok(forestGreen >= 40 && forestGreen <= 43 && forestBlue >= 27);
+  // Edit source geometry while both displays are in use. Moving a point
+  // into fog hides the entire road, but must not repaint the areas-only TV.
+  const saveMarks = async () => {
+    const saved = await gm("save_element", map);
+    map.baseVersion = saved.version;
+  };
+  const areaLive = await send("editLive", 2);
+  const areaRevision = areaLive.revision;
+  extra.routes[3].points[1].x = 60;
+  await saveMarks();
+  const roadRevision = (await receipt(1, "showing")).revision;
+  assert.equal((await receipt(2, "showing")).revision, areaRevision);
+  await send(
+    "pointer",
+    2,
+    { proof: areaLive.liveProof, point: [0.4, 0.5] },
+    areaLive,
+  );
+  assert.deepEqual(await centre(left), [255, 0, 0]);
+  assert.equal((await centre(right))[1], forestGreen);
+  extra.territories[1].points[1].x = 60;
+  await saveMarks();
+  await receipt(2, "showing");
+  assert.deepEqual(await centre(right), [255, 0, 0]);
+  assert.equal((await receipt(1, "showing")).revision, roadRevision);
+  // Restore both public details in one checked save.
+  extra.routes[3].points[1].x = 35;
+  extra.territories[1].points[1].x = 19;
+  await saveMarks();
+  await Promise.all([receipt(1, "showing"), receipt(2, "showing")]);
+  assert.equal((await centre(left))[1], roadGreen);
+  assert.equal((await centre(right))[1], forestGreen);
+  // Swap the enabled categories without moving either camera.
+  await show(1, 0.2, false, 0.15, areas);
+  await show(2, 0.1, false, 0.65, roads);
+  assert.deepEqual(await centre(left), [255, 0, 0]);
+  assert.deepEqual(await centre(right), [255, 0, 0]);
   // This road crosses a hole and is suppressed even on its revealed side.
   await show(1, 0.35, false, 0.5, true);
   assert.deepEqual(await centre(left), [255, 0, 0]);
@@ -150,7 +192,7 @@ try {
       action: "fog",
       operation,
       id,
-      baseVersion,
+      baseVersion: map.baseVersion,
       ...input,
     });
   const edit = await fog("begin");
@@ -229,7 +271,7 @@ try {
     assert.equal(await screen.locator("#picture img").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Two browsers confirmed map paths, territory fill, fog exclusions, a shared live pan, mid-update disconnect and Blank on recovery.",
+    "Two browsers confirmed saved route and territory edits, category selection, fog exclusions, a shared live pan, mid-update disconnect and Blank on recovery.",
   );
 } finally {
   await browser.close();

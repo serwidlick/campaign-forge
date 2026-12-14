@@ -252,6 +252,7 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
             .unwrap(),
             saved: true.into(),
             digest: String::new(),
+            approved_sources: String::new(),
             png: Bytes::new(),
         })),
         source: None,

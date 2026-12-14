@@ -927,6 +927,45 @@ test("templates and copies have independent UUIDs on a LAN HTTP origin", (t) => 
   assert.deepEqual(newScene("split").items[1].rect, [0.5, 0, 0.5, 1]);
 });
 
+test("all eight map detail combinations round-trip and only newly enabled categories require live checks", async () => {
+  const { addsDetails, categories, setDetail } = await loadModule(
+    "/src/features/scenes/map-details.ts",
+  );
+  const map = newItem("map", "harbour");
+  const saved = { ...newScene(), id: "scene", revision: "r1", items: [map] };
+  for (let bits = 0; bits < 8; bits++) {
+    const wanted = {
+      pins: !!(bits & 1),
+      routes: !!(bits & 2),
+      territories: !!(bits & 4),
+    };
+    let annotations = true;
+    for (const [key, on] of Object.entries(wanted))
+      annotations = setDetail(annotations, key, on);
+    assert.deepEqual(categories(annotations), wanted);
+    if (bits === 0 || bits === 7) assert.equal(annotations, !!bits);
+    const item = { ...map, annotations };
+    const draft = edit(openDraft(saved), { items: [item] });
+    const copy = JSON.parse(JSON.stringify(draft.scene));
+    assert.ok(sameLayout(draft.scene, copy));
+    assert.ok(samePicture(draft.scene, copy));
+    assert.equal(samePicture(saved, copy), bits === 7);
+    assert.deepEqual(swap(item, "map", "quay").annotations, annotations);
+    assert.deepEqual(duplicate(copy, 11).items[0].annotations, annotations);
+    for (const [key, on] of Object.entries(wanted)) {
+      const changed = setDetail(annotations, key, !on);
+      assert.equal(addsDetails(annotations, changed), !on);
+      assert.equal(
+        samePicture(copy, {
+          ...copy,
+          items: [{ ...item, annotations: changed }],
+        }),
+        false,
+      );
+    }
+  }
+});
+
 test("new map layers include shared details, while stored opt-outs survive reopening and relinking", () => {
   const map = newItem("map", "harbour");
   assert.equal(map.annotations, true);

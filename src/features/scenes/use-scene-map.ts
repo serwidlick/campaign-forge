@@ -4,6 +4,7 @@ import { storage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { createLayerReader, useLayer } from "./editor-layers";
+import { useGmMapView } from "./use-gm-map-view";
 import {
   focusMark,
   mapMarks,
@@ -22,6 +23,7 @@ export function useSceneMap(
   sources: Sources,
   update: (item: SceneItem) => void,
   openPage: (id: string) => void,
+  offline: boolean,
 ) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const [reader] = useState(() => createLayerReader());
@@ -35,13 +37,21 @@ export function useSceneMap(
     (i) => i.id === selectedId && i.kind === "map" && !i.hidden,
   );
   const source = item && sources.map.find((s) => s.id === item.sourceId);
-  const { key, layer } = useLayer(
+  const { key, layer, raw } = useLayer(
     reader,
     campaignId,
     "map",
-    item?.annotations ? source : undefined,
+    source,
+    item?.annotations,
   );
   const picture = layer && "src" in layer ? layer : undefined;
+  const gmView = useGmMapView(
+    campaignId,
+    scene.id,
+    item?.id,
+    !offline && source?.available ? source.id : undefined,
+    picture,
+  );
   const marks = useMemo(
     () =>
       interacting && !item?.locked && picture && source
@@ -67,7 +77,7 @@ export function useSceneMap(
       !picture ||
       !marks.includes(mark) ||
       !key ||
-      reader.peek(key) !== picture
+      reader.peek(key) !== raw
     )
       return;
     if (!mark.target)
@@ -87,7 +97,8 @@ export function useSceneMap(
 
   return {
     reader,
-    annotations: picture?.annotations,
+    gmView,
+    annotations: raw && "src" in raw ? raw.annotations : undefined,
     hiddenMarks: picture?.hiddenMarks,
     marks,
     selected,

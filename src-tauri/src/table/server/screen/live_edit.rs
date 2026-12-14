@@ -47,10 +47,14 @@ impl ScreenHub {
         target: usize,
     ) -> Result<Status, String> {
         let editing = matches!(cmd.action, Action::EditLive);
+        let version = state.version();
         let (snapshot, proof) = self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if picture.scene.version > cmd.scene_version.unwrap_or(1) {
+            if !picture
+                .scene
+                .supported_by(cmd.scene_version.unwrap_or(1), cmd.map_annotations)
+            {
                 return Err("Update the GM app to open this scene.".into());
             }
             if editing && picture.whole_body {
@@ -62,7 +66,6 @@ impl ScreenHub {
                 .ok_or(STALE)?;
             Ok((item.clone(), proof))
         })?;
-        let version = state.version();
         let valid = !editing
             || snapshot
                 .picture
@@ -123,7 +126,7 @@ impl ScreenHub {
             }
             audience.push((i, &s.token, s.revision, s.dimensions));
         }
-        let (picture, fingerprint) = shared.ok_or(STALE)?;
+        let (picture, _) = shared.ok_or(STALE)?;
         // Separate from the proof for a single preview + Show. A TV only
         // receives its own opaque frame key, never the GM's approval.
         let binding = serde_json::to_vec(&(
@@ -135,7 +138,9 @@ impl ScreenHub {
             audience,
             owner.map(|o| (&o.token, o.epoch, &o.player)),
             &picture.digest,
-            fingerprint,
+            // The approved picture stays the same across a pixel-identical
+            // map save. Each send still checks the current source fingerprint.
+            &picture.approved_sources,
         ))
         .map_err(|e| e.to_string())?;
         Ok((picture, format!("{:x}", Sha256::digest(binding))))

@@ -172,7 +172,7 @@ test("fog merges overlapping strokes, clips to artwork and keeps holes and disjo
   const hidden = apply(expanded, rect(5, 10, 45, 60), "cover");
   assert.equal(hidden[0].holes.length, 1);
   assert.equal(area(hidden[0]), 1500);
-  assert.equal(drawing.outline(hidden[0]).split("M").length, 3);
+  assert.equal(model.outline(hidden[0]).split("M").length, 3);
   const island = apply(hidden, rect(10, 25, 25, 45));
   assert.equal(island.length, 2);
   assert.equal(

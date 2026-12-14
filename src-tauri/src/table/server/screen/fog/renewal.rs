@@ -1,8 +1,23 @@
-//! Reserve exact, already-painted revisions for one explicit reveal.
+//! Reserve specific displays for a verified fog or map detail edit.
 //! A reservation never extends the TV lease or blocks Blank. A host error
 //! after the file commit withdraws the affected copies.
 use super::*;
 use crate::storage::Element;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MapChange {
+    Fog,
+    Details,
+}
+
+impl MapChange {
+    fn eligible(self, session: &Session) -> bool {
+        session.phase == Phase::Connected
+            && session.lease.is_some()
+            && (session.ack == Some(session.revision)
+                || (self == Self::Details && session.pending_map_redraw))
+    }
+}
 
 struct Copy {
     slot: usize,
@@ -10,29 +25,27 @@ struct Copy {
     token: Option<String>,
     size: Option<[u32; 2]>,
     item: Presentation,
-    confirmed: bool,
+    eligible: bool,
 }
 impl Copy {
     fn current(&self, session: &Session) -> bool {
         session.revealing && session.revision == self.revision && session.token == self.token
-    }
-    fn eligible(&self, session: &Session) -> bool {
-        self.confirmed
-            && session.phase == Phase::Connected
-            && session.dimensions == self.size
-            && session.ack == Some(self.revision)
-            && session.lease.is_some()
     }
 }
 
 pub(super) struct Renewal<'a> {
     hub: &'a ScreenHub,
     copies: Vec<Copy>,
+    change: MapChange,
     pub committed: bool,
 }
 
 impl<'a> Renewal<'a> {
-    pub fn reserve(hub: &'a ScreenHub, id: &str) -> Result<Self, String> {
+    pub fn is_empty(&self) -> bool {
+        self.copies.is_empty()
+    }
+
+    pub fn reserve(hub: &'a ScreenHub, id: &str, change: MapChange) -> Result<Self, String> {
         let copies = hub.change(|displays, _| {
             if displays.stopped {
                 return Err(ENDED.into());
@@ -49,7 +62,7 @@ impl<'a> Renewal<'a> {
                     continue;
                 }
                 if s.revealing {
-                    return Err("Wait for the current reveal to finish.".into());
+                    return Err("Wait for the current map update to finish.".into());
                 }
                 copies.push(Copy {
                     slot,
@@ -57,9 +70,7 @@ impl<'a> Renewal<'a> {
                     token: s.token.clone(),
                     size: s.dimensions,
                     item: item.clone(),
-                    confirmed: s.ack == Some(s.revision)
-                        && s.lease.is_some()
-                        && s.phase == Phase::Connected,
+                    eligible: change.eligible(s),
                 });
             }
             for copy in &copies {
@@ -70,6 +81,7 @@ impl<'a> Renewal<'a> {
         Ok(Self {
             hub,
             copies,
+            change,
             committed: false,
         })
     }
@@ -85,7 +97,7 @@ impl<'a> Renewal<'a> {
         let mut count = 0;
         let mut rendered = HashMap::new();
         for copy in &self.copies {
-            if !copy.confirmed {
+            if !copy.eligible {
                 continue;
             }
             let Some(old) = &copy.item.picture else {
@@ -96,7 +108,7 @@ impl<'a> Renewal<'a> {
                 if state.version() != epoch || self.hub.check_campaign(state).is_err() {
                     return None;
                 }
-                let (picture, _, proof) = Picture::after_reveal(state, &old.scene).ok()?;
+                let (picture, _, proof) = Picture::after_map_edit(state, &old.scene).ok()?;
                 Some((Arc::new(picture), proof))
             });
             let Some((picture, proof)) = updated else {
@@ -104,7 +116,7 @@ impl<'a> Renewal<'a> {
             };
             // Compare the old permission proof with only this verified map
             // revision substituted. No editor drafts or other changes qualify.
-            if !share::scene::prior_to_reveal(
+            if !share::scene::prior_to_map_edit(
                 state,
                 &old.scene,
                 previous,
@@ -139,16 +151,33 @@ impl<'a> Renewal<'a> {
                 let session = &mut displays.slots[copy.slot];
                 if displays.stopped
                     || !copy.current(session)
-                    || !copy.eligible(session)
+                    || !self.change.eligible(session)
+                    || session.dimensions != copy.size
                     || state.version() != epoch
                     || displays.removing.as_deref() == Some(&picture.scene.id)
                 {
                     return Ok(false);
                 }
                 let mut item = copy.item.clone();
-                item.picture = Some(picture.clone());
                 item.fingerprint = proof.clone();
-                session.present(&item, false, now);
+                if self.change == MapChange::Details && old.digest == picture.digest {
+                    // Private or disabled details can change the proof without
+                    // changing any pixels. Keep the existing paint and pointer.
+                    session.item = Some(item);
+                    session.revealing = false;
+                    session.changed.send_replace(());
+                } else {
+                    item.picture = Some(picture.clone());
+                    let deadline = session.render_due;
+                    session.present(&item, false, now);
+                    if self.change == MapChange::Details {
+                        session.pending_map_redraw = true;
+                        // A burst of edits must never extend the paint deadline.
+                        if deadline.is_some() {
+                            session.render_due = deadline;
+                        }
+                    }
+                }
                 Ok(true)
             });
             if result == Ok(true) {

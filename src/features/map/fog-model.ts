@@ -11,6 +11,12 @@ export interface MapFog {
   revealed: Region[];
 }
 
+export function outline({ outer, holes }: Region) {
+  return [outer, ...holes]
+    .map((ring) => "M" + ring.map(([x, y]) => x + "," + y).join("L") + "Z")
+    .join("");
+}
+
 function ring(value: unknown): value is Pixel[] {
   return (
     Array.isArray(value) &&

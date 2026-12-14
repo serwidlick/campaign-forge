@@ -158,7 +158,7 @@ export function LiveTools({ controller }: { controller: Controller }) {
       <select
         ref={menu}
         aria-label="Live table tools"
-        className={field + " max-w-30 shrink-0"}
+        className={field + " h-8.5 max-w-30 shrink-0"}
         value=""
         onChange={(event) => {
           const value = event.target.value;

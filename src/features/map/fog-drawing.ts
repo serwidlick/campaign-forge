@@ -140,9 +140,3 @@ export function editRegions(
     );
   return result;
 }
-
-export function outline({ outer, holes }: Region) {
-  return [outer, ...holes]
-    .map((ring) => "M" + ring.map(([x, y]) => x + "," + y).join("L") + "Z")
-    .join("");
-}

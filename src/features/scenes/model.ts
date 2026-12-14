@@ -1,3 +1,4 @@
+import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
@@ -29,7 +30,7 @@ export interface SceneItem {
   locked: boolean;
   frameLocked?: boolean;
   style?: FrameStyle | null;
-  annotations: boolean;
+  annotations: MapAnnotations;
 }
 
 export interface Scene {
@@ -55,6 +56,7 @@ export interface Library {
   media: Media[];
   warnings?: string[];
   sceneVersion?: number;
+  mapAnnotationsV1?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -440,7 +442,7 @@ function sameLayer(a: SceneItem, b: SceneItem) {
       a.view?.zoom === b.view?.zoom &&
       a.view?.center[0] === b.view?.center[0] &&
       a.view?.center[1] === b.view?.center[1] &&
-      a.annotations === b.annotations &&
+      sameDetails(a.annotations, b.annotations) &&
       (a.sourceId ?? null) === (b.sourceId ?? null) &&
       (a.text ?? null) === (b.text ?? null))
   );

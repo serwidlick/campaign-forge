@@ -13,6 +13,7 @@ use super::{is_shared, visible_to};
 use crate::storage::{
     Extra,
     fog::{Mask, Point},
+    scenes::MapAnnotations,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -25,6 +26,21 @@ pub(super) enum Kind {
 
 impl Kind {
     pub const ALL: [Self; 3] = [Self::Pin, Self::Route, Self::Territory];
+
+    fn enabled(self, settings: MapAnnotations) -> bool {
+        match settings {
+            MapAnnotations::All(value) => value,
+            MapAnnotations::Selected {
+                pins,
+                routes,
+                territories,
+            } => match self {
+                Self::Pin => pins,
+                Self::Route => routes,
+                Self::Territory => territories,
+            },
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -96,11 +112,15 @@ fn geometry(kind: Kind, item: &Value, protected: bool) -> Option<Vec<Point>> {
 pub(super) fn select<'a, E>(
     map: &'a Extra,
     mask: Option<&Mask>,
+    settings: MapAnnotations,
     mut visible: impl FnMut(&str) -> Result<bool, E>,
 ) -> Result<Selection<'a>, E> {
     let mut result = Selection::default();
     let mut remaining = 4096;
     for kind in Kind::ALL {
+        if !kind.enabled(settings) {
+            continue;
+        }
         let Some(items) = map.get(kind.key()).and_then(Value::as_array) else {
             continue;
         };

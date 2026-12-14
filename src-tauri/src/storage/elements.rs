@@ -201,7 +201,7 @@ pub fn create(
 pub fn save(
     root: &Path,
     path: &Path,
-    input: SaveElementInput,
+    mut input: SaveElementInput,
     editing: bool,
 ) -> Result<Element, StorageError> {
     let existing = read(root, path)?;
@@ -216,7 +216,7 @@ pub fn save(
     if input.id != existing.meta.id {
         return Err(StorageError::Conflict(input.id));
     }
-    super::fog::guard(&existing, input.extra.as_ref(), editing)?;
+    super::fog::guard(&existing, input.extra.as_mut(), editing)?;
     let name = input.name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));

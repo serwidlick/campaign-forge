@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::{
     AppState, Element, Extra,
     fog::{Mask, Point, dimensions},
-    scenes::{self, Scene, SceneItem},
+    scenes::{self, MapAnnotations, Scene, SceneItem},
 };
 
 use super::{
@@ -98,10 +98,10 @@ impl Sources {
         viewer: Option<&Viewer<'_>>,
         selected: &HashSet<&str>,
     ) -> Result<Self, String> {
-        Self::read_for_reveal(state, viewer, selected, None)
+        Self::read_for_map_edit(state, viewer, selected, None)
     }
 
-    fn read_for_reveal(
+    fn read_for_map_edit(
         state: &AppState,
         viewer: Option<&Viewer<'_>>,
         selected: &HashSet<&str>,
@@ -118,7 +118,7 @@ impl Sources {
         let campaign = state
             .visit_live_elements(|element| {
                 // Recheck the previously approved source set across a single
-                // verified Apply, without accepting unrelated file changes.
+                // verified map save, without accepting unrelated file changes.
                 let element = match previous {
                     Some((old, new_version))
                         if element.meta.id == old.meta.id && element.version == new_version =>
@@ -319,9 +319,10 @@ impl Sources {
         &'a self,
         map: &'a Extra,
         mask: Option<&Mask>,
+        settings: MapAnnotations,
         hash: &mut Sha256,
     ) -> Result<Annotations<'a>, String> {
-        let selection = map::select(map, mask, |id| -> Result<_, String> {
+        let selection = map::select(map, mask, settings, |id| -> Result<_, String> {
             let Some(version) = self.public_version(id)? else {
                 return Ok(false);
             };
@@ -498,7 +499,7 @@ pub(crate) fn check_render(
     Ok(())
 }
 
-fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, bool)> {
+fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, MapAnnotations)> {
     scene
         .items
         .iter()
@@ -512,8 +513,8 @@ fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, bool
         })
 }
 
-/// Prove that only the authorised reveal changed under this live copy.
-pub(crate) fn prior_to_reveal(
+/// Prove that only the authorised map version changed under this live copy.
+pub(crate) fn prior_to_map_edit(
     state: &AppState,
     scene: &Scene,
     old: &Element,
@@ -538,7 +539,7 @@ fn resolve_sources(
         let selected = visible()
             .filter_map(|item| item.source_id.as_deref())
             .collect();
-        Sources::read_for_reveal(state, None, &selected, previous)?
+        Sources::read_for_map_edit(state, None, &selected, previous)?
     };
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
@@ -734,8 +735,13 @@ impl Sources {
                     if element.meta.kind != "map" {
                         return Err("Choose a map for this frame.".into());
                     }
-                    if item.annotations {
-                        annotations = self.annotations(page, mask.as_ref().map(|m| &m.1), hash);
+                    if item.annotations.any() {
+                        annotations = self.annotations(
+                            page,
+                            mask.as_ref().map(|m| &m.1),
+                            item.annotations,
+                            hash,
+                        );
                     }
                     "image"
                 } else {

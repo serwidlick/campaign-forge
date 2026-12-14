@@ -8,7 +8,7 @@ import { loadModule } from "./load-module.mjs";
 
 const { catalog, newItem, newScene, edit, openDraft, undo, zoomMap } =
   await loadModule("/src/features/scenes/model.ts");
-const { createLayerReader, layerKey, frameSize, viewport, useLayer } =
+const { createLayerReader, layerKey, frameSize, viewport, useLayer, peekMap } =
   await loadModule("/src/features/scenes/editor-layers.ts");
 const { wrapLayerText } = await loadModule(
   "/src/features/scenes/layer-type.ts",
@@ -660,6 +660,45 @@ test("layer updates reuse source keys and never paint a previous or revoked map"
   await render({ ...source, id: "town", available: false });
   assert.deepEqual(painted, [undefined]);
   assert.deepEqual(reads, ["bridge", "town"]);
+});
+
+test("a crowded map retries just the selected details and keeps click targets on the same projection", async (t) => {
+  const { root } = mountEditor(t);
+  const reads = [];
+  const pinsOnly = { pins: true, routes: false, territories: false };
+  const reader = createLayerReader(async ({ annotations }) => {
+    reads.push(annotations);
+    return annotations
+      ? {
+          src: "map",
+          annotations: {
+            pins: [{ label: "Dock" }],
+            routes: [],
+            territories: [],
+          },
+        }
+      : { src: "map", annotationError: "Too many routes" };
+  });
+  let current;
+  function Probe({ setting }) {
+    current = useLayer(reader, "campaign", "map", source, setting);
+    return null;
+  }
+  const render = (setting) =>
+    act(async () => root.render(createElement(Probe, { setting })));
+  await render(true);
+  assert.equal(current.layer.annotationError, "Too many routes");
+  await render(pinsOnly);
+  assert.equal(current.layer.annotations.pins[0].label, "Dock");
+  assert.equal(
+    peekMap(reader, layerKey("campaign", "map", source), pinsOnly),
+    current.raw,
+  );
+  await render(false);
+  assert.equal(current.layer.src, "map");
+  assert.equal(current.layer.annotationError, undefined);
+  assert.equal(current.layer.annotations, undefined);
+  assert.deepEqual(reads, [undefined, pinsOnly]);
 });
 
 async function mountCanvas(t, map = false) {

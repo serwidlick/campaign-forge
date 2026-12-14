@@ -34,6 +34,7 @@ import {
   type SceneItem,
   type Sources,
 } from "./model";
+import { addsDetails } from "./map-details";
 import { emptySlot, placeLayer } from "./placement";
 import { PlaylistEditor } from "./PlaylistEditor";
 import { RunBar, RunQueue } from "./RunSession";
@@ -119,7 +120,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
     () => catalog(elements, library.media),
     [elements, library.media],
   );
-  const checkSource = useLiveSources(
+  const { checkSource, checkingMap, cancelCheck } = useLiveSources(
     controller,
     scene,
     sources,
@@ -217,7 +218,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       original &&
       (original.sourceId !== item.sourceId ||
         (original.hidden && !item.hidden) ||
-        (!original.annotations && item.annotations))
+        addsDetails(original.annotations, item.annotations))
     )
       void checkSource(item, apply);
     else apply();
@@ -233,6 +234,7 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
       setTab("Prepare");
     },
     (pageId) => setModal({ pageId }),
+    offline,
   );
 
   function changeMode(next: boolean) {
@@ -661,6 +663,9 @@ export function ScenesPanel({ initial }: { initial?: Scene }) {
           }
         >
           <Inspector
+            separateDetails={library.mapAnnotationsV1 === true}
+            checkingMap={checkingMap}
+            cancelCheck={cancelCheck}
             live={broadcasting}
             camera={(item) =>
               (library.sceneVersion ?? 1) >= 2 && !offline ? (

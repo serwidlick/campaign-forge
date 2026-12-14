@@ -10,7 +10,13 @@ import {
 
 import { useCampaignStore } from "@/stores/campaign-store";
 
-import { frameSize, layerKey, type Annotations } from "./editor-layers";
+import { anyDetails } from "./map-details";
+import {
+  frameSize,
+  layerKey,
+  peekMap,
+  type Annotations,
+} from "./editor-layers";
 import type { MapNavigation } from "./use-scene-map";
 import { dragFrames, keys, move, type Gesture } from "./gestures";
 import { arrangeSelection, movable, type Guides } from "./arrangement";
@@ -118,7 +124,7 @@ export function SceneCanvas({
         s.kind === "text" ||
         s.kind === "handout" ||
         s.kind === "initiative" ||
-        s.annotations,
+        anyDetails(s.annotations),
     ),
   );
 
@@ -196,14 +202,19 @@ export function SceneCanvas({
       mode === "pan" &&
       campaignId &&
       source &&
-      item.annotations &&
+      anyDetails(item.annotations) &&
       event.target instanceof Element
     ) {
       const key = event.target
         .closest("[data-map-mark]")
         ?.getAttribute("data-map-mark");
       const layer =
-        key && navigation.reader.peek(layerKey(campaignId, "map", source));
+        key &&
+        peekMap(
+          navigation.reader,
+          layerKey(campaignId, "map", source),
+          item.annotations,
+        );
       if (key && layer && "annotations" in layer && layer.annotations)
         pressedMark.current = { key, annotations: layer.annotations };
     }
@@ -507,6 +518,11 @@ export function SceneCanvas({
                     source={source}
                     reader={navigation.reader}
                     interactive={navigable}
+                    gmArtwork={
+                      active && item.kind === "map"
+                        ? navigation.gmView?.artwork
+                        : undefined
+                    }
                     selectedMark={active ? navigation.selected?.key : undefined}
                     fit={item.fit}
                     view={item.view}

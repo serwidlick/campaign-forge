@@ -3,11 +3,11 @@
 mod renewal;
 use super::*;
 use crate::storage::{
-    Element, Extra,
+    Element, Extra, SaveElementInput,
     fog::{INVALID, Mask, Region, dimensions},
 };
 use base64::prelude::*;
-use renewal::Renewal;
+use renewal::{MapChange, Renewal};
 use sha2::{Digest, Sha256};
 
 const CHANGED: &str = "conflict: the map or its artwork changed. Reopen the latest version.";
@@ -65,6 +65,72 @@ fn set_audience(fields: &mut Extra, req: &Request) -> Result<(), String> {
     }
     fields.insert("audience".into(), json!(ids));
     Ok(())
+}
+
+// A normal map save can also contain private notes, changes to the source
+// image or a different audience. Only a version-checked edit confined to
+// the three mark lists can update an already-approved picture in place.
+fn details_only(old: &Element, saved: &Element) -> bool {
+    let a = &old.meta;
+    let b = &saved.meta;
+    a.kind == "map"
+        && b.kind == "map"
+        && a.id == b.id
+        && a.name == b.name
+        && a.tags == b.tags
+        && old.body == saved.body
+        && a.extra.keys().chain(b.extra.keys()).all(|key| {
+            matches!(key.as_str(), "pins" | "routes" | "territories")
+                || a.extra.get(key) == b.extra.get(key)
+        })
+}
+
+pub(in crate::table) fn save_map(
+    state: &AppState,
+    hub: &ScreenHub,
+    owner: Option<&Controller>,
+    input: SaveElementInput,
+) -> Result<Element, String> {
+    hub.check_campaign(state)?;
+    // A busy display must not block an ordinary autosave. Without a
+    // reservation the existing source checks still withdraw changed frames.
+    let mut renewal = Renewal::reserve(hub, &input.id, MapChange::Details).ok();
+    let previous =
+        if renewal.as_ref().is_some_and(|r| !r.is_empty()) && input.base_version.is_some() {
+            let page = state.read_element(&input.id).map_err(|e| e.to_string())?;
+            (Some(&page.version) == input.base_version.as_ref()).then_some(page)
+        } else {
+            None
+        };
+    let saved = {
+        let _seat = owner
+            .map(|o| o.authorise(state, &hub.campaign))
+            .transpose()?;
+        hub.check_campaign(state)?;
+        if owner.is_some() {
+            hub.change(|displays, _| {
+                if displays.stopped {
+                    Err(ENDED.into())
+                } else {
+                    Ok(())
+                }
+            })?;
+        }
+        state.save_element(input).map_err(|e| e.to_string())?
+    };
+    if let Some(renewal) = &mut renewal {
+        renewal.committed = true;
+        // Storage returns the editor's text, while the file writer normalises
+        // the blank lines around the Markdown. Compare disk versions directly.
+        if let Some(previous) = previous
+            && let Ok(current) = state.read_element(&saved.meta.id)
+            && current.version == saved.version
+            && details_only(&previous, &current)
+        {
+            renewal.refresh(state, &previous, &current, owner);
+        }
+    }
+    Ok(saved)
 }
 
 pub(super) fn command<G>(
@@ -220,7 +286,9 @@ pub(super) fn command<G>(
         fields.insert("fog".into(), json!(mask));
     }
     fields.insert("shared".into(), json!(false));
-    let mut renewal = hub.map(|hub| Renewal::reserve(hub, id)).transpose()?;
+    let mut renewal = hub
+        .map(|hub| Renewal::reserve(hub, id, MapChange::Fog))
+        .transpose()?;
     let saved = {
         let _seat = check()?;
         let session = if editing {

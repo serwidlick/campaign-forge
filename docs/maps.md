@@ -67,7 +67,9 @@ Without fog, sharing sends the **whole base image**. Hiding a pin will not hide 
 
 New pins, routes and territories start private. Select a detail and tick **Shared** to make it available to players who can see the map. On maps without fog, a shared pin or territory linked to a private element can still show its label without the link in [player preview](playing-at-the-table.md#preview-as-a-player).
 
-[Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) use the view for everyone. They hide the whole detail if its link is private, restricted or missing. Select the scene’s map layer and expand **hidden map details** in the Inspector to check why details are missing.
+[Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) use the view for everyone. They hide the whole detail if its link is private, restricted or missing. Select the scene’s map layer and check **Pins**, **Routes** and **Territories** under **Shared map details**. Expand **hidden map details** in the Inspector to find out why a detail in an enabled category is missing.
+
+**When a TV is showing this map**, saving a pin, route or territory in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Replacing artwork, changing the map audience or editing the source file outside the app requires a fresh preview.
 
 On a map without fog, a route or territory can extend beyond the image. Scenes show the part on the artwork. A road that leaves the image and returns keeps both sections separate. Editing the scene leaves the original points and distance measurements intact.
 
@@ -80,6 +82,8 @@ On a map without fog, a route or territory can extend beyond the image. Scenes s
 5. Choose **Apply to map**. A private map stays private. Set **Share with** and share it when ready. For a shared map, eligible players receive the saved view. Each [scene on a TV](playing-at-the-table.md#explore-a-map-in-a-scene) keeps its own framing if the host can renew the picture safely. If a TV clears, check the source, preview again and choose **Show**.
 
 The host covers the artwork before sending it. An annotation must be shared, wholly inside the reveal and linked only to pages the viewer may see. A route crossing a covered room disappears in full. Check the actual player's preview for restricted audiences. Players on an older app may need to update and reconnect. **Use an updated GM app for edits.** An older GM editor can expose the full image if someone shares the original there. A TV needs a map shared with everyone.
+
+To look behind the fog while [preparing a scene](playing-at-the-table.md#explore-a-map-in-a-scene), select the map layer and choose **Grey fog** or **No fog** under **GM map view**. These views leave the saved reveal and connected screens unchanged.
 
 **Make private** withdraws the map. **Turn off fog** also makes it private. Sharing after turning off fog exposes the entire image. Covering or withdrawing a map cannot recall pictures someone has already seen or saved. Keep the original out of other shared pages and screen pictures, including identical copies.
 

@@ -54,6 +54,41 @@ fn approve(state: &AppState, media: &Value, approved: bool) -> Result<Value, Str
 }
 
 #[test]
+fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() {
+    let (_dir, state, _) = setup();
+    let mut scene = save_scene(&state, &draft()).unwrap();
+    assert_eq!(scene["items"][0]["annotations"], false);
+    for settings in [
+        json!(true),
+        json!({"pins":false,"routes":true,"territories":true}),
+        json!(false),
+    ] {
+        scene["items"][0]["annotations"] = settings.clone();
+        scene = save_scene(&state, &scene).unwrap();
+        let saved = library(&state);
+        assert_eq!(saved["mapAnnotationsV1"], true);
+        assert_eq!(saved["scenes"][0]["items"][0]["annotations"], settings);
+        let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
+        if settings.is_object() {
+            assert_eq!(legacy["scenes"], json!([]));
+            assert!(legacy["warnings"][0].is_string());
+        } else {
+            assert_eq!(legacy["scenes"], saved["scenes"]);
+        }
+    }
+    for invalid in [
+        json!(null),
+        json!([true, false, true]),
+        json!({"pins":true,"routes":false}),
+        json!({"pins":true,"routes":"false","territories":false}),
+        json!({"pins":true,"routes":false,"territories":false,"extra":true}),
+    ] {
+        scene["items"][0]["annotations"] = invalid;
+        assert!(save_scene(&state, &scene).is_err());
+    }
+}
+
+#[test]
 fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
@@ -464,7 +499,11 @@ fn symlinks_are_rejected_for_reads_and_writes() {
 }
 
 fn library(state: &AppState) -> Value {
-    command(state, json!({"action":"list","sceneVersion":2})).unwrap()
+    command(
+        state,
+        json!({"action":"list","sceneVersion":2,"mapAnnotationsV1":true}),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -553,15 +592,19 @@ fn scene_v2_requires_capability_and_cannot_be_downgraded() {
 #[test]
 fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     let (dir, state, root) = setup();
-    let scene = save_scene(&state, &draft()).unwrap();
+    let settings = json!({"pins":true,"routes":false,"territories":true});
+    let mut layout = draft();
+    layout["items"][0]["annotations"] = settings.clone();
+    let scene = save_scene(&state, &layout).unwrap();
     let save = |record: &Value| {
         command(
             &state,
             json!({"action":"saveRecord","sceneVersion":2,"record":record}),
         )
     };
-    let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":false,"sourceId":"SECRET","text":"GUARD"});
+    let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":settings,"sourceId":"SECRET","text":"GUARD"});
     let template=save(&json!({"name":"Frames","version":1,"data":{"kind":"template","canvas":[16,9],"slots":[slot]}})).unwrap();
+    assert_eq!(template["data"]["slots"][0]["annotations"], settings);
     assert!(template["data"]["slots"][0].get("sourceId").is_none());
     assert!(!template.to_string().contains("GUARD"));
     let cue = || json!({"id":Uuid::new_v4().to_string(),"sceneId":scene["id"],"note":"Secret order","sessionId":"weekend","beatId":"beat-id"});
@@ -603,6 +646,10 @@ fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     assert!(before["scenes"].as_array().unwrap().is_empty());
     assert_eq!(before["trash"][0], scene);
     assert_eq!(before["records"][0], template);
+    let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
+    assert_eq!(legacy["records"], json!([queue]));
+    assert_eq!(legacy["trash"], json!([]));
+    assert!(legacy["warnings"][0].is_string());
     assert!(state.table_entries().unwrap().is_empty());
     let path = dir.path().join("backup.zip");
     state

@@ -22,7 +22,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
-use crate::storage::{AppState, Element};
+use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
 pub use discovery::FoundTable;
@@ -464,6 +464,22 @@ pub fn table_players(app: AppHandle) -> CommandResult<Vec<players::PlayerRecord>
 #[tauri::command]
 pub fn table_host_status(table: State<'_, TableState>) -> CommandResult<Option<HostStatus>> {
     table.host_status()
+}
+
+pub(crate) async fn save_element(
+    app: AppHandle,
+    input: SaveElementInput,
+) -> CommandResult<Element> {
+    if server::screen::map_save_candidate(&input) {
+        let table = app.state::<TableState>();
+        let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
+        if let Some(hub) = hub {
+            return server::screen::save_map(app, hub, None, input).await;
+        }
+    }
+    app.state::<AppState>()
+        .save_element(input)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

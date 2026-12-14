@@ -33,14 +33,12 @@ function LayerIssue({
     campaign,
     item.kind === "text" ? "handout" : item.kind,
     source,
+    item.annotations,
   );
   const problem =
     warning ||
     (page && "error" in page && page.error) ||
-    (item.annotations &&
-      page &&
-      "annotationError" in page &&
-      page.annotationError);
+    (page && "annotationError" in page && page.annotationError);
   const review = page && "wholeBody" in page && page.wholeBody;
   if (!problem && !review) return null;
   return (
