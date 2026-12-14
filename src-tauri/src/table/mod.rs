@@ -11,8 +11,17 @@ mod client;
 mod discovery;
 mod gm;
 pub mod players;
+mod receiver;
 mod server;
 pub mod share;
+
+// Shared by the host clock and installed transport. The bundled MP3
+// contains forty 24 ms frames. Keep the browser's screen-sound.js in sync.
+mod sound_timing {
+    pub(super) const SEGMENTS: u8 = 8;
+    pub(super) const CLIP_MS: i32 = 960 * SEGMENTS as i32;
+    pub(super) const LEAD_MS: i32 = 1500;
+}
 
 use std::sync::Mutex;
 
@@ -21,7 +30,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
-use crate::storage::{AppState, Element};
+use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
 pub use discovery::FoundTable;
@@ -32,10 +41,12 @@ pub use server::{Player, TableChange};
 pub struct TableState {
     host: Mutex<Option<Host>>,
     client: Mutex<Option<client::Session>>,
+    receiver: receiver::Receiver,
     browser: Mutex<Option<discovery::Browser>>,
 }
 
 struct Host {
+    screen: std::sync::Arc<server::screen::ScreenHub>,
     port: u16,
     code: String,
     addresses: Vec<String>,
@@ -120,6 +131,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.screen.stop();
         let _ = self.stop.send(true);
     }
 }
@@ -188,6 +200,7 @@ pub async fn table_start_hosting(
     let easy = broadcast && registration.is_some();
     running.easy.set(easy);
     let host = Host {
+        screen: running.screen,
         port: running.port,
         code,
         addresses,
@@ -257,20 +270,23 @@ impl TableState {
             .as_ref()
             .ok_or_else(|| "not hosting a table".to_owned())?;
         let to = if id.is_some() { to } else { None };
+        if id.as_deref().is_some_and(|id| state.editing_fog(id)) {
+            return Err("Apply or discard the fog draft before showing the map.".into());
+        }
         if let (Some(id), Some(key)) = (&id, &to) {
-            let (name, player_id) = host
+            let (name, player_id, capable) = host
                 .players
                 .lock()
                 .map_err(|_| "player list poisoned".to_owned())?
                 .values()
                 .find(|p| &p.person_key() == key)
-                .map(|p| (p.name.clone(), p.player_id.clone()))
+                .map(|p| (p.name.clone(), p.player_id.clone(), p.map_fog_v1))
                 .ok_or_else(|| "They are no longer at the table.".to_owned())?;
             let viewer = share::Viewer {
                 name: &name,
                 player_id: player_id.as_deref(),
             };
-            let visible = share::shared_element(state, id, Some(&viewer))
+            let visible = share::shared_element_for(state, id, Some(&viewer), capable)
                 .map_err(|e| e.to_string())?
                 .is_some();
             if !visible {
@@ -458,6 +474,47 @@ pub fn table_host_status(table: State<'_, TableState>) -> CommandResult<Option<H
     table.host_status()
 }
 
+pub(crate) async fn save_element(
+    app: AppHandle,
+    input: SaveElementInput,
+) -> CommandResult<Element> {
+    if server::screen::source_save_candidate(&input) {
+        let table = app.state::<TableState>();
+        let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
+        if let Some(hub) = hub {
+            return server::screen::save_scene_source(app, hub, None, input).await;
+        }
+    }
+    app.state::<AppState>()
+        .save_element(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn table_screen(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: server::screen::Command,
+) -> CommandResult<server::screen::Status> {
+    let hub = lock(&table.host)?
+        .as_ref()
+        .ok_or("The table is no longer hosting.")?
+        .screen
+        .clone();
+    server::screen::control(app, hub, None, input).await
+}
+
+/// Private scene preparation is also available with no table running.
+#[tauri::command]
+pub async fn scene_command(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: Value,
+) -> CommandResult<Value> {
+    let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
+    server::screen::library(app, hub, None, input).await
+}
+
 // ---- Messages (the hosting window) ------------------------------------------
 
 fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option<Host>>> {
@@ -621,6 +678,29 @@ pub fn table_discover_stop(table: State<'_, TableState>) -> CommandResult<()> {
 
 // ---- Joining --------------------------------------------------------------
 
+/// A display uses its own approval and never joins as a player or GM.
+#[tauri::command]
+pub async fn table_screen_request(
+    table: State<'_, TableState>,
+    address: String,
+    endpoints: Option<Vec<std::net::SocketAddr>>,
+    action: receiver::Action,
+    body: Value,
+    token: Option<String>,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = table
+        .receiver
+        .request(
+            &address,
+            endpoints.as_deref().unwrap_or_default(),
+            action,
+            body,
+            token.as_deref(),
+        )
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub async fn table_join(
     table: State<'_, TableState>,
@@ -772,6 +852,30 @@ pub async fn table_gm_asset(
     path: String,
 ) -> CommandResult<tauri::ipc::Response> {
     let bytes = session(&table)?.gm_asset(&path).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Player preview transfers binary assets directly, including large PDFs.
+#[tauri::command]
+pub async fn read_shared_asset(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    path: String,
+    player_id: Option<String>,
+    remote: bool,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = if remote {
+        session(&table)?
+            .gm_preview_asset(&path, player_id.as_deref())
+            .await?
+    } else {
+        tokio::task::spawn_blocking(move || {
+            server::preview_asset(&app.state::<AppState>(), &path, player_id.as_deref())
+                .map_err(|e| e.1)
+        })
+        .await
+        .map_err(|_| "Could not preview this asset.")??
+    };
     Ok(tauri::ipc::Response::new(bytes))
 }
 

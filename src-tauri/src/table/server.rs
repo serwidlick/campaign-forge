@@ -12,6 +12,9 @@
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
+//! POST /api/screen/pair                 request GM approval for one display
+//! POST /api/screen/poll                 acknowledge and refresh the presentation
+//! POST /api/screen/frame                fetch only this TV's approved pixels
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -19,6 +22,7 @@
 //!
 //! POST /api/gm/call {command, args}     a GM's device: run any storage command
 //! GET  /api/gm/assets/{*path}           a GM's device: any asset
+//! POST /api/gm/preview-asset            a GM's device: an asset as seen by a player
 //! POST /api/gm/upload/{kind}?id&name    a GM's device: import a file's bytes
 //! ```
 //!
@@ -38,6 +42,7 @@ pub use games::GamesHub;
 pub mod messages;
 pub use messages::MessageHub;
 mod roster;
+pub(super) mod screen;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
 
@@ -77,6 +82,8 @@ pub const CLOSED_MESSAGE: &str = "the GM ended the table";
 #[serde(rename_all = "camelCase")]
 pub struct TableInfo {
     #[serde(default)]
+    pub map_fog_v1: bool,
+    #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
     #[serde(default)]
@@ -105,6 +112,8 @@ pub struct PlayerName {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
+    #[serde(skip)]
+    pub map_fog_v1: bool,
     pub name: String,
     pub joined_at: String,
     pub last_seen: String,
@@ -448,6 +457,8 @@ pub type Players = Arc<Mutex<HashMap<String, Player>>>;
 #[serde(rename_all = "camelCase")]
 pub struct JoinRequest {
     #[serde(default)]
+    pub map_fog_v1: bool,
+    #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
     pub name: String,
@@ -593,6 +604,7 @@ pub struct PlayerDelta {
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
 
 struct ServerState<R: tauri::Runtime> {
+    screen: Arc<screen::ScreenHub>,
     secure: bool,
     tickets: Arc<Mutex<Tickets>>,
     handshakes: Arc<tokio::sync::Semaphore>,
@@ -711,6 +723,7 @@ fn rooms_of(
 
 /// A running server; dropping the stop sender ends it.
 pub struct Running {
+    pub(super) screen: Arc<screen::ScreenHub>,
     pub origin: Option<String>,
     pub port: u16,
     pub players: Players,
@@ -770,6 +783,7 @@ pub async fn start(
     let messages = Arc::new(MessageHub::default());
     let games = Arc::new(GamesHub::new(game_rules));
     let easy = Arc::new(EasyJoin::default());
+    let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
     let origin = tls.as_ref().map(|(host, _)| {
         if port == 443 {
@@ -779,6 +793,7 @@ pub async fn start(
         }
     });
     let served = Arc::new(ServerState {
+        screen: screen.clone(),
         secure: tls.is_some(),
         tickets: Arc::default(),
         handshakes: Arc::new(tokio::sync::Semaphore::new(32)),
@@ -817,6 +832,7 @@ pub async fn start(
         }
     });
     let router = Router::new()
+        .merge(screen::routes())
         .route("/", get(player_page))
         .route("/marked.umd.js", get(player_script))
         .route("/nacl-fast.min.js", get(player_nacl))
@@ -846,6 +862,7 @@ pub async fn start(
         .route("/games/{file}", get(games_module))
         .route("/api/gm/call", post(gm_call))
         .route("/api/gm/assets/{*path}", get(gm_asset))
+        .route("/api/gm/preview-asset", post(gm_preview_asset))
         .route("/api/gm/upload/{kind}", post(gm_upload))
         .route("/gm", get(gm_page))
         .route("/gm/", get(gm_page))
@@ -870,6 +887,7 @@ pub async fn start(
     }
 
     Ok(Running {
+        screen,
         port,
         origin,
         players,
@@ -964,6 +982,10 @@ fn served(content_type: &'static str, body: impl IntoResponse, csp: Option<&str>
 /// the listener scheme and a validated authority, including the effective port.
 fn request_origin(secure: bool, headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
+    authority_origin(secure, host)
+}
+
+fn authority_origin(secure: bool, host: &str) -> Option<String> {
     if !host
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
@@ -1237,6 +1259,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         )
     })?;
     Ok(TableInfo {
+        map_fog_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
@@ -1301,6 +1324,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
         p.last_seen = now();
     }
     Ok(Who {
+        map_fog_v1: p.map_fog_v1,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
         gm: p.gm,
@@ -1311,6 +1335,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
+    map_fog_v1: bool,
     name: String,
     player_id: Option<String>,
     gm: bool,
@@ -1500,6 +1525,7 @@ async fn join<R: tauri::Runtime>(
     let player_id = known.as_ref().map(|p| p.id.clone());
     let gm = known.as_ref().is_some_and(|p| p.gm);
     let seat = Player {
+        map_fog_v1: req.map_fog_v1,
         name: name.clone(),
         joined_at: stamp.clone(),
         last_seen: stamp,
@@ -1607,43 +1633,144 @@ pub(super) fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn elements(
-    State(s): State<Served>,
+async fn elements<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ElementSummary>>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    share::shared_summaries(&state, Some(&who.viewer()))
+    share::shared_summaries_for(&state, Some(&who.viewer()), who.map_fog_v1)
         .map(Json)
         .map_err(storage_error)
 }
 
-async fn element(
-    State(s): State<Served>,
+async fn element<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Element>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    match share::shared_element(&state, &id, Some(&who.viewer())).map_err(storage_error)? {
+    match share::shared_element_for(&state, &id, Some(&who.viewer()), who.map_fog_v1)
+        .map_err(storage_error)?
+    {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned())),
     }
 }
 
-async fn asset(
-    State(s): State<Served>,
+/// Keep the permission, byte-alias and post-read checks identical for
+/// seated players and both local and remote GM previews.
+fn shared_asset(
+    state: &AppState,
+    path: &str,
+    viewer: Option<&Viewer<'_>>,
+) -> Result<Vec<u8>, ApiError> {
+    let denied = || ApiError(StatusCode::NOT_FOUND, "not shared".to_owned());
+    if path.starts_with(share::fog::PREFIX) {
+        return share::fog::asset(state, path, viewer).map_err(|_| denied());
+    }
+    let allowed = || {
+        share::shared_asset_paths(state, viewer)
+            .map(|paths| paths.contains(path))
+            .map_err(storage_error)
+    };
+    if !allowed()? {
+        return Err(denied());
+    }
+    let bytes = crate::storage::scenes::read_player_asset(state, path).map_err(|_| denied())?;
+    share::scene::check_player_asset(state, viewer, &bytes).map_err(|_| denied())?;
+    if !allowed()? {
+        return Err(denied());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn preview_asset(
+    state: &AppState,
+    path: &str,
+    player_id: Option<&str>,
+) -> Result<Vec<u8>, ApiError> {
+    let registry = players::load(state);
+    let viewer = player_id
+        .and_then(|id| players::find_by_id(&registry, id))
+        .map(|p| Viewer {
+            name: &p.name,
+            player_id: Some(&p.id),
+        });
+    shared_asset(state, path, viewer.as_ref())
+}
+
+async fn asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
+    serve_asset(s, headers, AssetRequest::Seat(path)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssetPreview {
+    path: String,
+    player_id: Option<String>,
+}
+
+async fn gm_preview_asset(
+    State(s): State<Served>,
+    headers: HeaderMap,
+    Json(input): Json<AssetPreview>,
+) -> Result<Response, ApiError> {
+    serve_asset(s, headers, AssetRequest::Preview(input)).await
+}
+
+enum AssetRequest {
+    Seat(String),
+    Preview(AssetPreview),
+}
+
+async fn serve_asset<R: tauri::Runtime>(
+    s: Served<R>,
+    headers: HeaderMap,
+    request: AssetRequest,
+) -> Result<Response, ApiError> {
     let who = authed(&s, &headers)?;
-    let state = s.app.state::<AppState>();
-    let allowed = share::shared_asset_paths(&state, Some(&who.viewer())).map_err(storage_error)?;
-    if !allowed.contains(&path) {
-        return Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned()));
+    let preview = matches!(request, AssetRequest::Preview(_));
+    if preview {
+        who.require_gm()?;
     }
-    let bytes = state.read_asset(&path).map_err(storage_error)?;
-    Ok(([(header::CONTENT_TYPE, content_type_of(&path))], bytes).into_response())
+    tokio::task::spawn_blocking(move || {
+        let state = s.app.state::<AppState>();
+        let (path, bytes) = match &request {
+            AssetRequest::Preview(input) => (
+                &input.path,
+                preview_asset(&state, &input.path, input.player_id.as_deref())?,
+            ),
+            AssetRequest::Seat(path) => {
+                if !who.map_fog_v1 && path.starts_with(share::fog::PREFIX) {
+                    return Err(ApiError(StatusCode::NOT_FOUND, "not shared".into()));
+                }
+                (path, shared_asset(&state, path, Some(&who.viewer()))?)
+            }
+        };
+        let current = authorize(&s, bearer(&headers), false)?;
+        if preview {
+            current.require_gm()?;
+        }
+        if current.epoch != who.epoch {
+            return Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned()));
+        }
+        Ok((
+            [
+                (header::CONTENT_TYPE, content_type_of(path)),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response())
+    })
+    .await
+    .map_err(|_| poisoned())?
 }
 
 fn content_type_of(path: &str) -> &'static str {
@@ -1680,7 +1807,17 @@ async fn gm_call(
     headers: HeaderMap,
     Json(req): Json<GmCall>,
 ) -> Result<Json<Value>, ApiError> {
-    authed(&s, &headers)?.require_gm()?;
+    let who = authed(&s, &headers)?;
+    who.require_gm()?;
+    if req.command == "table_screen" {
+        return screen::remote(s, &headers, who, req.args).await;
+    }
+    if req.command == "scene_command" {
+        return screen::remote_library(s, &headers, who, req.args).await;
+    }
+    if req.command == "save_element" {
+        return screen::remote_save(s, &headers, who, req.args).await;
+    }
     gm::call(&s.app, &req.command, req.args).await.map(Json)
 }
 
@@ -1800,6 +1937,50 @@ mod tests {
     }
 
     #[test]
+    fn asset_preview_uses_the_selected_player_and_checks_private_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(dir.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let registry = serde_json::from_value::<Vec<players::PlayerRecord>>(json!([
+            { "id":id, "name":"Mira" }
+        ]))
+        .unwrap();
+        players::save(&state, &registry).unwrap();
+        let path = "assets/portrait.png";
+        let original = dir.path().join(path);
+        std::fs::create_dir_all(dir.path().join("assets/screen")).unwrap();
+        std::fs::write(&original, b"portrait").unwrap();
+        let extra = json!({"shared": true, "audience": [id], "portrait": path});
+        state
+            .create_element(
+                "character",
+                "Mira",
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap();
+
+        assert!(preview_asset(&state, path, None).is_err());
+        assert!(preview_asset(&state, path, Some("unknown")).is_err());
+        assert_eq!(
+            preview_asset(&state, path, Some(id)).ok(),
+            Some(b"portrait".to_vec())
+        );
+        let viewer = Viewer {
+            name: "Mira",
+            player_id: Some(id),
+        };
+        assert!(shared_asset(&state, path, Some(&viewer)).is_ok());
+
+        std::fs::copy(&original, dir.path().join("assets/screen/private.png")).unwrap();
+        assert!(state.read_asset(path).is_ok()); // The GM's unrestricted view still works.
+        assert!(preview_asset(&state, path, Some(id)).is_err());
+        assert!(shared_asset(&state, path, Some(&viewer)).is_err());
+    }
+
+    #[test]
     fn the_rooms_list_marks_this_table_and_links_each_page() {
         let table = |name: &str, addr: &str, endpoint: &str| discovery::FoundTable {
             id: name.to_owned(),
@@ -1890,6 +2071,7 @@ mod tests {
         let when = (chrono::Utc::now() - chrono::Duration::seconds(seconds_ago))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Player {
+            map_fog_v1: false,
             name: name.to_owned(),
             joined_at: when.clone(),
             last_seen: when,

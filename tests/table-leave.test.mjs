@@ -6,6 +6,7 @@ import { loadModule } from "./load-module.mjs";
 globalThis.HTMLElement = class {};
 const {
   afterPlayerSaves,
+  createSettingWriter,
   storage,
   table,
   registerEditorFlush,
@@ -15,6 +16,30 @@ const {
 } = await loadModule("/tests/table-leave-fixture.mjs");
 
 const leave = useTableStore.getState().leave;
+
+test("remote GM leave keeps the connection until pending settings are saved", async (t) => {
+  const campaign = { id: "world" };
+  useCampaignStore.setState({ campaign });
+  useTableStore.setState({ session: { gm: true } });
+  const writer = createSettingWriter("travel", campaign);
+  t.after(writer.register());
+  const calls = [];
+  table.leave = async () => calls.push("leave");
+  storage.getCampaign = async () => campaign;
+  storage.updateCampaign = async ({ extra }) => {
+    calls.push(extra.travel);
+    if (calls.length === 1) throw Error("offline");
+    return { ...campaign, ...extra };
+  };
+  writer.queue({ hoursPerDay: 6 });
+  await leave();
+  assert.ok(useTableStore.getState().session);
+  assert.ok(useCampaignStore.getState().campaign);
+  writer.retry();
+  await leave();
+  assert.deepEqual(calls, [{ hoursPerDay: 6 }, { hoursPerDay: 6 }, "leave"]);
+  assert.equal(useCampaignStore.getState().campaign, null);
+});
 
 test("a remote GM leaving from the banner stays connected until the draft is saved", async (t) => {
   const page = { id: "a", name: "A", body: "before", tags: [], links: [] };

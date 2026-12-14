@@ -19,7 +19,7 @@ Most kinds are just a body. Sessions, arcs, encounters, maps, events, journal en
 
 - **New** in the list column creates an element of the kind you are looking at. On the Everything view it asks which kind first.
 - The name is the big title at the top of the editor. Change it any time; links keep working because they point at the element's id, not its name.
-- Tags are a comma-separated line under the name. The list search matches names and tags.
+- Tags are a comma-separated line under the name. [Search](#finding-things) covers names, tags and notes.
 - The small kind label above the name is a dropdown: pick another kind and the element becomes one, keeping its id, name, tags, body and every field. On disk the file's `type` is rewritten and the file moves to that kind's folder, so links to it keep working. Moving a file between folders by hand does not do this; the app reads the kind from the `type` line, not the folder.
 - The red bin button in the header deletes the element: click it once and it asks in place, click **Delete** to confirm or anywhere else to keep it. The file is not destroyed: it moves to a `.trash` folder inside the campaign, and **Recently deleted** at the bottom of the kinds column lists everything there for 30 days. **Restore** puts an element back exactly as it was, with the same id, so sessions and other elements that linked to it find it again; the bin beside it removes the file for good. Anything older than 30 days is removed the next time the campaign opens.
 
@@ -29,7 +29,11 @@ Everything saves itself a moment after you stop typing. The small word next to t
 
 The body is a rich-text editor that reads and writes Markdown. Headings, lists, bold, italics, quotes, code and links all round-trip to the file, so you can also edit the file in any text editor and the app picks the change up.
 
-Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact. The following shortcuts apply to the rich editor.
+Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact.
+
+Source mode also preserves escapes such as `\- combat` and `\## Players know`, character references such as `&#35;` and `&num;`, and indented, tab-separated or underlined headings. This keeps a literal example from turning into a sharing heading when you edit another paragraph.
+
+The following shortcuts apply to the rich editor.
 
 - Type **@** and start typing a name to link another element. The link is stored as `[Name](cf://element/<id>)`.
 - Ctrl+click a link to open it beside the current element, Alt+click to open it here.
@@ -37,11 +41,11 @@ Pages containing Markdown tables, images, task lists, reference definitions or H
 
 ### Players know
 
-If a body contains a heading such as `## Players know`, players receive only that section; everything else in the element stays yours. See [Playing at the table](playing-at-the-table.md#what-players-see) for the rules.
+A recognised `## Players know` heading limits how much of the **body** goes to players. Without one, the whole body can be shared. Check the [sharing rules](playing-at-the-table.md#players-know) and preview the page, including any picture, map or PDF.
 
 ## Templates
 
-A new element starts from a template for its kind: a body skeleton of headings such as Appearance, Personality and Backstory for a character, or Hook, Objectives, Complications and Rewards for a quest. Every template ends with a **Players know** heading, so a freshly shared element reveals nothing until you write something there. Delete any heading you do not want; they are only text.
+A new element starts from a template for its kind: a body skeleton of headings such as Appearance, Personality and Backstory for a character, or Hook, Objectives, Complications and Rewards for a quest. If the template includes a **Players know** section, put the text for the party there. Removing that heading can expose the rest of the body when you share.
 
 ## Creating a character
 
@@ -61,7 +65,7 @@ Below the stats, folding sections hold the rest of a player character: attacks (
 
 ### What to roll
 
-Between the derived numbers and the saving throws sits a **What to roll** strip. The app never rolls dice; this strip names the die and lists every bonus with where it comes from, so a player can pick up the right dice and add the right numbers without working anything out. Stealth, say, reads `1d20 + 2 (prof) + 3 (dex)`.
+Between the derived numbers and the saving throws sits a **What to roll** strip. It names the die and explains each bonus so you can roll and add the right numbers. Stealth, say, reads `1d20 + 2 (prof) + 3 (dex)`.
 
 It covers every roll the sheet knows about: an ability check and a saving throw for each of the six abilities, initiative and death saves, every skill, melee and ranged weapon attacks, the spell attack and spell save DC once a spellcasting ability is set, and each attack in the attacks section with its to-hit and damage. Give an attack a **kind** (melee or thrown for Strength, finesse or ranged for Dexterity, or spell attack) and its to-hit is built from proficiency and that ability, with anything typed in the bonus field added as "extra"; choose **Typed bonus** to enter the whole to-hit yourself. The header reminds players that advantage or disadvantage means rolling two d20 and keeping the higher or lower.
 
@@ -88,9 +92,11 @@ To build elements out of a PDF rather than just keep it, see [Importing a PDF](i
 ## Finding things
 
 - The search box above the list filters by name and tag within the current kind, or across everything on the Everything view.
-- The assistant can search bodies too, if you use it.
+- Pause after typing to see **In notes** below the list. It shows excerpts from matching bodies within the same filter, skipping pages already listed by name or tag. This works offline without the assistant.
 - The **Everything** view with nothing selected shows the **wheel**: the party at the centre, six spokes for the families, every element a click away. Clicking a spoke filters.
 - **Graph** shows every element as a node and every link, arc membership and map pin as an edge. Drag nodes, zoom, search, filter by family, show or hide elements with no connections, and click a node to open it.
+
+The [command palette plan](plans/command-palette.md) proposes a keyboard shortcut for finding pages and running GM commands.
 
 ## Split screen
 

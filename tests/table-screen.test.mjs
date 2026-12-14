@@ -1,0 +1,1472 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { startScreen } from "../src-tauri/web/screen.js";
+import { loadModule } from "./load-module.mjs";
+
+const html = readFileSync(
+  new URL("../src-tauri/web/screen.html", import.meta.url),
+  "utf8",
+);
+
+// Run the actual TV script. The browser supplies column measurements and
+// paint frames independently of network responses and timer callbacks.
+function television(media = false, reduced = false, send, audio) {
+  const elements = {};
+  for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
+    const classes = new Set();
+    elements[id] = Object.assign(new EventTarget(), {
+      hidden: tag.includes("hidden"),
+      style: {},
+      children: [],
+      append(child) {
+        this.children.push(child);
+        child.remove = () => {
+          this.children = this.children.filter((node) => node !== child);
+        };
+      },
+      setAttribute(name, value) {
+        this[name] = value;
+      },
+      classList: {
+        remove: (name) => classes.delete(name),
+        toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
+        contains: (name) => classes.has(name),
+      },
+      focus() {},
+      replaceChildren(...children) {
+        this.children = children;
+      },
+    });
+  }
+  Object.assign(elements.pages, {
+    getBoundingClientRect: () => ({ width: 1126.4 }),
+    clientHeight: 547,
+    scrollWidth: 1126,
+  });
+  const window = new EventTarget();
+  window.innerWidth = 1280;
+  window.innerHeight = 720;
+  window.matchMedia = () => ({ matches: reduced });
+  window.CanvasRenderingContext2D = media;
+  const draws = [];
+  const fades = [];
+  const revoked = [];
+  let urls = 0;
+  const decode = { work: Promise.resolve() };
+  const form = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    querySelector: (selector) => (selector === "form" ? form : null),
+    getElementById: (id) => elements[id],
+    createElement(tag) {
+      if (tag === "span") return { style: {} };
+      assert.equal(tag, "canvas");
+      return {
+        getContext: () => ({
+          drawImage: (...args) => draws.push(args),
+          rect: (...args) => draws.push(["clip", ...args]),
+          fillRect: (...args) => draws.push(["matte", ...args]),
+          save() {},
+          restore() {},
+          beginPath() {},
+          clip() {},
+        }),
+      };
+    },
+    hidden: false,
+  });
+  const navigator = { onLine: true };
+  const calls = [];
+  const frames = new Map();
+  let frameId = 0;
+  const timers = new Set();
+  let now = 0;
+  Object.assign(window, {
+    Image: media
+      ? class {
+          naturalWidth = 1600;
+          naturalHeight = 900;
+          animate(frames, options) {
+            const entry = { frames, options, cancelled: false };
+            fades.push(entry);
+            return {
+              cancel() {
+                entry.cancelled = true;
+              },
+            };
+          }
+          decode() {
+            return decode.work;
+          }
+        }
+      : undefined,
+    URL: {
+      createObjectURL: () => "blob:" + ++urls,
+      revokeObjectURL: (url) => revoked.push(url),
+    },
+    document,
+    navigator,
+    AbortController,
+    performance: { now: () => now },
+    requestAnimationFrame(fn) {
+      const id = frameId++;
+      frames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id) => frames.delete(id),
+    setTimeout(fn, ms) {
+      const timer = { fn, due: now + ms };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => timers.delete(timer),
+    fetch: (url, options) =>
+      new Promise((resolve, reject) => {
+        calls.push({
+          url,
+          ...options,
+          body: JSON.parse(options.body),
+          // Deliberately allow replies to aborted requests to exercise stale callbacks.
+          respond(data, status = 200, frame) {
+            if (data instanceof Response) {
+              resolve(data);
+              return setImmediate();
+            }
+            resolve({
+              ok: status === 200,
+              headers: {
+                get: (name) =>
+                  name === "X-Screen-Frame" && frame
+                    ? JSON.stringify(frame)
+                    : null,
+              },
+              status,
+              json: async () => data,
+              blob: async () => data,
+            });
+            return setImmediate();
+          },
+          fail() {
+            reject(new Error("Connection lost"));
+            return setImmediate();
+          },
+        });
+      }),
+  });
+  const views = [];
+  Object.assign(window, audio);
+  const stop = startScreen(window, send, (view) => views.push(view));
+  return {
+    views,
+    stop,
+    frames,
+    ...elements,
+    window,
+    draws,
+    fades,
+    revoked,
+    decode,
+    calls,
+    document,
+    navigator,
+    event: (name) => window.dispatchEvent(new Event(name)),
+    submit(value = "003002") {
+      elements.code.value = value;
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+    },
+    async pair(target = 1) {
+      this.submit();
+      await calls
+        .at(-1)
+        .respond({ token: "tv-only", phrase: "Golden oak", target });
+    },
+    paint() {
+      this.tick();
+      this.tick();
+    },
+    tick(ms = 0, runTimers = true) {
+      this.advance(ms, runTimers);
+      for (const [id, fn] of [...frames]) {
+        if (frames.delete(id)) fn(now);
+      }
+    },
+    async pictureFrame(data) {
+      await calls.at(-1).respond(data);
+      await calls.at(-1).respond(png);
+      await calls.at(-1).respond({ valid: true });
+      this.paint();
+    },
+    async receive(data) {
+      await calls.at(-1).respond(data);
+      this.paint();
+    },
+    advance(ms, runTimers = true) {
+      now += ms;
+      if (!runTimers) return;
+      for (const timer of [...timers]) {
+        if (timer.due <= now && timers.delete(timer)) timer.fn();
+      }
+    },
+  };
+}
+
+const message = {
+  state: "present",
+  revision: 3,
+  message: true,
+  title: "Quick message",
+  text: "The bell rings twice.",
+};
+
+const picture = { state: "present", revision: 4, frame: "opaque" };
+const png = { type: "image/png", size: 128 };
+
+const testFrame = { state: "blank", revision: 3, soundTest: true };
+const click = readFileSync(
+  new URL("../src-tauri/web/click.mp3", import.meta.url),
+);
+const segment = (bytes, offset = "1500") =>
+  new Response(bytes, {
+    headers: { "Content-Type": "audio/mpeg", "X-Screen-Start": offset },
+  });
+
+// Stub the decoder boundary only. The two-browser walkthrough runs a real
+// decoder. Here the test clock can suspend timers and reorder replies.
+async function soundScreen() {
+  let source,
+    buffer,
+    attempts = 0,
+    appended = 0;
+  const tv = television(false, false, undefined, {
+    Audio: class extends EventTarget {
+      play() {
+        attempts++;
+        return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      }
+      pause() {}
+      load() {}
+      removeAttribute() {}
+    },
+    MediaSource: class extends EventTarget {
+      static isTypeSupported(type) {
+        return type === "audio/mpeg";
+      }
+      constructor() {
+        super();
+        source = this;
+      }
+      readyState = "open";
+      addSourceBuffer() {
+        buffer = Object.assign(new EventTarget(), {
+          buffered: { length: 0 },
+          appendBuffer() {
+            appended++;
+          },
+        });
+        return buffer;
+      }
+    },
+  });
+  await tv.pair();
+  await tv.receive(testFrame);
+  const poll = tv.calls.at(-1);
+  assert.equal(poll.body.soundTest.status, "buffering");
+  source.dispatchEvent(new Event("sourceopen"));
+  const download = tv.calls.at(-1);
+  assert.equal(download.url, "/api/screen/segment");
+  assert.equal(download.headers.Authorization, "Bearer tv-only");
+  assert.deepEqual(download.body, { revision: 3, index: 0 });
+  return {
+    tv,
+    poll,
+    download,
+    buffer,
+    attempts: () => attempts,
+    appended: () => appended,
+  };
+}
+
+test("retiring a pending Show keeps the original test and Blank cancels its download", async () => {
+  const { tv, poll, download } = await soundScreen();
+  await poll.respond({ ...testFrame, revision: 4, soundRevision: 3 });
+  tv.paint();
+  assert.equal(download.signal.aborted, false);
+  const receipt = tv.calls.at(-1).body;
+  assert.equal(receipt.ack, 4);
+  assert.equal(receipt.soundTest.revision, 3);
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(download.signal.aborted, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  tv.stop();
+});
+
+test("unlocking during the last pulse asks for another test instead of playing only silence", async () => {
+  const { tv, poll, download, buffer, attempts } = await soundScreen();
+  await download.respond(segment(click, "0"));
+  buffer.dispatchEvent(new Event("updateend"));
+  tv.advance(0);
+  await setImmediate();
+  assert.equal(tv.enableSound.hidden, false);
+  tv.advance(6900);
+  tv.enableSound.dispatchEvent(new Event("click"));
+  assert.equal(attempts(), 1);
+  assert.equal(tv.enableSound.hidden, true);
+  await poll.respond(testFrame);
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.soundTest.status, "timedOut");
+  tv.stop();
+});
+
+test("test audio rejects corrupt, oversized and mistimed segments without dropping the screen", async () => {
+  const corrupt = Buffer.from(click);
+  corrupt[0] ^= 1;
+  for (const reply of [
+    segment(corrupt),
+    segment(Buffer.concat([click, click])),
+    segment(click, "1501"),
+  ]) {
+    const { tv, poll, download, appended } = await soundScreen();
+    await download.respond(reply);
+    assert.equal(appended(), 0);
+    assert.equal(poll.signal.aborted, false);
+    await poll.respond(testFrame);
+    tv.paint();
+    assert.equal(tv.calls.at(-1).body.soundTest.status, "failed");
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    await tv.receive({ state: "blank", revision: 4 });
+    assert.equal(tv.soundStatus.hidden, true);
+    assert.equal(tv.idle.hidden, false);
+    tv.stop();
+  }
+});
+
+test("hiding the TV cancels the pending clip and a reconnect cannot replay it", async () => {
+  const { tv, download, appended } = await soundScreen();
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(download.signal.aborted, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  await download.respond(segment(click));
+  assert.equal(appended(), 0);
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  await tv.receive(testFrame);
+  assert.equal(tv.calls.at(-1).body.soundTest.status, "interrupted");
+  tv.stop();
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+});
+
+test("stopping a receiver removes its handlers and releases an interrupted pairing just once", async () => {
+  const requests = [];
+  const tv = television(false, false, async (action, body, signal, token) => {
+    requests.push({ action, body, signal, token });
+    if (action === "pair")
+      return Response.json({ target: 1, token: "pending", phrase: "Ivy 0012" });
+    return new Promise(() => {});
+  });
+  tv.submit();
+  await setImmediate();
+  assert.equal(tv.phrase.textContent, "Ivy 0012");
+  const poll = requests.at(-1);
+  tv.event("pagehide");
+  assert.equal(poll.signal.aborted, true);
+  assert.equal(requests.at(-1).body.leave, true);
+  assert.equal(requests.at(-1).token, "pending");
+  tv.stop();
+  tv.stop();
+  tv.submit();
+  tv.event("online");
+  tv.advance(20000);
+  assert.deepEqual(
+    requests.map((request) => request.action),
+    ["pair", "poll", "poll"],
+  );
+  assert.deepEqual(tv.views, ["status", "join"]);
+});
+
+test("the receiver reports view changes once and returns to the code form on disconnect", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive({ state: "pending", revision: 1 });
+  await tv.receive({ state: "blank", revision: 2 });
+  await tv.receive(message);
+  await tv.receive({ ...message, revision: 4, text: "New clue" });
+  assert.equal(tv.text.textContent, "New clue");
+  await tv.receive({ state: "closed", revision: 5 });
+  assert.deepEqual(tv.views, ["status", "idle", "display", "join"]);
+});
+
+test("installed screen pairs without a seat, reports a confirmed frame and releases its own slot", async (t) => {
+  const requests = [];
+  const previous = globalThis.window;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke(command, input) {
+        const { promise, resolve, reject } = Promise.withResolvers();
+        requests.push({
+          command,
+          ...input,
+          reject,
+          reply(payload, frame, status = 200) {
+            const metadata = frame
+              ? Buffer.from(JSON.stringify(frame))
+              : Buffer.alloc(0);
+            const header = Buffer.alloc(7);
+            header.writeUInt16BE(status);
+            header[2] = frame ? 1 : 0;
+            header.writeUInt32BE(metadata.length, 3);
+            const data = frame ? payload : Buffer.from(JSON.stringify(payload));
+            const bytes = Buffer.concat([header, metadata, data]);
+            resolve(frame ? Uint8Array.from(bytes).buffer : Array.from(bytes));
+            return setImmediate();
+          },
+        });
+        return promise;
+      },
+    },
+  };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const { screenTransport } = await loadModule(
+    "/src/features/table/screen-transport.ts",
+  );
+  const host = { address: "https://gm.local", endpoints: ["192.168.1.20:443"] };
+  const tv = television(true, false, screenTransport(host));
+  tv.code.value = "012";
+  tv.event("offline");
+  assert.equal(tv.code.value, "012");
+  tv.submit("012345");
+  const last = () => requests.at(-1);
+  assert.equal(last().action, "pair");
+  assert.deepEqual(last().body, { code: "012345" });
+  await last().reply({ error: "Wrong room code" }, undefined, 403);
+  assert.equal(tv.error.textContent, "Wrong room code");
+  tv.submit();
+  await last().reply({ target: 2, token: "display-only", phrase: "Ivy 1234" });
+  assert.equal(tv.phrase.textContent, "Ivy 1234");
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(last().action, "poll");
+  tv.navigator.onLine = false;
+  last().reject(new Error("Brief interruption"));
+  await setImmediate();
+  const prior = last();
+  tv.advance(2000);
+  assert.notEqual(last(), prior, "a LAN display retries without internet");
+  await last().reply(Buffer.from([137, 80, 78, 71]), picture);
+  assert.equal(last().action, "frame");
+  assert.equal(last().body.confirm, true);
+  assert.equal(tv.picture.hidden, true);
+  await last().reply({ valid: true });
+  tv.paint();
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(last().body.ack, picture.revision);
+  const pending = last();
+  tv.event("offline");
+  tv.event("online");
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(last(), pending, "a healthy native LAN poll stays in flight");
+  await pending.reply({ retryPicture: picture.revision }, null, 409);
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  assert.equal(last().action, "poll");
+  assert.equal(last().body.ack, null);
+  const retry = last();
+  tv.stop();
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(last().action, "poll");
+  assert.equal(last().body.leave, true);
+  await last().reply({ state: "closed" });
+  await retry.reply(message);
+  assert.equal(tv.display.hidden, true);
+  assert.equal(tv.calls.length, 0);
+  for (const request of requests) {
+    assert.equal(request.command, "table_screen_request");
+    assert.equal(request.address, host.address);
+    assert.deepEqual(request.endpoints, host.endpoints);
+    assert.equal(
+      request.token,
+      request.action === "pair" ? undefined : "display-only",
+    );
+  }
+  const leaving = television(true, false, screenTransport(host));
+  leaving.submit();
+  const pairing = last();
+  leaving.stop();
+  await pairing.reply({ target: 3, token: "late", phrase: "Maple 1818" });
+  assert.equal(last().token, "late");
+  assert.equal(last().body.leave, true);
+  assert.equal(leaving.phrase.textContent, "");
+});
+
+const from = [100, 100, 100, 80],
+  to = [200, 100, 120, 80];
+const moving = { ...picture, revision: 5, motion: { previous: 4, from, to } };
+
+test("TV interpolates only consecutive approved moves, retargets mid-flight and lands exactly", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  assert.equal(tv.calls.at(-1).body.motion, true);
+  tv.advance(64);
+  await tv.pictureFrame(moving);
+  assert.equal(tv.calls.at(-1).body.ack, 5);
+  tv.tick(32);
+  assert.deepEqual(tv.draws.at(-1).slice(5), [150, 100, 110, 80]);
+  const next = [400, 100, 120, 80];
+  await tv.pictureFrame({
+    ...picture,
+    revision: 6,
+    motion: { previous: 5, from: to, to: next },
+  });
+  assert.deepEqual(tv.draws.at(-1).slice(5), [150, 100, 110, 80]);
+  tv.tick(16);
+  assert.ok(tv.draws.at(-1)[5] > 150 && tv.draws.at(-1)[5] < 400);
+  tv.tick(140);
+  assert.equal(tv.picture.children.length, 1);
+  assert.equal(tv.picture.children[0].src, "blob:3");
+  await tv.pictureFrame({ ...moving, revision: 7 });
+  assert.equal(
+    tv.picture.children.length,
+    1,
+    "a mismatched predecessor cuts immediately",
+  );
+});
+
+test("inline polls skip the image request but still require post-decode confirmation", async () => {
+  const tv = television(true);
+  await tv.pair();
+  const poll = tv.calls.at(-1);
+  assert.equal(poll.body.inlineFrame, true);
+  await poll.respond(png, 200, picture);
+  const confirm = tv.calls.at(-1);
+  assert.equal(confirm.url, "/api/screen/frame");
+  assert.deepEqual(confirm.body, {
+    frame: "opaque",
+    revision: 4,
+    confirm: true,
+  });
+  assert.equal(tv.picture.hidden, true);
+  await confirm.respond({ valid: true });
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.ack, 4);
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond({}, 409);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked.sort(), ["blob:1", "blob:2"]);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+});
+
+test("rapid redraws keep one painted picture until the latest confirmation", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const original = tv.picture.children[0];
+  const conflict = { retryPicture: picture.revision };
+  // The first replacement is overtaken after decode.
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond(conflict, 409);
+  assert.equal(tv.picture.children[0], original);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  assert.deepEqual(tv.revoked, ["blob:2"]);
+  // Race both the poll and an older host's separate download as well.
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(100);
+  await tv.receive({ ...picture, revision: 6 });
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(100);
+  assert.equal(tv.picture.children[0], original);
+  assert.equal(tv.calls.at(-1).url, "/api/screen/poll");
+  await tv.calls.at(-1).respond(png, 200, { ...picture, revision: 7 });
+  assert.equal(tv.picture.children[0], original);
+  await tv.receive({ valid: true });
+  assert.equal(tv.calls.at(-1).body.ack, 7);
+  assert.deepEqual(tv.views, ["status", "picture"]);
+  assert.deepEqual(tv.revoked, ["blob:2", "blob:1"]);
+  tv.advance(1600);
+  assert.equal(tv.picture.children[0].src, "blob:3");
+});
+
+test("a delayed redraw hint cannot restart a timed-out request", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const pending = tv.calls.at(-1);
+  tv.advance(7001, false);
+  await pending.respond({ retryPicture: picture.revision }, 409);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.status.hidden, false);
+  assert.equal(tv.calls.at(-1), pending);
+});
+
+test("a retry burst cannot restart the picture hold or extend the original lease", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const conflict = { retryPicture: picture.revision };
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(1200);
+  await tv.calls.at(-1).respond(conflict, 409);
+  tv.advance(299);
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(1);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  // A slow, still-valid download may finish after the hold.
+  await tv.pictureFrame({ ...picture, revision: 5 });
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(6000);
+  await tv.calls.at(-1).respond({ state: "pointer", revision: 5 });
+  tv.advance(6000);
+  await tv.calls.at(-1).respond({ state: "pointer", revision: 5 });
+  tv.advance(2500);
+  await tv.calls.at(-1).respond({ retryPicture: 5 }, 409);
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(501);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.status.hidden, false);
+});
+
+test("only an exact redraw hint can hold a picture and clearing still takes priority", async () => {
+  for (const stop of [
+    "blank",
+    "closed",
+    "mismatch",
+    "withdrawn",
+    "offline",
+    "hidden",
+  ]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    await tv.calls.at(-1).respond({ retryPicture: picture.revision }, 409);
+    assert.equal(tv.picture.hidden, false);
+    const active = tv.calls.at(-1);
+    if (stop === "offline") tv.event("offline");
+    else if (stop === "hidden") {
+      tv.document.hidden = true;
+      tv.document.dispatchEvent(new Event("visibilitychange"));
+    } else if (stop === "withdrawn") await active.respond({}, 409);
+    else if (stop === "mismatch")
+      await active.respond({ retryPicture: 5 }, 409);
+    else await active.respond({ state: stop, revision: 6 });
+    assert.equal(tv.picture.hidden, true, stop);
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    tv.advance(1600);
+    assert.equal(tv.picture.hidden, true);
+  }
+});
+
+test("steady 300ms deliveries keep moving without repeatedly drawing the whole frame", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const rect = (x) => [x, 100, 100, 80];
+  for (let i = 0; i < 4; i++) {
+    if (!i) tv.advance(300);
+    await tv.pictureFrame({
+      ...picture,
+      revision: 5 + i,
+      motion: {
+        previous: 4 + i,
+        from: rect(100 + i * 90),
+        to: rect(190 + i * 90),
+      },
+    });
+    let x = 100 + i * 90;
+    for (let ms = 20; ms < 300; ms += 20) {
+      const count = tv.draws.length;
+      tv.tick(20);
+      assert.ok(tv.draws.length > count);
+      const now = tv.draws.at(-1)[5];
+      assert.ok(now > x && now - x < 7);
+      x = now;
+    }
+    tv.tick(20);
+  }
+  assert.equal(tv.draws.filter((call) => call.length === 3).length, 4);
+  assert.equal(tv.picture.children[0].src, "blob:5");
+});
+
+test("a faster update cannot be acknowledged while still drawing its predecessor", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(300);
+  await tv.pictureFrame(moving);
+  tv.tick(50);
+  await tv.pictureFrame({
+    ...picture,
+    revision: 6,
+    motion: { previous: 5, from: to, to: [230, 100, 120, 80] },
+  });
+  const confirm = tv.calls.at(-1);
+  assert.equal(confirm.body.confirm, true);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.tick(16);
+  assert.equal(tv.calls.at(-1).body.ack, 6);
+  await tv.receive({ state: "blank", revision: 7 });
+  assert.equal(tv.picture.hidden, true);
+});
+
+test("map motion is clipped, Blank wins over a queued paint, reduced motion cuts directly", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(64);
+  await tv.pictureFrame({
+    ...moving,
+    motion: { previous: 4, from, to: from, pan: [-50, -20, 2] },
+  });
+  tv.tick(32);
+  assert.deepEqual(tv.draws.at(-4), ["clip", ...from]);
+  assert.deepEqual(tv.draws.at(-3), ["matte", ...from]);
+  assert.deepEqual(tv.draws.at(-2).slice(5), [75, 90, 150, 120]);
+  assert.deepEqual(tv.draws.at(-1).slice(5), [112.5, 105, 75, 60]);
+  await tv.calls.at(-1).respond({ state: "blank", revision: 6 });
+  const count = tv.draws.length;
+  tv.tick(120);
+  assert.equal(tv.draws.length, count);
+  assert.equal(tv.picture.hidden, true);
+  assert.deepEqual(tv.picture.children, []);
+  const still = television(true, true);
+  assert.equal(still.motionChoice.hidden, false);
+  assert.equal(still.smooth.checked, false);
+  await still.pair();
+  await still.pictureFrame(picture);
+  assert.equal(still.calls.at(-1).body.motion, undefined);
+  await still.pictureFrame(moving);
+  assert.equal(still.draws.length, 0);
+});
+
+test("a reduced-motion display can opt in locally at pairing", async () => {
+  const tv = television(true, true);
+  tv.smooth.checked = true;
+  await tv.pair();
+  assert.equal(tv.calls.at(-1).body.motion, true);
+  await tv.pictureFrame(picture);
+  await tv.pictureFrame(moving);
+  tv.tick(16);
+  assert.ok(tv.draws.length > 0);
+});
+
+test("stopping during a live move cancels both the animation and its paint receipt", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.advance(150);
+  await tv.calls.at(-1).respond(png, 200, moving);
+  await tv.calls.at(-1).respond({ valid: true });
+  tv.tick(16);
+  assert.equal(tv.frames.size, 2);
+  tv.stop();
+  assert.equal(tv.frames.size, 0);
+  assert.deepEqual(tv.revoked, ["blob:1", "blob:2"]);
+  assert.deepEqual(tv.picture.children, []);
+});
+
+test("a renewal keeps listening without a paint delay and still updates the pointer", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.receive(message);
+  const handoutPoll = tv.calls.at(-1);
+  await handoutPoll.respond(message);
+  assert.notEqual(tv.calls.at(-1), handoutPoll);
+  assert.equal(tv.calls.at(-1).body.ack, message.revision);
+  assert.equal(tv.frames.size, 0);
+  await tv.pictureFrame(picture);
+  const picturePoll = tv.calls.at(-1);
+  await picturePoll.respond({ ...picture, pointer: { seq: 1, point: [0, 1] } });
+  assert.notEqual(tv.calls.at(-1), picturePoll);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.calls.at(-1).body.pointerSeq, 1);
+  assert.equal(tv.pointer.hidden, false);
+  assert.equal(tv.frames.size, 0);
+});
+
+test("pointer uses the fitted image, clears on leave, timeout and Blank, and never requests another frame", async () => {
+  const tv = television(true);
+  tv.window.innerWidth = 900;
+  tv.window.innerHeight = 1600;
+  await tv.pair();
+  await tv.pictureFrame({
+    ...picture,
+    pointer: { seq: 1, point: [0.25, 0], color: "#Aa44Ee" },
+  });
+  assert.equal(tv.pointer.style.color, "#Aa44Ee");
+  assert.equal(
+    tv.pointer.style.transform,
+    "translate(225px,546.875px) translate(-6.25%,-6.25%)",
+  );
+  tv.window.innerWidth = 1600;
+  tv.window.innerHeight = 900;
+  tv.event("resize");
+  assert.match(tv.pointer.style.transform, /^translate\(400px,0px\)/);
+  const send = (seq, point) =>
+    tv.calls.at(-1).respond({ state: "pointer", revision: 4, seq, point });
+  const count = tv.calls.length;
+  await send(2, null);
+  assert.equal(tv.pointer.hidden, true);
+  await send(3, [0.25, 0.5]);
+  assert.equal(tv.pointer.hidden, false);
+  assert.deepEqual(
+    tv.calls.slice(count).map((c) => [c.url, c.body.ack, c.body.pointerSeq]),
+    [
+      ["/api/screen/poll", 4, 2],
+      ["/api/screen/poll", 4, 3],
+    ],
+  );
+  tv.advance(2001);
+  assert.equal(tv.pointer.hidden, true);
+  await send(4, [0.5, 0.5]);
+  assert.equal(tv.pointer.hidden, false);
+  await send(5, [1.1, 0.5]);
+  assert.equal(tv.pointer.hidden, true);
+  await send(6, [0.5, 0.5]);
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(tv.pointer.hidden, true);
+});
+
+test("pointer heartbeats do not renew a TV's picture lease", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  for (let i = 1; i <= 14; i++) {
+    tv.advance(1000);
+    await tv.calls
+      .at(-1)
+      .respond({ state: "pointer", revision: 4, seq: i, point: [0, 0] });
+    assert.equal(tv.picture.hidden, false);
+  }
+  tv.advance(1001);
+  assert.equal(tv.pointer.hidden, true);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.heading.textContent, "Reconnecting…");
+});
+
+test("TV downloads a private approved frame once, confirms after paint and releases it on blank", async () => {
+  const tv = television(true);
+  await tv.pair();
+  assert.deepEqual(tv.calls.at(-1).body.dimensions, [1280, 720]);
+  await tv.receive(message);
+  await tv.receive(picture);
+  const download = tv.calls.at(-1);
+  assert.equal(download.url, "/api/screen/frame");
+  assert.equal(download.headers.Authorization, "Bearer tv-only");
+  assert.equal(download.cache, "no-store");
+  assert.equal(download.mode, "same-origin");
+  assert.deepEqual(download.body, { frame: "opaque", revision: 4 });
+  await download.respond(png);
+  assert.equal(tv.text.textContent, message.text);
+  const confirm = tv.calls.at(-1);
+  assert.deepEqual(confirm.body, {
+    frame: "opaque",
+    revision: 4,
+    confirm: true,
+  });
+  await confirm.respond({ valid: true });
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  assert.equal(tv.calls.at(-1), confirm);
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.ack, 4);
+  const count = tv.calls.length;
+  await tv.receive(picture);
+  assert.equal(tv.calls.length, count + 1);
+  assert.equal(tv.calls.at(-1).url, "/api/screen/poll");
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.calls.at(-1).body.ack, 5);
+});
+
+test("a dropped frame download or confirmation retries from a fresh poll without discarding the scene", async () => {
+  for (const stage of ["download", "confirm"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    if (stage === "confirm") await tv.calls.at(-1).respond(png);
+    await tv.calls.at(-1).fail();
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.deepEqual(tv.revoked, stage === "confirm" ? ["blob:1"] : []);
+
+    tv.advance(2000);
+    const retry = tv.calls.at(-1);
+    assert.equal(retry.url, "/api/screen/poll");
+    assert.equal(retry.body.ack, null);
+    assert.equal(retry.body.failed, undefined);
+    await retry.respond(picture);
+    await tv.calls.at(-1).respond(png);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.calls.at(-1).body.confirm, true);
+    await tv.receive({ valid: true });
+    assert.equal(tv.picture.hidden, false);
+    assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  }
+});
+
+test("Blank racing a frame download or confirmation clears and repolls without a reconnect notice", async () => {
+  for (const stage of ["download", "confirm"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    if (stage === "confirm") await tv.calls.at(-1).respond(png);
+    await tv.calls.at(-1).respond({}, 409);
+    assert.equal(tv.status.hidden, true);
+    assert.equal(tv.idle.hidden, false);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.deepEqual(tv.revoked, stage === "confirm" ? ["blob:1"] : []);
+    const refresh = tv.calls.at(-1);
+    assert.equal(refresh.url, "/api/screen/poll");
+    assert.equal(refresh.body.ack, null);
+    assert.equal(refresh.body.failed, undefined);
+    await tv.receive({ state: "blank", revision: 5 });
+    assert.equal(tv.calls.at(-1).body.ack, 5);
+  }
+});
+
+test("a late or unapproved decode cannot restore pixels after disconnection or Blank", async () => {
+  for (const interrupt of ["offline", "expired", "blank", "decode"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.receive(message);
+    await tv.receive(picture);
+    const work = Promise.withResolvers();
+    tv.decode.work = work.promise;
+    await tv.calls.at(-1).respond(png);
+    if (interrupt === "offline") tv.event("offline");
+    if (interrupt === "expired") tv.advance(15001);
+    if (interrupt === "decode") work.reject(new Error("bad PNG"));
+    else work.resolve();
+    await setImmediate();
+    if (interrupt === "blank") await tv.calls.at(-1).respond({}, 409);
+    tv.paint();
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    assert.equal(tv.picture.hidden, true);
+    assert.equal(tv.text.textContent, "");
+    assert.equal(
+      tv.calls.some((c) => c.body.ack === 4),
+      false,
+    );
+    if (interrupt === "decode" || interrupt === "blank") {
+      tv.advance(2000);
+      assert.equal(
+        tv.calls.at(-1).body.failed,
+        interrupt === "decode" ? 4 : undefined,
+      );
+    }
+  }
+});
+
+test("switching pictures releases the old URL and page hide revokes both visible and pending frames", async () => {
+  const tv = television(true);
+  await tv.pair();
+  for (const revision of [1, 2, 3]) {
+    await tv.receive({ ...picture, revision });
+    await tv.calls.at(-1).respond(png);
+    if (revision < 3) await tv.receive({ valid: true });
+  }
+  assert.deepEqual(tv.revoked, ["blob:1"]);
+  assert.equal(tv.picture.children[0].src, "blob:2");
+  tv.event("pagehide");
+  await tv.receive({ valid: true });
+  assert.deepEqual(tv.revoked, ["blob:1", "blob:3", "blob:2"]);
+  assert.equal(tv.picture.hidden, true);
+});
+
+test("TV pairs by six-digit room code and waits for approval before displaying anything", async () => {
+  const tv = television();
+  tv.submit("12b456");
+  assert.equal(tv.calls.length, 0);
+  tv.submit();
+  const [pair] = tv.calls;
+  assert.equal(pair.url, "/api/screen/pair");
+  assert.equal(pair.method, "POST");
+  assert.equal(pair.credentials, "omit");
+  assert.equal(pair.referrerPolicy, "same-origin");
+  assert.equal(pair.headers.Authorization, undefined);
+  assert.deepEqual(pair.body, { code: "003002" });
+  assert.equal(tv.code.value, "");
+  await pair.respond({ error: "Pairing is closed." }, 403);
+  assert.equal(tv.error.textContent, "Pairing is closed.");
+
+  await tv.pair();
+  assert.equal(tv.phrase.textContent, "Golden oak");
+  const poll = tv.calls.at(-1);
+  assert.equal(poll.url, "/api/screen/poll");
+  assert.equal(poll.method, "POST");
+  assert.equal(poll.credentials, "omit");
+  assert.equal(poll.cache, "no-store");
+  assert.equal(poll.headers.Authorization, "Bearer tv-only");
+  assert.deepEqual(poll.body, { ack: null, pages: 1 });
+  await tv.receive({ state: "pending", revision: 1 });
+  assert.equal(tv.display.hidden, true);
+  assert.equal(tv.phrase.hidden, false);
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 1, pages: 1 });
+  await tv.receive({ state: "blank", revision: 2 });
+  assert.equal(tv.idle.hidden, false);
+  assert.equal(tv.phrase.textContent, "");
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 2, pages: 1 });
+});
+
+test("each TV keeps its assigned number through pairing and blanking, never over a handout", async () => {
+  const tv = television();
+  await tv.pair(3);
+  assert.equal(tv.heading.textContent, "Screen 3");
+  await tv.receive({ state: "pending", revision: 1 });
+  assert.equal(tv.heading.textContent, "Screen 3");
+  await tv.receive({ state: "blank", revision: 2 });
+  assert.equal(tv.screenName.textContent, "Screen 3 connected");
+  await tv.receive({ ...message, message: false });
+  assert.equal(tv.idle.hidden, true);
+  assert.equal(tv.lobby.hidden, true);
+  assert.equal(tv.screenName.textContent, "");
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 3, pages: 1 });
+  await tv.receive({ state: "blank", revision: 4 });
+  assert.equal(tv.screenName.textContent, "Screen 3 connected");
+  await tv.receive({ state: "closed", revision: 5 });
+  assert.equal(tv.heading.textContent, "");
+  assert.equal(tv.screenName.textContent, "");
+  await tv.pair(2);
+  assert.equal(tv.heading.textContent, "Screen 2");
+});
+
+test("a TV cannot be paired as the All screens target", async () => {
+  const tv = television();
+  await tv.pair(0);
+  assert.equal(tv.join.hidden, false);
+  assert.equal(tv.calls.length, 1);
+  assert.equal(tv.phrase.textContent, "");
+});
+
+test("an unusable installed pairing immediately releases its pending slot", async () => {
+  const requests = [];
+  const tv = television(false, false, async (action, body, signal, token) => {
+    requests.push({ action, body, token });
+    return Response.json({ token: "pending", phrase: "Golden oak", target: 0 });
+  });
+  tv.submit();
+  await setImmediate();
+  assert.equal(tv.join.hidden, false);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], {
+    action: "poll",
+    body: { pages: 1, leave: true },
+    token: "pending",
+  });
+});
+
+test("TV paints literal messages before acknowledging and clears before closing", async () => {
+  const tv = television();
+  await tv.pair();
+  const poll = tv.calls.at(-1);
+  const text = "<script>alert(1)</script>\n[clue](file:///secret)";
+  await poll.respond({ ...message, text });
+  assert.equal(tv.text.textContent, text);
+  assert.equal(tv.display.hidden, false);
+  assert.equal(tv.title.hidden, true);
+  assert.equal(tv.calls.at(-1), poll);
+  tv.paint();
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 3, pages: 1 });
+  await tv.receive({ state: "blank", revision: 4 });
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.display.hidden, true);
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 4, pages: 1 });
+  await tv.receive({ ...message, revision: 5 });
+  await tv.receive({
+    state: "closed",
+    revision: 6,
+    reason: "Disconnected by GM",
+  });
+  assert.equal(tv.join.hidden, false);
+  assert.equal(tv.error.textContent, "Disconnected by GM");
+  assert.equal(tv.text.textContent, "");
+  const receipt = tv.calls.at(-1);
+  assert.deepEqual(receipt.body, { ack: 6, pages: 1 });
+  await receipt.respond(message);
+  tv.paint();
+  assert.equal(tv.calls.at(-1), receipt);
+  assert.equal(tv.text.textContent, "");
+});
+
+test("TV reports measured handout pages on renewal, advances, then clamps after resize", async () => {
+  const tv = television();
+  await tv.pair();
+  tv.pages.scrollWidth = 3379;
+  // A handout may coincidentally have the same title as a quick message.
+  const handout = { ...message, message: false, page: 1 };
+  await tv.receive(handout);
+  assert.equal(tv.title.hidden, false);
+  assert.equal(tv.title.textContent, handout.title);
+  assert.equal(tv.count.textContent, "1 / 3");
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 3, pages: 3 });
+  await tv.receive(handout);
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 3, pages: 3 });
+  const next = { ...handout, revision: 4, page: 3 };
+  await tv.receive(next);
+  assert.equal(tv.pages.scrollLeft, 2252.8);
+  assert.equal(tv.count.textContent, "3 / 3");
+  const previous = tv.calls.at(-1);
+  tv.pages.scrollWidth = 2253;
+  tv.event("resize");
+  tv.advance(120);
+  assert.equal(previous.signal.aborted, true);
+  assert.deepEqual(tv.calls.at(-1).body, { ack: null, pages: 2 });
+  await previous.respond(message);
+  await tv.receive(next);
+  assert.equal(tv.count.textContent, "2 / 2");
+  assert.equal(tv.pages.scrollLeft, 1126.4);
+  assert.deepEqual(tv.calls.at(-1).body, { ack: 4, pages: 2 });
+});
+
+test("TV clears offline, retries with a fresh snapshot and forgets expired credentials", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive(message);
+  const old = tv.calls.at(-1);
+  tv.navigator.onLine = false;
+  tv.event("offline");
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.back.hidden, false);
+  tv.advance(30000);
+  assert.equal(tv.calls.at(-1), old);
+  tv.navigator.onLine = true;
+  tv.event("online");
+  assert.equal(tv.calls.at(-1).headers.Authorization, "Bearer tv-only");
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  await old.respond(message);
+  assert.equal(tv.text.textContent, "");
+  await tv.receive(message);
+  assert.equal(tv.text.textContent, message.text);
+  await tv.calls.at(-1).fail();
+  assert.equal(tv.text.textContent, "");
+  tv.advance(2000);
+  const retry = tv.calls.at(-1);
+  assert.equal(retry.body.ack, null);
+  await retry.respond({}, 401);
+  tv.event("online");
+  assert.equal(tv.join.hidden, false);
+  assert.equal(tv.calls.at(-1), retry);
+});
+
+test("a replacement mid-scan clears and retries immediately with a fresh deadline", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive(message);
+  const changed = tv.calls.at(-1);
+  tv.advance(3500);
+  await changed.respond({}, 409);
+  assert.equal(tv.text.textContent, "");
+  assert.notEqual(tv.calls.at(-1), changed);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  tv.advance(3500);
+  await tv.receive({ ...message, revision: 4, text: "New clue" });
+  assert.equal(tv.text.textContent, "New clue");
+
+  // A second race on the fresh request uses the normal retry delay.
+  await tv.calls.at(-1).respond({}, 409);
+  const retry = tv.calls.at(-1);
+  await retry.respond({}, 409);
+  assert.equal(tv.calls.at(-1), retry);
+  tv.advance(2000);
+  assert.notEqual(tv.calls.at(-1), retry);
+});
+
+test("host shutdown retires the TV credential instead of reconnecting", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive(message);
+  const last = tv.calls.at(-1);
+  await last.respond({}, 410);
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.join.hidden, false);
+  assert.match(tv.error.textContent, /Hosting ended/);
+  tv.advance(30000);
+  tv.event("online");
+  assert.equal(tv.calls.at(-1), last);
+  tv.submit();
+  assert.equal(tv.calls.at(-1).headers.Authorization, undefined);
+});
+
+test("TV rejects stale revisions and delayed responses even if the timeout callback was suspended", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive({ state: "blank", revision: 4 });
+  await tv.receive(message);
+  assert.equal(tv.text.textContent, "");
+  tv.advance(2000);
+  tv.advance(7100, false);
+  await tv.receive({ ...message, revision: 5 });
+  assert.equal(tv.text.textContent, "");
+  tv.advance(2000);
+  const stalled = tv.calls.at(-1);
+  tv.advance(7000);
+  assert.equal(stalled.signal.aborted, true);
+  tv.back.dispatchEvent(new Event("click"));
+  tv.advance(10000);
+  assert.equal(tv.join.hidden, false);
+  assert.equal(tv.calls.at(-1), stalled);
+});
+
+test("TV permission ends 15 seconds from request start even during a resize", async () => {
+  const tv = television();
+  await tv.pair();
+  tv.advance(5000);
+  await tv.receive(message);
+  tv.advance(6000);
+  tv.event("resize");
+  tv.advance(120);
+  const pending = tv.calls.at(-1);
+  tv.advance(3879);
+  assert.equal(tv.text.textContent, message.text);
+  tv.advance(1);
+  assert.equal(tv.text.textContent, "");
+  await pending.respond(message);
+  assert.equal(tv.text.textContent, "");
+});
+
+test("suspended timers cannot turn a late paint or decode into a receipt", async () => {
+  for (const stage of ["paint", "decode", "decode error"]) {
+    const tv = television(true);
+    await tv.pair();
+    const work = Promise.withResolvers();
+    tv.decode.work = work.promise;
+    await tv.calls.at(-1).respond(png, 200, picture);
+    if (stage === "paint") {
+      work.resolve();
+      await setImmediate();
+      await tv.calls.at(-1).respond({ valid: true });
+      tv.tick();
+    }
+    const last = tv.calls.at(-1);
+    tv.advance(7100, false);
+    if (stage === "paint") tv.tick(0, false);
+    else if (stage === "decode") work.resolve();
+    else work.reject(new Error("Decoder suspended"));
+    await setImmediate();
+    assert.equal(tv.calls.at(-1), last);
+    assert.equal(tv.heading.textContent, "Reconnecting…");
+    assert.deepEqual(tv.revoked, ["blob:1"]);
+    tv.advance(2000);
+    assert.notEqual(tv.calls.at(-1), last);
+    assert.equal(tv.calls.at(-1).body.ack, null);
+    assert.equal(tv.calls.at(-1).body.failed, undefined);
+  }
+});
+
+test("TV history restoration cannot replay an in-flight pairing or a queued paint", async () => {
+  const tv = television();
+  tv.submit();
+  tv.event("pagehide");
+  await tv.calls
+    .at(-1)
+    .respond({ token: "old", phrase: "Old phrase", target: 2 });
+  assert.equal(tv.calls.length, 1);
+  await tv.pair();
+  const poll = tv.calls.at(-1);
+  await poll.respond(message);
+  tv.event("pagehide");
+  tv.paint();
+  tv.event("pageshow");
+  assert.equal(tv.calls.at(-1), poll);
+  assert.equal(tv.text.textContent, "");
+  assert.equal(tv.join.hidden, false);
+});
+
+test("TV drops hidden or unrenderable content and requires a fresh snapshot before acknowledging", async () => {
+  const tv = television();
+  await tv.pair();
+  await tv.receive(message);
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(tv.text.textContent, "");
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  tv.pages.clientHeight = 0;
+  await tv.receive(message);
+  assert.equal(tv.display.hidden, true);
+  assert.equal(tv.text.textContent, "");
+  tv.advance(2000);
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  tv.pages.clientHeight = 547;
+  await tv.receive(message);
+  assert.equal(tv.text.textContent, message.text);
+  assert.equal(tv.calls.at(-1).body.ack, 3);
+});
+
+test("ping batches preserve colour, location and expiry across clicks, resizes and polls", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const ping = (seq, remainingMs, color) => ({
+    seq,
+    remainingMs,
+    color,
+    point: [0.25, 0.75],
+  });
+  const batch = (...pings) => ({
+    ...pings.at(-1),
+    mark: { kind: "ping" },
+    pings,
+  });
+  const show = (...pings) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision: 4,
+      ...batch(...pings),
+    });
+  const first = ping(1, 400, "#ff0000");
+  const second = ping(2, 1250, "#0077cc");
+  await show(first, second);
+  const [red, blue] = tv.pings.children;
+  assert.equal(tv.pings.hidden, false);
+  assert.equal(red.style.color, "#ff0000");
+  assert.equal(red.style.animationDelay, "-1600ms");
+  assert.equal(blue.style.color, "#0077cc");
+  assert.equal(blue.style.left, "25%");
+  assert.equal(blue.style.top, "75%");
+  tv.window.innerWidth = 900;
+  tv.window.innerHeight = 1600;
+  tv.event("resize");
+  assert.equal(tv.pings.style.top, "546.875px");
+  assert.equal(tv.pings.style.height, "506.25px");
+  tv.advance(300);
+  await tv.calls.at(-1).respond({ ...picture, pointer: batch(first, second) });
+  assert.equal(tv.pings.children[0], red);
+  tv.advance(101);
+  assert.deepEqual(tv.pings.children, [blue]);
+  const third = ping(3, 1800, "#aa44ee");
+  await show(first, second, third);
+  assert.equal(tv.pings.children.length, 2);
+  assert.equal(tv.pings.children[0], blue);
+  tv.advance(850);
+  assert.equal(tv.pings.children.length, 1);
+  assert.equal(tv.pings.children[0].style.color, "#aa44ee");
+  tv.advance(951);
+  assert.equal(tv.pings.children.length, 0);
+  await show(first, second, third);
+  assert.equal(tv.pings.children.length, 0);
+});
+
+test("legacy pings overlap, reject untrusted colours and clear on Hide, replacement and Blank", async () => {
+  const tv = television(true, true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const ping = (seq, revision = 4) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision,
+      seq,
+      point: [0.5, 0.5],
+      mark: { kind: "ping" },
+      color: "url(untrusted)",
+      remainingMs: 2000,
+    });
+  for (let seq = 1; seq <= 15; seq++) await ping(seq);
+  assert.equal(tv.pings.children.length, 12);
+  assert.equal(tv.pings.children[0].style.color, "#ffb347");
+  await tv.calls
+    .at(-1)
+    .respond({ state: "pointer", revision: 4, seq: 16, point: null });
+  assert.equal(tv.pings.children.length, 0);
+  await ping(17);
+  await tv.pictureFrame({ ...picture, revision: 5 });
+  assert.equal(tv.pings.children.length, 0);
+  await ping(1, 5);
+  assert.equal(tv.pings.children.length, 1);
+  await tv.receive({ state: "blank", revision: 6 });
+  assert.equal(tv.pings.children.length, 0);
+});
+
+test("pings, bounded ink and timers expire with the public picture", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const mark = (seq, value, remainingMs = 1800, color) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision: 4,
+      seq,
+      point: [0.5, 0.5],
+      mark: value,
+      remainingMs,
+      color,
+    });
+  assert.equal(tv.calls.at(-1).body.tableMarks, true);
+  await mark(1, { kind: "ping" });
+  assert.equal(tv.pointer.hidden, true);
+  assert.equal(tv.pings.children[0].style.color, "#ffb347");
+  await mark(
+    2,
+    {
+      kind: "ink",
+      path: [
+        [0.1, 0.2],
+        [0.4, 0.5],
+      ],
+    },
+    1800,
+    "#0077cc",
+  );
+  assert.equal(tv.pings.children.length, 0);
+  assert.equal(tv.drawing.hidden, false);
+  assert.equal(tv.drawing.style.color, "#0077cc");
+  assert.equal(tv.stroke.points, "100,200 400,500");
+  await mark(3, {
+    kind: "ink",
+    path: [
+      [0, 0],
+      [1, 1.1],
+    ],
+  });
+  assert.equal(tv.drawing.hidden, true);
+  await mark(4, { kind: "timer", seconds: 90 }, 500);
+  assert.equal(tv.countdown.hidden, false);
+  assert.equal(tv.countdown.textContent, "1∶30");
+  tv.advance(501);
+  assert.equal(tv.countdown.hidden, true);
+  await mark(5, { kind: "timer", seconds: 20 });
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(tv.countdown.hidden, true);
+  assert.equal(tv.countdown.textContent, "");
+  assert.equal(tv.drawing.hidden, true);
+});
+
+test("fades apply only to the approved new picture and cannot outlive Blank, reduced motion or expiry", async () => {
+  for (const interrupt of ["blank", "offline", "expiry"]) {
+    const tv = television(true);
+    await tv.pair();
+    assert.equal(tv.calls.at(-1).body.fades, true);
+    await tv.pictureFrame({ ...picture, fade: true });
+    assert.equal(tv.fades.length, 1);
+    assert.equal(tv.fades[0].options.duration, 180);
+    assert.equal(tv.picture.children.length, 1);
+    if (interrupt === "blank")
+      await tv.receive({ state: "blank", revision: 5 });
+    else if (interrupt === "offline") tv.event("offline");
+    else tv.advance(16000);
+    assert.equal(tv.fades[0].cancelled, true);
+    assert.equal(tv.picture.hidden, true);
+    tv.tick(200);
+    assert.equal(tv.picture.hidden, true);
+  }
+  for (const opt of ["reduced", "unsupported", "cut"]) {
+    const tv = television(true, opt === "reduced");
+    if (opt === "unsupported") delete tv.window.Image.prototype.animate;
+    await tv.pair();
+    await tv.pictureFrame({ ...picture, fade: opt !== "cut" });
+    assert.equal(tv.fades.length, 0);
+    assert.equal(tv.picture.hidden, false);
+  }
+});

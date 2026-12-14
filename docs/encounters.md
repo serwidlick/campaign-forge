@@ -15,7 +15,7 @@ Above the body sits the encounter panel.
 - Each combatant row has an **initiative**, **HP** (current and maximum), **AC**, a set of **conditions**, a line of **notes**, and a skull button that marks it **out of the fight**.
 - Drag a row by its grip to reorder, or use the arrows. **Sort by initiative** puts the highest first, breaks ties on the better bonus, and leaves blanks at the end.
 
-In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. The app never rolls dice; you type the result.
+In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. Roll initiative and type the result for each combatant.
 
 Hit points are tracked in the encounter, not on the sheet. The sheet is never rewritten by a fight, so a character's HP in the bible stays whatever the player last set. To damage or heal quickly, type `-7` or `+5` into the HP box and press Enter; typing a plain number sets it.
 
@@ -34,4 +34,15 @@ Everything saves as you go, so closing the app mid-fight loses nothing: reopen t
 
 ## What players see
 
-An encounter is private until you mark it **Shared**, like any element. A shared encounter shows players the turn order: names, initiative, conditions, who is down and whose turn it is, updating live at the table. Hit points, AC and your per-combatant notes never leave your machine, and a combatant whose element is not shared is a plain name with no link. The usual `## Players know` rule applies to the body.
+An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
+
+## Turn order on a TV
+
+1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, tick **Show on screen** for each combatant you want on the TV. New combatants start unchecked. Existing screen names remain selected as aliases.
+2. Leave **Display name** blank to use the combatant’s name, or enter a short alias such as “Masked rider”. Clearing the alias while checked restores the usual name. Untick **Show on screen** to omit the row and clear its saved alias. You can tick it again before leaving the encounter to restore the alias.
+3. Share the encounter with **Everyone at the table**. Each linked character or creature also needs a page shared with everyone. A one-off combatant needs no linked page. Hidden or restricted rows stay off the TV.
+4. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
+
+Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
+
+The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page.

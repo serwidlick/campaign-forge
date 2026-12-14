@@ -1,0 +1,98 @@
+import { ArrowLeft, ArrowRight, Minus, Plus, RotateCcw, X } from "lucide-react";
+
+import { zoomMap, type SceneItem } from "./model";
+import { choice, icon } from "./scene-style";
+import type { MapNavigation } from "./use-scene-map";
+
+type Update = (item: SceneItem, merge?: boolean) => void;
+
+export function SceneMapControls({
+  item,
+  update,
+  navigation,
+}: {
+  item: SceneItem;
+  update: Update;
+  navigation: MapNavigation;
+}) {
+  const zoom = item.view?.zoom ?? 1;
+  const { selected, parent } = navigation;
+  return (
+    <div
+      role="group"
+      aria-label="Map view"
+      className="flex w-full min-w-0 items-center gap-1"
+    >
+      {parent && (
+        <button
+          type="button"
+          className={choice + " max-w-[35%]"}
+          aria-label={"Back to " + parent}
+          title={"Back to " + parent}
+          onClick={navigation.back}
+        >
+          <ArrowLeft className="shrink-0" size={14} />
+          <span className={selected ? "hidden" : "truncate"}>{parent}</span>
+        </button>
+      )}
+      {selected ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="truncate text-ink-100" title={selected.label}>
+            {selected.label}
+          </span>
+          <button
+            type="button"
+            className={choice + " text-ember-300"}
+            onClick={() => navigation.open(selected)}
+          >
+            {selected.action}{" "}
+            <ArrowRight size={13} className="hidden @min-[26rem]:block" />
+          </button>
+          <button
+            type="button"
+            className={icon}
+            aria-label="Clear map selection"
+            onClick={() => navigation.select()}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : (
+        !parent && (
+          <span className="min-w-0 truncate">Drag to pan · Scroll to zoom</span>
+        )
+      )}
+      <button
+        type="button"
+        className={icon + " ml-auto"}
+        aria-label="Zoom out"
+        disabled={zoom <= 1}
+        onClick={() => update(zoomMap(item, zoom / 1.25))}
+      >
+        <Minus size={14} />
+      </button>
+      <span className="w-9 text-center text-ink-200 tabular-nums">
+        {zoom.toFixed(1)}×
+      </span>
+      <button
+        type="button"
+        className={icon}
+        aria-label="Zoom in"
+        disabled={zoom >= 8}
+        onClick={() => update(zoomMap(item, zoom * 1.25))}
+      >
+        <Plus size={14} />
+      </button>
+      <button
+        type="button"
+        className={choice}
+        aria-label="Reset view"
+        title="Reset view"
+        onClick={() => update({ ...item, view: null, fit: "contain" })}
+      >
+        <RotateCcw size={14} />{" "}
+        <span className="hidden @min-[30rem]:inline">Reset view</span>
+      </button>
+    </div>
+  );
+}

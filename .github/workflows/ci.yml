@@ -55,16 +55,25 @@ jobs:
 
           commits=$(git rev-list "$BASE_SHA..$HEAD_SHA")
           for commit in $commits; do
+            format='%B'
             case "$commit" in
-              # Already-published squash commits with invalid messages. GitHub
-              # writes a squash body from the PR description, so its lines can
-              # run past 100 characters. Keep these tied to their exact hashes.
-              d48c3705e26cd704733bba53c699bbce68058032|49c86e5b51e3bf8f585c0275158f808ed16e23d8|775f8a79bf762542ad10564f8639269181ab90f4|2e7ae5121cb7d70c8f47c6e820be75d88503751d|636ebdc061b8552a49923c9e54db1e823f3df4b1)
+              # PR #17 was published with a non-conventional subject.
+              d48c3705e26cd704733bba53c699bbce68058032)
                 echo "Skipping historical commit $commit"
                 continue
                 ;;
+              # Wrap only the long bodies of these published commits.
+              # Lint their original subjects and all new messages unchanged.
+              49c86e5b51e3bf8f585c0275158f808ed16e23d8|\
+              775f8a79bf762542ad10564f8639269181ab90f4|\
+              2e7ae5121cb7d70c8f47c6e820be75d88503751d|\
+              636ebdc061b8552a49923c9e54db1e823f3df4b1|\
+              7a3b75dc2c786a24e9d422375476257b1490aaa4|\
+              b0200e08cc0ac62a7acc59645b850fd7a924fae6)
+                format='%s%n%n%w(100,0,0)%b'
+                ;;
             esac
-            git show -s --format=%B "$commit" | pnpm exec commitlint --verbose
+            git show -s --format="$format" "$commit" | pnpm exec commitlint --verbose
           done
 
   frontend:

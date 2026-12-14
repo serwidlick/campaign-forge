@@ -2,6 +2,7 @@ import { Laptop, Wifi, WifiOff } from "lucide-react";
 
 import { Button } from "@/components/Button";
 import { BibleScreen } from "@/features/bible/BibleScreen";
+import { leaveSceneEditor } from "@/features/scenes/leave";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
@@ -35,7 +36,13 @@ export function RemoteGmScreen() {
             ? `Lost the hosting machine at ${session.address}. Trying to reconnect; edits wait until it is back.`
             : `GM at the table from this machine. Everything you change is saved on the hosting machine at ${session.address}, which keeps the files.`}
         </span>
-        <Button size="sm" variant="ghost" onClick={() => void leave()}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            if (await leaveSceneEditor()) await leave();
+          }}
+        >
           <Laptop size={13} /> Leave table
         </Button>
       </div>

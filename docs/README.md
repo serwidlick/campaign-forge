@@ -1,8 +1,6 @@
 # Campaign Forge guide
 
-Campaign Forge is a desktop campaign manager for tabletop game masters. Everything you write lives as plain Markdown files in a folder you choose. There is no account and no server, and it works offline. Players on the same Wi-Fi can join your table and see what you share.
-
-This guide covers what the app can do and how to do it. Pages are short and task-shaped; skim the one you need.
+Campaign Forge stores your campaign in a folder you choose. You can prepare and run a game offline without an account. When you host a table, players on the same network can join from the app or a browser.
 
 ## Pages
 
@@ -12,13 +10,19 @@ This guide covers what the app can do and how to do it. Pages are short and task
 4. [Arcs, sessions and journals](sessions-and-journals.md): planning play and writing it up.
 5. [Encounters](encounters.md): build a turn order from your characters and creatures, then run the fight round by round.
 6. [Timeline and calendar](timeline-and-calendar.md): your own months and eras, events, in-world dates.
-7. [Playing at the table](playing-at-the-table.md): sharing with players, the player view, hosting over the network, running the table from a second machine, showing things to everyone.
+7. [Playing at the table](playing-at-the-table.md) covers hosting, sharing with players, running the table from another device, [controlling TVs and projectors](playing-at-the-table.md#controlling-tvs-and-projectors) and [preparing scenes](playing-at-the-table.md#prepare-and-switch-scenes).
 8. [The assistant](assistant.md): an optional AI helper with your own API key and permissions you control.
 9. [Importing a PDF](importing-a-pdf.md): build a campaign's elements from a module, a setting guide or your own notes.
 10. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
 11. [Updates and releases](updates.md): how the app updates itself and how a release is made.
 12. [Troubleshooting](troubleshooting.md): firewall prompts, macOS "damaged", tables that do not appear.
 
-## Ideas in one paragraph
+## How the pieces fit together
 
-A **campaign** is a folder. Inside it, every **element** (a character, a place, a session, a map, a journal entry) is one Markdown file with a few fields at the top. Elements **link** to each other by a stable id, so renaming never breaks anything. **Arcs** group **sessions**, sessions have **beats**, and **journal** entries hang off the campaign, an arc or a session. Mark an element **Shared** and it appears in the **player view**; add a `## Players know` heading to a body and only that section goes out. Press **Host a table** and players on your network join with a six-digit code and watch the shared parts update live.
+A **campaign** is a folder. Each **element**, such as a character, map or session, is a Markdown file with a stable ID. Links survive renames. **Arcs** group sessions, **beats** organise the evening and **journal entries** record what happened.
+
+Before hosting, [choose an audience and check the player view](playing-at-the-table.md#what-players-see). A shared page can expose its whole body if it has no recognised **Players know** section. Check attachments separately and keep [campaign backups](your-files.md#backups-and-cloud-drives) private.
+
+## Roadmap and plans
+
+The [roadmap](../ROADMAP.md) and [plan index](plans/README.md) separate available features from proposals. Read about [screens](plans/screen-mode.md), [Scenes](plans/scenes.md), [session workflows](plans/scene-workflows.md) and [map fog of war](plans/map-fog-of-war.md). Upcoming designs include the [command palette](plans/command-palette.md) and [campaign and handout exports](plans/campaign-and-handout-exports.md).

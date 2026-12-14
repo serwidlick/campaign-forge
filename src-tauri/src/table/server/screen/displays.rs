@@ -1,0 +1,298 @@
+//! One lock covers all slots so a group command either commits to every
+//! approved screen in the preview or to none of them. Each TV still has
+//! independent credentials, acknowledgements, paging and display deadlines.
+use super::*;
+
+pub(super) struct Displays {
+    pub(super) slots: [Session; MAX_SCREENS],
+    pub(super) stopped: bool,
+    pub(super) layouts_checked_at: u64,
+    last_approval: u64,
+    pub(super) removing: Option<String>,
+    pub(super) removals: u64,
+}
+
+impl Displays {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            slots: std::array::from_fn(|_| Session::new(now)),
+            stopped: false,
+            layouts_checked_at: 0,
+            last_approval: 0,
+            removing: None,
+            removals: 0,
+        }
+    }
+
+    // Only the bearer credential selects the TV. A retired credential may
+    // retrieve its closed frame, never the next occupant's presentation.
+    pub(super) fn by_token(&mut self, token: &str) -> Result<&mut Session, String> {
+        self.slots
+            .iter_mut()
+            .find(|s| {
+                s.token.as_deref() == Some(token)
+                    || s.retired.as_ref().is_some_and(|(old, ..)| old == token)
+            })
+            .ok_or_else(|| ENDED.to_owned())
+    }
+
+    // Slot revisions never reset, including across a disconnect and reuse.
+    pub(super) fn group_revision(&self) -> u64 {
+        self.slots.iter().map(|s| s.revision).sum()
+    }
+
+    // Mirror LiveCopies: a spare TV only protects this layout after paint.
+    // If it disappears before Show or Disconnect, ask for a fresh review.
+    pub(super) fn last_copy(&self, index: usize, target: usize) -> Option<&str> {
+        let variant = |i: usize| self.slots[i].item.as_ref()?.picture.as_ref()?.variant();
+        let copy = variant(index)?;
+        let has_spare = target != 0
+            && self.slots.iter().enumerate().any(|(i, slot)| {
+                i != index
+                    && slot.phase == Phase::Connected
+                    && slot.ack == Some(slot.revision)
+                    && variant(i) == Some(copy)
+            });
+        (!has_spare).then_some(copy)
+    }
+
+    fn group_summary(&self, screens: &[Summary]) -> Summary {
+        let mut group = Summary {
+            playback: Default::default(),
+            // Report each receiver separately, including older browsers.
+            sound_test: None,
+            fades: !screens.is_empty()
+                && screens
+                    .iter()
+                    .filter(|s| s.phase == Phase::Connected)
+                    .all(|s| s.fades),
+            table_marks: !screens.is_empty()
+                && screens
+                    .iter()
+                    .filter(|s| s.phase == Phase::Connected)
+                    .all(|s| s.table_marks),
+            motion_frame: screens.iter().any(|s| s.motion_frame),
+            pairing_revision: 0,
+            last_paint: None,
+            live_eligibility: None,
+            dimensions: None,
+            scene_id: None,
+            variant: None,
+            last_confirmed: None,
+            failed: false,
+            target: 0,
+            revision: self.group_revision(),
+            phase: Phase::Idle,
+            display: "offline",
+            title: None,
+            page: 0,
+            pages: 0,
+        };
+        let mut connected = self.slots.iter().filter(|s| s.phase == Phase::Connected);
+        let Some(first) = connected.next() else {
+            return group;
+        };
+        group.phase = Phase::Connected;
+        let same_item = connected.all(|s| {
+            s.item.as_ref().map(|p| &p.fingerprint) == first.item.as_ref().map(|p| &p.fingerprint)
+        });
+        group.title = if same_item {
+            first.item.as_ref().map(|p| p.title.clone())
+        } else {
+            Some("Different items".to_owned())
+        };
+        let has = |state| {
+            screens
+                .iter()
+                .any(|s| s.phase == Phase::Connected && s.display == state)
+        };
+        // Never claim a successful clear or paint based on just one TV.
+        group.display = ["expired", "clearing", "offline", "sending"]
+            .into_iter()
+            .find(|state| has(*state))
+            .unwrap_or(if !same_item {
+                "mixed"
+            } else if first.item.is_some() {
+                "showing"
+            } else {
+                "blank"
+            });
+        group
+    }
+
+    pub(super) fn status(&self, epoch: &str, target: usize) -> Status {
+        let mut screens = Vec::new();
+        let mut expired_targets = Vec::new();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if slot.phase != Phase::Idle {
+                screens.push(slot.summary(index + 1));
+            } else if slot.expired {
+                expired_targets.push(index + 1);
+            }
+        }
+        let (current, phrase) = if target == 0 {
+            (self.group_summary(&screens), None)
+        } else {
+            let slot = &self.slots[target - 1];
+            (slot.summary(target), slot.phrase.clone())
+        };
+        Status {
+            group_revision: self.group_revision(),
+            epoch: epoch.to_owned(),
+            current,
+            screens,
+            expired_targets,
+            phrase,
+            preview: None,
+            live: None,
+            live_proof: None,
+            cancelled_revision: None,
+        }
+    }
+
+    // Commands validate the public one-based target before reaching here.
+    // Return only indexes of the sessions this particular command can affect.
+    pub(super) fn recipients(
+        &self,
+        epoch: &str,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Vec<usize>, String> {
+        if self.stopped {
+            return Err(ENDED.into());
+        }
+        if target != 0 {
+            let i = target - 1;
+            let slot = &self.slots[i];
+            slot.check(epoch, cmd)?;
+            if cmd.scene.is_some() && slot.dimensions.is_none() {
+                return Err(format!(
+                    "Screen {target} cannot display pictures. Update or reconnect its browser."
+                ));
+            }
+            if matches!(
+                cmd.action,
+                Action::Preview
+                    | Action::Show
+                    | Action::TestSound
+                    | Action::CancelShow
+                    | Action::ReadLive
+                    | Action::EditLive
+                    | Action::UpdateLive
+                    | Action::Pointer
+            ) && slot.phase != Phase::Connected
+            {
+                return Err("Connect a screen first.".into());
+            }
+            return Ok(vec![i]);
+        }
+        if !matches!(
+            cmd.action,
+            Action::Preview
+                | Action::Show
+                | Action::TestSound
+                | Action::Blank
+                | Action::CancelShow
+                | Action::ReadLive
+                | Action::EditLive
+                | Action::UpdateLive
+                | Action::Pointer
+        ) {
+            return Err("Choose an individual screen for this action.".into());
+        }
+        let revision = self.group_revision();
+        let can_blank = matches!(cmd.action, Action::Blank)
+            && cmd
+                .revision
+                .is_some_and(|r| (self.last_approval..=revision).contains(&r));
+        if cmd.epoch.as_deref() != Some(epoch) || (!can_blank && cmd.revision != Some(revision)) {
+            return Err(STALE.into());
+        }
+        let approved: Vec<_> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.phase == Phase::Connected)
+            .map(|(i, _)| i)
+            .collect();
+        if approved.is_empty() {
+            return Err("Connect a screen first.".into());
+        }
+        if cmd.scene.is_some()
+            && let Some(&i) = approved
+                .iter()
+                .find(|&&i| self.slots[i].dimensions.is_none())
+        {
+            return Err(format!(
+                "Screen {} cannot display pictures. Choose a compatible screen.",
+                i + 1
+            ));
+        }
+        Ok(approved)
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        epoch: &str,
+        cmd: &Command,
+        target: usize,
+        now: Instant,
+    ) -> Result<Status, String> {
+        if self.stopped {
+            return Err(ENDED.into());
+        }
+        match cmd.action {
+            Action::Status => {}
+            Action::TestSound => {
+                let slots = self.recipients(epoch, cmd, target)?;
+                // Validate the entire selection before scheduling a single TV.
+                for &i in &slots {
+                    self.slots[i].check_sound_test(i + 1, now)?;
+                }
+                for i in slots {
+                    self.slots[i].start_sound_test(now);
+                }
+            }
+            Action::CancelShow => {
+                // Never retire a newer revision after a lost response.
+                if let Ok(slots) = self.recipients(epoch, cmd, target) {
+                    for i in slots {
+                        self.slots[i].playback.cancel_pending();
+                        self.slots[i].advance();
+                    }
+                    // Retiring a command changes its revision but keeps the
+                    // picture. Let its editor distinguish this from a new Show.
+                    let mut status = self.status(epoch, target);
+                    status.cancelled_revision = cmd.revision;
+                    return Ok(status);
+                }
+            }
+            _ => {
+                let slots = self.recipients(epoch, cmd, target)?;
+                if matches!(cmd.action, Action::Open)
+                    && self
+                        .slots
+                        .iter()
+                        .any(|s| matches!(s.phase, Phase::Pairing | Phase::Pending))
+                {
+                    return Err("Finish the current pairing before adding a screen.".into());
+                }
+                // The only multi-recipient action here is Blank. Every slot
+                // was checked to be connected while holding this same lock.
+                for i in slots {
+                    if matches!(cmd.action, Action::Disconnect)
+                        && let Some(copy) = self.last_copy(i, target)
+                        && cmd.proof.as_deref() != Some(copy)
+                    {
+                        return Err("This is now the last live copy. Save it or choose to disconnect again.".into());
+                    }
+                    self.slots[i].apply(cmd.action, cmd.page, now)?;
+                }
+                if matches!(cmd.action, Action::Allow) {
+                    self.last_approval = self.group_revision();
+                }
+            }
+        }
+        Ok(self.status(epoch, target))
+    }
+}

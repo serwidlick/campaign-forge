@@ -1,16 +1,17 @@
 # Playing at the table
 
-Campaign Forge has two faces. The GM's is everything in this guide. The **player view** is a read-only bible of what the GM has shared, and players on the same network can watch it live from their own copy of the app.
+The GM hosts the campaign. Players on the same network can join from the app or a browser, read shared pages, write [notes](#notes), edit [assigned characters](#your-own-character) and use [table chat](#messages).
 
 ## What players see
 
-Nothing, until you share it.
+Choose who can see a page before making it shared.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
-- On a shared **map**, each pin, route and territory has its own **Shared** checkbox, so a world map can go out without the hidden places on it.
-- Links are filtered. If a shared element mentions a private one, players see plain text where the link was, and the private element's name appears nowhere else.
+- Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
+- An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
+- Links to private pages become plain text. **The label can still reveal a name.** Check the wording of public mentions before sharing.
 - Session **beats** stay private even when the session is shared.
-- A **picture** or a document's **PDF** goes out only with its element.
+- A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
 ### Secure table connections
 
@@ -30,7 +31,11 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-To share part of an element, put a heading named `## Players know` in its body. Players then receive only that section, up to the next heading of the same or a higher level; the rest of the body stays yours. Before sharing, use **Add a Players know section** to append a separate section after your existing notes. Replace the placeholder with what the party knows. The strip under the header explains what players receive. The headings "What players know", "What the players know" and "Player-facing" count too, at any level.
+**Without a recognised heading, the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header explains what players receive.
+
+Write `## Players know` on its own line, starting in the first column with a space after the hashes. The section ends at the next heading of the same or a higher level. “What players know”, “What the players know” and “Player-facing” also work.
+
+Keep private headings flush left too. The current sharing code reads lines, so it can miss an indented closing heading or mistake a heading in a code example for the start of a public section. For sensitive material, keep a separate public page and check it in [Preview](#preview-as-a-player).
 
 Backlinks on the player side are computed from the player-facing part only.
 
@@ -40,7 +45,7 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 ## Hosting a table
 
-1. Press the **Table** tile (the radio) at the bottom of the sidebar and then **Start hosting**. Or, from the welcome screen, press **Continue & host** on a recent campaign: it opens the campaign and starts hosting (broadcast on the network) in one click.
+1. Press the **Table** tile (the radio) in the sidebar and then **Start hosting**. Or press **Continue & host** on a recent campaign to open it and start hosting with network broadcast enabled. If you enable [backup reminders](your-files.md#backups-and-cloud-drives), both routes let you choose **Back up and host** or **Host without backup** before anyone can join.
 2. Windows asks once whether to allow Campaign Forge on private networks. Say yes, or nobody can reach you.
 3. The panel shows a six-digit **join code** and your machine's addresses. Read the code out.
 4. **At the table** lists who has joined, with a green dot while they are connected.
@@ -49,6 +54,215 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 While you host, every edit or share change reaches players within about a second. **Stop hosting** ends the table; every player's app returns to its welcome screen with a note that the GM ended the table. Quitting the app while hosting does the same.
 
 The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
+
+## Controlling TVs and projectors
+
+Connect up to eight TVs or projectors on the same network. Use the installed app on a computer or compatible Android TV, or open a browser on the display. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
+
+### Pair each screen
+
+1. Open **Scenes** and choose **Connect a screen** below the canvas. If you haven’t started a table, confirm hosting here. The table starts unlisted unless you choose to broadcast it. Your scene stays private and your draft stays open. If you’re already hosting, you can also start pairing from **Manage screens** in the Table panel.
+2. On the TV, open Campaign Forge and choose **Join as screen** on the welcome page. Select the GM’s table or enter the address shown by the GM. If the table is unlisted, enter the address. In a browser, scan the QR code or open the full screen address, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
+3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow screen**. Pairing closes after two minutes. If you close the dialog early, choose **Finish pairing** or **Check phrase** below the canvas.
+4. A small label such as **Screen 1 connected** identifies a blank display. On a computer or supported browser, choose **Full screen**. On Android TV, the app hides the system bars automatically.
+5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
+
+### Test screen sound
+
+In **Manage screens**, select a blank TV or **All screens** and choose **Test sound**. Every selected TV must be connected, blank and able to play the test. You should hear eight gentle pulses over about eight seconds. No scene or campaign file is needed.
+
+If a screen reports **Sound blocked**, choose **Enable sound** on that TV while the test is running. It joins at the current pulse. If there is no full pulse left, the GM sees **Test timed out** and can run the test again. **Playing test** confirms the display started playback. Check the TV volume and speaker output if you hear nothing.
+
+Use **Blank** to stop one test or **Blank all** to stop every display. Showing a scene also ends the test on the selected screens. If a TV loses contact, it stays silent after reconnecting until you start another test.
+
+Before the session, check the volume on each TV. In **Manage screens** or **Now playing**, open the TV’s **speaker settings** to adjust volume, mute and delay. If you hear an echo during a scene, add a little delay to the **earlier** speaker, up to 2,000 ms. Speaker delay leaves the picture on the shared timeline. These settings belong to the pairing. For speakers in the same room, [sound on one screen](#choose-where-a-scene-plays) is often simpler.
+
+### Show a clue or handout
+
+1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.
+2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
+3. Choose **Preview** to see the scene as a picture. For a **Text only** TV or a long handout, make the clue or handout the only visible item and choose **Preview as pages**. A text clue can have up to 2,000 characters. Use plain text without links or file paths.
+4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
+5. To turn pages, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
+
+The paged handout shows plain text from the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
+
+### Show a map or picture
+
+1. Open a map or a page with a portrait and choose **Show on screen…**. The page must be shared with everyone. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
+2. Use **Arrange** to move and resize layers. In the Inspector, expand **Image fit** and choose **Fit** to see the whole image or **Fill · crop** to fill the frame. Switch to **Interact** above the canvas to explore a map without moving its frame.
+3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
+
+Select any Inspector heading to fold or reopen its controls. For example, collapse **Background** and **Position & size** to make room for the map controls. Folding sections keeps your edits and leaves live screens alone.
+
+For loose artwork, choose **Scenes → Media → Import files**. A remote GM can use **Pictures → Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
+
+### Import and preview media
+
+On the computer holding the campaign, open **Scenes → Media**. Choose **Import files** or drop files onto the import area. You can mix pictures, MP3 audio, uncompressed integer PCM WAV audio and H.264 MP4 video with optional AAC sound. The library checks each file and explains any unsupported formats. **Cancel import** stops the current copy and the remaining queue. Completed imports stay in the library.
+
+For a long import or playback copy, choose **Run in background**, close Media or press Escape. Keep the campaign open and continue editing. Select the progress button in the scene library or the campaign sidebar to check progress, cancel or review the result. Media processes one job at a time. Closing the campaign or quitting the app asks you to confirm cancellation. Unfinished work cannot resume after quitting.
+
+Select a clip and press **Play** to listen or watch privately on this computer. Close the dialog or select another file to stop it. **Test sound** uses its own built-in pulses.
+
+Imports copy files into the campaign and reuse matching originals. Expand **Source** to find a clip's campaign copy. If it goes missing, choose **Relink file** and select an identical copy. If it changed, move the changed copy aside first. Import a different recording as a new file.
+
+### Import from YouTube
+
+On the desktop campaign computer, open **Scenes → Media → Import from YouTube**. Paste a single HTTPS video link, choose **Video with audio**, **Silent video** or **Audio only**, then choose a maximum picture quality. Confirm that you have permission for automated access, download and use. Choose **Import** to connect. You can cancel while downloading or converting.
+
+This optional importer needs [Node.js](https://nodejs.org/) 22.22.2 or later on 22.x, 24.15 or later on 24.x, or 26+, and FFmpeg with libx264, AAC and libmp3lame. Put both programs on `PATH` or set `CAMPAIGN_FORGE_NODE` and `CAMPAIGN_FORGE_FFMPEG` to the executable paths. Restart Campaign Forge after changing them.
+
+Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. The importer saves a private MP4 or MP3. You can disconnect the internet after import. [Prepare a playback copy](#prepare-a-playback-copy) to use it in a scene. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
+
+### Prepare a playback copy
+
+You can play an original privately as soon as you import it. For screens, Campaign Forge makes a seekable copy, removes ordinary file tags and chapters, and keeps picture and sound separate. Only your chosen soundtrack goes into the copy.
+
+**Use fast preparation** is on by default for whole MP4 videos. Campaign Forge can repackage compatible H.264 video and stereo AAC sound without encoding them again. If only the picture is compatible, the app converts the sound. It converts trimmed selections and incompatible videos automatically. The copy label shows which tracks were copied or converted.
+
+**For sensitive recordings or older screens**, untick **Use fast preparation**. Compressed picture and sound can contain embedded information even after file tags are removed. Converting the recording rebuilds both tracks and uses H.264 Baseline video. To switch an existing scene to a converted copy, choose **Prepare another copy**, untick the option, then use **Replace** in the scene.
+
+Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.
+
+In **Media**, select a recording and choose **Prepare for scenes**. Media shows the current step and elapsed time. Once preparation and file checks finish, you can use the copy immediately. The original file stays private and nothing plays on a TV until you choose **Show**. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
+
+- Under **Prepare another copy**, choose **Preview existing copy** if the trim and soundtrack match. This opens the saved copy immediately and leaves its screen access unchanged.
+- To use part of a recording, open **Trim audio** or **Trim & soundtrack**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours. For MP4, choose **Silent video** or one soundtrack.
+- **Preview copy** is optional. A TV can receive the background video on its own, so keep anything private out of the cut even if a map or caption covers it.
+- Under **Manage copy**, **Revoke screen access** interrupts affected presentations. Use **Enable for scenes** to restore access to an unchanged copy or make an older private copy available.
+- **Settings changed** means the saved trim or soundtrack no longer matches the prepared files. Choose **Prepare another copy** and set the range and soundtrack you want.
+
+Several scenes can reuse one copy. To change the trim or soundtrack, prepare another copy and use **Replace** in the scene. **Used in** lists the saved scenes that reference a copy. Remove references before deleting a copy, then delete any remaining playback copies before deleting the original. Check **Recently deleted** if a recoverable scene still uses it.
+
+### Build a soundtrack
+
+On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then a prepared recording. **Open Media** lets you prepare a recording without losing your track settings. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
+
+- Adjust each track's level or mute it in the track list. Select a track to rename it or adjust pan. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
+- Choose **Start on Show** or **Manual**. **Timing** sets delay and fades. Give each effect a recognisable **Soundboard name** and choose whether another trigger restarts it or overlaps the previous play.
+- Adjust **Master** for the whole scene. Under **Mix settings**, set a crossfade for switching into this scene and adjust groups that have several tracks.
+- **Audition mix · this device** plays the automatic tracks privately on the campaign computer. Use **Audition track · this device** to check a manual cue. Opening another dialog or leaving the scene stops the audition. **Save scene** keeps your settings. Editing the saved mix leaves the live sound alone.
+
+### Prepare a video
+
+Use **New scene → Video** for a full-screen clip. Select a copy under **Scene video** and choose **Prepare scene**. If you need a new clip, choose **Open Media**, prepare the copy and select **Use video**. Your scene name and orientation stay in place.
+
+To add a looping background behind existing layers, choose **Scene → Add item → Video**. A background starts with its soundtrack off.
+
+Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. Set the speed, fit or fill, position and size. Choose **Loop** or an end behaviour of **Hold**, **Poster** or **Blank**.
+
+If the copy has sound, turn on **Include soundtrack**. Choose **Edit soundtrack** to adjust its mix in **Audio**. The video and its soundtrack share one track. **Hide** removes both from the next presentation. Independent tracks keep their settings.
+
+### Choose where a scene plays
+
+1. Select a numbered TV or **All screens** and choose **Preview**. One compatible TV with default settings goes straight to the private preview. Choose **Playback settings** there to change the sound or video.
+2. For multiple TVs or incompatible settings, **Playback destinations** opens first. Adjust the settings and choose **Review preview**.
+   - **Follow scene** sends sound to every selected TV. Untick destinations per track or choose **Sound on one screen**. Muting a TV still lets it receive the sound stream.
+   - For a TV that cannot play video or requests reduced motion, choose **First frame only · video sound off** or change displays. This uses the first frame of the cut, which may differ from your poster. Other audio tracks keep their destinations. After **Show**, the next preview of that video layer on the same screens keeps the still frame, even if you replace the clip. Use **Playback settings** to switch back to motion.
+3. In the private preview, check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
+4. Check the playback status for each TV as well as picture confirmation. While **Buffering…** is visible, you can open it and choose **Cancel switch**. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
+
+### Control live sound and video
+
+In **Run session**, the compact mixer shows the scene and destination with confirmed playback. Check the name before adjusting the live volume. The scene you have queued may be different.
+
+Open **Now playing** and select the group or one TV. You can pause, resume, restart, seek or mix while you prepare another scene. Group controls show channels shared by all members. Select one screen to change a track routed only there. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+
+Use the named buttons to trigger manual cues. With focus inside the mixer, press **Alt+1** through **Alt+9** for the first nine. **Duck music** lowers the music for speech. Use **Solo** to hear a single channel, or expand **Fades** to adjust a track’s fade times.
+
+**Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
+
+To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Master** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
+
+### Explore a map in a scene
+
+In **Interact**, drag to pan and scroll to zoom around the pointer. You can also use the arrow keys and **+** or **−**. **Reset view** fits the whole map again.
+
+- Click a pin, territory or route to select it. Choose **Focus** to frame an unlinked area. You can also browse **Map locations** in the Inspector.
+- Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
+- Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
+
+On a map with [fog of war](maps.md#fog-of-war), select the layer and find **GM map view** in the Inspector. **Players** shows the saved reveal. **Grey fog** lets you see covered areas in grey while revealed areas stay in colour. **No fog** shows the original artwork. Both GM views keep the same public pins, routes and territories. The choice resets to **Players** when you leave the layer. Previews and connected screens always keep the saved fog, even during live editing.
+
+Select the map layer and use **Shared map details** in the Inspector to turn **Pins**, **Routes** and **Territories** on or off independently. For example, leave only **Routes** on to show the journey without revealing destinations. These choices apply to this layer, including its preview and live screens. They never change sharing on the source map.
+
+New maps start with all three on. Older scenes keep all three on or off to match the previous switch. If you still see a single switch, update the host. Other GMs also need an updated app to open scenes and templates with mixed settings.
+
+**Missing a route or area?** Select the map layer in **Arrange** or **Interact**. Check that its category is on, then expand **hidden map details** to see how many pins, routes and territories were excluded and why. In [Maps](maps.md#sharing-a-map), select each detail you want players to see and tick **Shared**. Check any linked page too. If the detail appears under **Map locations** but is outside the current view, choose **Reset view** in **Interact**.
+
+Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. Panning and zooming never reveal covered artwork to players.
+
+**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
+
+Artwork imported through **Media** or **Pictures** is for screens only. Importing a copy of a shared portrait there blocks player downloads of the matching file, even after screen approval. To use one image for both players and TVs, keep it on a shared page and choose **Portrait** or **Map** in the scene.
+
+### Prepare and switch scenes
+
+Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Clicking or dragging a campaign source fills a matching empty slot, even when the scene already has 16 items. **Text** opens a private caption field. Choose **Add** when the words are ready. Cancelling leaves the picture untouched. Use a paged handout for text that will not fit.
+
+On the desktop campaign computer, use **Scene** for visual layers and video framing and **Audio** for the [soundtrack](#build-a-soundtrack). Switching tabs keeps the same draft, undo history and screen selection. **Save scene** saves both the picture and the mix.
+
+Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
+
+Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
+
+**Prepare** is private. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
+
+1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
+2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
+3. Choose **Stop live** to keep the last picture and sound on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display and its sound. A **Live only** version lasts while it is on screen. Save a copy to keep it.
+4. To show the cellar on both displays, open it in **Prepare**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
+
+If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps you in Prepare. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
+
+### Point, draw or start a timer
+
+During **Edit live**, use the toolbar beside **Blank**. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
+
+- **Show pointer** sends an arrow to the selected screen or **All screens**. Its tip follows your position inside the canvas. Moving outside hides the arrow. Choose **Pointer on** to turn it off.
+- **Ping** lets you click or tap several spots. Each ring keeps its original colour and disappears after two seconds. Up to 12 pings can overlap. Screens with reduced motion show static rings.
+- **Draw** lets you drag a temporary line over the scene. Select **Draw** or **Ping** again to stop that tool.
+- **Timer** offers one-tap presets of 30 seconds, 1 minute, 3 minutes and 5 minutes. For a custom countdown enter minutes and seconds, then select **Start timer**. Choose any duration from one second to one hour. The countdown replaces the timer button. Select it to stop early.
+
+Switching tools clears the previous tool. These controls are temporary and leave the saved scene unchanged.
+
+If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
+
+During live editing, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
+
+If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
+
+Switching drafts closes the previous preview, even if both scenes use the same handout. If you replace artwork on disk during **Edit live**, preview the scene again before showing the new picture. Handouts that would show their entire body still require a private preview and an explicit **Show**. You can open the confirmed copy privately to save it. Add a **Players know** section before editing it live.
+
+Saving a private revision can leave the original on just one TV. If a **Live only** warning appears, choose **Save as new scene** to keep the original before replacing the picture or disconnecting the TV. **Blank** sends the clear command immediately without waiting for a save.
+
+### Organise and recover scenes
+
+- Star a saved scene to find it under **Favourites**. Open the folder beside the filter for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
+- **Save variant** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
+- In **Prepare**, expand **Scene actions** in the Inspector for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
+
+### Run a session
+
+1. Open **Run session**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
+2. Choose a cue or use **Previous** and **Next**. This stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
+3. Check the note, prepare the picture and choose one TV or **All screens**. The other displays keep their pictures. Preview the exact destinations and choose **Show** when ready. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
+4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant. Once the scene is on screen, saving a new turn updates every screen showing that encounter. You can advance turns without reopening Scenes.
+
+If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
+
+### Clear or replace a display
+
+In the installed app, press a direction on the remote, tap the display or move the mouse to reveal **Leave screen**. This clears that display and releases its place at the table. Use Back to choose another table. A display uses a separate approval each time and never takes a player seat.
+
+**Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
+
+The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If the source changes or becomes private, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
+
+If you see **Clear unconfirmed** or **Expired**, check the physical display. A frozen browser may still be showing the last frame. After replacement, **Check previous TV** stays visible until you dismiss it or stop hosting.
+
+The [screen plan](plans/screen-mode.md) and [Scenes plan](plans/scenes.md) describe how pairing, public previews and live updates work together.
 
 ## Joining a table
 
@@ -143,7 +357,7 @@ Once shared, the dropdown reads **Visible to** and changes apply immediately. To
 
 ## Your own character
 
-Every shared player character shows its whole sheet to everyone at the table, read-only: scores, saves, skills, attacks, spells and the **What to roll** guide, so the party can see each other's characters, and the list says what each one is ("Level 3 Half-elf Bard"). Shared NPCs show a summary line only. The GM can hand a character to a player: on the character's sheet, the **Player** field lists the paired players; pick one. From then on, when that player opens the character at the table the sheet is editable. Hit points, slots, inventory (items added, named, counted and dropped), death saves, all of it saves straight into the GM's file and shows up for the GM within a second. The character still has to be **Shared**, and the player sees only the Players know part of its body like anyone else.
+Players in a character’s audience can read a shared player character’s sheet, including scores, saves, skills, attacks, spells and **What to roll**. Shared NPCs show a summary line. On the character’s sheet, the GM can choose a paired player in the **Player** field. Share the page with that player too. They can then edit the sheet at the table and save changes directly to the GM’s file. The [body sharing rules](#players-know) still apply.
 
 The same works from a phone or tablet joined through the web page, with no app installed. There the owner gets the at-the-table part of the sheet to edit: current and temporary hit points, hit dice, death saves, inspiration, conditions, exhaustion, spell slots, item counts and coins, with big buttons made for a thumb. The rest of the sheet (abilities, skills, attacks, features, spells) is the GM's to change in the app. Each change saves on its own a moment after you make it; the page says Saving and Saved, and if the table is not reachable it keeps the change and offers Retry.
 
@@ -161,7 +375,9 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-There is an Android app for players. It is the player side of Campaign Forge and nothing else: it opens on the **Join your GM's table** card, finds the table on the Wi-Fi or takes the GM's address, and once seated shows the same player view as the desktop app, one pane at a time on a phone. Your character, the map, shared pages and what to roll all work the same way, and the phone pairs with the GM like any other device, so after the first evening it joins with your name alone. The app cannot open a campaign folder, host a table or run the assistant; those stay on a computer. It is installed from an APK rather than a store: open the [download page](https://serwidlick.github.io/campaign-forge/) on the phone, download the APK it offers, open it, allow installing from that source when Android asks, and you are done. It does not update itself; when a new version is out, install its APK the same way over the old one.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer.
+
+To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
 For anyone without the app, the hosting panel also shows a QR code and a web address. Anyone on the same Wi-Fi can scan it or type it into a browser and join with their name and the code, with nothing installed. The page makes itself a key like the app does, so you can pair the browser with a player; after that it joins with the name alone, receives that player's private pages, and shows as them in the hosting panel. The table keeps the same port from one evening to the next so the browser is recognised again. The page shows the shared elements with their pictures, opens maps with their shared pins, opens PDFs, follows Show to players, and leaves when the GM ends the table. Everything on it is read-only except your own notes and your own character. Notes work as in the app: **＋ Note** above the list asks for a title, and your own notes open with an editable title and body, a sharing switch and a Delete button. For your character, once the GM has paired the browser with you and handed you a character, opening it shows editable hit points, slots, conditions, item counts and coins that save straight to the GM's copy (see Your own character above). Open a character the GM has not handed to you and it stays a read-only summary.
 
@@ -174,7 +390,7 @@ The files can live on one machine while you run the session from another: a desk
 3. On the hosting machine, pair the laptop's row with **Pair as new player** (yourself, under your own name).
 4. In the **Players** section, press **Make GM** on that player.
 
-The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Only three things stay with the hosting machine: opening or creating a campaign, starting and stopping the table, and the folder itself. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
+The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Opening or creating a campaign, starting and stopping the table and making a [ZIP backup](your-files.md#backups-and-cloud-drives) stay on the hosting machine. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
 
 **Revoke GM** drops the laptop back to the player view immediately, connected or not. If the hosting machine stops hosting or goes to sleep, the laptop's strip says the connection was lost and edits wait until it is back; the usual version check keeps a late save from overwriting a newer one.
 
@@ -184,16 +400,18 @@ The laptop does not need the app. The hosting panel's **Phones and tablets** sec
 
 Nobody else gets in. The GM page seats only a browser that is paired with a player marked GM; any other device, code or not, is turned away with a note saying what the GM would have to do. Players use the main page, which is the player view. If you press **Revoke GM** while the laptop is on the GM page, it is sent back to that note at once.
 
-The browser is one device, whichever of the two pages it opens: pairing it on the phone page pairs it for the GM page too, and it stays paired as long as the site's storage is kept (a private window or cleared site data counts as a new device). Two things differ from the app. The assistant's API key is kept by that browser tab only, not in the operating system's credential store: closing the tab forgets it, and you enter it again next time. The page is plain HTTP at a name every table shares, so only put the key into a browser you own, on a network you trust. And building elements from a book with the PDF import runs in the app on the hosting machine; attaching a PDF to a document, pictures and map images from the laptop's disk all work from the browser.
+The browser is one device, whichever of the two pages it opens: pairing it on the phone page pairs it for the GM page too, and it stays paired as long as the site's storage is kept (a private window or cleared site data counts as a new device). Two things differ from the app. The assistant's API key is kept by that browser tab only, not in the operating system's credential store: closing the tab forgets it, and you enter it again next time. Use a browser you control on a trusted network and check the [connection settings](#secure-table-connections) before entering a key. And building elements from a book with the PDF import runs in the app on the hosting machine; attaching a PDF to a document, pictures and map images from the laptop's disk all work from the browser.
 
 A GM device sees and changes everything, like your own window, so only make players you trust with the whole campaign a GM. The same six-digit code and same-network rules apply as for everyone else.
 
 ## Showing something to everyone
 
-While hosting, every element header has a **Show to players** button. Press it and every player gets a bar across the top of their screen saying what you are showing, with **Look** and **Not now**. Nothing moves until they choose, so a player halfway through reading something is not yanked away. On a private element the button reads **Share and show** and does both. The button turns green with **Showing** while it is the current one; the hosting panel names it and has **Stop showing**. A player who joins late is offered the current one on arrival. Showing the same thing again raises the bar again for anyone who waved it away.
+While hosting, choose **Show to players** on an element. Players who can see it get a prompt with **Look** and **Not now**. On a private page, check the recipients before pressing **Share and show**. This also shares the page.
+
+The active page is marked **Showing**. Choose **Stop showing** in the hosting panel to end the offer. Players who join while the offer is active can see it if they are in the audience. Showing the same page again renews the offer.
 
 ## Across devices
 
-A Windows GM with Mac or Linux players, or any other mix, is fine: the protocol is plain HTTP and the data is text and image bytes. Each side's operating system asks its own permission once: the Windows firewall for the host, and recent macOS versions ask the app for local-network access when it browses or hosts.
+Windows, macOS and Linux can share a table. Use the [address shown by the host](#secure-table-connections). Allow local-network access when prompted on the devices involved.
 
-Both sides must be on the same network without client isolation. Home routers are fine; guest and corporate networks often block device-to-device traffic, which is what the typed address is for.
+If discovery fails, try the address directly. Guest or corporate Wi-Fi with client isolation can prevent devices reaching each other even with the correct address.

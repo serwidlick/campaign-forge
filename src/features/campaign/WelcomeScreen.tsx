@@ -59,7 +59,7 @@ function initialOf(name: string): string {
  * Wide windows show two columns; narrow ones a single column in the order
  * identity, recents, join, footer.
  */
-export function WelcomeScreen() {
+export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
   const busy = useCampaignStore((s) => s.busy);
   const openCampaign = useCampaignStore((s) => s.openCampaign);
   const createCampaign = useCampaignStore((s) => s.createCampaign);
@@ -105,7 +105,7 @@ export function WelcomeScreen() {
   /**
    * Continue a campaign and host a table for it in one go: the bible screen
    * opens on the Table panel, where the join code appears as soon as the
-   * table is up. Hosting failures show there too, so this stays quiet.
+   * table is up. Backup reminders and hosting failures show there too.
    */
   async function handleContinueHosting(path: string) {
     setLanding("table");
@@ -114,7 +114,8 @@ export function WelcomeScreen() {
       setLanding(null);
       return;
     }
-    await startHosting();
+    if (useCampaignStore.getState().campaign?.path === path)
+      await startHosting();
   }
 
   /** The folder behind a recent entry moved: pick where it lives now. */
@@ -521,6 +522,7 @@ export function WelcomeScreen() {
           {/* ---- Join a table ---------------------------------------------- */}
           <section className="order-3 min-w-0 wide:col-start-1 wide:row-start-2">
             <JoinTable
+              onJoinScreen={onJoinScreen}
               title={firstRun ? "Here to play?" : "Join a table"}
               description={
                 firstRun

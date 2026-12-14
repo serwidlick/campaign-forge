@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0e0f13" />
+    <title>Campaign Forge screen</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        background: #0e0f13;
+        color: #eceef2;
+        font:
+          clamp(16px, 2.45vmin, 40px) / 1.5 system-ui,
+          sans-serif;
+        --gold: #f0b47d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body,
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      main {
+        display: grid;
+        min-height: 100vh;
+        min-height: 100dvh;
+        place-items: center;
+        padding: 5vmin;
+        background:
+          radial-gradient(ellipse at 50% 0, #d9833b11, transparent 75%),
+          radial-gradient(ellipse at 50% 50%, #1b1e26, #0e0f13);
+      }
+      #lobby {
+        width: min(100%, 26rem);
+        text-align: center;
+        color: #cfd4de;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        color: var(--gold);
+        font-size: 0.8rem;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+        margin-bottom: 1.25rem;
+      }
+      h1 {
+        margin-bottom: 0.6rem;
+        color: #fff7ee;
+        font:
+          2.3rem/1.15 Georgia,
+          serif;
+      }
+      form {
+        width: min(100%, 18rem);
+        margin: 1.7rem auto 0;
+      }
+      label {
+        display: block;
+        margin-bottom: 0.4rem;
+        font-weight: 600;
+      }
+      button,
+      input {
+        font: inherit;
+        border: 1px solid #586171;
+        border-radius: 0.55rem;
+        background: #15171d;
+        color: #eceef2;
+        padding: 0.7rem 1.5rem;
+        width: 100%;
+      }
+      input {
+        padding: 0.35em 0 0.35em 0.34em;
+        font:
+          600 2rem/1.3 ui-monospace,
+          monospace;
+        letter-spacing: 0.34em;
+        text-align: center;
+      }
+      button {
+        margin-top: 1rem;
+        width: auto;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button[type="submit"] {
+        width: 100%;
+        color: #20160d;
+        background: var(--gold);
+        border-color: var(--gold);
+      }
+      button:hover {
+        filter: brightness(1.15);
+      }
+      :focus-visible {
+        outline: 3px solid var(--gold);
+        outline-offset: 4px;
+      }
+      #error {
+        color: #ffb7ad;
+        margin-top: 1em;
+      }
+      #phrase {
+        color: var(--gold);
+        margin: 0.6em 0;
+        font:
+          2rem/1.2 Georgia,
+          serif;
+        overflow-wrap: anywhere;
+      }
+      #idle {
+        text-align: center;
+        color: #a3abba;
+      }
+      #screenName {
+        font-size: 0.85rem;
+        letter-spacing: 0.05em;
+      }
+      #display {
+        width: min(88vw, 36em);
+        color: #f8f1e6;
+        font:
+          clamp(20px, 4vmin, 90px) / 1.45 Georgia,
+          serif;
+      }
+      #display.message {
+        font-size: clamp(26px, 6.5vmin, 150px);
+        text-align: center;
+      }
+      #picture,
+      #picture img,
+      #picture canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #0e0f13;
+      }
+      #film {
+        position: fixed;
+        overflow: hidden;
+        background: #0e0f13;
+      }
+      #film video {
+        position: absolute;
+      }
+      #film:not([hidden]) + #picture,
+      #film:not([hidden]) + #picture img {
+        background: transparent;
+      }
+      #allowMedia {
+        position: fixed;
+        z-index: 3;
+        bottom: 6vh;
+        box-shadow: 0 4px 16px #0009;
+      }
+      #pointer {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: clamp(28px, 4.5vmin, 68px);
+        aspect-ratio: 1;
+        filter: drop-shadow(0 0 1px #fff) drop-shadow(0 2px 3px #0009);
+        pointer-events: none;
+        z-index: 1;
+      }
+      #pointer svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #pings,
+      #drawing,
+      #countdown {
+        position: fixed;
+        z-index: 2;
+        pointer-events: none;
+      }
+      #pings > span {
+        position: absolute;
+        width: clamp(10px, 1.55vmin, 26px);
+        aspect-ratio: 1;
+        border: 2px solid #17120b;
+        border-radius: 50%;
+        background: currentColor;
+        box-shadow: 0 0 2px #fff;
+        transform: translate(-50%, -50%);
+      }
+      #pings > span::before,
+      #pings > span::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: clamp(56px, 10vmin, 140px);
+        aspect-ratio: 1;
+        border: max(3px, 0.4vmin) solid currentColor;
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 1px #17120bcc,
+          inset 0 0 0 1px #17120bcc;
+        transform: translate(-50%, -50%);
+      }
+      #pings > span::after {
+        width: clamp(32px, 5.5vmin, 76px);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #pings > span {
+          animation: ping-fade 2s both;
+        }
+        #pings > span::before,
+        #pings > span::after {
+          animation: ping-ring 2s ease-out both;
+          animation-delay: inherit;
+        }
+      }
+      @keyframes ping-fade {
+        0%,
+        75% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+      @keyframes ping-ring {
+        0% {
+          transform: translate(-50%, -50%) scale(0.18);
+        }
+        100% {
+          transform: translate(-50%, -50%) scale(1.4);
+        }
+      }
+      #drawing svg {
+        width: 100%;
+        height: 100%;
+        filter: drop-shadow(0 1px 1px #000c);
+      }
+      #countdown {
+        left: 50%;
+        top: 3%;
+        transform: translateX(-50%);
+        padding: 0.2em 0.55em;
+        border-radius: 0.25em;
+        color: #fff6dd;
+        background: #12131aee;
+        font:
+          bold clamp(24px, 6vmin, 92px)/1.2 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      #pointer.smooth {
+        transition: transform 38ms linear;
+      }
+      #motionChoice {
+        display: flex;
+        align-items: center;
+        gap: 0.5em;
+        margin: 1em 0 0;
+        font-size: 0.85rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      #smooth {
+        width: 1.15em;
+        height: 1.15em;
+        padding: 0;
+        margin: 0;
+        accent-color: var(--gold);
+        font: inherit;
+      }
+      /* Each overflow column is one page. Let the browser wrap text and
+         keep whole lines together, including on a change to full screen. */
+      #pages {
+        height: 76vh;
+        height: 76dvh;
+        column-count: 1;
+        column-fill: auto;
+        column-gap: 0;
+        overflow: hidden;
+      }
+      #pages > * {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      #display.single #pages {
+        height: auto;
+      }
+      h2 {
+        font:
+          1.42em/1.15 Georgia,
+          serif;
+        color: var(--gold);
+        margin-bottom: 0.55em;
+      }
+      #count {
+        position: fixed;
+        inset: auto 0 4vh;
+        text-align: center;
+        font:
+          500 1rem system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--gold);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="lobby">
+        <div class="brand">
+          <svg
+            width="2.3em"
+            height="2.3em"
+            viewBox="0 0 40 40"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            aria-hidden="true"
+          >
+            <path
+              d="M20 2 36 11v18L20 38 4 29V11Z M4 11l16 5 16-5 M20 16v22 M4 29 20 2l16 27Z"
+            />
+          </svg>
+          Campaign Forge
+        </div>
+        <div id="join">
+          <h1>Connect this screen</h1>
+          <p>Ask the GM to open screen pairing at the table.</p>
+          <form autocomplete="off">
+            <label for="code">Room code</label>
+            <input
+              id="code"
+              type="text"
+              inputmode="numeric"
+              placeholder="000000"
+              pattern="[0-9]{6}"
+              maxlength="6"
+              required
+            />
+            <p id="error" role="alert" hidden></p>
+            <label id="motionChoice" hidden>
+              <input id="smooth" type="checkbox" />
+              Smooth live movement
+            </label>
+            <button type="submit">Connect</button>
+          </form>
+        </div>
+        <div id="status" role="status" hidden>
+          <h1 id="heading"></h1>
+          <p id="phrase" hidden></p>
+          <p id="hint"></p>
+          <button id="back" hidden>Back to room code</button>
+        </div>
+      </section>
+      <section id="idle" hidden>
+        <p id="screenName"></p>
+        <p id="soundStatus" role="status" hidden></p>
+        <button id="enableSound" hidden>Enable sound</button>
+        <button id="expand" hidden>Full screen</button>
+      </section>
+      <article id="display" hidden>
+        <div id="pages">
+          <h2 id="title" dir="auto"></h2>
+          <p id="text" dir="auto"></p>
+        </div>
+        <div id="count"></div>
+      </article>
+      <div id="film" aria-hidden="true" hidden></div>
+      <div id="picture" hidden></div>
+      <button id="allowMedia" hidden>Enable scene sound</button>
+      <div id="pointer" aria-hidden="true" hidden>
+        <svg
+          viewBox="0 0 32 32"
+          fill="currentColor"
+          stroke="#17120b"
+          stroke-width="2"
+          stroke-linejoin="round"
+        >
+          <path d="M2 2 26 17 16 18 21 27 15 30 10 20 3 27Z" />
+        </svg>
+      </div>
+      <div id="pings" aria-hidden="true" hidden></div>
+      <div id="drawing" aria-hidden="true" hidden>
+        <svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
+          <polyline
+            id="stroke"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="5"
+            vector-effect="non-scaling-stroke"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></polyline>
+        </svg>
+      </div>
+      <div id="countdown" hidden></div>
+    </main>
+    <!-- screen-receiver -->
+  </body>
+</html>

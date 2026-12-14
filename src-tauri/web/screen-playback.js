@@ -1,0 +1,676 @@
+import { fragmentQueue, openStream } from "./screen-media-stream.js";
+
+// The host owns the transport timeline. Polls and picture redraws are not
+// clock ticks and do not themselves start, seek or restart a track.
+export function trackPosition(program, track, now) {
+  const rate = track.rate ?? 1;
+  // Speaker calibration applies to the separate soundtrack. The picture
+  // stays on the group clock, including any authored delay for this clip.
+  const speakerDelay = track.video ? 0 : (program.delayMs ?? 0);
+  const delay = speakerDelay + (track.delayMs ?? 0);
+  const manual = track.manual && track.triggerMs == null;
+  const clock = program.paused ? program.startMs : now;
+  const elapsed = manual
+    ? 0
+    : track.triggerMs != null
+      ? clock - track.triggerMs
+      : program.positionMs + (clock - program.startMs);
+  const offset = track.offsetMs ?? 0;
+  let at = Math.max(0, (elapsed - delay) * rate + offset);
+  const loopEnd = track.loopEndMs ?? track.durationMs;
+  const loopStart = track.loopStartMs ?? 0;
+  if (track.loop && at >= loopEnd && loopStart < loopEnd)
+    at = loopStart + ((at - loopEnd) % (loopEnd - loopStart));
+  // Loop, end actions and fades belong to the shared selection. Only the
+  // decoder's seek position is limited to the samples in this track.
+  const position = at;
+  const finished = !manual && at >= track.durationMs;
+  const video = track.video;
+  if (video && (manual || (finished && video.end === "poster")))
+    at = video.posterMs;
+  const last = track.lastSampleMs;
+  const known = Number.isSafeInteger(last) && last >= 0;
+  const limit = known
+    ? Math.min(last, track.durationMs - 1)
+    : track.durationMs - 20;
+  at = Math.min(at, Math.max(0, limit));
+  const waiting =
+    !manual && !program.paused && (elapsed < delay || now < program.startMs);
+  const playing = !program.paused && !finished && !manual && !waiting;
+  // A seek into the silent tail must not replay the final AAC packet.
+  const audioEnded =
+    !video &&
+    known &&
+    Number.isSafeInteger(track.mediaEndMs) &&
+    track.mediaEndMs > last &&
+    position >= track.mediaEndMs;
+  let gain = 1;
+  if (track.fadeInMs)
+    gain = Math.min(gain, Math.max(0, elapsed - delay) / track.fadeInMs);
+  if (track.fadeOutMs && !track.loop)
+    gain = Math.min(
+      gain,
+      Math.max(0, track.durationMs - position) / rate / track.fadeOutMs,
+    );
+  return {
+    at,
+    playing,
+    waiting,
+    finished,
+    // Keep the final picture still if the soundtrack outlasts the video.
+    holdFrame: !!video && known && at === limit,
+    audioEnded,
+    manual,
+    gain,
+    hidden: finished && video?.end === "blank",
+  };
+}
+
+function clampVolume(v) {
+  return Math.min(1, Math.max(0, v));
+}
+
+// Keep volume and pan downstream of the decoder. A silent preflight tests
+// autoplay permission without playing future cues into the room.
+function output(player, context) {
+  if (!context)
+    return {
+      mix(level) {
+        player.volume = clampVolume(level);
+      },
+      close() {},
+    };
+  const gain = context.createGain();
+  gain.gain.value = 0;
+  const source = context.createMediaElementSource(player);
+  const pan = context.createStereoPanner?.();
+  if (pan) source.connect(pan).connect(gain);
+  else source.connect(gain);
+  gain.connect(context.destination);
+  player.volume = 1;
+  return {
+    mix(level, position) {
+      const at = context.currentTime;
+      if (pan) pan.pan.setTargetAtTime(position ?? 0, at, 0.01);
+      gain.gain.setTargetAtTime(clampVolume(level), at, 0.01);
+    },
+    close() {
+      gain.disconnect();
+      pan?.disconnect();
+      source.disconnect();
+    },
+  };
+}
+
+function createChannel(window, program, track, load, context, fail) {
+  const video = track.kind === "video";
+  const playbackId = program.id;
+  const trackId = track.id;
+  const stream = openStream(
+    window,
+    track,
+    (index, signal) => load({ playbackId, trackId, index }, signal),
+    fail,
+  );
+  const { player } = stream;
+  let mixer;
+  try {
+    if (!video) mixer = output(player, context);
+  } catch (error) {
+    stream.close();
+    throw error;
+  }
+  let checked = video,
+    blocked = false,
+    closed = false,
+    starting = false;
+  let requestedSeek, lastPosition, previousGain, previousPan, previousStart;
+  function play(probe) {
+    if (closed || starting) return;
+    starting = true;
+    player
+      .play()
+      .then(() => {
+        if (closed) return;
+        if (probe) {
+          player.pause();
+          player.currentTime = lastPosition / 1000;
+        }
+        checked = true;
+        blocked = false;
+      })
+      .catch((error) => {
+        if (closed || error.name === "AbortError") return;
+        if (error.name === "NotAllowedError") blocked = true;
+        else fail();
+      })
+      .finally(() => {
+        starting = false;
+      });
+  }
+  return {
+    player,
+    video,
+    freeze() {
+      closed = true;
+      stream.freeze();
+    },
+    unlock() {
+      if (blocked) {
+        blocked = false;
+        checked = false;
+        mixer?.mix(0);
+        previousGain = undefined;
+        play(true);
+      }
+    },
+    tick(program, track, now, pending, transition) {
+      const cursor = trackPosition(
+        program,
+        track,
+        pending ? program.startMs : now,
+      );
+      // There is no packet to seek to in a silent tail. A new decoder
+      // still needs its muted autoplay probe, which can use the start.
+      const silentTail = cursor.audioEnded && checked;
+      const at = cursor.audioEnded && !checked ? 0 : cursor.at;
+      const start = track.triggerMs ?? program.startMs;
+      const jump =
+        lastPosition == null ||
+        start !== previousStart ||
+        at < lastPosition - 25 ||
+        at - lastPosition > 500;
+      lastPosition = at;
+      previousStart = start;
+      if (!silentTail) stream.seek(at, track);
+      if (track.video) player.hidden = !!cursor.hidden;
+      if (blocked) return "blocked";
+      // A new seek can cancel the fragment needed by a previous one. In
+      // that case the decoder will never finish the old seek on its own.
+      const drift = at - player.currentTime * 1000;
+      const playing =
+        !pending && cursor.playing && !cursor.holdFrame && !cursor.audioEnded;
+      // A seek may take several ticks to decode. Quiet and pause the old
+      // position immediately, including during that buffering interval.
+      if (!playing && checked && !player.paused) player.pause();
+      if (mixer) {
+        const gain =
+          !playing || !checked || track.muted || program.stopped
+            ? 0
+            : program.volume * track.level * cursor.gain * transition;
+        if (gain !== previousGain || track.pan !== previousPan) {
+          mixer.mix(gain, track.pan);
+          previousGain = gain;
+          previousPan = track.pan;
+        }
+      }
+      if (silentTail) {
+        if (pending) return "ready";
+        if (program.paused) return "paused";
+        return cursor.finished ? "finished" : "playing";
+      }
+      // Freeze a frame that's already visible without decoding its entire
+      // keyframe group again. A real jump still needs to land on it.
+      const onFinalFrame =
+        cursor.holdFrame &&
+        drift <= 1 &&
+        player.currentTime * 1000 < track.mediaEndMs;
+      const seekFinalFrame =
+        cursor.holdFrame &&
+        !onFinalFrame &&
+        requestedSeek !== at &&
+        Math.abs(drift) > 1;
+      const outOfSync =
+        Math.abs(drift) > (jump || !playing ? 25 : 180) &&
+        (jump || requestedSeek == null || Math.abs(requestedSeek - at) > 100);
+      if (
+        player.readyState >= 1 &&
+        (jump || (!player.seeking && !starting)) &&
+        (seekFinalFrame || (!onFinalFrame && outOfSync))
+      ) {
+        requestedSeek = at;
+        player.currentTime = at / 1000;
+      }
+      // A MIME probe only admits a proposal. Wait for current data and
+      // valid video dimensions before the host can commit the switch.
+      if (
+        player.readyState < 2 ||
+        player.seeking ||
+        (video && !(player.videoWidth > 0 && player.videoHeight > 0))
+      )
+        return "buffering";
+      if (!checked) {
+        if (context && context.state !== "running") {
+          blocked = true;
+          return "blocked";
+        }
+        play(true);
+        return "buffering";
+      }
+      if (pending) return "ready";
+      if (!playing) {
+        if (program.paused) return "paused";
+        if (cursor.playing) return "playing";
+        return cursor.finished ? "finished" : "ready";
+      }
+      // Correct small drift gradually, reserving visible seeks for large
+      // offsets and explicit jumps. Bounded corrections avoid pitch wobble.
+      const adjust = Math.abs(drift) > 25 ? Math.sign(drift) * 0.025 : 0;
+      const speed = (track.rate ?? 1) * (1 + adjust);
+      if (Math.abs(player.playbackRate - speed) > 0.001)
+        player.playbackRate = speed;
+      if (player.paused && !starting) play(false);
+      return starting || player.readyState < 3 ? "buffering" : "playing";
+    },
+    close() {
+      closed = true;
+      mixer?.close();
+      stream.close();
+    },
+  };
+}
+
+function mixStatus(statuses, program, priming) {
+  if (statuses.includes("blocked")) return "blocked";
+  if (statuses.includes("buffering")) return "buffering";
+  if (priming) return "ready";
+  if (statuses.includes("playing")) return "playing";
+  if (program.stopped && !statuses.length) return "stopped";
+  if (program.paused) return "paused";
+  // A delayed or manual cue is primed, not stuck on its download.
+  if (statuses.includes("ready")) return "ready";
+  return "finished";
+}
+
+export function createPlayback(window, post) {
+  const { document, performance, MediaSource, URL } = window;
+  const now = () => performance.now();
+  const film = document.getElementById("film");
+  const enable = document.getElementById("allowMedia");
+  const supported = (type) =>
+    !!(URL?.createObjectURL && MediaSource?.isTypeSupported?.(type));
+  const audio = supported('audio/mp4; codecs="mp4a.40.2"');
+  // The original wire flag means Baseline level 4.0, including for older
+  // hosts. Never infer support for one profile from the other.
+  const video = supported('video/mp4; codecs="avc1.42C028"');
+  const avcMain31 = supported('video/mp4; codecs="avc1.4D401F"');
+  const avcHigh40 = supported('video/mp4; codecs="avc1.640028"');
+  let context, token, current, pending, tail, visible, canvas, held;
+  let needsGesture = false;
+  let clock = 0,
+    bestRoundTrip = Infinity,
+    measuredAt = 0;
+  let tickTimer,
+    expiryTimer,
+    deadline = 0;
+
+  const queue = fragmentQueue(window, post, (remote, sent, received) => {
+    const roundTrip = received - sent;
+    if (roundTrip <= bestRoundTrip || received - measuredAt > 30000) {
+      bestRoundTrip = roundTrip;
+      measuredAt = received;
+      clock = remote - (received + sent) / 2;
+    }
+  });
+  const hostNow = () => now() + clock;
+
+  // Keep only the already visible frame under the old picture's lease.
+  // No further fragments, audio or playback callbacks from this channel.
+  function holdVideo(deck, remaining) {
+    if (!visible || visible.hidden || remaining <= 0) return;
+    for (const [id, channel] of deck.channels) {
+      if (channel.player !== visible) continue;
+      deck.channels.delete(id);
+      channel.freeze();
+      held = {
+        id: deck.program.id,
+        channel,
+        timer: window.setTimeout(hideVideo, remaining),
+      };
+      return;
+    }
+  }
+  function releaseHold() {
+    if (!held) return;
+    window.clearTimeout(held.timer);
+    held.channel.close();
+    held = undefined;
+  }
+  function hideVideo() {
+    releaseHold();
+    if (visible) film.replaceChildren();
+    film.hidden = true;
+    visible = null;
+  }
+  function positionVideo() {
+    if (!visible || !canvas) return;
+    const [width, height] = canvas;
+    const scale = Math.min(
+      window.innerWidth / width,
+      window.innerHeight / height,
+    );
+    Object.assign(film.style, {
+      width: width * scale + "px",
+      height: height * scale + "px",
+      left: (window.innerWidth - width * scale) / 2 + "px",
+      top: (window.innerHeight - height * scale) / 2 + "px",
+    });
+  }
+  function showVideo(deck) {
+    const track = deck?.program.tracks.find((t) => t.kind === "video");
+    const player = track && deck.channels.get(track.id)?.player;
+    if (!player || !track.video || !deck.painted) return hideVideo();
+    const {
+      rect: [x, y, w, h],
+      fit,
+    } = track.video;
+    Object.assign(player.style, {
+      left: x * 100 + "%",
+      top: y * 100 + "%",
+      width: w * 100 + "%",
+      height: h * 100 + "%",
+      objectFit: fit,
+    });
+    if (player !== visible) {
+      film.replaceChildren(player);
+      releaseHold();
+      visible = player;
+    }
+    film.hidden = false;
+    positionVideo();
+  }
+
+  function close(deck, status) {
+    if (!deck) return;
+    if (deck === current && held && status) hideVideo();
+    for (const channel of deck.channels.values()) {
+      if (channel.player === visible) hideVideo();
+      channel.close();
+    }
+    deck.channels.clear();
+    deck.status = status;
+    deck.ended = true;
+  }
+  function receive(deck, program) {
+    if (!program) {
+      close(deck);
+      return;
+    }
+    if (deck?.program.id === program.id) {
+      if (
+        deck.program.seq > program.seq ||
+        (deck.ended && deck.program.seq === program.seq)
+      )
+        return deck;
+    } else {
+      close(deck);
+      deck = undefined;
+    }
+    if (!deck || deck.ended)
+      deck = { channels: new Map(), status: "buffering", painted: false };
+    // Keep the current timeline running until a coordinated transport
+    // change. A stop or lost permission always takes effect immediately.
+    if (
+      (program.stopped && !deck.program?.stopped) ||
+      program.startMs <= hostNow()
+    )
+      deck.previous = undefined;
+    else if (deck.painted && deck.program.startMs !== program.startMs)
+      deck.previous ??= deck.program;
+    deck.program = program;
+    try {
+      const tracks = program.tracks;
+      if (tracks.length > 32) throw new Error("Too many simultaneous tracks");
+      for (const [id, channel] of deck.channels) {
+        if (
+          !tracks.some((t) => t.id === id) ||
+          (program.stopped && !channel.video)
+        ) {
+          channel.close();
+          deck.channels.delete(id);
+        }
+      }
+      for (const track of tracks) {
+        if (
+          deck.channels.has(track.id) ||
+          (program.stopped && track.kind !== "video")
+        )
+          continue;
+        if (
+          !track.times?.length ||
+          !supported(track.mime) ||
+          !(track.durationMs > 0)
+        )
+          throw new Error("Unsupported playback track");
+        const key = token;
+        deck.channels.set(
+          track.id,
+          createChannel(
+            window,
+            program,
+            track,
+            (body, signal) => queue(key, body, signal),
+            context,
+            () => close(deck, "failed"),
+          ),
+        );
+      }
+    } catch {
+      close(deck, "failed");
+    }
+    return deck;
+  }
+
+  function update(deck, silent, gain) {
+    if (!deck || deck.ended) return;
+    const statuses = [];
+    try {
+      const time = hostNow();
+      if (time >= deck.program.startMs) deck.previous = undefined;
+      const program = deck.previous ?? deck.program;
+      for (const track of program.tracks) {
+        const channel = deck.channels.get(track.id);
+        if (channel)
+          statuses.push(channel.tick(program, track, time, silent, gain));
+      }
+      if (deck.ended) return;
+      deck.status = mixStatus(statuses, program, silent);
+    } catch {
+      close(deck, "failed");
+    }
+  }
+  function stopTimers() {
+    window.clearTimeout(tickTimer);
+    window.clearTimeout(expiryTimer);
+  }
+  function interrupt() {
+    stopTimers();
+    close(pending, "interrupted");
+    close(current, "interrupted");
+    close(tail);
+    tail = undefined;
+    needsGesture = false;
+    enable.hidden = true;
+    hideVideo();
+  }
+  function tick() {
+    if (document.hidden || now() >= deadline) return interrupt();
+    const program = current?.program;
+    const age = program ? hostNow() - current.fadeStart : 0;
+    const progress =
+      tail && program?.crossfadeMs ? clampVolume(age / program.crossfadeMs) : 1;
+    if (tail && (progress >= 1 || current?.ended)) {
+      close(tail);
+      tail = undefined;
+    }
+    update(tail, false, 1 - progress);
+    update(current, !current?.painted, progress);
+    update(pending, true, 0);
+    const blocked = [pending, current].some((d) => d?.status === "blocked");
+    if (blocked) needsGesture = true;
+    if (needsGesture && enable.hidden) {
+      enable.hidden = false;
+      enable.focus();
+    } else if (!needsGesture) enable.hidden = true;
+    tickTimer = window.setTimeout(tick, 40);
+  }
+
+  // Pairing is a direct gesture in both entry points. Some TVs require
+  // another gesture when the first actual audio source arrives.
+  function unlock() {
+    if (!audio) return;
+    needsGesture = false;
+    enable.hidden = true;
+    try {
+      if (!context && window.AudioContext) context = new window.AudioContext();
+      if (context?.state === "suspended") void context.resume().catch(() => {});
+    } catch {
+      /* Ordinary HTML media still has volume control. */
+    }
+    for (const deck of [pending, current])
+      for (const channel of deck?.channels.values() ?? []) channel.unlock();
+  }
+  enable.addEventListener("click", unlock);
+  function reset() {
+    interrupt();
+    current = pending = undefined;
+    token = undefined;
+    bestRoundTrip = Infinity;
+    canvas = null;
+    if (context) void context.close().catch(() => {});
+    context = undefined;
+  }
+  function receipt(deck) {
+    if (deck)
+      return {
+        id: deck.program.id,
+        seq: deck.program.seq,
+        status: deck.status,
+      };
+  }
+  return {
+    unlock,
+    interrupt,
+    reset,
+    dispose() {
+      reset();
+      enable.removeEventListener("click", unlock);
+    },
+    report() {
+      if (!audio && !video && !avcMain31 && !avcHigh40) return undefined;
+      return {
+        audio,
+        video,
+        ...(avcMain31 && { avcMain31 }),
+        ...(avcHigh40 && { avcHigh40 }),
+        reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
+          ?.matches,
+        current: receipt(current),
+        pending: receipt(pending),
+      };
+    },
+    sync(data, credential, until) {
+      if (data.state === "pointer") return;
+      const state = data.playback;
+      stopTimers();
+      if (!state || !(state.pending || state.current)) {
+        close(current);
+        close(pending);
+        close(tail);
+        current = pending = tail = undefined;
+        // A blocked proposal is cancelled by the host. Leave a way to
+        // grant permission for the GM's next attempt without replaying it.
+        enable.hidden = !needsGesture;
+        hideVideo();
+        return;
+      }
+      if (
+        !Number.isSafeInteger(state.nowMs) ||
+        document.hidden ||
+        now() >= until
+      )
+        return interrupt();
+      const remaining = deadline - now();
+      const switching = state.current?.id !== current?.program.id;
+      const allowHold =
+        data.state === "present" && state.current && token === credential;
+      if (held && (!allowHold || switching || held.id !== state.holdVideoId))
+        hideVideo();
+      if (
+        switching &&
+        allowHold &&
+        current?.painted &&
+        current.program.id === state.holdVideoId &&
+        pending?.program.id === state.current.id &&
+        pending.status === "ready"
+      )
+        holdVideo(current, remaining);
+      deadline = until;
+      token = credential;
+      if (bestRoundTrip === Infinity) clock = state.nowMs - now();
+      if (
+        !state.tailId ||
+        state.tailId !== tail?.program.id ||
+        state.current?.stopped
+      ) {
+        close(tail);
+        tail = undefined;
+      }
+      if (switching) {
+        if (
+          current &&
+          state.tailId === current.program.id &&
+          !state.current?.stopped
+        ) {
+          close(tail);
+          tail = current;
+          for (const [id, channel] of tail.channels) {
+            if (channel.video) {
+              channel.close();
+              tail.channels.delete(id);
+            }
+          }
+        } else close(current);
+        current = undefined;
+        if (pending && pending.program.id === state.current?.id) {
+          current = pending;
+          pending = undefined;
+        }
+      }
+      current = receive(current, state.current);
+      if (current) current.fadeStart ??= current.program.startMs;
+      pending = receive(pending, state.pending);
+      if (current?.painted) showVideo(current);
+      else if (!held || current?.ended) hideVideo();
+      expiryTimer = window.setTimeout(interrupt, Math.max(0, deadline - now()));
+      tick();
+    },
+    async beforePaint(signal) {
+      if (!current || current.painted || current.ended) return;
+      const delay = Math.min(500, current.program.startMs - hostNow());
+      if (delay <= 0) return;
+      await new Promise((resolve) => {
+        const timer = window.setTimeout(resolve, delay);
+        signal.addEventListener(
+          "abort",
+          () => {
+            window.clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    },
+    paint(image) {
+      canvas = [image.naturalWidth, image.naturalHeight];
+      if (current && !current.ended) {
+        current.painted = true;
+        showVideo(current);
+        window.clearTimeout(tickTimer);
+        tick();
+      }
+    },
+    resize: positionVideo,
+    hasVideo: () => !!visible,
+  };
+}

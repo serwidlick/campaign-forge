@@ -1,0 +1,620 @@
+import React from "react";
+import "@/index.css";
+import { createRoot } from "react-dom/client";
+import click from "../../src-tauri/web/click.mp3?inline";
+
+import { useCampaignStore } from "@/stores/campaign-store";
+import { ScenesPanel } from "@/features/scenes/ScenesPanel";
+import { MediaButton } from "@/features/scenes/MediaJobStatus";
+import { handleWindowClose } from "@/lib/window-close";
+import { SceneScreens } from "@/features/scenes/screen-context";
+import { createScreenController } from "@/features/table/screen-controller";
+import { NowPlaying } from "@/features/table/NowPlaying";
+import { newScene, newItem } from "@/features/scenes/model";
+const root = document.getElementById("board");
+const board = createRoot(root);
+
+const params = new URLSearchParams(location.search);
+let pixels =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+const fog = params.has("fog");
+if (fog) {
+  const art = document.createElement("canvas");
+  art.width = 500;
+  art.height = 250;
+  const ctx = art.getContext("2d");
+  ctx.fillStyle = "#00ff00";
+  ctx.fillRect(0, 0, 250, 250);
+  // A partially transparent strip shows if No fog composites the original
+  // twice on top of the already revealed pixels.
+  ctx.clearRect(0, 0, 250, 80);
+  ctx.fillStyle = "rgba(0, 255, 0, 0.5)";
+  ctx.fillRect(0, 0, 250, 80);
+  ctx.fillStyle = "#ff0000";
+  ctx.fillRect(250, 0, 250, 250);
+  const original = atob(art.toDataURL().split(",")[1]);
+  window.assetReads = [];
+  window.readAsset = (path) => {
+    window.assetReads.push(path);
+    return Uint8Array.from(original, (c) => c.charCodeAt(0)).buffer;
+  };
+  // The host only returns the masked PNG for layers, thumbnails and previews.
+  ctx.fillStyle = "#101218";
+  ctx.fillRect(250, 0, 250, 250);
+  pixels = art.toDataURL().split(",")[1];
+}
+const road = {
+  ...newScene("blank", "Hill road"),
+  id: "road",
+  revision: "saved",
+  items: [{ ...newItem("text"), text: "Old road" }],
+};
+if (params.has("liveMap")) road.items = [newItem("map", "map")];
+const ferry = {
+  ...newScene("blank", "Last ferry"),
+  id: "ferry",
+  revision: "second",
+  items: [
+    { ...newItem("text", undefined, [0.1, 0.1, 0.5, 0.5]), text: "The ferry" },
+  ],
+};
+if (params.has("picture")) {
+  window.pictureList = [
+    { id: "pic", name: "Picture", revision: "original", approved: true },
+  ];
+  ferry.items = [newItem("image", "pic")];
+}
+if (params.has("media")) {
+  window.closeWithMedia = async () => {
+    let prevented = false;
+    await handleWindowClose({
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    return !prevented;
+  };
+  window.showCampaign = () =>
+    board.render(
+      <MediaButton open={() => board.render(<ScenesPanel openMedia />)} />,
+    );
+  const clip = (name) => ({
+    id: name.split(".")[0],
+    name,
+    revision: "original",
+    extension: name.split(".").pop(),
+    codec: name.endsWith(".mp4") ? "H.264 + AAC" : "MP3",
+    audioTracks: name.endsWith(".mp4") ? 2 : 1,
+    durationMs: name === "three-hours.mp4" ? 10_800_000 : 960,
+    size: 11520,
+    status: "ready",
+  });
+  const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
+  window.pickedFiles = [];
+  window.imports = [];
+  window.preparations = [];
+  window.youtubeRequests = [];
+  // Use the bundled click for playback. Video tests cover controls only.
+  window.mediaUrl = (path, scheme) => {
+    if (scheme !== "sceneclip" || !path.startsWith("fixture."))
+      throw Error("Unexpected media URL");
+    return click;
+  };
+  let pending;
+  window.mediaCommand = async (command, args) => {
+    if (command === "cancel_scene_import") {
+      if (pending?.job === args.job) {
+        if (window.delayCancel)
+          await new Promise((resolve) => {
+            window.finishCancel = resolve;
+          });
+        pending.reject(Error("Cancelled"));
+        pending = undefined;
+      }
+      return;
+    }
+    if (args.campaignId !== "fixture") throw Error("Wrong campaign");
+    if (command === "prepare_scene_clip") {
+      window.preparations.push(args.request);
+      const { id, revision, startMs, endMs, audioTrack } = args.request;
+      const clip = clips.find((c) => c.id === id && c.revision === revision);
+      if (!clip) throw Error("Stale clip");
+      if (clip.durationMs === 10_800_000 || window.holdPreparation) {
+        await new Promise((resolve, reject) => {
+          pending = { job: args.job, reject };
+          window.finishPreparation = resolve;
+          window.preparationProgress = (n) => args.progress.onmessage(n);
+        });
+        pending = undefined;
+      }
+      const cut = {
+        id: crypto.randomUUID(),
+        revision: crypto.randomUUID(),
+        startMs,
+        endMs,
+        approved: true,
+        audioTrack,
+        video: clip.extension === "mp4",
+        ...(args.request.allowRemux && {
+          videoCodec: "avc1.640028",
+          remuxedVideo: true,
+          ...(audioTrack === 0 && { remuxedAudio: true }),
+        }),
+        status: "ready",
+        size: 12345,
+      };
+      (clip.cuts ??= []).push(cut);
+      return cut;
+    }
+    if (command === "approve_scene_cut" || command === "remove_scene_cut") {
+      const clip = clips.find((c) => c.id === args.id);
+      const cut = clip?.cuts?.find(
+        (c) => c.id === args.cutId && c.revision === args.revision,
+      );
+      if (!cut) throw Error("Stale copy");
+      if (command === "approve_scene_cut") {
+        cut.approved = args.approved;
+        cut.revision = crypto.randomUUID();
+      } else {
+        clip.cuts = clip.cuts.filter((c) => c.id !== cut.id);
+      }
+      return;
+    }
+    if (command === "remove_scene_clip") {
+      const index = clips.findIndex(
+        (c) => c.id === args.id && c.revision === args.revision,
+      );
+      if (index === -1) throw Error("Stale delete");
+      clips.splice(index, 1);
+      return;
+    }
+    let name;
+    if (command === "import_youtube_media") {
+      window.youtubeRequests.push(args.request);
+      name = window.youtubeFile;
+    } else if (command === "import_scene_media") {
+      name = args.path.split(/[\\/]/).pop();
+    } else throw Error(command);
+    window.imports.push(name);
+    if (name === "three-hours.mp4") {
+      await new Promise((resolve, reject) => {
+        pending = { job: args.job, reject };
+        window.finishImport = resolve;
+        window.importProgress = (n) => args.progress.onmessage(n);
+        window.importProgress(20);
+      });
+      pending = undefined;
+    }
+    if (name === "delayed.mp4")
+      await new Promise((resolve) => (window.registerImport = resolve));
+    if (name === "slow.mp4" || name === "delayed.mp4")
+      return new Promise((_, reject) => {
+        pending = { job: args.job, reject };
+        window.importProgress = (value) => args.progress.onmessage(value);
+        if (name === "delayed.mp4") window.importProgress(1);
+        else window.importProgress(args.request ? 3 : 45);
+      });
+    args.progress.onmessage(45);
+    if (name === "broken.mp4") throw Error("Unsupported codec");
+    const existing = clips.find((c) => c.name === name);
+    if (args.relinkId) {
+      if (existing?.id !== args.relinkId) throw Error("Original required");
+      existing.status = "ready";
+      existing.revision = "relinked";
+    } else if (existing) return { id: existing.id, duplicate: true };
+    else clips.push(clip(name));
+    if (name === "committed.mp4")
+      await new Promise((resolve) => {
+        window.finishImport = resolve;
+        args.progress.onmessage(99);
+      });
+    return { id: existing?.id ?? clips.at(-1).id, duplicate: false };
+  };
+}
+const split = {
+  ...newScene("side", "Map and guide"),
+  id: "split",
+  revision: "third",
+};
+if (params.has("limit")) {
+  for (let i = 0; i < 14; i++)
+    split.items.push({ ...newItem("text"), hidden: true, text: "Hidden " + i });
+}
+const scenes = [road, ferry, split];
+if (params.has("library")) {
+  for (let i = 0; i < 100; i++)
+    scenes.push({ ...road, id: "extra-" + i, name: "Road stop " + i });
+}
+window.thumbnails = { active: 0, total: 0, peak: 0, ids: [] };
+const records = (window.playlists = []);
+window.sessionFile = {
+  id: "crossing",
+  type: "session",
+  name: "The crossing",
+  version: "original",
+  updatedAt: "rev1",
+  beats: [{ title: "Departure", notes: "Private session field" }],
+};
+useCampaignStore.setState({
+  campaign: { id: "fixture" },
+  elements: [
+    {
+      id: "map",
+      name: "The coast",
+      shared: !fog,
+      type: "map",
+      image: "map.png",
+      width: 500,
+      height: fog ? 250 : 500,
+      ...(fog && {
+        fog: {
+          version: 1,
+          published: true,
+          imageDigest: "b".repeat(64),
+          revealed: [
+            {
+              outer: [
+                [0, 0],
+                [250, 0],
+                [250, 250],
+                [0, 250],
+              ],
+            },
+          ],
+        },
+      }),
+      links: [],
+      updatedAt: "rev1",
+    },
+    {
+      id: "npc",
+      name: "Guide",
+      shared: true,
+      type: "character",
+      portrait: "guide.png",
+      links: [],
+      updatedAt: "rev1",
+    },
+    window.sessionFile,
+  ],
+});
+const initial = params.has("template")
+  ? split
+  : params.has("drag")
+    ? ferry
+    : road;
+const frame = () => ({ data: pixels, wholeBody: false, proof: "reviewed" });
+window.actions = [];
+window.mapReads = 0;
+window.project = async (input) => {
+  if (input.action === "list") {
+    if (window.holdList) {
+      window.holdList = false;
+      await new Promise((resolve) => (window.finishList = resolve));
+    }
+    return structuredClone({
+      sceneVersion: params.has("media") ? 3 : 2,
+      mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
+      scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
+      media: window.pictureList ?? [],
+      clips: window.clips,
+      records,
+      trash: [],
+    });
+  }
+  if (input.action === "saveBeatIds") {
+    if (window.beatFailure) throw Error("Session was edited elsewhere");
+    if (input.baseVersion !== window.sessionFile.version)
+      throw Error("Session revision is missing");
+    const saved = structuredClone(window.sessionFile);
+    saved.beats[0].id = "stable";
+    saved.version = "new";
+    window.sessionFile = saved;
+    return saved;
+  }
+  if (input.action === "saveRecord" || input.action === "save") {
+    const data = input.scene ?? input.record;
+    const items = input.scene ? scenes : records;
+    const saved = {
+      ...data,
+      id: data.id || crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+    };
+    const index = items.findIndex((r) => r.id === saved.id);
+    items.splice(
+      index === -1 ? items.length : index,
+      index === -1 ? 0 : 1,
+      saved,
+    );
+    if (input.scene) window.lastSavedScene = saved;
+    // Native command replies are independent of future file changes.
+    return structuredClone(saved);
+  }
+  if (input.action === "checkLayer") {
+    if (window.artChanged) throw Error("This source is no longer available.");
+    return { wholeBody: false };
+  }
+  if (input.action === "cameraRevision")
+    return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
+  if (input.action === "layer" && fog && input.item.kind === "map")
+    return { data: pixels, mime: "image/png", width: 500, height: 250 };
+  if (
+    input.action === "layer" &&
+    params.has("details") &&
+    input.item.kind === "map"
+  ) {
+    window.mapReads++;
+    const strokes = [
+      [
+        { x: 0, y: 20 },
+        { x: 500, y: 20 },
+      ],
+      [
+        { x: 500, y: 200 },
+        { x: 80, y: 200 },
+      ],
+    ];
+    return {
+      data: pixels,
+      mime: "image/png",
+      width: 500,
+      height: 250,
+      annotations: {
+        pins: [{ x: 350, y: 130, label: "Harbour", color: "#fbbf24" }],
+        routes: [{ points: strokes.flat(), strokes, color: "#7dd3fc" }],
+        territories: [
+          {
+            points: [
+              { x: 0, y: 80 },
+              { x: 200, y: 80 },
+              { x: 200, y: 160 },
+              { x: 0, y: 160 },
+            ],
+            strokes: [
+              [
+                { x: 0, y: 80 },
+                { x: 200, y: 80 },
+                { x: 200, y: 160 },
+                { x: 0, y: 160 },
+              ],
+            ],
+            label: "Forest",
+            caption: "FOREST",
+            color: "#6fcf8a",
+            x: 100,
+            y: 120,
+          },
+        ],
+      },
+      navigation: { "route:0": { label: "Coast road" } },
+      hiddenMarks: window.sharedAll
+        ? undefined
+        : {
+            unshared: { route: 1, territory: 2 },
+            link: { pin: 1 },
+            fog: { route: 1 },
+          },
+    };
+  }
+  if (input.action === "layer")
+    return { data: pixels, mime: "image/png", width: 1, height: 1 };
+  if (input.action === "layerFont") throw Error("use fallback");
+  if (input.action === "thumbnail") {
+    const stats = window.thumbnails;
+    stats.total++;
+    stats.ids.push(input.id);
+    stats.peak = Math.max(stats.peak, ++stats.active);
+    try {
+      if (window.revoke) throw Error("Source removed");
+      if (window.holdThumbnail)
+        await new Promise((resolve) => (window.finishThumbnail = resolve));
+      return frame();
+    } finally {
+      stats.active--;
+    }
+  }
+  if (input.action === "render") return frame();
+  throw Error(input.action);
+};
+let seats = Array.from(
+  { length: Number(params.get("count")) || 2 },
+  (_, index) => index + 1,
+).map((target) => ({
+  target,
+  tableMarks: true,
+  fades: true,
+  ...(params.has("media") && {
+    mediaCapabilities: { audio: true, video: true, reducedMotion: false },
+  }),
+  revision: 8,
+  phase: "connected",
+  display: "showing",
+  title: initial.name,
+  sceneId: initial.id,
+  dimensions: [1920, 1080],
+  liveEligibility: "ready",
+  variant: null,
+}));
+let current = initial;
+if (params.has("mix")) {
+  const effect = {
+    id: "creak",
+    name: "Door creak",
+    kind: "effect",
+    clipId: "one",
+    cutId: "one-cut",
+    manual: true,
+    solo: false,
+    pan: 0,
+    muted: false,
+    level: 0.5,
+    durationMs: 3200,
+    fadeInMs: 0,
+    fadeOutMs: 0,
+  };
+  const music = {
+    ...effect,
+    id: "theme",
+    kind: "music",
+    manual: false,
+    name: "Inn theme",
+  };
+  const film = { ...effect, id: "film", name: "The view", kind: "video" };
+  seats = seats.map((s) => ({
+    ...s,
+    calibration: { muted: false, volume: 1, delayMs: 0 },
+    playback: {
+      id: "shared",
+      name: "The inn",
+      seekMaxMs: 3200,
+      sceneId: "inn",
+      revision: "saved-inn",
+      seq: 4 + s.target,
+      status: "playing",
+      paused: false,
+      stopped: false,
+      interrupted: false,
+      positionMs: 250,
+      master: 0.5,
+      duck: false,
+      controller: null,
+      groups: {},
+      tracks: params.has("film")
+        ? s.target === 1
+          ? [film, effect]
+          : [film]
+        : s.target === 1
+          ? [effect]
+          : [effect, music],
+      hasAudio: !params.has("film") || s.target === 1,
+    },
+  }));
+}
+const snapshot = (target = 1) => ({
+  ...(seats.find((s) => s.target === target) ?? seats[0]),
+  target,
+  epoch: "test",
+  revision: target
+    ? seats[target - 1].revision
+    : seats.reduce((v, s) => v + s.revision, 0),
+  groupRevision: seats.reduce((v, s) => v + s.revision, 0),
+  screens: seats,
+});
+const controller = (window.controller = createScreenController(
+  async (cmd) => {
+    window.actions.push(cmd);
+    if (window.delaySwitch && cmd.action === "status" && cmd.target === 2)
+      await new Promise((resolve) => {
+        window.finishSwitch = resolve;
+      });
+    if (params.has("mix") && cmd.action === "stopAudio") {
+      seats = seats.map((s) => ({
+        ...s,
+        playback: { ...s.playback, stopped: true, seq: s.playback.seq + 1 },
+      }));
+    }
+    if (params.has("mix") && cmd.action === "playback") {
+      const control = cmd.playback;
+      seats = seats.map((s) => {
+        if (cmd.target && s.target !== cmd.target) return s;
+        if ((control.sequences?.[s.target] ?? control.seq) !== s.playback.seq)
+          throw Error("Stale command");
+        return {
+          ...s,
+          playback: {
+            ...s.playback,
+            seq: s.playback.seq + 1,
+            ...(params.has("film") && {
+              ...(control.op === "pause" && { paused: true }),
+              ...(control.op === "play" && { paused: false }),
+              ...(control.op === "resumeAudio" && { stopped: false }),
+            }),
+          },
+          calibration:
+            control.op === "calibrate"
+              ? {
+                  muted: control.muted ?? s.calibration.muted,
+                  volume: control.value ?? s.calibration.volume,
+                  delayMs: control.delayMs ?? s.calibration.delayMs,
+                }
+              : s.calibration,
+        };
+      });
+    }
+    if (cmd.action === "preview")
+      return { ...snapshot(cmd.target), preview: frame() };
+    if (cmd.action === "editLive") {
+      if (window.delayEntry)
+        await new Promise((resolve) => {
+          window.dropFirst = () => {
+            seats = seats.map((s) =>
+              s.target === 1
+                ? {
+                    ...s,
+                    display: "blank",
+                    variant: null,
+                    sceneId: null,
+                    revision: s.revision + 1,
+                  }
+                : s,
+            );
+            resolve();
+          };
+        });
+      return {
+        ...snapshot(cmd.target),
+        live: structuredClone(cmd.target === 2 ? ferry : current),
+        liveProof: "live",
+      };
+    }
+    if (cmd.action === "readLive")
+      return { ...snapshot(cmd.target), live: structuredClone(current) };
+    if (["show", "updateLive", "blank"].includes(cmd.action)) {
+      const blank = cmd.action === "blank";
+      if (cmd.scene) current = cmd.scene;
+      seats = seats.map((s) =>
+        cmd.target && cmd.target !== s.target
+          ? s
+          : {
+              ...s,
+              display: blank ? "blank" : "showing",
+              revision: s.revision + 1,
+              title: blank ? null : current.name,
+              sceneId: blank ? null : current.id,
+              variant: blank
+                ? null
+                : cmd.action === "updateLive"
+                  ? "changed"
+                  : null,
+            },
+      );
+    }
+    return {
+      ...snapshot(cmd.target),
+      liveProof: cmd.action === "updateLive" ? "next" : undefined,
+    };
+  },
+  async () => true,
+));
+window.refreshPicture = () => {
+  seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
+  return controller.poll();
+};
+async function mount() {
+  await controller.poll();
+  if (params.has("none"))
+    controller.state.setState({
+      status: { ...snapshot(), target: 3, display: "offline", phase: "idle" },
+    });
+  window.offline = (offline) =>
+    board.render(
+      <SceneScreens.Provider
+        value={{ controller, hosting: true, offline, connect() {} }}
+      >
+        {params.has("mix") && <NowPlaying controller={controller} />}
+        <ScenesPanel initial={initial} />
+      </SceneScreens.Provider>,
+    );
+  window.offline(false);
+}
+mount();

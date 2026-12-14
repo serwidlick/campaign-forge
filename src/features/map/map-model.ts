@@ -1,4 +1,11 @@
+import { readFog, type MapFog } from "./fog-model";
 import { rowId } from "@/lib/row-id";
+import { DEFAULT_PIN_COLOR, mapColor, pathColor } from "./map-display";
+export {
+  DEFAULT_PIN_COLOR,
+  ROUTE_COLORS,
+  TERRITORY_COLORS,
+} from "./map-display";
 
 /**
  * A map is an element of kind `map`. Its image lives under `assets/maps/` in
@@ -77,6 +84,7 @@ export const FIT_MODES: { id: FitMode; label: string }[] = [
 ];
 
 export interface MapData {
+  fog?: MapFog | null;
   image: string | null;
   width: number | null;
   height: number | null;
@@ -86,8 +94,6 @@ export interface MapData {
   routes: MapRoute[];
   territories: MapTerritory[];
 }
-
-export const DEFAULT_PIN_COLOR = "#e69a57";
 
 /** Marker colours offered in the pin editor. */
 export const PIN_COLORS = [
@@ -100,26 +106,6 @@ export const PIN_COLORS = [
   "#2dd4bf",
   "#f472b6",
   "#cfd4df",
-];
-
-export const ROUTE_COLORS = [
-  "#e69a57",
-  "#7dd3fc",
-  "#86efac",
-  "#f9a8d4",
-  "#c4b5fd",
-  "#fde68a",
-];
-
-export const TERRITORY_COLORS = [
-  "#ef6b6b",
-  "#5aa9e6",
-  "#6fcf8a",
-  "#c084fc",
-  "#f2c14e",
-  "#f08a4b",
-  "#2dd4bf",
-  "#f472b6",
 ];
 
 /** Territories are usually a faction's or a realm's; then other maps. */
@@ -173,6 +159,90 @@ function point(v: unknown): Point | null {
   return x === null || y === null ? null : { x, y };
 }
 
+const groups = ["pins", "routes", "territories"] as const;
+type MarkGroup = (typeof groups)[number];
+export type MarkSelection = { group: MarkGroup; id: string };
+export type MarkEdit = {
+  [K in MarkGroup]: { group: K } & (
+    | { add: MapData[K][number] }
+    | { id: string; patch: Partial<Omit<MapData[K][number], "id">> | null }
+  );
+}[MarkGroup];
+
+// Older files may have no row ID. Keep a stable selection while the row
+// is in memory and assign its ID only when that row is actually edited.
+const temporaryIds = new WeakMap<object, string>();
+function markId(row: Record<string, unknown>) {
+  const saved = str(row.id);
+  if (saved) return saved;
+  let id = temporaryIds.get(row);
+  if (!id) {
+    id = newId();
+    temporaryIds.set(row, id);
+  }
+  return id;
+}
+
+function isRow(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+// Never write the display model back to disk. Its fallback names, inferred
+// links and filtered vertices could change which marks pass the fog check.
+export function editMark(map: Record<string, unknown>, edit: MarkEdit) {
+  const { group } = edit;
+  const raw = map[group] ?? [];
+  if (!Array.isArray(raw)) return null;
+  if ("add" in edit) return { [group]: [...raw, edit.add] };
+  let index = -1;
+  for (const [i, row] of raw.entries()) {
+    if (!isRow(row) || markId(row) !== edit.id) continue;
+    if (index !== -1) return null; // An ambiguous ID cannot be edited safely.
+    index = i;
+  }
+  if (index === -1) return null;
+  const rows = raw.slice();
+  if (edit.patch === null) rows.splice(index, 1);
+  else rows[index] = { ...rows[index], ...edit.patch, id: edit.id };
+  return { [group]: rows };
+}
+
+export function mapLinks(map: Record<string, unknown>) {
+  const links = new Set<string>();
+  for (const group of groups) {
+    const rows = map[group];
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      const link = str(row?.element);
+      if (link) links.add(link);
+    }
+  }
+  return [...links];
+}
+
+function readPath(
+  row: Record<string, unknown>,
+  i: number,
+  kind: "route" | "territory",
+) {
+  const fallback =
+    kind === "route"
+      ? `Route ${i + 1}`
+      : str(row.element)
+        ? ""
+        : `Territory ${i + 1}`;
+  return {
+    ...row,
+    id: markId(row),
+    name: str(row.name) ?? fallback,
+    color: mapColor(str(row.color) ?? "", pathColor(kind, i)),
+    points: Array.isArray(row.points)
+      ? row.points.map(point).filter((p): p is Point => !!p)
+      : [],
+    shared: row.shared === true,
+  };
+}
+
 export function readMap(e: Record<string, unknown>): MapData {
   const scaleRaw =
     e.scale && typeof e.scale === "object"
@@ -186,61 +256,36 @@ export function readMap(e: Record<string, unknown>): MapData {
       : null;
 
   const pins: MapPin[] = Array.isArray(e.pins)
-    ? e.pins.flatMap((p) => {
-        const pt = point(p);
+    ? e.pins.flatMap((row) => {
+        if (!isRow(row)) return [];
+        const pt = point(row);
         if (!pt) return [];
-        const o = p as Record<string, unknown>;
         return [
           {
+            ...row,
             ...pt,
-            id: str(o.id) ?? newId(),
-            label: typeof o.label === "string" ? o.label : "",
-            element: str(o.element),
-            shared: o.shared === true,
-            icon: str(o.icon) ?? "dot",
-            color: str(o.color) ?? DEFAULT_PIN_COLOR,
+            id: markId(row),
+            label: typeof row.label === "string" ? row.label : "",
+            element: str(row.element),
+            shared: row.shared === true,
+            icon: str(row.icon) ?? "dot",
+            color: mapColor(str(row.color) ?? "", DEFAULT_PIN_COLOR),
           },
         ];
       })
     : [];
 
   const routes: MapRoute[] = Array.isArray(e.routes)
-    ? e.routes.flatMap((r, i) => {
-        if (!r || typeof r !== "object") return [];
-        const o = r as Record<string, unknown>;
-        const points = Array.isArray(o.points)
-          ? o.points.map(point).filter((p): p is Point => p !== null)
-          : [];
-        return [
-          {
-            id: str(o.id) ?? newId(),
-            name: str(o.name) ?? `Route ${i + 1}`,
-            color: str(o.color) ?? routeColor(i),
-            points,
-            shared: o.shared === true,
-          },
-        ];
-      })
+    ? e.routes.flatMap((row, i) =>
+        isRow(row) ? [readPath(row, i, "route")] : [],
+      )
     : [];
-
   const territories: MapTerritory[] = Array.isArray(e.territories)
-    ? e.territories.flatMap((t, i) => {
-        if (!t || typeof t !== "object") return [];
-        const o = t as Record<string, unknown>;
-        const points = Array.isArray(o.points)
-          ? o.points.map(point).filter((p): p is Point => p !== null)
-          : [];
-        return [
-          {
-            id: str(o.id) ?? newId(),
-            name: str(o.name) ?? `Territory ${i + 1}`,
-            color: str(o.color) ?? territoryColor(i),
-            element: str(o.element),
-            points,
-            shared: o.shared === true,
-          },
-        ];
-      })
+    ? e.territories.flatMap((row, i) =>
+        isRow(row)
+          ? [{ ...readPath(row, i, "territory"), element: str(row.element) }]
+          : [],
+      )
     : [];
 
   const fit = FIT_MODES.some((m) => m.id === e.fit)
@@ -248,6 +293,7 @@ export function readMap(e: Record<string, unknown>): MapData {
     : "contain";
 
   return {
+    ...("fog" in e ? { fog: readFog(e) } : {}),
     image: str(e.image),
     width: num(e.width),
     height: num(e.height),
@@ -264,11 +310,11 @@ export function newId(): string {
 }
 
 export function routeColor(index: number): string {
-  return ROUTE_COLORS[index % ROUTE_COLORS.length] ?? "#e69a57";
+  return pathColor("route", index);
 }
 
 export function territoryColor(index: number): string {
-  return TERRITORY_COLORS[index % TERRITORY_COLORS.length] ?? "#ef6b6b";
+  return pathColor("territory", index);
 }
 
 // ---- Geometry ----------------------------------------------------------
@@ -416,25 +462,16 @@ export function fitZoom(
   return Math.log2(scale);
 }
 
-/** Display name for a pin: its label, else the linked element's name. */
-export function pinName(pin: MapPin, elements: ElementSummary[]): string {
-  if (pin.label.trim()) return pin.label;
-  const linked = pin.element
-    ? elements.find((e) => e.id === pin.element)
-    : undefined;
-  return linked?.name ?? "Unnamed pin";
+/** A mark's own caption takes precedence over its linked page name. */
+export function pinName(pin: MapPin, linked?: ElementSummary): string {
+  return pin.label.trim() ? pin.label : (linked?.name ?? "Unnamed pin");
 }
 
-/** Display name for a territory: its name, else the linked element's name. */
 export function territoryName(
   t: MapTerritory,
-  elements: ElementSummary[],
+  linked?: ElementSummary,
 ): string {
-  if (t.name.trim()) return t.name;
-  const linked = t.element
-    ? elements.find((e) => e.id === t.element)
-    : undefined;
-  return linked?.name ?? "Unnamed territory";
+  return t.name.trim() ? t.name : (linked?.name ?? "Unnamed territory");
 }
 
 // ---- Nesting -----------------------------------------------------------
@@ -449,25 +486,20 @@ export interface SubMapRef {
 /** Maps reachable from this one through a pin or a territory. */
 export function subMapsOf(
   data: MapData,
-  elements: ElementSummary[],
+  pages: ReadonlyMap<string, ElementSummary>,
 ): SubMapRef[] {
-  const out: SubMapRef[] = [];
-  const seen = new Set<string>();
-  const mapById = (id: string | null) =>
-    id ? elements.find((e) => e.id === id && e.type === "map") : undefined;
-  for (const pin of data.pins) {
-    const map = mapById(pin.element);
-    if (!map || seen.has(map.id)) continue;
-    seen.add(map.id);
-    out.push({ via: "pin", label: pinName(pin, elements), map });
+  const out = new Map<string, SubMapRef>();
+  function add(id: string | null, caption: string, via: SubMapRef["via"]) {
+    if (!id || out.has(id)) return;
+    const map = pages.get(id);
+    if (map?.type !== "map") return;
+    const label = caption.trim() ? caption : map.name;
+    out.set(map.id, { via, label, map });
   }
-  for (const t of data.territories) {
-    const map = mapById(t.element);
-    if (!map || seen.has(map.id)) continue;
-    seen.add(map.id);
-    out.push({ via: "territory", label: territoryName(t, elements), map });
-  }
-  return out;
+  for (const pin of data.pins) add(pin.element, pin.label, "pin");
+  for (const area of data.territories)
+    add(area.element, area.name, "territory");
+  return [...out.values()];
 }
 
 /** Maps that contain this one through a pin or a territory. */
@@ -477,10 +509,12 @@ export function parentMapsOf(
 ): ElementSummary[] {
   return elements.filter((e) => {
     if (e.type !== "map" || e.id === mapId) return false;
-    const d = readMap(e);
+    // Finding parent maps does not require parsing routes or fog geometry.
     return (
-      d.pins.some((p) => p.element === mapId) ||
-      d.territories.some((t) => t.element === mapId)
+      (Array.isArray(e.pins) &&
+        e.pins.some((p) => p?.element === mapId && !!point(p))) ||
+      (Array.isArray(e.territories) &&
+        e.territories.some((t) => t?.element === mapId))
     );
   });
 }
@@ -505,4 +539,16 @@ export function imageUrlFromDrag(dt: DataTransfer): string | null {
 
 export function isImagePath(path: string): boolean {
   return /\.(png|jpe?g|webp|gif)$/i.test(path);
+}
+
+// Leaflet's simple CRS measures from the bottom left. Stored coordinates
+// always use pixels from the top left, independent of the current map zoom.
+export function toMapPoint(height: number, point: Point): [number, number] {
+  return [height - point.y, point.x];
+}
+export function fromMapPoint(
+  height: number,
+  location: { lat: number; lng: number },
+): Point {
+  return { x: Math.round(location.lng), y: Math.round(height - location.lat) };
 }

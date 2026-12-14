@@ -16,9 +16,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::pdf;
-use crate::storage::{
-    AppState, CampaignPatch, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, SaveElementInput,
-};
+use crate::storage::{AppState, CampaignPatch, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
 use crate::watcher::FILES_CHANGED_EVENT;
 
 use super::TableState;
@@ -67,12 +65,6 @@ struct CreateElement {
     kind: String,
     name: String,
     extra: Option<Extra>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Save {
-    input: SaveElementInput,
 }
 
 #[derive(Deserialize)]
@@ -184,12 +176,6 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             note.list_changed = true;
             notify(app, note);
             ok(element)
-        }
-        "save_element" => {
-            let a: Save = args(args_json)?;
-            let saved = state.save_element(a.input).map_err(storage_error)?;
-            notify(app, DiskChanges::element(&saved.meta.id, &saved.version));
-            ok(saved)
         }
         "change_element_kind_checked" => {
             let a: ChangeKind = args(args_json)?;

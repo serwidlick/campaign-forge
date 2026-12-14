@@ -29,8 +29,9 @@ import {
 import {
   PLAYERS_HEADING,
   hasPlayersSection,
+  isShared,
 } from "@/features/player/player-model";
-import { needsMarkdownSource } from "./markdown-source";
+import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
@@ -95,7 +96,13 @@ export function ElementEditor({ element, panel }: Props) {
   const setConfirmingDelete = (on: boolean) =>
     setConfirmingFor(on ? element.id : null);
   const [linkMode, setLinkMode] = useState(false);
-  const shared = element.shared === true;
+  const protectedMap = "fog" in element;
+  const shared = isShared(element);
+  const fogSupported = useTableStore(
+    (s) => !s.session || s.session.info.mapFogV1 === true,
+  );
+  const lockedFog = protectedMap && (!fogSupported || element.type !== "map");
+
   const hosting = useTableStore((s) => s.hosting);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const showing = hosting?.spotlight === element.id;
@@ -150,13 +157,48 @@ export function ElementEditor({ element, panel }: Props) {
     [flush, setEditing, element.id],
   );
 
+  async function changeSharing(
+    mode: "private" | "publish" | "audience",
+    ids: string[],
+  ) {
+    if (lockedFog) return false;
+    if (!protectedMap) {
+      await shareDraft(
+        queue,
+        mode === "audience" ? shared : mode === "publish",
+        ids,
+        flush,
+      );
+      return true;
+    }
+    try {
+      if (mode === "publish" && shared) {
+        await flush();
+        return true;
+      }
+      await useCampaignStore
+        .getState()
+        .saveFog(
+          element.id,
+          mode === "private"
+            ? { operation: mode }
+            : { operation: mode, audience: ids },
+        );
+      return true;
+    } catch (error) {
+      useCampaignStore.getState().setError(errorMessage(error));
+      return false;
+    }
+  }
+
   async function handleShow() {
     if (showing) {
       await showToPlayers(null);
       return;
     }
+    if (audience === null) return;
     const body = pending.current.body ?? element.body;
-    await shareDraft(queue, true, audience, flush);
+    if (!(await changeSharing("publish", audience))) return;
     const state = useCampaignStore.getState();
     if (
       state.conflicts[element.id] ||
@@ -337,12 +379,18 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void shareDraft(queue, !shared, audience, flush)}
+            disabled={audience === null || lockedFog}
+            onClick={() => {
+              if (audience !== null)
+                void changeSharing(shared ? "private" : "publish", audience);
+            }}
             aria-pressed={shared}
             title={
-              shared
-                ? "Players can see this. Click to make it private."
-                : "Private to you. Click to share it with players."
+              audience === null
+                ? "Choose recipients below before sharing."
+                : shared
+                  ? "Players can see this. Click to make it private."
+                  : "Private to you. Click to share it with players."
             }
             className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
               shared
@@ -353,9 +401,10 @@ export function ElementEditor({ element, panel }: Props) {
             {shared ? <Eye size={13} /> : <EyeOff size={13} />}
             {shared ? "Shared" : "Private"}
           </button>
-          {hosting && (
+          {hosting && (audience !== null || showing) && (
             <button
               type="button"
+              disabled={!showing && lockedFog}
               onClick={() => void handleShow()}
               aria-pressed={showing}
               title={
@@ -463,12 +512,19 @@ export function ElementEditor({ element, panel }: Props) {
       <div
         className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
       >
-        <AudiencePicker
-          shared={shared}
-          players={registry}
-          value={audience}
-          onChange={(ids) => void shareDraft(queue, shared, ids, flush)}
-        />
+        {lockedFog ? (
+          <span>
+            Use a compatible GM app and the original map type to manage
+            protected sharing.
+          </span>
+        ) : (
+          <AudiencePicker
+            shared={shared}
+            players={registry}
+            value={audience}
+            onChange={(ids) => void changeSharing("audience", ids)}
+          />
+        )}
         <span className="text-ember-500/50">·</span>
         {playersSection ? (
           <>
@@ -506,9 +562,11 @@ export function ElementEditor({ element, panel }: Props) {
                 display.
               </span>
               <textarea
-                value={source}
+                value={source.replace(/\r\n?/g, "\n")}
                 aria-label="Markdown source"
-                onChange={(event) => updateSource(event.target.value)}
+                onChange={(event) =>
+                  updateSource(applySourceEdit(source, event.target.value))
+                }
                 rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
                 className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
               />

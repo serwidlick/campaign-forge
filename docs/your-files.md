@@ -21,11 +21,35 @@ my-campaign/
     maps/sword-coast.png      map images
     images/ivel.png           element pictures
     docs/players-handbook.pdf documents
+    screen/<id>.<ext>         private originals (PNG, JPEG, MP3, WAV or MP4)
+    screen/prepared/<id>/
+      <cut>.audio.mp4         selected audio, when included
+      <cut>.video.mp4         silent video, for video cuts
+      <cut>.poster.jpg        first frame of the video cut
+  screen-media/
+    <id>.md                   picture approval or private clip metadata
+    cuts/<id>/
+      <cut>.md                range, streams, file checks and approval
+      <cut>.audio.json        audio segment index, when included
+      <cut>.video.json        video segment index, for video cuts
+  scenes/
+    lantern-inn-<id>.md       private layout, tracks, mix defaults and GM notes
+    templates/                reusable empty layouts
+    collections/              favourites and scene groups
+    playlists/                ordered cues and private notes
+    bookmarks/                saved camera positions
+    .trash/                   deleted scene files
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
     location/old-mill.md      recently deleted elements, kept 30 days
 ```
+
+[Scenes](playing-at-the-table.md#prepare-and-switch-scenes) reference campaign pages, pictures and playback copies by ID. Several scenes can share the same recording. A scene with tracks uses version 3 frontmatter. It stores channel settings, timing, video placement and transition settings. Pairings, TV routing, device calibration, playback position and temporary mixer changes exist only while hosting. Use [Save mix as defaults](playing-at-the-table.md#control-live-sound-and-video) and save the scene to keep selected levels, pan or mute.
+
+[Media](playing-at-the-table.md#import-and-preview-media) keeps a private copy of each original in the campaign. Its Markdown record contains the filename, format, duration, size and SHA-256 digest. [Prepare for scenes](playing-at-the-table.md#prepare-a-playback-copy) creates separate files for the chosen range and streams. Once the files pass their checks, the copy is available for scenes. Changing the original or the generated files invalidates that access. Keep `assets/screen/`, `screen-media/` and `scenes/` together when moving or syncing a campaign.
+
+If a file changed or disappeared, check **Scenes → Media**. Restore missing files from a backup or use **Relink file** for an identical original. To use different material, import it separately, prepare a new copy, then replace the track in each affected scene. **Used in** helps you find them.
 
 File names come from the element's name when it is created and do not change on rename; links use the id, not the name, so nothing breaks. The kind comes from the `type` line in the file, not from the folder it sits in: to turn a journal entry into an encounter, change its kind in the app (the kind label above the name), which rewrites `type` and moves the file, or edit the `type` line yourself.
 
@@ -52,20 +76,22 @@ Cheap ale, good gossip, never ask about the cellar.
 
 The part between the `---` lines is YAML frontmatter. Keys the app knows:
 
-| Key                                                                         | On        | Meaning                                                                              |
-| --------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------ |
-| `id`, `type`, `name`                                                        | all       | Identity. Never edit `id`.                                                           |
-| `tags`                                                                      | all       | List of strings.                                                                     |
-| `shared`                                                                    | all       | `true` makes the element visible to players.                                         |
-| `portrait`                                                                  | all       | Path of the picture under `assets/images/`.                                          |
-| `sheet`                                                                     | character | The D&D 5e sheet: role, class, level, abilities, ac, hp, saves, skills.              |
-| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                     | session   | See [sessions](sessions-and-journals.md).                                            |
-| `status`                                                                    | arc       | `active` or `complete`.                                                              |
-| `status`, `round`, `turn`, `combatants`                                     | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions. |
-| `when`, `until`                                                             | event     | In-world dates `{ year, month, day }`.                                               |
-| `date`, `worldDate`, `scope`                                                | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session. |
-| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.               |
-| `file`, `fileName`, `fileBytes`                                             | document  | The PDF under `assets/docs/`.                                                        |
+| Key                                                                                | On        | Meaning                                                                                              |
+| ---------------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| `id`, `type`, `name`                                                               | all       | Identity. Never edit `id`.                                                                           |
+| `tags`                                                                             | all       | List of strings.                                                                                     |
+| `shared`                                                                           | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.            |
+| `audience`                                                                         | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
+| `portrait`                                                                         | all       | Path of the picture under `assets/images/`.                                                          |
+| `role`, `sheet`                                                                    | character | PC or NPC role and the D&D 5e character sheet.                                                       |
+| `statblock`                                                                        | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
+| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                            | session   | See [sessions](sessions-and-journals.md).                                                            |
+| `status`                                                                           | arc       | `active` or `complete`.                                                                              |
+| `status`, `round`, `turn`, `combatants`                                            | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                 |
+| `when`, `until`                                                                    | event     | In-world dates `{ year, month, day }`.                                                               |
+| `date`, `worldDate`, `scope`                                                       | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
+| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
+| `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
 
 Unknown keys are preserved, so other tools can add their own.
 
@@ -83,12 +109,26 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 
 Deleting an element moves its Markdown file to `.trash/` without changing its contents. A sibling `.md.json` file records when it was deleted and where it came from. **Recently deleted** in the app lists these files and restores them with their ids, fields and notes intact. Anything deleted more than 30 days ago is removed when the campaign is opened. The folder is never searched or shown to players. If you keep the campaign in git, you may want `.trash/` in your `.gitignore`.
 
+[Deleted scenes](playing-at-the-table.md#organise-and-recover-scenes) go into `scenes/.trash/` separately. Restore them from **Organise scenes**. This preserves the last saved layout and its IDs. Keep the source pages and original artwork with the campaign. The deleted layout stores references and needs those original files.
+
 ## Backups and cloud drives
 
-Back up the folder like any other. Because every change is a small text file, it also suits git.
+On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
+
+Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+
+Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
+
+To give players a handout today, [share the relevant page at the table](playing-at-the-table.md#what-players-see). The [export plan](plans/campaign-and-handout-exports.md) describes proposed print, PDF and offline HTML options for public material.
+
+To restore, extract the ZIP to a **new, empty folder**. From the welcome screen, open the folder containing `campaign.json`. Check your notes and assets there before replacing any files in the original. To recover one overwritten note, you can copy its text from the extracted Markdown file.
+
+For a reminder before each session, enable **Remind me to back up before hosting on this computer** in **Table**. This applies to all campaigns on that computer. **Continue & host** will pause at the Table panel. Choose **Back up and host** or **Host without backup**. If you cancel the save dialog or the backup fails, the table stays closed.
 
 You can keep the campaign folder in Dropbox, OneDrive, iCloud Drive or Google Drive. Edit on one machine at a time and let it finish syncing before switching. If a sync client creates a [conflicted copy](troubleshooting.md#the-folder-is-in-a-cloud-drive-and-i-see-a-conflicted-copy-file), reconcile the files before deleting or restoring that page.
 
 ## Editing files by hand
 
-Go ahead. The app reads the file again when it is selected and after the assistant edits it. If you edit a file while it is open in the editor, reselect it to see the change. Keep the frontmatter valid YAML and keep the `id`.
+The app watches the campaign folder for changes to Markdown files. Keep the frontmatter valid YAML and preserve each `id`. If an open page changes elsewhere while you are editing it, the app can pause saving and show a conflict.
+
+Copy any text you need from both versions before choosing. **Load their version** takes the version on disk and discards your pending edits. **Keep mine** writes your edits over the other version. Neither choice merges the two.

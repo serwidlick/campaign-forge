@@ -2,6 +2,7 @@ import { Download, X } from "lucide-react";
 import { useEffect } from "react";
 
 import { Button } from "@/components/Button";
+import { mediaBusy, useMediaWork } from "@/features/scenes/media-jobs";
 
 import { useUpdateStore } from "./updater";
 
@@ -15,6 +16,7 @@ const RECHECK_MS = 4 * 60 * 60 * 1000;
  * downloads, installs and relaunches. Dismissable until the next version.
  */
 export function UpdateBanner() {
+  const mediaRunning = useMediaWork(mediaBusy);
   const phase = useUpdateStore((s) => s.phase);
   const update = useUpdateStore((s) => s.update);
   const progress = useUpdateStore((s) => s.progress);
@@ -70,7 +72,16 @@ export function UpdateBanner() {
         )}
       </span>
       {!busy && (
-        <Button size="sm" onClick={() => void install()}>
+        <Button
+          size="sm"
+          disabled={mediaRunning}
+          title={
+            mediaRunning
+              ? "Finish or cancel the media task before restarting"
+              : undefined
+          }
+          onClick={() => void install()}
+        >
           {phase === "error" ? "Try again" : "Install and restart"}
         </Button>
       )}

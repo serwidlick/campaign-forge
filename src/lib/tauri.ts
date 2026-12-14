@@ -14,10 +14,13 @@
  * `web-table.ts` over `fetch`, and the campaign's commands go the same way
  * once the GM has made that browser a GM.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 
-import { inTauri, type PickedFile } from "./platform";
+import type { ScreenAction } from "../../src-tauri/web/screen.js";
+import type { Cut } from "@/features/scenes/model";
+import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
   ChatAck,
@@ -38,6 +41,8 @@ import type {
   PdfText,
   RosterEntry,
   SaveElementInput,
+  ScreenRequest,
+  ScreenStatus,
   SearchHit,
   StoredConversation,
   TableChange,
@@ -137,6 +142,11 @@ async function webCommand(
       return web.gmCall(args.command as string, args.args);
     case "table_gm_asset":
       return web.gmAsset(args.path as string);
+    case "read_shared_asset":
+      return web.gmPreviewAsset(
+        args.path as string,
+        args.playerId as string | null,
+      );
     case "table_host_status":
       // Not a GM yet: this browser hosts nothing. (As a GM the call is
       // routed to the hosting machine before it gets here.)
@@ -171,6 +181,178 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     return ipc<T>("table_gm_call", { command, args: args ?? {} });
   }
   return ipc<T>(command, args);
+}
+
+const sceneCapabilities = { sceneVersion: 3, mapAnnotationsV1: true };
+
+export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
+  return call<T>("scene_command", {
+    input: { ...input, ...sceneCapabilities },
+  });
+}
+
+// Only the computer holding the campaign can import paths or audition
+// original clips. Never forward these commands through the GM dispatcher.
+export function canManageMedia() {
+  return inTauri && !isMobile && !remoteGm;
+}
+
+function requireMediaHost() {
+  if (!canManageMedia()) {
+    throw new Error("Open Media on the computer that holds the campaign.");
+  }
+}
+
+export async function pickSceneMedia(): Promise<string[]> {
+  requireMediaHost();
+  return (
+    (await open({
+      multiple: true,
+      directory: false,
+      title: "Import media",
+      filters: [
+        {
+          name: "Pictures, audio and video",
+          extensions: ["png", "jpg", "jpeg", "mp3", "wav", "mp4"],
+        },
+      ],
+    })) ?? []
+  );
+}
+
+export interface YouTubeImportRequest {
+  url: string;
+  mode: "video" | "silent" | "audio";
+  quality: 360 | 720 | 1080;
+  authorised: true;
+}
+
+async function mediaTask<T>(
+  command: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+) {
+  requireMediaHost();
+  signal.throwIfAborted();
+  const job = crypto.randomUUID();
+  const progress = new Channel<number>();
+  const cancel = () => {
+    void ipc("cancel_scene_import", { job }).catch(() => undefined);
+  };
+  // Cancel can reach the host before the async import registers its job.
+  // Progress confirms registration, so retry once if cancellation raced it.
+  let retried = false;
+  progress.onmessage = (percent) => {
+    if (!signal.aborted) onProgress(percent);
+    else if (!retried) {
+      retried = true;
+      cancel();
+    }
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await ipc<T>(command, { ...args, job, progress });
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export function importSceneMedia(
+  campaignId: string,
+  source: string | YouTubeImportRequest,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+  relinkId?: string,
+) {
+  const local = typeof source === "string";
+  return mediaTask<{ id: string; duplicate: boolean }>(
+    local ? "import_scene_media" : "import_youtube_media",
+    {
+      campaignId,
+      ...(local ? { path: source, relinkId } : { request: source }),
+    },
+    signal,
+    onProgress,
+  );
+}
+
+export function removeSceneClip(
+  campaignId: string,
+  id: string,
+  revision: string,
+) {
+  requireMediaHost();
+  return ipc<void>("remove_scene_clip", { campaignId, id, revision });
+}
+
+export function sceneClipUrl(campaignId: string, id: string, revision: string) {
+  requireMediaHost();
+  return convertFileSrc([campaignId, id, revision].join("."), "sceneclip");
+}
+
+export interface ClipPreparationRequest {
+  id: string;
+  revision: string;
+  startMs: number;
+  endMs: number;
+  audioTrack: number | null;
+  allowRemux?: boolean;
+}
+
+export function prepareSceneClip(
+  campaignId: string,
+  request: ClipPreparationRequest,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+) {
+  return mediaTask<Cut>(
+    "prepare_scene_clip",
+    { campaignId, request },
+    signal,
+    onProgress,
+  );
+}
+
+export function approveSceneCut(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+  approved: boolean,
+) {
+  requireMediaHost();
+  return ipc<void>("approve_scene_cut", {
+    campaignId,
+    id,
+    cutId,
+    revision,
+    approved,
+  });
+}
+
+export function removeSceneCut(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+) {
+  requireMediaHost();
+  return ipc<void>("remove_scene_cut", { campaignId, id, cutId, revision });
+}
+
+export function sceneCutUrl(
+  campaignId: string,
+  id: string,
+  cutId: string,
+  revision: string,
+  stream: "audio" | "video",
+) {
+  requireMediaHost();
+  return convertFileSrc(
+    [campaignId, id, cutId, revision, stream].join("."),
+    "sceneclip",
+  );
 }
 
 /**
@@ -224,6 +406,13 @@ export const storage = {
 
   openCampaign(path: string) {
     return call<CampaignMeta>("open_campaign", { path });
+  },
+
+  /** The native save dialog and the archive both belong to this computer. */
+  async backupCampaign() {
+    if (!inTauri || isMobile || remoteGm)
+      throw new Error("Back up on the computer that holds the campaign.");
+    return ipc<string | null>("backup_campaign");
   },
 
   /** For each path, whether a campaign folder still exists there. */
@@ -418,6 +607,14 @@ export const storage = {
       : ipc<ArrayBuffer>("read_asset", { path });
   },
 
+  readSharedAsset(path: string, playerId?: string) {
+    return ipc<ArrayBuffer>("read_shared_asset", {
+      path,
+      playerId: playerId ?? null,
+      remote: remoteGm,
+    });
+  },
+
   /** Shared elements exactly as players receive them; `playerId` previews
    *  one paired player's view, otherwise anyone's. */
   listSharedElements(playerId?: string) {
@@ -455,6 +652,30 @@ export const table = {
   },
   hostStatus() {
     return call<HostStatus | null>("table_host_status");
+  },
+  screen(input: ScreenRequest) {
+    const versioned =
+      "scene" in input ||
+      ["editLive", "readLive", "pointer"].includes(input.action);
+    return call<ScreenStatus>("table_screen", {
+      input: versioned ? { ...input, ...sceneCapabilities } : input,
+    });
+  },
+  /** The installed display talks only to the host's screen endpoints. */
+  screenRequest(
+    address: string,
+    endpoints: string[] | undefined,
+    action: ScreenAction,
+    body: Record<string, unknown>,
+    token?: string,
+  ) {
+    return ipc<ArrayBuffer | number[]>("table_screen_request", {
+      address,
+      endpoints,
+      action,
+      body,
+      token,
+    });
   },
   /** Starts browsing if needed and returns the tables seen so far. */
   discover() {

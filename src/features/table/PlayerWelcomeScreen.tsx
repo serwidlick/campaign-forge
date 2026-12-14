@@ -10,10 +10,14 @@ import { JoinTable } from "@/features/table/JoinTable";
 import { useTableStore } from "@/stores/table-store";
 
 /**
- * The first screen of the mobile app, which is for players only. There is
- * no campaign to open: find the GM's table on the network and sit down.
+ * The mobile app can join a GM's table as a player or a display.
+ * Campaign folders and hosting stay on the GM's computer.
  */
-export function PlayerWelcomeScreen() {
+export function PlayerWelcomeScreen({
+  onJoinScreen,
+}: {
+  onJoinScreen: () => void;
+}) {
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     getVersion()
@@ -30,12 +34,13 @@ export function PlayerWelcomeScreen() {
             <h1 className="font-serif text-2xl font-semibold">
               Campaign Forge
             </h1>
-            <p className="text-xs text-ink-400">For players at the table</p>
+            <p className="text-xs text-ink-400">For players and screens</p>
           </div>
           <ThemePicker variant="icon" placement="below-end" />
         </header>
 
         <JoinTable
+          onJoinScreen={onJoinScreen}
           title="Join your GM's table"
           description="On the same Wi-Fi as the GM, find their table, then sit down with your name and the code they read out."
         />

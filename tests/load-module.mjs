@@ -6,12 +6,14 @@ export async function loadModule(path) {
   const server = await createServer({
     configFile: false,
     resolve: { alias: { "@": resolve("src") } },
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     appType: "custom",
   });
   try {
-    return await server.ssrLoadModule(path);
+    return await (Array.isArray(path)
+      ? Promise.all(path.map((p) => server.ssrLoadModule(p)))
+      : server.ssrLoadModule(path));
   } finally {
     await server.close();
   }

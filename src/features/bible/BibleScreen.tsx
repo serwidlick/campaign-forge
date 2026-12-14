@@ -4,8 +4,11 @@ import {
   CalendarDays,
   ChevronLeft,
   Eye,
+  FileArchive,
   FileUp,
   Library,
+  PanelsTopLeft,
+  MonitorPlay,
   Map as MapIcon,
   Radio,
   Waypoints,
@@ -39,7 +42,23 @@ import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
-import { HostPanel } from "@/features/table/HostPanel";
+import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { HostPanel, StartHosting } from "@/features/table/HostPanel";
+import { ScreenControls } from "@/features/table/ScreenControls";
+import { NowPlaying } from "@/features/table/NowPlaying";
+import { ScenesPanel } from "@/features/scenes/ScenesPanel";
+import { newItem, newScene, type Scene } from "@/features/scenes/model";
+import { leaveSceneEditor } from "@/features/scenes/leave";
+import { MediaButton } from "@/features/scenes/MediaJobStatus";
+import {
+  resetMediaWork,
+  stopMediaWorkForExit,
+  mediaBusy,
+} from "@/features/scenes/media-jobs";
+import {
+  makeScreenController,
+  SceneScreens,
+} from "@/features/scenes/screen-context";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { Charactermancer5e } from "@/features/templates/Charactermancer5e";
 import type { Sheet5e } from "@/features/templates/dnd5e-model";
@@ -49,6 +68,7 @@ import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
 import { displayName, sortForList } from "@/features/sessions/session-model";
+import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
@@ -64,7 +84,7 @@ import {
   type ListFilter,
   type SearchHit,
 } from "@/lib/types";
-import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
+import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementEditorFor } from "./ElementEditorFor";
@@ -78,6 +98,7 @@ const SEPARATOR_CLASS =
 
 export function BibleScreen() {
   const campaign = useCampaignStore((s) => s.campaign);
+  useEffect(() => resetMediaWork, [campaign?.id]);
   const elements = useCampaignStore((s) => s.elements);
   const trash = useCampaignStore((s) => s.trash);
   const selectedId = useCampaignStore((s) => s.selectedId);
@@ -91,6 +112,9 @@ export function BibleScreen() {
   const select = useCampaignStore((s) => s.select);
   const createElement = useCampaignStore((s) => s.createElement);
   const closeCampaign = useCampaignStore((s) => s.closeCampaign);
+  const backingUp = useCampaignStore((s) => s.backingUp);
+  const backUp = useCampaignStore((s) => s.backUp);
+  const backupNotice = useCampaignStore((s) => s.backupNotice);
 
   const [filter, setFilter] = useState<ListFilter | null>(null);
   const [query, setQuery] = useState("");
@@ -108,9 +132,28 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const [connecting, setConnecting] = useState(false);
+  const [screenOpen, setScreenOpen] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<{
+    initial?: Scene;
+    openMedia?: boolean;
+  } | null>(null);
+  const screenSession = hosting?.code;
+  const session = useMemo(
+    () => ({ code: screenSession, controller: makeScreenController() }),
+    [screenSession],
+  );
+  // Scene and campaign views share this session. Retire pending requests
+  // only when the session itself ends, not when its controls move.
+  useEffect(() => () => session.controller.invalidate(), [session]);
+  const [qrChoice, setQrChoice] = useState<string | null>(null);
+  const hostBusy = useTableStore((s) => s.hostBusy);
   const stopHosting = useTableStore((s) => s.stopHosting);
   // A GM working from a second machine: the table is hosted elsewhere.
   const remoteGm = useTableStore((s) => s.session?.gm === true);
+  const offline = useTableStore(
+    (s) => s.session?.gm === true && s.connection === "reconnecting",
+  );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [playerPreview, setPlayerPreview] = useState(false);
@@ -126,28 +169,55 @@ export function BibleScreen() {
     campaign && !playerPreview ? "gm" : null,
     openCharacter,
   );
-  const registry = playersOf(campaign);
+  const registry = useMemo(() => playersOf(campaign), [campaign]);
   const previewPlayer = registry.find((p) => p.id === previewAs);
   // The preview reads through the same Rust sanitiser as the table server.
-  const [sharedElements, setSharedElements] = useState<ElementSummary[]>([]);
+  const [publicPages, setPublicPages] = useState<{
+    source: ElementSummary[];
+    viewer?: string;
+    pages: ElementSummary[];
+  }>();
   useEffect(() => {
-    if (!playerPreview) return;
+    if (!playerPreview || offline) return;
     let cancelled = false;
-    storage
-      .listSharedElements(previewPlayer?.id)
-      .then((list) => {
-        if (!cancelled) setSharedElements(list);
-      })
-      .catch(() => {
-        /* the error banner already reports storage failures */
-      });
+    const viewer = previewPlayer?.id;
+    let last = 0;
+    async function refresh() {
+      const request = ++last;
+      try {
+        const pages = await storage.listSharedElements(viewer);
+        if (!cancelled && request === last)
+          setPublicPages((current) =>
+            current?.source === elements &&
+            current.viewer === viewer &&
+            JSON.stringify(current.pages) === JSON.stringify(pages)
+              ? current
+              : { source: elements, viewer, pages },
+          );
+      } catch {
+        if (!cancelled && request === last) setPublicPages(undefined);
+      }
+    }
+    void refresh();
+    const interval = setInterval(() => void refresh(), 30000);
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
-  }, [playerPreview, elements, previewPlayer?.id]);
+  }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
-    () => localPreviewSource(sharedElements, previewPlayer, registry),
-    [sharedElements, previewPlayer, registry],
+    () =>
+      localPreviewSource(
+        !offline &&
+          publicPages?.source === elements &&
+          publicPages.viewer === previewPlayer?.id
+          ? publicPages.pages
+          : [],
+        previewPlayer,
+        registry,
+      ),
+    [publicPages, offline, elements, previewPlayer, registry],
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -332,12 +402,109 @@ export function BibleScreen() {
     setMancerName(null);
   }
 
+  async function openScenes(kind?: "map" | "portrait" | "media") {
+    if (workspace) return;
+    if (!(await leaveSceneEditor()) || !(await flushCampaignSaves())) return;
+    const initial =
+      kind && kind !== "media" && selected
+        ? {
+            ...newScene("blank", selected.name || "New scene"),
+            items: [newItem(kind, selected.id)],
+          }
+        : undefined;
+    setWorkspace({ initial, openMedia: kind === "media" });
+  }
+
+  async function leaveWorkspace() {
+    if (!(await leaveSceneEditor())) return;
+    session.controller.closePanel();
+    setWorkspace(null);
+    setConnecting(false);
+  }
+
   if (!campaign) return null;
+
+  const screens = {
+    controller: session.controller,
+    hosting: !!hosting,
+    offline,
+    connect: () => setConnecting(true),
+  };
+  const screenControls = hosting && (
+    <ScreenControls
+      key={hosting.code}
+      controller={session.controller}
+      embedded={!!workspace}
+      pairOnOpen={connecting}
+      open={connecting || screenOpen === hosting.code}
+      onOpenScenes={() => void openScenes()}
+      setOpen={(open) => {
+        if (!open) setConnecting(false);
+        setScreenOpen(open ? hosting.code : null);
+      }}
+      host={hosting}
+      qrChoice={qrChoice}
+      setQrChoice={setQrChoice}
+    />
+  );
+
+  if (workspace) {
+    return (
+      <div className="flex h-full flex-col">
+        <ErrorBanner />
+        {screenControls}
+        <div className="flex items-center gap-3 border-b border-ink-800 bg-ink-900 px-3 py-1 text-xs text-ink-300">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void leaveWorkspace()}
+          >
+            <ChevronLeft size={14} /> Back
+          </Button>
+          <span className="truncate">{campaign.name} / Scenes</span>
+          <span className="flex-1" />
+          {hosting && <NowPlaying controller={session.controller} />}
+          {hosting && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="shrink-0 whitespace-nowrap"
+              onClick={() => {
+                session.controller.stopLive();
+                setScreenOpen(hosting.code);
+              }}
+            >
+              <MonitorPlay size={14} /> Manage screens
+            </Button>
+          )}
+        </div>
+        <SceneScreens.Provider value={screens}>
+          <ScenesPanel
+            initial={workspace.initial}
+            openMedia={workspace.openMedia}
+          />
+        </SceneScreens.Provider>
+        {connecting && !hosting && (
+          <SceneDialog
+            title="Connect a screen"
+            close={() => setConnecting(false)}
+          >
+            <p>
+              Host a table on this network to pair a TV or projector. Your scene
+              stays private until you choose Show.
+            </p>
+            <StartHosting />
+          </SceneDialog>
+        )}
+      </div>
+    );
+  }
 
   if (playerPreview) {
     return (
       <div className="flex h-full flex-col">
         <ErrorBanner />
+        {screenControls}
         <PlayerScreen
           source={previewSource}
           calendar={calendar}
@@ -345,7 +512,10 @@ export function BibleScreen() {
           subtitle={campaign.system ?? undefined}
           banner="Previewing as a player: only shared elements, and only what is shared on them."
           exitLabel="Back to GM view"
-          onExit={() => setPlayerPreview(false)}
+          onExit={() => {
+            setPlayerPreview(false);
+            setPublicPages(undefined);
+          }}
           focus={previewFocus}
           bannerExtra={
             <label className="flex items-center gap-1.5 text-xs">
@@ -377,9 +547,10 @@ export function BibleScreen() {
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
-  return (
+  const workspaceView = (
     <div className="flex h-full flex-col">
       <ErrorBanner />
+      {screenControls}
       <div className="flex min-h-0 flex-1">
         {/* ---- Rail ---------------------------------------------------- */}
         <Rail label="Workspace">
@@ -421,6 +592,12 @@ export function BibleScreen() {
             onClick={() => showList({ kind: "encounter" })}
           />
           <RailDivider />
+          <RailButton
+            label="Scenes"
+            icon={<PanelsTopLeft size={18} />}
+            active={false}
+            onClick={() => void openScenes()}
+          />
           <RailButton
             label="Table"
             icon={<Radio size={18} />}
@@ -467,12 +644,25 @@ export function BibleScreen() {
             <header className="border-b border-ink-800 px-3 py-3">
               <button
                 type="button"
+                disabled={backingUp || hostBusy}
                 onClick={async () => {
-                  if (!(await flushOpenEditors())) return;
                   if (remoteGm) {
                     void leaveTable();
                     return;
                   }
+                  if (!(await stopMediaWorkForExit())) return;
+                  if (
+                    !(await leaveSceneEditor()) ||
+                    !(await flushCampaignSaves())
+                  )
+                    return;
+                  if (
+                    useCampaignStore.getState().campaign?.id !== campaign.id ||
+                    mediaBusy() ||
+                    useTableStore.getState().hostBusy ||
+                    useCampaignStore.getState().backingUp
+                  )
+                    return;
                   void stopHosting();
                   closeCampaign();
                 }}
@@ -486,6 +676,9 @@ export function BibleScreen() {
               </h1>
               {campaign.system && (
                 <p className="text-xs text-ink-400">{campaign.system}</p>
+              )}
+              {!remoteGm && (
+                <MediaButton open={() => void openScenes("media")} />
               )}
             </header>
             <nav className="flex-1 overflow-y-auto px-2 py-2">
@@ -530,6 +723,26 @@ export function BibleScreen() {
                 />
               </div>
             </nav>
+            {inTauri && !isMobile && !remoteGm && (
+              <div className="border-t border-ink-800 px-2 py-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={backingUp || hostBusy}
+                  onClick={() => void backUp()}
+                  title="Save a private ZIP of this campaign, including GM notes and deleted entries"
+                >
+                  <FileArchive size={14} />
+                  {backingUp ? "Backing up…" : "Back up now"}
+                </Button>
+                <div
+                  role="status"
+                  className="break-words px-2 text-xs text-ink-400"
+                >
+                  {backupNotice}
+                </div>
+              </div>
+            )}
           </Panel>
 
           <Separator className={SEPARATOR_CLASS} />
@@ -821,6 +1034,21 @@ export function BibleScreen() {
                               : "Everything"}
               </span>
               <span className="flex-1" />
+              {view === "elements" &&
+                selected &&
+                (selected.type === "map" || portraitOf(selected)) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      void openScenes(
+                        selected.type === "map" ? "map" : "portrait",
+                      )
+                    }
+                  >
+                    <MonitorPlay size={14} /> Show on screen…
+                  </Button>
+                )}
               {hosting ? (
                 <button
                   type="button"
@@ -874,6 +1102,9 @@ export function BibleScreen() {
                   <HostPanel
                     onClose={() => setView("elements")}
                     onPreview={() => setPlayerPreview(true)}
+                    onScreen={() => setScreenOpen(hosting?.code ?? null)}
+                    qrChoice={qrChoice}
+                    setQrChoice={setQrChoice}
                   />
                 ) : view === "graph" ? (
                   <GraphPanel />
@@ -975,6 +1206,11 @@ export function BibleScreen() {
         />
       )}
     </div>
+  );
+  return (
+    <SceneScreens.Provider value={screens}>
+      {workspaceView}
+    </SceneScreens.Provider>
   );
 }
 

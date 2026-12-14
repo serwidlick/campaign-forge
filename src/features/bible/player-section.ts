@@ -1,3 +1,4 @@
+import { published } from "@/features/map/fog-model";
 import type { Editor } from "@tiptap/core";
 import type { Element } from "@/lib/types";
 import type { ElementPatch } from "@/stores/campaign-store";
@@ -25,7 +26,8 @@ export function matchesSharedDraft(
   const content = (value: string) => value.replace(/^[\r\n]+|[\r\n]+$/g, "");
   const recipients = audienceOf(saved);
   return (
-    saved.shared === true &&
+    published(saved) &&
+    recipients !== null &&
     content(saved.body) === content(body) &&
     recipients.length === audience.length &&
     recipients.every((id, index) => id === audience[index])

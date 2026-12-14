@@ -1,4 +1,5 @@
 use super::*;
+mod screens;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -175,6 +176,7 @@ async fn exercise_table(secure: bool) {
         to: None,
     });
     let served = Arc::new(ServerState {
+        screen: Arc::new(screen::ScreenHub::new(&campaign).unwrap()),
         secure,
         app: app.handle().clone(),
         code: "123456".into(),
@@ -194,6 +196,7 @@ async fn exercise_table(secure: bool) {
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
+        .merge(screen::routes())
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
@@ -208,6 +211,7 @@ async fn exercise_table(secure: bool) {
         ),
         None => tokio::spawn(axum_server::from_tcp(listener).unwrap().serve(service)),
     };
+    screens::pair_display(&served, &http, &origin).await;
     let mut foreign = format!("{}/api/live", origin.replacen("http", "ws", 1))
         .into_client_request()
         .unwrap();
@@ -416,6 +420,30 @@ struct Table {
 const TEST_GRACE: Duration = Duration::from_secs(60);
 
 async fn plain_table() -> Table {
+    plain_table_with_code("123456").await
+}
+
+// The mock runtime uses the same remote GM authorisation and screen
+// handler as the desktop host, without registering unrelated GM commands.
+async fn scene_call(
+    State(s): State<Served<tauri::test::MockRuntime>>,
+    headers: HeaderMap,
+    Json(call): Json<GmCall>,
+) -> Result<Json<Value>, ApiError> {
+    let who = authed(&s, &headers)?;
+    who.require_gm()?;
+    match call.command.as_str() {
+        "table_screen" => screen::remote(s, &headers, who, call.args).await,
+        "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
+        "save_element" => screen::remote_save(s, &headers, who, call.args).await,
+        _ => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Unknown test command.".into(),
+        )),
+    }
+}
+
+async fn plain_table_with_code(code: &str) -> Table {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -433,9 +461,10 @@ async fn plain_table() -> Table {
     let (stop, closing) = watch::channel(false);
     let (spotlight_tx, spotlight) = watch::channel(Spotlight::default());
     let served = Arc::new(ServerState {
+        screen: Arc::new(screen::ScreenHub::new(&app.state::<AppState>()).unwrap()),
         secure: false,
         app: app.handle().clone(),
-        code: "123456".into(),
+        code: code.into(),
         players: Arc::default(),
         nonces: Arc::default(),
         failures: Arc::default(),
@@ -455,6 +484,11 @@ async fn plain_table() -> Table {
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
+        .merge(screen::routes())
+        .route("/api/gm/call", post(scene_call))
+        .route("/api/elements", get(elements))
+        .route("/api/elements/{id}", get(element))
+        .route("/api/assets/{*path}", get(asset))
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
@@ -478,7 +512,7 @@ impl Table {
     async fn join(&self, name: &str) -> reqwest::Response {
         self.http
             .post(format!("{}/api/join", self.origin))
-            .json(&json!({"name": name, "code": "123456", "liveProtocol": LIVE_PROTOCOL}))
+            .json(&json!({"name": name, "code": self.served.code, "liveProtocol": LIVE_PROTOCOL}))
             .send()
             .await
             .unwrap()
@@ -598,6 +632,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
                 code: None,
@@ -1356,6 +1391,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),
                 code: code.map(Into::into),

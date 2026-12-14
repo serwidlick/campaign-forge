@@ -1,0 +1,42 @@
+{
+  "pin": "#e69a57",
+  "caption": {
+    "color": [248, 250, 252],
+    "sizes": [
+      { "fontSize": 32, "pinHeight": 52, "tracking": 1.7 },
+      { "fontSize": 24, "pinHeight": 40, "tracking": 1.25 }
+    ]
+  },
+  "route": {
+    "colors": [
+      "#e69a57",
+      "#7dd3fc",
+      "#86efac",
+      "#f9a8d4",
+      "#c4b5fd",
+      "#fde68a"
+    ],
+    "weight": 3,
+    "selectedWeight": 4,
+    "opacity": 0.8,
+    "fillOpacity": 0,
+    "selectedFillOpacity": 0
+  },
+  "territory": {
+    "colors": [
+      "#ef6b6b",
+      "#5aa9e6",
+      "#6fcf8a",
+      "#c084fc",
+      "#f2c14e",
+      "#f08a4b",
+      "#2dd4bf",
+      "#f472b6"
+    ],
+    "weight": 1.5,
+    "selectedWeight": 3,
+    "opacity": 0.8,
+    "fillOpacity": 0.2,
+    "selectedFillOpacity": 0.4
+  }
+}

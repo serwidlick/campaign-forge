@@ -28,6 +28,7 @@ import { Button } from "@/components/Button";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
+import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
 import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
@@ -46,6 +47,7 @@ import {
   removeCombatant,
   resetEncounter,
   searchPeople,
+  shownOnScreen,
   sortByInitiative,
   startEncounter,
   type Combatant,
@@ -186,6 +188,21 @@ export function EncounterPanel({ element }: { element: Element }) {
 
   const { status, round, turn, combatants } = data;
   const standing = combatants.filter((c) => !c.down).length;
+  const selected = combatants.filter(shownOnScreen).length;
+  const publicPages = useMemo(
+    () =>
+      new Set(
+        elements
+          .filter(
+            (page) =>
+              page.shared === true &&
+              audienceOf(page)?.length === 0 &&
+              !("fog" in page),
+          )
+          .map((page) => page.id),
+      ),
+    [elements],
+  );
 
   return (
     <section className="rounded-lg border border-ink-800 bg-ink-900/60 p-4">
@@ -344,6 +361,11 @@ export function EncounterPanel({ element }: { element: Element }) {
       <div className="mt-4 flex items-center justify-between">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
           Turn order
+          {combatants.length > 0 && (
+            <span className="ml-2 font-normal normal-case tracking-normal text-ink-300">
+              {selected} of {combatants.length} selected for screen
+            </span>
+          )}
         </h2>
         <Button
           size="sm"
@@ -356,6 +378,20 @@ export function EncounterPanel({ element }: { element: Element }) {
         </Button>
       </div>
 
+      {combatants.length > 0 && (
+        <p className="text-xs text-ink-400">
+          Tick <strong>Show on screen</strong> to use a combatant’s name on the
+          TV. Set a display name to use an alias. Seated players still see the
+          usual names, initiative and conditions in a shared encounter.
+          {selected > 0 &&
+            (element.shared !== true || audienceOf(element)?.length !== 0) && (
+              <span className="mt-1 block text-amber-300">
+                To show this turn order, share the encounter with everyone at
+                the table.
+              </span>
+            )}
+        </p>
+      )}
       {combatants.length === 0 ? (
         <p className="mt-2 text-sm text-ink-600">
           Nobody here yet. Search above to add the party and their foes; add the
@@ -368,6 +404,7 @@ export function EncounterPanel({ element }: { element: Element }) {
             <CombatantRow
               key={c.id}
               combatant={c}
+              privateLink={c.element !== null && !publicPages.has(c.element)}
               index={i}
               current={status === "running" && i === turn}
               isFirst={i === 0}
@@ -421,6 +458,7 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 
 function CombatantRow({
   combatant: c,
+  privateLink,
   index,
   current,
   isFirst,
@@ -438,6 +476,7 @@ function CombatantRow({
   onOpen,
 }: {
   combatant: Combatant;
+  privateLink: boolean;
   index: number;
   current: boolean;
   isFirst: boolean;
@@ -487,6 +526,25 @@ function CombatantRow({
     setHpText(value === null ? "" : String(value));
     if (value !== c.hp) onChange({ hp: value }, true);
   }
+
+  const show = shownOnScreen(c);
+  // Older hosts use a non-empty screenName as consent. Clear it on disk
+  // when unticked and remember the alias locally for a quick undo.
+  const [lastAlias, setLastAlias] = useState("");
+  const alias =
+    typeof c.screenName === "string" && c.screenName.trim() ? c.screenName : "";
+  const label = alias.trim() || c.name.trim();
+  const restricted =
+    (c.hidden !== undefined && c.hidden !== false) ||
+    (c.shared !== undefined && c.shared !== true) ||
+    audienceOf({ audience: c.audience })?.length !== 0;
+  const issue = restricted
+    ? "This combatant is hidden or restricted and won’t appear on the TV."
+    : privateLink
+      ? "The linked page is missing or isn’t shared with everyone."
+      : !label || [...label].length > 64
+        ? "Enter a display name of 1 to 64 characters."
+        : null;
 
   const hurt =
     c.hp !== null && c.hpMax !== null && c.hpMax > 0 ? c.hp / c.hpMax : null;
@@ -712,6 +770,46 @@ function CombatantRow({
           aria-label="Notes"
           className="min-w-[10rem] flex-1 bg-transparent text-xs text-ink-300 outline-none placeholder:text-ink-700"
         />
+      </div>
+      <div className="mt-1.5 ml-[4.75rem] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <label className="flex cursor-pointer items-center gap-1.5 text-ink-200">
+          <input
+            type="checkbox"
+            aria-label={"Show on screen for " + c.name}
+            className="accent-ember-500"
+            checked={show}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              if (!checked) setLastAlias(alias);
+              onChange(
+                {
+                  showOnScreen: checked,
+                  screenName: checked ? alias || lastAlias : "",
+                },
+                true,
+              );
+            }}
+          />
+          Show on screen
+        </label>
+        <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-400">
+          Display name (optional)
+          <input
+            aria-label={"Display name for " + c.name}
+            placeholder={c.name}
+            maxLength={64}
+            disabled={!show}
+            value={show ? alias : alias || lastAlias}
+            onChange={(event) =>
+              onChange({
+                showOnScreen: true,
+                screenName: event.target.value.trim() ? event.target.value : "",
+              })
+            }
+            className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500 disabled:opacity-50"
+          />
+        </label>
+        {show && issue && <span className="text-amber-300">{issue}</span>}
       </div>
     </li>
   );

@@ -3,6 +3,8 @@
  * `src-tauri/src/storage/model.rs`. Keep the two in sync.
  */
 
+import type { Scene } from "@/features/scenes/model";
+
 export interface CampaignMeta {
   id: string;
   name: string;
@@ -112,6 +114,9 @@ export interface SaveElementInput {
 /** Payload of the `campaign-files-changed` event: edits made outside this
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
+  scenesChanged?: boolean;
+  /** Only scene layouts or library records changed within the scene folders. */
+  sceneFilesOnly?: boolean;
   elementIds: string[];
   listChanged: boolean;
   campaignChanged: boolean;
@@ -184,11 +189,16 @@ export const RESERVED_ELEMENT_KEYS = new Set([
   "version",
 ]);
 
-/** The kind-specific fields of an element, minus nulls and undefineds. */
+/** Keep a malformed null audience. Dropping it would publish a shared
+ * page to everyone on the next unrelated edit. */
 export function extraOf(e: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(e)) {
-    if (!RESERVED_ELEMENT_KEYS.has(k) && v !== undefined && v !== null) {
+    if (
+      !RESERVED_ELEMENT_KEYS.has(k) &&
+      v !== undefined &&
+      (v !== null || k === "audience")
+    ) {
       out[k] = v;
     }
   }
@@ -402,6 +412,205 @@ export interface DeviceIdentity {
   label: string;
 }
 
+export type PagedScreenSource =
+  | { id: string; message?: never; scene?: never }
+  | { message: string; id?: never; scene?: never };
+
+export type ScreenSource =
+  | PagedScreenSource
+  | { scene: Scene; routing?: PlaybackRouting; id?: never; message?: never };
+
+export interface PlaybackRouting {
+  audioTarget: number;
+  tracks: Record<string, number[]>;
+  poster: boolean;
+}
+
+export interface PlaybackControl {
+  op:
+    | "play"
+    | "pause"
+    | "restart"
+    | "seek"
+    | "retry"
+    | "stop"
+    | "resumeAudio"
+    | "takeover"
+    | "cancel"
+    | "calibrate"
+    | "level"
+    | "pan"
+    | "mute"
+    | "solo"
+    | "trigger"
+    | "duck"
+    | "group"
+    | "fadeIn"
+    | "fadeOut";
+  id?: string;
+  seq?: number;
+  sequences?: Record<number, number>;
+  trackId?: string;
+  value?: number;
+  muted?: boolean;
+  delayMs?: number;
+}
+
+export interface Playback {
+  id: string;
+  seq: number;
+  sceneId: string;
+  revision?: string | null;
+  name: string;
+  status: string;
+  paused: boolean;
+  stopped: boolean;
+  hasAudio?: boolean;
+  interrupted: boolean;
+  positionMs: number;
+  seekMaxMs: number;
+  master: number;
+  duck: boolean;
+  controller: string | null;
+  groups: Record<string, number>;
+  tracks: {
+    id: string;
+    clipId: string;
+    cutId: string;
+    kind: string;
+    name: string;
+    level: number;
+    pan: number;
+    muted: boolean;
+    solo: boolean;
+    manual: boolean;
+    durationMs: number;
+    fadeInMs: number;
+    fadeOutMs: number;
+  }[];
+}
+
+export type TableMark =
+  | { kind: "ping" }
+  | { kind: "ink"; path: [number, number][] }
+  | { kind: "timer"; seconds: number };
+
+/** Target 0 addresses the approved set. A missing target is the first TV. */
+export type ScreenRequest = { target?: number } & (
+  | {
+      action: "playback";
+      epoch: string;
+      revision: number;
+      playback: PlaybackControl;
+    }
+  | { action: "stopAudio"; epoch: string }
+  | { action: "status" }
+  | { action: "cancelShow"; epoch: string; revision: number }
+  | ({ epoch: string; revision: number } & (
+      | {
+          action: "open" | "cancel" | "allow" | "deny" | "blank" | "testSound";
+        }
+      | { action: "disconnect"; proof?: string }
+      | ({ action: "preview" } & ScreenSource)
+      | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
+      | { action: "page"; page: number }
+      | { action: "editLive" }
+      | { action: "readLive" }
+      | {
+          action: "pointer";
+          point: [number, number] | null;
+          proof: string;
+          mark?: TableMark;
+          color?: string;
+        }
+      | { action: "updateLive"; scene: Scene; proof: string; moving?: boolean }
+    ))
+);
+
+export interface ScreenSummary {
+  mediaShow?: string;
+  playback?: Playback;
+  pendingPlayback?: {
+    id: string;
+    sceneId?: string;
+    name: string;
+    status: string;
+  };
+  playbackError?: string;
+  mediaCapabilities?: {
+    audio: boolean;
+    video: boolean;
+    avcMain31?: boolean;
+    avcHigh40?: boolean;
+    reducedMotion: boolean;
+  };
+  calibration?: { volume: number; muted: boolean; delayMs: number };
+  /** Per receiver. Audio receipts are independent of picture confirmation. */
+  soundTest?:
+    | "unsupported"
+    | "ready"
+    | "buffering"
+    | "playing"
+    | "blocked"
+    | "timedOut"
+    | "failed"
+    | "finished"
+    | "interrupted";
+  motionFrame?: boolean;
+  tableMarks?: boolean;
+  fades?: boolean;
+  pairingRevision?: number;
+  lastPaint?: {
+    revision: number;
+    sceneId: string | null;
+    title: string | null;
+    variant: string | null;
+  } | null;
+  liveEligibility?: "ready" | "wholeBody" | "poster" | null;
+  dimensions?: [number, number] | null;
+  sceneId?: string | null;
+  variant?: string | null;
+  lastConfirmed?: string | null;
+  failed?: boolean;
+  target: number;
+  revision: number;
+  phase: "idle" | "pairing" | "pending" | "connected" | "closing";
+  display:
+    | "offline"
+    | "blank"
+    | "sending"
+    | "showing"
+    | "clearing"
+    | "expired"
+    | "mixed";
+  title: string | null;
+  page: number;
+  pages: number;
+}
+
+export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  groupRevision?: number;
+  epoch: string;
+  phrase: string | null;
+  /** Older hosts manage just one TV and do not advertise other targets. */
+  target?: number;
+  screens?: ScreenSummary[];
+  expiredTargets?: number[];
+  /** Only the controller asking for a preview gets its private copy. */
+  preview?: {
+    title: string;
+    text: string;
+    wholeBody: boolean;
+    proof: string;
+    data?: string;
+    current?: Record<number, string>;
+  };
+  live?: Scene;
+  /** GM-only permission for the next edit of this particular display revision. */
+  liveProof?: string;
+  cancelledRevision?: number;
+}
+
 export interface HostStatus {
   port: number;
   code: string;
@@ -439,6 +648,7 @@ export interface FoundTable {
 }
 
 export interface TableInfo {
+  mapFogV1?: boolean;
   liveProtocol?: string | null;
   name: string;
   system: string | null;

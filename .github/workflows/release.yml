@@ -1,4 +1,4 @@
-# Builds installers for every desktop platform plus the Android player APK
+# Builds installers for every desktop platform plus the Android APK
 # and attaches them to a GitHub release. Trigger by pushing a tag like `v0.2.0`, or by hand from the
 # Actions tab. The release is published as soon as the installers are up, so
 # the download page picks it up without a further step.
@@ -102,12 +102,12 @@ jobs:
             - **Windows:** run the `.exe` installer. It installs for the current user, no admin rights needed. Windows SmartScreen may warn because the build is not code-signed; choose *More info → Run anyway*.
             - **macOS (Apple Silicon):** open the `.dmg` and drag Campaign Forge to Applications. If macOS calls the app damaged, it is an unsigned build: run `xattr -cr "/Applications/Campaign Forge.app"` once and open it again.
             - **Linux:** the `.AppImage` runs anywhere (make it executable first); the `.deb` is for Debian and Ubuntu.
-            - **Android (players only):** open the `.apk` on the phone and allow installing from that source when asked. It joins a table; it cannot host one.
+            - **Android** supports players and shared screens. Install the arm64 `.apk` on a compatible phone, tablet or Android TV. To pair a display, choose **Join as screen** on the welcome page.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
 
-  # The Android player app, as one arm64 APK. It is uploaded to the release
+  # The Android app, as one arm64 APK. It is uploaded to the release
   # the desktop jobs created, so it runs after them. Signed with the release
   # keystore when the ANDROID_KEYSTORE_* secrets are set (see README.md),
   # otherwise with a throwaway debug key: that APK installs, but a phone will

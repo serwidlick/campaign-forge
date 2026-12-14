@@ -29,7 +29,14 @@ pub fn split(text: &str) -> Option<(&str, &str)> {
 /// Joins YAML and body back into a document.
 pub fn join(yaml: &str, body: &str) -> String {
     let yaml = yaml.trim_end_matches('\n');
-    let body = body.trim_start_matches(['\r', '\n']);
+    // A lone CR is part of the line. Removing it can expose a sharing heading.
+    let mut body = body;
+    while let Some(rest) = body
+        .strip_prefix('\n')
+        .or_else(|| body.strip_prefix("\r\n"))
+    {
+        body = rest;
+    }
     let mut out = String::with_capacity(yaml.len() + body.len() + 16);
     out.push_str("---\n");
     out.push_str(yaml);
@@ -64,6 +71,13 @@ mod tests {
     #[test]
     fn none_without_frontmatter() {
         assert!(split("# Just a heading\n").is_none());
+    }
+
+    #[test]
+    fn preserves_lone_cr_before_a_literal_heading() {
+        let doc = join("name: Bob", "\r\n\n\r## Players know\nGM only");
+        let (_, body) = split(&doc).unwrap();
+        assert_eq!(body, "\n\r## Players know\nGM only\n");
     }
 
     #[test]

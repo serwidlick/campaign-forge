@@ -1,6 +1,8 @@
 mod commands;
 mod identity;
 mod pdf;
+#[cfg(desktop)]
+mod scene_media;
 mod secrets;
 mod storage;
 mod table;
@@ -17,10 +19,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build());
 
-    // The mobile app is for players only: it never picks a folder, never
+    // The mobile app is for players and displays. It never picks a folder, never
     // calls the assistant and updates through the store it came from.
     #[cfg(desktop)]
     let builder = builder
+        .manage(scene_media::Imports::default())
+        .register_asynchronous_uri_scheme_protocol("sceneclip", scene_media::serve)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -40,6 +44,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::create_campaign,
             commands::open_campaign,
+            commands::backup_campaign,
             commands::probe_campaigns,
             commands::get_campaign,
             commands::patch_campaign,
@@ -70,14 +75,32 @@ pub fn run() {
             commands::delete_conversation,
             commands::list_shared_elements,
             commands::read_shared_element,
+            table::read_shared_asset,
             table::table_start_hosting,
             table::table_stop_hosting,
             table::table_host_status,
+            table::table_screen,
+            table::scene_command,
+            #[cfg(desktop)]
+            scene_media::import_scene_media,
+            #[cfg(desktop)]
+            scene_media::import_youtube_media,
+            #[cfg(desktop)]
+            scene_media::cancel_scene_import,
+            #[cfg(desktop)]
+            scene_media::remove_scene_clip,
+            #[cfg(desktop)]
+            scene_media::prepare_scene_clip,
+            #[cfg(desktop)]
+            scene_media::approve_scene_cut,
+            #[cfg(desktop)]
+            scene_media::remove_scene_cut,
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,
             table::table_discover,
             table::table_discover_stop,
+            table::table_screen_request,
             table::table_join,
             table::table_leave,
             table::table_session,

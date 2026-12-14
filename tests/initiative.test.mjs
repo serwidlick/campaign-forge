@@ -1,15 +1,45 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
-const { removeCombatant } = await loadModule(
-  "/src/features/encounters/encounter-model.ts",
-);
+const {
+  customCombatant,
+  patchCombatant,
+  readEncounter,
+  removeCombatant,
+  shownOnScreen,
+} = await loadModule("/src/features/encounters/encounter-model.ts");
 const encounter = {
   status: "running",
   turn: 2,
   round: 1,
   combatants: ["A", "B", "C"].map((id) => ({ id, down: false })),
 };
+test("TV visibility needs an explicit choice or an existing non-empty screen name", () => {
+  const rows = [
+    { name: "New" },
+    { screenName: "  " },
+    { screenName: "Masked rider" },
+    { showOnScreen: false, screenName: "Hidden alias" },
+    { showOnScreen: true, name: "Guard" },
+    { showOnScreen: "true", screenName: "Invalid flag" },
+    { screenName: 42 },
+  ].map((row, i) => ({ id: String(i), ...row }));
+  const data = readEncounter({ combatants: rows });
+  assert.deepEqual(data.combatants.map(shownOnScreen), [
+    false,
+    false,
+    true,
+    false,
+    true,
+    false,
+    false,
+  ]);
+  assert.equal(shownOnScreen(customCombatant("Guard", [])), false);
+  const renamed = patchCombatant(data, "2", { name: "Count" });
+  assert.equal(renamed.combatants[2].screenName, "Masked rider");
+  assert.equal(renamed.combatants[2].showOnScreen, undefined);
+});
+
 test("removing the last active row wraps and skips down combatants", () => {
   const next = removeCombatant(encounter, "C");
   assert.equal(next.round, 2);

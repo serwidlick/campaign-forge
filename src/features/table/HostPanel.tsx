@@ -1,13 +1,13 @@
 import {
   Dices,
   Eye,
+  Monitor,
   Presentation,
   Radio,
   Square,
   Users,
   X,
 } from "lucide-react";
-import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
@@ -30,6 +30,8 @@ import {
 } from "./players-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
+import { tableAddresses } from "./table-address";
+import { TableQr } from "./TableQr";
 
 /** Longest GM name the roster shows; it cuts longer ones short anyway. */
 const GM_NAME_LIMIT = 40;
@@ -43,9 +45,15 @@ const STATUS_POLL_MS = 3000;
 export function HostPanel({
   onClose,
   onPreview,
+  onScreen,
+  qrChoice,
+  setQrChoice,
 }: {
   onClose: () => void;
   onPreview: () => void;
+  onScreen: () => void;
+  qrChoice: string | null;
+  setQrChoice: (url: string) => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const campaign = useCampaignStore((s) => s.campaign);
@@ -61,9 +69,6 @@ export function HostPanel({
   const hosting = useTableStore((s) => s.hosting);
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
-  const startHosting = useTableStore((s) => s.startHosting);
-  // Whether the next table is listed on the network from the start.
-  const [broadcast, setBroadcast] = useState(true);
   const stopHosting = useTableStore((s) => s.stopHosting);
   const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
@@ -76,43 +81,10 @@ export function HostPanel({
 
   const sharedCount = elements.filter(isShared).length;
 
-  // A QR for phones: the mDNS name when the table is announced (the same on
-  // every network, and the same origin next week so phones stay paired),
-  // else the most likely IP; or whichever the GM picks.
-  const [qrChoice, setQrChoice] = useState<string | null>(null);
-  const port = hosting?.port ?? 0;
-  const nameUrl = hosting?.hostName
-    ? browserUrlOf(hosting.hostName, port)
-    : null;
-  const ipUrls = (hosting?.addresses ?? []).map((a) =>
-    a.startsWith("https://")
-      ? a + "/"
-      : browserUrlOf(a.split(":")[0] ?? a, port),
+  const { nameUrl, browserUrls, browserUrl } = tableAddresses(
+    hosting,
+    qrChoice,
   );
-  const browserUrls = nameUrl ? [nameUrl, ...ipUrls] : ipUrls;
-  const browserUrl =
-    qrChoice && browserUrls.includes(qrChoice)
-      ? qrChoice
-      : (browserUrls[0] ?? null);
-  const [qr, setQr] = useState<{ url: string; data: string } | null>(null);
-  useEffect(() => {
-    if (!browserUrl) return;
-    let cancelled = false;
-    QRCode.toDataURL(browserUrl, {
-      margin: 1,
-      width: 168,
-      color: { dark: "#eceef2", light: "#15171d" },
-    })
-      .then((data) => {
-        if (!cancelled) setQr({ url: browserUrl, data });
-      })
-      .catch(() => {
-        /* no QR; the address is still shown */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [browserUrl]);
   const showing = hosting?.spotlight
     ? elements.find((e) => e.id === hosting.spotlight)
     : undefined;
@@ -149,6 +121,11 @@ export function HostPanel({
               : "Players on the same network join from their own Campaign Forge and see what you have shared, live."}
           </p>
         </div>
+        {hosting && (
+          <Button variant="ghost" size="sm" onClick={onScreen}>
+            <Monitor size={14} /> Manage screens
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
           <X size={14} />
         </Button>
@@ -170,58 +147,7 @@ export function HostPanel({
         )}
 
         {!hosting ? (
-          <section className="space-y-4">
-            {remote && (
-              <p className="text-sm text-amber-200/90">
-                The hosting machine has not answered with the table's status
-                yet. If it stopped hosting, this device is back to the welcome
-                screen in a moment.
-              </p>
-            )}
-            <p className="text-sm text-ink-300">
-              {sharedCount === 0
-                ? "Nothing is shared yet. Players would join an empty table; mark some elements as Shared first."
-                : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
-            </p>
-            {!remote && (
-              <div>
-                <label className="flex items-center gap-2 text-sm text-ink-300">
-                  <input
-                    type="checkbox"
-                    checked={broadcast}
-                    onChange={(e) => setBroadcast(e.target.checked)}
-                    className="accent-ember-400"
-                  />
-                  Broadcast this table on the network
-                </label>
-                <p className="mt-1 text-xs text-ink-500">
-                  {broadcast
-                    ? "Listed under Rooms on this network: anyone on this Wi-Fi can join with one tap, no code. Untick to require the code."
-                    : "Not listed: players join with the address you read out and the join code. You can change this while hosting."}
-                </p>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {!remote && (
-                <Button
-                  onClick={() => void startHosting(broadcast)}
-                  disabled={hostBusy}
-                >
-                  <Radio size={16} /> {hostBusy ? "Starting…" : "Start hosting"}
-                </Button>
-              )}
-              <Button variant="ghost" onClick={onPreview}>
-                <Eye size={16} /> Preview as a player
-              </Button>
-            </div>
-            {!remote && (
-              <p className="text-xs text-ink-500">
-                Windows may ask whether to allow Campaign Forge on private
-                networks the first time. Say yes, or players cannot reach you.
-                Nothing leaves your network.
-              </p>
-            )}
-          </section>
+          <StartHosting onPreview={onPreview} />
         ) : (
           <>
             <section>
@@ -239,7 +165,7 @@ export function HostPanel({
                   <div className="text-[11px] uppercase tracking-wider text-ink-500">
                     If the table does not show up for them
                   </div>
-                  {hosting.addresses.length > 0 ? (
+                  {hosting.addresses?.length > 0 ? (
                     <ul className="mt-1 space-y-0.5">
                       {hosting.addresses.map((a) => (
                         <li key={a} className="font-mono text-lg text-ink-100">
@@ -271,15 +197,10 @@ export function HostPanel({
               <section>
                 <SectionTitle>Phones and tablets</SectionTitle>
                 <div className="flex flex-wrap items-center gap-5 rounded-lg border border-ink-800 bg-ink-900 px-5 py-4">
-                  {qr?.url === browserUrl && (
-                    <img
-                      src={qr.data}
-                      alt="QR code for the table's web page"
-                      width={168}
-                      height={168}
-                      className="rounded-md"
-                    />
-                  )}
+                  <TableQr
+                    url={browserUrl}
+                    alt="QR code for the table's web page"
+                  />
                   <div className="min-w-0 flex-1 text-sm text-ink-300">
                     <p>
                       Anyone on this Wi-Fi can open the table in a browser, no
@@ -409,7 +330,7 @@ export function HostPanel({
                 <p className="text-sm text-ink-500">
                   Nothing right now. Open any element and press{" "}
                   <span className="text-ink-300">Show to players</span> in its
-                  header to put it on every screen.
+                  header to offer it to players.
                 </p>
               )}
             </section>
@@ -991,15 +912,128 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The phone page's address for a host name or IP; port 80 is left off. */
-function browserUrlOf(host: string, port: number): string {
-  return port === 80 ? `http://${host}/` : `http://${host}:${port}/`;
-}
-
 function ago(iso: string): string {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   if (s < 90) return `${s} s ago`;
   const m = Math.round(s / 60);
   if (m < 90) return `${m} min ago`;
   return `${Math.round(m / 60)} h ago`;
+}
+
+/** Use the same consent and backup choices from Table and from Scenes.
+ * Screen setup starts unlisted, so connecting a TV needn't advertise a game. */
+export function StartHosting({ onPreview }: { onPreview?: () => void }) {
+  const remote = useTableStore((s) => s.session?.gm === true);
+  const sharedCount = useCampaignStore(
+    (s) => s.elements.filter(isShared).length,
+  );
+  const hostBusy = useTableStore((s) => s.hostBusy);
+  const error = useTableStore((s) => s.error);
+  const startHosting = useTableStore((s) => s.startHosting);
+  const remind = useTableStore((s) => s.remindBeforeHosting);
+  const setReminder = useTableStore((s) => s.setBackupReminder);
+  const backingUp = useCampaignStore((s) => s.backingUp);
+  const backupNotice = useCampaignStore((s) => s.backupNotice);
+  // Whether the next table is listed on the network from the start.
+  const [broadcast, setBroadcast] = useState(!!onPreview);
+
+  return (
+    <section className="space-y-4">
+      {!onPreview && error && (
+        <p role="alert" className="text-red-300">
+          {error}
+        </p>
+      )}
+      {!onPreview && remind && backupNotice && !backingUp && (
+        <p role="status" className="text-xs text-amber-200">
+          {backupNotice}
+        </p>
+      )}
+      {remote && (
+        <p className="text-sm text-amber-200/90">
+          The hosting machine has not answered with the table's status yet. If
+          it stopped hosting, this device is back to the welcome screen in a
+          moment.
+        </p>
+      )}
+      <p className="text-sm text-ink-300">
+        {sharedCount === 0
+          ? "No campaign pages are shared with players. You can still present to a screen."
+          : `${sharedCount} shared ${sharedCount === 1 ? "element" : "elements"} will be visible to players.`}
+      </p>
+      {!remote && (
+        <div>
+          <label className="flex items-center gap-2 text-sm text-ink-300">
+            <input
+              type="checkbox"
+              checked={broadcast}
+              disabled={hostBusy}
+              onChange={(e) => setBroadcast(e.target.checked)}
+              className="accent-ember-400"
+            />
+            Broadcast this table on the network
+          </label>
+          <p className="mt-1 text-xs text-ink-500">
+            {broadcast
+              ? "Anyone on this Wi-Fi can join as a player without a code."
+              : "The table stays unlisted. Players need the address and room code to join."}
+          </p>
+        </div>
+      )}
+      {!remote && inTauri && (
+        <label className="flex items-center gap-2 text-sm text-ink-300">
+          <input
+            type="checkbox"
+            checked={remind}
+            disabled={hostBusy || backingUp}
+            onChange={(e) => setReminder(e.target.checked)}
+            className="accent-ember-400"
+          />
+          Remind me to back up before hosting on this computer
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {!remote && (
+          <Button
+            onClick={() =>
+              void startHosting(broadcast, remind ? "save" : undefined)
+            }
+            disabled={hostBusy || backingUp}
+          >
+            <Radio size={16} />
+            {hostBusy
+              ? backingUp
+                ? "Backing up…"
+                : "Starting…"
+              : remind
+                ? "Back up and host"
+                : onPreview
+                  ? "Start hosting"
+                  : "Start hosting and pair"}
+          </Button>
+        )}
+        {!remote && remind && (
+          <Button
+            variant="ghost"
+            onClick={() => void startHosting(broadcast, "skip")}
+            disabled={hostBusy || backingUp}
+          >
+            Host without backup
+          </Button>
+        )}
+        {onPreview && (
+          <Button variant="ghost" onClick={onPreview}>
+            <Eye size={16} /> Preview as a player
+          </Button>
+        )}
+      </div>
+      {!remote && (
+        <p className="text-xs text-ink-500">
+          Windows may ask whether to allow Campaign Forge on private networks
+          the first time. Say yes, or players cannot reach you. Nothing leaves
+          your network.
+        </p>
+      )}
+    </section>
+  );
 }

@@ -1,0 +1,957 @@
+//! A screen gets one flattened PNG. The source graph, digests, layout and
+//! handout warning are host data, including for a one-item presentation.
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use base64::prelude::*;
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::storage::{
+    AppState, Element, Extra,
+    fog::{Mask, Point, dimensions},
+    scenes::{self, MapAnnotations, Scene, SceneItem},
+};
+
+use super::{
+    ScreenHandout, Viewer, can_see, fog, handout, looks_like_uuid,
+    map::{self, Kind},
+    project_handout,
+};
+
+// Test-only counters for the opt-in loopback workload. Never collect
+// campaign identifiers, names, paths or frame contents.
+#[cfg(test)]
+pub(crate) mod timings {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub(crate) static SCANS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static IMAGE_CHECKS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static RENDER: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static ENCODE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn take() -> [u64; 3] {
+        [&SCANS, &RENDER, &ENCODE].map(|c| c.swap(0, Ordering::Relaxed))
+    }
+}
+mod geometry;
+mod initiative;
+pub(crate) use initiative::TurnOrder;
+mod paths;
+mod pins;
+pub(super) mod raster;
+#[cfg(test)]
+mod tests;
+mod text;
+
+pub(crate) use geometry::{Geometry, movement};
+
+pub(crate) struct Rendered {
+    pub(crate) geometry: Geometry,
+    pub thumbnail: Vec<u8>,
+    pub png: Vec<u8>,
+    pub fingerprint: String,
+    pub whole_body: bool,
+}
+
+const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
+const PRIVATE: &str = "Choose a page shared with everyone and check its current map image.";
+const CONFLICT: &str =
+    "This picture also belongs to a private or protected source. Choose another picture.";
+
+/// Protected pages never qualify for the ordinary raw-source path.
+pub(crate) fn protected(extra: &Extra) -> bool {
+    extra.contains_key("fog")
+}
+
+struct PublicLink {
+    name: Option<String>,
+    is_map: bool,
+}
+
+/// None denotes a duplicate ID. Keep only the metadata needed for permission
+/// checks and the selected sources. Never index a conflict by picking a winner.
+struct Sources {
+    epoch: u64,
+    pages: HashMap<String, Option<(String, bool)>>,
+    public_links: HashMap<String, PublicLink>,
+    selected: HashMap<String, Element>,
+    protected: HashSet<(String, String)>,
+    originals: Vec<(String, [u8; 32])>,
+    campaign: (String, String),
+}
+
+impl Sources {
+    fn literal(state: &AppState) -> Result<Self, String> {
+        let epoch = state.version();
+        let campaign = state.live_campaign_meta().map_err(|e| e.to_string())?;
+        Ok(Self {
+            epoch,
+            pages: HashMap::new(),
+            public_links: HashMap::new(),
+            selected: HashMap::new(),
+            protected: HashSet::new(),
+            originals: vec![],
+            campaign: (campaign.id, campaign.path),
+        })
+    }
+
+    fn read(
+        state: &AppState,
+        viewer: Option<&Viewer<'_>>,
+        selected: &HashSet<&str>,
+    ) -> Result<Self, String> {
+        Self::read_for_source_edit(state, viewer, selected, None)
+    }
+
+    fn read_for_source_edit(
+        state: &AppState,
+        viewer: Option<&Viewer<'_>>,
+        selected: &HashSet<&str>,
+        previous: Option<(&Element, &str)>,
+    ) -> Result<Self, String> {
+        #[cfg(test)]
+        timings::SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let epoch = state.version();
+        let mut pages = HashMap::new();
+        let mut public_links = HashMap::new();
+        let mut sources = HashMap::new();
+        let mut assets = Vec::new();
+        let mut originals = Vec::new();
+        let campaign = state
+            .visit_live_elements(|element| {
+                // Recheck the previously approved source set across a single
+                // verified source save, without accepting unrelated file changes.
+                let element = match previous {
+                    Some((old, new_version))
+                        if element.meta.id == old.meta.id && element.version == new_version =>
+                    {
+                        old.clone()
+                    }
+                    _ => element,
+                };
+                let meta = &element.meta;
+                let id = meta.id.to_ascii_lowercase();
+                // Protection follows a file across a change of element kind.
+                let raw = can_see(&meta.kind, &meta.extra, viewer);
+                let mut public = raw;
+                if let Some(mask) = meta.extra.get("fog") {
+                    if let Some(digest) = mask
+                        .get("imageDigest")
+                        .and_then(Value::as_str)
+                        .and_then(fog::digest)
+                    {
+                        originals.push((id.clone(), digest));
+                    }
+                    if !selected.is_empty() && meta.kind == "map" {
+                        let read_digest = || {
+                            meta.extra
+                                .get("image")
+                                .and_then(Value::as_str)
+                                .and_then(|path| {
+                                    scenes::asset_digest(state, path, &[]).ok().flatten()
+                                })
+                                .map(|digest| scenes::hex_digest(&digest))
+                        };
+                        public = fog::published(state, meta, read_digest, viewer).is_some();
+                    }
+                }
+                // A pin can link to a map outside the selected layers, even
+                // when its name is too long to use as a caption.
+                if !selected.is_empty() && public {
+                    let name =
+                        (meta.name.len() <= text::MAX_CAPTION_BYTES).then(|| meta.name.clone());
+                    let is_map = meta.kind == "map";
+                    public_links.insert(id.clone(), PublicLink { name, is_map });
+                }
+                pages
+                    .entry(id.clone())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert_with(|| Some((element.version.clone(), public)));
+                for (key, role) in [
+                    ("image", meta.kind == "map"),
+                    ("portrait", true),
+                    ("file", meta.kind == "document"),
+                ] {
+                    if let Some(path) = meta
+                        .extra
+                        .get(key)
+                        .and_then(Value::as_str)
+                        // Other frontmatter can use these keys for URLs or
+                        // plain text. Keep alternate asset spellings for the
+                        // strict storage check, including Windows separators.
+                        .filter(|path| {
+                            path.split_once(['/', '\\'])
+                                .is_some_and(|(root, _)| root.eq_ignore_ascii_case("assets"))
+                        })
+                    {
+                        assets.push((
+                            id.clone(),
+                            path.to_owned(),
+                            role && raw,
+                            key == "image" && protected(&meta.extra),
+                        ));
+                    }
+                }
+                if selected.contains(meta.id.as_str()) {
+                    sources.insert(meta.id.clone(), element);
+                }
+            })
+            .map_err(|_| "Could not verify the campaign files.")?;
+        let protected = assets
+            .into_iter()
+            .filter_map(|(id, path, public, original)| {
+                (!public || matches!(pages.get(&id), Some(None)))
+                    .then_some((if original { id } else { String::new() }, path))
+            })
+            .collect();
+        Ok(Self {
+            epoch,
+            pages,
+            public_links,
+            selected: sources,
+            protected,
+            originals,
+            campaign: (campaign.id, campaign.path),
+        })
+    }
+
+    fn public_version(&self, id: &str) -> Result<Option<&str>, String> {
+        if id.trim().is_empty() || id.contains(char::is_control) {
+            return Ok(None);
+        }
+        match self.pages.get(&id.to_ascii_lowercase()) {
+            Some(None) => Err(DUPLICATE.into()),
+            Some(Some((version, true))) => Ok(Some(version)),
+            _ => Ok(None),
+        }
+    }
+
+    fn handout(&self, id: &str) -> Result<ScreenHandout, String> {
+        self.public_version(id)?.ok_or(PRIVATE)?;
+        let source = self.selected.get(id).ok_or(PRIVATE)?;
+        if protected(&source.meta.extra) {
+            return Err(PRIVATE.into());
+        }
+        project_handout(&self.campaign, source, &self.pages)
+    }
+
+    /// Equal bytes include hard links and alternate spellings as well as
+    /// independent copies. Stat first to avoid hashing unrelated large files.
+    fn check_aliases(
+        &self,
+        state: &AppState,
+        sizes: &[usize],
+        masked: Option<&str>,
+        mut matches: impl FnMut([u8; 32]) -> bool,
+    ) -> Result<(), String> {
+        if sizes.is_empty() {
+            return Ok(());
+        }
+        let exempt =
+            |id: &str| masked.is_some_and(|map| !id.is_empty() && map.eq_ignore_ascii_case(id));
+        if self
+            .originals
+            .iter()
+            .any(|(id, digest)| !exempt(id) && matches(*digest))
+        {
+            return Err(CONFLICT.into());
+        }
+        for (id, path) in &self.protected {
+            if exempt(id) {
+                continue;
+            }
+            if let Some(digest) = scenes::asset_digest(state, path, sizes)?
+                && matches(digest)
+            {
+                return Err(CONFLICT.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Check the very bytes about to be returned by the player asset handler,
+/// in addition to its normal path and audience check.
+pub(crate) fn check_player_asset(
+    state: &AppState,
+    viewer: Option<&Viewer<'_>>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    if scenes::matches_screen_media(state, bytes, None)? {
+        return Err(CONFLICT.into());
+    }
+    let sources = Sources::read(state, viewer, &HashSet::new())?;
+    // A player document can be hundreds of MiB. Avoid hashing it unless
+    // at least one protected file has the right length.
+    let mut target = None;
+    sources.check_aliases(state, &[bytes.len()], None, |digest| {
+        digest == *target.get_or_insert_with(|| <[u8; 32]>::from(Sha256::digest(bytes)))
+    })
+}
+
+#[derive(Serialize)]
+struct Annotation<'a> {
+    source: &'a Value,
+    // Geometry is already bound through the source. Keep the checked
+    // coordinates for the two renderers, without hashing them twice.
+    #[serde(skip)]
+    points: Vec<Point>,
+    color: u32,
+    label: Option<&'a str>,
+    links_map: bool,
+    // Navigation is for the GM editor only, never part of a screen proof.
+    #[serde(skip)]
+    element_id: Option<&'a str>,
+}
+
+#[derive(Default, Serialize)]
+struct Annotations<'a> {
+    pins: Vec<Annotation<'a>>,
+    routes: Vec<Annotation<'a>>,
+    territories: Vec<Annotation<'a>>,
+    #[serde(skip)]
+    hidden: map::Hidden,
+}
+
+impl Annotations<'_> {
+    fn is_empty(&self) -> bool {
+        self.pins.is_empty() && self.routes.is_empty() && self.territories.is_empty()
+    }
+}
+
+impl Sources {
+    fn annotations<'a>(
+        &'a self,
+        map: &'a Extra,
+        mask: Option<&Mask>,
+        settings: MapAnnotations,
+        hash: &mut Sha256,
+    ) -> Result<Annotations<'a>, String> {
+        // Link visibility is checked on every scan. The projected marks below
+        // already bind each link, caption and icon, independent of unrelated
+        // changes to the linked page (e.g. an encounter turn).
+        let selection = map::select(map, mask, settings, |id| -> Result<_, String> {
+            Ok(self.public_version(id)?.is_some())
+        })?;
+        if selection.limited {
+            return Err("Simplify this map or turn off its screen annotations.".into());
+        }
+        let mut result = Annotations {
+            hidden: selection.hidden,
+            ..Annotations::default()
+        };
+        for mark in selection.marks {
+            let (group, label_key) = match mark.kind {
+                Kind::Pin => (&mut result.pins, Some("label")),
+                Kind::Route => (&mut result.routes, None),
+                Kind::Territory => (&mut result.territories, Some("name")),
+            };
+            let linked = mark
+                .link
+                .and_then(|id| self.public_links.get(&id.to_ascii_lowercase()));
+            // An explicit caption takes precedence, even when unsafe. Never
+            // substitute a different name for it.
+            let label = label_key.and_then(|key| {
+                mark.source
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|label| !label.trim().is_empty())
+                    .or(linked.and_then(|page| page.name.as_deref()))
+                    .filter(|label| text::valid_caption(label))
+            });
+            group.push(Annotation {
+                source: mark.source,
+                color: mark.color,
+                points: mark.points,
+                label,
+                links_map: mark.kind == Kind::Pin && linked.is_some_and(|page| page.is_map),
+                element_id: mark
+                    .link
+                    .filter(|id| mark.kind != Kind::Route && looks_like_uuid(id)),
+            });
+        }
+        // Include the projected list: a newly visible link adds a marker even
+        // if the map's own version has not changed.
+        bind(hash, &result)?;
+        Ok(result)
+    }
+}
+
+fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value).map_err(|_| "Could not verify this scene.")?;
+    hash.update(Sha256::digest(bytes));
+    Ok(())
+}
+
+fn check_visible(scene: &Scene) -> Result<(), String> {
+    if scene.items.iter().all(|item| item.hidden) && !scene.has_media() {
+        return Err("Add a visible item before presenting this scene.".into());
+    }
+    if scene.items.iter().any(|item| {
+        !item.hidden
+            && item.kind == "text"
+            && item.text.as_deref().unwrap_or_default().trim().is_empty()
+    }) {
+        return Err("Use plain text without file paths or links in the scene.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn render(state: &AppState, scene: &Scene) -> Result<Rendered, String> {
+    check_visible(scene)?;
+    render_live(state, scene)
+}
+
+/// Use exactly the public geometry and redaction pass, skipping the
+/// full-resolution PNG encode. Nothing is persisted in the campaign.
+pub(crate) fn thumbnail(state: &AppState, scene: &Scene) -> Result<Vec<u8>, String> {
+    check_visible(scene)?;
+    scenes::validate(scene)?;
+    let mut canvas = raster::canvas(scene.canvas)?;
+    let (fingerprint, _, _) = resolve(state, scene, Some(&mut canvas))?;
+    let pixels = raster::thumbnail(&canvas)?;
+    check_render(state, scene, &fingerprint, None)?;
+    Ok(pixels)
+}
+
+/// Removing the final item while live must replace the previous picture with
+/// the empty matte. A new presentation still requires at least one item.
+pub(crate) fn render_live(state: &AppState, scene: &Scene) -> Result<Rendered, String> {
+    render_at(state, scene, false, TurnOrder::RequireNames)
+}
+
+/// Motion frames are still flattened, independently authorised public renders.
+/// The final frame always uses the standard full-resolution path.
+pub(crate) fn render_at(
+    state: &AppState,
+    scene: &Scene,
+    moving: bool,
+    order: TurnOrder,
+) -> Result<Rendered, String> {
+    scenes::validate(scene)?;
+    #[cfg(test)]
+    let begin = std::time::Instant::now();
+    let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
+    let overlay = !scene.still && scene.video().is_some();
+    if overlay {
+        canvas.data_mut().fill(0);
+    }
+    let (hash, whole_body, geometry) =
+        resolve_sources(state, scene, Some(&mut canvas), None, order)?;
+    let fingerprint = scene_proof(hash, scene)?;
+    #[cfg(test)]
+    let encoding = {
+        timings::RENDER.store(
+            begin.elapsed().as_micros() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        std::time::Instant::now()
+    };
+    let thumbnail = raster::thumbnail(&canvas)?;
+    let png = if overlay {
+        raster::encode_overlay(canvas)?
+    } else {
+        raster::encode(canvas)?
+    };
+    #[cfg(test)]
+    timings::ENCODE.store(
+        encoding.elapsed().as_micros() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    Ok(Rendered {
+        geometry,
+        thumbnail,
+        png,
+        fingerprint,
+        whole_body,
+    })
+}
+
+/// Recheck current permissions and exact source bytes without a second
+/// decode, pixel pass or PNG encode on every TV poll.
+pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, String> {
+    scenes::validate(scene)?;
+    resolve_sources(state, scene, None, None, TurnOrder::OnScreen)
+        .and_then(|(hash, _, _)| scene_proof(hash, scene))
+}
+
+fn resolve(
+    state: &AppState,
+    scene: &Scene,
+    canvas: Option<&mut tiny_skia::Pixmap>,
+) -> Result<(String, bool, Geometry), String> {
+    let (sources, whole_body, geometry) =
+        resolve_sources(state, scene, canvas, None, TurnOrder::RequireNames)?;
+    Ok((scene_proof(sources, scene)?, whole_body, geometry))
+}
+
+fn scene_proof(mut sources: Sha256, scene: &Scene) -> Result<String, String> {
+    bind(&mut sources, scene)?;
+    Ok(format!("{:x}", sources.finalize()))
+}
+
+/// Verify the rendered bytes and the last confirmed picture before a live edit
+/// can replace it. A camera move, caption edit or resize needs just one scan:
+/// the same source digests must still prove the previous layout. A deliberate
+/// swap can change the source set, so check the previous one independently.
+pub(crate) fn check_render(
+    state: &AppState,
+    scene: &Scene,
+    rendered: &str,
+    previous: Option<(&Scene, &str)>,
+) -> Result<(), String> {
+    let (sources, _, _) = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?;
+    if scene_proof(sources.clone(), scene)? != rendered {
+        return Err("A scene source changed during rendering. Preview again.".into());
+    }
+    if let Some((old, confirmed)) = previous {
+        let current = if dependencies(old).eq(dependencies(scene)) {
+            scene_proof(sources, old)?
+        } else {
+            fingerprint(state, old)?
+        };
+        if current != confirmed {
+            return Err(
+                "A source on the live screen changed. Preview the scene again before showing it."
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, MapAnnotations)> {
+    scene
+        .items
+        .iter()
+        .filter(|item| !item.hidden && item.kind != "text")
+        .map(|item| {
+            (
+                item.kind.as_str(),
+                item.source_id.as_deref(),
+                item.annotations,
+            )
+        })
+}
+
+/// Prove that only the authorised source version changed under this live copy.
+pub(crate) fn prior_to_source_edit(
+    state: &AppState,
+    scene: &Scene,
+    old: &Element,
+    saved: &str,
+    proof: &str,
+) -> bool {
+    resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen)
+        .and_then(|(hash, _, _)| scene_proof(hash, scene))
+        .is_ok_and(|current| current == proof)
+}
+
+fn resolve_sources(
+    state: &AppState,
+    scene: &Scene,
+    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    previous: Option<(&Element, &str)>,
+    order: TurnOrder,
+) -> Result<(Sha256, bool, Geometry), String> {
+    let visible = || scene.items.iter().filter(|item| !item.hidden);
+    let sources = if visible().all(|item| item.kind == "text") {
+        Sources::literal(state)?
+    } else {
+        let selected = visible()
+            .filter_map(|item| item.source_id.as_deref())
+            .collect();
+        Sources::read_for_source_edit(state, None, &selected, previous)?
+    };
+    let mut hash = Sha256::new();
+    let mut geometry = Geometry::default();
+    if scene.still
+        && let Some(track) = scene.tracks.iter().find(|t| t.video.is_some())
+    {
+        let (poster, revision) = scenes::clips::poster(state, &track.clip_id, &track.cut_id)?;
+        // Revocation followed by reapproval can leave the JPEG unchanged.
+        bind(&mut hash, &revision)?;
+        hash.update(Sha256::digest(&poster));
+        if let Some(canvas) = canvas.as_deref_mut() {
+            let video = track.video.as_ref().ok_or(PRIVATE)?;
+            let item = SceneItem {
+                id: track.id.clone(),
+                kind: "image".into(),
+                source_id: None,
+                text: None,
+                rect: video.rect,
+                fit: video.fit.clone(),
+                view: None,
+                transparent: false,
+                hidden: false,
+                locked: false,
+                frame_locked: false,
+                style: None,
+                annotations: Default::default(),
+            };
+            let source = raster::premultiply(scenes::decode(&poster)?)?;
+            let mut tile = raster::tile(canvas, &item)?;
+            tile.picture(&item, &source, Annotations::default())?;
+            tile.composite(canvas);
+        }
+    }
+    let mut reads = FrameReads::default();
+    let mut inputs = HashMap::new();
+    let mut whole_body = false;
+    for (index, item) in scene
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.hidden)
+    {
+        let mut tile = canvas.as_ref().map(|c| raster::tile(c, item)).transpose()?;
+        let mut projection = None;
+        let mut text_layout = None;
+        let mut draw_text = |t: &mut raster::Tile, message: &str| {
+            text_layout = Some(text::draw(&mut t.image, message, item.style.as_ref())?);
+            Ok(())
+        };
+        let id = item.source_id.as_deref().unwrap_or_default();
+        let layer = match item.kind.as_str() {
+            "text" => {
+                let message = item.text.as_deref().unwrap_or_default();
+                if message.trim().is_empty() {
+                    Ok(())
+                } else if !handout::plain(message) {
+                    return Err("Use plain text without file paths or links in the scene.".into());
+                } else {
+                    tile.as_mut().map_or(Ok(()), |t| draw_text(t, message))
+                }
+            }
+            "initiative" => {
+                let order = sources.initiative(id, &mut hash, order)?;
+                tile.as_mut().map_or(Ok(()), |t| draw_text(t, &order))
+            }
+            "handout" => {
+                let page = sources.handout(id)?;
+                whole_body |= page.whole_body;
+                // A scene binds the exact handout plus its public text.
+                // Links are rechecked above. A turn or route change on a
+                // linked page cannot alter a handout's own link label.
+                bind(
+                    &mut hash,
+                    &(
+                        id,
+                        sources.public_version(id)?.ok_or(PRIVATE)?,
+                        &page.title,
+                        &page.text,
+                        page.whole_body,
+                    ),
+                )?;
+                tile.as_mut().map_or(Ok(()), |t| {
+                    draw_text(t, &format!("{}\n\n{}", page.title, page.text))
+                })
+            }
+            "image" | "portrait" | "map" => sources
+                .picture(state, item, &mut hash, &mut reads)
+                .and_then(|picture| {
+                    if let Some(t) = tile.as_mut() {
+                        let source = picture.decode(&sources, state)?;
+                        let annotations = picture.annotations?;
+                        let plain_map =
+                            item.kind == "map" && picture.mask.is_none() && annotations.is_empty();
+                        let transform = t.picture(item, &source, annotations)?;
+                        projection = plain_map.then_some(transform);
+                    } else {
+                        picture.annotations?;
+                        if picture.mask.is_some() {
+                            sources.check_aliases(
+                                state,
+                                &[picture.bytes.len()],
+                                Some(id),
+                                |d| d == picture.digest,
+                            )?;
+                        } else {
+                            inputs.insert(picture.digest, picture.bytes.len());
+                        }
+                    }
+                    Ok(())
+                }),
+            _ => return Err("This item type cannot be presented.".into()),
+        };
+        layer.map_err(|err| format!("Item {}. {err}", index + 1))?;
+        if let (Some(c), Some(mut t)) = (canvas.as_deref_mut(), tile) {
+            if let Some(style) = &item.style
+                && style.border != "none"
+            {
+                t.border(&style.border);
+                projection = None;
+            }
+            geometry.record(item, t.bounds(), projection, text_layout);
+            t.composite(c);
+        }
+    }
+    let sizes: Vec<_> = inputs.values().copied().collect();
+    sources.check_aliases(state, &sizes, None, |digest| inputs.contains_key(&digest))?;
+    // Motion compares the same source proofs with only the movable geometry
+    // removed. Permission checks still bind the complete scene below.
+    bind(&mut hash, &sources.campaign)?;
+    if let Some(canvas) = canvas {
+        geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
+    }
+    Ok((hash, whole_body, geometry))
+}
+
+#[derive(Clone)]
+struct CheckedImage {
+    bytes: Arc<Vec<u8>>,
+    digest: [u8; 32],
+}
+
+/// Each owner has a single source and import policy in this resolution.
+/// Layer-specific permissions, annotations and framing remain independent.
+/// A delivery, renewal or post-render check always starts with a new set.
+#[derive(Default)]
+struct FrameReads {
+    bytes: usize,
+    images: HashMap<[u8; 32], CheckedImage>,
+}
+
+impl FrameReads {
+    fn read(
+        &mut self,
+        state: &AppState,
+        owner: [u8; 32],
+        imported: Option<&str>,
+        read: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) -> Result<CheckedImage, String> {
+        if let Some(image) = self.images.get(&owner) {
+            return Ok(image.clone());
+        }
+        let bytes = Arc::new(read()?);
+        #[cfg(test)]
+        timings::IMAGE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if scenes::matches_screen_media(state, &bytes, imported)? {
+            return Err(CONFLICT.into());
+        }
+        let image = CheckedImage {
+            digest: Sha256::digest(bytes.as_slice()).into(),
+            bytes,
+        };
+        if self.bytes + image.bytes.len() <= 16 * 1024 * 1024 {
+            self.bytes += image.bytes.len();
+            self.images.insert(owner, image.clone());
+        }
+        Ok(image)
+    }
+}
+
+struct Picture<'a> {
+    mask: Option<(&'a str, Mask, [u32; 2])>,
+    owner: [u8; 32],
+    bytes: Arc<Vec<u8>>,
+    digest: [u8; 32],
+    annotations: Result<Annotations<'a>, String>,
+}
+
+impl Picture<'_> {
+    fn decode(
+        &self,
+        sources: &Sources,
+        state: &AppState,
+    ) -> Result<std::sync::Arc<tiny_skia::Pixmap>, String> {
+        sources.check_aliases(
+            state,
+            &[self.bytes.len()],
+            self.mask.as_ref().map(|m| m.0),
+            |digest| digest == self.digest,
+        )?;
+        if let Some((_, mask, size)) = &self.mask {
+            let mut proof = Sha256::new();
+            bind(&mut proof, &(mask, size))?;
+            return state.scene_pixels.get(
+                sources.epoch,
+                self.owner,
+                proof.finalize().into(),
+                || fog::pixels(mask, *size, &self.bytes),
+            );
+        }
+        state
+            .scene_pixels
+            .get(sources.epoch, self.owner, self.digest, || {
+                raster::premultiply(scenes::decode(&self.bytes)?)
+            })
+    }
+}
+
+impl Sources {
+    fn picture<'a>(
+        &'a self,
+        state: &AppState,
+        item: &SceneItem,
+        hash: &mut Sha256,
+        reads: &mut FrameReads,
+    ) -> Result<Picture<'a>, String> {
+        let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+        let mut key = Sha256::new();
+        bind(&mut key, &(&self.campaign, &item.kind, id))?;
+        let owner = key.finalize().into();
+        let mut read = || -> Result<_, String> {
+            let mut mask = None;
+            let mut annotations = Ok(Annotations::default());
+            let CheckedImage { bytes, digest } = if item.kind == "image" {
+                reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
+            } else {
+                let version = self.public_version(id)?.ok_or(PRIVATE)?;
+                let element = self.selected.get(id).ok_or(PRIVATE)?;
+                let page = &element.meta.extra;
+                if protected(page) {
+                    if item.kind != "map" {
+                        return Err(PRIVATE.into());
+                    }
+                    mask = Some((
+                        element.meta.id.as_str(),
+                        Mask::read(page)?,
+                        dimensions(page)?,
+                    ));
+                }
+                bind(hash, &(id, version))?;
+                let field = if item.kind == "map" {
+                    if element.meta.kind != "map" {
+                        return Err("Choose a map for this frame.".into());
+                    }
+                    if item.annotations.any() {
+                        annotations = self.annotations(
+                            page,
+                            mask.as_ref().map(|m| &m.1),
+                            item.annotations,
+                            hash,
+                        );
+                    }
+                    "image"
+                } else {
+                    "portrait"
+                };
+                let path = page
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .ok_or("This page has no picture for this item.")?;
+                reads.read(state, owner, None, || scenes::read_source(state, path))?
+            };
+            if mask
+                .as_ref()
+                .is_some_and(|(_, m, _)| m.image_digest != scenes::hex_digest(&digest))
+            {
+                return Err(PRIVATE.into());
+            }
+            hash.update(digest);
+            Ok(Picture {
+                mask,
+                owner,
+                bytes,
+                digest,
+                annotations,
+            })
+        };
+        read().inspect_err(|_| state.scene_pixels.evict(owner))
+    }
+}
+
+/// A bookmark is only meaningful on the exact public map it was saved for.
+/// Keep the digest on the GM channel. No original bytes leave the host.
+pub(crate) fn camera_revision(state: &AppState, item: &SceneItem) -> Result<Value, String> {
+    let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+    if item.kind != "map" || item.hidden || id.trim().is_empty() {
+        return Err(PRIVATE.into());
+    }
+    let sources = Sources::read(state, None, &HashSet::from([id]))?;
+    let picture = sources.picture(state, item, &mut Sha256::new(), &mut FrameReads::default())?;
+    picture.decode(&sources, state)?;
+    picture.annotations?;
+    if state.version() != sources.epoch {
+        return Err("The map changed. Try again.".into());
+    }
+    Ok(json!({"imageDigest":scenes::hex_digest(&picture.digest)}))
+}
+
+/// The authenticated GM may reuse a checked source across local edits.
+/// Neither the source bytes nor the layer geometry belong in a TV response.
+#[cfg(test)]
+pub(crate) fn layer(state: &AppState, item: &SceneItem) -> Result<Value, String> {
+    inspect_layer(state, item, false)
+}
+
+// A visible swap needs the same checks as a projection, without sending
+// or encoding the entire picture just to find out if it can be shown.
+pub(crate) fn inspect_layer(
+    state: &AppState,
+    item: &SceneItem,
+    check_only: bool,
+) -> Result<Value, String> {
+    let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+    if item.hidden || id.is_empty() || id.len() > 256 || id.contains(['/', '\\', '\0']) {
+        return Err("Choose a visible layer with a campaign source.".into());
+    }
+    let sources = Sources::read(state, None, &HashSet::from([id]))?;
+    let output = match item.kind.as_str() {
+        "initiative" => {
+            let text = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
+            if check_only {
+                json!({"wholeBody":false})
+            } else {
+                json!({"text":text,"wholeBody":false})
+            }
+        }
+        "handout" => {
+            let page = sources.handout(id)?;
+            if check_only {
+                json!({"wholeBody":page.whole_body})
+            } else {
+                json!({
+                    "text":format!("{}\n\n{}", page.title, page.text),
+                    "wholeBody":page.whole_body,
+                })
+            }
+        }
+        "image" | "map" | "portrait" => {
+            let picture =
+                sources.picture(state, item, &mut Sha256::new(), &mut FrameReads::default())?;
+            let source = picture.decode(&sources, state)?;
+            if check_only {
+                picture.annotations?;
+                json!({"wholeBody":false})
+            } else {
+                let masked = picture.mask.is_some();
+                let mime = if masked || picture.bytes.starts_with(b"\x89PNG") {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                };
+                let data = if masked {
+                    BASE64_STANDARD.encode(raster::encode(source.as_ref().clone())?)
+                } else {
+                    BASE64_STANDARD.encode(picture.bytes.as_slice())
+                };
+                let mut result = json!({
+                    "width":source.width(), "height":source.height(),
+                    "mime":mime, "data":data
+                });
+                match picture.annotations {
+                    Ok(annotations) => {
+                        let (overlay, navigation, hidden) =
+                            raster::editor_overlay(&source, annotations);
+                        if !hidden.is_empty() {
+                            result["hiddenMarks"] = json!(hidden);
+                        }
+                        result["annotations"] = overlay;
+                        if !navigation.is_empty() {
+                            result["navigation"] = Value::Object(navigation);
+                        }
+                    }
+                    Err(error) => result["annotationError"] = Value::String(error),
+                }
+                result
+            }
+        }
+        _ => return Err("Choose a source for this layer.".into()),
+    };
+    if state.version() != sources.epoch {
+        return Err("The campaign changed while loading this layer. Try again.".into());
+    }
+    Ok(output)
+}

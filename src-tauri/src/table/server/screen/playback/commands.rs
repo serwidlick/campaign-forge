@@ -1,0 +1,391 @@
+//! Live controls reference an exact playback and sequence, never just a TV
+//! number. Mixer changes leave the clock and picture revision alone.
+use super::*;
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Operation {
+    Play,
+    Pause,
+    Restart,
+    Seek,
+    Retry,
+    Stop,
+    ResumeAudio,
+    Takeover,
+    Cancel,
+    Calibrate,
+    Level,
+    Pan,
+    Mute,
+    Solo,
+    Trigger,
+    Duck,
+    Group,
+    FadeIn,
+    FadeOut,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in super::super) struct Control {
+    op: Operation,
+    id: Option<String>,
+    seq: Option<u64>,
+    sequences: Option<BTreeMap<usize, u64>>,
+    track_id: Option<String>,
+    value: Option<f64>,
+    delay_ms: Option<u64>,
+    muted: Option<bool>,
+}
+
+impl Control {
+    fn value(&self, min: f64, max: f64) -> Result<f64, String> {
+        self.value
+            .filter(|v| (min..=max).contains(v))
+            .ok_or_else(|| "Choose a valid mixer value.".into())
+    }
+    fn level(&self) -> Result<f64, String> {
+        self.value(0., 1.)
+    }
+    fn flag(&self) -> Result<bool, String> {
+        self.muted.ok_or_else(|| "Choose on or off.".into())
+    }
+}
+
+fn same_controller(a: Option<&Controller>, b: Option<&Controller>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.epoch == b.epoch && a.token == b.token && a.player == b.player,
+        _ => false,
+    }
+}
+
+impl Program {
+    fn stop_audio(&mut self) {
+        self.stopped = true;
+        self.voices.retain(|v| !v.extra);
+        // A manual movie keeps its trigger on both channels so restoring
+        // sound later rejoins the running film at the correct point.
+        for v in self.voices.iter_mut().filter(|v| v.track.video.is_none()) {
+            v.trigger = None;
+        }
+        self.seq += 1;
+        self.status = StatusCode::Buffering;
+    }
+
+    fn adjust(
+        &mut self,
+        control: &Control,
+        owner: Option<&Controller>,
+        at: u64,
+    ) -> Result<(), String> {
+        use Operation::*;
+        if !same_controller(self.controller.as_ref(), owner)
+            && control.op != Takeover
+            && control.op != Stop
+        {
+            return Err("Another GM controls this mix. Take over playback first.".into());
+        }
+        if self.interrupted && !matches!(control.op, Retry | Takeover | Stop) {
+            return Err("Retry this interrupted screen first.".into());
+        }
+        let key = control.track_id.as_deref();
+        let position = self.elapsed(at);
+        match control.op {
+            Stop => {
+                self.stop_audio();
+                return Ok(());
+            }
+            ResumeAudio => {
+                self.stopped = false;
+            }
+            Takeover => {
+                self.controller = owner.cloned();
+            }
+            Retry | Restart | Seek | Play | Pause => {
+                if control.op == Seek {
+                    let max = self.seek_max_ms();
+                    self.position = control.value(0., max as f64)? as u64;
+                } else if control.op == Restart {
+                    self.position = 0;
+                } else {
+                    self.position = position;
+                }
+                if matches!(control.op, Restart | Seek) {
+                    self.voices.retain(|v| !v.extra);
+                    for v in &mut self.voices {
+                        v.offset = 0;
+                        v.trigger = None;
+                    }
+                } else if self.paused {
+                    // Keep absolute trigger clocks aligned with the frozen
+                    // transport, including overlapping and delayed cues.
+                    let held = at.saturating_sub(self.start);
+                    for voice in &mut self.voices {
+                        if let Some(t) = &mut voice.trigger {
+                            *t = t.saturating_add(held);
+                        }
+                    }
+                }
+                // After an emergency stop, movie transport must leave the
+                // soundtrack silent until the GM explicitly resumes audio.
+                if matches!(control.op, Restart | Play) && !self.has_video() {
+                    self.stopped = false;
+                }
+                if control.op == Retry {
+                    self.interrupted = false;
+                    self.issued = false;
+                }
+                if !matches!(control.op, Seek | Retry) {
+                    self.paused = control.op == Pause;
+                }
+                self.start = at;
+                self.status = StatusCode::Buffering;
+            }
+            Level if key.is_none() => {
+                self.master = control.level()?;
+            }
+            Duck => self.duck = control.flag()?,
+            Group => {
+                let kind = key.ok_or(STALE)?;
+                if !self.voices.iter().any(|v| v.track.kind == kind) {
+                    return Err(STALE.into());
+                }
+                self.groups.insert(kind.to_owned(), control.level()?);
+            }
+            Trigger => {
+                if self.paused
+                    || (self.stopped
+                        && !self
+                            .voices
+                            .iter()
+                            .any(|v| v.visual && Some(v.track.id.as_str()) == key))
+                {
+                    return Err("Play the mix before triggering a cue.".into());
+                }
+                self.voices.retain(|v| {
+                    !v.extra
+                        || v.trigger.is_some_and(|start| {
+                            at < start + v.stream.duration_ms + v.track.delay_ms
+                        })
+                });
+                let i = self
+                    .voices
+                    .iter()
+                    .position(|v| {
+                        Some(v.track.id.as_str()) == key
+                            && (v.track.manual || v.track.kind == "effect")
+                    })
+                    .ok_or(STALE)?;
+                if self.voices[i].track.kind == "effect"
+                    && self.voices[i].track.overlap == Some(true)
+                {
+                    if self.voices.iter().filter(|v| v.extra).count() >= 8 {
+                        return Err("Wait for an effect to finish.".into());
+                    }
+                    let mut extra = self.voices[i].clone();
+                    extra.extra = true;
+                    extra.id = Uuid::new_v4().to_string();
+                    extra.trigger = Some(at);
+                    extra.track.r#loop = false;
+                    self.voices.push(extra);
+                    self.check_size()?;
+                } else {
+                    for v in &mut self.voices {
+                        if Some(v.track.id.as_str()) == key {
+                            v.trigger = Some(at);
+                        }
+                    }
+                }
+            }
+            Level | Pan | Mute | Solo | FadeIn | FadeOut => {
+                let mut found = false;
+                for v in self
+                    .voices
+                    .iter_mut()
+                    .filter(|v| Some(v.track.id.as_str()) == key)
+                {
+                    found = true;
+                    match control.op {
+                        Level => v.track.level = control.level()?,
+                        Pan => v.track.pan = control.value(-1., 1.)?,
+                        Mute => v.track.muted = control.flag()?,
+                        Solo => v.solo = control.flag()?,
+                        FadeIn => v.track.fade_in_ms = control.value(0., 60_000.)? as u64,
+                        FadeOut => v.track.fade_out_ms = control.value(0., 60_000.)? as u64,
+                        _ => unreachable!(),
+                    }
+                }
+                if !found {
+                    return Err(STALE.into());
+                }
+            }
+            Calibrate | Cancel => return Err(STALE.into()),
+        }
+        self.seq += 1;
+        Ok(())
+    }
+}
+
+impl ScreenHub {
+    pub(in super::super) fn control_playback(
+        &self,
+        state: &AppState,
+        owner: Option<&Controller>,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Status, String> {
+        if cmd.epoch.as_deref() != Some(&self.epoch) {
+            return Err(STALE.into());
+        }
+        let check = || {
+            owner
+                .map(|o| o.authorise(state, &self.campaign))
+                .transpose()
+        };
+        if matches!(cmd.action, Action::StopAudio) {
+            let _seat = check()?;
+            return self.change(|d, _| {
+                if d.stopped {
+                    return Err(ENDED.into());
+                }
+                for s in &mut d.slots {
+                    s.playback.cancel_pending();
+                    s.playback.generation += 1;
+                    s.playback.tail = None;
+                    if let Some(p) = &mut s.playback.current {
+                        p.stop_audio();
+                    }
+                    if s.sound_test.active() {
+                        s.sound_test.reset();
+                        s.advance();
+                    }
+                    s.changed.send_replace(());
+                }
+                Ok(d.status(&self.epoch, target))
+            });
+        }
+        let ctl = cmd.playback.as_ref().ok_or(STALE)?;
+        if matches!(ctl.op, Operation::Calibrate | Operation::Cancel) {
+            let _seat = check()?;
+            return self.change(|d, _| {
+                if d.stopped || target == 0 {
+                    return Err(STALE.into());
+                }
+                let s = &mut d.slots[target - 1];
+                if s.phase != Phase::Connected {
+                    return Err(STALE.into());
+                }
+                if ctl.op == Operation::Cancel {
+                    let id = ctl.id.as_deref().ok_or(STALE)?;
+                    if !s
+                        .playback
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.program.id == id)
+                    {
+                        return Err(STALE.into());
+                    }
+                    d.cancel_group(id, "Switch cancelled.");
+                } else {
+                    s.check(&self.epoch, cmd)?;
+                    let pb = &mut s.playback;
+                    if ctl.delay_ms.is_some_and(|n| n > 2000) {
+                        return Err(STALE.into());
+                    }
+                    // Apply only the changed control under the pairing lock.
+                    // A delayed volume command must not undo a later mute.
+                    if ctl.value.is_some() {
+                        pb.calibration.volume = ctl.level()?;
+                    }
+                    if let Some(muted) = ctl.muted {
+                        pb.calibration.muted = muted;
+                    }
+                    if let Some(delay) = ctl.delay_ms {
+                        pb.calibration.delay_ms = delay;
+                    }
+                    if let Some(p) = &mut pb.current {
+                        p.seq += 1;
+                    }
+                    s.changed.send_replace(());
+                }
+                Ok(d.status(&self.epoch, target))
+            });
+        }
+        let id = ctl.id.as_deref().ok_or(STALE)?;
+        let snapshot = |d: &Displays| -> Result<Vec<(usize, Program)>, String> {
+            if d.stopped {
+                return Err(ENDED.into());
+            }
+            let mut list = vec![];
+            for (i, s) in d.slots.iter().enumerate() {
+                if target != 0 && i + 1 != target {
+                    continue;
+                }
+                let Some(p) = s.playback.current.as_ref().filter(|p| p.id == id) else {
+                    continue;
+                };
+                let seq = ctl
+                    .sequences
+                    .as_ref()
+                    .and_then(|m| m.get(&(i + 1)).copied())
+                    .or(ctl.seq);
+                if s.phase != Phase::Connected || seq != Some(p.seq) {
+                    return Err(STALE.into());
+                }
+                list.push((i, p.clone()));
+            }
+            if list.is_empty()
+                || ctl
+                    .sequences
+                    .as_ref()
+                    .is_some_and(|m| m.len() != list.len())
+            {
+                return Err(STALE.into());
+            }
+            Ok(list)
+        };
+        let mut work = self.change(|d, _| snapshot(d))?;
+        if ctl.op != Operation::Stop {
+            for (_, p) in &work {
+                p.validate(state, &self.campaign)?;
+            }
+        }
+        let at = clock() + transition::LEAD_MS;
+        for (_, p) in &mut work {
+            p.adjust(ctl, owner, at)?;
+        }
+        self.check_campaign(state)?;
+        let _seat = check()?;
+        self.change(|d, _| {
+            if snapshot(d)?.len() != work.len() {
+                return Err(STALE.into());
+            }
+            for (i, mut p) in work {
+                let s = &mut d.slots[i];
+                // A receipt can arrive while validating files. A mixer
+                // adjustment must not roll that receiver back to buffering.
+                if !matches!(
+                    ctl.op,
+                    Operation::Restart
+                        | Operation::Retry
+                        | Operation::Seek
+                        | Operation::Play
+                        | Operation::Pause
+                        | Operation::Stop
+                ) && let Some(live) = &s.playback.current
+                {
+                    p.issued = live.issued;
+                    p.status = live.status;
+                }
+                if p.stopped {
+                    s.playback.tail = None;
+                }
+                s.playback.current = Some(p);
+                s.changed.send_replace(());
+            }
+            Ok(d.status(&self.epoch, target))
+        })
+    }
+}

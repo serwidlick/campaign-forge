@@ -9,15 +9,16 @@ import type { PlayerRecord } from "@/lib/types";
 export function AudiencePicker({
   shared,
   players,
-  value,
+  value: audience,
   onChange,
 }: {
   shared: boolean;
   players: PlayerRecord[];
-  /** Player ids; empty means everyone. */
-  value: string[];
+  /** Empty means everyone. Null needs an explicit repair. */
+  value: string[] | null;
   onChange: (ids: string[]) => void;
 }) {
+  const value = audience ?? [];
   const chosen = players.filter((p) => value.includes(p.id));
   const stale = value.filter((id) => !players.some((p) => p.id === id));
   const label =
@@ -31,15 +32,27 @@ export function AudiencePicker({
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded px-1.5 py-0.5 hover:bg-ember-500/15 [&::-webkit-details-marker]:hidden">
         <Users size={12} />
         <span>
-          {shared ? "Visible to" : "Share with"} <strong>{label}</strong>
+          {audience === null ? (
+            <strong>Invalid audience · Choose recipients</strong>
+          ) : (
+            <>
+              {shared ? "Visible to" : "Share with"} <strong>{label}</strong>
+            </>
+          )}
         </span>
         <ChevronDown size={11} className="opacity-70" />
       </summary>
       <div className="absolute top-full left-0 z-20 mt-1 w-64 rounded-md border border-ink-700 bg-ink-900 p-2 text-xs text-ink-200 shadow-lg">
+        {audience === null && (
+          <p className="px-1.5 py-1 text-ink-300">
+            Choose who should receive this page. It stays private until you
+            share it again.
+          </p>
+        )}
         <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-ink-800">
           <input
             type="checkbox"
-            checked={value.length === 0}
+            checked={audience !== null && value.length === 0}
             onChange={() => onChange([])}
             className="accent-ember-500"
           />

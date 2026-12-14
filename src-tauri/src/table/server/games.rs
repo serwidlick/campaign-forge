@@ -1079,7 +1079,7 @@ pub(crate) mod tests {
         // a: 0, b: 3, a: 1, b: 4, a: 2 -> a has the top row.
         for cell in [0, 3, 1, 4, 2] {
             let mover = match cell {
-                0 | 1 | 2 => "player:a",
+                0..=2 => "player:a",
                 _ => "player:b",
             };
             hub.play(mover, &room, &json!({"cell": cell}), now(), 3)

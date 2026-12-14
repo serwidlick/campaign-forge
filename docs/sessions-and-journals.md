@@ -19,7 +19,9 @@ A session is one evening at the table. Its panel holds:
 
 The body is for anything else: the recap you read out, notes, loot, what changed.
 
-Beats are prep. They never go to players, even when the session is shared; players get the number, date, status and the body.
+In [Run session](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
+
+Beats stay private when a session is shared. Players can see the session number, date, status and [player-facing part of the body](playing-at-the-table.md#players-know).
 
 ## Journals
 
@@ -30,7 +32,7 @@ Ways to write one:
 - **Journal** in the sidebar lists every entry newest first, grouped by month, with filters for campaign, arc and session entries. **Entry** writes a new one for today.
 - Every arc and session ends with a Journal section and a **New entry** button that attaches the entry there.
 
-Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. A shared entry is a good way to hand players the recap.
+Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. You can share an entry with the group as a recap. The [export plan](plans/campaign-and-handout-exports.md) covers proposed printable recaps and arc collections.
 
 ## Showing play on the timeline
 

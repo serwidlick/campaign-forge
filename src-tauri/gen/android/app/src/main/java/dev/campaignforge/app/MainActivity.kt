@@ -1,11 +1,23 @@
 package dev.campaignforge.app
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
   /**
@@ -16,6 +28,44 @@ class MainActivity : TauriActivity() {
    */
   private var multicastLock: WifiManager.MulticastLock? = null
 
+  // Only the installed app's top-level window can request display mode.
+  // WebView video fullscreen cannot put an HTML scene into immersive mode.
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+
+    var receiver: JavaScriptReplyProxy? = null
+    val back = object : OnBackPressedCallback(false) {
+      override fun handleOnBackPressed() {
+        receiver?.postMessage("back")
+      }
+    }
+    onBackPressedDispatcher.addCallback(this, back)
+    val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
+    WebViewCompat.addWebMessageListener(webView, "campaignForgeDisplay", origins) {
+      view, message, _, mainFrame, reply ->
+      if (!mainFrame) return@addWebMessageListener
+      val mode = message.data
+      val immersive = when (mode) {
+        "pairing", "display" -> true
+        "lobby", "exit" -> false
+        else -> return@addWebMessageListener
+      }
+      receiver = if (mode == "exit") null else reply
+      back.isEnabled = receiver != null
+      view.keepScreenOn = mode == "display"
+      val bars = WindowInsetsCompat.Type.systemBars()
+      val controller = WindowCompat.getInsetsController(window, view)
+      if (immersive) {
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(bars)
+      } else {
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        controller.show(bars)
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light status bar icons over the page: the app's default themes are
     // dark, whatever the system's own light/dark setting says. The
@@ -23,6 +73,16 @@ class MainActivity : TauriActivity() {
     // bar below the page and the gesture pill over it.
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+
+    // Both players and screens discover nearby tables from the welcome page.
+    if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK)) { granted ->
+        if (granted != true) {
+          Toast.makeText(this, R.string.table_network_permission, Toast.LENGTH_LONG).show()
+        }
+      }
+    }
   }
 
   override fun onStart() {
