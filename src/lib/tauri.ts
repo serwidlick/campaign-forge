@@ -227,12 +227,11 @@ export interface YouTubeImportRequest {
   authorised: true;
 }
 
-export async function importSceneMedia(
-  campaignId: string,
-  source: string | YouTubeImportRequest,
+async function mediaTask<T>(
+  command: string,
+  args: Record<string, unknown>,
   signal: AbortSignal,
   onProgress: (percent: number) => void,
-  relinkId?: string,
 ) {
   requireMediaHost();
   signal.throwIfAborted();
@@ -253,19 +252,29 @@ export async function importSceneMedia(
   };
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const local = typeof source === "string";
-    return await ipc<{ id: string; duplicate: boolean }>(
-      local ? "import_scene_media" : "import_youtube_media",
-      {
-        campaignId,
-        job,
-        progress,
-        ...(local ? { path: source, relinkId } : { request: source }),
-      },
-    );
+    return await ipc<T>(command, { ...args, job, progress });
   } finally {
     signal.removeEventListener("abort", cancel);
   }
+}
+
+export function importSceneMedia(
+  campaignId: string,
+  source: string | YouTubeImportRequest,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+  relinkId?: string,
+) {
+  const local = typeof source === "string";
+  return mediaTask<{ id: string; duplicate: boolean }>(
+    local ? "import_scene_media" : "import_youtube_media",
+    {
+      campaignId,
+      ...(local ? { path: source, relinkId } : { request: source }),
+    },
+    signal,
+    onProgress,
+  );
 }
 
 export function removeSceneClip(
@@ -282,23 +291,26 @@ export function sceneClipUrl(campaignId: string, id: string, revision: string) {
   return convertFileSrc([campaignId, id, revision].join("."), "sceneclip");
 }
 
+export interface ClipPreparationRequest {
+  id: string;
+  revision: string;
+  startMs: number;
+  endMs: number;
+  audioTrack: number | null;
+}
+
 export function prepareSceneClip(
   campaignId: string,
-  id: string,
-  revision: string,
-  startMs: number,
-  endMs: number,
-  audioTrack: number | null,
+  request: ClipPreparationRequest,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
 ) {
-  requireMediaHost();
-  return ipc<Cut>("prepare_scene_clip", {
-    campaignId,
-    id,
-    revision,
-    startMs,
-    endMs,
-    audioTrack,
-  });
+  return mediaTask<Cut>(
+    "prepare_scene_clip",
+    { campaignId, request },
+    signal,
+    onProgress,
+  );
 }
 
 export function approveSceneCut(

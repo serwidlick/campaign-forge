@@ -1,8 +1,8 @@
 //! Turn the selected local streams into one private original. Screen playback
 //! still requires a separate, reviewed cut through the normal preparation flow.
-use super::super::{encode::ffmpeg, prepared::MAX_DURATION};
-use super::{MAX_BYTES, Mode, wait_for_child};
-use crate::storage::scenes::probe::probe;
+use super::super::{encode::ffmpeg, ffmpeg_progress, prepared::MAX_DURATION};
+use super::{MAX_BYTES, Mode};
+use crate::storage::scenes::probe::{mp4_input, probe};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -11,6 +11,7 @@ pub(super) fn convert(
     mode: Mode,
     quality: u16,
     output: &Path,
+    duration_hint: Option<u64>,
     progress: &mut impl FnMut(u8) -> Result<(), String>,
 ) -> Result<(), String> {
     progress(80)?;
@@ -19,17 +20,49 @@ pub(super) fn convert(
     // Progressive MP4 already contains the selected audio. Only the
     // separate stream layout has a second input.
     let separate = matches!(mode, Mode::Video) && audio.is_file();
-    let mut cmd = ffmpeg()?;
-    cmd.args(["-n", "-xerror", "-f", "mov", "-i"]);
-    if matches!(mode, Mode::Audio) {
-        cmd.arg(&audio);
+    let primary = if matches!(mode, Mode::Audio) {
+        &audio
     } else {
-        cmd.arg(&video);
-        if separate {
-            // Input flags only apply to the next file.
-            cmd.args(["-protocol_whitelist", "file", "-f", "mov", "-i"])
-                .arg(&audio);
-        }
+        &video
+    };
+    let input = mp4_input(primary).unwrap_or_default();
+    let soundtrack = if separate {
+        mp4_input(&audio).unwrap_or_default()
+    } else {
+        input
+    };
+    // Fragmented downloads can omit the duration from both track headers.
+    // A service estimate only drives progress. The output probe enforces limits.
+    let duration = input
+        .duration_ms
+        .or(soundtrack.duration_ms)
+        .or(duration_hint);
+    let mut cmd = ffmpeg()?;
+    cmd.args([
+        "-n",
+        "-xerror",
+        "-nostats",
+        "-progress",
+        "pipe:2",
+        "-filter_threads",
+        "2",
+        "-f",
+        "mov",
+        "-i",
+    ])
+    .arg(primary);
+    if separate {
+        // Input flags only apply to the next file.
+        cmd.args([
+            "-threads",
+            "2",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov",
+            "-i",
+        ])
+        .arg(&audio);
     }
     cmd.args([
         "-map_metadata",
@@ -62,7 +95,7 @@ pub(super) fn convert(
         cmd.args(["-map", "0:V:0"]);
         // The library probe accepts only H.264 video in MP4. Prefer a
         // lossless remux. Other codecs and larger sources need conversion.
-        if probe(&video, "mp4").is_ok_and(|info| info.short_edge.is_some_and(|h| h <= quality)) {
+        if input.h264_short_edge.is_some_and(|h| h <= quality) {
             cmd.args(["-c:v", "copy"]);
         } else {
             cmd.arg("-vf")
@@ -74,16 +107,12 @@ pub(super) fn convert(
         if matches!(mode, Mode::Silent) {
             cmd.arg("-an");
         } else {
-            cmd.args([
-                "-map",
-                if separate { "1:a:0" } else { "0:a:0" },
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-ac",
-                "2",
-            ]);
+            cmd.args(["-map", if separate { "1:a:0" } else { "0:a:0" }]);
+            if soundtrack.stereo_aac {
+                cmd.args(["-c:a", "copy"]);
+            } else {
+                cmd.args(["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
+            }
         }
         cmd.args(["-movflags", "+faststart"]);
         "mp4"
@@ -98,13 +127,19 @@ pub(super) fn convert(
         .args(["-f", extension])
         .arg(output)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Could not start FFmpeg on the campaign computer.")?;
-    if !wait_for_child(&mut child, || progress(82))?.success() {
+    let status = ffmpeg_progress::wait(
+        &mut child,
+        duration,
+        ffmpeg_progress::ENCODE_TIMEOUT,
+        |percent| progress(80 + percent.div_ceil(11).min(9)),
+    )?;
+    if !status.success() {
         return Err("FFmpeg could not convert the selected streams. Check free space and FFmpeg support for H.264, AAC and MP3.".into());
     }
-    progress(88)?;
+    progress(89)?;
     if output.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
         return Err(
             "The converted clip exceeds 2 GiB. Choose a lower quality or a shorter video.".into(),
@@ -114,6 +149,9 @@ pub(super) fn convert(
     if info.duration_ms > MAX_DURATION {
         return Err("Choose a video shorter than four hours.".into());
     }
+    if info.short_edge.is_some_and(|h| h > quality) {
+        return Err("The converted video exceeds the selected resolution.".into());
+    }
     progress(90)
 }
 
@@ -122,24 +160,31 @@ mod tests {
     use super::*;
 
     fn fixture(file: &Path, input: &str, codec: &str) {
-        let status = ffmpeg()
-            .unwrap()
-            .args([
-                "-f",
-                "lavfi",
-                "-i",
-                input,
-                "-c",
-                codec,
-                "-metadata",
-                "title=private-tag",
-                "-f",
-                "mp4",
-            ])
+        let mut cmd = ffmpeg().unwrap();
+        cmd.args(["-f", "lavfi", "-i", input, "-c", codec]);
+        if codec == "aac" {
+            cmd.args(["-ac", "2"]);
+        }
+        let status = cmd
+            .args(["-metadata", "title=private-tag", "-f", "mp4"])
             .arg(file)
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    fn audio_hash(input: &Path) -> Vec<u8> {
+        let output = ffmpeg()
+            .unwrap()
+            .args(["-f", "mov", "-i"])
+            .arg(input)
+            .args([
+                "-map", "0:a:0", "-c:a", "copy", "-f", "hash", "-hash", "sha256", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success() && !output.stdout.is_empty());
+        output.stdout
     }
 
     #[test]
@@ -154,13 +199,23 @@ mod tests {
             "sine=frequency=440:duration=1",
             "aac",
         );
+        let source_audio = dir.join("audio.bin");
+        assert!(mp4_input(&source_audio).unwrap().stereo_aac);
+        assert!(probe(&source_audio, "mp4").is_err());
         for (mode, quality, name, codec, height) in [
             (Mode::Video, 720, "combined.mp4", "H.264 + AAC", Some(90)),
             (Mode::Silent, 72, "silent.mp4", "H.264", Some(72)),
             (Mode::Audio, 720, "sound.mp3", "MP3", None),
         ] {
             let file = dir.join(name);
-            convert(dir, mode, quality, &file, &mut |_| Ok(())).unwrap();
+            let mut last = 0;
+            convert(dir, mode, quality, &file, None, &mut |p| {
+                assert!(p >= last);
+                last = p;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(last, 90);
             let clip = probe(&file, file.extension().unwrap().to_str().unwrap()).unwrap();
             assert_eq!(clip.codec, codec);
             assert_eq!(clip.short_edge, height);
@@ -176,20 +231,23 @@ mod tests {
                     .any(|w| w == b"private-tag")
             );
         }
+        let source_hash = audio_hash(&source_audio);
+        assert_eq!(audio_hash(&dir.join("combined.mp4")), source_hash);
 
         // A progressive MP4 needs just one input to retain its soundtrack.
         let muxed = dir.join("progressive");
         std::fs::create_dir(&muxed).unwrap();
         std::fs::copy(dir.join("combined.mp4"), muxed.join("video.bin")).unwrap();
         let output = muxed.join("clip.mp4");
-        convert(&muxed, Mode::Video, 720, &output, &mut |_| Ok(())).unwrap();
+        convert(&muxed, Mode::Video, 720, &output, None, &mut |_| Ok(())).unwrap();
         assert_eq!(probe(&output, "mp4").unwrap().audio_tracks, 1);
+        assert_eq!(audio_hash(&output), source_hash);
 
         // Re-encode an unsupported source even below the requested height.
         std::fs::remove_file(dir.join("video.bin")).unwrap();
         fixture(&dir.join("video.bin"), video, "mpeg4");
         let fallback = dir.join("fallback.mp4");
-        convert(dir, Mode::Silent, 360, &fallback, &mut |_| Ok(())).unwrap();
+        convert(dir, Mode::Silent, 360, &fallback, None, &mut |_| Ok(())).unwrap();
         let clip = probe(&fallback, "mp4").unwrap();
         assert_eq!(clip.codec, "H.264");
         assert_eq!(clip.short_edge, Some(90));
@@ -201,7 +259,7 @@ mod tests {
             "libx264",
         );
         let output = portrait.join("portrait.mp4");
-        convert(&portrait, Mode::Silent, 72, &output, &mut |_| Ok(())).unwrap();
+        convert(&portrait, Mode::Silent, 72, &output, None, &mut |_| Ok(())).unwrap();
         assert_eq!(probe(&output, "mp4").unwrap().short_edge, Some(72));
     }
 }

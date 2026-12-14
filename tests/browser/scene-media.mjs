@@ -81,9 +81,11 @@ async function checkYouTubeImport({ page, open, button }) {
   assert.equal(await progress.getAttribute("value"), null);
   await page.evaluate(() => window.importProgress(45));
   await dialog.locator('progress[value="45"]').waitFor();
-  await page.evaluate(() => window.importProgress(82));
+  await page.evaluate(() => window.importProgress(80));
   await dialog.getByText("Converting…").waitFor();
   assert.equal(await progress.getAttribute("value"), null);
+  await page.evaluate(() => window.importProgress(82));
+  await dialog.locator('progress[value="82"]').waitFor();
   await cancel.click();
   await dialog.getByText("Import cancelled").waitFor();
   assert.deepEqual((await requests()).at(-1), {
@@ -127,6 +129,163 @@ async function checkYouTubeImport({ page, open, button }) {
   );
 }
 
+async function checkMediaRefresh({ page, open, button }) {
+  await open(1280, "media");
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  await button("Media · 1").click();
+  await page.evaluate(() => window.pickedFiles.push("river.mp3"));
+  await button("Import files", dialog).click();
+  await button("Prepare copy", dialog).click();
+  const review = dialog.getByLabel("Review prepared audio");
+  await review.evaluate(async (el) => {
+    el.muted = true;
+    await el.play();
+  });
+  const approve = button("Approve for screens", dialog);
+  assert.ok(await approve.isEnabled());
+  const copies = dialog.getByLabel("Playback copy");
+  const previous = await copies.inputValue();
+  await dialog.getByText("Prepare a playback copy", { exact: true }).click();
+  await dialog.getByLabel("Start in seconds").fill("0.1");
+  await page.evaluate(() => (window.holdList = true));
+  await button("Prepare copy", dialog).click();
+  await page.waitForFunction(() => !!window.finishList);
+  // A previously reviewed take cannot stand in for the just-created copy.
+  assert.equal(await approve.count(), 0);
+  assert.equal(await review.count(), 0);
+  await button("Refresh media", dialog).waitFor();
+  await page.evaluate(() => window.finishList());
+  await review.waitFor();
+  assert.notEqual(await copies.inputValue(), previous);
+  assert.ok(await approve.isDisabled());
+  await button("Close", dialog).click();
+
+  // A background job finishing during scene navigation must not invalidate
+  // the destination read or consume a discard without opening the new scene.
+  await button("Media · 2").click();
+  await page.evaluate(() => window.pickedFiles.push("three-hours.mp4"));
+  await button("Import files", dialog).click();
+  await button("Run in background", dialog).click();
+  const title = page.getByLabel("Scene name · GM only");
+  await title.fill("Unsaved draft");
+  await button("Run session").click();
+  await button("Importing · 20%").waitFor();
+  await button(/Next · Last ferry/).click();
+  await page.evaluate(() => {
+    window.finishList = undefined;
+    window.holdList = true;
+  });
+  await button("Discard", page.getByRole("dialog")).click();
+  await page.waitForFunction(() => !!window.finishList);
+  await page.evaluate(() => window.finishImport());
+  await page.getByText("Media · 1 imported", { exact: true }).waitFor();
+  await page.evaluate(() => window.finishList());
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Scene name · GM only"]').value ===
+      "Last ferry",
+  );
+  await button("Media · 1 imported").click();
+  await dialog.getByLabel("Preview three-hours.mp4").waitFor();
+  await button("Close", dialog).click();
+  console.log(
+    "Delayed media refresh protects playback review and scene navigation",
+  );
+}
+
+async function checkBackgroundMedia({ page, open, button }) {
+  await open(1280, "media");
+  await button("Media · 1").click();
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  const title = page.getByLabel("Scene name · GM only");
+  await page.evaluate(() => window.pickedFiles.push("three-hours.mp4"));
+  await button("Import files", dialog).click();
+  await button("Run in background", dialog).click();
+  await title.fill("Editing while importing");
+  await button("Importing · 20%").waitFor();
+  await page.evaluate(() => window.importProgress(70));
+  await button("Importing · 70%").click();
+  await dialog.getByText("1 of 1 · three-hours.mp4").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.finishImport());
+  await button("Media · 1 imported").click();
+  await dialog.getByLabel("Preview three-hours.mp4").waitFor();
+  assert.equal(await dialog.getByLabel("End in seconds").inputValue(), "10800");
+  assert.deepEqual(await page.evaluate(() => window.imports), [
+    "three-hours.mp4",
+  ]);
+  await dialog.getByLabel("Start in seconds").fill("900");
+  await dialog.getByLabel("Soundtrack").selectOption("1");
+  await button("Prepare copy", dialog).click();
+  await dialog.getByText("Preparing playback copy…").waitFor();
+  await button("Close", dialog).click();
+  assert.equal(await title.inputValue(), "Editing while importing");
+  await button("Preparing · 35%").click();
+  await button("Cancel preparation", dialog).click();
+  await dialog.getByText("Preparation cancelled").waitFor();
+  assert.equal(await dialog.getByLabel("Playback copy").count(), 0);
+  assert.equal(
+    await dialog.getByLabel("Media file").inputValue(),
+    "three-hours",
+  );
+  assert.equal(await dialog.getByLabel("Start in seconds").inputValue(), "900");
+  assert.equal(await dialog.getByLabel("Soundtrack").inputValue(), "1");
+  await button("Prepare copy", dialog).click();
+  await button("Run in background", dialog).click();
+  await title.fill("Editing during preparation");
+  await page.evaluate(() => window.finishPreparation());
+  await button("Media · Copy ready").click();
+  await dialog.getByLabel("Review prepared video").waitFor();
+  assert.ok(await button("Approve for screens", dialog).isDisabled());
+  await button("Close", dialog).click();
+  assert.equal(await title.inputValue(), "Editing during preparation");
+
+  // Leave Scenes entirely. The campaign status must reopen the same job,
+  // including its YouTube stage, even though the original form is gone.
+  await open(1280, "media");
+  await button("Media · 1").click();
+  await button("Import from YouTube", dialog).click();
+  await dialog.getByLabel("YouTube URL").fill("https://youtu.be/AAAAAAAAAAA");
+  await dialog
+    .getByRole("checkbox", { name: /permission for automated access/ })
+    .check();
+  await page.evaluate(() => {
+    window.youtubeFile = "slow.mp4";
+  });
+  await button("Import", dialog).click();
+  await dialog.getByText("Downloading…").waitFor();
+  await button("Run in background", dialog).click();
+  await page.evaluate(() => window.showCampaign());
+  await title.waitFor({ state: "detached" });
+  await page.evaluate(() => window.importProgress(85));
+  await button("Importing · 85%").click();
+  await dialog.getByText("Converting…").waitFor();
+  await button("Close", dialog).click();
+  page.once("dialog", (prompt) => prompt.dismiss());
+  assert.equal(await page.evaluate(() => window.closeWithMedia()), false);
+  await button("Importing · 85%").waitFor();
+  page.once("dialog", (prompt) => prompt.accept());
+  await page.evaluate(() => {
+    window.delayCancel = true;
+    window.closing = window.closeWithMedia();
+  });
+  await button("Cancelling…").waitFor();
+  await title.fill("New edit while stopping");
+  await page.evaluate(() => window.finishCancel());
+  const unsaved = page.getByRole("dialog", { name: "Unsaved scene" });
+  await button("Stay", unsaved).click();
+  assert.equal(await page.evaluate(() => window.closing), false);
+  assert.equal(await title.inputValue(), "New edit while stopping");
+  await button("Media · Import cancelled").click();
+  await dialog.getByText("Import cancelled").waitFor();
+  assert.equal(await page.evaluate(() => window.youtubeRequests.length), 1);
+  await button("Close", dialog).click();
+  console.log(
+    "Long imports and playback jobs survive dismissal, allow editing and support cancel, retry and review",
+  );
+}
+
 export async function checkSceneMedia({ page, open, button }) {
   await open(1280);
   await button("Pictures · 0").click();
@@ -134,6 +293,8 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await button("Import files").count(), 0);
   assert.equal(await button("Import from YouTube").count(), 0);
   await checkYouTubeImport({ page, open, button });
+  await checkMediaRefresh({ page, open, button });
+  await checkBackgroundMedia({ page, open, button });
 
   await open(1280, "media");
   await button("Media · 1").click();
@@ -203,6 +364,9 @@ export async function checkSceneMedia({ page, open, button }) {
     45,
   );
   assert.ok(await file.isDisabled());
+  await button("Run in background", dialog).click();
+  await button("Importing · 45%").click();
+  await dialog.getByText("2 of 3 · slow.mp4").waitFor();
   await button("Cancel import", dialog).click();
   await dialog.getByText(/Import cancelled · 1 imported/).waitFor();
   await dialog.getByLabel("Preview town.mp3").waitFor();

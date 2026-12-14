@@ -68,6 +68,56 @@ impl MediaSource for ProbeSource {
     }
 }
 
+fn open_reader(path: &Path, hint: &str) -> Result<Box<dyn FormatReader>, String> {
+    let source = ProbeSource {
+        file: File::open(path).map_err(|e| e.to_string())?,
+        remaining: 32 * 1024 * 1024,
+    };
+    let stream = MediaSourceStream::new(Box::new(source), Default::default());
+    let metadata = MetadataOptions::default()
+        .limit_tag_bytes(Limit::Maximum(0))
+        .limit_visual_bytes(Limit::Maximum(0));
+    symphonia::default::get_probe()
+        .probe(&Default::default(), stream, Default::default(), metadata)
+        .map_err(|_| format!("Cannot read the media. {hint}"))
+}
+
+/// Hints for remuxing a temporary MP4 input, which may only contain audio.
+/// Every final file still has to pass the stricter library probe below.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Mp4Input {
+    pub(super) stereo_aac: bool,
+    pub(super) h264_short_edge: Option<u16>,
+    pub(super) duration_ms: Option<u64>,
+}
+
+pub(super) fn mp4_input(path: &Path) -> Option<Mp4Input> {
+    let mut reader = open_reader(path, "Expected MP4.").ok()?;
+    if reader.format_info().format != FORMAT_ID_ISOMP4 {
+        return None;
+    }
+    let tracks = reader.tracks();
+    let stereo_aac = tracks
+        .iter()
+        .find_map(|t| t.codec_params.as_ref()?.audio())
+        .is_some_and(|a| {
+            a.codec == CODEC_ID_AAC && a.channels.as_ref().is_some_and(|c| c.count() == 2)
+        });
+    let h264_short_edge = video_codec(tracks).and_then(|_| short_edge(tracks));
+    Some(Mp4Input {
+        stereo_aac,
+        h264_short_edge,
+        duration_ms: duration_ms(reader.as_mut(), false),
+    })
+}
+
+fn short_edge(tracks: &[Track]) -> Option<u16> {
+    tracks.iter().find_map(|t| {
+        let video = t.codec_params.as_ref()?.video()?;
+        Some(video.width?.min(video.height?))
+    })
+}
+
 pub(super) fn probe(path: &Path, extension: &str) -> Result<Probe, String> {
     let (expected, hint) = match extension {
         "mp3" => (
@@ -84,17 +134,7 @@ pub(super) fn probe(path: &Path, extension: &str) -> Result<Probe, String> {
         ),
         _ => return Err("Choose MP3, WAV or MP4.".into()),
     };
-    let source = ProbeSource {
-        file: File::open(path).map_err(|e| e.to_string())?,
-        remaining: 32 * 1024 * 1024,
-    };
-    let stream = MediaSourceStream::new(Box::new(source), Default::default());
-    let metadata = MetadataOptions::default()
-        .limit_tag_bytes(Limit::Maximum(0))
-        .limit_visual_bytes(Limit::Maximum(0));
-    let mut reader = symphonia::default::get_probe()
-        .probe(&Default::default(), stream, Default::default(), metadata)
-        .map_err(|_| format!("Cannot read the media. {hint}"))?;
+    let mut reader = open_reader(path, hint)?;
     if reader.format_info().format != expected {
         return Err(hint.into());
     }
@@ -110,10 +150,7 @@ pub(super) fn probe(path: &Path, extension: &str) -> Result<Probe, String> {
         .iter()
         .filter(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
         .count();
-    let short_edge = tracks.iter().find_map(|t| {
-        let video = t.codec_params.as_ref()?.video()?;
-        Some(video.width?.min(video.height?))
-    });
+    let short_edge = short_edge(tracks);
     let duration_ms = duration_ms(reader.as_mut(), expected == FORMAT_ID_MP3)
         .ok_or_else(|| format!("Cannot determine the running time. {hint}"))?;
     Ok(Probe {

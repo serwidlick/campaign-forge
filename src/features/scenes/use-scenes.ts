@@ -18,6 +18,7 @@ import { useCampaignStore } from "@/stores/campaign-store";
 
 import type { SceneRecord } from "./records";
 import { registerSceneGuard } from "./leave";
+import { useMediaComplete } from "./media-jobs";
 import {
   duplicate,
   edit,
@@ -118,6 +119,7 @@ export function useScenes(
   const busy = useRef(false);
   const request = useRef(0);
   const staging = useRef(false);
+  const pendingMediaRefresh = useRef(false);
   const [loading, setLoading] = useState(false);
   const { scene } = draft;
   const { scenes } = library;
@@ -166,6 +168,14 @@ export function useScenes(
   useEffect(() => {
     if (offline) controller?.disconnected();
   }, [offline, controller]);
+
+  useMediaComplete(campaignId, (result) => {
+    if (!result.selected) return;
+    // An unrelated import must not supersede an in-flight scene read.
+    // Actual folder changes still invalidate its ticket through the watcher.
+    if (staging.current) pendingMediaRefresh.current = true;
+    else void refresh();
+  });
 
   useEffect(() => {
     const reload = () => {
@@ -474,6 +484,14 @@ export function useScenes(
     } finally {
       staging.current = false;
       setLoading(false);
+      if (pendingMediaRefresh.current) {
+        pendingMediaRefresh.current = false;
+        if (
+          mounted.current?.campaignId === campaignId &&
+          !mounted.current?.offline
+        )
+          void refresh();
+      }
     }
   }
 

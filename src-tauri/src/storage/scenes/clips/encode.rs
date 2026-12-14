@@ -3,6 +3,7 @@
 //! stream is decoded and re-encoded. No input packet, chapter or tag is copied.
 use super::prepared::{Files, Fingerprint, Mode, Output, Record, Spec};
 use super::*;
+use std::ops::Range;
 use std::process::{Command, Stdio};
 use tempfile::TempPath;
 
@@ -23,22 +24,25 @@ pub(crate) fn ffmpeg() -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn temporary(dir: &Path) -> Result<NamedTempFile, String> {
-    tempfile::Builder::new()
-        .prefix(".scene-import-")
-        .suffix(".tmp")
-        .tempfile_in(dir)
-        .map_err(error)
-}
-
-fn run(mut cmd: Command, dir: &Path) -> Result<TempPath, String> {
-    let file = temporary(dir)?;
-    let status = cmd
-        .arg("pipe:1")
+fn run(
+    mut cmd: Command,
+    dir: &Path,
+    duration_ms: Option<u64>,
+    progress: impl FnMut(u8) -> Result<(), String>,
+) -> Result<TempPath, String> {
+    let file = desktop::staging_file(dir)?;
+    let mut child = cmd
+        .args(["-progress", "pipe:2", "-nostats", "pipe:1"])
         .stdout(file.reopen().map_err(error)?)
-        .stderr(Stdio::null())
-        .status()
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|_| TOOL)?;
+    let timeout = if duration_ms.is_some() {
+        ffmpeg_progress::ENCODE_TIMEOUT
+    } else {
+        Duration::from_secs(60) // Single poster frame.
+    };
+    let status = ffmpeg_progress::wait(&mut child, duration_ms, timeout, progress)?;
     if !status.success() {
         return Err("FFmpeg could not prepare this range. Check the selected stream, free space and encoder support for H.264 and AAC.".into());
     }
@@ -59,15 +63,29 @@ struct Encoder<'a> {
     dir: &'a Path,
     snapshot: &'a Path,
     demuxer: &'static str,
-    trim: String,
+    range: Range<u64>,
     files: &'a Files,
     staged: Vec<(TempPath, PathBuf)>,
 }
 
 impl Encoder<'_> {
-    fn encode(&mut self, audio: Option<usize>) -> Result<Output, String> {
+    fn encode(
+        &mut self,
+        audio: Option<usize>,
+        window: Range<u8>,
+        progress: &mut dyn FnMut(u8) -> Result<(), String>,
+    ) -> Result<Output, String> {
         let mut cmd = ffmpeg()?;
-        cmd.args(["-f", self.demuxer, "-i"])
+        let video = audio.is_none();
+        // Seek near a late video cut instead of decoding hours of frames.
+        // Preserve the input timeline and let trim enforce the exact window
+        // after the previous keyframe. Seeking AAC can change decoded samples.
+        let seek_seconds = (self.range.start / 1000).saturating_sub(1);
+        if video && seek_seconds > 0 {
+            cmd.args(["-copyts", "-start_at_zero", "-ss"])
+                .arg(seek_seconds.to_string());
+        }
+        cmd.args(["-filter_threads", "2", "-f", self.demuxer, "-i"])
             .arg(self.snapshot)
             .args([
                 "-map_metadata",
@@ -83,12 +101,17 @@ impl Encoder<'_> {
                 "-threads",
                 "2",
             ]);
-        let video = audio.is_none();
+        let seconds = |ms: u64| format!("{}.{:03}", ms / 1000, ms % 1000);
+        let trim = format!(
+            "start={}:end={}",
+            seconds(self.range.start),
+            seconds(self.range.end)
+        );
         if let Some(track) = audio {
             cmd.arg("-map")
                 .arg(format!("0:a:{track}"))
                 .args(["-vn", "-af"])
-                .arg(format!("atrim={},asetpts=PTS-STARTPTS", self.trim))
+                .arg(format!("atrim={trim},asetpts=PTS-STARTPTS"))
                 .args([
                     "-c:a",
                     "aac",
@@ -108,11 +131,13 @@ impl Encoder<'_> {
             // otherwise hold the final frame until the *source* end time.
             let fit = r"scale=w=min(iw\,1920):h=min(ih\,1080):force_original_aspect_ratio=decrease";
             let even = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1";
-            let filter = format!("trim={},fps=30,setpts=PTS-STARTPTS,{fit},{even}", self.trim);
+            let filter = format!("trim={trim},fps=30,setpts=PTS-STARTPTS,{fit},{even}");
             cmd.args(["-map", "0:v:0", "-an", "-vf", &filter])
                 .args([
                     "-c:v",
                     "libx264",
+                    "-preset",
+                    "veryfast",
                     "-profile:v",
                     "baseline",
                     "-level:v",
@@ -148,9 +173,15 @@ impl Encoder<'_> {
                 ]);
         }
         cmd.args(["-f", "mp4"]);
-        let media = run(cmd, self.dir)?;
-        let (sha256, index) = fragments::Index::build(&media, video)?;
-        let mut sidecar = temporary(self.dir)?;
+        // Reserve the last four points of each track for indexing and hashing.
+        let check = window.end - 4;
+        let duration_ms = self.range.end - self.range.start;
+        let media = run(cmd, self.dir, Some(duration_ms), |p| {
+            progress(window.start + (u16::from(p) * u16::from(check - window.start) / 100) as u8)
+        })?;
+        let (sha256, index) = fragments::Index::build(&media, video, |p| progress(check + p / 25))?;
+        progress(window.end - 1)?;
+        let mut sidecar = desktop::staging_file(self.dir)?;
         sidecar.write_all(&index).map_err(error)?;
         sidecar.as_file().sync_all().map_err(error)?;
         let sidecar = sidecar.into_temp_path();
@@ -164,7 +195,10 @@ impl Encoder<'_> {
     }
 
     // Decode the approved picture from the silent output, not the source.
-    fn poster(&mut self) -> Result<Fingerprint, String> {
+    fn poster(
+        &mut self,
+        progress: &mut dyn FnMut(u8) -> Result<(), String>,
+    ) -> Result<Fingerprint, String> {
         let video = &self.staged.last().ok_or(CONFLICT)?.0;
         let mut cmd = ffmpeg()?;
         cmd.args(["-f", "mov", "-i"]).arg(video).args([
@@ -179,12 +213,14 @@ impl Encoder<'_> {
             "1",
             "-c:v",
             "mjpeg",
+            "-threads",
+            "2",
             "-q:v",
             "2",
             "-f",
             "image2pipe",
         ]);
-        let file = run(cmd, self.dir)?;
+        let file = run(cmd, self.dir, None, |_| progress(98))?;
         let frame = bytes(&file, media::MAX_BYTES)?;
         media::decode(&frame)?;
         let fingerprint = describe(&file, digest(&frame))?;
@@ -230,6 +266,7 @@ fn change<T>(
     Ok(result)
 }
 
+#[cfg(test)]
 pub(crate) fn prepare(
     state: &AppState,
     campaign_id: &str,
@@ -239,6 +276,27 @@ pub(crate) fn prepare(
     end_ms: u64,
     audio_track: Option<usize>,
 ) -> Result<Value, String> {
+    prepare_with_progress(
+        state,
+        campaign_id,
+        id,
+        expected,
+        start_ms..end_ms,
+        audio_track,
+        &mut |_| Ok(()),
+    )
+}
+
+pub(crate) fn prepare_with_progress(
+    state: &AppState,
+    campaign_id: &str,
+    id: &str,
+    expected: &str,
+    range: Range<u64>,
+    audio_track: Option<usize>,
+    progress: &mut dyn FnMut(u8) -> Result<(), String>,
+) -> Result<Value, String> {
+    let (start_ms, end_ms) = (range.start, range.end);
     let root = desktop::campaign(state, campaign_id)?;
     let item = media::original(&root, id)?;
     let info = metadata(&item)?;
@@ -261,8 +319,9 @@ pub(crate) fn prepare(
         return Err("Choose an available audio track.".into());
     }
     ffmpeg()?;
+    let mut check = |p| campaign_progress(state, campaign_id, &root, progress, p);
     let dir = folder(&root, ORIGINALS, false)?;
-    let (snapshot, size, hash) = desktop::stage(&item.path, &dir, &mut |_| Ok(()))?;
+    let (snapshot, size, hash) = desktop::stage(&item.path, &dir, &mut |p| check(p / 10))?;
     if size != info.size || hash != info.sha256 {
         return Err("The original changed. Relink it or import a new file.".into());
     }
@@ -273,19 +332,23 @@ pub(crate) fn prepare(
         dir: &dir,
         snapshot: snapshot.path(),
         demuxer,
+        range,
         files: &files,
         staged: vec![],
-        trim: format!(
-            "start={}.{:03}:end={}.{:03}",
-            start_ms / 1000,
-            start_ms % 1000,
-            end_ms / 1000,
-            end_ms % 1000
-        ),
     };
-    let audio = audio_track.map(|i| encoder.encode(Some(i))).transpose()?;
-    let (video, poster) = if demuxer == "mov" {
-        (Some(encoder.encode(None)?), Some(encoder.poster()?))
+    let has_video = demuxer == "mov";
+    let audio = audio_track
+        .map(|i| {
+            let end = if has_video { 30 } else { 99 };
+            encoder.encode(Some(i), 10..end, &mut check)
+        })
+        .transpose()?;
+    let (video, poster) = if has_video {
+        let start = if audio.is_some() { 30 } else { 10 };
+        (
+            Some(encoder.encode(None, start..99, &mut check)?),
+            Some(encoder.poster(&mut check)?),
+        )
     } else {
         (None, None)
     };
@@ -307,12 +370,15 @@ pub(crate) fn prepare(
         extra: yaml::Mapping::new(),
     };
     let text = document(&record, "")?;
+    check(99)?;
     change(state, &root, campaign_id, || {
         let current = media::original(&root, id)?;
         if revision(&current, stamp(&current.path)?) != expected {
             return Err(CONFLICT.into());
         }
         Files::new(&root, id, &cut_id, false)?;
+        // Recheck cancellation if acquiring the campaign lock took time.
+        progress(99)?;
         encoder.publish(&text)
     })?;
     let cut = prepared::load(state, &root, &item, &cut_id, Mode::Deliver)?.cut;

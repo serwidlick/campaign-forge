@@ -2,7 +2,6 @@ import {
   ArrowDown,
   ArrowUp,
   Columns2,
-  Files,
   Image,
   Layers,
   ListMusic,
@@ -43,6 +42,7 @@ import {
   type RecordOf,
 } from "./records";
 import { SceneThumbnail } from "./SceneThumbnail";
+import { MediaButton } from "./MediaJobStatus";
 import { SceneDialog } from "./SceneDialog";
 import { availableTakes, cutLabel, newTrack } from "./media-model";
 import type { Library } from "./model";
@@ -542,22 +542,21 @@ export function SceneLibrary({
             </button>
           </div>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="w-full justify-center border border-ink-700"
-          onClick={pictures}
-        >
-          {canManageMedia() ? (
-            <>
-              <Files size={14} /> Media · {media.length + (clips?.length ?? 0)}
-            </>
-          ) : (
-            <>
-              <Image size={14} /> Pictures · {media.length}
-            </>
-          )}
-        </Button>
+        {canManageMedia() ? (
+          <MediaButton
+            count={media.length + (clips?.length ?? 0)}
+            open={pictures}
+          />
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full justify-center border border-ink-700"
+            onClick={pictures}
+          >
+            <Image size={14} /> Pictures · {media.length}
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -11,25 +11,79 @@ const noFormat = 12;
 const failed = 13;
 const wrongRuntime = 14;
 
-function youtubeFetch(input, init) {
+function secureAddress(url) {
+  return (
+    url.protocol === "https:" && !url.port && !url.username && !url.password
+  );
+}
+
+const mediaHost = (url) => url.hostname.endsWith(".googlevideo.com");
+
+// ytdl-core requests each chunk with a range query parameter. If a redirect
+// drops it, the server can repeat the first chunk and still pass size checks.
+function preserveMediaRange(source, target) {
+  const requested = source.searchParams.getAll("range");
+  if (!requested.length) return;
+  const [range] = requested;
+  const supplied = target.searchParams.getAll("range");
+  if (
+    requested.length !== 1 ||
+    !/^\d+-\d+$/.test(range) ||
+    supplied.length > 1 ||
+    (supplied.length && supplied[0] !== range)
+  )
+    throw new Error("Invalid media range");
+  // Mutating searchParams would re-encode unrelated signed parameters.
+  if (!supplied.length)
+    target.search += (target.search ? "&" : "?") + "range=" + range;
+}
+
+export async function youtubeFetch(input, init, send = fetch) {
   const url = new URL(input instanceof Request ? input.url : input);
   const host = url.hostname;
   if (
-    url.protocol !== "https:" ||
-    url.port ||
-    url.username ||
-    url.password ||
+    !secureAddress(url) ||
     !(
       host === "youtube.com" ||
       host.endsWith(".youtube.com") ||
-      host.endsWith(".googlevideo.com") ||
+      mediaHost(url) ||
       host === "youtubei.googleapis.com" ||
       host === "jnn-pa.googleapis.com" ||
       host.endsWith(".ytimg.com")
     )
   )
     throw new Error("Unexpected media address");
-  return fetch(input, { ...init, redirect: "error" });
+  // YouTube can move a track to another media server, including mid-range.
+  // Keep metadata requests and all writes on their original host.
+  const method =
+    init?.method ?? (input instanceof Request ? input.method : "GET");
+  if (!mediaHost(url) || !["GET", "HEAD"].includes(method))
+    return send(input, { ...init, redirect: "error" });
+
+  const request = new Request(input, init);
+  const { signal } = request;
+  const headers = new Headers();
+  for (const name of ["range", "if-range", "user-agent", "accept"]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  let current = url;
+  for (let redirects = 0; ; redirects++) {
+    const response = await send(current, {
+      method,
+      signal,
+      headers: redirects ? headers : request.headers,
+      redirect: "manual",
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location || redirects >= 5) throw new Error("Invalid media redirect");
+    current = new URL(location, current);
+    if (!secureAddress(current) || !mediaHost(current))
+      throw new Error("Unexpected media address");
+    if (method === "GET") preserveMediaRange(url, current);
+  }
 }
 
 export async function createClient(fetch = youtubeFetch) {
@@ -130,7 +184,11 @@ export async function download(client, id, mode, quality, limit, output) {
     : 0;
   const title = Array.from(details.title).slice(0, 100).join("");
   const muxed = mode === "video" && streams.length === 1;
-  await packet(output, Buffer.from(JSON.stringify({ title, total, muxed })));
+  const durationMs = Math.round(details.lengthSeconds * 1000);
+  await packet(
+    output,
+    Buffer.from(JSON.stringify({ title, total, muxed, durationMs })),
+  );
   let received = 0;
   for (const format of streams) {
     let size = 0;

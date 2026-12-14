@@ -6,7 +6,12 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 #[derive(Default)]
-pub(crate) struct Imports(Mutex<Option<String>>);
+pub(crate) struct Imports(Mutex<Option<MediaJob>>);
+
+struct MediaJob {
+    id: String,
+    cancelled: bool,
+}
 
 #[tauri::command]
 pub(crate) async fn import_scene_media(
@@ -62,12 +67,14 @@ async fn run_import(
         let imports = app.state::<Imports>();
         let mut active = imports.0.lock().map_err(|_| "Import unavailable.")?;
         if active.is_some() {
-            return Err("Another import is already running.".into());
+            return Err("Another media task is already running.".into());
         }
-        *active = Some(job.clone());
+        *active = Some(MediaJob {
+            id: job,
+            cancelled: false,
+        });
     }
     let worker = app.clone();
-    let key = job.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = worker.state::<AppState>();
         let imports = worker.state::<Imports>();
@@ -78,7 +85,7 @@ async fn run_import(
                 .lock()
                 .map_err(|_| "Import unavailable.")?
                 .as_ref()
-                != Some(&key)
+                .is_none_or(|job| job.cancelled)
             {
                 return Err("Import cancelled.".into());
             }
@@ -92,15 +99,19 @@ async fn run_import(
         })
     })
     .await;
-    cancel_scene_import(app.state::<Imports>(), job)?;
-    result.map_err(|_| "Could not finish importing this file.".to_string())?
+    // Keep the slot until the worker has stopped FFmpeg and cleaned staging.
+    *app.state::<Imports>()
+        .0
+        .lock()
+        .map_err(|_| "Import unavailable.")? = None;
+    result.map_err(|_| "Could not finish the media task.".to_string())?
 }
 
 #[tauri::command]
 pub(crate) fn cancel_scene_import(imports: State<'_, Imports>, job: String) -> Result<(), String> {
     let mut active = imports.0.lock().map_err(|_| "Import unavailable.")?;
-    if active.as_ref() == Some(&job) {
-        *active = None;
+    if let Some(current) = active.as_mut().filter(|current| current.id == job) {
+        current.cancelled = true;
     }
     Ok(())
 }
@@ -119,35 +130,36 @@ pub(crate) async fn remove_scene_clip(
     .map_err(|_| "Could not remove the clip.".to_string())?
 }
 
-#[tauri::command]
-pub(crate) async fn prepare_scene_clip(
-    app: AppHandle,
-    campaign_id: String,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Preparation {
     id: String,
     revision: String,
     start_ms: u64,
     end_ms: u64,
     audio_track: Option<usize>,
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_scene_clip(
+    app: AppHandle,
+    campaign_id: String,
+    request: Preparation,
+    job: String,
+    progress: Channel<u8>,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        // A long transcode must not consume the permits for live rendering.
-        static PREPARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _permit = PREPARING
-            .try_lock()
-            .map_err(|_| "Another clip is being prepared. Wait for it to finish.")?;
-        clips::prepare(
-            &state,
+    run_import(app, job, progress, move |state, report| {
+        clips::prepare_with_progress(
+            state,
             &campaign_id,
-            &id,
-            &revision,
-            start_ms,
-            end_ms,
-            audio_track,
+            &request.id,
+            &request.revision,
+            request.start_ms..request.end_ms,
+            request.audio_track,
+            report,
         )
     })
     .await
-    .map_err(|_| "Could not prepare the playback copy.".to_owned())?
 }
 
 #[tauri::command]
