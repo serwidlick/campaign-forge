@@ -1,7 +1,7 @@
 import type { ScreenRequest, ScreenStatus } from "@/lib/types";
 
 type Sample = Extract<ScreenRequest, { action: "pointer" }>;
-type Link = Omit<Sample, "action" | "point">;
+type Link = Omit<Sample, "action" | "point" | "mark">;
 
 // Pointer samples never enter the scene save, preview or paint queues. Keep
 // at most one in flight and one replaceable sample, even on a slow remote GM.
@@ -12,6 +12,7 @@ export function createLivePointer(
   let enabled = false;
   let clearing = false;
   let point: Sample["point"] = null;
+  let mark: Sample["mark"];
   let pending: Sample | null = null;
   let busy = false;
   let next = 0;
@@ -22,7 +23,7 @@ export function createLivePointer(
     if (busy) return;
     if (!pending) {
       // Keep a stationary pointer alive. Both ends expire it on connection loss.
-      if (point) timer = setTimeout(() => move(point), 600);
+      if (point && !mark) timer = setTimeout(() => move(point), 600);
       return;
     }
     const delay = next - performance.now();
@@ -48,12 +49,13 @@ export function createLivePointer(
 
   function queue() {
     if (!link) return;
-    pending = { ...link, action: "pointer", point };
+    pending = { ...link, action: "pointer", point, ...(mark && { mark }) };
     void pump();
   }
 
-  function move(value: Sample["point"]) {
+  function move(value: Sample["point"], indication?: Sample["mark"]) {
     if (!enabled || (!point && !value)) return;
+    mark = value ? indication : undefined;
     point = value;
     clearing = !point;
     queue();
@@ -61,7 +63,7 @@ export function createLivePointer(
 
   function bind(current: Link | null, show = true) {
     const changed = current?.proof !== link?.proof;
-    if (!current || !show) move(null);
+    if (!current || !show || (changed && mark)) move(null);
     link = current;
     enabled = !!link && show;
     // A hide sent between a frame's publication and its receipt can fail

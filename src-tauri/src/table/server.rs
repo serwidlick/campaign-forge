@@ -82,6 +82,8 @@ pub const CLOSED_MESSAGE: &str = "the GM ended the table";
 #[serde(rename_all = "camelCase")]
 pub struct TableInfo {
     #[serde(default)]
+    pub map_fog_v1: bool,
+    #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
     #[serde(default)]
@@ -110,6 +112,8 @@ pub struct PlayerName {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
+    #[serde(skip)]
+    pub map_fog_v1: bool,
     pub name: String,
     pub joined_at: String,
     pub last_seen: String,
@@ -452,6 +456,8 @@ pub type Players = Arc<Mutex<HashMap<String, Player>>>;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinRequest {
+    #[serde(default)]
+    pub map_fog_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
@@ -1253,6 +1259,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         )
     })?;
     Ok(TableInfo {
+        map_fog_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
@@ -1317,6 +1324,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
         p.last_seen = now();
     }
     Ok(Who {
+        map_fog_v1: p.map_fog_v1,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
         gm: p.gm,
@@ -1327,6 +1335,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
+    map_fog_v1: bool,
     name: String,
     player_id: Option<String>,
     gm: bool,
@@ -1516,6 +1525,7 @@ async fn join<R: tauri::Runtime>(
     let player_id = known.as_ref().map(|p| p.id.clone());
     let gm = known.as_ref().is_some_and(|p| p.gm);
     let seat = Player {
+        map_fog_v1: req.map_fog_v1,
         name: name.clone(),
         joined_at: stamp.clone(),
         last_seen: stamp,
@@ -1623,25 +1633,27 @@ pub(super) fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn elements(
-    State(s): State<Served>,
+async fn elements<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ElementSummary>>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    share::shared_summaries(&state, Some(&who.viewer()))
+    share::shared_summaries_for(&state, Some(&who.viewer()), who.map_fog_v1)
         .map(Json)
         .map_err(storage_error)
 }
 
-async fn element(
-    State(s): State<Served>,
+async fn element<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Element>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    match share::shared_element(&state, &id, Some(&who.viewer())).map_err(storage_error)? {
+    match share::shared_element_for(&state, &id, Some(&who.viewer()), who.map_fog_v1)
+        .map_err(storage_error)?
+    {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(StatusCode::NOT_FOUND, "not shared".to_owned())),
     }
@@ -1655,6 +1667,9 @@ fn shared_asset(
     viewer: Option<&Viewer<'_>>,
 ) -> Result<Vec<u8>, ApiError> {
     let denied = || ApiError(StatusCode::NOT_FOUND, "not shared".to_owned());
+    if path.starts_with(share::fog::PREFIX) {
+        return share::fog::asset(state, path, viewer).map_err(|_| denied());
+    }
     let allowed = || {
         share::shared_asset_paths(state, viewer)
             .map(|paths| paths.contains(path))
@@ -1686,8 +1701,8 @@ pub(super) fn preview_asset(
     shared_asset(state, path, viewer.as_ref())
 }
 
-async fn asset(
-    State(s): State<Served>,
+async fn asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -1714,8 +1729,8 @@ enum AssetRequest {
     Preview(AssetPreview),
 }
 
-async fn serve_asset(
-    s: Served,
+async fn serve_asset<R: tauri::Runtime>(
+    s: Served<R>,
     headers: HeaderMap,
     request: AssetRequest,
 ) -> Result<Response, ApiError> {
@@ -1731,7 +1746,12 @@ async fn serve_asset(
                 &input.path,
                 preview_asset(&state, &input.path, input.player_id.as_deref())?,
             ),
-            AssetRequest::Seat(path) => (path, shared_asset(&state, path, Some(&who.viewer()))?),
+            AssetRequest::Seat(path) => {
+                if !who.map_fog_v1 && path.starts_with(share::fog::PREFIX) {
+                    return Err(ApiError(StatusCode::NOT_FOUND, "not shared".into()));
+                }
+                (path, shared_asset(&state, path, Some(&who.viewer()))?)
+            }
         };
         let current = authorize(&s, bearer(&headers), false)?;
         if preview {
@@ -2048,6 +2068,7 @@ mod tests {
         let when = (chrono::Utc::now() - chrono::Duration::seconds(seconds_ago))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Player {
+            map_fog_v1: false,
             name: name.to_owned(),
             joined_at: when.clone(),
             last_seen: when,

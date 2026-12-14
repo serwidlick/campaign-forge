@@ -1,23 +1,24 @@
 # Campaign Forge feature plans
 
-The [roadmap](../../ROADMAP.md) tracks progress on [development at `33665c5`](https://github.com/serwidlick/campaign-forge/commit/33665c527672874ae79656e85e88d9e7d4044097). For step-by-step instructions, use the [campaign guide](../README.md). Installed versions may differ.
+The [roadmap](../../ROADMAP.md) tracks progress on [development at `593203c`](https://github.com/serwidlick/campaign-forge/commit/593203cca342d85158ebf76f957a3f346cfc9948). For step-by-step instructions, use the [campaign guide](../README.md). New work marked **Implemented here** is in this checkout. Installed versions may differ.
 
 ## Feature plans
 
-| Plan                                                            | Status on development                                                                              | Next work                                                                                              |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them. | Verify live updates and recovery on physical TVs with different resolutions.                           |
-| [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                   | Open a scene from a session beat or the command palette. Add protected map reveals after the fog work. |
-| [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                       | Protect drafts during navigation, then add Ctrl+K or Cmd+K, side-column navigation and GM commands.    |
-| [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                               | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder.       |
-| [Map fog of war](map-fog-of-war.md)                             | Proposed. Sharing a map can reveal the whole base image.                                           | Mask pixels on the host and filter annotations before adding reveal tools to screens and exports.      |
+| Plan                                                            | Implementation status                                                                                            | Next work                                                                                           |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them.               | Verify live updates and recovery on physical TVs with different resolutions.                        |
+| [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                                 | Test the new [session controls](../playing-at-the-table.md#run-a-session) with two physical TVs.    |
+| [Scenes from preparation to play](scene-workflows.md)           | Implemented here. Recovery, editing, playlists, [motion](scene-performance.md), tabletop tools and presentation. | Measure the real displays and check Wi-Fi loss, reconnect and emergency blanking.                   |
+| [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                                     | Protect drafts during navigation, then add Ctrl+K or Cmd+K, side-column navigation and GM commands. |
+| [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                             | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder.    |
+| [Map fog of war](map-fog-of-war.md)                             | Implemented here. The host renders saved reveals for compatible players and screens.                             | Verify device recovery. Future public exports need their own filtered output tests.                 |
 
 ## Delivery order
 
-1. **Verify current presentation.** Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.
+1. **Verify current presentation.** Begin with [scene reliability](scene-workflows.md#phase-1-reliability). Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.
 2. **Protect drafts before adding shortcuts.** Check failed reads, pane changes and unsaved work. The palette can then open [screen controls](screen-mode.md#available-on-development) or a saved scene in **Prepare** without publishing anything.
 3. **Reuse the public renderer for exports.** Start with handouts, comparing private previews to the public output with hosting turned off. This work can proceed independently of the palette.
-4. **Protect maps before revealing them.** Complete [roadmap item 6](../../ROADMAP.md#foundations) and verify older hosts cannot disclose protected originals. Enable [host-rendered fog](map-fog-of-war.md) for players, direct presentation, scenes and exports only after each output passes its privacy tests.
+4. **Keep protected maps private across versions.** [Map tools](../../ROADMAP.md#foundations) and [host-rendered fog](map-fog-of-war.md) are in this checkout. Repeat the legacy-host checks on release builds and verify each new output before enabling it.
 
 ## Public content rules
 

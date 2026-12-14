@@ -261,7 +261,13 @@ export const useTableStore = create<TableState>((set, get) => {
           return;
         }
         subscribe = true;
-        set({ connection: "reconnecting" });
+        // Keep sheet and note drafts intact. Maps must be reauthorised by
+        // the next reset before any image, label or thumbnail can return.
+        set((s) => ({
+          connection: "reconnecting",
+          elements: s.elements.filter((item) => item.type !== "map"),
+          spotlight: null,
+        }));
         get().chat?.connected(false);
         get().games?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);

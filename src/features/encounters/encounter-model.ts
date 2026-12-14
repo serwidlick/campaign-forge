@@ -21,6 +21,8 @@ export interface Combatant {
   /** Id of the element this combatant stands for; null for a one-off. */
   element: string | null;
   name: string;
+  /** Explicit opt-in for the public scene layer. An empty name hides it. */
+  screenName?: string;
   initiative: number | null;
   /** Dexterity modifier from the sheet or stat block when it was added. */
   initiativeBonus: number | null;
@@ -58,9 +60,11 @@ function asCombatant(v: unknown): Combatant | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   return {
+    ...o,
     id: asString(o.id) ?? newCombatantId(),
     element: asString(o.element),
     name: typeof o.name === "string" ? o.name : "",
+    ...(typeof o.screenName === "string" && { screenName: o.screenName }),
     initiative: asInt(o.initiative),
     initiativeBonus: asInt(o.initiativeBonus),
     hp: asInt(o.hp),

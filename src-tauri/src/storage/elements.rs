@@ -69,7 +69,13 @@ pub fn scan(
 ) -> Result<(Vec<super::TableEntry>, HashMap<String, PathBuf>), StorageError> {
     let mut summaries = Vec::new();
     let mut index = HashMap::<String, PathBuf>::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut duplicates = std::collections::HashSet::new();
     visit(root, |path, element| {
+        let key = element.meta.id.to_ascii_lowercase();
+        if !ids.insert(key.clone()) {
+            duplicates.insert(key);
+        }
         // Prefer the shorter filename over a sync client's conflict copy.
         if let Some(other) = index.get(&element.meta.id) {
             if file_name_len(other) <= file_name_len(path) {
@@ -78,10 +84,13 @@ pub fn scan(
             summaries.retain(|s: &super::TableEntry| s.summary.meta.id != element.meta.id);
         }
         index.insert(element.meta.id.clone(), path.to_path_buf());
-        summaries.push(super::TableEntry::from(&element));
+        summaries.push(super::TableEntry::at(root, &element));
         Ok(())
     })?;
 
+    for entry in &mut summaries {
+        entry.duplicate = duplicates.contains(&entry.summary.meta.id.to_ascii_lowercase());
+    }
     summaries.sort_by(|a, b| {
         a.summary
             .meta
@@ -189,7 +198,12 @@ pub fn create(
     })
 }
 
-pub fn save(root: &Path, path: &Path, input: SaveElementInput) -> Result<Element, StorageError> {
+pub fn save(
+    root: &Path,
+    path: &Path,
+    input: SaveElementInput,
+    editing: bool,
+) -> Result<Element, StorageError> {
     let existing = read(root, path)?;
     // The caller edited the version it loaded. If the file has changed since
     // (a sync client brought in another device's edit, or another program
@@ -199,6 +213,10 @@ pub fn save(root: &Path, path: &Path, input: SaveElementInput) -> Result<Element
     {
         return Err(StorageError::Conflict(existing.meta.id));
     }
+    if input.id != existing.meta.id {
+        return Err(StorageError::Conflict(input.id));
+    }
+    super::fog::guard(&existing, input.extra.as_ref(), editing)?;
     let name = input.name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -225,6 +243,33 @@ pub fn save(root: &Path, path: &Path, input: SaveElementInput) -> Result<Element
         body: input.body,
         version,
     })
+}
+
+/// Update only the frontmatter for a version-checked field edit. Keep the
+/// original Markdown byte for byte, including deliberate leading blank lines.
+pub(super) fn write_fields(
+    root: &Path,
+    path: &Path,
+    page: &Element,
+    extra: Extra,
+) -> Result<String, StorageError> {
+    use std::io::Write;
+    let mut meta = page.meta.clone();
+    meta.path.clear();
+    meta.updated_at = now_rfc3339();
+    meta.extra = extra;
+    let yaml = serde_yaml_ng::to_string(&meta)?;
+    let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
+        .map_err(|e| StorageError::io(path, e))?;
+    temp.write_all(doc.as_bytes())
+        .map_err(|e| StorageError::io(path, e))?;
+    if read(root, path)?.version != page.version {
+        return Err(StorageError::Conflict(meta.id));
+    }
+    temp.persist(path)
+        .map_err(|e| StorageError::io(path, e.error))?;
+    Ok(version_of(&doc))
 }
 
 /// Makes the element at `path` a `kind`: rewrites `type` and moves the file
@@ -266,12 +311,24 @@ pub fn change_kind(
         unique_path(&dir, &stem)
     };
 
-    let meta = ElementMeta {
+    let mut meta = ElementMeta {
         kind: kind_slug,
         updated_at: now_rfc3339(),
         path: relative(root, &target),
         ..existing.meta
     };
+    if meta.extra.contains_key("fog") {
+        meta.extra
+            .insert("shared".into(), serde_json::Value::Bool(false));
+        if let Some(mask) = meta
+            .extra
+            .get_mut("fog")
+            .and_then(serde_json::Value::as_object_mut)
+            && mask.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+        {
+            mask.insert("published".into(), serde_json::Value::Bool(false));
+        }
+    }
     let version = write(&target, &meta, &existing.body)?;
     // The new file is complete before the old one goes, so a crash in
     // between leaves a duplicate id (which the scan tolerates), never a loss.

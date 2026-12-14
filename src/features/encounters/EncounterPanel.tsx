@@ -356,6 +356,13 @@ export function EncounterPanel({ element }: { element: Element }) {
         </Button>
       </div>
 
+      {combatants.length > 0 && (
+        <p className="text-xs text-ink-400">
+          A Turn order scene uses only the screen names below. Sharing this
+          encounter also lets seated players see the usual names, initiative and
+          conditions.
+        </p>
+      )}
       {combatants.length === 0 ? (
         <p className="mt-2 text-sm text-ink-600">
           Nobody here yet. Search above to add the party and their foes; add the
@@ -705,6 +712,15 @@ function CombatantRow({
             </option>
           ))}
         </select>
+        <input
+          aria-label={"Screen name for " + c.name}
+          title="Shown in a public turn order scene. Leave empty to omit. Linked characters must be public."
+          placeholder="Screen name (optional)"
+          maxLength={64}
+          value={c.screenName ?? ""}
+          onChange={(event) => onChange({ screenName: event.target.value })}
+          className="w-36 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-xs text-ink-200"
+        />
         <input
           value={c.notes}
           onChange={(e) => onChange({ notes: e.target.value })}

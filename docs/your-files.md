@@ -26,6 +26,11 @@ my-campaign/
     <id>.md                   picture name and screen approval
   scenes/
     lantern-inn-<id>.md       private layout and GM notes
+    templates/                reusable empty layouts
+    collections/              favourites and scene groups
+    playlists/                ordered cues and private notes
+    bookmarks/                saved camera positions
+    .trash/                   deleted scene files
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
@@ -59,22 +64,22 @@ Cheap ale, good gossip, never ask about the cellar.
 
 The part between the `---` lines is YAML frontmatter. Keys the app knows:
 
-| Key                                                                         | On        | Meaning                                                                                              |
-| --------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
-| `id`, `type`, `name`                                                        | all       | Identity. Never edit `id`.                                                                           |
-| `tags`                                                                      | all       | List of strings.                                                                                     |
-| `shared`                                                                    | all       | `true` shares the element with its audience.                                                         |
-| `audience`                                                                  | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
-| `portrait`                                                                  | all       | Path of the picture under `assets/images/`.                                                          |
-| `role`, `sheet`                                                             | character | PC or NPC role and the D&D 5e character sheet.                                                       |
-| `statblock`                                                                 | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
-| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                     | session   | See [sessions](sessions-and-journals.md).                                                            |
-| `status`                                                                    | arc       | `active` or `complete`.                                                                              |
-| `status`, `round`, `turn`, `combatants`                                     | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                 |
-| `when`, `until`                                                             | event     | In-world dates `{ year, month, day }`.                                                               |
-| `date`, `worldDate`, `scope`                                                | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
-| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
-| `file`, `fileName`, `fileBytes`                                             | document  | The PDF under `assets/docs/`.                                                                        |
+| Key                                                                                | On        | Meaning                                                                                              |
+| ---------------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| `id`, `type`, `name`                                                               | all       | Identity. Never edit `id`.                                                                           |
+| `tags`                                                                             | all       | List of strings.                                                                                     |
+| `shared`                                                                           | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.            |
+| `audience`                                                                         | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
+| `portrait`                                                                         | all       | Path of the picture under `assets/images/`.                                                          |
+| `role`, `sheet`                                                                    | character | PC or NPC role and the D&D 5e character sheet.                                                       |
+| `statblock`                                                                        | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
+| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                            | session   | See [sessions](sessions-and-journals.md).                                                            |
+| `status`                                                                           | arc       | `active` or `complete`.                                                                              |
+| `status`, `round`, `turn`, `combatants`                                            | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                 |
+| `when`, `until`                                                                    | event     | In-world dates `{ year, month, day }`.                                                               |
+| `date`, `worldDate`, `scope`                                                       | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
+| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
+| `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
 
 Unknown keys are preserved, so other tools can add their own.
 
@@ -91,6 +96,8 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 ## Recently deleted
 
 Deleting an element moves its Markdown file to `.trash/` without changing its contents. A sibling `.md.json` file records when it was deleted and where it came from. **Recently deleted** in the app lists these files and restores them with their ids, fields and notes intact. Anything deleted more than 30 days ago is removed when the campaign is opened. The folder is never searched or shown to players. If you keep the campaign in git, you may want `.trash/` in your `.gitignore`.
+
+[Deleted scenes](playing-at-the-table.md#organise-and-recover-scenes) go into `scenes/.trash/` separately. Restore them from **Organise scenes**. This preserves the last saved layout and its IDs. Keep the source pages and original artwork with the campaign. The deleted layout stores references and needs those original files.
 
 ## Backups and cloud drives
 

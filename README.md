@@ -14,9 +14,13 @@ Built with Tauri 2, React, TypeScript and Tailwind.
 - **Protect your files.** Review conflicting edits, restore recently deleted pages and [back up the campaign](docs/your-files.md#backups-and-cloud-drives) to a ZIP. Keep the archive private because it includes GM material.
 - **Use the optional [assistant](docs/assistant.md).** Supply your own Anthropic API key and choose which operations to allow.
 
+## Scene workflows in this checkout
+
+[Run a session](docs/playing-at-the-table.md#run-a-session) from a private playlist. Reuse layouts, save camera positions, reveal [parts of a map](docs/maps.md#fog-of-war) and show [turn order](docs/encounters.md#turn-order-on-a-tv). Review the [six phases and outstanding device checks](docs/plans/scene-workflows.md#implementation-and-verification) before using a build at a live table.
+
 ## Roadmap and plans
 
-The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](docs/plans/README.md) links the designs for [screens](docs/plans/screen-mode.md) and [Scenes](docs/plans/scenes.md) with proposals for the [command palette](docs/plans/command-palette.md), [campaign and handout exports](docs/plans/campaign-and-handout-exports.md) and [map fog of war](docs/plans/map-fog-of-war.md).
+The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](docs/plans/README.md) links the designs for [screens](docs/plans/screen-mode.md), [Scenes](docs/plans/scenes.md) and [map fog of war](docs/plans/map-fog-of-war.md). Proposals cover the [command palette](docs/plans/command-palette.md) and [campaign and handout exports](docs/plans/campaign-and-handout-exports.md).
 
 ## On-disk format
 
@@ -35,7 +39,7 @@ The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](doc
       sword-coast.png
     screen/                original artwork for screens
   screen-media/            picture names and screen approvals
-  scenes/                  private scene layouts and GM notes
+  scenes/                  private layouts, notes, playlists, templates, collections, bookmarks and scene trash
   conversations/
     <id>.json              saved assistant conversations (GM-only)
   .trash/                  recently deleted elements
@@ -149,7 +153,9 @@ pnpm typecheck
 pnpm lint
 pnpm format:check
 pnpm test
+pnpm test:scenes  # headless browser checks with Edge or Chrome (or set SCENE_BROWSER)
 pnpm rust:test
+pnpm rust:test browser_display_walkthrough -- --ignored --nocapture  # optional two-browser loopback
 pnpm rust:check
 pnpm rust:clippy
 ```

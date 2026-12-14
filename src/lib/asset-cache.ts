@@ -6,6 +6,19 @@
 type Reader = (path: string) => Promise<ArrayBuffer>;
 const urls = new Map<string, { reader: Reader | null; url: Promise<string> }>();
 
+/** Retire all public URLs for one audience when the table or preview changes.
+ * A late read is rejected before a blob URL can be created. */
+export function releasePlayerAssets(reader: Reader) {
+  for (const [key, entry] of urls) {
+    if (entry.reader !== reader) continue;
+    urls.delete(key);
+    void entry.url.then(
+      (value) => URL.revokeObjectURL(value),
+      () => {},
+    );
+  }
+}
+
 export function cachedAssetUrl(
   scope: string,
   path: string,
@@ -21,9 +34,11 @@ export function cachedAssetUrl(
       (url) => URL.revokeObjectURL(url),
       () => {},
     );
-  const url = load(path).then((buf) =>
-    URL.createObjectURL(new Blob([buf], type ? { type } : undefined)),
-  );
+  const url: Promise<string> = load(path).then((buf) => {
+    if (reader && urls.get(key)?.url !== url)
+      throw new Error("The player view changed.");
+    return URL.createObjectURL(new Blob([buf], type ? { type } : undefined));
+  });
   url.catch(() => {
     if (urls.get(key)?.url === url) urls.delete(key);
   });

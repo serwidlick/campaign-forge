@@ -8,7 +8,7 @@ Choose who can see a page before making it shared.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
 - Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
-- Sharing a [map](maps.md#sharing-a-map) sends the whole base image. The **Shared** checkbox on each pin, route and territory affects that annotation.
+- An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
 - Links to private pages become plain text. **The label can still reveal a name.** Check the wording of public mentions before sharing.
 - Session **beats** stay private even when the session is shared.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
@@ -93,9 +93,11 @@ In **Interact**, drag to pan and scroll to zoom around the pointer. You can also
 - Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
 - Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
 
-New maps show shared details by default. Use **Shared pins, routes and territories** in the Inspector to change this. Existing scenes keep their saved setting.
+New map layers show shared details by default. Existing scenes keep their saved **Shared pins, routes and territories** setting. This checkbox only controls the layer. It never shares private details.
 
-Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. Maps with fog stay blocked until a safe reveal is available.
+**Missing a route or area?** Select the map layer in **Arrange** or **Interact**. In the Inspector, expand **hidden map details** to see how many pins, routes and territories were excluded and why. In [Maps](maps.md#sharing-a-map), select each detail you want players to see and tick **Shared**. Check any linked page too. If the detail appears under **Map locations** but is outside the current view, choose **Reset view** in **Interact**.
+
+Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. You cannot pan or zoom past the cover to see hidden artwork.
 
 **If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
 
@@ -103,13 +105,15 @@ Shared pins keep their map icons and colours in the scene editor, preview and on
 
 ### Prepare and switch scenes
 
-Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Drag or resize the frames and use the inspector for exact placement, stacking and visibility. A scene can hold up to 16 items. Use the paged handout for text that will not fit.
+Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** and start with a blank canvas, a single item, a side panel or a split layout. For an inn, put the map on the left, the innkeeper on the right and add the tavern name as a text item. Select an empty frame to choose its contents. Clicking or dragging a campaign source fills a matching empty slot, even when the scene already has 16 items. **Text** opens a private caption field. Choose **Add** when the words are ready. Cancelling leaves the picture untouched. Use a paged handout for text that will not fit.
 
-Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible.
+Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
+
+Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
 
 **Prepare** is private. You can move a map, resize a portrait and see captions change as you type. The private preview shows the exact public picture before you present it. The host sends one flattened picture with the visible items. Scene names, GM notes, hidden items, source files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, loose artwork under `assets/screen/` and its approval records under `screen-media/`. Private campaign backups include all three.
 
-1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the green indicator and the scene name. Display the letter on **Screen 2** independently.
+1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
 2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
 3. Choose **Stop live** to keep the last picture on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display. A **Live only** version lasts while it is on screen. Save a copy to keep it.
 4. To show the cellar on both displays, open it in **Prepare**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
@@ -118,13 +122,30 @@ If you have unsaved changes when you choose **Edit live**, **Discard** opens the
 
 To point out a location, choose **Show pointer** during **Edit live**, then move over the canvas. A gold ring follows your pointer on the selected TV or on **All screens**. Only the position inside the scene is shared. Moving off the canvas or switching away hides the ring. Select **Pointer on** to turn it off. Each new live edit starts with the pointer off.
 
-If a TV is slower than your edits, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
+The **Table tools** menu in **Edit live** lets you **Ping** a spot, **Draw briefly** or start a 30-second, 1-minute, 3-minute or 5-minute countdown. Choose **Stop** to clear the tool. These marks and timers are temporary. They do not become part of the scene.
+
+If a TV is slower than your edits, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
 
 If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
 
-Switching drafts closes the previous preview, even if both scenes use the same handout. If you replace artwork on disk during **Edit live**, preview the scene again before showing the new picture. Handouts that would show their entire body still require a private preview and an explicit **Show**.
+Switching drafts closes the previous preview, even if both scenes use the same handout. If you replace artwork on disk during **Edit live**, preview the scene again before showing the new picture. Handouts that would show their entire body still require a private preview and an explicit **Show**. You can open the confirmed copy privately to save it. Add a **Players know** section before editing it live.
 
 Saving a private revision can leave the original on just one TV. If a **Live only** warning appears, choose **Save as new scene** to keep the original before replacing the picture or disconnecting the TV. **Blank** sends the clear command immediately without waiting for a save.
+
+### Organise and recover scenes
+
+- Star a saved scene to find it under **Favourites**. Open the folder beside the filter for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
+- **Save variant** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
+- In **Prepare**, open the Inspector for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
+
+### Run a session
+
+1. Open **Run session**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
+2. Choose a cue or use **Previous** and **Next**. This stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
+3. Check the note, prepare the picture and choose one TV or **All screens**. The other displays keep their pictures. Preview the exact destinations and choose **Show** when ready. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
+4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. A [turn order](encounters.md#turn-order-on-a-tv) can use just the names you choose for the screen.
+
+If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
 
 ### Clear or replace a display
 

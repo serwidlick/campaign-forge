@@ -1,0 +1,427 @@
+//! The public map is a new document and a freshly encoded image. A
+//! projection never contains the original path, reveal geometry or metadata.
+use std::collections::HashSet;
+
+use super::{Viewer, audience_matches, map};
+use crate::storage::{
+    AppState, ElementMeta, Extra, TableEntry,
+    fog::{INVALID, Mask, Point, dimensions},
+    scenes,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tiny_skia::{FillRule, PathBuilder, Transform};
+
+pub(crate) const PREFIX: &str = "assets/revealed/";
+
+pub(super) fn digest(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.is_ascii() {
+        return None;
+    }
+    let mut result = [0; 32];
+    for (index, byte) in result.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(result)
+}
+
+pub(super) fn published(
+    state: &AppState,
+    meta: &ElementMeta,
+    digest: Option<&str>,
+    viewer: Option<&Viewer<'_>>,
+) -> Option<Mask> {
+    if meta.kind != "map" || !audience_matches(&meta.extra, viewer) {
+        return None;
+    }
+    let digest = digest?;
+    let mask = Mask::read(&meta.extra).ok()?;
+    (mask.published
+        && mask.image_digest == digest
+        && state.fog_image_size(&meta.extra, digest)? == dimensions(&meta.extra).ok()?)
+    .then_some(mask)
+}
+
+fn reference(entry: &TableEntry, mask: &Mask) -> String {
+    let mut key = Sha256::new();
+    key.update(b"revealed-map-v1");
+    key.update(entry.summary.meta.id.as_bytes());
+    key.update(entry.version.as_bytes());
+    key.update(mask.image_digest.as_bytes());
+    format!("{PREFIX}{:x}.png", key.finalize())
+}
+
+pub(crate) fn overlay(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> Extra {
+    let Ok(selection) = map::select(extra, Some(mask), |id| {
+        Ok::<_, std::convert::Infallible>(visible.contains(id))
+    });
+    let mut output = Extra::new();
+    for kind in map::Kind::ALL {
+        if !extra.get(kind.key()).is_some_and(Value::is_array) {
+            continue;
+        }
+        let safe = selection
+            .marks
+            .iter()
+            .filter(|mark| mark.kind == kind)
+            .map(|mark| map::player_mark(kind, mark.source, mark.color, mark.link))
+            .collect();
+        output.insert(kind.key().into(), Value::Array(safe));
+    }
+    output
+}
+
+pub(super) fn project(entry: &mut TableEntry, mask: &Mask, visible: &HashSet<String>) {
+    let path = reference(entry, mask);
+    let meta = &mut entry.summary.meta;
+    let mut clean = overlay(&meta.extra, mask, visible);
+    for key in ["width", "height", "fit"] {
+        if let Some(value) = meta.extra.get(key).filter(|v| {
+            if key == "fit" {
+                v.is_string()
+            } else {
+                v.is_number()
+            }
+        }) {
+            clean.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(scale) = meta.extra.get("scale") {
+        clean.insert(
+            "scale".into(),
+            Value::Object(map::display_fields(
+                scale,
+                &["unit"],
+                &["pixels", "distance"],
+            )),
+        );
+    }
+    clean.insert("image".into(), json!(path));
+    clean.insert("shared".into(), json!(true));
+    meta.extra = clean;
+    meta.path.clear();
+}
+
+// A subpixel hole can fall between all of the rasteriser's samples.
+// Exclude every cell whose interior a segment crosses, in the original
+// f64 coordinates. Edges exactly on grid lines leave adjacent cells intact.
+// The masks have already been checked against the bounds of this buffer.
+fn cover_edges(coverage: &mut tiny_skia::Mask, ring: &[Point]) {
+    let width = coverage.width() as usize;
+    let bytes = coverage.data_mut();
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let ([x0, y0], [x1, y1]) = if a[1] <= b[1] { (*a, *b) } else { (*b, *a) };
+        let at = |y: f64| {
+            if y <= y0 {
+                x0
+            } else if y >= y1 {
+                x1
+            } else {
+                x0 + (x1 - x0) * ((y - y0) / (y1 - y0))
+            }
+        };
+        for y in y0.floor() as usize..y1.ceil() as usize {
+            let left = at(y as f64);
+            let right = at((y + 1) as f64);
+            let start = left.min(right).floor() as usize;
+            let end = left.max(right).ceil() as usize;
+            bytes[y * width + start..y * width + end].fill(0);
+        }
+    }
+}
+
+pub(crate) fn pixels(
+    mask: &Mask,
+    size: [u32; 2],
+    bytes: &[u8],
+) -> Result<tiny_skia::Pixmap, String> {
+    if format!("{:x}", Sha256::digest(bytes)) != mask.image_digest {
+        return Err(INVALID.into());
+    }
+    mask.validate(size)?;
+    let image = scenes::decode(bytes)?;
+    let (w, h) = (image.width(), image.height());
+    if size != [w, h] {
+        return Err(INVALID.into());
+    }
+    let mut coverage = tiny_skia::Mask::new(w, h).ok_or(INVALID)?;
+    for region in &mask.revealed {
+        let mut builder = PathBuilder::new();
+        for ring in std::iter::once(&region.outer).chain(&region.holes) {
+            builder.move_to(ring[0][0] as f32, ring[0][1] as f32);
+            for [x, y] in &ring[1..] {
+                builder.line_to(*x as f32, *y as f32);
+            }
+            builder.close();
+        }
+        coverage.fill_path(
+            &builder.finish().ok_or(INVALID)?,
+            FillRule::EvenOdd,
+            true,
+            Transform::identity(),
+        );
+    }
+    for region in &mask.revealed {
+        cover_edges(&mut coverage, &region.outer);
+        for hole in &region.holes {
+            cover_edges(&mut coverage, hole);
+        }
+    }
+    let mut output = super::scene::raster::premultiply(image)?;
+    // Never crop, scale, interpolate or encode before replacing covered RGB.
+    // A partially covered edge receives exactly the same opaque matte.
+    for (rgba, a) in output
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(coverage.data())
+    {
+        if *a != 255 {
+            rgba.copy_from_slice(&[16, 18, 24, 255]);
+        }
+    }
+    Ok(output)
+}
+
+pub(crate) fn png(mask: &Mask, size: [u32; 2], bytes: &[u8]) -> Result<Vec<u8>, String> {
+    super::scene::raster::encode(pixels(mask, size, bytes)?)
+}
+
+pub(crate) fn asset(
+    state: &AppState,
+    path: &str,
+    viewer: Option<&Viewer<'_>>,
+) -> Result<Vec<u8>, String> {
+    let _permit = state
+        .scene_renders
+        .try_acquire()
+        .map_err(|_| "The host is rendering two pictures. Try again.")?;
+    let lookup = || {
+        state.refresh_table().map_err(|_| INVALID)?;
+        state
+            .table_entries()
+            .map_err(|_| INVALID)?
+            .into_iter()
+            .find_map(|entry| {
+                if entry.duplicate {
+                    return None;
+                }
+                let mask = published(
+                    state,
+                    &entry.summary.meta,
+                    entry.image_digest.as_deref(),
+                    viewer,
+                )?;
+                (reference(&entry, &mask) == path).then_some((entry, mask))
+            })
+            .ok_or(INVALID)
+    };
+    let (entry, mask) = lookup()?;
+    let fields = &entry.summary.meta.extra;
+    let bytes = scenes::read_source(
+        state,
+        fields.get("image").and_then(Value::as_str).ok_or(INVALID)?,
+    )?;
+    if scenes::matches_screen_media(state, &bytes, None)? {
+        return Err(INVALID.into());
+    }
+    let output = png(&mask, dimensions(fields)?, &bytes)?;
+    let (current, _) = lookup()?;
+    if current.version != entry.version {
+        return Err(INVALID.into());
+    }
+    Ok(output)
+}
+
+/// Reclassification, removal of the source, and a second public reference
+/// must not turn a protected file back into a player download.
+#[derive(Default)]
+pub(super) struct Originals {
+    paths: HashSet<String>,
+    digests: HashSet<String>,
+}
+
+impl Originals {
+    pub fn add(&mut self, extra: &Extra, verified: Option<&str>) {
+        if let Some(mask) = extra.get("fog") {
+            if let Some(image) = extra.get("image").and_then(Value::as_str) {
+                self.paths.insert(image.to_lowercase());
+            }
+            if let Some(hash) = mask.get("imageDigest").and_then(Value::as_str) {
+                self.digests.insert(hash.to_lowercase());
+            }
+            if let Some(hash) = verified {
+                self.digests.insert(hash.to_owned());
+            }
+        }
+    }
+    fn blocked(&self, path: &str, read: impl FnOnce() -> Result<Option<String>, String>) -> bool {
+        path.starts_with(PREFIX)
+            || self.paths.contains(&path.to_lowercase())
+            || (!self.paths.is_empty() || !self.digests.is_empty())
+                && match read() {
+                    Ok(Some(digest)) => self.digests.contains(&digest),
+                    Ok(None) => false,
+                    Err(_) => true,
+                }
+    }
+    pub fn strip(&self, state: &AppState, fields: &mut Extra) {
+        for key in ["image", "file", "portrait"] {
+            if let Some(path) = fields.get(key).and_then(Value::as_str)
+                && self.blocked(path, || {
+                    scenes::asset_digest(state, path, &[])
+                        .map(|hash| hash.map(|h| scenes::hex_digest(&h)))
+                })
+            {
+                fields.remove(key);
+            }
+        }
+    }
+}
+
+/// A new share, a changed file field or restoring an older handout could
+/// otherwise republish the original for a GM opening an older host.
+pub(crate) fn guard_assets<'a>(
+    fields: &Extra,
+    entries: impl Iterator<Item = &'a TableEntry>,
+    read: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<(), crate::storage::StorageError> {
+    if !super::is_shared(fields)
+        || !["image", "portrait", "file"]
+            .iter()
+            .any(|k| fields.contains_key(*k))
+    {
+        return Ok(());
+    }
+    let mut originals = Originals::default();
+    for entry in entries.filter(|e| e.summary.meta.extra.contains_key("fog")) {
+        let extra = &entry.summary.meta.extra;
+        originals.add(extra, entry.image_digest.as_deref());
+        if let Some(image) = extra.get("image").and_then(Value::as_str)
+            && let Ok(Some(hash)) = read(image)
+        {
+            originals.digests.insert(hash);
+        }
+    }
+    for key in ["image", "portrait", "file"] {
+        if let Some(path) = fields.get(key).and_then(Value::as_str)
+            && path
+                .split_once(['/', '\\'])
+                .is_some_and(|(root, _)| root.eq_ignore_ascii_case("assets"))
+            && originals.blocked(path, || read(path))
+        {
+            return Err(crate::storage::StorageError::InvalidInput("This image belongs to a protected map. Choose a different file before sharing or restoring the page.".into()));
+        }
+    }
+    Ok(())
+}
+
+/// A future downgrade understands only `shared`. Refuse activation while
+/// another legacy-public page can return these exact bytes, including hard
+/// links and copies. Recheck the full file set, before any audience filter.
+pub(crate) fn can_protect(state: &AppState, id: &str, bytes: &[u8]) -> Result<(), String> {
+    let mut seen = 0;
+    let mut aliases = Vec::new();
+    state
+        .visit_live_elements(|element| {
+            if element.meta.id.eq_ignore_ascii_case(id) {
+                seen += 1;
+            }
+            if element.meta.id == id || !super::is_shared(&element.meta.extra) {
+                return;
+            }
+            for key in ["image", "portrait", "file"] {
+                if let Some(path) = element.meta.extra.get(key).and_then(Value::as_str)
+                    && path
+                        .split_once(['/', '\\'])
+                        .is_some_and(|(prefix, _)| prefix.eq_ignore_ascii_case("assets"))
+                {
+                    aliases.push(path.to_owned());
+                }
+            }
+        })
+        .map_err(|_| INVALID)?;
+    if seen != 1 {
+        return Err("Reconcile duplicate map files before enabling fog.".into());
+    }
+    let hash: [u8; 32] = Sha256::digest(bytes).into();
+    for path in aliases {
+        if scenes::asset_digest(state, &path, &[bytes.len()])? == Some(hash) {
+            return Err(
+                "Another shared page uses this source image. Make that page private first.".into(),
+            );
+        }
+    }
+    if scenes::matches_screen_media(state, bytes, None)? {
+        return Err("Choose an image that is not in the screen picture library.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::fog::Region;
+    use std::io::Cursor;
+
+    fn square(start: f64, end: f64) -> Vec<Point> {
+        vec![[start, start], [start, end], [end, end], [end, start]]
+    }
+
+    fn sample(holes: Vec<Vec<Point>>) -> (Mask, Vec<u8>) {
+        let image = image::RgbImage::from_pixel(12, 12, image::Rgb([255, 0, 0]));
+        let mut png = Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = png.into_inner();
+        (
+            Mask {
+                version: 1,
+                published: true,
+                image_digest: format!("{:x}", Sha256::digest(&bytes)),
+                revealed: vec![Region {
+                    outer: square(0., 12.),
+                    holes,
+                }],
+            },
+            bytes,
+        )
+    }
+
+    #[test]
+    fn reject_invalid_fog_rings_before_rendering() {
+        for holes in [
+            vec![square(1., 7.), square(6., 9.)],
+            vec![square(1., 9.), square(2., 4.)],
+            vec![square(0., 2.)],
+            vec![square(1., 1.)],
+            vec![square(1., 13.)],
+            vec![vec![[0., 1.], [6., 6.], [1., 6.], [6., 1.]]],
+        ] {
+            let (mask, bytes) = sample(holes);
+            assert!(pixels(&mask, [12, 12], &bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn fog_hides_touched_pixels_even_when_a_hole_falls_between_raster_samples() {
+        let (mask, bytes) = sample(vec![square(5.01, 5.025)]);
+        let output = pixels(&mask, [12, 12], &bytes).unwrap();
+        let pixel = |x: usize, y: usize| &output.data()[(12 * y + x) * 4..(12 * y + x + 1) * 4];
+        assert_eq!(pixel(5, 5), [16, 18, 24, 255]);
+        assert_eq!(pixel(4, 5), [255, 0, 0, 255]);
+        assert_eq!(pixel(0, 0), [255, 0, 0, 255]);
+        assert_eq!(pixel(11, 11), [255, 0, 0, 255]);
+    }
+    #[test]
+    fn fog_hides_segments_touching_edges_and_regions_surrounding_holes() {
+        let (mask, _) = sample(vec![square(4., 8.)]);
+        assert!(!mask.covers(&[[2., 2.], [10., 10.]], false));
+        assert!(!mask.covers(&[[3., 4.], [10., 4.]], false));
+        assert!(!mask.covers(&[[3., 3.], [0., 3.]], false));
+        assert!(!mask.covers(&square(2., 10.), true));
+        assert!(!mask.covers(&[[4., 5.]], false));
+        assert!(mask.covers(&square(1., 3.), true));
+        assert!(mask.covers(&[[2., 2.], [9., 2.], [10., 10.]], false));
+    }
+}

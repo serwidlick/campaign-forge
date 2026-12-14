@@ -13,6 +13,7 @@ import {
   Image,
   Lock,
   LockOpen,
+  ListOrdered,
   Map,
   Replace,
   Trash2,
@@ -20,7 +21,11 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type Ref, type ReactNode } from "react";
+import { FrameAppearance } from "./FrameAppearance";
+import { SceneIssues } from "./SceneIssues";
+import { MapVisibility } from "./MapVisibility";
+import { emptySlot } from "./placement";
 
 import { Button } from "@/components/Button";
 
@@ -44,6 +49,7 @@ const kinds: Record<Kind, LucideIcon> = {
   image: Image,
   portrait: UserRound,
   handout: FileText,
+  initiative: ListOrdered,
   text: Type,
 };
 
@@ -53,14 +59,21 @@ export function ItemPicker({
   choose,
   close,
   pictures,
+  modern,
+  problem,
+  live,
 }: {
+  modern?: boolean;
+  problem?: string;
+  live?: boolean;
   item?: SceneItem;
   sources: Sources;
-  choose: (kind: Kind, id?: string) => void;
+  choose: (kind: Kind, id?: string, text?: string) => void;
   close: () => void;
   pictures: () => void;
 }) {
   const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
+  const [caption, setCaption] = useState("");
   const [search, setSearch] = useState("");
   const pickerTitle = item
     ? (placeholderAction(item) ?? "Swap item")
@@ -73,13 +86,20 @@ export function ItemPicker({
         );
   return (
     <SceneDialog title={pickerTitle} close={close}>
+      {problem && (
+        <p role="alert" className="text-amber-200">
+          {problem}
+        </p>
+      )}
       <div className="flex flex-wrap gap-1">
         {(Object.keys(kinds) as Kind[]).map((type) => {
+          if (type === "initiative" && !modern) return null;
           const Icon = kinds[type];
           return (
             <button
               className={choice}
               key={type}
+              disabled={!!item && emptySlot(item) && type !== item.kind}
               aria-pressed={kind === type}
               onClick={() => {
                 setKind(type);
@@ -92,8 +112,40 @@ export function ItemPicker({
           );
         })}
       </div>
+      {kind === "initiative" && (
+        <p className="text-sm text-ink-300">
+          TVs show only explicit screen names from public encounters. Seated
+          players can also see the shared encounter’s normal names, initiative
+          and conditions. Preview each new turn.
+        </p>
+      )}
       {kind === "text" ? (
-        <Button onClick={() => choose("text")}>Add visible text</Button>
+        <>
+          <label className="block space-y-2">
+            <span>New caption</span>
+            <textarea
+              data-scene-focus
+              aria-label="New caption"
+              className={field}
+              rows={4}
+              maxLength={4096}
+              value={caption}
+              placeholder="Write what the players will see"
+              onChange={(e) => setCaption(e.target.value)}
+            />
+          </label>
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => choose("text", undefined, caption)}
+              disabled={!caption.trim()}
+            >
+              Add
+            </Button>
+          </div>
+        </>
       ) : (
         <>
           <input
@@ -116,6 +168,7 @@ export function ItemPicker({
             {list.map((source) => (
               <button
                 key={source.id}
+                disabled={live && !source.available && !item?.hidden}
                 className="flex w-full items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 hover:bg-ink-800"
                 onClick={() => choose(kind, source.id)}
               >
@@ -168,9 +221,13 @@ const alignments: [string, LucideIcon, (r: Rect) => Rect][] = [
 function Position({
   item,
   change,
+  invalid,
+  endBurst,
 }: {
   item: SceneItem;
-  change: (patch: Partial<SceneItem>, merge?: boolean) => void;
+  invalid?: (value: boolean) => void;
+  endBurst?: () => void;
+  change: (patch: Partial<SceneItem>, merge?: boolean | string) => void;
 }) {
   const rect = item.rect;
   // Keep partial input (e.g. a trailing decimal) local, but commit each valid
@@ -178,7 +235,7 @@ function Position({
   const [typing, setTyping] = useState<{
     index: number;
     text: string;
-    changed: boolean;
+    error: boolean;
   }>();
   return (
     <>
@@ -186,27 +243,41 @@ function Position({
         {(["Left", "Top", "Width", "Height"] as const).map((name, index) => {
           const value = Number((rect[index]! * 100).toFixed(3));
           const limit = Number(((1 - rect[(index + 2) % 4]!) * 100).toFixed(3));
+          const minimum = index < 2 ? 0 : 1;
+          const bad = typing?.index === index && typing.error;
           return (
             <label key={name} className="space-y-1 text-xs text-ink-300">
               {name} %
               <input
                 type="number"
                 className={field}
-                min={index < 2 ? 0 : 1}
+                aria-invalid={!!bad}
+                aria-label={name + " %"}
+                title={minimum + "–" + limit + "%"}
+                min={minimum}
                 max={limit}
                 step="any"
                 value={typing?.index === index ? typing.text : value}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
+                  if (event.key === "Escape") {
+                    invalid?.(false);
+                    setTyping(undefined);
+                    endBurst?.();
+                  }
+                  if (event.key === "Enter" && !bad) event.currentTarget.blur();
                 }}
-                onBlur={() => setTyping(undefined)}
+                onBlur={() => {
+                  if (!bad) setTyping(undefined);
+                  endBurst?.();
+                }}
                 onChange={(event) => {
                   const { value: text, valueAsNumber: next } =
                     event.currentTarget;
-                  const merge = typing?.index === index && typing.changed;
-                  const valid = Number.isFinite(next) && value !== next;
-                  setTyping({ index, text, changed: merge || valid });
-                  if (!valid) return;
+                  const error =
+                    !Number.isFinite(next) || next < minimum || next > limit;
+                  invalid?.(error);
+                  setTyping({ index, text, error });
+                  if (error || value === next) return;
                   const delta = next / 100 - rect[index]!;
                   change(
                     {
@@ -217,10 +288,15 @@ function Position({
                         index % 2 === 1 ? delta : 0,
                       ),
                     },
-                    merge,
+                    "rect-" + item.id + "-" + index,
                   );
                 }}
               />
+              {bad && (
+                <span role="alert" className="block text-amber-300">
+                  Enter {minimum}–{limit}%. Escape resets.
+                </span>
+              )}
             </label>
           );
         })}
@@ -243,7 +319,59 @@ function Position({
   );
 }
 
+// A select-all followed by Delete is an intermediate editing state.
+function Caption({
+  item,
+  change,
+  inputRef,
+  endBurst,
+}: {
+  item: SceneItem;
+  change: (s: string) => void;
+  inputRef?: Ref<HTMLTextAreaElement>;
+  endBurst?: () => void;
+}) {
+  const [empty, setEmpty] = useState<string>();
+  return (
+    <>
+      <textarea
+        ref={inputRef}
+        aria-label="Visible text"
+        className={field}
+        value={empty ?? item.text ?? ""}
+        placeholder="Visible on screen"
+        rows={3}
+        maxLength={4096}
+        onBlur={() => {
+          setEmpty(undefined);
+          endBurst?.();
+        }}
+        onChange={(event) => {
+          const value = event.target.value;
+          if (!value.trim()) {
+            setEmpty(value);
+            return;
+          }
+          setEmpty(undefined);
+          change(value);
+        }}
+      />
+      {empty !== undefined && (
+        <p className="text-amber-300">
+          The previous caption stays on screen. Hide or remove the layer to
+          clear it.
+        </p>
+      )}
+    </>
+  );
+}
+
 export function Inspector({
+  group,
+  toggle,
+  modern,
+  camera,
+  live,
   items,
   navigation,
   interacting,
@@ -253,14 +381,25 @@ export function Inspector({
   update,
   replace,
   arrange,
+  inputRef,
+  invalid,
+  endBurst,
 }: {
+  group: string[];
+  toggle: (id: string) => void;
+  modern: boolean;
+  camera?: (item: SceneItem) => ReactNode;
+  live?: boolean;
+  inputRef?: Ref<HTMLTextAreaElement>;
+  invalid?: (value: boolean) => void;
+  endBurst?: () => void;
   items: SceneItem[];
   navigation: MapNavigation;
   interacting: boolean;
   selected?: string;
   sources: Sources;
   select: (id?: string) => void;
-  update: (item: SceneItem, merge?: boolean) => void;
+  update: (item: SceneItem, merge?: boolean | string) => void;
   replace: (item: SceneItem) => void;
   arrange: (items: SceneItem[]) => void;
 }) {
@@ -271,13 +410,31 @@ export function Inspector({
     zoom: 1,
   };
   const info = item && describe(item, sources);
-  function change(patch: Partial<SceneItem>, merge = false) {
+  function change(patch: Partial<SceneItem>, merge: boolean | string = false) {
     if (item) update({ ...item, ...patch }, merge);
   }
 
   return (
     <div className="space-y-3 p-3 text-xs">
-      <h3 className={title}>Layers · {items.length}</h3>
+      <SceneIssues
+        items={items}
+        reader={navigation.reader}
+        sources={sources}
+        update={update}
+        replace={replace}
+        remove={(layer) => {
+          arrange(items.filter((i) => i !== layer));
+          if (layer === item) select();
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h3 className={title}>Layers · {items.length}</h3>
+        {group.length > 1 && (
+          <button type="button" className={choice} onClick={() => select()}>
+            Clear group · {group.length}
+          </button>
+        )}
+      </div>
       {!items.length && (
         <p className="text-ink-300">
           Add an item or start with a template to arrange your scene.
@@ -299,11 +456,22 @@ export function Inspector({
                   : "text-ink-300 hover:bg-ink-800")
               }
             >
+              {!interacting && (
+                <input
+                  type="checkbox"
+                  className="ml-1 size-3.5 shrink-0 accent-ember-400"
+                  checked={group.includes(layer.id)}
+                  aria-label={"Include " + label + " in selection"}
+                  onChange={() => toggle(layer.id)}
+                />
+              )}
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
                 aria-pressed={layer === item}
-                onClick={() => select(layer.id)}
+                onClick={(event) =>
+                  event.shiftKey ? toggle(layer.id) : select(layer.id)
+                }
               >
                 <Icon
                   size={14}
@@ -322,12 +490,30 @@ export function Inspector({
               <button
                 type="button"
                 className={icon}
-                aria-label={(layer.hidden ? "Show " : "Hide ") + label}
-                title={layer.hidden ? "Show item" : "Hide item"}
+                aria-label={
+                  (layer.hidden
+                    ? live
+                      ? "Reveal live "
+                      : "Reveal "
+                    : "Hide ") + label
+                }
+                title={
+                  layer.hidden
+                    ? live
+                      ? "Reveal on the live screen"
+                      : "Reveal in this draft"
+                    : "Hide item"
+                }
                 disabled={layer.locked}
                 onClick={() => update({ ...layer, hidden: !layer.hidden })}
               >
-                <Visibility size={14} />
+                {layer.hidden ? (
+                  <span className="text-[11px]">
+                    {live ? "Reveal live" : "Reveal"}
+                  </span>
+                ) : (
+                  <Visibility size={14} />
+                )}
               </button>
               <button
                 type="button"
@@ -382,14 +568,12 @@ export function Inspector({
             disabled={item.locked}
           >
             {item.kind === "text" ? (
-              <textarea
-                aria-label="Visible text"
-                className={field}
-                value={item.text ?? ""}
-                placeholder="Visible on screen"
-                rows={3}
-                maxLength={4096}
-                onChange={(event) => change({ text: event.target.value })}
+              <Caption
+                key={"caption-" + item.id}
+                item={item}
+                endBurst={endBurst}
+                inputRef={inputRef}
+                change={(text) => change({ text }, "text-" + item.id)}
               />
             ) : (
               <p className="break-words text-sm text-ink-100">{info.label}</p>
@@ -413,6 +597,7 @@ export function Inspector({
               {placeholderAction(item) ??
                 (info.warning ? "Relink" : "Swap item")}
             </Button>
+            {modern && <FrameAppearance item={item} change={change} />}
             <fieldset className="min-w-0">
               <legend className="mb-1 text-ink-300">Background</legend>
               <div className="flex gap-1.5">
@@ -444,26 +629,41 @@ export function Inspector({
                 })}
               </div>
             </fieldset>
-            {item.kind !== "text" && item.kind !== "handout" && (
-              <div className="flex gap-1.5">
-                <button
-                  className={choice + " flex-1"}
-                  aria-pressed={item.fit === "contain"}
-                  onClick={() => change({ fit: "contain" })}
-                >
-                  Fit
-                </button>
-                <button
-                  className={choice + " flex-1"}
-                  aria-pressed={item.fit === "cover"}
-                  onClick={() => change({ fit: "cover" })}
-                >
-                  Fill · crop
-                </button>
-              </div>
-            )}
+            {item.kind !== "text" &&
+              item.kind !== "handout" &&
+              item.kind !== "initiative" && (
+                <div className="flex gap-1.5">
+                  <button
+                    className={choice + " flex-1"}
+                    aria-pressed={item.fit === "contain"}
+                    onClick={() => change({ fit: "contain" })}
+                  >
+                    Fit
+                  </button>
+                  <button
+                    className={choice + " flex-1"}
+                    aria-pressed={item.fit === "cover"}
+                    onClick={() => change({ fit: "cover" })}
+                  >
+                    Fill · crop
+                  </button>
+                </div>
+              )}
             {item.kind === "map" && (
               <>
+                {modern && (
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      className="accent-ember-400"
+                      checked={!!item.frameLocked}
+                      onChange={(e) =>
+                        change({ frameLocked: e.target.checked })
+                      }
+                    />
+                    <span>Lock frame · allow map navigation</span>
+                  </label>
+                )}
                 <p className="text-ink-300">
                   {interacting
                     ? "Click a pin or area to select it. Double-click to open its link or focus the area."
@@ -478,10 +678,15 @@ export function Inspector({
                     step={0.1}
                     className="min-w-0 flex-1 accent-ember-400"
                     value={view.zoom}
+                    onBlur={endBurst}
+                    onPointerUp={endBurst}
                     onChange={(event) =>
-                      change({
-                        view: { ...view, zoom: event.target.valueAsNumber },
-                      })
+                      change(
+                        {
+                          view: { ...view, zoom: event.target.valueAsNumber },
+                        },
+                        "zoom-" + item.id,
+                      )
                     }
                   />
                   <span className="tabular-nums">{view.zoom.toFixed(1)}×</span>
@@ -495,6 +700,13 @@ export function Inspector({
                   />
                   Shared pins, routes and territories
                 </label>
+                {item.annotations && navigation.hiddenMarks && (
+                  <MapVisibility
+                    key={"marks-" + item.id + item.sourceId}
+                    hidden={navigation.hiddenMarks}
+                  />
+                )}
+                {camera?.(item)}
                 {interacting && !!navigation.marks.length && (
                   <details>
                     <summary className="cursor-pointer py-1 text-ink-200">
@@ -519,8 +731,14 @@ export function Inspector({
                 )}
               </>
             )}
-            {!interacting && (
-              <Position key={item.id} item={item} change={change} />
+            {!interacting && !item.frameLocked && (
+              <Position
+                key={"position-" + item.id}
+                item={item}
+                change={change}
+                invalid={invalid}
+                endBurst={endBurst}
+              />
             )}
           </fieldset>
         </>

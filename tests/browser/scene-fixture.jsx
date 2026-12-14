@@ -1,0 +1,310 @@
+import React from "react";
+import "@/index.css";
+import { createRoot } from "react-dom/client";
+
+import { useCampaignStore } from "@/stores/campaign-store";
+import { ScenesPanel } from "@/features/scenes/ScenesPanel";
+import { SceneScreens } from "@/features/scenes/screen-context";
+import { createScreenController } from "@/features/table/screen-controller";
+import { newScene, newItem } from "@/features/scenes/model";
+const root = document.getElementById("board");
+const board = createRoot(root);
+
+const params = new URLSearchParams(location.search);
+const pixels =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+const road = {
+  ...newScene("blank", "Hill road"),
+  id: "road",
+  revision: "saved",
+  items: [{ ...newItem("text"), text: "Old road" }],
+};
+const ferry = {
+  ...newScene("blank", "Last ferry"),
+  id: "ferry",
+  revision: "second",
+  items: [
+    { ...newItem("text", undefined, [0.1, 0.1, 0.5, 0.5]), text: "The ferry" },
+  ],
+};
+const split = {
+  ...newScene("side", "Map and guide"),
+  id: "split",
+  revision: "third",
+};
+if (params.has("limit")) {
+  for (let i = 0; i < 14; i++)
+    split.items.push({ ...newItem("text"), hidden: true, text: "Hidden " + i });
+}
+const scenes = [road, ferry, split];
+if (params.has("library")) {
+  for (let i = 0; i < 100; i++)
+    scenes.push({ ...road, id: "extra-" + i, name: "Road stop " + i });
+}
+window.thumbnails = { active: 0, total: 0, peak: 0 };
+const records = (window.playlists = []);
+window.sessionFile = {
+  id: "crossing",
+  type: "session",
+  name: "The crossing",
+  version: "original",
+  updatedAt: "rev1",
+  beats: [{ title: "Departure", notes: "Private session field" }],
+};
+useCampaignStore.setState({
+  campaign: { id: "fixture" },
+  elements: [
+    {
+      id: "map",
+      name: "The coast",
+      shared: true,
+      type: "map",
+      image: "map.png",
+      width: 500,
+      height: 500,
+      links: [],
+      updatedAt: "rev1",
+    },
+    {
+      id: "npc",
+      name: "Guide",
+      shared: true,
+      type: "character",
+      portrait: "guide.png",
+      links: [],
+      updatedAt: "rev1",
+    },
+    window.sessionFile,
+  ],
+});
+const initial = params.has("template")
+  ? split
+  : params.has("drag")
+    ? ferry
+    : road;
+const frame = () => ({ data: pixels, wholeBody: false, proof: "reviewed" });
+window.actions = [];
+window.project = async (input) => {
+  if (input.action === "list") {
+    if (window.holdList) {
+      window.holdList = false;
+      await new Promise((resolve) => (window.finishList = resolve));
+    }
+    return structuredClone({
+      sceneVersion: 2,
+      scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
+      media: [],
+      records,
+      trash: [],
+    });
+  }
+  if (input.action === "saveBeatIds") {
+    if (window.beatFailure) throw Error("Session was edited elsewhere");
+    if (input.baseVersion !== window.sessionFile.version)
+      throw Error("Session revision is missing");
+    const saved = structuredClone(window.sessionFile);
+    saved.beats[0].id = "stable";
+    saved.version = "new";
+    window.sessionFile = saved;
+    return saved;
+  }
+  if (input.action === "saveRecord" || input.action === "save") {
+    const data = input.scene ?? input.record;
+    const items = input.scene ? scenes : records;
+    const saved = {
+      ...data,
+      id: data.id || crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+    };
+    const index = items.findIndex((r) => r.id === saved.id);
+    items.splice(
+      index === -1 ? items.length : index,
+      index === -1 ? 0 : 1,
+      saved,
+    );
+    return saved;
+  }
+  if (input.action === "checkLayer") {
+    if (window.artChanged) throw Error("This source is no longer available.");
+    return { wholeBody: false };
+  }
+  if (input.action === "cameraRevision")
+    return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
+  if (
+    input.action === "layer" &&
+    params.has("details") &&
+    input.item.kind === "map"
+  ) {
+    const strokes = [
+      [
+        { x: 0, y: 20 },
+        { x: 500, y: 20 },
+      ],
+      [
+        { x: 500, y: 200 },
+        { x: 80, y: 200 },
+      ],
+    ];
+    return {
+      data: pixels,
+      mime: "image/png",
+      width: 500,
+      height: 250,
+      annotations: {
+        pins: [],
+        routes: [{ points: strokes.flat(), strokes, color: "#7dd3fc" }],
+        territories: [
+          {
+            points: [
+              { x: 0, y: 80 },
+              { x: 200, y: 80 },
+              { x: 200, y: 160 },
+              { x: 0, y: 160 },
+            ],
+            strokes: [
+              [
+                { x: 0, y: 80 },
+                { x: 200, y: 80 },
+                { x: 200, y: 160 },
+                { x: 0, y: 160 },
+              ],
+            ],
+            label: "Forest",
+            caption: "FOREST",
+            color: "#6fcf8a",
+            x: 100,
+            y: 120,
+          },
+        ],
+      },
+      navigation: { "route:0": { label: "Coast road" } },
+      hiddenMarks: window.sharedAll
+        ? undefined
+        : {
+            unshared: { route: 1, territory: 2 },
+            link: { pin: 1 },
+            fog: { route: 1 },
+          },
+    };
+  }
+  if (input.action === "layer")
+    return { data: pixels, mime: "image/png", width: 1, height: 1 };
+  if (input.action === "layerFont") throw Error("use fallback");
+  if (input.action === "thumbnail") {
+    const stats = window.thumbnails;
+    stats.total++;
+    stats.peak = Math.max(stats.peak, ++stats.active);
+    try {
+      if (window.revoke) throw Error("Source removed");
+      if (window.holdThumbnail)
+        await new Promise((resolve) => (window.finishThumbnail = resolve));
+      return frame();
+    } finally {
+      stats.active--;
+    }
+  }
+  if (input.action === "render") return frame();
+  throw Error(input.action);
+};
+let seats = Array.from(
+  { length: Number(params.get("count")) || 2 },
+  (_, index) => index + 1,
+).map((target) => ({
+  target,
+  tableMarks: true,
+  fades: true,
+  revision: 8,
+  phase: "connected",
+  display: "showing",
+  title: initial.name,
+  sceneId: initial.id,
+  dimensions: [1920, 1080],
+  liveEligibility: "ready",
+  variant: null,
+}));
+let current = initial;
+const snapshot = (target = 1) => ({
+  ...(seats.find((s) => s.target === target) ?? seats[0]),
+  target,
+  epoch: "test",
+  revision: target
+    ? seats[target - 1].revision
+    : seats.reduce((v, s) => v + s.revision, 0),
+  groupRevision: seats.reduce((v, s) => v + s.revision, 0),
+  screens: seats,
+});
+const controller = (window.controller = createScreenController(
+  async (cmd) => {
+    window.actions.push(cmd);
+    if (cmd.action === "preview")
+      return { ...snapshot(cmd.target), preview: frame() };
+    if (cmd.action === "editLive") {
+      if (window.delayEntry)
+        await new Promise((resolve) => {
+          window.dropFirst = () => {
+            seats = seats.map((s) =>
+              s.target === 1
+                ? {
+                    ...s,
+                    display: "blank",
+                    variant: null,
+                    sceneId: null,
+                    revision: s.revision + 1,
+                  }
+                : s,
+            );
+            resolve();
+          };
+        });
+      return {
+        ...snapshot(cmd.target),
+        live: structuredClone(cmd.target === 2 ? ferry : current),
+        liveProof: "live",
+      };
+    }
+    if (cmd.action === "readLive")
+      return { ...snapshot(cmd.target), live: structuredClone(current) };
+    if (["show", "updateLive", "blank"].includes(cmd.action)) {
+      const blank = cmd.action === "blank";
+      if (cmd.scene) current = cmd.scene;
+      seats = seats.map((s) =>
+        cmd.target && cmd.target !== s.target
+          ? s
+          : {
+              ...s,
+              display: blank ? "blank" : "showing",
+              revision: s.revision + 1,
+              title: blank ? null : current.name,
+              sceneId: blank ? null : current.id,
+              variant: blank
+                ? null
+                : cmd.action === "updateLive"
+                  ? "changed"
+                  : null,
+            },
+      );
+    }
+    return {
+      ...snapshot(cmd.target),
+      liveProof: cmd.action === "updateLive" ? "next" : undefined,
+    };
+  },
+  async () => true,
+));
+async function mount() {
+  await controller.poll();
+  if (params.has("none"))
+    controller.state.setState({
+      status: { ...snapshot(), target: 3, display: "offline", phase: "idle" },
+    });
+  window.offline = (offline) =>
+    board.render(
+      <SceneScreens.Provider
+        value={{ controller, hosting: true, offline, connect() {} }}
+      >
+        <ScenesPanel initial={initial} />
+      </SceneScreens.Provider>,
+    );
+  window.offline(false);
+}
+mount();

@@ -29,10 +29,12 @@ async function host(target = 1) {
     revision,
     phase: "connected",
     display: "showing",
+    liveEligibility: "ready",
     screens: [1, 2].map((t) => ({
       target: t,
       phase: "connected",
       display: "showing",
+      liveEligibility: "ready",
       revision,
       sceneId: "inn",
       dimensions: dimensions.get(t) ?? [1920, 1080],
@@ -107,6 +109,7 @@ test("opening another TV checks the last live copy before the next status poll",
     target: 1,
     phase: "connected",
     display: "showing",
+    liveEligibility: "ready",
     revision: 5,
     variant: "only-copy",
   };
@@ -114,12 +117,23 @@ test("opening another TV checks the last live copy before the next status poll",
     target: 2,
     phase: "connected",
     display: "showing",
+    liveEligibility: "ready",
     revision: 6,
   };
   const seen = { ...second, epoch: "host", screens: [first, second] };
   const receipt = { epoch: seen.epoch, targets: [first] };
   const mirror = { ...first, target: 3, revision: 3 };
-  for (const other of [null, mirror]) {
+  for (const [other, recoverable] of [
+    [null, false],
+    [first, true],
+    [mirror, true],
+    [{ ...first, pairingRevision: 77 }, false],
+    [{ ...first, revision: first.revision + 1 }, false],
+    [{ ...first, display: "sending" }, false],
+    [{ ...mirror, display: "sending" }, false],
+    [{ ...first, phase: "closing" }, false],
+    [{ ...first, variant: "new", revision: 7 }, false],
+  ]) {
     const reply = { ...seen, screens: other ? [second, other] : [second] };
     const controller = createScreenController(async ({ action }) =>
       action === "editLive"
@@ -136,7 +150,7 @@ test("opening another TV checks the last live copy before the next status poll",
       },
       receipt,
     );
-    if (other) {
+    if (recoverable) {
       assert.equal(await pending, original);
       assert.equal(opened, true);
     } else {
@@ -145,6 +159,103 @@ test("opening another TV checks the last live copy before the next status poll",
       assert.equal(controller.state.getState().liveEdit, null);
     }
   }
+});
+
+test("legacy and whole-body screens offer read-only recovery without entering live", async () => {
+  for (const state of [undefined, "wholeBody"]) {
+    const commands = [];
+    const status = {
+      target: 1,
+      epoch: "table",
+      display: "showing",
+      revision: 4,
+      screens: [
+        {
+          target: 1,
+          phase: "connected",
+          revision: 4,
+          display: "showing",
+          sceneId: "inn",
+          variant: "a",
+          liveEligibility: state,
+        },
+      ],
+    };
+    const controller = createScreenController(async (cmd) => {
+      commands.push(cmd.action);
+      return {
+        ...status,
+        live: original,
+        ...(!state && { liveProof: "legacy" }),
+      };
+    });
+    controller.state.setState({ status });
+    await assert.rejects(
+      controller.startLive(status, async () => () => true),
+      /whole body|update the table host/i,
+    );
+    assert.equal(await controller.live(status, status.screens[0]), original);
+    assert.deepEqual(commands, [state ? "readLive" : "editLive"]);
+    assert.equal(controller.state.getState().liveEdit, null);
+  }
+});
+
+test("status rows distinguish two copies, tentative frames and a replacement pairing", async () => {
+  const { displayRows, onScreens } = await loadModule(
+    "/src/features/scenes/display-status.ts",
+  );
+  const one = {
+    phase: "connected",
+    target: 1,
+    display: "showing",
+    title: "Road",
+    revision: 4,
+    pairingRevision: 1,
+    sceneId: "road",
+    variant: null,
+  };
+  const two = { ...one, target: 2, variant: "different" };
+  const status = { target: 2, epoch: "a", screens: [one, two] };
+  const rows = displayRows(status);
+  assert.equal(
+    onScreens(rows, "road"),
+    "Screen 1 · Saved, Screen 2 · Live only",
+  );
+  assert.equal(onScreens(displayRows(status, true), "road"), "");
+  const pending = displayRows({
+    ...status,
+    screens: [
+      one,
+      {
+        ...two,
+        title: "Ferry",
+        display: "sending",
+        revision: 5,
+        lastPaint: two,
+      },
+    ],
+  });
+  assert.equal(pending[1].confirmed, "Road");
+  assert.equal(pending[1].proposal, "Ferry");
+  assert.equal(pending[1].state, "Live only");
+  assert.equal(onScreens(pending, "road"), "Screen 1 · Saved");
+  const fresh = displayRows({
+    ...status,
+    screens: [{ ...one, pairingRevision: 7, display: "offline", title: null }],
+  })[0];
+  assert.notEqual(fresh.key, rows[0].key);
+  assert.equal(fresh.confirmed, "No confirmation");
+});
+
+test("temporary empty captions do not replace the live picture or break its link", async () => {
+  const { open, publish, commands, controller } = await host();
+  await open();
+  await publish(edit("  "));
+  assert.equal(controller.state.getState().liveEdit.confirmed, original);
+  assert.equal(
+    commands.some((c) => c.action === "updateLive"),
+    false,
+  );
 });
 
 test("Stay or a screen change during Discard never replaces the private draft", async () => {
@@ -501,4 +612,39 @@ test("a pointer hidden during a paint is also cleared on the newly confirmed fra
     ["old", null],
     ["new", null],
   ]);
+});
+
+test("the last motion sample is settled only by the full-quality revision", async () => {
+  const { open, controller, paint, commands } = await host(0);
+  await open();
+  const latest = edit("Last position");
+  const motion = controller.updateLive(original, latest, true);
+  await controller.updateLive(original, latest, false);
+  paint((status) => ({ ...status, motionFrame: true }));
+  await motion;
+  assert.equal(controller.state.getState().busy, "updateLive");
+  const frames = commands.filter((c) => c.action === "updateLive");
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0].moving, true);
+  assert.equal(frames[1].moving, undefined);
+  assert.equal(frames[1].proof, "proof9");
+  assert.equal(frames[1].scene, latest);
+  paint();
+  await settle();
+  assert.equal(controller.state.getState().busy, null);
+  await controller.updateLive(original, latest, false);
+  assert.equal(commands.filter((c) => c.action === "updateLive").length, 2);
+});
+
+test("a Blank before a motion acknowledgement cancels the queued final frame", async () => {
+  const { open, controller, paint, commands } = await host();
+  await open();
+  const latest = edit("Last position");
+  const motion = controller.updateLive(original, latest, true);
+  await controller.updateLive(original, latest, false);
+  await controller.blank(controller.state.getState().status, 1);
+  paint((status) => ({ ...status, motionFrame: true }));
+  await motion;
+  assert.equal(controller.state.getState().liveEdit, null);
+  assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
 });

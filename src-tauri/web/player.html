@@ -1735,7 +1735,11 @@
               if (!code && !device && !open) {
                 throw new Error("The code the GM reads out is needed.");
               }
-              var body = { name: name, liveProtocol: LIVE_PROTOCOL };
+              var body = {
+                name: name,
+                mapFogV1: true,
+                liveProtocol: LIVE_PROTOCOL,
+              };
               if (code) body.code = code;
               if (device) body.device = device;
               return fetch("/api/join", {
@@ -2198,6 +2202,17 @@
                   deniedSheets.clear();
                 }
                 if (v.delta) {
+                  const opened = state.openId && byId(state.openId);
+                  if (
+                    opened &&
+                    opened.type === "map" &&
+                    (v.delta.reset ||
+                      v.delta.removed.includes(opened.id) ||
+                      v.delta.upserts.some((e) => e.id === opened.id))
+                  ) {
+                    ++readGeneration;
+                    $("reader").replaceChildren();
+                  }
                   if (v.delta.reset) {
                     releaseAssets();
                   } else {
@@ -2261,6 +2276,17 @@
               // The bubbles show the GM as gone until the table is back.
               if (!state.offline) {
                 state.offline = true;
+                const opened = state.openId && byId(state.openId);
+                if (opened && opened.type === "map") {
+                  ++readGeneration;
+                  clearReader();
+                }
+                state.elements = state.elements.filter(
+                  (item) => item.type !== "map",
+                );
+                releaseAssets();
+                renderFilters();
+                renderList();
                 renderRoster();
               }
               if (chat) chat.connected(false);
@@ -2356,13 +2382,15 @@
         }
 
         function tile(e, size) {
-          if (e.portrait) {
+          if (e.portrait && !state.offline) {
             var img = document.createElement("img");
             img.className = "tile";
             img.alt = "";
-            assetUrl(e.portrait).then(function (u) {
-              img.src = u;
-            });
+            assetUrl(e.portrait)
+              .then(function (u) {
+                if (img.isConnected && !state.offline) img.src = u;
+              })
+              .catch(function () {});
             return img;
           }
           var s = document.createElement("span");
@@ -2429,6 +2457,8 @@
               return r.blob();
             })
             .then(function (b) {
+              if (state.urls.get(path) !== pending)
+                throw new Error("View changed");
               return URL.createObjectURL(b);
             });
           state.urls.set(path, pending);
@@ -2466,6 +2496,13 @@
           json("/api/elements/" + id)
             .then(function (el) {
               if (!current()) return;
+              if (
+                el.type === "map" &&
+                (state.offline || byId(id)?.image !== el.image)
+              ) {
+                clearReader();
+                return;
+              }
               closeGames();
               $("reader").hidden = false;
               renderElement(el);
@@ -2569,9 +2606,11 @@
             var img = document.createElement("img");
             img.className = "portrait";
             img.alt = "";
-            assetUrl(el.portrait).then(function (u) {
-              img.src = u;
-            });
+            assetUrl(el.portrait)
+              .then(function (u) {
+                if (img.isConnected && !state.offline) img.src = u;
+              })
+              .catch(function () {});
             r.appendChild(img);
           }
           var h = document.createElement("h1");
@@ -2616,9 +2655,11 @@
             a.className = "btn";
             a.onclick = function (ev) {
               ev.preventDefault();
-              assetUrl(el.file).then(function (u) {
-                window.open(u, "_blank");
-              });
+              assetUrl(el.file)
+                .then(function (u) {
+                  if (a.isConnected && !state.offline) window.open(u, "_blank");
+                })
+                .catch(function () {});
             };
             r.appendChild(a);
           }
@@ -4045,9 +4086,31 @@
           inner.style.position = "relative";
           var img = document.createElement("img");
           img.alt = "";
-          assetUrl(el.image).then(function (u) {
-            img.src = u;
-          });
+          const source = assetUrl(el.image);
+          let ready = false;
+          source
+            .then(function (u) {
+              if (
+                state.urls.get(el.image) !== source ||
+                !wrap.isConnected ||
+                state.offline
+              )
+                return;
+              img.onload = function () {
+                if (
+                  state.urls.get(el.image) !== source ||
+                  !wrap.isConnected ||
+                  state.offline
+                )
+                  return;
+                ready = true;
+                layout();
+              };
+              img.src = u;
+            })
+            .catch(function () {
+              if (wrap.isConnected) wrap.textContent = "Map unavailable.";
+            });
           inner.appendChild(img);
           var zoom = document.createElement("div");
           zoom.className = "zoom";
@@ -4063,6 +4126,7 @@
           var scale = Math.min(1, wrap.clientWidth / el.width);
 
           function layout() {
+            if (!ready) return;
             img.style.width = el.width * scale + "px";
             img.style.height = el.height * scale + "px";
             inner.querySelectorAll(".pin, .pin-label").forEach(function (n) {

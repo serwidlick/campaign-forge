@@ -82,3 +82,33 @@ test("GM browser preview never falls back to the unrestricted asset endpoint", a
   assert.equal(init.method, "POST");
   assert.deepEqual(JSON.parse(init.body), { path, playerId: mira.id });
 });
+
+test("closing the player view revokes map thumbnails and discards a delayed render before it gets a URL", async (t) => {
+  const { cachedAssetUrl, releasePlayerAssets } = await loadModule(
+    "/src/lib/asset-cache.ts",
+  );
+  const revoke = t.mock.method(URL, "revokeObjectURL");
+  const pending = Promise.withResolvers();
+  const load = async (path) =>
+    path.endsWith("/old.png") ? pending.promise : new ArrayBuffer(2);
+  const slow = cachedAssetUrl("player", "assets/revealed/old.png", load);
+  const previous = await cachedAssetUrl(
+    "player",
+    "assets/revealed/current.png",
+    load,
+  );
+  releasePlayerAssets(load);
+  pending.resolve(new ArrayBuffer(2));
+  await assert.rejects(slow, /view changed/);
+  assert.deepEqual(
+    revoke.mock.calls.map((call) => call.arguments[0]),
+    [previous],
+  );
+  const next = await cachedAssetUrl(
+    "player",
+    "assets/revealed/current.png",
+    load,
+  );
+  assert.notEqual(next, previous);
+  releasePlayerAssets(load);
+});

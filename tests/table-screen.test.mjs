@@ -19,6 +19,9 @@ function television(media = false, reduced = false, send) {
     elements[id] = Object.assign(new EventTarget(), {
       hidden: tag.includes("hidden"),
       style: {},
+      setAttribute(name, value) {
+        this[name] = value;
+      },
       classList: {
         remove: (name) => classes.delete(name),
         toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
@@ -41,6 +44,7 @@ function television(media = false, reduced = false, send) {
   window.matchMedia = () => ({ matches: reduced });
   window.CanvasRenderingContext2D = media;
   const draws = [];
+  const fades = [];
   const revoked = [];
   let urls = 0;
   const decode = { work: Promise.resolve() };
@@ -75,6 +79,15 @@ function television(media = false, reduced = false, send) {
       ? class {
           naturalWidth = 1600;
           naturalHeight = 900;
+          animate(frames, options) {
+            const entry = { frames, options, cancelled: false };
+            fades.push(entry);
+            return {
+              cancel() {
+                entry.cancelled = true;
+              },
+            };
+          }
           decode() {
             return decode.work;
           }
@@ -138,6 +151,7 @@ function television(media = false, reduced = false, send) {
     ...elements,
     window,
     draws,
+    fades,
     revoked,
     decode,
     calls,
@@ -1029,4 +1043,78 @@ test("TV drops hidden or unrenderable content and requires a fresh snapshot befo
   await tv.receive(message);
   assert.equal(tv.text.textContent, message.text);
   assert.equal(tv.calls.at(-1).body.ack, 3);
+});
+
+test("pings, bounded ink and timers expire with the public picture", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const mark = (seq, value, remainingMs = 1800) =>
+    tv.calls.at(-1).respond({
+      state: "pointer",
+      revision: 4,
+      seq,
+      point: [0.5, 0.5],
+      mark: value,
+      remainingMs,
+    });
+  assert.equal(tv.calls.at(-1).body.tableMarks, true);
+  await mark(1, { kind: "ping" });
+  assert.equal(tv.pointer.hidden, false);
+  assert.equal(tv.pointer.classList.contains("ping"), true);
+  await mark(2, {
+    kind: "ink",
+    path: [
+      [0.1, 0.2],
+      [0.4, 0.5],
+    ],
+  });
+  assert.equal(tv.drawing.hidden, false);
+  assert.equal(tv.stroke.points, "100,200 400,500");
+  await mark(3, {
+    kind: "ink",
+    path: [
+      [0, 0],
+      [1, 1.1],
+    ],
+  });
+  assert.equal(tv.drawing.hidden, true);
+  await mark(4, { kind: "timer", seconds: 90 }, 500);
+  assert.equal(tv.countdown.hidden, false);
+  assert.equal(tv.countdown.textContent, "1∶30");
+  tv.advance(501);
+  assert.equal(tv.countdown.hidden, true);
+  await mark(5, { kind: "timer", seconds: 20 });
+  await tv.receive({ state: "blank", revision: 5 });
+  assert.equal(tv.countdown.hidden, true);
+  assert.equal(tv.countdown.textContent, "");
+  assert.equal(tv.drawing.hidden, true);
+});
+
+test("fades apply only to the approved new picture and cannot outlive Blank, reduced motion or expiry", async () => {
+  for (const interrupt of ["blank", "offline", "expiry"]) {
+    const tv = television(true);
+    await tv.pair();
+    assert.equal(tv.calls.at(-1).body.fades, true);
+    await tv.pictureFrame({ ...picture, fade: true });
+    assert.equal(tv.fades.length, 1);
+    assert.equal(tv.fades[0].options.duration, 180);
+    assert.equal(tv.picture.children.length, 1);
+    if (interrupt === "blank")
+      await tv.receive({ state: "blank", revision: 5 });
+    else if (interrupt === "offline") tv.event("offline");
+    else tv.advance(16000);
+    assert.equal(tv.fades[0].cancelled, true);
+    assert.equal(tv.picture.hidden, true);
+    tv.tick(200);
+    assert.equal(tv.picture.hidden, true);
+  }
+  for (const opt of ["reduced", "unsupported", "cut"]) {
+    const tv = television(true, opt === "reduced");
+    if (opt === "unsupported") delete tv.window.Image.prototype.animate;
+    await tv.pair();
+    await tv.pictureFrame({ ...picture, fade: opt !== "cut" });
+    assert.equal(tv.fades.length, 0);
+    assert.equal(tv.picture.hidden, false);
+  }
 });

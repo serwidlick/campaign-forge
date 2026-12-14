@@ -29,6 +29,7 @@ import {
 import {
   PLAYERS_HEADING,
   hasPlayersSection,
+  isShared,
 } from "@/features/player/player-model";
 import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
@@ -95,7 +96,13 @@ export function ElementEditor({ element, panel }: Props) {
   const setConfirmingDelete = (on: boolean) =>
     setConfirmingFor(on ? element.id : null);
   const [linkMode, setLinkMode] = useState(false);
-  const shared = element.shared === true && audience !== null;
+  const protectedMap = "fog" in element;
+  const shared = isShared(element);
+  const fogSupported = useTableStore(
+    (s) => !s.session || s.session.info.mapFogV1 === true,
+  );
+  const lockedFog = protectedMap && (!fogSupported || element.type !== "map");
+
   const hosting = useTableStore((s) => s.hosting);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const showing = hosting?.spotlight === element.id;
@@ -150,6 +157,40 @@ export function ElementEditor({ element, panel }: Props) {
     [flush, setEditing, element.id],
   );
 
+  async function changeSharing(
+    mode: "private" | "publish" | "audience",
+    ids: string[],
+  ) {
+    if (lockedFog) return false;
+    if (!protectedMap) {
+      await shareDraft(
+        queue,
+        mode === "audience" ? shared : mode === "publish",
+        ids,
+        flush,
+      );
+      return true;
+    }
+    try {
+      if (mode === "publish" && shared) {
+        await flush();
+        return true;
+      }
+      await useCampaignStore
+        .getState()
+        .saveFog(
+          element.id,
+          mode === "private"
+            ? { operation: mode }
+            : { operation: mode, audience: ids },
+        );
+      return true;
+    } catch (error) {
+      useCampaignStore.getState().setError(errorMessage(error));
+      return false;
+    }
+  }
+
   async function handleShow() {
     if (showing) {
       await showToPlayers(null);
@@ -157,7 +198,7 @@ export function ElementEditor({ element, panel }: Props) {
     }
     if (audience === null) return;
     const body = pending.current.body ?? element.body;
-    await shareDraft(queue, true, audience, flush);
+    if (!(await changeSharing("publish", audience))) return;
     const state = useCampaignStore.getState();
     if (
       state.conflicts[element.id] ||
@@ -338,10 +379,10 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={audience === null}
+            disabled={audience === null || lockedFog}
             onClick={() => {
               if (audience !== null)
-                void shareDraft(queue, !shared, audience, flush);
+                void changeSharing(shared ? "private" : "publish", audience);
             }}
             aria-pressed={shared}
             title={
@@ -363,6 +404,7 @@ export function ElementEditor({ element, panel }: Props) {
           {hosting && (audience !== null || showing) && (
             <button
               type="button"
+              disabled={!showing && lockedFog}
               onClick={() => void handleShow()}
               aria-pressed={showing}
               title={
@@ -470,12 +512,19 @@ export function ElementEditor({ element, panel }: Props) {
       <div
         className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
       >
-        <AudiencePicker
-          shared={shared}
-          players={registry}
-          value={audience}
-          onChange={(ids) => void shareDraft(queue, shared, ids, flush)}
-        />
+        {lockedFog ? (
+          <span>
+            Use a compatible GM app and the original map type to manage
+            protected sharing.
+          </span>
+        ) : (
+          <AudiencePicker
+            shared={shared}
+            players={registry}
+            value={audience}
+            onChange={(ids) => void changeSharing("audience", ids)}
+          />
+        )}
         <span className="text-ember-500/50">·</span>
         {playersSection ? (
           <>

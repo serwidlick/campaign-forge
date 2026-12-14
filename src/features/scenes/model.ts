@@ -1,11 +1,20 @@
+import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
-import { readMap } from "@/features/map/map-model";
+import { published } from "@/features/map/fog-model";
+import { mapLinks } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
 import type { ElementSummary, PagedScreenSource } from "@/lib/types";
 
 export type Rect = [number, number, number, number];
-export type Kind = "map" | "portrait" | "image" | "handout" | "text";
-export type Template = "blank" | "full" | "side" | "split";
+export type Kind =
+  "map" | "portrait" | "image" | "handout" | "initiative" | "text";
+export type Template = "blank" | "full" | "side" | "split" | "introduction";
+
+export interface FrameStyle {
+  border: "none" | "white" | "gold";
+  align: "left" | "center" | "right";
+  placement: "top" | "middle" | "bottom";
+}
 
 export interface SceneItem {
   id: string;
@@ -18,6 +27,8 @@ export interface SceneItem {
   view?: { center: [number, number]; zoom: number } | null;
   hidden: boolean;
   locked: boolean;
+  frameLocked?: boolean;
+  style?: FrameStyle | null;
   annotations: boolean;
 }
 
@@ -43,10 +54,13 @@ export interface Library {
   scenes: Scene[];
   media: Media[];
   warnings?: string[];
+  sceneVersion?: number;
+  records?: SceneRecord[];
+  trash?: Scene[];
 }
 
 // randomUUID is unavailable over LAN HTTP. Generate a UUID v4 on either origin.
-function itemId() {
+export function itemId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6]! & 15) | 64;
   bytes[8] = (bytes[8]! & 63) | 128;
@@ -63,6 +77,7 @@ export const labels: Record<Kind, string> = {
   image: "Image",
   portrait: "Portrait",
   handout: "Handout",
+  initiative: "Turn order",
   text: "Text",
 };
 export const maxItems = 16;
@@ -90,6 +105,7 @@ export function newScene(
   template: Template = "blank",
   name = "New scene",
   order = 10,
+  portrait = false,
 ): Scene {
   const items: SceneItem[] = [];
   if (template === "full") items.push(newItem("image"));
@@ -103,7 +119,37 @@ export function newScene(
       newItem("image", undefined, [0, 0, 0.5, 1]),
       newItem("image", undefined, [0.5, 0, 0.5, 1]),
     );
-  return { id: "", version: 1, name, order, canvas: [16, 9], items, notes: "" };
+  if (template === "introduction") {
+    items.push(
+      {
+        ...newItem(
+          "portrait",
+          undefined,
+          portrait ? [0.08, 0.045, 0.84, 0.64] : [0.055, 0.07, 0.4, 0.86],
+        ),
+        fit: "cover",
+        style: { border: "gold", placement: "middle", align: "center" },
+      },
+      {
+        ...newItem(
+          "text",
+          undefined,
+          portrait ? [0.04, 0.71, 0.92, 0.24] : [0.485, 0.17, 0.475, 0.66],
+        ),
+        transparent: true,
+        style: { border: "none", placement: "middle", align: "center" },
+      },
+    );
+  }
+  return {
+    id: "",
+    version: template === "introduction" ? 2 : 1,
+    name,
+    order,
+    canvas: portrait ? [9, 16] : [16, 9],
+    items,
+    notes: "",
+  };
 }
 
 export function duplicate(scene: Scene, order: number): Scene {
@@ -127,6 +173,7 @@ export function swap(
   if (item.locked) return item;
   return {
     ...item,
+    ...(kind !== "map" && item.frameLocked && { frameLocked: false }),
     kind,
     sourceId,
     fit: "contain",
@@ -234,12 +281,28 @@ export interface Source {
 
 export type Sources = Record<Exclude<Kind, "text">, Source[]>;
 
+// The store replaces immutable summaries on save, even within one timestamp
+// second. Give each snapshot a local identity so layers also refresh after
+// edits to linked pages, without serializing the mask or every vertex.
+const snapshots = new WeakMap<ElementSummary, number>();
+let nextSnapshot = 0;
+function snapshot(page: ElementSummary | undefined) {
+  if (!page) return 0;
+  let id = snapshots.get(page);
+  if (!id) {
+    id = ++nextSnapshot;
+    snapshots.set(page, id);
+  }
+  return id;
+}
+
 // Advisory for private drafts. Only the host can authorise the rendered pixels.
 export function catalog(elements: ElementSummary[], media: Media[]): Sources {
   const sources: Sources = {
     map: [],
     portrait: [],
     handout: [],
+    initiative: [],
     image: media.map(({ id, name, approved, revision }) => ({
       id,
       name,
@@ -247,25 +310,33 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
       revision,
     })),
   };
+  const pages = new Map(elements.map((element) => [element.id, element]));
   for (const element of elements) {
     const source = {
       id: element.id,
       name: element.name,
-      available: element.shared === true && audienceOf(element)?.length === 0,
-      revision: element.updatedAt,
+      available:
+        !("fog" in element) &&
+        element.shared === true &&
+        audienceOf(element)?.length === 0,
+      revision: String(snapshot(element)),
     };
+    const linked = (links: string[] = []) => ({
+      ...source,
+      links,
+      revision: [
+        source.revision,
+        ...links.map((id) => snapshot(pages.get(id))),
+      ].join("."),
+    });
     if (
       element.type === "map" &&
       typeof element.image === "string" &&
       element.image
     ) {
-      const { pins, territories } = readMap(element);
       sources.map.push({
-        ...source,
-        links: [...pins, ...territories].flatMap((mark) =>
-          mark.element ? [mark.element] : [],
-        ),
-        revision: JSON.stringify([element.updatedAt, element.image]),
+        ...linked(mapLinks(element)),
+        available: published(element) && audienceOf(element)?.length === 0,
         aspect:
           typeof element.width === "number" &&
           element.width > 0 &&
@@ -275,13 +346,16 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
             : undefined,
       });
     }
-    const portrait = portraitOf(element);
-    if (portrait)
-      sources.portrait.push({
-        ...source,
-        revision: JSON.stringify([element.updatedAt, portrait]),
-      });
-    sources.handout.push({ ...source, links: element.links });
+    if (portraitOf(element)) sources.portrait.push(source);
+    if (element.type === "encounter") {
+      const links = Array.isArray(element.combatants)
+        ? element.combatants.flatMap((c) =>
+            typeof c?.element === "string" ? [c.element] : [],
+          )
+        : [];
+      sources.initiative.push(linked(links));
+    }
+    sources.handout.push(linked(element.links));
   }
   for (const list of Object.values(sources))
     list.sort((a: Source, b: Source) => a.name.localeCompare(b.name));
@@ -327,9 +401,8 @@ export function describe(item: SceneItem, sources: Sources) {
 }
 
 export function placeholderAction(item: SceneItem) {
-  return item.kind !== "text" && !item.sourceId
-    ? "Choose " + labels[item.kind].toLowerCase()
-    : null;
+  if (item.kind === "text") return item.text?.trim() ? null : "Add caption";
+  return !item.sourceId ? "Choose " + labels[item.kind].toLowerCase() : null;
 }
 
 export function references(scene: Scene, id: string) {
@@ -361,6 +434,9 @@ function sameLayer(a: SceneItem, b: SceneItem) {
       a.rect.every((value, i) => value === b.rect[i]) &&
       a.fit === b.fit &&
       a.transparent === b.transparent &&
+      a.style?.border === b.style?.border &&
+      a.style?.placement === b.style?.placement &&
+      a.style?.align === b.style?.align &&
       a.view?.zoom === b.view?.zoom &&
       a.view?.center[0] === b.view?.center[0] &&
       a.view?.center[1] === b.view?.center[1] &&
@@ -406,6 +482,7 @@ export function sameLayout(a: Scene, b?: Scene) {
           item.id === other.id &&
           item.hidden === other.hidden &&
           item.locked === other.locked &&
+          !!item.frameLocked === !!other.frameLocked &&
           sameLayer(item, other)
         );
       }))
@@ -422,6 +499,7 @@ export type Draft = {
   saved: Scene | null;
   past: Scene[];
   future: Scene[];
+  burst?: { key: string; time: number };
 };
 export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
@@ -432,13 +510,29 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
 export function edit(
   draft: Draft,
   patch: Partial<Scene>,
-  coalesce = false,
+  coalesce: boolean | string = false,
+  time = performance.now(),
 ): Draft {
+  const merge =
+    typeof coalesce === "string"
+      ? draft.burst?.key === coalesce && time - draft.burst.time <= 750
+      : coalesce;
   return {
     ...draft,
-    scene: { ...draft.scene, ...patch },
+    burst: typeof coalesce === "string" ? { key: coalesce, time } : undefined,
+    scene: {
+      ...draft.scene,
+      ...patch,
+      version:
+        draft.scene.version === 2 ||
+        patch.items?.some(
+          (i) => i.frameLocked || i.style || i.kind === "initiative",
+        )
+          ? 2
+          : 1,
+    },
     past:
-      coalesce && draft.past.length
+      merge && draft.past.length
         ? draft.past
         : [...draft.past.slice(-79), draft.scene],
     future: [],
@@ -450,6 +544,7 @@ export function undo(draft: Draft): Draft {
   return scene
     ? {
         ...draft,
+        burst: undefined,
         scene,
         past: draft.past.slice(0, -1),
         future: [...draft.future, draft.scene],
@@ -462,6 +557,7 @@ export function redo(draft: Draft): Draft {
   return scene
     ? {
         ...draft,
+        burst: undefined,
         scene,
         past: [...draft.past, draft.scene],
         future: draft.future.slice(0, -1),

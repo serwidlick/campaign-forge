@@ -1,0 +1,68 @@
+import path from "node:path";
+import { build } from "vite";
+import tailwind from "@tailwindcss/vite";
+import { chromium } from "playwright-core";
+
+export function launchBrowser() {
+  const executablePath = process.env.SCENE_BROWSER;
+  const systemBrowser = process.platform === "win32" ? "msedge" : "chrome";
+  return chromium.launch({
+    headless: true,
+    executablePath,
+    channel: executablePath ? undefined : systemBrowser,
+  });
+}
+
+// Load real components without a dev server, a selected campaign, or
+// permission to contact a real device. Also serve lazy chunks in memory.
+export async function mount(page, input, modules) {
+  const result = await build({
+    configFile: false,
+    logLevel: "error",
+    plugins: [
+      tailwind(),
+      {
+        name: "campaign-fixture",
+        enforce: "pre",
+        resolveId(id) {
+          if (id in modules) return "\0" + id;
+          if (id.startsWith("@/"))
+            return this.resolve(path.resolve("src", id.slice(2)));
+        },
+        load(id) {
+          if (id.startsWith("\0") && id.slice(1) in modules)
+            return modules[id.slice(1)];
+        },
+      },
+    ],
+    build: {
+      write: false,
+      minify: false,
+      cssCodeSplit: false,
+      rollupOptions: { input },
+    },
+  });
+  const entry = result.output.find((o) => o.type === "chunk" && o.isEntry);
+  const css = result.output.find((o) => o.fileName.endsWith(".css"));
+  const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/${css.fileName}"><div id="board" class="flex flex-col" style="height:100dvh"></div><script type="module" src="/${entry.fileName}"></script>`;
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "http://127.0.0.1") return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body: html });
+    const item = result.output.find((o) => "/" + o.fileName === url.pathname);
+    if (!item) return route.abort();
+    if (item.type === "chunk")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: item.code,
+      });
+    return route.fulfill({
+      contentType: item === css ? "text/css" : "application/octet-stream",
+      body:
+        typeof item.source === "string"
+          ? item.source
+          : Buffer.from(item.source),
+    });
+  });
+}

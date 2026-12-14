@@ -15,6 +15,7 @@ interface Frame {
   width: number;
   height: number;
   font: string;
+  appearance?: SceneItem["style"];
   selectedMark?: string;
   interactive?: boolean;
 }

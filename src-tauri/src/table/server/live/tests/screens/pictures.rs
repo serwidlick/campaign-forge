@@ -1,4 +1,6 @@
 use super::*;
+mod fog;
+mod performance;
 use base64::prelude::*;
 use uuid::Uuid;
 
@@ -10,6 +12,55 @@ fn sample() -> Value {
             {"id":Uuid::new_v4().to_string(),"kind":"image","hidden":true,"rect":[0,0,1,1],"fit":"contain"}
         ]
     })
+}
+
+#[tokio::test]
+async fn a_whole_handout_can_be_recovered_but_cannot_grant_a_live_proof() {
+    use crate::storage::SaveElementInput;
+    let table = plain_table().await;
+    let s = &table.served;
+    let token = pair_display(s, &table.http, &table.origin).await;
+    poll_media(&table, &token, None).await;
+    let campaign = table.app.state::<AppState>();
+    let page = campaign.create_element("location", "Ferry", None).unwrap();
+    let id = page.meta.id;
+    campaign
+        .save_element(SaveElementInput {
+            id: id.clone(),
+            name: "Ferry".into(),
+            tags: vec![],
+            body: "At dawn".into(),
+            extra: Some(serde_json::from_value(json!({"shared":true})).unwrap()),
+            base_version: Some(page.version),
+        })
+        .unwrap();
+    let mut scene = sample();
+    scene["items"][0]["kind"] = json!("handout");
+    scene["items"][0]["text"] = Value::Null;
+    scene["items"][0]["sourceId"] = json!(id);
+    let (show, _) = review(&table, &scene, 1).await;
+    command(s, show).await.unwrap();
+    let pending = poll_media(&table, &token, None).await;
+    let recover = || command(s, json!({"action":"readLive"}));
+    assert!(recover().await.is_err());
+    poll_media(&table, &token, pending["revision"].as_u64()).await;
+    let edit = command(s, json!({"action":"editLive"})).await;
+    assert!(edit.is_err(), "whole page opened a live link");
+    let copy = recover().await.unwrap();
+    assert_eq!(copy["liveEligibility"], "wholeBody");
+    assert_eq!(copy["live"]["notes"], scene["notes"]);
+    assert!(copy.get("liveProof").is_none());
+    assert!(
+        command(
+            s,
+            json!({"action":"updateLive","scene":sample(),"proof":""})
+        )
+        .await
+        .is_err()
+    );
+    assert!(pending.get("liveEligibility").is_none());
+    assert!(pending.get("lastPaint").is_none());
+    table.close().await;
 }
 
 #[tokio::test]
@@ -485,6 +536,11 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
     );
     let edit = || command(s, json!({"action":"editLive","target":1}));
     assert!(edit().await.is_err());
+    assert!(
+        command(s, json!({"action":"readLive","target":1}))
+            .await
+            .is_err()
+    );
     let (a2, b2) = tokio::join!(
         poll_media(&table, &first, a["revision"].as_u64()),
         poll_inline(&table, &second, b["revision"].as_u64())
@@ -493,7 +549,15 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
     assert!(!b2.headers().contains_key("x-screen-frame"));
     let b2 = read(b2).await;
     assert_eq!((a2, b2), (a.clone(), b.clone()));
-    let mut live = edit().await.unwrap()["live"].clone();
+    let ready = edit().await.unwrap();
+    assert_eq!(ready["liveEligibility"], "ready");
+    assert_eq!(ready["lastPaint"]["revision"], a["revision"]);
+    let recovered = command(s, json!({"action":"readLive","target":1}))
+        .await
+        .unwrap();
+    assert!(recovered.get("liveProof").is_none());
+    assert_eq!(recovered["live"], ready["live"]);
+    let mut live = ready["live"].clone();
     assert_eq!(live["notes"], scene["notes"]);
     live["items"][0]["text"] = json!("Meet at dusk");
     let (show, _) = review(&table, &live, 1).await;
@@ -582,6 +646,14 @@ async fn replacing_a_public_map_between_polls_requires_fresh_review_before_a_liv
     assert!(result.unwrap_err().contains("Preview"));
     let current = command(s, json!({"action":"status"})).await.unwrap();
     assert_eq!(current["revision"], painted["revision"]);
+    // Before any renewal, the original GM or a second GM must not be able
+    // to reopen this stale source and acquire a brand new live proof.
+    assert!(
+        command(s, json!({"action":"editLive"}))
+            .await
+            .unwrap_err()
+            .contains("Preview")
+    );
     assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
 
     let (show, after) = review(&table, &scene, 1).await;
@@ -759,10 +831,105 @@ async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion(
     let library = gm(json!({"action":"list"})).await.unwrap();
     assert_eq!(library["scenes"][0], updated);
 
-    gm(json!({"action":"delete","id":scene["id"],"revision":updated["revision"]}))
-        .await
-        .unwrap();
+    let mut delete = json!({"action":"delete","id":scene["id"],"revision":updated["revision"]});
+    assert!(gm(delete.clone()).await.is_err());
+    delete["epoch"] = receipt["epoch"].clone();
+    delete["copies"] =
+        json!([{"target":1,"revision":receipt["revision"],"variant":receipt["variant"]}]);
+    let mut stale = delete.clone();
+    stale["revision"] = json!("stale");
+    assert!(gm(stale).await.is_err());
+    assert!(frame(&table, &token, &painted).await.status().is_success());
+    gm(delete).await.unwrap();
     assert!(!frame(&table, &token, &painted).await.status().is_success());
     assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
+    let table = plain_table().await;
+    let s = &table.served;
+    let a = pair_display(s, &table.http, &table.origin).await;
+    let b = pending_display(&table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let saved = gm(json!({"action":"save","scene":sample()})).await.unwrap();
+    let mut live = saved.clone();
+    for (target, token, caption) in [(1, &a, "First"), (2, &b, "Second")] {
+        poll_media(&table, token, None).await;
+        live["items"][0]["text"] = json!(caption);
+        command(s, review(&table, &live, target).await.0)
+            .await
+            .unwrap();
+        paint(&table, usize::from(target), token).await;
+    }
+    let removal = |status: &Value| {
+        let copies:Vec<_>=status["screens"].as_array().unwrap().iter()
+            .filter(|screen|screen["sceneId"]==saved["id"])
+            .map(|screen|json!({"target":screen["target"],"revision":screen["revision"],"variant":screen["variant"]})).collect();
+        assert_eq!(copies.len(), 2);
+        assert_ne!(copies[0]["variant"], copies[1]["variant"]);
+        json!({"action":"delete","sceneVersion":2,"id":saved["id"],"revision":saved["revision"],"epoch":status["epoch"],"copies":copies})
+    };
+    let stale = removal(&command(s, json!({"action":"status"})).await.unwrap());
+    live["items"][0]["text"] = json!("New second");
+    command(s, review(&table, &live, 2).await.0).await.unwrap();
+    // Neither a sending replacement nor its new confirmation matches the
+    // two copies the user reviewed. No TV is cleared on either failure.
+    assert!(gm(stale.clone()).await.is_err());
+    paint(&table, 2, &b).await;
+    assert!(gm(stale).await.is_err());
+    for (target, title) in [(1, "First"), (2, "New second")] {
+        let read = command(s, json!({"action":"readLive","target":target}))
+            .await
+            .unwrap();
+        assert_eq!(read["live"]["items"][0]["text"], title);
+    }
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    gm(removal(&status)).await.unwrap();
+    let restored = gm(
+        json!({"action":"restore","sceneVersion":2,"id":saved["id"],"revision":saved["revision"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored, saved);
+    for token in [&a, &b] {
+        assert_eq!(poll_media(&table, token, None).await["state"], "blank");
+    }
+    table.close().await;
+}
+
+#[tokio::test]
+async fn only_paired_gms_can_get_the_private_library_or_the_confirmation_proof() {
+    let table = plain_table().await;
+    let seat = table.seat("Player").await;
+    for command in ["scene_command", "table_screen"] {
+        let input = if command == "scene_command" {
+            json!({"action":"list","sceneVersion":2})
+        } else {
+            json!({"action":"editLive"})
+        };
+        let response = table
+            .http
+            .post(format!("{}/api/gm/call", table.origin))
+            .bearer_auth(&seat.token)
+            .json(&json!({"command":command,"args":{"input":input}}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    table.pair(&seat.token, "GM", true);
+    let private = performance::gm(
+        &table,
+        &seat.token,
+        "scene_command",
+        json!({"action":"list","sceneVersion":2}),
+    )
+    .await;
+    assert_eq!(private["sceneVersion"], 2);
     table.close().await;
 }

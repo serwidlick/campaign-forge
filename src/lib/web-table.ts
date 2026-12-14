@@ -193,7 +193,13 @@ export const web = {
     }
     const joined = await json<JoinResponse>(
       "/api/join",
-      postJson({ name, device, gmOnly: true, liveProtocol: LIVE_PROTOCOL }),
+      postJson({
+        name,
+        device,
+        gmOnly: true,
+        mapFogV1: true,
+        liveProtocol: LIVE_PROTOCOL,
+      }),
     );
     requireLiveHost(joined.info);
     const session: TableSession = {

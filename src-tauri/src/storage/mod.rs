@@ -25,6 +25,7 @@ mod campaign;
 mod conversations;
 mod elements;
 mod error;
+pub(crate) mod fog;
 mod frontmatter;
 mod links;
 mod model;
@@ -43,7 +44,9 @@ pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_
 pub use conversations::{Conversation, ConversationSummary};
 pub use error::StorageError;
 pub use links::extract_links;
-pub use model::{CampaignMeta, CampaignPatch, Element, ElementSummary, Extra, SaveElementInput};
+pub use model::{
+    CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
+};
 pub use search::SearchHit;
 pub use trash::TrashedElement;
 
@@ -55,6 +58,7 @@ pub fn campaign_exists(path: &str) -> bool {
 
 /// The currently open campaign, if any.
 struct OpenCampaign {
+    fog_edits: HashMap<String, fog::Editing>,
     devices: crate::table::players::DeviceRegistry,
     table_index: HashMap<String, TableEntry>,
     root: PathBuf,
@@ -67,24 +71,55 @@ struct OpenCampaign {
     seen: HashMap<PathBuf, String>,
 }
 
+impl OpenCampaign {
+    fn write_fields(
+        &mut self,
+        path: PathBuf,
+        page: &Element,
+        fields: Extra,
+    ) -> Result<Element, StorageError> {
+        let version = elements::write_fields(&self.root, &path, page, fields)?;
+        let saved = elements::read(&self.root, &path)?;
+        if version != saved.version || page.meta.id != saved.meta.id {
+            return Err(StorageError::Conflict(page.meta.id.clone()));
+        }
+        self.table_index
+            .insert(page.meta.id.clone(), TableEntry::at(&self.root, &saved));
+        self.seen.insert(path, saved.version.clone());
+        Ok(saved)
+    }
+
+    fn check_assets(&self, extra: &Extra) -> Result<(), StorageError> {
+        crate::table::share::fog::guard_assets(extra, self.table_index.values(), |path| {
+            scenes::source_digest(&self.root, path)
+        })
+    }
+}
+
 /// Derived in memory alongside the path index. Markdown files remain authoritative.
 #[derive(Debug, Clone)]
 pub struct TableEntry {
+    pub image_digest: Option<String>,
+    pub duplicate: bool,
     pub summary: ElementSummary,
     pub player_links: Vec<String>,
     pub version: String,
 }
 
-impl From<&Element> for TableEntry {
-    fn from(element: &Element) -> Self {
-        let player_links =
-            if !element.links.is_empty() && crate::table::share::is_shared(&element.meta.extra) {
-                extract_links(&crate::table::share::player_body(&element.body).0)
-            } else {
-                Vec::new()
-            };
+impl TableEntry {
+    fn at(root: &Path, element: &Element) -> Self {
+        let player_links = if !element.links.is_empty()
+            && (crate::table::share::is_shared(&element.meta.extra)
+                || element.meta.extra.contains_key("fog"))
+        {
+            extract_links(&crate::table::share::player_body(&element.body).0)
+        } else {
+            Vec::new()
+        };
         Self {
             summary: element.summary(),
+            image_digest: fog::source_digest(root, &element.meta.extra),
+            duplicate: false,
             player_links,
             version: element.version.clone(),
         }
@@ -175,6 +210,9 @@ pub struct AppState {
     inner: Mutex<Option<OpenCampaign>>,
     /// Bound simultaneous image decodes on this host across local and remote GMs.
     pub(crate) scene_renders: tokio::sync::Semaphore,
+    pub(crate) scene_thumbnails: tokio::sync::Semaphore,
+    pub(crate) scene_pixels: scenes::DecodedCache,
+    fog_sizes: Mutex<HashMap<String, Option<[u32; 2]>>>,
     /// Bumped after every write so long-lived readers (the table server) can
     /// wait for "something changed" instead of polling the disk.
     changes: watch::Sender<u64>,
@@ -188,6 +226,9 @@ impl Default for AppState {
         Self {
             inner: Mutex::new(None),
             scene_renders: tokio::sync::Semaphore::new(2),
+            scene_thumbnails: tokio::sync::Semaphore::new(1),
+            scene_pixels: Default::default(),
+            fog_sizes: Default::default(),
             changes: watch::channel(0).0,
             log: Mutex::new(VecDeque::new()),
         }
@@ -214,6 +255,7 @@ impl AppState {
     fn bump_with(&self, note: DiskChanges) {
         self.changes.send_modify(|v| {
             *v += 1;
+            self.scene_pixels.invalidate(*v);
             if let Ok(mut log) = self.log.lock() {
                 log.push_back((*v, note));
                 while log.len() > CHANGE_LOG_LEN {
@@ -416,7 +458,11 @@ impl AppState {
             || entries.iter().any(|entry| {
                 open.table_index
                     .get(&entry.summary.meta.id)
-                    .is_none_or(|old| old.version != entry.version)
+                    .is_none_or(|old| {
+                        old.version != entry.version
+                            || old.image_digest != entry.image_digest
+                            || old.duplicate != entry.duplicate
+                    })
             });
         let mut summaries = Vec::new();
         open.index = index;
@@ -459,12 +505,25 @@ impl AppState {
     ) -> Result<Element, StorageError> {
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
+        if extra
+            .as_ref()
+            .is_some_and(|fields| fields.contains_key("fog"))
+        {
+            return Err(StorageError::InvalidInput(
+                "Set up fog from the map editor.".into(),
+            ));
+        }
+        if let Some(fields) = &extra {
+            open.check_assets(fields)?;
+        }
         let element = elements::create(&open.root, kind, name, extra)?;
         let path = open.root.join(&element.meta.path);
         open.seen.insert(path.clone(), element.version.clone());
         open.index.insert(element.meta.id.clone(), path);
-        open.table_index
-            .insert(element.meta.id.clone(), TableEntry::from(&element));
+        open.table_index.insert(
+            element.meta.id.clone(),
+            TableEntry::at(&open.root, &element),
+        );
         drop(guard);
         let mut note = DiskChanges::element(&element.meta.id, &element.version);
         note.list_changed = true;
@@ -496,9 +555,22 @@ impl AppState {
             .get(&input.id)
             .ok_or_else(|| StorageError::ElementNotFound(input.id.clone()))?
             .clone();
-        let saved = elements::save(&open.root, &path, input)?;
+        let editing = open
+            .fog_edits
+            .get(&input.id)
+            .is_some_and(fog::Editing::active);
+        if let Some(extra) = &input.extra
+            && open.table_index.get(&input.id).is_none_or(|entry| {
+                ["image", "file", "portrait", "shared"]
+                    .into_iter()
+                    .any(|k| extra.get(k) != entry.summary.meta.extra.get(k))
+            })
+        {
+            open.check_assets(extra)?;
+        }
+        let saved = elements::save(&open.root, &path, input, editing)?;
         open.table_index
-            .insert(saved.meta.id.clone(), TableEntry::from(&saved));
+            .insert(saved.meta.id.clone(), TableEntry::at(&open.root, &saved));
         if record {
             open.seen.insert(path, saved.version.clone());
         }
@@ -521,13 +593,20 @@ impl AppState {
             .get(id)
             .ok_or_else(|| StorageError::ElementNotFound(id.to_owned()))?
             .clone();
+        if open.fog_edits.get(id).is_some_and(fog::Editing::active) {
+            return Err(StorageError::InvalidInput(
+                "Finish the fog draft first.".into(),
+            ));
+        }
         let changed = elements::change_kind(&open.root, &old, kind, base_version)?;
         let new = open.root.join(&changed.meta.path);
         open.seen.remove(&old);
         open.seen.insert(new.clone(), changed.version.clone());
         open.index.insert(id.to_owned(), new);
-        open.table_index
-            .insert(changed.meta.id.clone(), TableEntry::from(&changed));
+        open.table_index.insert(
+            changed.meta.id.clone(),
+            TableEntry::at(&open.root, &changed),
+        );
         drop(guard);
         let mut note = DiskChanges::element(&changed.meta.id, &changed.version);
         note.list_changed = true;
@@ -546,6 +625,11 @@ impl AppState {
             .cloned()
             .ok_or_else(|| StorageError::ElementNotFound(id.to_owned()))?;
         elements::check_unique(&open.root, id, Some(&path))?;
+        if open.fog_edits.get(id).is_some_and(fog::Editing::active) {
+            return Err(StorageError::InvalidInput(
+                "Finish the fog draft before moving this map to Recently deleted.".into(),
+            ));
+        }
         trash::delete(&open.root, &path)?;
         open.index.remove(id);
         open.seen.remove(&path);
@@ -571,12 +655,14 @@ impl AppState {
             )));
         }
         elements::check_unique(&open.root, id, None)?;
-        let restored = trash::restore(&open.root, id)?;
+        let restored = trash::restore(&open.root, id, |fields| open.check_assets(fields))?;
         let path = open.root.join(&restored.meta.path);
         open.seen.insert(path.clone(), restored.version.clone());
         open.index.insert(id.to_owned(), path);
-        open.table_index
-            .insert(restored.meta.id.clone(), TableEntry::from(&restored));
+        open.table_index.insert(
+            restored.meta.id.clone(),
+            TableEntry::at(&open.root, &restored),
+        );
         drop(guard);
         let mut note = DiskChanges::element(&restored.meta.id, &restored.version);
         note.list_changed = true;
@@ -751,6 +837,7 @@ impl AppState {
         let (entries, index) = elements::scan(&root)?;
         let mut guard = self.lock()?;
         *guard = Some(OpenCampaign {
+            fog_edits: HashMap::new(),
             devices: crate::table::players::DeviceRegistry::from_meta(&meta),
             root,
             meta,
@@ -762,6 +849,9 @@ impl AppState {
             seen: HashMap::new(),
         });
         drop(guard);
+        if let Ok(mut sizes) = self.fog_sizes.lock() {
+            sizes.clear();
+        }
         self.bump_with(DiskChanges::everything());
         Ok(())
     }
@@ -798,6 +888,23 @@ impl AppState {
             let is_element = path.starts_with(&elements_dir)
                 && path.extension().and_then(|e| e.to_str()) == Some("md");
             if !is_element {
+                if path.starts_with(open.root.join("assets")) {
+                    changes.scenes_changed = true;
+                    for (id, entry) in &mut open.table_index {
+                        let fields = &entry.summary.meta.extra;
+                        if fields
+                            .get("image")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|image| open.root.join(image) == *path)
+                        {
+                            entry.image_digest = fog::source_digest(&open.root, fields);
+                            changes.list_changed = true;
+                            if !changes.element_ids.contains(id) {
+                                changes.element_ids.push(id.clone());
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let element = match elements::read(&open.root, path) {
@@ -853,6 +960,9 @@ impl AppState {
                 // The id already lives in another file that still exists (a
                 // sync client's conflict copy): keep the original for now.
                 Some(known) if known.is_file() => {
+                    if let Some(entry) = open.table_index.get_mut(&id) {
+                        entry.duplicate = true;
+                    }
                     changes.list_changed = true;
                     continue;
                 }
@@ -862,7 +972,7 @@ impl AppState {
                 }
             }
             open.table_index
-                .insert(id.clone(), TableEntry::from(&element));
+                .insert(id.clone(), TableEntry::at(&open.root, &element));
             if !changes.element_ids.contains(&id) {
                 changes.element_ids.push(id);
             }

@@ -34,4 +34,10 @@ Everything saves as you go, so closing the app mid-fight loses nothing: reopen t
 
 ## What players see
 
-An encounter is private until you mark it **Shared**, like any element. A shared encounter shows players the turn order: names, initiative, conditions, who is down and whose turn it is, updating live at the table. Hit points, AC and your per-combatant notes never leave your machine, and a combatant whose element is not shared is a plain name with no link. The usual `## Players know` rule applies to the body.
+An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
+
+## Turn order on a TV
+
+Enter a **Screen name** for each combatant you want on screen. Keep it plain and short, for example “Masked rider”. Leave the field empty to omit that row from the TV. This does **not** rename or hide the combatant in the normal shared player list.
+
+Share the encounter with everyone and add **Turn order** in [Scenes](playing-at-the-table.md#run-a-session). The picture includes only the approved labels and a **Now** marker when the active row is visible. A linked combatant needs a publicly shared page. Use up to 24 names of up to 64 characters each. Check the fit and preview before showing. If the order changes, review the new picture before showing it again.

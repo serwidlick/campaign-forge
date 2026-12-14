@@ -7,7 +7,7 @@ use base64::prelude::*;
 use serde_json::Value;
 use tiny_skia::{ColorU8, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
-use super::raster::{paint, rounded_rect};
+use super::raster::{rgba, rounded_rect};
 
 const SIZE: u32 = 28;
 static ICONS: LazyLock<HashMap<&str, Pixmap>> = LazyLock::new(|| {
@@ -32,13 +32,24 @@ pub(super) fn icon(pin: &Value) -> Option<(&'static str, &'static Pixmap)> {
     ICONS.get_key_value(id).map(|(&name, glyph)| (name, glyph))
 }
 
-pub(super) fn draw(tile: &mut Pixmap, pin: &Value, x: f32, y: f32, links_map: bool) -> f32 {
+pub(super) fn draw(
+    tile: &mut Pixmap,
+    pin: &Value,
+    color: u32,
+    x: f32,
+    y: f32,
+    links_map: bool,
+) -> f32 {
     let glyph = icon(pin);
     let radius = if glyph.is_some() { 24.0 } else { 14.0 };
     let mut border = Paint::default();
     border.set_color_rgba8(14, 15, 19, 255);
     // Outer glow, dark rim and coloured centre, as in .cf-pin.
-    for (offset, fill) in [(4., paint(pin, 115)), (0., border), (-4., paint(pin, 255))] {
+    for (offset, fill) in [
+        (4., rgba(color, 115)),
+        (0., border),
+        (-4., rgba(color, 255)),
+    ] {
         let r = radius + offset;
         let shape = if links_map {
             rounded_rect(x - r, y - r, r * 2., r * 2., 10. + offset)

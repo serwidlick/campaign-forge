@@ -19,6 +19,8 @@ A session is one evening at the table. Its panel holds:
 
 The body is for anything else: the recap you read out, notes, loot, what changed.
 
+In [Run session](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
+
 Beats stay private when a session is shared. Players can see the session number, date, status and [player-facing part of the body](playing-at-the-table.md#players-know).
 
 ## Journals

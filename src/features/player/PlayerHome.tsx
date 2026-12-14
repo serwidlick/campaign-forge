@@ -164,7 +164,12 @@ export function PlayerHome({
           />
 
           <div className={narrow ? "grid grid-cols-2 gap-3" : "contents"}>
-            <MapCard map={map} load={source.readAsset} onOpen={onOpen} />
+            <MapCard
+              key={String(map?.image ?? "none")}
+              map={map}
+              load={source.readAsset}
+              onOpen={onOpen}
+            />
             <PartyCard party={party} source={source} onOpen={onOpen} />
           </div>
 

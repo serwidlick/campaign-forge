@@ -4,12 +4,13 @@
  * The rules live in Rust (`src-tauri/src/table/share.rs`) and are applied
  * there both for the GM's "preview as player" and for the table server, so
  * the two can never disagree. In short: an element is visible when its
- * frontmatter has `shared: true`; map pins, routes and territories carry
+ * frontmatter has `shared: true` or its protected map is published; map pins, routes and territories carry
  * their own `shared` flag; links to private elements become plain text.
  *
  * `PlayerSource` is the seam between the player screen and wherever the data
  * comes from: the GM's own files (preview) or a GM's machine over the network.
  */
+import { published } from "@/features/map/fog-model";
 import { storage, table } from "@/lib/tauri";
 import { audienceOf } from "@/features/table/players-model";
 import type {
@@ -47,7 +48,7 @@ export interface PlayerSource {
 }
 
 export function isShared(e: Record<string, unknown>): boolean {
-  return e.shared === true && audienceOf(e) !== null;
+  return published(e) && audienceOf(e) !== null;
 }
 
 /** The heading that marks the player-facing part of a body. */

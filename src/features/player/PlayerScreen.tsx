@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { releasePlayerAssets } from "@/lib/asset-cache";
 import { Button } from "@/components/Button";
 import { ThemePicker } from "@/components/ThemePicker";
 import {
@@ -147,8 +148,13 @@ export function PlayerScreen({
   const showing = focus
     ? (source.elements.find((e) => e.id === focus.id) ?? null)
     : null;
+  useEffect(
+    () => () => releasePlayerAssets(source.readAsset),
+    [source.readAsset],
+  );
   const [opened, setOpened] = useState<{
     id: string;
+    reader?: PlayerSource["readAsset"];
     element: Element | null;
   } | null>(null);
   // Writing a note: the title is asked for first, since it names the file
@@ -194,7 +200,8 @@ export function PlayerScreen({
     source
       .readElement(selectedId)
       .then((element) => {
-        if (!cancelled) setOpened({ id: selectedId, element });
+        if (!cancelled)
+          setOpened({ id: selectedId, element, reader: source.readAsset });
       })
       .catch(() => {
         if (!cancelled) setOpened({ id: selectedId, element: null });
@@ -249,9 +256,13 @@ export function PlayerScreen({
     tableCharacterShortcuts ? "player" : null,
     open,
   );
-  const listed = elements.some((item) => item.id === selectedId);
+  const listed = elements.find((item) => item.id === selectedId);
+  const staleMap =
+    opened?.element?.type === "map" &&
+    (opened.reader !== source.readAsset ||
+      opened.element.image !== listed?.image);
   const element = listed
-    ? opened?.id === selectedId
+    ? opened?.id === selectedId && !staleMap
       ? opened?.element
       : undefined
     : null;
@@ -875,7 +886,13 @@ function PlayerElementView({
         <div className="mx-auto max-w-3xl space-y-6">
           {statblock && <StatBlockView name={element.name} sb={statblock} />}
           {encounter && (
-            <EncounterOrderView data={encounter} byId={byId} onOpen={onOpen} />
+            <EncounterOrderView
+              data={
+                element.turn === null ? { ...encounter, turn: -1 } : encounter
+              }
+              byId={byId}
+              onOpen={onOpen}
+            />
           )}
 
           {mine && saveSheet ? (
@@ -918,6 +935,7 @@ function PlayerElementView({
           {map && (
             <>
               <PlayerMap
+                key={map.image}
                 data={map}
                 elements={elements}
                 readAsset={source.readAsset}
