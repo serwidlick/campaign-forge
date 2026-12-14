@@ -35,6 +35,7 @@ import {
   type Scene,
 } from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
+import { trackCut } from "./media-model";
 import { singleScreenRoute } from "./playback-routing";
 import { Audition, MediaPreview } from "./MediaPreview";
 import { LiveTools } from "./LiveTools";
@@ -180,6 +181,8 @@ function Output({
   )
     setRoutingFor(undefined);
   const media = !!scene.tracks?.some((t) => !t.video?.hidden);
+  const video = visibleVideo(scene);
+  const videoCodec = video && trackCut(video, library)?.videoCodec;
   const routing = approved?.source.scene ? approved.source.routing : undefined;
   const aspect = scene.canvas[0] / scene.canvas[1];
   const failure = problem || liveError || error;
@@ -224,10 +227,11 @@ function Output({
               poster:
                 lastRoute.route.poster &&
                 !!lastRoute.videoId &&
-                lastRoute.videoId === visibleVideo(scene)?.id,
+                lastRoute.videoId === video?.id,
             }
           : undefined;
-      const direct = single && singleScreenRoute(scene, single, previous);
+      const direct =
+        single && singleScreenRoute(scene, single, previous, videoCodec);
       if (direct) void request(status, false, direct);
       else
         setRoutingFor({
@@ -602,6 +606,7 @@ function Output({
         <MediaDestinations
           key={audience}
           initial={routingFor.initial}
+          videoCodec={videoCodec}
           scene={scene}
           targets={targets}
           close={() => setRoutingFor(undefined)}

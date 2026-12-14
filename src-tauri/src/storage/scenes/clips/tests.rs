@@ -1,6 +1,8 @@
 use super::prepared::{Files, Output, Record, Spec};
 use super::*;
 
+mod remux;
+
 struct Campaign {
     dir: tempfile::TempDir,
     state: AppState,
@@ -300,6 +302,7 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
         end_ms: 400,
         audio_track: Some(0),
         source: encode::describe(&item.path, digest(input)).unwrap(),
+        remux: None,
         video: None,
         poster: None,
         audio: Some(Output {

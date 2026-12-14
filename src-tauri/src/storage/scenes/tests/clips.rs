@@ -22,7 +22,7 @@ fn native_clip_preview_seeks_in_webview2() {
         clip["id"].as_str().unwrap(),
         clip["revision"].as_str().unwrap()
     );
-    let mut tracks = vec![("audio", key)];
+    let mut tracks = vec![("audio", key, None)];
     // Exercise both prepared stream timebases in the same WebView2 event
     // loop. Some FFmpeg distributions don't include the required encoders.
     let can_prepare = clips::test_ffmpeg().is_ok_and(|mut cmd| {
@@ -90,30 +90,87 @@ fn native_clip_preview_seeks_in_webview2() {
                     cut["id"].as_str().unwrap(),
                     cut["revision"].as_str().unwrap()
                 ),
+                Some(120_000u64),
             ));
         }
     } else {
         eprintln!("Skipping prepared WebView2 previews. FFmpeg with libx264 and AAC is required.");
     }
+    // Optional local benchmark. Seek directly into the last group of the
+    // actual prepared file, then back to the middle through the Tauri URL.
+    if let Some(path) = std::env::var_os("CAMPAIGN_FORGE_PLAYBACK_SAMPLE") {
+        let id = add(&state, Path::new(&path), None).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let campaign = state.current_campaign().unwrap().id;
+        let library = library(&state);
+        let movie = library["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        let duration = movie["durationMs"].as_u64().unwrap();
+        let started = std::time::Instant::now();
+        let cut = clips::prepare_selected(
+            &state,
+            &campaign,
+            &id,
+            movie["revision"].as_str().unwrap(),
+            0..duration,
+            (Some(0), true),
+            &mut |_| {
+                if started.elapsed() > Duration::from_secs(120) {
+                    Err("Sample preparation timed out".into())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(cut["remuxedVideo"], true);
+        assert_eq!(cut["remuxedAudio"], true);
+        for kind in ["video", "audio"] {
+            tracks.push((
+                kind,
+                format!(
+                    "{campaign}.{id}.{}.{}.{kind}",
+                    cut["id"].as_str().unwrap(),
+                    cut["revision"].as_str().unwrap()
+                ),
+                Some(duration),
+            ));
+        }
+    }
     let js = r#"
         const tracks = TRACKS;
         function next() {
           if (!tracks.length) { document.title = "seeked"; return; }
-          const [kind, key] = tracks.shift();
+          const [kind, key, durationMs] = tracks.shift();
+          let targets, target;
           const player = document.createElement(kind);
           player.preload = "metadata";
           player.muted = true;
           document.body.replaceChildren(player);
           player.onerror = () => document.title = "error " + player.error.message;
           player.onloadedmetadata = () => {
-            if (key.endsWith(kind) && Math.abs(player.duration - 120) > 0.1) {
+            if (durationMs && (!Number.isFinite(player.duration) || Math.abs(player.duration - durationMs / 1000) > 0.101)) {
               document.title = "error wrong " + kind + " duration " + player.duration;
               return;
             }
-            player.currentTime = 85;
+            targets = durationMs && durationMs !== 120000
+              ? [Math.max(0, player.duration - 0.1), player.duration / 2]
+              : [85];
+            player.currentTime = target = targets.shift();
           };
           player.onseeked = () => {
-            if (Math.abs(player.currentTime - 85) < 0.1) next();
+            if (Math.abs(player.currentTime - target) > 0.05 || player.readyState < 2 ||
+                (kind === "video" && !player.videoWidth)) {
+              document.title = "error seek failed for " + kind + " at " + target;
+            } else if (targets.length) {
+              player.currentTime = target = targets.shift();
+            } else next();
           };
           player.src = window.__TAURI_INTERNALS__.convertFileSrc(key, "sceneclip");
         }

@@ -1,85 +1,6 @@
-//! Opt-in whole-file experiment. This module is absent from application builds.
-//! The outputs stay in a temporary directory. There is no approval or Show.
+//! Local-only benchmark of the real preparation path, in a disposable
+//! campaign with no connected screens. Bound time spent on fallback.
 use super::*;
-
-fn trial_track(
-    encoder: &mut Encoder<'_>,
-    source: &eligibility::Candidate,
-    video: bool,
-) -> Result<(usize, u64, (u64, u64)), String> {
-    let mut command = ffmpeg()?;
-    command
-        .args(["-xerror", "-f", "mov", "-i"])
-        .arg(encoder.snapshot)
-        .args([
-            "-map_metadata",
-            "-1",
-            "-map_metadata:s",
-            "-1",
-            "-map_chapters",
-            "-1",
-            "-sn",
-            "-dn",
-            "-fflags",
-            "+bitexact",
-        ]);
-    if video {
-        command.args([
-            "-map",
-            "0:V:0",
-            "-an",
-            "-c:v",
-            "copy",
-            "-bsf:v",
-            "filter_units=remove_types=6",
-            "-video_track_timescale",
-            "90000",
-            "-movflags",
-            "+frag_keyframe+empty_moov+default_base_moof+skip_trailer+negative_cts_offsets",
-        ]);
-    } else {
-        command.args([
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-c:a",
-            "copy",
-            "-frag_duration",
-            "3000000",
-            "-movflags",
-            "+empty_moov+default_base_moof+skip_trailer",
-        ]);
-    }
-    command.args(["-avoid_negative_ts", "disabled", "-f", "mp4"]);
-    let media = run(command, encoder.dir, Some(encoder.range.end), |_| Ok(()))?;
-    let (_digest, json) =
-        fragments::Index::index_track(&media, video, Some(&source.video_codec), |_| Ok(()))?;
-    let mut sidecar = desktop::staging_file(encoder.dir)?;
-    sidecar.write_all(&json).map_err(error)?;
-    sidecar.as_file().sync_all().map_err(error)?;
-    let bytes = media.metadata().map_err(error)?.len();
-    let index = fragments::Index::load(sidecar.path(), &digest(&json), bytes)?;
-    let timing = index.timing(&media, bytes)?.ok_or("Missing sample times")?;
-    let (last, end) = timing.bounds_ms();
-    if encoder.range.end.abs_diff(end) > 100 || last >= end {
-        return Err("Output timeline differs from the input".into());
-    }
-    let header = index.preview_index(bytes, video, encoder.range.end, Some(timing))?;
-    let scale = u32::from_be_bytes(header.bytes[16..20].try_into().unwrap());
-    assert_eq!(
-        scale,
-        if video {
-            90000
-        } else {
-            source.audio_rate.unwrap()
-        }
-    );
-    encoder
-        .staged
-        .push((sidecar.into_temp_path(), encoder.files.index(video)));
-    encoder.staged.push((media, encoder.files.media(video)));
-    Ok((index.times().len(), bytes, (last, end)))
-}
 
 #[test]
 #[ignore = "set CAMPAIGN_FORGE_PLAYBACK_SAMPLE to a local whole MP4 with compatible streams"]
@@ -88,47 +9,70 @@ fn local_playback_remux_trial() {
         std::env::var_os("CAMPAIGN_FORGE_PLAYBACK_SAMPLE").expect("Missing local sample"),
     );
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
+    let root = temp.path().join("world");
+    let state = AppState::default();
+    let campaign = state
+        .create_campaign(root.to_str().unwrap().into(), "Local test".into(), None)
+        .unwrap();
     let start = Instant::now();
-    let (snapshot, size, _) = desktop::stage(&source, dir, &mut |_| Ok(())).unwrap();
-    let duration = crate::storage::scenes::probe::probe(snapshot.path(), "mp4")
-        .unwrap()
-        .duration_ms;
-    let candidate = eligibility::candidate(snapshot.path(), duration, Some(0))
-        .expect("Ineligible source. Use the normal encoder.");
-    let files = Files::new(
-        dir,
-        &Uuid::new_v4().to_string(),
-        &Uuid::new_v4().to_string(),
-        true,
+    let result = desktop::import(&state, &campaign.id, &source, None, |_| Ok(())).unwrap();
+    let id = result["id"].as_str().unwrap();
+    let original = media::original(&root, id).unwrap();
+    let clip = summary(&state, &original).unwrap();
+    let imported = start.elapsed();
+    let candidate = eligibility::candidate(&original.path, clip.duration_ms, Some(0))
+        .expect("Ineligible video header");
+    let start = Instant::now();
+    let mut progress = 0;
+    let copy = prepare_selected(
+        &state,
+        &campaign.id,
+        id,
+        &clip.revision,
+        0..clip.duration_ms,
+        (Some(0), true),
+        &mut |percent| {
+            assert!(percent >= progress);
+            progress = percent;
+            if start.elapsed() > Duration::from_secs(120) {
+                return Err("Benchmark timed out".into());
+            }
+            Ok(())
+        },
     )
     .unwrap();
-    let mut encoder = Encoder {
-        dir,
-        snapshot: snapshot.path(),
-        demuxer: "mov",
-        range: 0..duration,
-        files: &files,
-        staged: vec![],
-    };
-    let prep = start.elapsed();
-    let audio = if candidate.audio_rate.is_some() {
-        Some(trial_track(&mut encoder, &candidate, false).unwrap())
-    } else {
-        None
-    };
-    let after_audio = start.elapsed();
-    let video = trial_track(&mut encoder, &candidate, true).unwrap();
-    let after_video = start.elapsed();
-    encoder.poster(&mut |_| Ok(())).unwrap();
-    let total = start.elapsed();
+    let prepared = start.elapsed();
+    assert_eq!(copy["remuxedVideo"], true);
+    assert_eq!(copy["remuxedAudio"], true);
+    let cut = copy["id"].as_str().unwrap();
+    for video in [true, false] {
+        let stream = resolve(&state, id, cut, video).unwrap();
+        for index in [0, 1, stream.times.len() / 2, stream.times.len()] {
+            stream.segment(&state, index).unwrap();
+        }
+        let key = format!(
+            "{}.{}.{}.{}.{}",
+            campaign.id,
+            id,
+            cut,
+            copy["revision"].as_str().unwrap(),
+            if video { "video" } else { "audio" }
+        );
+        let mut preview = desktop::preview(&state, &key).unwrap();
+        let header = preview.read(0, (preview.size - 1).min(32767)).unwrap();
+        assert!(header.windows(4).any(|w| w == b"sidx"));
+        eprintln!(
+            "{} groups of {}, bounds {:?}",
+            stream.times.len(),
+            stream.mime,
+            stream.sample_bounds_ms
+        );
+    }
     eprintln!(
-        "Local only, no publication or player. Input {size} bytes. Staging and eligibility {prep:?}. Audio {:?} in {:?}, video {:?} in {:?} (units, bytes, last and end ms). Poster {:?}. Total {total:?}.",
-        audio,
-        after_audio - prep,
-        video,
-        after_video - after_audio,
-        total - after_video
+        "Codec {}. Duration {} ms. Private import {imported:?}, whole-video preparation {prepared:?}, playback checks {:?}. Prepared {} bytes.",
+        candidate.video_codec,
+        clip.duration_ms,
+        start.elapsed() - prepared,
+        copy["size"]
     );
-    assert!(!files.record.exists());
 }

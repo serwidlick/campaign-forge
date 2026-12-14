@@ -541,6 +541,7 @@ export interface ScreenSummary {
     audio: boolean;
     video: boolean;
     avcMain31?: boolean;
+    avcHigh40?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };

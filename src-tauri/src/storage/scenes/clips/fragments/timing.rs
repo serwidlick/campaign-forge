@@ -66,11 +66,23 @@ pub(super) fn start(traf: &[u8]) -> Option<u64> {
 }
 
 pub(super) fn tail(traf: &[u8], scale: u32) -> Option<Timing> {
+    samples(traf, scale, |_, _, _, _| Some(()))
+}
+
+// Parse each run once. Encoded and legacy copies only need the bounds.
+// Stream copies must additionally match the input packet by packet.
+pub(super) fn samples(
+    traf: &[u8],
+    scale: u32,
+    mut check: impl FnMut(u64, u64, u32, Option<u32>) -> Option<()>,
+) -> Option<Timing> {
     let header = child(traf, b"tfhd")?;
     let flags = word(header, 0)?;
     // Optional base-data-offset and sample-description-index precede duration.
     let pos = 8 + 8 * (flags & 1) as usize + 4 * usize::from(flags & 2 != 0);
     let default = (flags & 8 != 0).then(|| word(header, pos)).flatten();
+    let size_at = pos + 4 * usize::from(flags & 8 != 0);
+    let default_size = (flags & 16 != 0).then(|| word(header, size_at)).flatten();
     let run = child(traf, b"trun")?;
     let flags = word(run, 0)?;
     let count = word(run, 4)?;
@@ -93,7 +105,16 @@ pub(super) fn tail(traf: &[u8], scale: u32) -> Option<Timing> {
         if duration == 0 {
             return None;
         }
-        cursor += 4 * (flags & 0x600).count_ones() as usize; // sample size and flags
+        let size = if flags & 0x200 != 0 {
+            let n = word(run, cursor)?;
+            cursor += 4;
+            Some(n)
+        } else {
+            default_size
+        };
+        if flags & 0x400 != 0 {
+            cursor += 4; // per-sample flags
+        }
         let mut pts = dts;
         if flags & 0x800 != 0 {
             let offset = word(run, cursor)?;
@@ -104,6 +125,7 @@ pub(super) fn tail(traf: &[u8], scale: u32) -> Option<Timing> {
                 dts.checked_add(u64::from(offset))?
             };
         }
+        check(dts, pts, duration, size)?;
         last = last.max(pts);
         end = end.max(pts.checked_add(u64::from(duration))?);
         dts = dts.checked_add(u64::from(duration))?;

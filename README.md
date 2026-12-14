@@ -18,7 +18,7 @@ Built with Tauri 2, React, TypeScript and Tailwind.
 
 [Run a session](docs/playing-at-the-table.md#run-a-session) from a private playlist. Reuse layouts, save camera positions, reveal [parts of a map](docs/maps.md#fog-of-war) and show [turn order](docs/encounters.md#turn-order-on-a-tv). Review the [six phases and outstanding device checks](docs/plans/scene-workflows.md#implementation-and-verification) before using a build at a live table.
 
-[Prepare local soundtracks and video](docs/playing-at-the-table.md#prepare-a-playback-copy), review a trimmed copy and route its sound separately from the picture. Use **Now playing** to adjust a live mix while staging the next scene. Preparing new copies requires a local FFmpeg with AAC and libx264 on the campaign computer. The optional [YouTube importer](docs/playing-at-the-table.md#import-from-youtube) also requires Node.js and FFmpeg with MP3 encoding. See the [media plan and remaining device checks](docs/plans/scene-media.md).
+[Prepare local soundtracks and video](docs/playing-at-the-table.md#prepare-a-playback-copy), review a trimmed copy and route its sound separately from the picture. Compatible whole MP4s can reuse compressed video and audio. Untick **Use fast preparation** for greater privacy or compatibility with older screens. Use **Now playing** to adjust a live mix while staging the next scene. Preparing new copies requires a local FFmpeg with AAC and libx264 on the campaign computer. The optional [YouTube importer](docs/playing-at-the-table.md#import-from-youtube) also requires Node.js and FFmpeg with MP3 encoding. See the [media plan and remaining device checks](docs/plans/scene-media.md).
 
 ## Roadmap and plans
 

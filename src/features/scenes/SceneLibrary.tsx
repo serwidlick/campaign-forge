@@ -171,7 +171,7 @@ export function NewScene({
                   <option value="">Choose a playback copy</option>
                   {videos.map(({ clip, cut }) => (
                     <option key={cut.id} value={cut.id}>
-                      {clip.name} · {cutLabel(cut)}
+                      {clip.name} · {cutLabel(cut, clip.durationMs)}
                     </option>
                   ))}
                 </select>

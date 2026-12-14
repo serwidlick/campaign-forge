@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(desktop)]
 mod desktop;
-#[cfg(all(test, desktop))]
+#[cfg(desktop)]
 mod eligibility;
 #[cfg(desktop)]
 mod ffmpeg_progress;
@@ -29,10 +29,10 @@ pub(crate) use tests::test_playback_clip;
 mod encode;
 #[cfg(desktop)]
 pub(crate) use desktop::{import, preview, remove};
-#[cfg(all(test, desktop))]
-pub(crate) use encode::prepare;
 #[cfg(desktop)]
-pub(crate) use encode::{approve, prepare_with_progress, remove_cut};
+pub(crate) use encode::{approve, prepare_selected, remove_cut};
+#[cfg(all(test, desktop))]
+pub(crate) use encode::{prepare, prepare_with_progress};
 
 // Stop long jobs when the GM switches campaigns. During the final locked
 // publish, the caller already checks the campaign and polls progress directly.

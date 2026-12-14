@@ -10,8 +10,9 @@ use timing::child;
 
 const MAX_FRAGMENT: u64 = 2 * 1024 * 1024;
 const MAX_PARTS: usize = 4 * 3600 + 4;
-const INVALID: &str = "Invalid playback fragments. Prepare the clip again.";
-const TOO_LARGE: &str = "A playback segment exceeds 2 MiB. Reduce the source resolution.";
+pub(super) const INVALID: &str = "Invalid playback fragments. Prepare the clip again.";
+pub(super) const TOO_LARGE: &str =
+    "A playback segment exceeds 2 MiB. Reduce the source resolution.";
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Fragment {
@@ -168,9 +169,8 @@ mod build {
 
     const BASELINE: &[u8; 8] = b"avcC\x01\x42\xc0\x28";
 
-    // Inspect only the length-prefixed slice data emitted by the local
-    // stream-copy experiment. A muxer keyframe flag alone is insufficient.
-    #[cfg(test)]
+    // Check each copied sample. The muxer's keyframe flag alone is
+    // insufficient, and parameter sets must come from the verified init.
     fn starts_with_idr(mut bytes: &[u8]) -> Option<bool> {
         let mut first = None;
         while !bytes.is_empty() {
@@ -180,10 +180,95 @@ mod build {
             if header & 0x80 != 0 || !matches!(header & 31, 1 | 5) {
                 return None;
             }
-            first.get_or_insert(header & 31 == 5);
+            let idr = header & 31 == 5;
+            if (idr && header & 0x60 == 0) || *first.get_or_insert(idr) != idr {
+                return None;
+            }
             bytes = rest;
         }
         first
+    }
+
+    fn field(bytes: &[u8], at: usize) -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    }
+
+    // FFmpeg emits one track, one run and moof-relative offsets. Check
+    // every sample's size, decode time and original presentation slot.
+    fn verify_run(
+        moof: &[u8],
+        traf: &[u8],
+        mut payload: &[u8],
+        expected: &eligibility::Expected,
+        received: &mut u32,
+        video: bool,
+    ) -> Option<(Timing, bool)> {
+        let head = child(traf, b"tfhd")?;
+        let clock = child(traf, b"tfdt")?;
+        let run = child(traf, b"trun")?;
+        let flags = field(run, 0)?;
+        let fragment = child(moof, b"mfhd")?;
+        if fragment.len() != 8
+            || field(fragment, 0)? != 0
+            || !matches!((field(clock, 0)?, clock.len()), (0, 8) | (0x01000000, 12))
+            || moof.len() != 24 + traf.len()
+            || traf.len() != 24 + head.len() + clock.len() + run.len()
+            || field(head, 0)? != 0x020038
+            || head.len() != 20
+            || field(head, 4)? != 1
+            || flags & !0x0100_0f05 != 0
+            || flags & 1 == 0
+            || flags & 0x404 == 0x404
+            || field(run, 8)? as usize != moof.len() + 16
+        {
+            return None;
+        }
+        let first_flags = if flags & 4 != 0 {
+            field(run, 12)?
+        } else if flags & 0x400 != 0 {
+            field(run, 12 + 4 * (flags & 0x300).count_ones() as usize)?
+        } else {
+            field(head, 16)?
+        };
+        let first = *received;
+        let mut independent = !video;
+        let step = u64::from(expected.step);
+        let timing = timing::samples(traf, expected.scale, |dts, pts, duration, size| {
+            let index = *received;
+            if index >= expected.count
+                || dts != u64::from(index) * step
+                || duration != expected.step
+                || pts != expected.presentation(index)
+            {
+                return None;
+            }
+            let (sample, rest) = payload.split_at_checked(size? as usize)?;
+            if sample.is_empty() {
+                return None;
+            }
+            payload = rest;
+            if video {
+                let idr = starts_with_idr(sample)?;
+                // The first slice must begin at macroblock zero (ue(v) = 1 bit).
+                if sample.get(5)? & 0x80 == 0 {
+                    return None;
+                }
+                if first == index {
+                    independent = idr;
+                }
+            }
+            *received += 1;
+            Some(())
+        })?;
+        if !payload.is_empty()
+            || timing.end != u64::from(*received) * step
+            || (independent
+                && (first_flags & 0x10000 != 0
+                    || expected.presentation(first) != u64::from(first) * step))
+        {
+            return None;
+        }
+        Some((timing, independent))
     }
 
     // Read only the narrow structure produced by our own FFmpeg command.
@@ -195,7 +280,7 @@ mod build {
         if size < 8 || &header[4..] != kind {
             return Err(INVALID.into());
         }
-        if size + data.len() > MAX_FRAGMENT as usize {
+        if size > MAX_FRAGMENT as usize - data.len() {
             return Err(TOO_LARGE.into());
         }
         data.extend_from_slice(&header);
@@ -205,27 +290,34 @@ mod build {
             .map_err(|_| INVALID.into())
     }
 
+    #[derive(Clone, Copy)]
+    enum Input<'a> {
+        Encoded,
+        Remux(&'a eligibility::Expected),
+        // Small test fixtures deliberately omit MP4 sample tables.
+        #[cfg(test)]
+        Fixture(&'a str),
+    }
+
     impl Index {
         pub(in super::super) fn build(
             path: &Path,
             video: bool,
             progress: impl FnMut(u8) -> Result<(), String>,
         ) -> Result<(String, Vec<u8>), String> {
-            Self::scan(
-                path,
-                video,
-                BASELINE,
-                progress,
-                |parts, mut part, data, _| {
-                    part.sha256 = digest(data);
-                    parts.push(part);
-                    Ok(())
-                },
-            )
+            Self::scan(path, video, Input::Encoded, progress)
         }
 
-        // Only the offline remux experiment can choose another codec or
-        // attach dependent fragments to an earlier random access point.
+        pub(in super::super) fn build_remux(
+            path: &Path,
+            video: bool,
+            candidate: &eligibility::Candidate,
+            progress: impl FnMut(u8) -> Result<(), String>,
+        ) -> Result<(String, Vec<u8>), String> {
+            let track = candidate.expected(video).ok_or(INVALID)?;
+            Self::scan(path, video, Input::Remux(track), progress)
+        }
+
         #[cfg(test)]
         pub(in super::super) fn index_track(
             path: &Path,
@@ -233,52 +325,15 @@ mod build {
             copied_codec: Option<&str>,
             progress: impl FnMut(u8) -> Result<(), String>,
         ) -> Result<(String, Vec<u8>), String> {
-            let avcc = match copied_codec {
-                Some("4D401F") => b"avcC\x01\x4d\x40\x1f",
-                Some("42C028") => BASELINE,
-                None => return Self::build(path, video, progress),
-                _ => return Err(INVALID.into()),
-            };
-            let mut group = Sha256::new();
-            let mut previous_end = None;
-            Self::scan(path, video, avcc, progress, |parts, part, data, timing| {
-                let offset = part.offset;
-                if offset != 0 {
-                    if previous_end.is_some() && previous_end != part.ticks {
-                        return Err(INVALID.into());
-                    }
-                    previous_end = Some(timing.ok_or(INVALID)?.end);
-                }
-                let independent = offset == 0
-                    || !video
-                    || starts_with_idr(child(data, b"mdat").ok_or(INVALID)?).ok_or(INVALID)?;
-                if independent {
-                    group = Sha256::new();
-                    parts.push(part);
-                } else if parts.len() < 2 {
-                    return Err(INVALID.into());
-                }
-                let current = parts.last_mut().ok_or(INVALID)?;
-                if offset - current.offset + data.len() as u64 > MAX_FRAGMENT {
-                    return Err(TOO_LARGE.into());
-                }
-                group.update(data);
-                current.sha256 = hex_digest(&group.clone().finalize().into());
-                Ok(())
-            })
+            let input = copied_codec.map_or(Input::Encoded, Input::Fixture);
+            Self::scan(path, video, input, progress)
         }
 
         fn scan(
             path: &Path,
             video: bool,
-            avcc: &[u8; 8],
+            input: Input<'_>,
             mut progress: impl FnMut(u8) -> Result<(), String>,
-            mut append: impl FnMut(
-                &mut Vec<Fragment>,
-                Fragment,
-                &[u8],
-                Option<Timing>,
-            ) -> Result<(), String>,
         ) -> Result<(String, Vec<u8>), String> {
             let mut file = File::open(path).map_err(error)?;
             let size = file.metadata().map_err(error)?.len();
@@ -287,45 +342,107 @@ mod build {
             let mut data = Vec::new();
             let mut offset = 0_u64;
             let mut scale = if video { 90_000 } else { 48_000 };
-            let mut timing = None;
+            let mut timing: Option<Timing> = None;
+            let mut samples = 0;
+            let mut group = Sha256::new();
             while offset < size {
                 progress((offset.saturating_mul(100) / size) as u8)?;
                 data.clear();
+                let mut independent = true;
                 let ticks = if offset == 0 {
                     read_box(&mut file, &mut data, b"ftyp")?;
                     read_box(&mut file, &mut data, b"moov")?;
                     scale = timing::timescale(&data).unwrap_or(scale);
-                    if video && !data.windows(8).any(|w| w == avcc) {
-                        return Err("Use an FFmpeg build with the H.264 baseline encoder.".into());
+                    match input {
+                        Input::Remux(expected) => expected.check_init(&data).ok_or(INVALID)?,
+                        Input::Encoded => {
+                            if video && !data.windows(8).any(|w| w == BASELINE) {
+                                return Err(
+                                    "Use an FFmpeg build with the H.264 baseline encoder.".into()
+                                );
+                            }
+                        }
+                        #[cfg(test)]
+                        Input::Fixture(codec) => {
+                            let avcc = match codec {
+                                "640028" => b"avcC\x01\x64\x00\x28",
+                                "4D401F" => b"avcC\x01\x4d\x40\x1f",
+                                "42C028" => BASELINE,
+                                _ => return Err(INVALID.into()),
+                            };
+                            if video && !data.windows(8).any(|w| w == avcc) {
+                                return Err(INVALID.into());
+                            }
+                        }
                     }
                     0
                 } else {
                     read_box(&mut file, &mut data, b"moof")?;
-                    let traf = child(&data[8..], b"traf").ok_or(INVALID)?;
-                    let ticks = timing::start(traf).ok_or(INVALID)?;
-                    timing = timing::tail(traf, scale);
+                    let header_end = data.len();
                     read_box(&mut file, &mut data, b"mdat")?;
+                    let moof = &data[8..header_end];
+                    let traf = child(moof, b"traf").ok_or(INVALID)?;
+                    let ticks = timing::start(traf).ok_or(INVALID)?;
+                    let payload = &data[header_end + 8..];
+                    if !matches!(input, Input::Encoded) && timing.is_some_and(|t| t.end != ticks) {
+                        return Err(INVALID.into());
+                    }
+                    timing = match input {
+                        Input::Encoded => timing::tail(traf, scale),
+                        Input::Remux(expected) => {
+                            let (tail, sync) =
+                                verify_run(moof, traf, payload, expected, &mut samples, video)
+                                    .ok_or(INVALID)?;
+                            independent = sync;
+                            Some(tail)
+                        }
+                        #[cfg(test)]
+                        Input::Fixture(_) => {
+                            independent = !video || starts_with_idr(payload).ok_or(INVALID)?;
+                            Some(timing::tail(traf, scale).ok_or(INVALID)?)
+                        }
+                    };
                     ticks
                 };
-                let part = Fragment {
-                    offset,
-                    ms: ticks.checked_mul(1000).ok_or(INVALID)? / u64::from(scale),
-                    ticks: Some(ticks),
-                    timing: None,
-                    scale: None,
-                    sha256: String::new(),
-                };
-                append(&mut parts, part, &data, timing)?;
-                if parts.len() > MAX_PARTS {
+                // A muxer may produce a dependent tail. Never advertise a
+                // seek point there. Its bytes belong to the preceding group.
+                if independent {
+                    if parts.len() >= MAX_PARTS {
+                        return Err(INVALID.into());
+                    }
+                    group = Sha256::new();
+                    parts.push(Fragment {
+                        offset,
+                        ms: ticks.checked_mul(1000).ok_or(INVALID)? / u64::from(scale),
+                        ticks: Some(ticks),
+                        timing: None,
+                        scale: None,
+                        sha256: String::new(),
+                    });
+                } else if parts.len() < 2 {
                     return Err(INVALID.into());
                 }
+                let part = parts.last_mut().ok_or(INVALID)?;
+                if offset - part.offset + data.len() as u64 > MAX_FRAGMENT {
+                    return Err(TOO_LARGE.into());
+                }
+                group.update(&data);
+                part.sha256 = hex_digest(&group.clone().finalize().into());
                 sha.update(&data);
                 offset += data.len() as u64;
+            }
+            if let Input::Remux(track) = input
+                && samples != track.count
+            {
+                return Err(INVALID.into());
             }
             if parts.len() < 2
                 || parts[1].ms != 0
                 || parts[1..].windows(2).any(|w| w[0].ms >= w[1].ms)
             {
+                if matches!(input, Input::Remux(_)) {
+                    return Err(INVALID.into());
+                }
                 return Err("The selected range has no usable samples or frames.".into());
             }
             parts[0].timing = timing;

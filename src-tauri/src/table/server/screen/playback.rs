@@ -37,6 +37,8 @@ struct Capabilities {
     video: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    avc_high40: bool,
     #[serde(default)]
     reduced_motion: bool,
 }
@@ -49,6 +51,7 @@ impl Capabilities {
             audio: self.audio && other.audio,
             video: self.video && other.video,
             avc_main31: self.avc_main31 && other.avc_main31,
+            avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,
         }
     }
@@ -58,6 +61,7 @@ impl Capabilities {
             && match mime {
                 r#"video/mp4; codecs="avc1.42C028""# => self.video,
                 r#"video/mp4; codecs="avc1.4D401F""# => self.avc_main31,
+                r#"video/mp4; codecs="avc1.640028""# => self.avc_high40,
                 _ => false,
             }
     }
@@ -67,10 +71,18 @@ impl Capabilities {
 fn a_receiver_must_advertise_the_requested_avc_profile() {
     let baseline = r#"video/mp4; codecs="avc1.42C028""#;
     let main = r#"video/mp4; codecs="avc1.4D401F""#;
+    let high = r#"video/mp4; codecs="avc1.640028""#;
     let legacy = json!({"audio": true, "video": true, "reducedMotion": false});
     let caps: Capabilities = serde_json::from_value(legacy.clone()).unwrap();
     assert_eq!(json!(caps), legacy);
     assert!(caps.supports_video(baseline));
+    assert!(!caps.supports_video(high));
+    let high_only: Capabilities =
+        serde_json::from_value(json!({"audio":true, "video":false, "avcHigh40":true})).unwrap();
+    assert!(high_only.supports_video(high));
+    assert!(!high_only.supports_video(main));
+    assert!(!high_only.supports_video(baseline));
+    assert!(!caps.common(high_only).supports_video(high));
     assert!(!caps.supports_video(main));
     let new_probe = Capabilities {
         audio: true,

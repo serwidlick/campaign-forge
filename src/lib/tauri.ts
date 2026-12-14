@@ -297,6 +297,7 @@ export interface ClipPreparationRequest {
   startMs: number;
   endMs: number;
   audioTrack: number | null;
+  allowRemux?: boolean;
 }
 
 export function prepareSceneClip(
