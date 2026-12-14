@@ -286,8 +286,89 @@ async function checkBackgroundMedia({ page, open, button }) {
   );
 }
 
+async function checkAudioWorkspace({ page, button }) {
+  const scene = page.getByRole("tab", { name: "Scene", exact: true });
+  const audio = page.getByRole("tab", { name: "Audio", exact: true });
+  const mixer = page.getByRole("tabpanel", { name: "Audio" });
+  const canvas = page.locator("[data-scene-canvas]");
+  const caption = page.getByLabel("Visible text");
+  const start = page.getByLabel("Track start");
+  const save = button("Save scene");
+  const output = page.getByRole("region", { name: "On screen" });
+
+  assert.equal(await scene.getAttribute("aria-selected"), "true");
+  assert.equal(await button("Add track").count(), 0);
+  await caption.fill("Road at dusk");
+  const width = page.getByLabel("Width %", { exact: true });
+  await width.fill("200");
+  await button("Undo").click();
+  assert.equal(await width.getAttribute("aria-invalid"), "true");
+  assert.ok(await audio.isDisabled());
+  assert.ok(await save.isDisabled());
+  await width.press("Escape");
+  await button("Redo").click();
+  const layout = await canvas.boundingBox();
+  const dock = await output.boundingBox();
+  await scene.press("ArrowRight");
+  await audio.and(page.locator(":focus")).waitFor();
+  assert.equal(await audio.getAttribute("aria-selected"), "true");
+  assert.equal(await canvas.isVisible(), false);
+  assert.equal(await caption.isVisible(), false);
+  assert.equal(await button("Add item").count(), 0);
+  assert.deepEqual(await output.boundingBox(), dock);
+  await button("Add track", mixer).click();
+  await button(/river\.mp3/).click();
+  await start.selectOption("manual");
+
+  // Both workspaces edit one draft, but selecting a channel must not clear
+  // the selected visual layer or publish either edit.
+  await audio.press("ArrowLeft");
+  await caption.waitFor();
+  assert.equal(await caption.inputValue(), "Road at dusk");
+  assert.deepEqual(await canvas.boundingBox(), layout);
+  assert.deepEqual(await output.boundingBox(), dock);
+  assert.ok(await save.isEnabled());
+  await button("Undo").click();
+  await audio.click();
+  assert.equal(await start.inputValue(), "show");
+  await button("Redo").click();
+  assert.equal(await start.inputValue(), "manual");
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "show");
+
+  // Settings must remain accessible as the sidebars collapse.
+  for (const width of [897, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await button("Mute river.mp3", mixer).click();
+    await button("Unmute river.mp3", mixer).click();
+    await start.waitFor();
+    assert.ok(await mixer.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(await save.isVisible());
+    await button("Preview for Screen 1").waitFor();
+  }
+  await button("Audition mix · this device").click();
+  await button("Stop audition · this device").waitFor();
+  await button("Library").click();
+  await audio.click();
+  await button("Audition mix · this device").waitFor();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await button("Audition mix · this device").click();
+  await button("Stop audition · this device").click();
+  await save.click();
+  await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 1);
+  const saved = await page.evaluate(() => window.lastSavedScene);
+  assert.equal(saved.version, 3);
+  assert.equal(saved.items[0].text, "Road at dusk");
+  assert.equal(saved.tracks[0].clipId, "river");
+  assert.equal(saved.tracks[0].muted, false);
+  console.log(
+    "Scene and Audio share drafts, history and screen controls across widths",
+  );
+}
+
 export async function checkSceneMedia({ page, open, button }) {
   await open(1280);
+  assert.equal(await page.getByRole("tab", { name: "Audio" }).count(), 0);
   await button("Pictures · 0").click();
   await button("Import picture").waitFor();
   assert.equal(await button("Import files").count(), 0);
@@ -295,6 +376,19 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkYouTubeImport({ page, open, button });
   await checkMediaRefresh({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
+
+  // Live drawing and pointer tools require the canvas. Entering live
+  // from the mixer must restore Scene and keep it active until Stop live.
+  await open(1280, "media");
+  const audioTab = page.getByRole("tab", { name: "Audio", exact: true });
+  await audioTab.click();
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  assert.equal(await audioTab.isDisabled(), true);
+  await page.locator("[data-scene-canvas]").waitFor();
+  await button("Stop live").click();
+  await button("Edit live").waitFor();
+  assert.ok(await audioTab.isEnabled());
 
   await open(1280, "media");
   await button("Media · 1").click();
@@ -433,17 +527,7 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(prepared.audioTrack, 1);
   assert.equal(prepared.startMs, 100);
   await button("Close").click();
-  await page.getByText("Audio & video", { exact: true }).click();
-  await button("Add track").click();
-  await button(/river\.mp3/).click();
-  await page.getByLabel("Track start").selectOption("manual");
-  await button("Undo").click();
-  assert.equal(await page.getByLabel("Track start").inputValue(), "show");
-  await button("Audition mix · this device").click();
-  await button("Stop audition · this device").first().click();
-  await button("Save scene").click();
-  await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 1);
-  assert.equal(await page.evaluate(() => window.lastSavedScene.version), 3);
+  await checkAudioWorkspace({ page, button });
   // Save mix reads the current file again and applies chosen channels only.
   await page.evaluate(() => {
     const saved = window.lastSavedScene;
@@ -485,8 +569,8 @@ export async function checkSceneMedia({ page, open, button }) {
   await page.getByRole("checkbox", { name: "river.mp3" }).check();
   await button("Apply to draft").click();
   await page.getByText(/saved scene changed.*selected scene/).waitFor();
-  const inspector = page.getByLabel("Scene inspector");
-  const trackLevel = inspector.getByRole("slider", { name: "Level" });
+  const mixer = page.getByRole("tabpanel", { name: "Audio" });
+  const trackLevel = mixer.getByRole("slider", { name: "Level · river.mp3" });
   assert.equal(await trackLevel.inputValue(), "80");
   await page.evaluate(() => {
     window.lastSavedScene.revision =
@@ -496,7 +580,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await page.getByText(/Applied to Prepare/).waitFor();
   assert.equal(await trackLevel.inputValue(), "35");
   assert.equal(
-    await inspector.getByRole("slider", { name: "Master" }).inputValue(),
+    await mixer.getByRole("slider", { name: "Master" }).inputValue(),
     "100",
   );
   assert.equal(
@@ -506,6 +590,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Undo").click();
   assert.equal(await trackLevel.inputValue(), "80");
   await page.evaluate(() => window.controller.poll());
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
   await page.getByText("Scene actions", { exact: true }).click();
   await button("Duplicate scene").click();
   await page.waitForFunction(() =>
@@ -526,6 +611,7 @@ export async function checkSceneMedia({ page, open, button }) {
   const background = canvas.getByRole("button", { name: "coast.mp4" });
   await background.waitFor();
   const player = canvas.getByLabel("Poster for coast.mp4");
+  const inspector = page.getByLabel("Scene inspector");
   assert.equal(await player.evaluate((el) => el.paused && el.muted), true);
   assert.equal(
     await inspector.getByLabel("Include soundtrack").isChecked(),
@@ -535,12 +621,33 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Use as poster").click();
   await background.press("Alt+ArrowLeft");
   assert.equal(await page.getByLabel("Width %").inputValue(), "99");
+  await button("Edit soundtrack").click();
+  await mixer.waitFor();
+  assert.equal(await page.getByLabel("Video timeline").isVisible(), false);
+  const soundtrack = mixer.getByRole("slider", { name: "Level · coast.mp4" });
+  await soundtrack.fill("47");
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
+  const orientation = page.getByLabel("Canvas orientation");
+  await orientation.selectOption("portrait");
+  await audioTab.click();
+  const poster = await button("Edit video background").boundingBox();
+  assert.ok(Math.abs(poster.width / poster.height - 9 / 16) < 0.01);
+  const preview = mixer.locator("video");
+  await preview.waitFor();
+  await page.setViewportSize({ width: 390, height: 820 });
+  await preview.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await preview.waitFor();
+  await button("Edit video background").click();
+  await orientation.selectOption("landscape");
+  await inspector.getByLabel("Video timeline").waitFor();
+  assert.equal(await page.getByLabel("Width %").inputValue(), "99");
   await button("Save scene").click();
   await page.waitForFunction(() => window.lastSavedScene?.name === "Harbour");
-  assert.deepEqual(
-    await page.evaluate(() => window.lastSavedScene.tracks[0].video.rect),
-    [0, 0, 0.99, 1],
-  );
+  const tracks = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.equal(tracks.length, 1, "The soundtrack belongs to the video");
+  assert.equal(tracks[0].level, 0.47);
+  assert.deepEqual(tracks[0].video.rect, [0, 0, 0.99, 1]);
   assert.equal(
     await page.evaluate(() => window.lastSavedScene.items.length),
     0,
@@ -602,7 +709,7 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(
     await page.evaluate(() =>
       window.actions.some((cmd) =>
-        ["show", "updateLive", "testSound"].includes(cmd.action),
+        ["show", "updateLive", "testSound", "playback"].includes(cmd.action),
       ),
     ),
     false,
@@ -728,6 +835,38 @@ async function checkNowPlaying({ page, open, button }) {
   );
 
   await button("Run session").click();
+  const live = page.getByRole("group", { name: "Live mix" });
+  await button("The inn · Screen 1", live).click();
+  assert.equal(
+    await selection.locator(":checked").innerText(),
+    "The inn · Screen 1",
+  );
+  await button("Close", panel).click();
+  const master = live.getByRole("slider", { name: "Live master" });
+  assert.equal(await master.inputValue(), "50");
+  await master.press("ArrowRight");
+  const changed = await command();
+  assert.equal(changed.playback.op, "level");
+  assert.equal(changed.playback.value, 0.51);
+  assert.equal(changed.target, 1);
+  // The last receipt still names Screen 1 during selection. Do not let a
+  // quick adjustment go to that speaker while Screen 2 is being confirmed.
+  await page.evaluate(() => {
+    window.delaySwitch = true;
+    const { state, select } = window.controller;
+    void select(state.getState().status, 2);
+  });
+  await button("Switching screens…", live).waitFor();
+  assert.equal(await master.count(), 0);
+  assert.equal(await button("Duck music", live).count(), 0);
+  assert.ok(await button("Stop all audio", live).isEnabled());
+  await page.evaluate(() => window.finishSwitch());
+  await button("The inn · Screen 2", live).waitFor();
+  await page.evaluate(() => {
+    const { state, select } = window.controller;
+    return select(state.getState().status, 1);
+  });
+  await master.waitFor();
   await page.evaluate(() => {
     const state = window.controller.state;
     const { status } = state.getState();
@@ -756,6 +895,31 @@ async function checkNowPlaying({ page, open, button }) {
     .waitFor();
   assert.equal(await page.getByText("Hill road · Saved").count(), 2);
   assert.equal(await button("Edit live").count(), 0);
+  // A staged or buffering cue must never retarget the running mix.
+  await button("Duck music", live).click();
+  const running = await command();
+  assert.equal(running.target, 1);
+  assert.equal(running.playback.id, "shared");
+  assert.equal(running.playback.op, "duck");
+  // Simulate another GM having already changed the same mix.
+  await page.evaluate(() => {
+    const { state } = window.controller;
+    const status = structuredClone(state.getState().status);
+    status.screens[0].playback.seq--;
+    state.setState({ status });
+  });
+  await button("Duck music", live).click();
+  await live.getByRole("alert").filter({ hasText: "Stale command" }).waitFor();
+  await button("Stop all audio", live).click({ trial: true });
+  await page.setViewportSize({ width: 390, height: 820 });
+  assert.ok(await live.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await button("Stop all audio", live).click();
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((a) => a.action === "stopAudio").length,
+    ),
+    2,
+  );
   console.log(
     "Run session separates the next media cue from the confirmed picture",
   );

@@ -7,17 +7,19 @@ export function MixerRange({
   change,
   finish,
   pan = false,
+  hideLabel = false,
 }: {
   label: string;
   value: number;
   change: (level: number) => void;
   finish: () => void;
   pan?: boolean;
+  hideLabel?: boolean;
 }) {
   const percent = Math.round(value * 100);
   return (
     <label className="flex items-center gap-2">
-      <span className="shrink-0">{label}</span>
+      {!hideLabel && <span className="shrink-0">{label}</span>}
       <input
         type="range"
         aria-label={label}
@@ -29,6 +31,7 @@ export function MixerRange({
         onChange={(e) => change(e.currentTarget.valueAsNumber / 100)}
         onBlur={finish}
         onPointerUp={finish}
+        onPointerCancel={finish}
       />
       <span className="w-10 text-right tabular-nums text-ink-300">
         {pan

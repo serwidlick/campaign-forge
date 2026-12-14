@@ -54,6 +54,41 @@ export function Slider({
   );
 }
 
+/** The session strip and full mixer use the same ordered playback commands. */
+export function MasterControls({
+  mix,
+  send,
+  inline = false,
+}: {
+  mix: Playback;
+  send: Send;
+  inline?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <div
+        className={
+          inline ? "hidden w-52 @min-[31rem]:flex" : "flex min-w-0 flex-1"
+        }
+      >
+        <Slider
+          label={inline ? "Live master" : "Master"}
+          value={100 * mix.master}
+          commit={(v) => send({ op: "level", value: v / 100 })}
+        />
+      </div>
+      <Button
+        size="sm"
+        variant={mix.duck ? "primary" : "ghost"}
+        aria-pressed={mix.duck}
+        onClick={() => send({ op: "duck", muted: !mix.duck })}
+      >
+        Duck music
+      </Button>
+    </div>
+  );
+}
+
 export function PlaybackMixer({
   mixes,
   send,
@@ -79,10 +114,10 @@ export function PlaybackMixer({
     paused || interrupted || (stopped && kind !== "video");
   const total = Math.min(...mixes.map((m) => m.seekMaxMs));
   const flag = (
-    op: "mute" | "solo" | "duck",
+    op: "mute" | "solo",
     label: string,
     active: boolean,
-    trackId?: string,
+    trackId: string,
   ) => (
     <Button
       size="sm"
@@ -144,7 +179,6 @@ export function PlaybackMixer({
                 Resume audio
               </Button>
             )}
-            {!!speakers.length && flag("duck", "Duck music", mix.duck)}
           </>
         )}
         <Button
@@ -166,13 +200,7 @@ export function PlaybackMixer({
             unit=" s"
             commit={(s) => send({ op: "seek", value: Math.round(s * 1000) })}
           />
-          {!!speakers.length && (
-            <Slider
-              label="Master"
-              value={100 * mix.master}
-              commit={(v) => send({ op: "level", value: v / 100 })}
-            />
-          )}
+          {speakers[0] && <MasterControls mix={speakers[0]} send={send} />}
           {!!cues.length && (
             <div className="flex flex-wrap gap-2">
               {cues.map((t, i) => (

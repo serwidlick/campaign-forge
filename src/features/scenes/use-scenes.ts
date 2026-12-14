@@ -112,9 +112,11 @@ export function useScenes(
   const [draft, setDraft] = useState(() =>
     initial ? openDraft(initial, null) : openDraft(newScene()),
   );
+  // Track selection must not disturb a canvas selection or its map history.
   const [selected, setSelected] = useState(
-    initial?.items[0]?.id ?? initial?.tracks?.[0]?.id,
+    initial?.items[0]?.id ?? initial?.tracks?.find((t) => t.video)?.id,
   );
+  const [trackId, setTrackId] = useState<string>();
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false);
   const request = useRef(0);
@@ -237,7 +239,8 @@ export function useScenes(
   ) {
     setInvalid(false);
     setDraft(openDraft(next, mode === "saved" ? next : null));
-    setSelected(next.items[0]?.id ?? next.tracks?.[0]?.id);
+    setSelected(next.items[0]?.id ?? next.tracks?.find((t) => t.video)?.id);
+    setTrackId(undefined);
     // The screen receipt and controller identify the exact host response,
     // even when the editor can use a newer, otherwise identical disk copy.
     confirm(mode === "live" ? source : null, proof);
@@ -267,8 +270,10 @@ export function useScenes(
             updated.items[scene.items.findIndex((item) => item.id === selected)]
               ?.id ??
             updated.items[0]?.id ??
-            updated.tracks?.[0]?.id,
+            updated.tracks?.find((t) => t.video)?.id,
         );
+        const trackIndex = scene.tracks?.findIndex((t) => t.id === trackId);
+        setTrackId(updated.tracks?.[trackIndex ?? -1]?.id);
         if (updated.id !== scene.id) {
           confirm(null);
           setLiveOrigin(null);
@@ -628,12 +633,14 @@ export function useScenes(
     );
     if (
       restored ||
-      restoredTrack ||
+      restoredTrack?.video ||
       (!next.scene.items.some((i) => i.id === selected) &&
         !next.scene.tracks?.some((t) => t.id === selected))
     )
-      setSelected(restored?.id ?? restoredTrack?.id);
-    setInvalid(false);
+      setSelected(
+        restored?.id ?? (restoredTrack?.video ? restoredTrack.id : undefined),
+      );
+    if (restoredTrack && !restoredTrack.video) setTrackId(restoredTrack.id);
     setDraft(next);
   }
 
@@ -642,6 +649,14 @@ export function useScenes(
     saved,
     scene,
     selected,
+    track:
+      scene.tracks?.find((t) => t.id === trackId) ??
+      scene.tracks?.find((t) => !t.video) ??
+      scene.tracks?.[0],
+    selectTrack: (id: string) => {
+      endBurst();
+      setTrackId(id);
+    },
     setSelected: (id?: string) => {
       if (selected !== id) {
         endBurst();

@@ -186,6 +186,10 @@ export function mixMatches(
   );
 }
 
+export function mixChannelLocked(scene: Scene, id: string) {
+  return !!scene.tracks?.find((t) => t.id === id)?.video?.locked;
+}
+
 export function mixDefaults(
   scene: Scene,
   disk: Scene | undefined,
@@ -196,7 +200,9 @@ export function mixDefaults(
     !mixMatches(scene, disk, live) ||
     !channels.length ||
     !channels.every(
-      (id) => id === "master" || live.tracks.some((t) => t.id === id),
+      (id) =>
+        id === "master" ||
+        (live.tracks.some((t) => t.id === id) && !mixChannelLocked(scene, id)),
     )
   )
     return;
