@@ -1,10 +1,17 @@
-import { Suspense, use, useState, type ComponentType } from "react";
+import {
+  Suspense,
+  use,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { Button } from "./Button";
 
 // Load only when opened. A GM on the LAN can retry a failed import without
 // reloading the workspace or discarding edits in another pane.
 export function deferredPanel<Props extends object>(
   load: () => Promise<ComponentType<Props>>,
+  renderExit?: (props: Props) => ReactNode,
 ) {
   let pending: Promise<ComponentType<Props> | null> | undefined;
   function start() {
@@ -13,6 +20,26 @@ export function deferredPanel<Props extends object>(
       console.error("Could not load panel", error);
       return null;
     }));
+  }
+
+  function Placeholder({ props, retry }: { props: Props; retry?: () => void }) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 p-4 text-sm">
+        {renderExit?.(props)}
+        {retry ? (
+          <>
+            <span role="alert">Couldn’t load this view.</span>
+            <Button size="sm" onClick={retry}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          <span role="status" className="text-ink-400">
+            Loading…
+          </span>
+        )}
+      </div>
+    );
   }
 
   function Content({
@@ -26,26 +53,13 @@ export function deferredPanel<Props extends object>(
   }) {
     const Panel = use(request);
     if (Panel) return <Panel {...props} />;
-    return (
-      <div role="alert" className="p-4 text-sm">
-        Couldn’t load this view.{" "}
-        <Button size="sm" onClick={retry}>
-          Try again
-        </Button>
-      </div>
-    );
+    return <Placeholder props={props} retry={retry} />;
   }
 
   return function DeferredPanel(props: Props) {
     const [request, setRequest] = useState(start);
     return (
-      <Suspense
-        fallback={
-          <div role="status" className="p-4 text-sm text-ink-400">
-            Loading…
-          </div>
-        }
-      >
+      <Suspense fallback={<Placeholder props={props} />}>
         <Content
           request={request}
           props={props}

@@ -59,6 +59,7 @@ export function audition(
     for (const { player } of nodes.values()) {
       player.onended = null;
       player.onerror = null;
+      player.ondurationchange = null;
       player.pause();
       player.removeAttribute("src");
       player.load();
@@ -70,22 +71,24 @@ export function audition(
     stop();
     finish("Could not play this mix locally. Check the playback copies.");
   }
+  function defer(delayMs: number, run: () => void) {
+    if (!active) return;
+    if (delayMs <= 0) return run();
+    const timer = window.setTimeout(() => {
+      timers.delete(timer);
+      if (active) run();
+    }, Math.ceil(delayMs));
+    timers.add(timer);
+  }
   function schedule(track: SceneTrack) {
-    const start = () => {
-      if (!active) return;
+    defer(solo ? 0 : track.delayMs, () => {
       const player = nodes.get(track.id)!.player;
       if (player.ended) {
         player.currentTime = 0;
         update();
       }
       void player.play().catch(fail);
-    };
-    if (!track.delayMs || solo) return start();
-    const timer = window.setTimeout(() => {
-      timers.delete(timer);
-      start();
-    }, track.delayMs);
-    timers.add(timer);
+    });
   }
   function update() {
     for (const t of mix.tracks ?? []) {
@@ -94,7 +97,12 @@ export function audition(
       const { player, volume, balance } = node;
       const time = player.currentTime * 1000;
       const gain = node.gain.sample(t, time);
-      if (t.loop && t.loopEndMs != null && time >= t.loopEndMs) {
+      if (
+        t.loop &&
+        !player.ended &&
+        t.loopEndMs != null &&
+        time >= t.loopEndMs
+      ) {
         const start = t.loopStartMs ?? 0;
         node.gain.restart(time, start);
         player.currentTime = start / 1000;
@@ -112,9 +120,20 @@ export function audition(
     for (const t of scene.tracks ?? []) {
       const cut = trackCut(t, library);
       if (!cut) throw Error("Unavailable copy");
+      const durationMs = cut.endMs - cut.startMs;
+      const rate = t.video?.rate ?? 1;
       const player = new Audio();
       player.crossOrigin = "anonymous";
       player.disableRemotePlayback = true;
+      // Native looping suppresses ended. Only use it when the decoder
+      // covers the whole cut, including any silent tail of a movie.
+      if (t.loop && !t.loopStartMs && !t.loopEndMs) {
+        player.ondurationchange = () => {
+          player.loop =
+            Number.isFinite(player.duration) &&
+            player.duration * 1000 >= durationMs;
+        };
+      }
       player.src = sceneCutUrl(
         campaignId,
         t.clipId,
@@ -122,12 +141,11 @@ export function audition(
         cut.revision,
         "audio",
       );
-      player.playbackRate = t.video?.rate ?? 1;
-      player.loop = t.loop && !t.loopStartMs && !t.loopEndMs;
+      player.playbackRate = rate;
       const balance = context.createStereoPanner();
       const volume = context.createGain();
       volume.gain.value = 0;
-      const gain = auditionGain(cut.endMs - cut.startMs);
+      const gain = auditionGain(durationMs);
       nodes.set(t.id, { player, balance, volume, gain });
       context
         .createMediaElementSource(player)
@@ -136,23 +154,31 @@ export function audition(
         .connect(context.destination);
       player.onerror = fail;
       const index = playlist.indexOf(t);
-      player.onended = () => {
-        if (!active) return;
+      const endMs = t.loop ? (t.loopEndMs ?? durationMs) : durationMs;
+      const startMs = t.loopStartMs ?? 0;
+      function advance(playedMs: number) {
         if (index >= 0) {
           const next =
             playlist[index + 1] ??
             (scene.audioMode === "repeatPlaylist" ? playlist[0] : undefined);
           if (next) return schedule(next);
         }
-        if (t.loop) {
-          const start = t.loopStartMs ?? 0;
-          gain.restart(player.currentTime * 1000, start);
-          player.currentTime = start / 1000;
+        // A loop wholly inside the silent tail has no more audio to play.
+        if (t.loop && startMs < playedMs) {
+          gain.restart(Math.max(playedMs, endMs), startMs);
+          player.currentTime = startMs / 1000;
+          update();
           void player.play().catch(fail);
         } else if (--remaining === 0) {
           stop();
           finish();
         }
+      }
+      player.onended = () => {
+        // The host advances loops and playlist slots on the authored cut
+        // clock. Start the silent remainder only after decoding has ended.
+        const playedMs = Math.round(player.currentTime * 1000);
+        defer((endMs - playedMs) / rate, () => advance(playedMs));
       };
       // Count the entire playlist as one source. Only the end of the
       // previous entry starts the next, even if a decoder was slow.

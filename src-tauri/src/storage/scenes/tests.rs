@@ -468,6 +468,39 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
 }
 
 #[test]
+fn layout_scan_recovers_a_restore_already_coalesced_by_the_watcher() {
+    let (_dir, state, root) = setup();
+    let saved = save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let original = fs::read(&path).unwrap();
+    let other = save_scene(&state, &draft()).unwrap();
+    let unchanged = find(&root, other["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap()
+        .path;
+
+    // Interleave the watcher and the list at the end of the unlocked scan.
+    // No second watcher event is coming for the restored file.
+    fs::remove_file(&path).unwrap();
+    let first = LayoutScan::read(&state, &root).unwrap();
+    let second = LayoutScan::read(&state, &root).unwrap();
+    assert!(!first.entries.contains_key(&path));
+    fs::write(&path, original).unwrap();
+    assert!(
+        state
+            .apply_disk_changes(std::slice::from_ref(&path))
+            .unwrap()
+            .is_empty()
+    );
+    for scan in [first, second] {
+        let current = scan.finish(&state, &root).unwrap();
+        assert_eq!(json!(current[&path].as_ref().unwrap()), saved);
+        assert_eq!(json!(current[&unchanged].as_ref().unwrap()), other);
+    }
+    assert!(state.apply_disk_changes(&[unchanged]).unwrap().is_empty());
+}
+
+#[test]
 fn restoring_identical_scene_bytes_after_a_list_observed_a_gap_notifies_the_editor() {
     let (_dir, state, root) = setup();
     save_scene(&state, &draft()).unwrap();

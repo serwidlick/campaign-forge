@@ -19,7 +19,7 @@ use references::check_clip_references;
 mod tests;
 mod trash;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -729,6 +729,78 @@ fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Res
     serde_json::to_value(scene).map_err(error)
 }
 
+// Keep failures by path until we know which observations are still current.
+// A partial sync write can leave a transient warning or even a duplicate ID.
+type LayoutEntries = BTreeMap<PathBuf, Result<Scene, String>>;
+
+fn read_layouts(root: &Path, include: impl Fn(&Path) -> bool) -> Result<LayoutEntries, String> {
+    let mut entries = LayoutEntries::new();
+    for path in files(root, SCENES)? {
+        if include(&path)
+            && let Some(entry) = layout(path.clone(), None).transpose()
+        {
+            entries.insert(path, entry.map(|layout| layout.scene));
+        }
+    }
+    Ok(entries)
+}
+
+struct LayoutScan {
+    entries: LayoutEntries,
+    saved: HashMap<PathBuf, String>,
+}
+
+impl LayoutScan {
+    fn read(state: &AppState, root: &Path) -> Result<Self, String> {
+        // Each scan needs its own snapshot. Another GM's concurrent scan
+        // may retire a saved revision before this one finishes reading.
+        let layouts = root.join(SCENES);
+        let mut saved = HashMap::new();
+        if let Some(open) = state.lock().map_err(error)?.as_ref()
+            && open.root == root
+        {
+            for (path, revision) in &open.seen {
+                if path.parent() == Some(&layouts) {
+                    saved.insert(path.clone(), revision.clone());
+                }
+            }
+        }
+        let entries = read_layouts(root, |_| true)?;
+        Ok(Self { entries, saved })
+    }
+
+    fn finish(mut self, state: &AppState, root: &Path) -> Result<LayoutEntries, String> {
+        self.saved.retain(|path, revision| {
+            self.entries
+                .get(path)
+                .and_then(|entry| entry.as_ref().ok())
+                .and_then(|scene| scene.revision.as_ref())
+                != Some(revision)
+        });
+        if self.saved.is_empty() {
+            return Ok(self.entries);
+        }
+        // The watcher may already have skipped a byte-identical restore.
+        // Retire only the mismatched hints before rereading those paths.
+        // Later restores will notify, and a newer save keeps its own hint.
+        if let Some(open) = state.lock().map_err(error)?.as_mut()
+            && open.root == root
+        {
+            for (path, revision) in &self.saved {
+                if open.seen.get(path) == Some(revision) {
+                    open.seen.remove(path);
+                }
+            }
+        }
+        for path in self.saved.keys() {
+            self.entries.remove(path);
+        }
+        self.entries
+            .extend(read_layouts(root, |path| self.saved.contains_key(path))?);
+        Ok(self.entries)
+    }
+}
+
 fn list(
     state: &AppState,
     local: bool,
@@ -740,41 +812,26 @@ fn list(
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
-    let mut observed = HashMap::new();
-    for path in files(root, SCENES)? {
-        match layout(path.clone(), None) {
-            Ok(Some(entry)) => {
-                if let Some(revision) = &entry.scene.revision {
-                    observed.insert(path, revision.clone());
-                }
-                if !ids.insert(entry.scene.id.clone()) {
+    let scan = LayoutScan::read(state, root)?;
+    for (path, entry) in scan.finish(state, root)? {
+        match entry {
+            Ok(scene) => {
+                if !ids.insert(scene.id.clone()) {
                     return Err(
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
                     );
                 }
-                if !editor.can_open(&entry.scene) {
+                if !editor.can_open(&scene) {
                     warnings.push("A scene needs a newer version of Campaign Forge.".to_string());
                 } else {
-                    scenes.push(entry.scene);
+                    scenes.push(scene);
                 }
             }
-            Ok(None) => continue,
             Err(e) => warnings.push(format!(
                 "{}: {e}",
                 path.file_name().unwrap_or_default().to_string_lossy()
             )),
         }
-    }
-    // Sync can move a file away and restore the same bytes during one
-    // watcher batch. Once a list has observed the gap or an intermediate
-    // edit, the restore must no longer look like our own write.
-    let layouts = root.join(SCENES);
-    if let Some(open) = state.lock().map_err(error)?.as_mut()
-        && open.root == root
-    {
-        open.seen.retain(|path, revision| {
-            path.parent() != Some(&layouts) || observed.get(path) == Some(revision)
-        });
     }
     scenes.sort_by(|a, b| {
         a.order

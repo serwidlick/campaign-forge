@@ -13,6 +13,9 @@ export default defineConfig(() => ({
   // Keep the editor engine in its own cacheable chunk, loaded with the
   // Markdown editor. It is independent of our campaign-specific panels.
   build: {
+    // A failed CSS preload can stay marked as loaded on a JS retry. Ship
+    // the map and ping styles with the shell, keeping panel code on demand.
+    cssCodeSplit: false,
     rolldownOptions: {
       output: {
         codeSplitting: {

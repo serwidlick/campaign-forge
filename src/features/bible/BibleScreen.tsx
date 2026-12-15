@@ -92,8 +92,13 @@ const AgentPane = deferredPanel(() =>
 const GraphPanel = deferredPanel(() =>
   import("@/features/graph/GraphPanel").then((m) => m.GraphPanel),
 );
-const PlayerScreen = deferredPanel(() =>
-  import("@/features/player/PlayerScreen").then((m) => m.PlayerScreen),
+const PlayerScreen = deferredPanel(
+  () => import("@/features/player/PlayerScreen").then((m) => m.PlayerScreen),
+  ({ onExit, exitLabel }) => (
+    <Button size="sm" variant="ghost" onClick={onExit}>
+      <ChevronLeft size={14} /> {exitLabel}
+    </Button>
+  ),
 );
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
