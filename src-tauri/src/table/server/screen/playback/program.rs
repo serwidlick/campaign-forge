@@ -36,7 +36,6 @@ impl Voice {
         // Choose once before routing, never per receiver or manifest poll.
         // effective_track turns off looping outside a Together group.
         let gap_seed = (t.group_id.is_some()
-            && matches!(t.kind.as_str(), "ambience" | "effect")
             && t.r#loop
             && t.loop_gap_ms.is_some()
             && t.loop_start_ms.unwrap_or(0) == 0
@@ -68,7 +67,7 @@ impl Voice {
             .map(|g| g.level)
             .or_else(|| program.groups.get(&t.kind).copied())
             .unwrap_or(1.);
-        let lower = program.duck && t.kind == "music";
+        let lower = program.duck && t.lowers_during_cues();
         let level = t.level * group_level * if lower { 0.22 } else { 1. };
         let mut wire = json!({
             "id":self.id,"kind":channel,"mime":self.stream.mime,"durationMs":self.stream.duration_ms,
@@ -76,7 +75,7 @@ impl Voice {
             "loop":t.r#loop,"manual":t.manual,
             "fadeInMs":t.fade_in_ms,"fadeOutMs":t.fade_out_ms,"delayMs":t.delay_ms,
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
-            "rate":t.video.as_ref().map_or(1.,|v|v.rate),
+            "rate":t.video.as_ref().map_or(1.,|v|v.rate),"lowerDuringCues":t.lowers_during_cues(),
         });
         if let Some(playlist) = self.playlist {
             if playlist.repeat {
@@ -245,7 +244,7 @@ impl Program {
                     "id": t.id, "clipId": t.clip_id, "cutId": t.cut_id,
                     "name": t.name, "kind": t.kind, "level": t.level, "muted": t.muted,
                     "hasAudio": audio.is_some(), "solo": audio.is_some_and(|a| a.solo),
-                    "pan": t.pan, "manual": t.manual,
+                    "pan": t.pan, "manual": t.manual, "lowerDuringCues": t.lowers_during_cues(),
                     "durationMs": v.stream.duration_ms,
                     "fadeInMs": t.fade_in_ms, "fadeOutMs": t.fade_out_ms
                 });

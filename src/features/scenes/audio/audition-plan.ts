@@ -14,6 +14,7 @@ export function supportsTurnCue(scene: Scene) {
 
 // Moving a recording changes how it starts, without overwriting its defaults.
 // Linked video soundtracks and ungrouped scenes still follow their own flags.
+// An ungrouped effect from before Track start existed stays on the soundboard.
 export function trackStart(
   scene: Scene,
   track: SceneTrack,
@@ -69,7 +70,6 @@ export function auditionMix(scene: Scene, trackId?: string) {
     const spaced =
       loop &&
       group?.mode === "together" &&
-      (track.kind === "ambience" || track.kind === "effect") &&
       !track.loopStartMs &&
       track.loopEndMs == null;
     return [

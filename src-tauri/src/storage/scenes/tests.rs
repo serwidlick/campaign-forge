@@ -193,6 +193,41 @@ fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
 }
 
 #[test]
+fn loop_pauses_and_lowering_during_cues_are_track_settings_for_any_recording() {
+    let (_dir, state, root) = setup();
+    let save = |scene: &Value| {
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":4,"audioGroups":true,"scene":scene}),
+        )
+    };
+    let mut scene = mixed_draft();
+    let group = Uuid::new_v4().to_string();
+    scene["version"] = json!(4);
+    scene["audioGroups"] = json!([{"id":group,"name":"Weather","mode":"together"}]);
+    let track = &mut scene["tracks"][0];
+    track["kind"] = json!("music");
+    track["groupId"] = json!(group);
+    track["loopStartMs"] = Value::Null;
+    track["loopEndMs"] = Value::Null;
+    track["loopGapMs"] = json!([2000, 5000]);
+    let mut saved = save(&scene).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
+    // An unset choice is not written and keeps the old rule: music is lowered.
+    assert!(entry.header["tracks"][0].get("lowerDuringCues").is_none());
+    assert!(entry.scene.tracks[0].lowers_during_cues());
+    saved["tracks"][0]["lowerDuringCues"] = json!(false);
+    saved["tracks"][1]["lowerDuringCues"] = json!(true);
+    save(&saved).unwrap();
+    let entry = layout(path, None).unwrap().unwrap();
+    assert_eq!(entry.header["tracks"][0]["lowerDuringCues"], false);
+    assert!(!entry.scene.tracks[0].lowers_during_cues());
+    assert!(entry.scene.tracks[1].lowers_during_cues());
+}
+
+#[test]
 fn audio_playlists_round_trip_without_losing_track_defaults_or_allowing_a_legacy_overwrite() {
     let (_dir, state, root) = setup();
     let call = |mut input: Value, capable: bool| {

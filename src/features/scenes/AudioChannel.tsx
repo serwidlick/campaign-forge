@@ -1,40 +1,32 @@
 import {
-  Bell,
-  Film,
   GripVertical,
   Headphones,
   Lock,
-  Mic,
-  Music2,
   Repeat2,
   Square,
+  Trash2,
   Volume2,
   VolumeX,
-  Waves,
 } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { trackStart } from "./audio/audition-plan";
 import type { useTrackReorder } from "./audio/use-track-reorder";
 import { PlaylistPosition } from "./AudioPlayback";
 import { channelLabel } from "./channel-label";
-import { clock, kinds, trackCut, withTrack } from "./media-model";
+import { clock, trackCut, withTrack } from "./media-model";
 import type { AudioGroup, SceneTrack } from "./model";
 import { icon } from "./scene-style";
 import { MixerRange } from "./track-controls";
 import type { TrackProps } from "./TrackInspector";
 import type { useAudition } from "./use-audition";
 
-const channels = {
-  music: [Music2, "bg-ember-500/15 text-ember-300"],
-  ambience: [Waves, "bg-teal-400/15 text-teal-300"],
-  video: [Film, "bg-sky-400/15 text-sky-300"],
-  dialogue: [Mic, "bg-violet-400/15 text-violet-300"],
-  effect: [Bell, "bg-amber-400/15 text-amber-300"],
-} as const;
+const seconds = (ms: number) => +(ms / 1000).toFixed(1);
 
 export function AudioChannel({
   editor,
   track,
   inspect,
+  remove,
   preview,
   order,
   group,
@@ -44,6 +36,7 @@ export function AudioChannel({
   editor: TrackProps["editor"];
   track: SceneTrack;
   inspect: () => void;
+  remove: () => void;
   order?: SceneTrack[];
   group?: AudioGroup;
   reorder: Pick<
@@ -56,7 +49,6 @@ export function AudioChannel({
   const cut = trackCut(track, library);
   const position = (order?.indexOf(track) ?? -1) + 1;
   const queued = position > 0 && (!group || group.mode === "playlist");
-  const [Glyph, colour] = channels[track.kind];
   const status = track.video?.hidden
     ? "Hidden"
     : track.video && !track.video.audio
@@ -71,23 +63,51 @@ export function AudioChannel({
     (playing ? "Stop audition · " : "Audition track · ") +
     name +
     " · this device";
-  const trigger =
-    !group && track.kind === "effect"
-      ? "Soundboard"
-      : {
-          show: "On show",
-          turn: "Public turn change",
-          manual: group ? "Manual cue" : "Manual",
-        }[trackStart(scene, track)];
+  const start = trackStart(scene, track);
+  const gap = track.loop ? track.loopGapMs : undefined;
+  // One short line. A group already says how its tracks play, so a grouped
+  // row only mentions what differs from that.
+  const notes: { id: string; text: ReactNode }[] = [];
+  const note = (id: string, text: ReactNode) => notes.push({ id, text });
+  if (track.video) note("type", "Video sound");
+  note(
+    "length",
+    cut ? (
+      <span className="tabular-nums">{clock(cut.endMs - cut.startMs)}</span>
+    ) : (
+      <span className="text-amber-200">Check copy</span>
+    ),
+  );
+  if (queued && track.muted)
+    note("muted", <span className="text-amber-200">Muted, time reserved</span>);
+  if (!status && !queued) {
+    if (!group) note("start", start === "show" ? "On show" : "Manual");
+    else if (group.mode === "cues") {
+      if (start !== "manual")
+        note("start", start === "show" ? "On show" : "Turn change");
+    } else if (!track.loop) note("start", "Plays once");
+    else if (gap)
+      note(
+        "gap",
+        "every " +
+          (gap[0] === gap[1]
+            ? seconds(gap[0])
+            : seconds(gap[0]) + "–" + seconds(gap[1])) +
+          " s",
+      );
+  }
   return (
     <div
       data-sort-row={track.video ? undefined : track.id}
       data-dragging={reorder.moving === track.id || undefined}
       className={
-        "relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border p-2 data-dragging:opacity-50 @min-[30rem]/mixer:gap-x-3 @min-[30rem]/mixer:px-3 " +
-        (selected
-          ? "border-ember-400/70 bg-ember-500/10"
-          : "border-ink-800 bg-ink-900 hover:border-ink-600")
+        "relative flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border px-2 py-0.5 " +
+        // The row has been lifted: leave an empty slot where it was.
+        (reorder.moving === track.id
+          ? "border-dashed border-ink-600 *:invisible"
+          : selected
+            ? "border-ember-400/70 bg-ember-500/10"
+            : "border-ink-800 bg-ink-900 hover:border-ink-600")
       }
     >
       {edge && (
@@ -95,7 +115,7 @@ export function AudioChannel({
           aria-hidden="true"
           className={
             "pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-ember-400 " +
-            (edge === "before" ? "-top-1.5" : "-bottom-1.5")
+            (edge === "before" ? "-top-1" : "-bottom-1")
           }
         />
       )}
@@ -114,19 +134,17 @@ export function AudioChannel({
           onKeyDown={(event) => reorder.keyDown(event, track)}
           className={
             icon +
-            " -mx-1 h-9 w-6 touch-none cursor-grab select-none text-ink-400 active:cursor-grabbing"
+            " -mx-1 h-7 w-5 touch-none cursor-grab select-none text-ink-400 active:cursor-grabbing"
           }
         >
-          <GripVertical size={16} className="shrink-0" />
+          <GripVertical size={15} className="shrink-0" />
         </button>
       )}
-      {order && position > 0 && (queued || order.length > 1) && (
+      {order && queued && (
         <PlaylistPosition
-          editor={editor}
           track={track}
           position={position}
           total={order.length}
-          numbered={queued}
         />
       )}
       {!status && (
@@ -143,12 +161,9 @@ export function AudioChannel({
           }
           disabled={!preview.available || !cut || track.muted}
           onClick={() => (playing ? preview.stop() : preview.start(track))}
-          className={
-            icon +
-            " size-8 border border-ink-700 aria-pressed:border-ember-400/60"
-          }
+          className={icon + " size-7 aria-pressed:text-ember-300"}
         >
-          {playing ? <Square size={14} /> : <Headphones size={15} />}
+          {playing ? <Square size={13} /> : <Headphones size={14} />}
         </button>
       )}
       <button
@@ -157,44 +172,22 @@ export function AudioChannel({
         aria-label={name}
         data-sort-mouse={(!track.video && !reorder.disabled) || undefined}
         onClick={inspect}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded text-left data-sort-mouse:cursor-grab data-sort-mouse:select-none"
+        className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded text-left data-sort-mouse:cursor-grab data-sort-mouse:select-none"
       >
-        {!position && (
-          <span
-            className={
-              "hidden size-8 shrink-0 items-center justify-center rounded-md @min-[32rem]/mixer:flex " +
-              colour
-            }
-          >
-            <Glyph size={17} />
-          </span>
-        )}
-        <span className="min-w-0 space-y-0.5">
-          <span className="block truncate text-sm font-medium" title={name}>
-            {name}
-          </span>
-          <span className="flex flex-wrap items-center gap-x-1 text-[11px] text-ink-300">
-            {track.video?.locked && <Lock size={11} aria-label="Locked" />}
-            {track.video ? "Video sound" : kinds[track.kind]}
-            {cut ? (
-              <span className="tabular-nums">
-                · {clock(cut.endMs - cut.startMs)}
-              </span>
-            ) : (
-              <span className="text-amber-200">· Check copy</span>
-            )}
-            {queued && track.muted && (
-              <span className="text-amber-200">· Muted, time reserved</span>
-            )}
-            {!status && !queued && (
-              <>
-                <span>· {trigger}</span>
-                {track.loop && group?.mode !== "cues" && (
-                  <Repeat2 size={13} aria-label="Loop" />
-                )}
-              </>
-            )}
-          </span>
+        <span className="min-w-0 truncate text-sm font-medium" title={name}>
+          {name}
+        </span>
+        <span className="flex shrink-0 items-center gap-x-1 whitespace-nowrap text-[11px] text-ink-300">
+          {track.video?.locked && <Lock size={11} aria-label="Locked" />}
+          {notes.map(({ id, text }, i) => (
+            <Fragment key={id}>
+              {i > 0 && <span aria-hidden="true">·</span>}
+              {text}
+            </Fragment>
+          ))}
+          {!group && !status && !queued && track.loop && (
+            <Repeat2 size={12} aria-label="Loop" />
+          )}
         </span>
       </button>
       {status ? (
@@ -202,12 +195,13 @@ export function AudioChannel({
       ) : (
         <fieldset
           disabled={track.video?.locked}
-          className="flex w-full min-w-0 items-center gap-1 disabled:opacity-60 @min-[24rem]/mixer:w-[44%] @min-[24rem]/mixer:max-w-72"
+          className="flex w-full min-w-0 items-center gap-1 disabled:opacity-60 @min-[24rem]/mixer:w-[36%] @min-[24rem]/mixer:max-w-64"
         >
           <div className="min-w-0 flex-1">
             <MixerRange
               label={"Level · " + name}
               hideLabel
+              compact
               value={track.level}
               change={(level) =>
                 patch(withTrack(scene, { ...track, level }), track.id + "level")
@@ -220,13 +214,25 @@ export function AudioChannel({
             aria-label={muteLabel}
             aria-pressed={track.muted}
             title={muteLabel}
-            className={icon + " size-8"}
+            className={icon + " size-7"}
             onClick={() =>
               patch(withTrack(scene, { ...track, muted: !track.muted }))
             }
           >
-            {track.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            {track.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
+          {/* A video's sound is removed with its picture, as in the inspector. */}
+          {!track.video && (
+            <button
+              type="button"
+              aria-label={"Remove " + name}
+              title={"Remove " + name}
+              className={icon + " size-7 hover:text-red-300"}
+              onClick={remove}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
         </fieldset>
       )}
     </div>

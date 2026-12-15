@@ -511,6 +511,8 @@ export interface Playback {
     muted: boolean;
     solo: boolean;
     manual: boolean;
+    /** Lowered by a cue or Duck. Absent from a host older than the setting. */
+    lowerDuringCues?: boolean;
     durationMs: number;
     fadeInMs: number;
     fadeOutMs: number;

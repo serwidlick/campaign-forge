@@ -42,7 +42,7 @@ export function PlaybackMixer({
       mixes.some((m) => (m.groups[kind] ?? 1) !== 1),
   );
   const music = speakers.filter((m) =>
-    m.tracks.some((t) => t.kind === "music"),
+    m.tracks.some((t) => t.lowerDuringCues ?? t.kind === "music"),
   );
   const grouped = mixes.some((m) => m.audioGroups?.length);
   const cues = common.filter(

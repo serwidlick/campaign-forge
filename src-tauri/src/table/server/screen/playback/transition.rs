@@ -54,7 +54,7 @@ impl Program {
             // Never reuse it as a position within this recording.
             .find(|v| {
                 v.playlist.is_none()
-                    && v.track.kind == "music"
+                    && v.track.video.is_none()
                     && v.stream.revision == voice.stream.revision
             })?;
         let elapsed = if previous.track.manual {
@@ -253,7 +253,7 @@ impl Displays {
             let playback = &self.slots[member.slot].playback;
             let next = &playback.pending.as_ref().expect("ready group").program;
             for voice in &next.voices {
-                if voice.track.kind != "music" || voice.track.continue_on_show != Some(true) {
+                if voice.track.video.is_some() || voice.track.continue_on_show != Some(true) {
                     continue;
                 }
                 let offset = playback

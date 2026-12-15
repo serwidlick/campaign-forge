@@ -520,3 +520,27 @@ test("only automatic Show cues join the private mix and duck while playing", asy
   assert.deepEqual(solo.players[0].starts, [0]);
   solo.stop();
 });
+
+test("each track's own setting decides whether a cue lowers it", async (t) => {
+  const { playMix, tick } = await privateMixer(t);
+  const audioGroups = [
+    { id: "loops", mode: "together" },
+    { id: "cues", mode: "cues", duckMusic: true },
+  ];
+  const loop = { groupId: "loops", loop: true, fadeInMs: 0 };
+  const tracks = [
+    { ...loop, kind: "music" },
+    { ...loop, kind: "music", lowerDuringCues: false },
+    { ...loop, kind: "ambience" },
+    { ...loop, kind: "ambience", lowerDuringCues: true },
+    { groupId: "cues", kind: "dialogue", cueEvent: "show", fadeInMs: 0 },
+  ];
+  const { players, stop } = playMix({ audioGroups }, tracks);
+  players.at(-1).metadata(10);
+  tick(32);
+  assert.deepEqual(
+    players.map((p) => p.volume),
+    [0.22, 1, 1, 0.22, 1],
+  );
+  stop();
+});

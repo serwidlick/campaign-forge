@@ -203,6 +203,10 @@ export function withTrack(scene: Scene, track: SceneTrack) {
   return { tracks: scene.tracks?.map((t) => (t.id === track.id ? track : t)) };
 }
 
+export function withoutTrack(scene: Scene, id: string) {
+  return { tracks: scene.tracks?.filter((t) => t.id !== id) };
+}
+
 // A soundtrack follows its video. Manual cues and effects stay on the
 // soundboard. Muting a channel doesn't move the rest of the playlist.
 function inPlaylist(t: SceneTrack) {

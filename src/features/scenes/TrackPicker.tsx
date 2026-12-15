@@ -1,16 +1,23 @@
 import { Film, FolderOpen, Music2, Plus, Search } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/Button";
 import {
   availableTakes,
   canPrepareClip,
   cutLabel,
-  kinds,
   newTrack,
   replaceTake,
   type Take,
 } from "./media-model";
+import { newAudioTrack } from "./audio/groups";
+import type { AudioTrackTarget } from "./audio/track-order";
 import type { RenderMedia } from "./MediaLibrary";
 import {
   searchByName,
@@ -21,8 +28,7 @@ import {
 import { SceneDialog } from "./SceneDialog";
 import { choice, field } from "./scene-style";
 
-const audioKinds = ["music", "ambience", "dialogue", "effect"] as const;
-export type AudioKind = (typeof audioKinds)[number];
+const takeKey = (take: Take) => take.clip.id + ":" + take.cut.id;
 
 function useRecordings({ clips }: Library, video: boolean) {
   const [query, setQuery] = useState("");
@@ -48,14 +54,15 @@ function RecordingList({
   choose,
   media,
   replace,
-  addAs,
+  adding,
   disabled,
 }: {
   recordings: ReturnType<typeof useRecordings>;
   choose: (take: Take) => void;
   media: (id: string) => void;
   replace?: SceneTrack;
-  addAs?: AudioKind;
+  // In the mix sidebar a recording is added straight away, or dragged into place.
+  adding?: boolean;
   disabled?: boolean;
 }) {
   return (
@@ -64,18 +71,19 @@ function RecordingList({
         const label =
           (!video && take.cut.video ? "Video sound · " : "") +
           cutLabel(take.cut, take.clip.durationMs);
-        const action = addAs
-          ? "Add " + take.clip.name + " as " + kinds[addAs]
-          : take.clip.name;
+        const action = adding ? "Add " + take.clip.name : take.clip.name;
         const Icon = take.cut.video ? Film : Music2;
         return (
           <button
-            key={take.clip.id + ":" + take.cut.id}
+            key={takeKey(take)}
             type="button"
-            className="group flex w-full min-w-0 items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 enabled:hover:bg-ink-800 disabled:opacity-50"
+            data-drag-source={adding ? takeKey(take) : undefined}
+            className="group flex w-full min-w-0 items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 enabled:hover:bg-ink-800 disabled:opacity-50 data-drag-source:select-none"
             disabled={disabled}
-            aria-label={addAs ? action + " · " + label : undefined}
-            title={action + " · " + label}
+            aria-label={adding ? action + " · " + label : undefined}
+            title={
+              action + " · " + label + (adding ? " · Click or drag to add" : "")
+            }
             onClick={() => choose(take)}
           >
             <Icon
@@ -88,7 +96,7 @@ function RecordingList({
               </span>
               <span className="block text-xs text-ink-300">{label}</span>
             </span>
-            {addAs && <Plus size={15} className="shrink-0 text-ember-300" />}
+            {adding && <Plus size={15} className="shrink-0 text-ember-300" />}
             {replace?.cutId === take.cut.id && (
               <span className="text-xs text-ember-300">Current</span>
             )}
@@ -136,77 +144,67 @@ export function AvailableTracks({
   playlist,
   groups,
   target,
-  selectGroup,
   disabled,
   full,
   choose,
+  dropRef,
   media,
 }: {
   library: Library;
   playlist: boolean;
   groups: AudioGroup[];
+  // Where a clicked recording goes: the bottom group, if there are groups.
   target?: AudioGroup;
-  selectGroup: (id: string) => void;
   disabled: boolean;
   full: boolean;
-  choose: (track: SceneTrack) => void;
-  media: (kind: AudioKind, initialClip?: string) => void;
+  choose: (track: SceneTrack, place?: AudioTrackTarget) => void;
+  // Filled in here so the mix can hand over a recording dropped onto it.
+  dropRef: RefObject<
+    ((key: string, place: AudioTrackTarget) => void) | undefined
+  >;
+  media: (initialClip?: string) => void;
 }) {
-  const [kindsByGroup, setKinds] = useState<Record<string, AudioKind>>({});
-  const key = target?.id ?? "";
-  const kind =
-    kindsByGroup[key] ??
-    (target?.mode === "cues"
-      ? "dialogue"
-      : target?.mode === "together"
-        ? "ambience"
-        : "music");
   const recordings = useRecordings(library, false);
+  const hint = target
+    ? "Adds to " + target.name
+    : playlist
+      ? "Adds to the end of the playlist"
+      : "Adds a track that loops on Show";
   // Volume changes update the draft continuously. Keep the list stable
   // while making each click act on the latest draft.
-  const actions = useRef({ choose, media });
+  const actions = useRef({ choose, media, target });
   useLayoutEffect(() => {
-    actions.current = { choose, media };
-  }, [choose, media]);
+    actions.current = { choose, media, target };
+    dropRef.current = (dropped, place) => {
+      const take = recordings.takes.find((t) => takeKey(t) === dropped);
+      const group = groups.find((g) => g.id === place.groupId);
+      if (take) choose(newAudioTrack(take, group), place);
+    };
+  });
   const rows = useMemo(
     () => (
       <RecordingList
         recordings={recordings}
-        addAs={kind}
+        adding
         disabled={full}
-        media={(id) => actions.current.media(kind, id)}
-        choose={(take) => actions.current.choose(newTrack(take, kind))}
+        media={(id) => actions.current.media(id)}
+        choose={(take) =>
+          actions.current.choose(newAudioTrack(take, actions.current.target))
+        }
       />
     ),
-    [recordings, kind, full],
+    [recordings, full],
   );
-  const hint =
-    kind === "effect"
-      ? "Soundboard"
-      : playlist
-        ? "End of playlist"
-        : kind === "dialogue"
-          ? "Play once"
-          : "Loop on show";
   return (
     <section
       aria-label="Available tracks"
-      className="flex min-h-0 min-w-0 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <fieldset
         disabled={disabled}
         className="min-w-0 space-y-2 border-b border-ink-800 p-3 disabled:opacity-60"
       >
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <h2 className="text-sm font-semibold">Available tracks</h2>
-          <button
-            type="button"
-            className={choice + " text-ember-300"}
-            onClick={() => media(kind, recordings.first)}
-          >
-            <FolderOpen size={14} /> Open Media
-          </button>
-        </div>
+        <h2 className="sr-only">Available tracks</h2>
         <div className="relative">
           <Search
             size={14}
@@ -221,71 +219,34 @@ export function AvailableTracks({
             onChange={(e) => recordings.setQuery(e.target.value)}
           />
         </div>
-        <div
-          className={
-            target
-              ? "grid grid-cols-[minmax(6rem,2fr)_minmax(0,3fr)] gap-2"
-              : "flex flex-wrap items-center gap-2"
-          }
-        >
-          <label
-            className={
-              target
-                ? "grid min-w-0 gap-1 text-ink-300"
-                : "flex items-center gap-2 text-ink-300"
-            }
-          >
-            <span className="shrink-0">Add as</span>
-            <select
-              className="min-w-0 rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
-              value={kind}
-              disabled={full}
-              onChange={(e) =>
-                setKinds({
-                  ...kindsByGroup,
-                  [key]: e.target.value as AudioKind,
-                })
-              }
-            >
-              {audioKinds.map((k) => (
-                <option key={k} value={k}>
-                  {kinds[k]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {target ? (
-            <label className="grid min-w-0 gap-1 text-ink-300">
-              Add to group
-              <select
-                className="min-w-0 truncate rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
-                title={target.name}
-                value={target.id}
-                disabled={full}
-                onChange={(e) => selectGroup(e.target.value)}
-              >
-                {groups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            !full && <span className="ml-auto text-ink-300">{hint}</span>
-          )}
-        </div>
-        {full && (
+        {full ? (
           <p role="status" className="text-amber-200">
             Track limit reached. Remove a track or video to add another.
+          </p>
+        ) : (
+          <p className="truncate text-ink-300" title={hint}>
+            {hint}
           </p>
         )}
       </fieldset>
       <fieldset
         disabled={disabled}
-        className="max-h-60 min-h-0 min-w-0 overflow-auto disabled:opacity-60 @min-[56rem]:max-h-none"
+        className="max-h-60 min-h-0 min-w-0 overflow-auto disabled:opacity-60 @min-[56rem]:max-h-none @min-[56rem]:flex-1"
       >
         {rows}
+      </fieldset>
+      <fieldset
+        disabled={disabled}
+        className="shrink-0 border-t border-ink-800 p-1.5 disabled:opacity-60"
+      >
+        <button
+          type="button"
+          className={choice + " w-full justify-start text-ember-300"}
+          title="Import or prepare recordings in Media"
+          onClick={() => media(recordings.first)}
+        >
+          <FolderOpen size={14} /> Open Media
+        </button>
       </fieldset>
     </section>
   );

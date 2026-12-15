@@ -4,7 +4,12 @@ import {
   gapSchedule,
 } from "../../../../src-tauri/web/playback-gain.js";
 import { trackCut } from "../media-model";
-import type { Library, Scene, SceneTrack } from "../model";
+import {
+  lowersDuringCues,
+  type Library,
+  type Scene,
+  type SceneTrack,
+} from "../model";
 import { playlistSlots } from "./audition-plan";
 
 // Private playback has no transport clock. Recover elapsed time from the
@@ -125,7 +130,7 @@ export function audition(
         player.currentTime = start / 1000;
       }
       balance.pan.value = t.pan;
-      const lower = duck && t.kind === "music" && !lowersMusic(t);
+      const lower = duck && lowersDuringCues(t) && !lowersMusic(t);
       volume.gain.setTargetAtTime(
         t.muted ? 0 : t.level * (mix.master ?? 1) * gain * (lower ? 0.22 : 1),
         context.currentTime,
