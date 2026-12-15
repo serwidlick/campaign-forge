@@ -701,6 +701,14 @@ window.refreshPicture = () => {
   seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
   return controller.poll();
 };
+window.setScreenSizes = (sizes) => {
+  seats = sizes.map((dimensions, i) => ({
+    ...(seats[i] ?? seats[0]),
+    target: i + 1,
+    dimensions,
+  }));
+  return controller.poll();
+};
 async function mount() {
   await controller.poll();
   if (params.has("none"))

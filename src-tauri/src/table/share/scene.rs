@@ -11,11 +11,12 @@ use sha2::{Digest, Sha256};
 use crate::storage::{
     AppState, Element, Extra,
     fog::{Mask, Point, dimensions},
+    looks_like_uuid,
     scenes::{self, MapAnnotations, Scene, SceneItem},
 };
 
 use super::{
-    ScreenHandout, Viewer, can_see, fog, handout, looks_like_uuid,
+    ScreenHandout, Viewer, can_see, fog, handout,
     map::{self, Kind},
     project_handout,
 };

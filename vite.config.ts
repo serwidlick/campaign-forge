@@ -10,6 +10,23 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
+  // Keep the editor engine in its own cacheable chunk, loaded with the
+  // Markdown editor. It is independent of our campaign-specific panels.
+  build: {
+    // A failed CSS preload can stay marked as loaded on a JS retry. Ship
+    // the map and ping styles with the shell, keeping panel code on demand.
+    cssCodeSplit: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "prosemirror", test: /[\\/]node_modules[\\/]prosemirror-/ },
+          ],
+        },
+      },
+    },
+  },
+
   // Tauri tells the frontend which platform it is being built for
   // (`TAURI_ENV_PLATFORM`: windows, macos, linux, android, ios), so the
   // bundle can know at build time that it is the mobile player app. Vite

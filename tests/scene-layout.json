@@ -1,0 +1,45 @@
+{
+  "id": "50b1aa07-c10e-4a98-a2ab-9007299ecee1",
+  "version": 3,
+  "name": "Harbour",
+  "revision": "original",
+  "canvas": [16, 9],
+  "order": 10,
+  "notes": "Keep the clue hidden.",
+  "items": [
+    {
+      "id": "3acc42c6-cdcd-45a8-b765-4577f47ae487",
+      "kind": "text",
+      "text": "Secret",
+      "rect": [0, 0, 1, 1],
+      "fit": "contain",
+      "transparent": false,
+      "annotations": false,
+      "hidden": true,
+      "locked": false
+    }
+  ],
+  "audioMode": "together",
+  "master": 1,
+  "crossfadeMs": 0,
+  "tracks": [
+    {
+      "id": "30995127-bc9b-4960-b316-c5fb8897dd8d",
+      "clipId": "30a0cc4b-c64a-45f2-becb-74f83c14457b",
+      "cutId": "f13fb459-b506-482f-8a55-d5081435cf0b",
+      "kind": "music",
+      "name": "Waves",
+      "level": 0.5,
+      "pan": 0,
+      "muted": false,
+      "manual": false,
+      "loop": true,
+      "fadeInMs": 0,
+      "fadeOutMs": 0,
+      "delayMs": 0,
+      "loopStartMs": 0,
+      "overlap": false,
+      "continueOnShow": false
+    }
+  ]
+}

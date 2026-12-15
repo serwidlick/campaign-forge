@@ -90,10 +90,12 @@ const sources = {
 };
 const documentText = readFileSync("src-tauri/web/screen.html", "utf8");
 const modules = new Map(
-  ["screen-playback.js", "screen-media-stream.js"].map((file) => [
-    "/" + file,
-    readFileSync("src-tauri/web/" + file, "utf8"),
-  ]),
+  [
+    "screen-playback.js",
+    "screen-media-stream.js",
+    "playback-gain.js",
+    "video-profiles.js",
+  ].map((file) => ["/" + file, readFileSync("src-tauri/web/" + file, "utf8")]),
 );
 const browser = await launchBrowser();
 const page = await browser.newPage();

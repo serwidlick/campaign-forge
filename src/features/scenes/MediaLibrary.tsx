@@ -13,10 +13,11 @@ import {
 
 import { MediaJobProgress } from "./MediaJobStatus";
 import { MediaFilePicker } from "./MediaFilePicker";
+import { useMediaReferences } from "./library/use-media-references";
 import { useMediaComplete, useMediaWork } from "./media-jobs";
 import { ClipPreview } from "./ClipPreview";
-import { canPrepareClip, canUseCut, type TakeAction } from "./media-model";
-import { references, type Library, type Media, type Scene } from "./model";
+import { canPrepareClip, hasUsableCut, type TakeAction } from "./media-model";
+import { clipById, type Library, type Media, type Scene } from "./model";
 import { SceneDialog } from "./SceneDialog";
 import { useMediaImport } from "./use-media-import";
 import { YouTubeImport } from "./YouTubeImport";
@@ -183,18 +184,15 @@ export function MediaLibrary({
   const result = manage ? imports.result : undefined;
   const [selected, setSelected] = useState(() => {
     const work = useMediaWork.getState();
-    if (!work.active && initialClip && clips.some((c) => c.id === initialClip))
-      return initialClip;
+    if (!work.active && clipById(clips, initialClip)) return initialClip;
     if (manage && work.campaignId === campaignId && work.preparation)
       return work.preparation.id;
     if (result?.selected) return result.selected;
     if (picker) {
-      const ready = clips.find((clip) =>
-        clip.cuts?.some((cut) => canUseCut(clip, cut, picker.video)),
-      );
+      const ready = clips.find((clip) => hasUsableCut(clip, picker.video));
       const source =
         ready ?? clips.find((c) => canPrepareClip(c, picker.video));
-      if (source) return source.id;
+      return source?.id;
     }
     return library.media[0]?.id ?? clips[0]?.id;
   });
@@ -206,7 +204,7 @@ export function MediaLibrary({
   const [decoded, setDecoded] = useState<string>();
   const [deleting, setDeleting] = useState("");
   const picture = library.media.find((m) => m.id === selected);
-  const clip = clips.find((m) => m.id === selected);
+  const clip = clipById(clips, selected);
   // The host can finish before the new library arrives. Don't offer the
   // previous copy's player or actions while waiting for the requested ID.
   const waiting =
@@ -219,22 +217,20 @@ export function MediaLibrary({
   const revision = picture?.revision;
   const matching =
     inspection && inspection.revision === revision ? inspection : null;
-  const usedBy = selected
-    ? library.scenes.filter((s) => references(s, selected))
-    : [];
-  const clipDeleteDisabled =
-    clip &&
-    (clip.status === "changed" ||
-      !!clip.cuts?.length ||
-      !!usedBy.length ||
-      references(scene, clip.id));
-  const savedReferences = usedBy.map((s) => [s.id, s.revision]);
+  const hasCopies = !!(clip?.cuts?.length || clip?.unreadableCuts?.length);
+  // Playback copies have their own reference checks in ClipPreparation.
+  const usage = useMediaReferences(
+    library,
+    scene,
+    clip?.cuts?.length ? undefined : selected,
+  );
+  const clipDeleteDisabled = clip && (clip.status === "changed" || usage.inUse);
   const deletionKey = JSON.stringify([
     selected,
     revision ?? clip?.revision,
     clip?.status,
-    clip?.cuts?.map((c) => [c.id, c.revision]),
-    savedReferences,
+    usage.references,
+    usage.trashReferences,
   ]);
   useMediaComplete(manage ? campaignId : undefined, (result) => {
     setError("");
@@ -257,7 +253,8 @@ export function MediaLibrary({
         campaignId,
         id,
         revision,
-        references: savedReferences,
+        references: usage.references,
+        trashReferences: usage.trashReferences,
       });
     }
     return (
@@ -399,6 +396,7 @@ export function MediaLibrary({
             <MediaFilePicker
               files={[...library.media, ...clips]}
               manage={manage}
+              video={picker?.video}
               selected={picture?.id ?? clip?.id}
               select={(id) => {
                 if (manage) imports.clear();
@@ -430,7 +428,7 @@ export function MediaLibrary({
               }
             }
             draft={scene}
-            scenes={library.scenes}
+            library={library}
             run={(job) =>
               void run(async () => {
                 await job();
@@ -439,6 +437,30 @@ export function MediaLibrary({
             }
             relink={() => void imports.start(undefined, clip.id)}
           />
+        )}
+        {!!clip?.unreadableCuts?.length && (
+          <div
+            role="alert"
+            className="space-y-1 wrap-anywhere text-xs text-amber-200"
+          >
+            <p>
+              Unreadable playback records prevent deletion. Restore these files
+              from a backup, then refresh Media.
+            </p>
+            <code className="block select-text">
+              screen-media/cuts/{clip.id}/
+            </code>
+            <ul className="max-h-24 select-text overflow-y-auto">
+              {clip.unreadableCuts.map((file, index) => (
+                <li key={index}>{file}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {clip && usage.inUse && (
+          <p className="wrap-anywhere text-xs text-ink-300">
+            {usage.description} Remove the track before deleting this clip.
+          </p>
         )}
         {picture && (
           <>
@@ -491,15 +513,14 @@ export function MediaLibrary({
                   Source · {picture.name} · {formatBytes(picture.size)}
                 </p>
               )}
-              {usedBy.length ? (
-                <p>
-                  Used in {usedBy.map((s) => "“" + s.name + "”").join(", ")}.
+              <p className="wrap-anywhere">
+                {usage.description || "No saved scenes use this picture."}
+              </p>
+              {usage.trashReferences.length > 0 && (
+                <p className="text-amber-200">
+                  If you delete this picture, it will be missing from restored
+                  scenes.
                 </p>
-              ) : (
-                <p>No saved scenes use this picture.</p>
-              )}
-              {references(scene, picture.id) && (
-                <p>This picture also appears in Prepare.</p>
               )}
               <p>
                 Removing access or deleting the picture clears screens using it.
@@ -508,7 +529,7 @@ export function MediaLibrary({
           </>
         )}
         {!waiting &&
-          (picture || (clip && !clip.cuts?.length)) &&
+          (picture || (clip && !hasCopies)) &&
           (deleting === deletionKey ? (
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setDeleting("")}>

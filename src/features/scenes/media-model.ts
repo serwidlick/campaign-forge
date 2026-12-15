@@ -1,6 +1,8 @@
 import type { Playback } from "@/lib/types";
 
 import {
+  clipById,
+  cutById,
   itemId,
   videoTracks,
   type Clip,
@@ -97,6 +99,14 @@ export function canUseCut(clip: Clip, cut: Cut, video: boolean) {
   );
 }
 
+// The general Media library accepts either kind. A picker needs at least
+// one copy that can actually be added to the current track or layer.
+export function hasUsableCut(clip: Clip, video?: boolean) {
+  return (
+    clip.cuts?.some((cut) => canUseCut(clip, cut, video ?? cut.video)) ?? false
+  );
+}
+
 export function availableTakes(
   library: { clips?: readonly Clip[] },
   video: boolean,
@@ -109,14 +119,11 @@ export function availableTakes(
 }
 
 export function trackCut(track: SceneTrack, library: Library) {
-  const clip = library.clips?.find((c) => c.id === track.clipId);
-  if (!clip) return;
-  return clip.cuts?.find(
-    (c) =>
-      c.id === track.cutId &&
-      canUseCut(clip, c, !!track.video) &&
-      (!track.video?.audio || c.audioTrack != null),
-  );
+  const clip = clipById(library.clips, track.clipId);
+  const cut = cutById(clip?.cuts, track.cutId);
+  if (!clip || !cut || !canUseCut(clip, cut, !!track.video)) return;
+  if (track.video?.audio && cut.audioTrack == null) return;
+  return cut;
 }
 
 export function newTrack(

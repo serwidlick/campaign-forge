@@ -12,13 +12,9 @@ const UUID_LEN: usize = 36;
 pub fn extract_links(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (idx, _) in body.match_indices(LINK_PREFIX) {
-        let start = idx + LINK_PREFIX.len();
-        let Some(candidate) = body.get(start..start + UUID_LEN) else {
+        let Some((candidate, _)) = element_target(&body[idx..]) else {
             continue;
         };
-        if !looks_like_uuid(candidate) {
-            continue;
-        }
         let id = candidate.to_ascii_lowercase();
         if !out.contains(&id) {
             out.push(id);
@@ -27,9 +23,16 @@ pub fn extract_links(body: &str) -> Vec<String> {
     out
 }
 
-fn looks_like_uuid(s: &str) -> bool {
-    s.len() == UUID_LEN
-        && s.bytes().enumerate().all(|(i, b)| match i {
+/// Parse the target at the start of the input. The caller owns the
+/// surrounding syntax, including Markdown brackets and trailing text.
+pub(crate) fn element_target(text: &str) -> Option<(&str, &str)> {
+    let (id, rest) = text.strip_prefix(LINK_PREFIX)?.split_at_checked(UUID_LEN)?;
+    looks_like_uuid(id).then_some((id, rest))
+}
+
+pub(crate) fn looks_like_uuid(id: &str) -> bool {
+    id.len() == UUID_LEN
+        && id.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
             _ => b.is_ascii_hexdigit(),
         })

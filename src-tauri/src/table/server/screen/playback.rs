@@ -63,12 +63,13 @@ impl Capabilities {
     }
 
     fn supports_video(self, mime: &str) -> bool {
+        use clips::AvcProfile;
         !self.reduced_motion
-            && match mime {
-                r#"video/mp4; codecs="avc1.42C028""# => self.video,
-                r#"video/mp4; codecs="avc1.4D401F""# => self.avc_main31,
-                r#"video/mp4; codecs="avc1.640028""# => self.avc_high40,
-                _ => false,
+            && match AvcProfile::from_mime(mime) {
+                Some(AvcProfile::Baseline) => self.video,
+                Some(AvcProfile::Main31) => self.avc_main31,
+                Some(AvcProfile::High40) => self.avc_high40,
+                None => false,
             }
     }
 
@@ -103,21 +104,36 @@ impl Capabilities {
 
 #[test]
 fn a_receiver_must_advertise_the_requested_avc_profile() {
+    let cases = clips::AvcProfile::cases();
+    for flag in cases.iter().filter_map(|(_, flag)| *flag) {
+        let mut report = json!({"audio": false, "video": false});
+        report[flag] = json!(true);
+        let caps: Capabilities = serde_json::from_value(report).unwrap();
+        let reduced = Capabilities {
+            reduced_motion: true,
+            ..caps
+        };
+        for &(codec, expected) in &cases {
+            let mime = format!(r#"video/mp4; codecs="{codec}""#);
+            assert_eq!(
+                caps.supports_video(&mime),
+                expected == Some(flag),
+                "{flag}: {codec}"
+            );
+            assert!(!caps.supports_video(codec));
+            assert!(!caps.common(reduced).supports_video(&mime));
+            assert!(!caps.common(Capabilities::default()).supports_video(&mime));
+        }
+    }
+}
+
+#[test]
+fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
     let baseline = r#"video/mp4; codecs="avc1.42C028""#;
     let main = r#"video/mp4; codecs="avc1.4D401F""#;
-    let high = r#"video/mp4; codecs="avc1.640028""#;
     let legacy = json!({"audio": true, "video": true, "reducedMotion": false});
     let caps: Capabilities = serde_json::from_value(legacy.clone()).unwrap();
     assert_eq!(json!(caps), legacy);
-    assert!(caps.supports_video(baseline));
-    assert!(!caps.supports_video(high));
-    let high_only: Capabilities =
-        serde_json::from_value(json!({"audio":true, "video":false, "avcHigh40":true})).unwrap();
-    assert!(high_only.supports_video(high));
-    assert!(!high_only.supports_video(main));
-    assert!(!high_only.supports_video(baseline));
-    assert!(!caps.common(high_only).supports_video(high));
-    assert!(!caps.supports_video(main));
     let new_probe = Capabilities {
         audio: true,
         multi_video: true,
@@ -133,16 +149,6 @@ fn a_receiver_must_advertise_the_requested_avc_profile() {
     assert_eq!(json!(new_probe)["multiVideo"], true);
     assert!(!common.supports_video(baseline));
     assert!(!common.supports_video(main));
-    let mut caps: Capabilities =
-        serde_json::from_value(json!({"audio": false, "video": false, "avcMain31": true})).unwrap();
-    assert!(caps.supports_video(main));
-    assert!(!caps.supports_video(baseline));
-    assert!(!caps.supports_video(r#"video/mp4; codecs="avc1.4D4028""#));
-    caps.video = true;
-    caps.reduced_motion = true;
-    assert!(!new_probe.common(caps).supports_video(main));
-    assert!(!caps.supports_video(baseline));
-    assert!(!caps.supports_video(main));
 }
 
 #[derive(Deserialize)]

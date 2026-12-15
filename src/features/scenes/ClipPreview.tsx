@@ -6,7 +6,7 @@ import { formatBytes } from "@/features/documents/document-model";
 import { sceneClipUrl } from "@/lib/tauri";
 
 import { ClipPreparation } from "./ClipPreparation";
-import type { Clip, Scene } from "./model";
+import type { Clip, Library, Scene } from "./model";
 import { clock, type TakeAction } from "./media-model";
 import { usePrivatePlayer } from "./private-playback";
 
@@ -16,7 +16,7 @@ export function ClipPreview({
   relink,
   run,
   draft,
-  scenes,
+  library,
   picker,
 }: {
   picker?: TakeAction;
@@ -25,7 +25,7 @@ export function ClipPreview({
   relink: () => void;
   run: (job: () => Promise<void>) => void;
   draft: Scene;
-  scenes: Scene[];
+  library: Library;
 }) {
   const player = useRef<HTMLMediaElement | null>(null);
   const [failed, setFailed] = useState(false);
@@ -96,7 +96,7 @@ export function ClipPreview({
         original={player}
         picker={picker}
         draft={draft}
-        scenes={scenes}
+        library={library}
       />
     </div>
   );

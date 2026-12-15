@@ -109,6 +109,30 @@ async function checkPlaylist({ page, button, mixer, inspector }) {
   assert.equal(await together.getAttribute("aria-pressed"), "true");
 }
 
+async function checkLongMix({ page, button, mixer, library }) {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const dock = page.getByRole("region", { name: "On screen" });
+  const before = await dock.boundingBox();
+  const add = button(/river\.mp3/, library);
+  for (let i = 0; i < 8; i++) await add.click();
+  await button(/coast\.mp4/, library).click();
+  const row = button("coast.mp4", mixer);
+  const bounds = await row.boundingBox();
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
+  assert.ok(bounds.y + bounds.height <= before.y);
+  assert.deepEqual(await dock.boundingBox(), before);
+
+  // Repeated taps should keep hitting the same recording in the stacked layout.
+  await page.setViewportSize({ width: 390, height: 820 });
+  await button("Tracks", mixer).click();
+  const position = await add.boundingBox();
+  await add.click();
+  assert.ok(Math.abs((await add.boundingBox()).y - position.y) < 1);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  for (let i = 0; i < 10; i++) await button("Undo").click();
+  assert.ok(await button("Save scene").isDisabled());
+}
+
 // Start with a saved scene containing one music channel and two ready copies.
 export async function checkPrivateMix({ page, button }) {
   const mixer = page.getByRole("tabpanel", { name: "Audio" });
@@ -121,6 +145,7 @@ export async function checkPrivateMix({ page, button }) {
   assert.ok(await volume.isEnabled());
   await button("Undo").click();
   const library = mixer.getByRole("region", { name: "Available tracks" });
+  await checkLongMix({ page, button, mixer, library });
   await button(/coast\.mp4/, library).click();
   assert.ok(await library.isVisible());
   await checkPlaylist({ page, button, mixer, inspector });

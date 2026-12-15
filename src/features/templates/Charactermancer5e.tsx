@@ -2,6 +2,7 @@ import { Check, Dices, Minus, Plus, X } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { ChoiceChip } from "./ChoiceChip";
 
 import {
   POINT_BUY_BUDGET,
@@ -539,13 +540,13 @@ function SubclassPicker({
       {ready && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {cls.subclasses.map((sub) => (
-            <Chip
+            <ChoiceChip
               key={sub}
               active={row.subclass === sub}
               onClick={() => onPick(sub)}
             >
               {sub}
-            </Chip>
+            </ChoiceChip>
           ))}
         </div>
       )}
@@ -691,14 +692,14 @@ function AbilitiesStep({ build, patch }: StepProps) {
       />
       <div className="flex flex-wrap gap-1.5">
         {SCORE_METHODS.map((m) => (
-          <Chip
+          <ChoiceChip
             key={m.id}
             active={build.method === m.id}
             onClick={() => setMethod(m.id)}
             title={m.blurb}
           >
             {m.label}
-          </Chip>
+          </ChoiceChip>
         ))}
       </div>
       <p className="text-xs text-ink-400">
@@ -867,9 +868,9 @@ function SkillsStep({ build, patch }: StepProps) {
       {granted.length > 0 && (
         <Group title="Already proficient" note="From species and background">
           {granted.map((id) => (
-            <Chip key={id} active locked>
+            <ChoiceChip key={id} active locked>
               {skillName(id)}
-            </Chip>
+            </ChoiceChip>
           ))}
         </Group>
       )}
@@ -888,7 +889,7 @@ function SkillsStep({ build, patch }: StepProps) {
             const already =
               granted.includes(id) || build.backgroundSkills.includes(id);
             return (
-              <Chip
+              <ChoiceChip
                 key={id}
                 active={build.classSkills.includes(id)}
                 locked={already}
@@ -902,7 +903,7 @@ function SkillsStep({ build, patch }: StepProps) {
                 }
               >
                 {skillName(id)}
-              </Chip>
+              </ChoiceChip>
             );
           })}
         </Group>
@@ -921,7 +922,7 @@ function SkillsStep({ build, patch }: StepProps) {
             const already =
               granted.includes(id) || build.classSkills.includes(id);
             return (
-              <Chip
+              <ChoiceChip
                 key={id}
                 active={build.backgroundSkills.includes(id)}
                 locked={already}
@@ -930,7 +931,7 @@ function SkillsStep({ build, patch }: StepProps) {
                 }
               >
                 {skillName(id)}
-              </Chip>
+              </ChoiceChip>
             );
           })}
         </Group>
@@ -946,14 +947,14 @@ function SkillsStep({ build, patch }: StepProps) {
             </span>
           ) : (
             proficient.map((id) => (
-              <Chip
+              <ChoiceChip
                 key={id}
                 active={build.expertise.includes(id)}
                 strong={build.expertise.includes(id)}
                 onClick={() => toggleIn("expertise", id, expertiseCount)}
               >
                 {skillName(id)}
-              </Chip>
+              </ChoiceChip>
             ))
           )}
         </Group>
@@ -1292,43 +1293,6 @@ function Group({
       </div>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </div>
-  );
-}
-
-function Chip({
-  active,
-  strong,
-  locked,
-  onClick,
-  title,
-  children,
-}: {
-  active: boolean;
-  strong?: boolean;
-  locked?: boolean;
-  onClick?: () => void;
-  title?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      aria-pressed={active}
-      disabled={locked}
-      className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors disabled:cursor-default ${
-        strong
-          ? "border-ember-400 bg-ember-500/30 text-ember-100"
-          : active
-            ? "border-ember-500/60 bg-ember-500/15 text-ember-200"
-            : locked
-              ? "border-ink-800 text-ink-600"
-              : "border-ink-700 text-ink-400 hover:border-ink-500 hover:text-ink-200"
-      }`}
-    >
-      {children}
-    </button>
   );
 }
 

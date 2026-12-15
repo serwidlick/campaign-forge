@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
+import videoCases from "./video-profiles.json" with { type: "json" };
 
 const {
   newScene,
@@ -31,8 +32,11 @@ const {
   mixDefaults,
   cutLabel,
 } = await loadModule("/src/features/scenes/media-model.ts");
-const { singleScreenRoute, playbackOptions } = await loadModule(
+const { auditionScene, singleScreenRoute, playbackOptions } = await loadModule(
   "/src/features/scenes/playback-routing.ts",
+);
+const { channelLabel } = await loadModule(
+  "/src/features/scenes/channel-label.ts",
 );
 
 const cut = {
@@ -64,6 +68,24 @@ const music = newTrack({ clip, cut }, "music");
 const movie = newTrack({ clip, cut }, "video", true);
 const mixed = { ...saved, tracks: [music, movie], version: 3 };
 
+test("Now playing keeps duplicate video layer numbers even for one visible copy", () => {
+  const hidden = { ...movie, video: { ...movie.video, hidden: true } };
+  const second = { ...movie, id: "second" };
+  const third = { ...movie, id: "third" };
+  const scene = { tracks: [hidden, music, second, third] };
+  const two = { ...second, videoNumber: 2 };
+  const three = { ...third, videoNumber: 3 };
+  const mix = { tracks: [two, three] };
+  assert.equal(channelLabel(scene, second), `Video 2 · ${movie.name}`);
+  assert.equal(channelLabel(mix, two), channelLabel(scene, second));
+  assert.equal(channelLabel(mix, three), channelLabel(scene, third));
+  assert.equal(
+    channelLabel({ tracks: [three] }, three),
+    channelLabel(scene, third),
+  );
+  assert.equal(channelLabel({ tracks: [movie] }, movie), movie.name);
+});
+
 test("playlist order keeps manual cues and video layers independent and undoable", () => {
   const ambience = { ...newTrack({ clip, cut }, "ambience"), muted: true };
   const manual = { ...newTrack({ clip, cut }, "dialogue"), manual: true };
@@ -93,6 +115,36 @@ test("playlist order keeps manual cues and video layers independent and undoable
   assert.deepEqual(activePlaylist(undo(second).scene), [music, ambience]);
   assert.equal(duplicate(second.scene, 4).audioMode, "playlist");
   assert.equal(undo(list).scene, scene);
+});
+
+test("routed auditions retain silent playlist slots without changing the draft", () => {
+  const gap = { ...newTrack({ clip, cut }, "ambience"), delayMs: 800 };
+  const last = newTrack({ clip, cut }, "dialogue");
+  const scene = { ...saved, tracks: [music, gap, last] };
+  const route = {
+    audioTarget: 0,
+    poster: false,
+    tracks: { [music.id]: [1], [gap.id]: [], [last.id]: [2] },
+  };
+  for (const audioMode of ["playlist", "repeatPlaylist"]) {
+    const draft = { ...scene, audioMode };
+    assert.deepEqual(activePlaylist(auditionScene(draft, route)), [
+      music,
+      { ...gap, muted: true },
+      last,
+    ]);
+    const silent = {
+      ...route,
+      tracks: { [music.id]: [], [gap.id]: [], [last.id]: [] },
+    };
+    assert.deepEqual(auditionScene(draft, silent).tracks, []);
+    assert.deepEqual(
+      auditionScene(draft, { ...silent, audioTarget: 1 }).tracks,
+      scene.tracks,
+    );
+  }
+  assert.equal(gap.muted, false);
+  assert.deepEqual(auditionScene(scene, route).tracks, [music, last]);
 });
 
 test("repeat only needs playlist capability on screens receiving a playlist entry", () => {
@@ -148,37 +200,32 @@ test("each screen must advertise the exact AVC profile for direct and grouped pl
     ...library,
     clips: [{ ...clip, cuts: [{ ...cut, videoCodec }] }],
   });
-  const profiles = [
-    ["avc1.42C028", "video"],
-    ["avc1.4D401F", "avcMain31"],
-    ["avc1.640028", "avcHigh40"],
-  ];
-  const route = { poster: false, audioTarget: 0, tracks: {} };
-  for (const [codec, flag] of profiles) {
-    const screens = profiles.map(([, supported], idx) => ({
+  const screens = videoCases
+    .filter(([, flag]) => flag)
+    .map(([, flag], idx) => ({
       target: idx + 1,
-      mediaCapabilities: { audio: true, video: false, [supported]: true },
+      mediaCapabilities: { audio: true, video: false, [flag]: true },
     }));
+  const route = { poster: false, audioTarget: 0, tracks: {} };
+  for (const [codec, flag] of videoCases) {
     for (const screen of screens) {
       const direct = singleScreenRoute(mixed, screen, undefined, media(codec));
       assert.deepEqual(
         direct,
-        screen.mediaCapabilities[flag] ? route : undefined,
-      );
-      assert.equal(
-        singleScreenRoute(mixed, screen, undefined, media("avc1.64001F")),
-        undefined,
+        flag && screen.mediaCapabilities[flag] ? route : undefined,
+        codec,
       );
     }
     assert.equal(
       playbackOptions(mixed, screens, route, media(codec)).unavailable.length,
-      2,
+      screens.length - (flag ? 1 : 0),
     );
     assert.deepEqual(
       playbackOptions(mixed, screens, { ...route, poster: true }, media(codec))
         .unavailable,
       [],
     );
+    if (!flag) continue;
     const reduced = {
       target: 1,
       mediaCapabilities: { audio: true, [flag]: true, reducedMotion: true },

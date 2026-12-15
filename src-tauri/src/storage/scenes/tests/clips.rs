@@ -361,6 +361,38 @@ fn cancellation_probe_errors_and_campaign_switch_leave_no_partial_files() {
 }
 
 #[test]
+fn unreadable_playback_copies_are_listed_and_protect_the_original() {
+    let (temp, state, root) = setup();
+    let source = temp.path().join("rain.mp3");
+    fs::write(&source, CLICK).unwrap();
+    let campaign = state.current_campaign().unwrap().id;
+    let file = add(&state, &source, None).unwrap();
+    let id = file["id"].as_str().unwrap();
+    let dir = root.join(RECORDS).join("cuts").join(id);
+    fs::create_dir_all(&dir).unwrap();
+    let bad = format!("{}.md", Uuid::new_v4());
+    fs::write(dir.join(&bad), "damaged").unwrap();
+    fs::write(dir.join("wrong-name.md"), "unknown").unwrap();
+    let clip = &library(&state)["clips"][0];
+    assert_eq!(clip["cuts"], json!([]));
+    assert_eq!(clip["unreadableCuts"], json!([bad, "wrong-name.md"]));
+    let revision = clip["revision"].as_str().unwrap();
+    assert!(
+        clips::remove(&state, &campaign, id, revision)
+            .unwrap_err()
+            .contains("unreadable")
+    );
+    assert_eq!(
+        fs::read(root.join(ORIGINALS).join(format!("{id}.mp3"))).unwrap(),
+        CLICK
+    );
+    fs::remove_file(dir.join(bad)).unwrap();
+    fs::remove_file(dir.join("wrong-name.md")).unwrap();
+    assert!(library(&state)["clips"][0].get("unreadableCuts").is_none());
+    clips::remove(&state, &campaign, id, revision).unwrap();
+}
+
+#[test]
 fn relink_restores_the_same_id_and_delete_rechecks_the_copy_and_record() {
     let (temp, state, root) = setup();
     let source = temp.path().join("rain.mp3");

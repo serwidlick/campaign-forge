@@ -41,6 +41,7 @@ import {
 } from "./dnd5e-model";
 import { RollGuide } from "./RollGuide";
 import { SheetExtras } from "./SheetExtras";
+import { ChoiceChip } from "./ChoiceChip";
 
 const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none focus:border-ember-500";
@@ -704,7 +705,7 @@ export function CharacterSheet5e({
           <div className={LABEL}>Saving throws</div>
           <div className="mt-1.5 grid grid-cols-3 gap-1.5">
             {ABILITIES.map((a) => (
-              <Chip
+              <ChoiceChip
                 key={a}
                 active={sheet.saves.includes(a)}
                 onClick={() =>
@@ -714,7 +715,7 @@ export function CharacterSheet5e({
                 value={signed(saveBonus(sheet, a))}
               >
                 {a.toUpperCase()}
-              </Chip>
+              </ChoiceChip>
             ))}
           </div>
         </div>
@@ -731,7 +732,7 @@ export function CharacterSheet5e({
               const expert = sheet.expertise.includes(sk.id);
               const prof = expert || sheet.skills.includes(sk.id);
               return (
-                <Chip
+                <ChoiceChip
                   key={sk.id}
                   active={prof}
                   strong={expert}
@@ -759,7 +760,7 @@ export function CharacterSheet5e({
                     </span>
                   )}
                   {sk.name} <span className="text-ink-500">{sk.ability}</span>
-                </Chip>
+                </ChoiceChip>
               );
             })}
           </div>
@@ -1063,39 +1064,4 @@ function Derived({ label, value }: { label: string; value: string }) {
  * pinned to the right, so a column of chips reads like a table however
  * long the names are.
  */
-function Chip({
-  active,
-  strong,
-  onClick,
-  title,
-  value,
-  children,
-}: {
-  active: boolean;
-  strong?: boolean;
-  onClick: () => void;
-  title: string;
-  value: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      aria-pressed={active}
-      className={`flex min-w-0 items-center justify-between gap-2 rounded-full border px-2.5 py-1 text-left text-[11px] transition-colors ${
-        strong
-          ? "border-ember-400 bg-ember-500/30 text-ember-100"
-          : active
-            ? "border-ember-500/60 bg-ember-500/15 text-ember-200"
-            : "border-ink-700 text-ink-400 hover:border-ink-500 hover:text-ink-200"
-      }`}
-    >
-      <span className="min-w-0 truncate">{children}</span>
-      <span className="shrink-0 font-mono">{value}</span>
-    </button>
-  );
-}
-
 export type { Ability };

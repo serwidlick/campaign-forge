@@ -1,3 +1,4 @@
+import { createIdLookup } from "./library/by-id";
 import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
@@ -99,6 +100,7 @@ export interface Clip {
   status: "ready" | "missing" | "changed";
   audioTracks?: number;
   cuts?: Cut[];
+  unreadableCuts?: string[];
 }
 
 export interface Cut {
@@ -366,22 +368,9 @@ export function searchByName<T extends { name: string }>(
     : entries;
 }
 
-// Every catalog has immutable, name-sorted lists for the pickers. Index a
-// role once when a layer needs it. Replacing its list drops the old lookup.
-const sourceIndexes = new WeakMap<readonly Source[], Map<string, Source>>();
-export function sourceById(list: readonly Source[], id?: string | null) {
-  if (!id) return;
-  let index = sourceIndexes.get(list);
-  if (!index) {
-    index = new Map();
-    for (const source of list) {
-      // Keep the first match, as a picker lookup did before indexing.
-      if (!index.has(source.id)) index.set(source.id, source);
-    }
-    sourceIndexes.set(list, index);
-  }
-  return index.get(id);
-}
+export const sourceById = createIdLookup<Source>();
+export const clipById = createIdLookup<Clip>();
+export const cutById = createIdLookup<Cut>();
 
 // The store replaces immutable summaries on save, even within one timestamp
 // second. Give each snapshot a local identity so layers also refresh after
@@ -533,8 +522,8 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.audioMode ?? "together",
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
-      const clip = library.clips?.find((c) => c.id === track.clipId);
-      const cut = clip?.cuts?.find((c) => c.id === track.cutId);
+      const clip = clipById(library.clips, track.clipId);
+      const cut = cutById(clip?.cuts, track.cutId);
       return [
         track,
         clip?.revision,

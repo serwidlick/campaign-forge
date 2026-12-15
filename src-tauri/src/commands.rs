@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 use crate::pdf::{self, PdfText};
 use crate::storage::{
     AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
-    ElementSummary, Extra, ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES,
+    ElementSummary, Extra, ImportKind, ImportedDocument, ImportedImage, MAX_IMAGE_BYTES,
     SaveElementInput, SearchHit, StorageError, TrashedElement,
 };
 use crate::table::share;
@@ -250,15 +250,6 @@ pub async fn extract_document_text(
     to: Option<usize>,
 ) -> CommandResult<PdfText> {
     let path = std::path::PathBuf::from(source);
-    let meta = std::fs::metadata(&path).map_err(|e| format!("could not read the file: {e}"))?;
-    if meta.len() > MAX_DOCUMENT_BYTES {
-        return Err(format!(
-            "document is too large ({} MB; limit is {} MB)",
-            meta.len() / (1024 * 1024),
-            MAX_DOCUMENT_BYTES / (1024 * 1024)
-        ));
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("could not read the file: {e}"))?;
     let is_text = matches!(
         path.extension()
             .and_then(|e| e.to_str())
@@ -267,6 +258,7 @@ pub async fn extract_document_text(
         Some("txt" | "text" | "md" | "markdown")
     );
     tauri::async_runtime::spawn_blocking(move || {
+        let bytes = ImportKind::Document.read(&path).map_err(to_command_error)?;
         if bytes.starts_with(b"%PDF-") {
             pdf::extract(&bytes, from, to)
         } else if is_text {
@@ -301,16 +293,8 @@ pub async fn slice_document_pages(
     to: usize,
 ) -> CommandResult<PdfSlice> {
     let path = std::path::PathBuf::from(source);
-    let meta = std::fs::metadata(&path).map_err(|e| format!("could not read the file: {e}"))?;
-    if meta.len() > MAX_DOCUMENT_BYTES {
-        return Err(format!(
-            "document is too large ({} MB; limit is {} MB)",
-            meta.len() / (1024 * 1024),
-            MAX_DOCUMENT_BYTES / (1024 * 1024)
-        ));
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("could not read the file: {e}"))?;
     tauri::async_runtime::spawn_blocking(move || {
+        let bytes = ImportKind::Document.read(&path).map_err(to_command_error)?;
         let out = pdf::slice(&bytes, from, to)?;
         let data = (out.len() <= MAX_SLICE_BYTES).then(|| BASE64_STANDARD.encode(&out));
         Ok(PdfSlice {

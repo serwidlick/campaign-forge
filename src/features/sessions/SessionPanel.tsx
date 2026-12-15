@@ -8,12 +8,13 @@ import {
   Swords,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { useElementDraft } from "@/features/bible/use-element-draft";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
-import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
+import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
   moveBeat,
@@ -26,8 +27,6 @@ import {
 } from "./session-model";
 import { WorldDatePicker } from "@/features/timeline/WorldDatePicker";
 import { calendarOf, readWorldDate } from "@/features/timeline/calendar-model";
-
-const BEATS_AUTOSAVE_MS = 400;
 
 const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none focus:border-ember-500";
@@ -66,40 +65,15 @@ export function SessionPanel({ element }: { element: Element }) {
     [saveElement, element.id],
   );
 
-  // Beats are edited as a local draft and flushed on a short debounce, so
-  // typing a title does not hit the disk on every keystroke.
-  const [beats, setBeats] = useState<Beat[]>(session.beats);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirty = useRef(false);
-  const latest = useRef(beats);
-
-  const flush = useCallback(() => {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current) return;
-    dirty.current = false;
-    void saveElement(element.id, { beats: latest.current });
-  }, [saveElement, element.id]);
-
-  const update = useCallback(
-    (fn: (beats: Beat[]) => Beat[], immediate = false) => {
-      latest.current = fn(latest.current);
-      setBeats(latest.current);
-      dirty.current = true;
-      if (timer.current) clearTimeout(timer.current);
-      if (immediate) {
-        flush();
-      } else {
-        timer.current = setTimeout(flush, BEATS_AUTOSAVE_MS);
-      }
-    },
-    [flush],
+  const {
+    draft: beats,
+    update,
+    flush,
+  } = useElementDraft(
+    element.id,
+    () => session.beats,
+    (beats) => ({ beats }),
   );
-
-  useEffect(() => registerEditorFlush(flush), [flush]);
-  useEffect(() => () => flush(), [flush]);
 
   const [numberText, setNumberText] = useState(
     session.number === null ? "" : String(session.number),
@@ -206,7 +180,7 @@ export function SessionPanel({ element }: { element: Element }) {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => update((b) => [...b, newBeat()], true)}
+          onClick={() => update((b) => [...b, newBeat()], "immediate")}
         >
           <Plus size={14} /> Add beat
         </Button>
@@ -235,7 +209,7 @@ export function SessionPanel({ element }: { element: Element }) {
                     list.map((b) =>
                       b.id === beat.id ? { ...b, encounterId } : b,
                     ),
-                  true,
+                  "immediate",
                 )
               }
               index={i}
@@ -247,13 +221,13 @@ export function SessionPanel({ element }: { element: Element }) {
                 )
               }
               onRole={(role) =>
-                update((b) => setBeatRole(b, beat.id, role), true)
+                update((b) => setBeatRole(b, beat.id, role), "immediate")
               }
               onMove={(delta) =>
-                update((b) => moveBeat(b, beat.id, delta), true)
+                update((b) => moveBeat(b, beat.id, delta), "immediate")
               }
               onDelete={() =>
-                update((b) => b.filter((x) => x.id !== beat.id), true)
+                update((b) => b.filter((x) => x.id !== beat.id), "immediate")
               }
             />
           ))}

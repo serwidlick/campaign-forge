@@ -61,6 +61,23 @@ fn same_controller(a: Option<&Controller>, b: Option<&Controller>) -> bool {
     }
 }
 
+struct ControlTime {
+    now: u64,
+    speaker_delay_ms: u64,
+}
+
+impl ControlTime {
+    fn scheduled(&self) -> u64 {
+        self.now + transition::LEAD_MS
+    }
+
+    // A receiver closes removed channels immediately, even when the next cue
+    // is scheduled ahead. Keep a one-shot through both delays and its last sample.
+    fn effect_active(&self, trigger: u64, delay_ms: u64, duration_ms: u64) -> bool {
+        self.now < trigger + self.speaker_delay_ms + delay_ms + duration_ms
+    }
+}
+
 impl Program {
     fn stop_audio(&mut self) {
         self.stopped = true;
@@ -78,7 +95,7 @@ impl Program {
         &mut self,
         control: &Control,
         owner: Option<&Controller>,
-        at: u64,
+        time: ControlTime,
     ) -> Result<(), String> {
         use Operation::*;
         if !same_controller(self.controller.as_ref(), owner)
@@ -91,6 +108,7 @@ impl Program {
             return Err("Retry this interrupted screen first.".into());
         }
         let key = control.track_id.as_deref();
+        let at = time.scheduled();
         let position = self.elapsed(at);
         match control.op {
             Stop => {
@@ -171,7 +189,7 @@ impl Program {
                 self.voices.retain(|v| {
                     !v.extra
                         || v.trigger.is_some_and(|start| {
-                            at < start + v.stream.duration_ms + v.track.delay_ms
+                            time.effect_active(start, v.track.delay_ms, v.stream.duration_ms)
                         })
                 });
                 let i = self
@@ -185,7 +203,11 @@ impl Program {
                 if self.voices[i].track.kind == "effect"
                     && self.voices[i].track.overlap == Some(true)
                 {
-                    if self.voices.iter().filter(|v| v.extra).count() >= 8 {
+                    // The receiver rejects the entire deck above 32 channels.
+                    // A video with sound already uses two of those slots.
+                    if self.voices.len() >= 32
+                        || self.voices.iter().filter(|v| v.extra).count() >= 8
+                    {
                         return Err("Wait for an effect to finish.".into());
                     }
                     let mut extra = self.voices[i].clone();
@@ -318,7 +340,7 @@ impl ScreenHub {
             });
         }
         let id = ctl.id.as_deref().ok_or(STALE)?;
-        let snapshot = |d: &Displays| -> Result<Vec<(usize, Program)>, String> {
+        let snapshot = |d: &Displays| -> Result<Vec<(usize, Program, u64)>, String> {
             if d.stopped {
                 return Err(ENDED.into());
             }
@@ -338,7 +360,7 @@ impl ScreenHub {
                 if s.phase != Phase::Connected || seq != Some(p.seq) {
                     return Err(STALE.into());
                 }
-                list.push((i, p.clone()));
+                list.push((i, p.clone(), s.playback.calibration.delay_ms));
             }
             if list.is_empty()
                 || ctl
@@ -352,13 +374,15 @@ impl ScreenHub {
         };
         let mut work = self.change(|d, _| snapshot(d))?;
         if ctl.op != Operation::Stop {
-            for (_, p) in &work {
-                p.validate(state, &self.campaign)?;
-            }
+            Program::validate_group(state, &self.campaign, work.iter().map(|(_, p, _)| p))?;
         }
-        let at = clock() + transition::LEAD_MS;
-        for (_, p) in &mut work {
-            p.adjust(ctl, owner, at)?;
+        let now = clock();
+        for (_, p, delay) in &mut work {
+            let time = ControlTime {
+                now,
+                speaker_delay_ms: *delay,
+            };
+            p.adjust(ctl, owner, time)?;
         }
         self.check_campaign(state)?;
         let _seat = check()?;
@@ -366,7 +390,7 @@ impl ScreenHub {
             if snapshot(d)?.len() != work.len() {
                 return Err(STALE.into());
             }
-            for (i, mut p) in work {
+            for (i, mut p, _) in work {
                 let s = &mut d.slots[i];
                 // A receipt can arrive while validating files. A mixer
                 // adjustment must not roll that receiver back to buffering.
@@ -391,5 +415,29 @@ impl ScreenHub {
             }
             Ok(d.status(&self.epoch, target))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_expiry_uses_current_time_and_per_speaker_delay() {
+        let timing = |now, speaker_delay_ms| ControlTime {
+            now,
+            speaker_delay_ms,
+        };
+        let start = 10_000;
+        let end = start + 100 + 1_000;
+        let active = |time: ControlTime| time.effect_active(start, 100, 1_000);
+        assert!(active(timing(start - 1, 0)));
+        let near_end = timing(end - 1, 0);
+        assert!(near_end.scheduled() > end);
+        assert!(active(near_end));
+        assert!(!active(timing(end, 0)));
+        assert!(active(timing(end, 800)));
+        assert!(active(timing(end + 799, 800)));
+        assert!(!active(timing(end + 800, 800)));
     }
 }

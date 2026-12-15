@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { BibleScreen } from "@/features/bible/BibleScreen";
+import { deferredPanel } from "@/components/deferred-panel";
 import { WelcomeScreen } from "@/features/campaign/WelcomeScreen";
 import { InstalledScreen } from "@/features/table/InstalledScreen";
 import {
@@ -8,8 +8,6 @@ import {
   PlayerWelcomeScreen,
 } from "@/features/table/PlayerWelcomeScreen";
 import { PresenceBar } from "@/features/table/PresenceBar";
-import { RemoteGmScreen } from "@/features/table/RemoteGmScreen";
-import { TableScreen } from "@/features/table/TableScreen";
 import { WebJoinScreen } from "@/features/table/WebJoinScreen";
 import { UpdateBanner } from "@/features/updates/UpdateBanner";
 import { inTauri, isMobile } from "@/lib/platform";
@@ -18,6 +16,16 @@ import { handleWindowClose } from "@/lib/window-close";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
+
+const BibleScreen = deferredPanel(() =>
+  import("@/features/bible/BibleScreen").then((m) => m.BibleScreen),
+);
+const RemoteGmScreen = deferredPanel(() =>
+  import("@/features/table/RemoteGmScreen").then((m) => m.RemoteGmScreen),
+);
+const TableScreen = deferredPanel(() =>
+  import("@/features/table/TableScreen").then((m) => m.TableScreen),
+);
 
 export default function App() {
   const campaign = useCampaignStore((s) => s.campaign);

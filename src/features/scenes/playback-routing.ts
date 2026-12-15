@@ -1,6 +1,12 @@
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
-import { playlistTracks, trackCut } from "./media-model";
-import { visibleVideos, type Library, type Scene } from "./model";
+import { videoProfiles } from "../../../src-tauri/web/video-profiles.js";
+import { activePlaylist, playlistTracks, trackCut } from "./media-model";
+import {
+  visibleVideos,
+  type Library,
+  type Scene,
+  type SceneTrack,
+} from "./model";
 
 export function audioTracks(scene: Scene, poster: boolean) {
   return (
@@ -16,23 +22,32 @@ export function audible(route: PlaybackRouting, track: string, target: number) {
     : (route.tracks[track]?.includes(target) ?? true);
 }
 
-// The legacy video flag advertises Baseline only. Keep these exact codec
-// checks in sync with the host's Capabilities::supports_video.
+// The host schedules a playlist before routing individual tracks to screens.
+// Keep silent slots (including their delays) in the private mix, but don't
+// offer an audition for a playlist that no speaker will receive.
+export function auditionScene(scene: Scene, route?: PlaybackRouting): Scene {
+  if (!route) return scene;
+  const routed = (track: SceneTrack) =>
+    route.audioTarget !== 0 || route.tracks[track.id]?.length !== 0;
+  const playlist = activePlaylist(scene);
+  const keepSlots = playlist.some(routed);
+  const tracks = audioTracks(scene, route.poster).flatMap((track) => {
+    if (routed(track)) return [track];
+    return keepSlots && playlist.includes(track)
+      ? [{ ...track, muted: true }]
+      : [];
+  });
+  return { ...scene, tracks };
+}
+
 function supportsVideo(
   caps: ScreenSummary["mediaCapabilities"],
-  codec = "avc1.42C028",
+  codec?: string,
 ) {
   if (!caps || caps.reducedMotion) return false;
-  switch (codec) {
-    case "avc1.42C028":
-      return caps.video;
-    case "avc1.4D401F":
-      return caps.avcMain31;
-    case "avc1.640028":
-      return caps.avcHigh40;
-    default:
-      return false;
-  }
+  // Converted and legacy copies omit the codec and always use Baseline.
+  if (codec === undefined) return caps.video;
+  return videoProfiles.some(([flag, id]) => id === codec && caps[flag]);
 }
 
 // The single-screen shortcut must respect the same limits as the routing form.

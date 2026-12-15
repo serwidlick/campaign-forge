@@ -2,6 +2,7 @@
 //! MP4 layouts. It cannot establish packet privacy or decoder support.
 //! Any uncertain layout falls back to encoding from the checked snapshot.
 
+use super::AvcProfile;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -385,8 +386,8 @@ impl<'a> Track<'a> {
         }
         let config = video_config(avc)?;
         let codec = avc_codec(config)?;
-        if (self.shift != 0 && codec == "42C028")
-            || (codec == "4D401F" && w.div_ceil(16) * h.div_ceil(16) > 3600)
+        if (self.shift != 0 && codec == AvcProfile::Baseline)
+            || (codec == AvcProfile::Main31 && w.div_ceil(16) * h.div_ceil(16) > 3600)
         {
             return None;
         }
@@ -411,7 +412,7 @@ impl<'a> Track<'a> {
             return None;
         }
         Some((
-            codec.into(),
+            codec.id().into(),
             Expected {
                 count: self.count,
                 step: u32::try_from(ticks / u64::from(self.scale)).ok()?,
@@ -490,13 +491,11 @@ fn audio_config(audio: &[u8], scale: u32) -> Option<u32> {
 
 // One SPS and PPS, 4-byte NAL lengths and the same profile in the SPS.
 // Require a known 8-bit AVC configuration, with 4:2:0 chroma in High.
-fn avc_codec(config: &[u8]) -> Option<&'static str> {
-    let id = match config.get(..6)? {
-        [1, 0x4d, 0x40, 0x1f, 255, 225] => "4D401F",
-        [1, 0x42, 0xc0, 0x28, 255, 225] => "42C028",
-        [1, 0x64, 0, 0x28, 255, 225] => "640028",
-        _ => return None,
-    };
+fn avc_codec(config: &[u8]) -> Option<AvcProfile> {
+    let profile = AvcProfile::from_config(config)?;
+    if config.get(4..6)? != [255, 225] {
+        return None;
+    }
     let end = 8 + usize::from(short(config, 6)?);
     let sps = config.get(8..end)?;
     let len = usize::from(short(config, end + 1)?);
@@ -504,10 +503,11 @@ fn avc_codec(config: &[u8]) -> Option<&'static str> {
     (sps.first()? & 0x9f == 7
         && sps.get(1..4)? == &config[1..4]
         && config[end] == 1
-        && (suffix.is_empty() || (id == "640028" && suffix == [0xfd, 0xf8, 0xf8, 0]))
+        && (suffix.is_empty()
+            || (profile == AvcProfile::High40 && suffix == [0xfd, 0xf8, 0xf8, 0]))
         && len > 0
         && config.get(end + 3)? & 0x9f == 8)
-        .then_some(id)
+        .then_some(profile)
 }
 
 // CTTS runs must form a permutation of exactly the visible presentation
@@ -588,13 +588,27 @@ mod tests {
     }
 
     #[test]
+    fn import_and_cut_records_use_the_screen_profiles() {
+        for (codec, flag) in AvcProfile::cases() {
+            let id = codec.strip_prefix("avc1.").unwrap();
+            let bytes = u32::from_str_radix(id, 16).unwrap().to_be_bytes();
+            let mut config = [1, 0, 0, 0, 255, 225, 0, 5, 103, 0, 0, 0, 1, 1, 0, 2, 104, 1];
+            config[1..4].copy_from_slice(&bytes[1..]);
+            config[9..12].copy_from_slice(&bytes[1..]);
+            let imported = avc_codec(&config);
+            assert_eq!(imported, AvcProfile::from_id(id), "{codec}");
+            assert_eq!(imported.map(AvcProfile::codec), flag.map(|_| codec));
+        }
+    }
+
+    #[test]
     fn high_profile_must_be_eight_bit_420_when_extended() {
         let mut avcc = vec![
             1, 100, 0, 40, 255, 225, 0, 5, 103, 100, 0, 40, 1, 1, 0, 2, 104, 1,
         ];
-        assert_eq!(avc_codec(&avcc), Some("640028"));
+        assert_eq!(avc_codec(&avcc), Some(AvcProfile::High40));
         avcc.extend([0xfd, 0xf8, 0xf8, 0]);
-        assert_eq!(avc_codec(&avcc), Some("640028"));
+        assert_eq!(avc_codec(&avcc), Some(AvcProfile::High40));
         avcc[19] = 0xfa;
         assert!(avc_codec(&avcc).is_none());
         avcc[19] = 0xf8;
@@ -732,7 +746,7 @@ mod tests {
         let mut config = vec![
             1, 77, 64, 31, 255, 225, 0, 5, 103, 77, 64, 31, 1, 1, 0, 2, 104, 1,
         ];
-        assert_eq!(avc_codec(&config), Some("4D401F"));
+        assert_eq!(avc_codec(&config), Some(AvcProfile::Main31));
         for n in 0..config.len() {
             assert!(avc_codec(&config[..n]).is_none());
         }

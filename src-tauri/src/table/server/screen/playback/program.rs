@@ -1,6 +1,7 @@
 //! The wire manifest contains no GM names, local IDs for files or source
 //! paths. A voice maps a public channel to one approved stream.
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Clone)]
 pub(super) struct Voice {
@@ -210,6 +211,21 @@ impl Program {
                 if v.playlist.is_some() {
                     track["playlistStartMs"] = json!(t.delay_ms);
                 }
+                // Only the GM sees the layer number. Count hidden videos too,
+                // so duplicate names match the editor even on a filtered mix.
+                if v.visual
+                    && scene
+                        .tracks
+                        .iter()
+                        .any(|other| other.id != t.id && other.name == t.name)
+                    && let Some(index) = scene
+                        .tracks
+                        .iter()
+                        .filter(|other| other.video.is_some())
+                        .position(|other| other.id == t.id)
+                {
+                    track["videoNumber"] = json!(index + 1);
+                }
                 track
             })
             .collect();
@@ -258,12 +274,25 @@ impl Program {
            "delayMs":calibration.delay_ms,"crossfadeMs":scene.crossfade_ms.unwrap_or(0),"tracks":tracks})
     }
     pub fn validate(&self, state: &AppState, campaign: &(String, String)) -> Result<(), String> {
-        if let Some(o) = &self.owner {
-            drop(o.authorise(state, campaign)?);
-        }
-        for v in &self.voices {
-            if !v.extra {
-                v.stream.check(state)?;
+        Self::validate_group(state, campaign, [self])
+    }
+
+    // Share disk reads only while validating one immutable snapshot. Every
+    // owner still needs a current seat, even on a silent destination.
+    pub(super) fn validate_group<'a>(
+        state: &AppState,
+        campaign: &(String, String),
+        programs: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<(), String> {
+        let mut checked = HashSet::new();
+        for program in programs {
+            if let Some(owner) = &program.owner {
+                drop(owner.authorise(state, campaign)?);
+            }
+            for voice in &program.voices {
+                if !voice.extra && checked.insert(voice.stream.validation_key()) {
+                    voice.stream.check(state)?;
+                }
             }
         }
         Ok(())

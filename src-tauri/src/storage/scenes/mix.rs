@@ -172,32 +172,3 @@ pub(super) fn preserve_tracks(
         }
     }
 }
-
-#[cfg(desktop)]
-pub(super) fn check_clip_references(
-    root: &Path,
-    clip_id: &str,
-    cut_id: Option<&str>,
-) -> Result<(), String> {
-    for directory in [SCENES, trash::TRASH] {
-        for path in files(root, directory)? {
-            let Some(entry) = layout(path, None)
-                .map_err(|_| "Repair unreadable scenes before removing media.")?
-            else {
-                continue;
-            };
-            if entry
-                .scene
-                .tracks
-                .iter()
-                .any(|t| t.clip_id == clip_id && cut_id.is_none_or(|id| t.cut_id == id))
-            {
-                return Err(format!(
-                    "Used in “{}”. Remove the track from the scene before deleting this file.",
-                    entry.scene.name
-                ));
-            }
-        }
-    }
-    Ok(())
-}

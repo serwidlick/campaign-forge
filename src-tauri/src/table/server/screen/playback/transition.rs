@@ -327,7 +327,7 @@ impl ScreenHub {
             ready = !group.is_empty();
             pending_ok = if ready {
                 self.refresh_variants(state, true)?;
-                group.iter().all(valid)
+                Program::validate_group(state, &self.campaign, &group).is_ok()
                     && self.verify_delivery(state, &p.item).is_ok()
                     && p.item.picture.as_ref().is_some_and(|pic| {
                         pic.scene.id.is_empty()

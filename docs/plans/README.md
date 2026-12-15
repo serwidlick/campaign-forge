@@ -15,6 +15,10 @@ The [roadmap](../../ROADMAP.md) tracks progress on [development at `b237cce`](ht
 | [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                                                              | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder.    |
 | [Map fog of war](map-fog-of-war.md)                             | Available. The host renders saved reveals for compatible players and screens.                                                                     | Verify device recovery. Future public exports need their own filtered output tests.                 |
 
+## Engineering work
+
+The [project structure plan](project-structure.md) tracks work on playback consistency, library refreshes, editor navigation and shared storage rules. The [architecture guide](../architecture.md) describes where each responsibility belongs.
+
 ## Delivery order
 
 1. **Verify current presentation.** Begin with [scene reliability](scene-workflows.md#phase-1-reliability). Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.

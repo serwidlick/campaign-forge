@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { loadModule } from "./load-module.mjs";
+import videoCases from "./video-profiles.json" with { type: "json" };
 import {
   createPlayback,
   trackPosition,
@@ -240,19 +241,19 @@ test("receivers report each AVC profile independently", () => {
     receiver.dispose();
     return result;
   }
-  const baseline = report("avc1.42C028");
-  assert.equal(baseline.video, true);
-  assert.equal(baseline.audioPlaylist, true);
-  assert.equal("avcMain31" in baseline, false);
-  const main = report("avc1.4D401F");
-  assert.equal(main.video, false);
-  assert.equal(main.avcMain31, true);
-  assert.equal("avcHigh40" in main, false);
-  const high = report("avc1.640028");
-  assert.equal(high.video, false);
-  assert.equal("avcMain31" in high, false);
-  assert.equal(high.avcHigh40, true);
-  assert.equal(report("avc1.4D4028"), undefined);
+  for (const [codec, flag] of videoCases) {
+    const caps = report(codec);
+    if (!flag) {
+      assert.equal(caps, undefined, codec);
+      continue;
+    }
+    assert.equal(caps.audioPlaylist, true);
+    assert.equal(caps.video, flag === "video", codec);
+    for (const [, other] of videoCases) {
+      if (!other || other === "video") continue;
+      assert.equal(caps[other], other === flag ? true : undefined, codec);
+    }
+  }
 });
 
 test("a shorter picture holds without moving the Show clock, audio fades or loop", () => {

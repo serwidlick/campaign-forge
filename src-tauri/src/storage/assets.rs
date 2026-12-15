@@ -7,6 +7,7 @@
 //! filesystem scope has to be configured for arbitrary campaign folders.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -22,6 +23,50 @@ pub const MAX_IMAGE_BYTES: usize = 100 * 1024 * 1024;
 
 /// Ceiling for a document such as a scanned rulebook.
 pub const MAX_DOCUMENT_BYTES: u64 = 300 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ImportKind {
+    Document,
+    Image,
+}
+
+impl ImportKind {
+    fn limit(self) -> u64 {
+        match self {
+            Self::Document => MAX_DOCUMENT_BYTES,
+            Self::Image => MAX_IMAGE_BYTES as u64,
+        }
+    }
+
+    fn check_size(self, size: u64) -> Result<(), StorageError> {
+        if size <= self.limit() {
+            return Ok(());
+        }
+        let label = match self {
+            Self::Document => "document",
+            Self::Image => "image",
+        };
+        Err(StorageError::InvalidInput(format!(
+            "{label} is too large ({} MB, limit is {} MB)",
+            size.div_ceil(1024 * 1024),
+            self.limit() / (1024 * 1024)
+        )))
+    }
+
+    /// Check before allocating and bound the read if the source grows.
+    pub(crate) fn read(self, path: &Path) -> Result<Vec<u8>, StorageError> {
+        let io = |err| StorageError::io(path, err);
+        let file = fs::File::open(path).map_err(io)?;
+        let size = file.metadata().map_err(io)?.len();
+        self.check_size(size)?;
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.take(self.limit() + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        self.check_size(bytes.len() as u64)?;
+        Ok(bytes)
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,15 +85,7 @@ pub fn import_document(
     group: &str,
     source: &Path,
 ) -> Result<ImportedDocument, StorageError> {
-    let meta = fs::metadata(source).map_err(|e| StorageError::io(source, e))?;
-    if meta.len() > MAX_DOCUMENT_BYTES {
-        return Err(StorageError::InvalidInput(format!(
-            "document is too large ({} MB; limit is {} MB)",
-            meta.len() / (1024 * 1024),
-            MAX_DOCUMENT_BYTES / (1024 * 1024)
-        )));
-    }
-    let bytes = fs::read(source).map_err(|e| StorageError::io(source, e))?;
+    let bytes = ImportKind::Document.read(source)?;
     let name = source
         .file_stem()
         .and_then(|s| s.to_str())
@@ -64,13 +101,7 @@ pub fn import_document_bytes(
     name: &str,
     bytes: &[u8],
 ) -> Result<ImportedDocument, StorageError> {
-    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-        return Err(StorageError::InvalidInput(format!(
-            "document is too large ({} MB; limit is {} MB)",
-            bytes.len() / (1024 * 1024),
-            MAX_DOCUMENT_BYTES / (1024 * 1024)
-        )));
-    }
+    ImportKind::Document.check_size(bytes.len() as u64)?;
     if !bytes.starts_with(b"%PDF-") {
         return Err(StorageError::InvalidInput(
             "that does not look like a PDF file".into(),
@@ -107,7 +138,7 @@ pub fn import_image(
     stem: &str,
     source: &Path,
 ) -> Result<ImportedImage, StorageError> {
-    let bytes = fs::read(source).map_err(|e| StorageError::io(source, e))?;
+    let bytes = ImportKind::Image.read(source)?;
     import_image_bytes(root, group, stem, &bytes)
 }
 
@@ -120,13 +151,7 @@ pub fn import_image_bytes(
     stem: &str,
     bytes: &[u8],
 ) -> Result<ImportedImage, StorageError> {
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(StorageError::InvalidInput(format!(
-            "image is too large ({} MB; limit is {} MB)",
-            bytes.len() / (1024 * 1024),
-            MAX_IMAGE_BYTES / (1024 * 1024)
-        )));
-    }
+    ImportKind::Image.check_size(bytes.len() as u64)?;
     let ext = match imagesize::image_type(bytes) {
         Ok(imagesize::ImageType::Png) => "png",
         Ok(imagesize::ImageType::Jpeg) => "jpg",
@@ -259,7 +284,20 @@ fn unique_path(dir: &Path, slug: &str, ext: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{StorageError, import_image_bytes, read};
+    use super::{ImportKind, StorageError, import_image_bytes, read};
+
+    #[test]
+    fn import_sources_share_inclusive_size_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        std::fs::write(&path, b"small").unwrap();
+        for kind in [ImportKind::Document, ImportKind::Image] {
+            assert_eq!(kind.read(&path).unwrap(), b"small");
+            assert!(kind.check_size(kind.limit()).is_ok());
+            assert!(kind.check_size(kind.limit() + 1).is_err());
+        }
+        assert!(ImportKind::Document.limit() > ImportKind::Image.limit());
+    }
 
     /// Smallest valid PNG: 1x1 pixel.
     const PNG_1X1: &[u8] = &[

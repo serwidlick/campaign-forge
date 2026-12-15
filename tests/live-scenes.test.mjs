@@ -361,6 +361,32 @@ test("opening Manage screens cancels Edit live during preparation without fetchi
   );
 });
 
+test("reconnecting retires a pending live frame before accepting new commands", async () => {
+  const { controller, commands, open, publish, pending, snapshot } =
+    await host();
+  await open();
+  const sending = publish(edit("On the way"));
+  await publish(edit("Queued before disconnect"));
+  controller.disconnected();
+  assert.equal(controller.state.getState().uncertain, true);
+  assert.equal(controller.state.getState().liveEdit, null);
+  await controller.poll();
+  assert.deepEqual(commands.at(-1), {
+    action: "cancelShow",
+    epoch: "a",
+    target: 1,
+    revision: 8,
+  });
+  assert.equal(controller.state.getState().uncertain, false);
+  assert.equal(controller.state.getState().status.revision, 9);
+  await open();
+  pending.shift().resolve({ ...snapshot(), liveProof: "old response" });
+  await sending;
+  assert.equal(controller.state.getState().liveEdit.proof, "proof9");
+  assert.equal(controller.state.getState().status.revision, 9);
+  assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
+});
+
 for (const target of [1, 0]) {
   test(
     "resizing a selected TV mid-paint drops queued edits for target " + target,

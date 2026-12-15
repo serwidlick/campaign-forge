@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { act, Children, createElement, isValidElement } from "react";
-import { createRoot } from "react-dom/client";
+import { act, Children, createElement } from "react";
 
 import { loadModule } from "./load-module.mjs";
+import { find, mount } from "./react-probe.mjs";
 
 const {
   newItem,
@@ -99,49 +100,6 @@ test("paged text accepts one visible clue within the host's Unicode character li
     assert.equal(source({ ...clue, text }), undefined);
   }
 });
-
-// Mount a hook or a renderless inspector with React's real state and layout
-// effects. No DOM elements, browser, campaign files or host are needed.
-async function mount(t, inspect, setup) {
-  const original = Object.getOwnPropertyDescriptors(globalThis);
-  globalThis.window = Object.assign(new globalThis.EventTarget(), {
-    crypto: globalThis.crypto,
-    HTMLIFrameElement: class {},
-  });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(
-    Object.assign(new globalThis.EventTarget(), {
-      nodeType: 1,
-      tagName: "DIV",
-      ownerDocument: new globalThis.EventTarget(),
-    }),
-  );
-  t.after(async () => {
-    await act(() => root.unmount());
-    for (const key of ["window", "IS_REACT_ACT_ENVIRONMENT"]) {
-      if (original[key]) Object.defineProperty(globalThis, key, original[key]);
-      else delete globalThis[key];
-    }
-  });
-  await setup?.();
-  function Probe(props) {
-    inspect(props);
-    return null;
-  }
-  const render = (props) =>
-    act(async () => root.render(props ? createElement(Probe, props) : null));
-  await render({});
-  return render;
-}
-
-function find(view, predicate) {
-  if (!isValidElement(view)) return;
-  if (predicate(view.props)) return view;
-  for (const child of Children.toArray(view.props.children)) {
-    const result = find(child, predicate);
-    if (result) return result;
-  }
-}
 
 test("a pending pages preview belongs to one draft, even when two drafts use the same handout", async (t) => {
   const { createScreenController } = await loadModule(
@@ -472,6 +430,361 @@ test("refreshing an edited scene preserves other rows and the media catalog unti
   assert.equal(editor.thumbnailVersion, version + 1);
 });
 
+test("a duplicate keeps the selected layers and mixer track under their new IDs", async (t) => {
+  const initial = {
+    ...newScene(),
+    version: 3,
+    id: "inn",
+    revision: "original",
+    items: [newItem("map", "city"), newItem("text"), newItem("image", "door")],
+    tracks: [
+      { id: "first" },
+      { id: "second" },
+      { id: "film", video: { hidden: false } },
+    ],
+  };
+  const [map, text, image] = initial.items;
+  let editor, useScenes, copy;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(initial);
+    },
+    async () => {
+      mockIPC(
+        (_cmd, { input }) => {
+          if (input.action === "save") {
+            copy = { ...input.scene, id: "copy", revision: "copy-version" };
+            return copy;
+          }
+          return { scenes: copy ? [initial, copy] : [initial], media: [] };
+        },
+        { shouldMockEvents: true },
+      );
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+
+  await act(() => {
+    editor.layers.toggle(text.id);
+    editor.layers.toggle(image.id);
+    editor.layers.toggle(map.id);
+    editor.selectTrack("second");
+  });
+  assert.deepEqual(editor.layers.group, [text.id, image.id]);
+  assert.equal(editor.selected, image.id);
+  await act(() => editor.setSelected(text.id));
+  await act(() => editor.copy());
+  assert.notEqual(copy.items[1].id, text.id);
+  assert.equal(editor.selected, copy.items[1].id);
+  assert.deepEqual(
+    editor.layers.group,
+    copy.items.slice(1).map((item) => item.id),
+  );
+  assert.equal(editor.track.id, copy.tracks[1].id);
+  await act(() => editor.layers.toggle(copy.tracks[2].id));
+  assert.deepEqual(editor.layers.group, []);
+  assert.equal(editor.selected, copy.tracks[2].id);
+  assert.equal(editor.track.id, copy.tracks[1].id);
+  await act(() => editor.setSelected());
+  await act(() => editor.save());
+  assert.equal(editor.selected, undefined);
+  assert.deepEqual(editor.layers.group, []);
+  await act(() => editor.navigate(initial));
+  assert.equal(editor.selected, map.id);
+  assert.deepEqual(editor.layers.group, [map.id]);
+  assert.equal(editor.track.id, "first");
+});
+
+test("batched undo and redo use the newest draft without restoring a removed group", async (t) => {
+  const [a, b] = [newItem("text"), newItem("image", "door")];
+  const original = { ...newScene(), items: [a, b] };
+  const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
+  let editor;
+  await mount(t, () => {
+    editor = useScenes(original);
+  });
+  await act(() => {
+    editor.layers.toggle(b.id);
+    editor.patch({ name: "Changed" });
+    editor.patch({ items: [a] });
+    editor.setSelected();
+    editor.undo();
+  });
+  assert.equal(editor.selected, b.id);
+  assert.deepEqual(editor.layers.group, [b.id]);
+  assert.equal(editor.scene.name, "Changed");
+  await act(() => {
+    editor.undo();
+    editor.redo();
+    editor.redo();
+  });
+  assert.equal(editor.scene.name, "Changed");
+  assert.equal(editor.selected, undefined);
+  assert.deepEqual(editor.layers.group, []);
+  assert.equal(editor.past.length, 2);
+  assert.equal(editor.future.length, 0);
+});
+
+test("layout refreshes reuse media until an asset event, including a change mid-save", async (t) => {
+  let editor,
+    useScenes,
+    saved = { ...newScene(), id: "map", revision: "one" };
+  const changes = (sceneLayoutsOnly) =>
+    emit("campaign-files-changed", {
+      elementIds: [],
+      scenesChanged: true,
+      sceneFilesOnly: true,
+      sceneLayoutsOnly,
+    });
+  const scans = [];
+  let clips = [{ id: "music", revision: "first" }];
+  let media = [{ id: "sun", revision: "first", approved: true }];
+  let concurrentClipChange = false;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(saved);
+    },
+    async () => {
+      mockIPC(
+        async (_cmd, { input }) => {
+          if (input.action === "save") {
+            saved = { ...input.scene, revision: saved.revision + "+" };
+            await changes(true);
+            if (concurrentClipChange) await changes(false);
+            return saved;
+          }
+          const result = { scenes: [saved], warnings: ["layout"] };
+          scans.push(input.layoutsOnly ? "layouts" : "full");
+          if (input.layoutsOnly) return result;
+          return {
+            ...result,
+            clips,
+            media,
+            mediaWarnings: ["asset"],
+            warnings: ["layout", "asset"],
+          };
+        },
+        { shouldMockEvents: true },
+      );
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  const initial = editor.library;
+  await act(() => editor.save());
+  await act(() => changes(true));
+  assert.deepEqual(scans, ["full", "layouts", "layouts"]);
+  assert.equal(editor.library.clips, initial.clips);
+  assert.equal(editor.library.media, initial.media);
+  assert.deepEqual(editor.library.warnings, ["layout", "asset"]);
+  concurrentClipChange = true;
+  clips = [];
+  await act(() => editor.save());
+  assert.equal(scans.at(-1), "full");
+  assert.deepEqual(editor.library.clips, []);
+  media = [];
+  await act(() => changes(undefined));
+  assert.equal(scans.at(-1), "full");
+  assert.deepEqual(editor.library.media, []);
+  await act(() => editor.refresh());
+  assert.equal(scans.at(-1), "full");
+});
+
+test("a local save and its event share one read while a later external edit wins", async (t) => {
+  const initial = { ...newScene(), id: "inn", revision: "one" };
+  const change = () =>
+    emit("campaign-files-changed", {
+      elementIds: [],
+      scenesChanged: true,
+      sceneFilesOnly: true,
+    });
+  const calls = [];
+  const pending = Promise.withResolvers();
+  let useScenes,
+    editor,
+    disk = initial;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(initial);
+    },
+    async () => {
+      mockIPC(
+        async (_cmd, { input }) => {
+          calls.push(input.action);
+          if (input.action === "save") {
+            disk = { ...input.scene, revision: "two" };
+            await change();
+            return disk;
+          }
+          if (disk.revision === "two") return pending.promise;
+          return { scenes: [disk], media: [] };
+        },
+        { shouldMockEvents: true },
+      );
+      ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
+    },
+  );
+  assert.deepEqual(calls, ["list"]);
+  const version = editor.thumbnailVersion;
+  await act(() => editor.patch({ name: "Updated" }));
+  let saving;
+  await act(async () => {
+    saving = editor.save();
+  });
+  assert.deepEqual(calls, ["list", "save", "list"]);
+  assert.equal(editor.pending, true);
+  const saved = disk;
+  disk = { ...disk, name: "External", revision: "three" };
+  await act(change);
+  assert.equal(editor.current.revision, "three");
+  await act(async () => {
+    pending.resolve({ scenes: [saved], media: [] });
+    assert.equal(await saving, true);
+  });
+  assert.equal(editor.scene.revision, "two");
+  assert.equal(editor.current.revision, "three");
+  assert.equal(editor.conflict, true);
+  assert.equal(editor.thumbnailVersion, version);
+});
+
+test("a write across reconnect stays pending through a superseding folder read", async (t) => {
+  const initial = { ...newScene(), id: "inn", revision: "one" };
+  const write = Promise.withResolvers();
+  const reads = [];
+  let editor, useScenes, saved, notifyFilesChanged;
+  const render = await mount(
+    t,
+    ({ offline }) => {
+      editor = useScenes(initial, false, undefined, offline);
+    },
+    async () => {
+      mockIPC(
+        async (_cmd, { input }) => {
+          if (input.action === "save") {
+            await write.promise;
+            saved = { ...input.scene, revision: "two" };
+            return saved;
+          }
+          if (!saved) return { scenes: [initial], media: [] };
+          const pending = Promise.withResolvers();
+          reads.push(pending);
+          return pending.promise;
+        },
+        { shouldMockEvents: true },
+      );
+      [{ useScenes }, { notifyFilesChanged }] = await loadModule([
+        "/src/features/scenes/use-scenes.ts",
+        "/src/lib/tauri.ts",
+      ]);
+    },
+  );
+  await act(() => editor.patch({ name: "Changed" }));
+  let saving;
+  await act(async () => {
+    saving = editor.save();
+  });
+  await render({ offline: true });
+  await render({ offline: false });
+  await act(async () => write.resolve());
+  assert.equal(reads.length, 1);
+  await act(() =>
+    notifyFilesChanged({
+      elementIds: [],
+      scenesChanged: true,
+      sceneFilesOnly: true,
+    }),
+  );
+  assert.equal(reads.length, 2);
+  await act(async () => reads[0].resolve({ scenes: [saved], media: [] }));
+  assert.equal(editor.pending, true);
+  assert.equal(editor.conflict, false);
+  await act(async () => {
+    reads[1].resolve({ scenes: [saved], media: [] });
+    assert.equal(await saving, true);
+  });
+  assert.equal(editor.pending, false);
+  assert.equal(editor.saved, true);
+  assert.equal(editor.conflict, false);
+});
+
+test("staging a cue retires the previous output once and respects pending choices", async (t) => {
+  const scenes = ["inn", "road"].map((id) => ({
+    ...newScene(),
+    id,
+    revision: "one",
+  }));
+  const calls = [];
+  const status = { busy: null };
+  const controller = {
+    state: { getState: () => status },
+    stopLive: () => calls.push("stop"),
+    closePanel: () => calls.push("close"),
+  };
+  let useScenes, useRunSession, SceneScreens, editor, session;
+  await mount(
+    t,
+    () => {
+      editor = useScenes(scenes[0], false, controller);
+      session = useRunSession(editor, false, () => {});
+    },
+    async () => {
+      mockIPC(
+        (_cmd, { input }) => {
+          if (input.action === "save") {
+            calls.push("save");
+            scenes[1] = { ...input.scene, revision: "two" };
+            return scenes[1];
+          }
+          if (scenes[1].revision === "two") calls.push("list");
+          return { scenes: structuredClone(scenes), media: [] };
+        },
+        { shouldMockEvents: true },
+      );
+      [{ useScenes }, { useRunSession }, { SceneScreens }] = await loadModule([
+        "/src/features/scenes/use-scenes.ts",
+        "/src/features/scenes/use-run-session.ts",
+        "/src/features/scenes/screen-context.ts",
+      ]);
+    },
+    (view) => createElement(SceneScreens, { value: { controller } }, view),
+  );
+  status.busy = "select";
+  await act(() => session.stage(1));
+  assert.deepEqual(calls, []);
+  status.busy = null;
+  await act(() => session.stage(1));
+  assert.equal(editor.scene.id, "road");
+  assert.deepEqual(calls.splice(0), ["stop", "close"]);
+  await act(() => editor.patch({ name: "Private changes" }));
+  await act(() => session.stage(1, true));
+  assert.equal(session.preview.scene.name, "Private changes");
+  assert.deepEqual(calls.splice(0), ["stop", "close"]);
+  let switching;
+  await act(async () => {
+    switching = session.stage(0);
+  });
+  await act(async () => {
+    editor.prompt.resolve("stay");
+    await switching;
+  });
+  assert.deepEqual(calls, ["stop", "close"]);
+  assert.equal(session.preview, undefined);
+  assert.equal(editor.scene.name, "Private changes");
+  calls.length = 0;
+  await act(async () => {
+    switching = session.stage(0);
+  });
+  await act(async () => {
+    editor.prompt.resolve("save");
+    await switching;
+  });
+  assert.deepEqual(calls, ["stop", "close", "save", "list"]);
+  assert.equal(editor.scene.id, "inn");
+  assert.equal(editor.library.scenes[1].revision, "two");
+});
+
 test("saving a scene keeps the conflict banner hidden until the library catches up", async (t) => {
   const initial = { ...newScene(), id: "inn", revision: "one" };
   const refreshed = Promise.withResolvers();
@@ -515,6 +828,55 @@ test("saving a scene keeps the conflict banner hidden until the library catches 
   // A genuine revision mismatch still needs the conflict controls.
   await act(() => editor.navigate(initial));
   assert.equal(editor.conflict, true);
+});
+
+test("a stale scene dialog cannot answer a later prompt and closing cancels the wait", async (t) => {
+  const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
+  let editor, leaving;
+  const render = await mount(t, () => {
+    editor = useScenes();
+  });
+  await act(() => editor.patch({ name: "Draft" }));
+  const leave = () =>
+    act(async () => {
+      leaving = editor.navigate(newScene(), "new");
+    });
+  await leave();
+  const stale = editor.prompt;
+  await act(async () => {
+    stale.resolve("stay");
+    assert.equal(await leaving, false);
+  });
+  await leave();
+  const current = editor.prompt;
+  assert.ok(current);
+  await act(() => stale.resolve("discard"));
+  assert.equal(editor.prompt, current);
+  await render(null);
+  assert.equal(await leaving, false);
+});
+
+test("an invalid field survives changes to the group and blocks a delayed live copy", async (t) => {
+  const { useScenes } = await loadModule("/src/features/scenes/use-scenes.ts");
+  let editor;
+  await mount(t, () => {
+    editor = useScenes();
+  });
+  const scene = newScene("side");
+  await act(() => editor.navigate(scene));
+  const [a, b] = scene.items;
+  await act(() => editor.layers.toggle(b.id));
+  const accept = await editor.prepareLive(() =>
+    assert.fail("unexpected live reset"),
+  );
+  await act(() => editor.setInvalid(true));
+  await act(() => editor.layers.toggle(a.id));
+  assert.equal(editor.selected, b.id);
+  assert.equal(editor.invalid, true);
+  await act(() => {
+    assert.equal(accept(newScene()), false);
+  });
+  assert.equal(editor.scene, scene);
 });
 
 test("a delayed live copy cannot replace newer edits, an undo or a picker", async (t) => {

@@ -67,6 +67,10 @@ pub(super) async fn pair_display(
         let html = response.text().await.unwrap();
         assert!(html.contains("function createSoundTest("));
         assert!(!html.contains("./screen-sound.js"));
+        assert!(html.contains("function fadeGain("));
+        assert!(!html.contains("./playback-gain.js"));
+        assert!(html.contains("const videoProfiles ="));
+        assert!(!html.contains("./video-profiles.js"));
     }
     let pair = |code: &str| request(http, origin, "pair", "", json!({"code":code}));
     assert_eq!(pair(&s.code).await.status(), StatusCode::FORBIDDEN);

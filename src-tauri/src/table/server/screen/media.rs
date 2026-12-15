@@ -181,13 +181,75 @@ impl Picture {
     }
 }
 
-// Compare every saved field, including GM notes and hidden items. Only the
-// disk revision can change without changing the layout. Never rebase the
-// original on-screen draft, whose revision guards against a conflicting save.
+// Compare every authored field, including GM notes and hidden items. Adjust
+// only the temporary disk snapshot. The live revision still guards a later save.
 fn same_layout(disk: &mut Scene, displayed: &Scene) -> bool {
+    // Match sameMix in the editor. Reusing this snapshot across screens is
+    // safe because only the representation of a default can change.
+    fn align_default<T: Copy + PartialEq>(saved: &mut Option<T>, live: Option<T>, default: T) {
+        if saved.unwrap_or(default) == live.unwrap_or(default) {
+            *saved = live;
+        }
+    }
+
     disk.still = displayed.still;
     disk.revision.clone_from(&displayed.revision);
+    if disk.version == 3 {
+        align_default(
+            &mut disk.audio_mode,
+            displayed.audio_mode,
+            scenes::AudioMode::Together,
+        );
+        align_default(&mut disk.master, displayed.master, 1.);
+        align_default(&mut disk.crossfade_ms, displayed.crossfade_ms, 0);
+        for (saved, live) in disk.tracks.iter_mut().zip(&displayed.tracks) {
+            align_default(&mut saved.loop_start_ms, live.loop_start_ms, 0);
+            align_default(&mut saved.overlap, live.overlap, false);
+            align_default(&mut saved.continue_on_show, live.continue_on_show, false);
+        }
+    }
     disk == displayed
+}
+
+#[test]
+fn saved_layout_matches_audio_defaults_without_losing_private_changes() {
+    let explicit: Scene = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/scene-layout.json"
+    )))
+    .unwrap();
+    let mut omitted = explicit.clone();
+    omitted.audio_mode = None;
+    omitted.master = None;
+    omitted.crossfade_ms = None;
+    omitted.tracks[0].loop_start_ms = None;
+    omitted.tracks[0].overlap = None;
+    omitted.tracks[0].continue_on_show = None;
+
+    // Several TVs can share one saved scene while retaining older revisions.
+    let mut disk = omitted.clone();
+    disk.revision = Some("newer".into());
+    assert!(same_layout(&mut disk, &explicit));
+    assert_eq!(explicit.revision.as_deref(), Some("original"));
+    assert!(same_layout(&mut disk, &omitted));
+    let edits: &[fn(&mut Scene)] = &[
+        |s| s.audio_mode = Some(scenes::AudioMode::Playlist),
+        |s| s.master = Some(0.),
+        |s| s.crossfade_ms = Some(1000),
+        |s| s.tracks[0].loop_start_ms = Some(100),
+        |s| s.tracks[0].loop_end_ms = Some(2000),
+        |s| s.tracks[0].overlap = Some(true),
+        |s| s.tracks[0].continue_on_show = Some(true),
+        |s| s.notes.clear(),
+        |s| s.items[0].text = Some("Edited".into()),
+    ];
+    for edit in edits {
+        let mut changed = explicit.clone();
+        edit(&mut changed);
+        assert!(!same_layout(&mut disk, &changed));
+        assert!(!same_layout(&mut changed, &omitted));
+        assert!(same_layout(&mut disk, &omitted));
+    }
 }
 
 impl ScreenHub {

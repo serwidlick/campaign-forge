@@ -27,6 +27,14 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             "import { fragmentQueue, openStream } from \"./screen-media-stream.js\";",
             include_str!("../../../../web/screen-media-stream.js"),
         )
+        .replace(
+            "import { fadeGain } from \"./playback-gain.js\";",
+            include_str!("../../../../web/playback-gain.js"),
+        )
+        .replace(
+            "import { videoProfiles } from \"./video-profiles.js\";",
+            include_str!("../../../../web/video-profiles.js"),
+        )
 });
 
 pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
