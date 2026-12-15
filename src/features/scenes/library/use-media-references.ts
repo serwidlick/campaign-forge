@@ -31,6 +31,9 @@ export function useMediaReferences(
     const deleted = id ? (trash?.filter(uses) ?? []) : [];
     const staged = uses(draft);
     return {
+      saved: saved.map((scene) => scene.name),
+      deleted: deleted.map((scene) => scene.name),
+      staged,
       references: revisions(saved),
       trashReferences: revisions(deleted),
       inUse: !!(saved.length || deleted.length || staged),
@@ -43,4 +46,24 @@ export function useMediaReferences(
         .join(" "),
     };
   }, [scenes, trash, draft, id, cutId]);
+}
+
+/** Scene names for a details row: "Inn, Ferry · Recently deleted · Harbour". */
+export function usedIn({
+  saved,
+  deleted,
+  staged,
+}: Pick<
+  ReturnType<typeof useMediaReferences>,
+  "saved" | "deleted" | "staged"
+>) {
+  return (
+    [
+      saved.join(", "),
+      deleted.length && "Recently deleted · " + deleted.join(", "),
+      staged && "In the open draft",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "Not used in any scene"
+  );
 }

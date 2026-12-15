@@ -1,4 +1,4 @@
-import { Files } from "lucide-react";
+import { Files, Link2, Scissors, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
@@ -136,55 +136,82 @@ function Elapsed({ start }: { start: number }) {
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <span aria-live="off" className="ml-auto shrink-0 tabular-nums">
+    <span aria-live="off" className="tabular-nums">
       {time(Math.max(0, now - start))} elapsed
     </span>
   );
 }
 
+const headings = {
+  file: "Importing files",
+  youtube: "Importing from YouTube",
+  prepare: "Preparing playback copy",
+};
+const icons = { file: Upload, youtube: Link2, prepare: Scissors };
+
+/** One line under Media's header while the campaign's one job runs. */
 export function MediaJobProgress({ background }: { background: () => void }) {
   const work = useCurrentWork();
   const progress = work?.progress;
   if (!progress) return null;
   const { label, value, detail } = stage(progress);
   const task = progress.kind === "prepare" ? "preparation" : "import";
+  const Icon = icons[progress.kind];
   return (
-    <div role="status" className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate">
+    <div
+      role="status"
+      className="flex min-h-[42px] flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 bg-ink-950/60 py-[7px] pr-3 pl-[18px]"
+    >
+      <Icon size={15} aria-hidden className="shrink-0 text-ember-300" />
+      <span className="min-w-0 truncate">
+        <span className="font-semibold text-ink-100">
+          {headings[progress.kind]}
+        </span>
+        <span aria-hidden className="text-ink-300">
+          {" · "}
+        </span>
+        <span className="text-ink-300">
           {work?.cancelling ? "Cancelling " + task + "…" : label}
         </span>
-        <Elapsed start={progress.startedAt} />
-        {value !== undefined && <span className="tabular-nums">{value}%</span>}
-      </div>
+      </span>
+      {detail && (
+        <span
+          aria-live="off"
+          className="whitespace-nowrap text-xs tabular-nums text-ink-300"
+        >
+          {detail}
+        </span>
+      )}
       <progress
-        className="w-full accent-ember-400"
+        className="h-1.5 min-w-16 flex-1 basis-16 appearance-none overflow-hidden rounded-full bg-ink-700 indeterminate:animate-pulse [&::-webkit-progress-bar]:bg-ink-700 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-ember-400 [&::-moz-progress-bar]:bg-ember-400"
         aria-label="File progress"
         max={100}
         value={value}
       />
-      {detail && (
-        <p aria-live="off" className="text-xs tabular-nums text-ink-300">
-          {detail}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-between gap-1">
-        <Button
-          size="sm"
+      <span className="whitespace-nowrap text-xs text-ink-200">
+        {value !== undefined && (
+          <span className="tabular-nums">{value}% · </span>
+        )}
+        <Elapsed start={progress.startedAt} />
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        <button
+          type="button"
           autoFocus={progress.kind === "prepare"}
+          className="h-7 whitespace-nowrap rounded-[7px] border border-ink-700 px-[11px] text-ink-100 hover:bg-ink-800"
           onClick={background}
         >
           Run in background
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
+        </button>
+        <button
+          type="button"
           disabled={work?.cancelling}
+          className="h-7 whitespace-nowrap rounded-[7px] px-2 text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50"
           onClick={cancelMediaWork}
         >
           Cancel {task}
-        </Button>
-      </div>
+        </button>
+      </span>
     </div>
   );
 }

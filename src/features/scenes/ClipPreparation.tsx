@@ -1,9 +1,11 @@
-import { CheckCircle2, Play, Scissors, Trash2 } from "lucide-react";
+import { Ellipsis, Play, Scissors, Trash2 } from "lucide-react";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -12,7 +14,9 @@ import { formatBytes } from "@/features/documents/document-model";
 import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
 import type { Clip, Cut, Library, Scene } from "./model";
-import { useMediaReferences } from "./library/use-media-references";
+import { useMediaReferences, usedIn } from "./library/use-media-references";
+import { copyState } from "./media-list";
+import { StateMark } from "./MediaList";
 import {
   audioTrackCount,
   canUseCut,
@@ -31,11 +35,9 @@ import { choice, field } from "./scene-style";
 
 type Action = (job: () => Promise<void>) => void;
 
-function copyStatus(cut: Cut) {
-  if (cut.status === "settingsChanged") return "Settings changed";
-  if (cut.status !== "ready") return cut.status;
-  return cut.approved ? "Ready" : "Private";
-}
+/** A bordered button of the copy cards and section header. */
+const outline =
+  "inline-flex h-7 shrink-0 items-center gap-[5px] whitespace-nowrap rounded-[7px] border border-ink-700 px-2.5 text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50";
 
 type Props = {
   campaignId: string;
@@ -73,6 +75,7 @@ export function ClipPreparation({
   );
   const [fast, setFast] = useState(previous?.allowRemux ?? true);
   const fastHelp = useId();
+  const heading = useId();
   // Keep the disclosure independent of partial numeric input. Clearing an
   // end time and typing its first valid digit must not collapse the field.
   const [trimOpen, setTrimOpen] = useState(
@@ -85,7 +88,15 @@ export function ClipPreparation({
       : undefined;
   });
   const [previewRevision, setPreviewRevision] = useState<string>();
-  const copyPanel = useRef<HTMLDivElement>(null);
+  const cards = useRef<HTMLUListElement>(null);
+  const reveal = useRef<"scroll" | "focus">(undefined);
+  const cuts = clip.cuts ?? [];
+  // The form for another copy closes once a new copy arrives. A failed or
+  // cancelled preparation reopens it with the same settings.
+  const [formFor, setFormFor] = useState<number | null>(() =>
+    previous && !selected ? cuts.length : null,
+  );
+  const formOpen = formFor === cuts.length;
   useMediaComplete(campaignId, (result) => {
     if (
       result.selected === clip.id &&
@@ -94,9 +105,9 @@ export function ClipPreparation({
     ) {
       setPreviewRevision(undefined);
       setSelected(result.cutId);
+      reveal.current = "scroll";
     }
   });
-  const cuts = clip.cuts ?? [];
   const cut =
     cuts.find((c) => c.id === selected) ??
     (picker && cuts.find((c) => canUseCut(clip, c, picker.video))) ??
@@ -109,6 +120,16 @@ export function ClipPreparation({
       ? s.result.elapsedMs
       : undefined,
   );
+  // Bring the current copy into view after preparing it, and move focus to
+  // it after finding an existing one.
+  useEffect(() => {
+    const action = reveal.current;
+    const card = cards.current?.querySelector<HTMLElement>("[aria-current]");
+    if (!action || !card) return;
+    reveal.current = undefined;
+    card.scrollIntoView({ block: "nearest" });
+    if (action === "focus") card.focus({ preventScroll: true });
+  });
   const startMs = Math.round(Number(start) * 1000);
   const endMs = Math.round(Number(end) * 1000);
   const audioTrack = stream < 0 ? null : stream;
@@ -136,7 +157,6 @@ export function ClipPreparation({
     valid &&
     clip.status === "ready" &&
     (cuts.find((c) => c.approved && matches(c)) ?? cuts.find(matches));
-  const usage = useMediaReferences(library, draft, cut && clip.id, cut?.id);
 
   function prepare() {
     original.current?.pause();
@@ -159,7 +179,7 @@ export function ClipPreparation({
       >
         <summary className="cursor-pointer text-ink-200">
           {clip.extension === "mp4" ? "Trim & soundtrack" : "Trim audio"}
-          <span className="ml-2 text-ink-400">
+          <span className="ml-2 tabular-nums text-ink-400">
             {valid
               ? trimmed
                 ? clock(startMs) + " – " + clock(endMs)
@@ -181,12 +201,13 @@ export function ClipPreparation({
                     min="0"
                     max={clip.durationMs / 1000}
                     step="0.001"
-                    className={field}
+                    className={field + " tabular-nums"}
                     value={i ? end : start}
                     onChange={(e) => set(e.target.value)}
                   />
                 </label>
                 <button
+                  type="button"
                   className="mt-1 text-ember-300"
                   aria-label={"Set " + name.toLowerCase() + " from playhead"}
                   onClick={() =>
@@ -252,289 +273,398 @@ export function ClipPreparation({
               ? "Trim to four hours or less."
               : "Check the start and end times."}
         </span>
-        {existing && (
+        <span className="flex flex-wrap gap-2">
+          {existing && (
+            <Button
+              size="sm"
+              onClick={() => {
+                original.current?.pause();
+                reveal.current = "focus";
+                setSelected(existing.id);
+                setPreviewRevision(existing.revision);
+              }}
+            >
+              <Play size={13} /> Preview existing copy
+            </Button>
+          )}
           <Button
             size="sm"
-            onClick={() => {
-              original.current?.pause();
-              setSelected(existing.id);
-              setPreviewRevision(existing.revision);
-              copyPanel.current?.focus();
-            }}
+            variant={existing ? "ghost" : "primary"}
+            className={existing ? "border border-ink-700" : ""}
+            disabled={!valid}
+            onClick={prepare}
           >
-            <Play size={13} /> Preview existing copy
+            <Scissors size={13} />
+            Prepare for scenes
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant={existing ? "ghost" : "primary"}
-          disabled={!valid}
-          onClick={prepare}
-        >
-          <Scissors size={13} />
-          Prepare for scenes
-        </Button>
+        </span>
       </div>
     </div>
   );
 
   return (
-    <div className="space-y-3 border-t border-ink-700 pt-3 text-xs">
-      {cut && (
-        <div ref={copyPanel} tabIndex={-1} className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-ink-100">Playback copy</span>
-            {elapsedMs !== undefined && (
-              <span className="tabular-nums text-ink-300">
-                Prepared in {clock(elapsedMs)}
-              </span>
-            )}
-            {clip.status === "ready" &&
-              (cut.status === "ready" || cut.status === "settingsChanged") &&
-              (cut.approved ? (
-                <span
-                  role="status"
-                  className="flex items-center gap-1 text-emerald-300"
-                >
-                  <CheckCircle2 size={13} />
-                  Ready for scenes
-                </span>
-              ) : (
-                <span className="text-ink-300">{copyStatus(cut)}</span>
-              ))}
-          </div>
-          {cuts.length > 1 ? (
-            <select
-              aria-label="Playback copy"
-              className={field}
-              value={cut.id}
-              onChange={(e) => {
-                setPreviewRevision(undefined);
-                setSelected(e.target.value);
-              }}
-            >
-              {cuts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {cutLabel(c, clip.durationMs)} · {copyStatus(c)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <p className="tabular-nums text-ink-300">
-              {cutLabel(cut, clip.durationMs)} · {formatBytes(cut.size)}
+    <section
+      aria-labelledby={heading}
+      className="space-y-2.5 border-t border-ink-800 pt-3 text-xs"
+    >
+      <div className="flex min-h-7 flex-wrap items-center gap-2">
+        <h4 id={heading} className="text-[13px] font-semibold text-ink-100">
+          Playback copies
+        </h4>
+        {clip.status === "ready" && !!cuts.length && (
+          <button
+            type="button"
+            aria-expanded={formOpen}
+            className={outline + " ml-auto aria-expanded:border-ember-400"}
+            onClick={() => setFormFor(formOpen ? null : cuts.length)}
+          >
+            <Scissors size={13} aria-hidden />
+            Prepare another copy
+          </button>
+        )}
+      </div>
+      {clip.status === "ready" && (formOpen || !cuts.length) && (
+        <div className="space-y-2 rounded-[9px] border border-ink-700 bg-ink-900 p-3">
+          {!cuts.length && (
+            <p className="text-ink-200">
+              No playback copies yet. Prepare one to use this file in scenes.
             </p>
           )}
-          <CutActions
-            key={
-              cut.id + cut.revision + clip.revision + cut.status + clip.status
-            }
-            campaignId={campaignId}
-            clip={clip}
-            cut={cut}
-            original={original}
-            preview={previewRevision === cut.revision}
-            togglePreview={() =>
-              setPreviewRevision((current) =>
-                current === cut.revision ? undefined : cut.revision,
-              )
-            }
-            run={(job) => {
-              // Keep the current copy selected even if revoking access makes
-              // a different copy the picker's preferred match.
-              setSelected(cut.id);
-              run(job);
-            }}
-            picker={picker}
-            inUse={usage.inUse}
-          />
-          {usage.inUse && (
-            <p className="wrap-anywhere text-ink-300">
-              {usage.description}
-              {usage.trashReferences.length > 0 &&
-                " Restore the deleted scene to remove its track."}
-            </p>
-          )}
+          {options}
         </div>
       )}
-      {clip.status === "ready" &&
-        (cut ? (
-          <details
-            key={cuts.length}
-            className="space-y-2"
-            open={!!previous && !selected}
-          >
-            <summary className="cursor-pointer text-ink-200">
-              Prepare another copy
-            </summary>
-            {options}
-          </details>
-        ) : (
-          options
-        ))}
-    </div>
+      {!cuts.length && clip.status !== "ready" && (
+        <p className="text-ink-300">
+          No playback copies. Relink the original to prepare one.
+        </p>
+      )}
+      {!!cuts.length && (
+        <ul ref={cards} aria-label="Playback copies" className="space-y-2">
+          {cuts.map((c) => (
+            <CopyCard
+              key={c.id}
+              campaignId={campaignId}
+              clip={clip}
+              cut={c}
+              library={library}
+              draft={draft}
+              original={original}
+              current={c === cut}
+              elapsedMs={c === cut ? elapsedMs : undefined}
+              preview={c === cut && previewRevision === c.revision}
+              togglePreview={() => {
+                setSelected(c.id);
+                setPreviewRevision((current) =>
+                  c === cut && current === c.revision ? undefined : c.revision,
+                );
+              }}
+              run={(job) => {
+                // Keep this copy current even if revoking access makes a
+                // different copy the picker's preferred match.
+                setSelected(c.id);
+                run(job);
+              }}
+              picker={picker}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
 type CopyProps = Pick<Props, "campaignId" | "clip" | "original"> & { cut: Cut };
 
-function CutActions({
+/** One playback copy: what it is, its state, its main action and the rest. */
+function CopyCard({
   campaignId,
   clip,
   cut,
+  library,
+  draft,
   original,
-  run,
-  inUse,
-  picker,
+  current,
+  elapsedMs,
   preview,
   togglePreview,
+  run,
+  picker,
 }: CopyProps &
-  Pick<Props, "run" | "picker"> & {
-    inUse: boolean;
+  Pick<Props, "run" | "picker" | "library" | "draft"> & {
+    current: boolean;
+    elapsedMs?: number;
     preview: boolean;
     togglePreview: () => void;
   }) {
-  const [deleting, setDeleting] = useState(false);
+  const title = useId();
+  const usage = useMediaReferences(library, draft, clip.id, cut.id);
   const ready = clip.status === "ready" && cut.status === "ready";
   const canRevoke = cut.approved || cut.previousApproval;
+  const usable = !!picker && canUseCut(clip, cut, picker.video);
+  const previewing = ready && (canRevoke || usable);
+  const previewButton = (
+    <button
+      type="button"
+      className={outline}
+      aria-expanded={preview}
+      aria-describedby={title}
+      {...(!preview && { "aria-label": "Preview copy" })}
+      onClick={togglePreview}
+    >
+      <Play size={12} aria-hidden />
+      {preview ? "Hide preview" : "Preview"}
+    </button>
+  );
   return (
-    <>
-      {ready ? (
-        <div className="flex flex-wrap items-center gap-2">
+    <li
+      data-copy={cut.id}
+      aria-current={current || undefined}
+      tabIndex={-1}
+      className="rounded-[9px] border border-ink-700 bg-ink-850 outline-none focus-visible:ring-2 focus-visible:ring-ember-400 aria-[current]:border-ink-600"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-[9px] pr-2.5 pl-3.5">
+        <span className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5">
+          <span id={title} className="tabular-nums text-[13px] text-ink-100">
+            {cutLabel(cut, clip.durationMs)}
+          </span>
+          <span className="text-[11px] tabular-nums text-ink-400">
+            {formatBytes(cut.size)} ·{" "}
+            {usage.inUse ? "Used in " + usedIn(usage) : "Not used in any scene"}
+            {elapsedMs !== undefined && " · Prepared in " + clock(elapsedMs)}
+          </span>
+        </span>
+        <StateMark state={copyState(clip, cut)} strong className="mr-1.5" />
+        {usable && (
           <Button
             size="sm"
-            variant="ghost"
-            aria-expanded={preview}
-            className="border border-ink-700"
-            onClick={togglePreview}
+            className="h-7"
+            aria-describedby={title}
+            onClick={() => picker.choose({ clip, cut })}
           >
-            <Play size={13} /> {preview ? "Hide preview" : "Preview copy"}
+            {picker.label}
           </Button>
-          {picker && canUseCut(clip, cut, picker.video) && (
-            <Button
-              size="sm"
-              className="ml-auto"
-              onClick={() => picker.choose({ clip, cut })}
-            >
-              {picker.label}
-            </Button>
-          )}
-          {picker && cut.approved && !canUseCut(clip, cut, picker.video) && (
-            <span className="text-amber-200">
-              {picker.video
-                ? "Choose a video for this layer."
-                : "This copy has no sound."}
-            </span>
-          )}
-          {!canRevoke && (
-            <Button
-              size="sm"
-              className="ml-auto"
-              onClick={() =>
-                run(() =>
-                  approveSceneCut(
-                    campaignId,
-                    clip.id,
-                    cut.id,
-                    cut.revision,
-                    true,
-                  ),
-                )
+        )}
+        {ready && !canRevoke && (
+          <button
+            type="button"
+            aria-describedby={title}
+            className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-[7px] border border-ember-400 px-2.5 text-ember-300 hover:bg-ember-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() =>
+              run(() =>
+                approveSceneCut(
+                  campaignId,
+                  clip.id,
+                  cut.id,
+                  cut.revision,
+                  true,
+                ),
+              )
+            }
+          >
+            Enable for scenes
+          </button>
+        )}
+        {previewing && previewButton}
+        <CopyMenu title={title}>
+          {(close) => (
+            <ManageCopy
+              campaignId={campaignId}
+              clip={clip}
+              cut={cut}
+              canRevoke={!!canRevoke}
+              preview={
+                ready && !previewing && !preview
+                  ? () => {
+                      close();
+                      togglePreview();
+                    }
+                  : undefined
               }
-            >
-              Enable for scenes
-            </Button>
+              usage={usage}
+              run={(job) => {
+                close();
+                run(job);
+              }}
+            />
           )}
-        </div>
-      ) : cut.status === "settingsChanged" ? (
-        <p className="text-amber-200">
-          The saved settings no longer match this copy. Prepare another copy to
-          use the new settings.
+        </CopyMenu>
+      </div>
+      {!ready && (
+        <p className="border-t border-ink-700 px-3.5 py-2 text-amber-200">
+          {cut.status === "settingsChanged" && clip.status === "ready"
+            ? "The saved settings no longer match this copy. Prepare another copy to use the new settings."
+            : "The original or playback copy changed or is missing. Restore the files or prepare a new copy."}
         </p>
-      ) : (
-        <p className="text-amber-200">
-          The original or playback copy changed or is missing. Restore the files
-          or prepare a new copy.
+      )}
+      {current && picker && cut.approved && ready && !usable && (
+        <p className="border-t border-ink-700 px-3.5 py-2 text-amber-200">
+          {picker.video
+            ? "Choose a video for this layer."
+            : "This copy has no sound."}
         </p>
       )}
       {ready && preview && (
-        <CutPreview
-          campaignId={campaignId}
-          clip={clip}
-          cut={cut}
-          original={original}
-        />
+        <div className="space-y-2 border-t border-ink-700 p-2.5">
+          {!previewing && (
+            <button type="button" className={outline} onClick={togglePreview}>
+              Hide preview
+            </button>
+          )}
+          <CutPreview
+            campaignId={campaignId}
+            clip={clip}
+            cut={cut}
+            original={original}
+          />
+        </div>
       )}
-      <details
-        className="space-y-2 text-ink-300"
-        onToggle={(e) => {
-          if (!e.currentTarget.open) setDeleting(false);
-        }}
+    </li>
+  );
+}
+
+/** The card's "more" button and the panel it opens. */
+function CopyMenu({
+  title,
+  children,
+}: {
+  title: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useId();
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  return (
+    <div
+      ref={root}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          // Close the panel, not Media.
+          event.preventDefault();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-label="Manage copy"
+        aria-describedby={title}
+        aria-expanded={open}
+        aria-controls={open ? panel : undefined}
+        className="inline-flex size-7 items-center justify-center rounded-[7px] text-ink-300 hover:bg-ink-800 hover:text-ink-100 aria-expanded:bg-ink-800"
+        onClick={() => setOpen(!open)}
       >
-        <summary className="cursor-pointer">Manage copy</summary>
-        {clip.cuts && clip.cuts.length > 1 && <p>{formatBytes(cut.size)}</p>}
-        {canRevoke && <p>Revoking access interrupts affected screens.</p>}
-        {deleting ? (
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setDeleting(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={inUse}
-              onClick={() =>
-                run(() =>
-                  removeSceneCut(campaignId, clip.id, cut.id, cut.revision),
-                )
-              }
-            >
-              Delete playback copy permanently
-            </Button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {canRevoke && (
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() =>
-                  run(() =>
-                    approveSceneCut(
-                      campaignId,
-                      clip.id,
-                      cut.id,
-                      cut.revision,
-                      false,
-                    ),
-                  )
-                }
-              >
-                Revoke screen access
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={inUse}
-              onClick={() => setDeleting(true)}
-              title={
-                inUse
-                  ? "Remove this copy from scenes before deleting"
-                  : undefined
-              }
-            >
-              <Trash2 size={12} /> Delete copy
-            </Button>
-          </div>
-        )}
-        <p className="text-ink-400">
-          Remove all playback copies before deleting the original.
+        <Ellipsis size={16} aria-hidden />
+      </button>
+      {open && (
+        <div
+          id={panel}
+          role="group"
+          aria-label="Manage copy"
+          className="absolute top-full right-0 z-20 mt-1 flex w-[min(17rem,80vw)] flex-col items-stretch gap-2 rounded-lg border border-ink-700 bg-ink-900 p-2.5 text-xs text-ink-300 shadow-xl [&>button]:justify-start"
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageCopy({
+  campaignId,
+  clip,
+  cut,
+  canRevoke,
+  preview,
+  usage,
+  run,
+}: Omit<CopyProps, "original"> & {
+  canRevoke: boolean;
+  preview?: () => void;
+  usage: ReturnType<typeof useMediaReferences>;
+  run: Action;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <>
+      {preview && (
+        <button type="button" className={outline} onClick={preview}>
+          <Play size={12} aria-hidden /> Preview copy
+        </button>
+      )}
+      {canRevoke && (
+        <>
+          <p>Revoking access interrupts affected screens.</p>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() =>
+              run(() =>
+                approveSceneCut(
+                  campaignId,
+                  clip.id,
+                  cut.id,
+                  cut.revision,
+                  false,
+                ),
+              )
+            }
+          >
+            Revoke screen access
+          </Button>
+        </>
+      )}
+      {usage.inUse && (
+        <p className="wrap-anywhere">
+          {usage.description}
+          {usage.trashReferences.length > 0 &&
+            " Restore the deleted scene to remove its track."}
         </p>
-      </details>
+      )}
+      {deleting ? (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setDeleting(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={usage.inUse}
+            onClick={() =>
+              run(() =>
+                removeSceneCut(campaignId, clip.id, cut.id, cut.revision),
+              )
+            }
+          >
+            Delete playback copy permanently
+          </Button>
+        </div>
+      ) : (
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={usage.inUse}
+          onClick={() => setDeleting(true)}
+          title={
+            usage.inUse
+              ? "Remove this copy from scenes before deleting"
+              : undefined
+          }
+        >
+          <Trash2 size={12} /> Delete copy
+        </Button>
+      )}
     </>
   );
 }
@@ -577,6 +707,7 @@ function CutPreview({ campaignId, clip, cut, original }: CopyProps) {
         <div className="flex items-center gap-1">
           {(["video", "audio"] as const).map((s) => (
             <button
+              type="button"
               key={s}
               className={choice}
               aria-pressed={stream === s}

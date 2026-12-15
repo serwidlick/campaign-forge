@@ -99,15 +99,17 @@ For loose artwork, choose **Scenes → Media → Import files**. A remote GM can
 
 ### Import and preview media
 
-On the computer holding the campaign, open **Scenes → Media**. Choose **Import files** or drop files onto the import area. You can mix pictures, MP3 audio, uncompressed integer PCM WAV audio and H.264 MP4 video with optional AAC sound. The library checks each file and explains any unsupported formats. **Cancel import** stops the current copy and the remaining queue. Completed imports stay in the library.
+On the computer holding the campaign, open **Scenes → Media**. Choose **Import files** or drop files anywhere on Media. You can mix pictures, MP3 audio, uncompressed integer PCM WAV audio and H.264 MP4 video with optional AAC sound. The library checks each file and explains any unsupported formats. **Cancel import** stops the current copy and the remaining queue. Completed imports stay in the library.
 
-For a long import or playback copy, choose **Run in background**, close Media or press Escape. Keep the campaign open and continue editing. Select the progress button in the scene library or the campaign sidebar to check progress, cancel or review the result. Media processes one job at a time. Closing the campaign or quitting the app asks you to confirm cancellation. Unfinished work cannot resume after quitting.
+While a file imports or a copy is prepared, a strip across the top of Media shows the step, progress and elapsed time. You can keep browsing the list; actions on files wait until the job ends. For a long import or playback copy, choose **Run in background**, close Media or press Escape. Keep the campaign open and continue editing. Select the progress button in the scene library or the campaign sidebar to check progress, cancel or review the result. Media processes one job at a time. Closing the campaign or quitting the app asks you to confirm cancellation. Unfinished work cannot resume after quitting.
 
 Select a clip and press **Play** to listen or watch privately on this computer. Close the dialog or select another file to stop it. **Test sound** uses its own built-in pulses.
 
-With several files in **Media**, choose **Find** to search by filename and filter by type. Press Enter to open a single match. You can also search in **Add tracks** or the video picker. If the original still needs preparation, choose **Open in Media** beside it. Your search stays in place when you return.
+Media lists every file on the left, in alphabetical order, with its kind, length, size and state: **Ready** or **Available** for screens, **Private**, **Needs preparing** or **Missing**. Select a file to see it on the right with its source, the scenes that use it and its playback copies. On a narrow window the file opens on its own; choose **All files** to return to the list.
 
-Imports copy files into the campaign and reuse matching originals. Expand **Source** to find a clip's campaign copy. If it goes missing, choose **Relink file** and select an identical copy. If it changed, move the changed copy aside first. Import a different recording as a new file.
+Type in **Search by filename**, choose **All**, **Pictures**, **Audio** or **Video**, or pick a state such as **Needs preparing** to narrow the list. Each tab counts what the search and state leave. Press Enter in the search to open a single match, or the down arrow to move into the list. In the list, the arrow keys, Home and End move between files, Enter selects one and typing starts a search. You can also search in **Add tracks** or the video picker. If the original still needs preparation, choose **Open in Media** beside it. Your search stays in place when you return.
+
+Imports copy files into the campaign and reuse matching originals. **Source** shows a clip's campaign copy. If it goes missing, choose **Relink file** and select an identical copy. If it changed, move the changed copy aside first. Import a different recording as a new file. **Delete original** at the foot of a file stays unavailable while it has playback copies or a scene uses it, and says what to remove first.
 
 ### Import from YouTube
 
@@ -134,7 +136,7 @@ In **Media**, select a recording and choose **Prepare for scenes**. Media shows 
 - Under **Prepare another copy**, choose **Preview existing copy** if the trim and soundtrack match. This opens the saved copy immediately and leaves its screen access unchanged.
 - To use part of a recording, open **Trim audio** or **Trim & soundtrack**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours. For MP4, choose **Silent video** or one soundtrack.
 - **Preview copy** is optional. A TV can receive the background video on its own, so keep anything private out of the cut even if a map or caption covers it.
-- Under **Manage copy**, **Revoke screen access** interrupts affected presentations. Use **Enable for scenes** to restore access to an unchanged copy or make an older private copy available.
+- Each playback copy is a card with its trim, soundtrack, size, the scenes using it and its state. Choose the **…** button (**Manage copy**) for less common actions. There, **Revoke screen access** interrupts affected presentations. Use **Enable for scenes** to restore access to an unchanged copy or make an older private copy available.
 - **Settings changed** means the saved trim or soundtrack no longer matches the prepared files. Choose **Prepare another copy** and set the range and soundtrack you want.
 
 Several scenes can reuse one copy. To change the trim or soundtrack, prepare another copy and use **Replace** in the scene. **Used in** lists the saved scenes that reference a copy. Remove references before deleting a copy, then delete any remaining playback copies before deleting the original. Check **Recently deleted** if a recoverable scene still uses it.
