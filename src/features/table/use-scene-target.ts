@@ -27,6 +27,8 @@ export function useSceneTarget(playback: PlaybackSession) {
       playback.setError("");
       choose(key);
     },
+    /** After a show from this dialog: the scene the GM just put on screen. */
+    follow: choose,
     target,
     mixes,
     state,

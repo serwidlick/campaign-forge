@@ -2121,35 +2121,59 @@ async function checkNowPlayingLayout({ page, open, button }) {
   await button("All channels", panel).click();
   await channels.getByRole("slider", { name: "Seek" }).waitFor();
   await button("Close", panel).click();
+  // A scene with no audio or video has no playback. Its name, picture and
+  // place in the play order still show, with nothing to mix.
+  await open(1280, "media&mix&idle");
+  await button("Now playing").click();
+  await panel.getByRole("heading", { name: "Hill road", level: 3 }).waitFor();
+  await panel.getByRole("img", { name: "Preview of Hill road" }).waitFor();
+  await panel.getByText("This scene has no audio or video to mix.").waitFor();
+  await panel.getByText("On Screen 1 and 2").waitFor();
+  assert.equal(await panel.getByText("No scene media playing").count(), 0);
+  assert.equal(await button("All channels", panel).count(), 0);
+  assert.equal(
+    await panel.getByRole("slider", { name: "Live volume" }).count(),
+    0,
+  );
+  await panel.getByRole("slider", { name: "Screen 1 speaker level" }).waitFor();
+  await button("Close", panel).click();
   console.log(
     "Now playing shows the scene, group volumes, cues and every screen, with all channels on request",
   );
 }
 
-// Previous, Next and the play order stage a cue privately in Run session.
-// Nothing reaches a screen until the GM previews and shows it from Scenes.
+// Previous, Next and the play order rows show a saved scene on the screens
+// playing the dialog's scene, through the same preview and show as Scenes.
 async function checkPlayOrder({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   const rail = panel.getByRole("navigation", { name: "Play order" });
   const queue = page.getByRole("group", { name: "Scene queue" });
-  const presented = () =>
-    page.evaluate(
-      () =>
-        window.actions.filter((a) =>
-          ["show", "run", "updateLive", "editLive", "preview"].includes(
-            a.action,
-          ),
-        ).length,
+  const refusal = panel.getByRole("alert");
+  const shots = process.env.CF_NOW_PLAYING_SHOTS;
+  // Everything sent except status reads, which also carry a selection.
+  const sent = () =>
+    page.evaluate(() =>
+      structuredClone(window.actions.filter((a) => a.action !== "status")),
     );
-  const playing = (sceneId) =>
-    page.evaluate((sceneId) => {
-      const { state } = window.controller;
-      const status = structuredClone(state.getState().status);
-      for (const s of status.screens) s.playback.sceneId = sceneId;
-      state.setState({ status });
-    }, sceneId);
+  const shows = async () =>
+    (await sent()).filter((a) => a.action === "show").length;
+  const playing = (sceneId, ids = {}) =>
+    page.evaluate(([s, i]) => window.setPlaying(s, i), [sceneId, ids]);
+  const current = (text) =>
+    rail.locator("[aria-current]").filter({ hasText: text }).waitFor();
   await open(1280, "media&mix&audioGroups");
-  await playing("ferry");
+  // Scenes' own path, for comparison: Preview, then Show.
+  await button("Preview for Screen 1").click();
+  const review = page.getByRole("dialog", { name: /Private preview/ });
+  await button(/^Show on/, review).click();
+  await review.waitFor({ state: "detached" });
+  const scenes = await sent();
+  assert.deepEqual(
+    scenes.map((a) => a.action),
+    ["preview", "show"],
+  );
+  await playing("ferry", { 1: "shared", 2: "shared" });
+  await page.evaluate(() => (window.actions.length = 0));
   await button("Now playing").click();
   assert.ok(
     await button("Close", panel).evaluate(
@@ -2162,35 +2186,126 @@ async function checkPlayOrder({ page, open, button }) {
     "2. Last ferry",
     "3. Map and guide",
   ]);
-  assert.equal(
-    await rail.locator("[aria-current]").innerText(),
-    "2. Last ferry",
-  );
+  await current("2. Last ferry");
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   await button("Previous · Hill road", panel).waitFor();
-  const before = await presented();
-  await button("Next · Map and guide", panel).click();
+  const next = button("Next · Map and guide", panel);
+  assert.equal(
+    await next.getAttribute("title"),
+    "Show Map and guide on Screen 1 and 2",
+  );
+  assert.equal(
+    await rail
+      .getByRole("button", { name: /^1\. Hill road/ })
+      .getAttribute("title"),
+    "Show Hill road on Screen 1 and 2",
+  );
+  await next.click();
+  // The dialog stays open and follows the scene it showed.
+  await current("3. Map and guide");
+  await panel.getByText("3 of 3", { exact: true }).waitFor();
+  await panel.getByRole("heading", { name: "Map and guide" }).waitFor();
+  const shown = await sent();
+  assert.deepEqual(
+    shown.map((a) => a.action),
+    ["preview", "show"],
+    "Next sends Scenes' preview then show, nothing else",
+  );
+  shown.forEach((a, i) =>
+    assert.deepEqual(
+      Object.keys(a).sort(),
+      Object.keys(scenes[i]).sort(),
+      a.action + " has the same shape as from Scenes",
+    ),
+  );
+  const [preview, show] = shown;
+  assert.equal(preview.scene.id, "split");
+  assert.equal(show.scene.revision, "third", "Only the saved revision");
+  assert.equal(show.proof, "reviewed", "Show carries the host's proof");
+  assert.equal(show.target, 0, "Both screens playing the scene");
+  assert.equal(preview.target, 0);
+  // A double click sends one show.
+  await button("Previous · Last ferry", panel).dblclick();
+  await current("2. Last ferry");
+  await panel.getByText("2 of 3", { exact: true }).waitFor();
+  assert.equal(await shows(), 2, "A double click shows once");
+  // While a show is in flight nothing else can start one; Blank stays.
+  await page.evaluate(() => (window.holdPreview = true));
+  await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
+  await panel.getByRole("status").getByText("Showing Hill road…").waitFor();
+  assert.ok(await button(/^Previous/, panel).isDisabled());
+  assert.ok(await button(/^Next/, panel).isDisabled());
+  assert.ok(
+    await rail.getByRole("button", { name: /^3\. Map and guide/ }).isDisabled(),
+  );
+  assert.ok(await button("Blank all", panel).isEnabled());
+  if (shots) await page.screenshot({ path: shots + "/showing.png" });
+  await page.evaluate(() => {
+    window.holdPreview = false;
+    window.finishPreview();
+  });
+  await current("1. Hill road");
+  await panel.getByText("1 of 3", { exact: true }).waitFor();
+  assert.equal(await shows(), 3);
+  if (shots) await page.screenshot({ path: shots + "/after-next.png" });
+  // The screens playing the scene change before the show: nothing shown.
+  await page.evaluate(() => (window.holdPreview = true));
+  await button("Next · Last ferry", panel).click();
+  await panel.getByText("Showing Last ferry…").waitFor();
+  await page.evaluate(async () => {
+    await window.setPlaying("road", { 2: "independent" }, false);
+    window.holdPreview = false;
+    window.finishPreview();
+  });
+  await refusal.getByText(/changed\. Last ferry was not shown/).waitFor();
+  assert.equal(await shows(), 3, "A changed group shows nothing");
+  await playing("road", { 1: "play-road", 2: "play-road" });
+  await panel.getByText("1 of 3", { exact: true }).waitFor();
+  // A live copy the GM has not saved is never replaced from here.
+  await page.evaluate(() => {
+    const { state } = window.controller;
+    const status = structuredClone(state.getState().status);
+    status.screens[0].variant = "changed";
+    state.setState({ status });
+  });
+  const quiet = (await sent()).length;
+  await button("Next · Last ferry", panel).click();
+  await refusal.getByText(/only live copy/).waitFor();
+  assert.equal((await sent()).length, quiet, "A refusal sends nothing");
+  if (shots) await page.screenshot({ path: shots + "/refused.png" });
+  // Open in Scenes stages the cue privately instead.
+  await button("Open in Scenes", refusal).click();
   await panel.waitFor({ state: "detached" });
-  await page.getByRole("region", { name: "Run session" }).waitFor();
   await queue
     .locator("[aria-current]")
-    .filter({ hasText: "3. Map and guide" })
+    .filter({ hasText: "2. Last ferry" })
     .getByText("Staged")
     .waitFor();
-  assert.equal(await presented(), before, "Staging never presents");
-  await button("Now playing").click();
-  await rail.getByText("Staged").waitFor();
-  assert.match(
-    await rail.getByRole("button", { name: /Map and guide/ }).innerText(),
-    /Staged/,
+  assert.equal(await shows(), 3, "Staging never presents");
+  console.log(
+    "Now playing shows the play order through Scenes' preview and show, once, and refuses changed screens and live copies",
   );
-  await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
-  await panel.waitFor({ state: "detached" });
-  await queue
-    .locator("[aria-current]")
-    .filter({ hasText: "1. Hill road" })
+  // An unsaved draft in Scenes stays as it is; the saved scene is shown.
+  const name = page.getByLabel("Scene name · GM only");
+  await name.fill("Last ferry, redrawn");
+  await page
+    .getByRole("status")
+    .filter({ hasText: /^Unsaved$/ })
     .waitFor();
-  assert.equal(await presented(), before);
+  await playing("road", { 1: "again", 2: "again" });
+  await button("Now playing").click();
+  await button("Next · Last ferry", panel).click();
+  await current("2. Last ferry");
+  assert.equal(await shows(), 4);
+  const last = (await sent()).filter((a) => a.action === "show").at(-1);
+  assert.equal(last.scene.name, "Last ferry", "The saved scene, not the draft");
+  assert.equal(await page.getByRole("dialog").count(), 1, "No draft guard");
+  await button("Close", panel).click();
+  assert.equal(await name.inputValue(), "Last ferry, redrawn");
+  await page
+    .getByRole("status")
+    .filter({ hasText: /^Unsaved$/ })
+    .waitFor();
   // The playing scene is not in this play order.
   await playing("inn");
   await button("Now playing").click();
@@ -2235,16 +2350,29 @@ async function checkPlayOrder({ page, open, button }) {
   assert.ok(await button("Previous · Missing scene", panel).isDisabled());
   await button("Close", panel).click();
   console.log(
-    "Now playing stages the play order privately and never shows a scene",
+    "Now playing shows the saved scene, keeps an unsaved draft in Scenes and skips missing cues",
   );
-  // Another page: Scenes opens through its guards, then stages the cue once.
+  // Another page: Next shows without opening Scenes. A refusal's Open in
+  // Scenes goes through Scenes' guards, then stages the cue once.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("http://127.0.0.1/?media&mix&audioGroups&closed");
   await playing("ferry");
-  await page.evaluate(() => (window.refuseScenes = true));
   await button("Now playing").click();
-  await rail.getByRole("button", { name: /^3\. Map and guide/ }).waitFor();
   await button("Next · Map and guide", panel).click();
+  await current("3. Map and guide");
+  assert.equal(await shows(), 1);
+  assert.equal(await page.evaluate(() => window.scenesOpened), 0);
+  const liveCopy = () =>
+    page.evaluate(() => {
+      const { state } = window.controller;
+      const status = structuredClone(state.getState().status);
+      status.screens[0].variant = "changed";
+      state.setState({ status });
+    });
+  await liveCopy();
+  await page.evaluate(() => (window.refuseScenes = true));
+  await button("Previous · Last ferry", panel).click();
+  await button("Open in Scenes", refusal).click();
   await panel.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.scenesOpened), 1);
   assert.equal(
@@ -2254,18 +2382,17 @@ async function checkPlayOrder({ page, open, button }) {
   // A refused guard leaves nothing waiting for the next time Scenes opens.
   await page.evaluate(() => (window.refuseScenes = false));
   await button("Now playing").click();
-  await button("Previous · Hill road", panel).click();
+  await liveCopy();
+  await button("Previous · Last ferry", panel).click();
+  await button("Open in Scenes", refusal).click();
   await queue
     .locator("[aria-current]")
-    .filter({ hasText: "1. Hill road" })
+    .filter({ hasText: "2. Last ferry" })
     .getByText("Staged")
     .waitFor();
   assert.equal(await page.evaluate(() => window.scenesOpened), 2);
-  assert.equal(
-    await page.evaluate(
-      () => window.actions.filter((a) => a.action === "show").length,
-    ),
-    0,
+  assert.equal(await shows(), 1);
+  console.log(
+    "Now playing on another page shows without Scenes and opens it only as the fallback",
   );
-  console.log("Now playing on another page opens Scenes to stage a cue");
 }

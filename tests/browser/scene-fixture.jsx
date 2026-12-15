@@ -707,8 +707,14 @@ const controller = (window.controller = createScreenController(
         };
       });
     }
-    if (cmd.action === "preview")
+    if (cmd.action === "preview") {
+      // Hold a preview to change the screens before the reply arrives.
+      if (window.holdPreview)
+        await new Promise((resolve) => {
+          window.finishPreview = resolve;
+        });
       return { ...snapshot(cmd.target), preview: frame() };
+    }
     if (cmd.action === "editLive") {
       if (window.delayEntry)
         await new Promise((resolve) => {
@@ -743,6 +749,18 @@ const controller = (window.controller = createScreenController(
           ? s
           : {
               ...s,
+              // A shown scene takes over the mix of the screens it reaches.
+              ...(params.has("mix") &&
+                cmd.action === "show" &&
+                s.playback && {
+                  playback: {
+                    ...s.playback,
+                    id: "play-" + current.id,
+                    sceneId: current.id,
+                    name: current.name,
+                    revision: current.revision,
+                  },
+                }),
               display: blank ? "blank" : "showing",
               revision: s.revision + 1,
               title: blank ? null : current.name,
@@ -762,6 +780,24 @@ const controller = (window.controller = createScreenController(
   },
   async () => true,
 ));
+// The scene each screen's mix belongs to, as the host would report it.
+window.setPlaying = (sceneId, ids = {}, poll = true) => {
+  seats = seats.map((s) =>
+    s.playback
+      ? {
+          ...s,
+          playback: {
+            ...s.playback,
+            sceneId,
+            name: scenes.find((x) => x.id === sceneId)?.name ?? "The inn",
+            ...(ids[s.target] && { id: ids[s.target] }),
+          },
+        }
+      : s,
+  );
+  // Without a poll, the next reply carries the change.
+  if (poll) return controller.poll();
+};
 window.refreshPicture = () => {
   seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
   return controller.poll();
