@@ -3,7 +3,6 @@
 use super::*;
 
 const READY_LIMIT: Duration = Duration::from_secs(10);
-pub(super) const LEAD_MS: u64 = 250;
 
 #[derive(Clone)]
 struct Destination {
@@ -23,7 +22,27 @@ pub(super) struct Pending {
     deadline: Instant,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Offset {
+    position: u64,
+    seek_floor_ms: u64,
+}
+
 impl Program {
+    fn playlist_offset(&self, playlist: Playlist, start: u64) -> Option<Offset> {
+        if self.interrupted || self.stopped || self.status == StatusCode::Stopped {
+            return None;
+        }
+        // A receiver reports Finished after its own last routed track.
+        // Only the shared clock knows when the entire playlist ends.
+        let group = self.unique_playlist(playlist)?;
+        let position = group.clock.elapsed(self.elapsed(start));
+        (playlist.repeat || position < playlist.duration_ms).then_some(Offset {
+            position,
+            seek_floor_ms: group.clock.seek_floor_ms,
+        })
+    }
+
     fn music_offset(&self, voice: &Voice, start: u64) -> Option<u64> {
         if self.interrupted || self.stopped {
             return None;
@@ -41,6 +60,8 @@ impl Program {
         let elapsed = if previous.track.manual {
             let at = if self.paused { self.start } else { start };
             at.saturating_sub(previous.trigger?)
+        } else if let Some(group) = self.group(previous) {
+            group.clock.elapsed(self.elapsed(start))
         } else {
             self.elapsed(start)
         };
@@ -213,11 +234,21 @@ impl Displays {
         })
     }
 
-    // Each routed music track needs one playhead for the whole Show.
-    // Restart that track if its destinations were playing different cues
-    // or positions. A silent destination has no say in this decision.
-    fn music_offsets(&self, p: &Pending, start: u64) -> BTreeMap<String, u64> {
+    // Every routed track or playlist needs a shared playhead for the whole
+    // Show. Restart on a mismatch. Silent destinations have no say.
+    fn shared_offsets(&self, p: &Pending, start: u64) -> BTreeMap<String, Offset> {
         let mut offsets = BTreeMap::new();
+        let mut agree = |id: &str, offset: Option<Offset>| {
+            let offset = offset.unwrap_or_default();
+            let shared = offsets.entry(id.to_owned()).or_insert(offset);
+            if shared.position != offset.position {
+                *shared = Offset::default();
+            } else {
+                // A scene switch during speaker calibration must preserve a
+                // recent skip without imposing a fresh delay on continuation.
+                shared.seek_floor_ms = shared.seek_floor_ms.max(offset.seek_floor_ms);
+            }
+        };
         for member in p.members.iter() {
             let playback = &self.slots[member.slot].playback;
             let next = &playback.pending.as_ref().expect("ready group").program;
@@ -228,12 +259,28 @@ impl Displays {
                 let offset = playback
                     .current
                     .as_ref()
-                    .and_then(|old| old.music_offset(voice, start))
-                    .unwrap_or_default();
-                let shared = offsets.entry(voice.id.clone()).or_insert(offset);
-                if *shared != offset {
-                    *shared = 0;
+                    .and_then(|old| old.music_offset(voice, start));
+                agree(
+                    &voice.id,
+                    offset.map(|position| Offset {
+                        position,
+                        seek_floor_ms: 0,
+                    }),
+                );
+            }
+            for group in &next.scene.scene.audio_groups {
+                if !group.continue_on_show || group.shuffle || group.mode != GroupMode::Playlist {
+                    continue;
                 }
+                let Some(playlist) = next.audio_groups.get(&group.id).and_then(|g| g.playlist)
+                else {
+                    continue; // This group isn't routed to this screen.
+                };
+                let offset = next
+                    .unique_playlist(playlist)
+                    .and(playback.current.as_ref())
+                    .and_then(|old| old.playlist_offset(playlist, start));
+                agree(&group.id, offset);
             }
         }
         offsets
@@ -244,18 +291,25 @@ impl Displays {
             return;
         }
         let start = clock() + LEAD_MS;
-        let offsets = self.music_offsets(p, start);
+        let offsets = self.shared_offsets(p, start);
         for m in p.members.iter() {
             let slot = &mut self.slots[m.slot];
             let mut next = slot.playback.pending.take().expect("ready group").program;
             next.start = start;
+            next.trigger_event(CueEvent::Show, start);
             next.seq += 1;
             next.status = StatusCode::Buffering;
             // Other members can still report the prepared sequence while
             // receiving their first committed frame. A lost buffer cannot.
             next.issued = true;
             for voice in &mut next.voices {
-                voice.offset = offsets.get(&voice.id).copied().unwrap_or_default();
+                voice.offset = offsets.get(&voice.id).map_or(0, |o| o.position);
+            }
+            for (id, group) in &mut next.audio_groups {
+                if let Some(offset) = offsets.get(id) {
+                    group.clock =
+                        groups::GroupClock::continued(offset.position, offset.seek_floor_ms);
+                }
             }
             let fade = next.scene.scene.crossfade_ms.unwrap_or_default();
             slot.playback.tail = None;

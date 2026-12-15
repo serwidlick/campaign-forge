@@ -1,7 +1,11 @@
 import { sceneCutUrl } from "@/lib/tauri";
-import { fadeGain } from "../../../../src-tauri/web/playback-gain.js";
-import { activePlaylist, trackCut } from "../media-model";
+import {
+  fadeGain,
+  gapSchedule,
+} from "../../../../src-tauri/web/playback-gain.js";
+import { trackCut } from "../media-model";
 import type { Library, Scene, SceneTrack } from "../model";
+import { playlistSlots } from "./audition-plan";
 
 // Private playback has no transport clock. Recover elapsed time from the
 // decoder, accumulating each loop without counting time spent buffering.
@@ -16,6 +20,8 @@ export function auditionGain(durationMs: number) {
       previous = 0;
     },
     sample(track: SceneTrack, positionMs: number) {
+      if (track.loopGapMs)
+        return fadeGain(track, positionMs, durationMs - positionMs);
       if (track.loop && positionMs < previous) completed += durationMs;
       previous = positionMs;
       const rate = track.video?.rate ?? 1;
@@ -48,7 +54,7 @@ export function audition(
     }
   >();
   const timers = new Set<number>();
-  const playlist = solo ? [] : activePlaylist(scene);
+  const slots = solo ? undefined : playlistSlots(scene);
   let active = true;
   let mix = scene;
   let remaining = 0;
@@ -90,13 +96,24 @@ export function audition(
       void player.play().catch(fail);
     });
   }
+  function lowersMusic(track: SceneTrack) {
+    return (
+      track.cueEvent === "show" &&
+      mix.audioGroups?.some((g) => g.id === track.groupId && g.duckMusic)
+    );
+  }
   function update() {
+    const duck = mix.tracks?.some((t) => {
+      if (!lowersMusic(t) || !t.level || t.muted) return false;
+      const player = nodes.get(t.id)?.player;
+      return player && !player.paused && !player.ended;
+    });
     for (const t of mix.tracks ?? []) {
       const node = nodes.get(t.id);
       if (!node) continue;
       const { player, volume, balance } = node;
       const time = player.currentTime * 1000;
-      const gain = node.gain.sample(t, time);
+      const gain = t.loopGapMs && player.ended ? 0 : node.gain.sample(t, time);
       if (
         t.loop &&
         !player.ended &&
@@ -108,8 +125,9 @@ export function audition(
         player.currentTime = start / 1000;
       }
       balance.pan.value = t.pan;
+      const lower = duck && t.kind === "music" && !lowersMusic(t);
       volume.gain.setTargetAtTime(
-        t.muted ? 0 : t.level * (mix.master ?? 1) * gain,
+        t.muted ? 0 : t.level * (mix.master ?? 1) * gain * (lower ? 0.22 : 1),
         context.currentTime,
         0.01,
       );
@@ -122,12 +140,20 @@ export function audition(
       if (!cut) throw Error("Unavailable copy");
       const durationMs = cut.endMs - cut.startMs;
       const rate = t.video?.rate ?? 1;
+      const gaps = t.loopGapMs
+        ? gapSchedule(
+            t.loopGapMs,
+            durationMs,
+            Math.floor(Math.random() * 2 ** 32),
+          )
+        : undefined;
+      let pass = 0;
       const player = new Audio();
       player.crossOrigin = "anonymous";
       player.disableRemotePlayback = true;
       // Native looping suppresses ended. Only use it when the decoder
       // covers the whole cut, including any silent tail of a movie.
-      if (t.loop && !t.loopStartMs && !t.loopEndMs) {
+      if (t.loop && !gaps && !t.loopStartMs && !t.loopEndMs) {
         player.ondurationchange = () => {
           player.loop =
             Number.isFinite(player.duration) &&
@@ -153,16 +179,11 @@ export function audition(
         .connect(volume)
         .connect(context.destination);
       player.onerror = fail;
-      const index = playlist.indexOf(t);
+      const slot = slots?.get(t.id);
       const endMs = t.loop ? (t.loopEndMs ?? durationMs) : durationMs;
       const startMs = t.loopStartMs ?? 0;
       function advance(playedMs: number) {
-        if (index >= 0) {
-          const next =
-            playlist[index + 1] ??
-            (scene.audioMode === "repeatPlaylist" ? playlist[0] : undefined);
-          if (next) return schedule(next);
-        }
+        if (slot?.next) return schedule(slot.next);
         // A loop wholly inside the silent tail has no more audio to play.
         if (t.loop && startMs < playedMs) {
           gain.restart(Math.max(playedMs, endMs), startMs);
@@ -178,11 +199,12 @@ export function audition(
         // The host advances loops and playlist slots on the authored cut
         // clock. Start the silent remainder only after decoding has ended.
         const playedMs = Math.round(player.currentTime * 1000);
-        defer((endMs - playedMs) / rate, () => advance(playedMs));
+        const tailMs = Math.max(0, (endMs - playedMs) / rate);
+        defer(tailMs + (gaps?.after(pass++) ?? 0), () => advance(playedMs));
       };
-      // Count the entire playlist as one source. Only the end of the
-      // previous entry starts the next, even if a decoder was slow.
-      if (index <= 0) {
+      // Each playlist contributes one independent source. A slow decoder
+      // delays only the next recording in that same group.
+      if (!slot || slot.first) {
         remaining++;
         schedule(t);
       }

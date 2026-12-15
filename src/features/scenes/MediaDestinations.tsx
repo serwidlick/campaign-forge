@@ -2,27 +2,30 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
 import type { Library, Scene } from "./model";
-import { channelLabel } from "./channel-label";
-import { activePlaylist } from "./media-model";
+import { audioPlaylists, trackStart } from "./audio/audition-plan";
+import { groupedChannelLabel } from "./channel-label";
 import { audible, audioTracks, playbackOptions } from "./playback-routing";
 import { SceneDialog } from "./SceneDialog";
 
 type Props = { scene: Scene; targets: ScreenSummary[] };
 
+const triggerLabels = { manual: "· manual", show: "", turn: "· turn change" };
+
 function PlaylistSummary({ scene }: { scene: Scene }) {
-  const queue = activePlaylist(scene);
-  if (!queue.length) return null;
-  return (
-    <p className="text-xs text-ink-300 wrap-anywhere">
+  return audioPlaylists(scene).map(({ group, tracks, repeat }) => (
+    <p
+      key={group?.id ?? "legacy"}
+      className="text-xs text-ink-300 wrap-anywhere"
+    >
       <b>
-        {scene.audioMode === "repeatPlaylist"
-          ? "Repeating playlist"
-          : "Playlist"}
+        {group && group.name + " · "}
+        {repeat ? "Repeating playlist" : "Playlist"}
+        {group?.shuffle && " · Shuffle"}
       </b>
       {" · "}
-      {queue.map((t) => t.name).join(" → ")}
+      {tracks.map((t) => t.name).join(group?.shuffle ? ", " : " → ")}
     </p>
-  );
+  ));
 }
 
 export function RoutingSummary({
@@ -42,7 +45,8 @@ export function RoutingSummary({
         return (
           <p key={s.target} className="break-words">
             <b>Screen {s.target}</b> ·{" "}
-            {tracks.map((t) => channelLabel(scene, t)).join(", ") || "No sound"}
+            {tracks.map((t) => groupedChannelLabel(scene, t)).join(", ") ||
+              "No sound"}
           </p>
         );
       })}
@@ -127,7 +131,8 @@ export function MediaDestinations({
         tracks.map((t) => (
           <fieldset key={t.id} className="flex flex-wrap gap-x-4 gap-y-1">
             <legend className="mb-1 font-medium break-words">
-              {channelLabel(scene, t)} {t.manual ? "· manual" : ""}
+              {groupedChannelLabel(scene, t)}{" "}
+              {triggerLabels[trackStart(scene, t)]}
             </legend>
             {targets.map((s) => (
               <label key={s.target} className="flex items-center gap-1 text-xs">

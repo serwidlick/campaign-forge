@@ -20,8 +20,11 @@ enum Operation {
     Mute,
     Solo,
     Trigger,
+    StopCue,
     Duck,
     Group,
+    GroupSeek,
+    GroupPause,
     FadeIn,
     FadeOut,
 }
@@ -68,7 +71,7 @@ struct ControlTime {
 
 impl ControlTime {
     fn scheduled(&self) -> u64 {
-        self.now + transition::LEAD_MS
+        self.now + LEAD_MS
     }
 
     // A receiver closes removed channels immediately, even when the next cue
@@ -131,6 +134,11 @@ impl Program {
                     self.position = position;
                 }
                 if matches!(control.op, Restart | Seek) {
+                    self.playlist_seek_ms = self.position;
+                    for group in self.audio_groups.values_mut() {
+                        group.clock = groups::GroupClock::default();
+                        group.clock.seek_floor_ms = self.position;
+                    }
                     self.voices.retain(|v| !v.extra);
                     for v in &mut self.voices {
                         v.offset = 0;
@@ -165,16 +173,52 @@ impl Program {
                 self.master = control.level()?;
             }
             Duck => self.duck = control.flag()?,
+            GroupSeek | GroupPause => {
+                let now = self.elapsed(time.now);
+                let group = self.audio_groups.get_mut(key.ok_or(STALE)?).ok_or(STALE)?;
+                if control.op == GroupSeek {
+                    let max = group.playlist.ok_or(STALE)?.duration_ms;
+                    group
+                        .clock
+                        .seek(position, control.value(0., max as f64)? as u64);
+                } else {
+                    if group.mode == GroupMode::Cues {
+                        return Err(STALE.into());
+                    }
+                    let pause = control.flag()?;
+                    // Pause immediately; synchronise resume and seeks on
+                    // the same lead time used to trigger a one-shot.
+                    group.clock.pause(if pause { now } else { position }, pause);
+                }
+            }
             Group => {
                 let kind = key.ok_or(STALE)?;
-                if !self
+                if let Some(group) = self.audio_groups.get_mut(kind) {
+                    group.level = control.level()?;
+                } else if self
                     .voices
                     .iter()
-                    .any(|v| !v.visual && v.track.kind == kind)
+                    .any(|v| !v.visual && v.track.group_id.is_none() && v.track.kind == kind)
                 {
+                    self.groups.insert(kind.to_owned(), control.level()?);
+                } else {
                     return Err(STALE.into());
                 }
-                self.groups.insert(kind.to_owned(), control.level()?);
+            }
+            StopCue => {
+                let cue = self
+                    .voices
+                    .iter_mut()
+                    .find(|v| {
+                        !v.extra
+                            && v.track.group_id.is_some()
+                            && v.track.manual
+                            && Some(v.track.id.as_str()) == key
+                    })
+                    .ok_or(STALE)?;
+                cue.trigger = None;
+                self.voices
+                    .retain(|v| !v.extra || Some(v.track.id.as_str()) != key);
             }
             Trigger => {
                 if self.paused
@@ -195,12 +239,10 @@ impl Program {
                 let i = self
                     .voices
                     .iter()
-                    .position(|v| {
-                        Some(v.track.id.as_str()) == key
-                            && (v.track.manual || v.track.kind == "effect")
-                    })
+                    .position(|v| Some(v.track.id.as_str()) == key && v.track.manual)
                     .ok_or(STALE)?;
-                if self.voices[i].track.kind == "effect"
+                if (self.voices[i].track.kind == "effect"
+                    || self.voices[i].track.group_id.is_some())
                     && self.voices[i].track.overlap == Some(true)
                 {
                     // The receiver rejects the entire deck above 32 channels.

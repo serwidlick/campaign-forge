@@ -98,6 +98,101 @@ fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes()
 }
 
 #[test]
+fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
+    let (_dir, state, root) = setup();
+    let call = |mut input: Value| {
+        input["sceneVersion"] = json!(4);
+        input["audioGroups"] = json!(true);
+        command(&state, input)
+    };
+    let save = |scene: &Value| call(json!({"action":"save","scene":scene}));
+    let mut scene = mixed_draft();
+    let music = Uuid::new_v4().to_string();
+    let atmosphere = Uuid::new_v4().to_string();
+    scene["audioGroups"] = json!([
+        {"id":music,"name":"Road","mode":"playlist","level":0.65,"repeat":true,"shuffle":true},
+        {"id":atmosphere,"name":"Weather","mode":"together"}
+    ]);
+    scene["tracks"][0]["groupId"] = json!(atmosphere);
+    assert!(save(&scene).is_err());
+    scene["version"] = json!(4);
+    for (field, invalid) in [
+        ("groupId", json!(Uuid::new_v4().to_string())),
+        ("groupId", Value::Null),
+        ("cueEvent", json!("unknown")),
+        ("loopGapMs", json!([1000, 2000])), // custom loop points
+    ] {
+        let mut missing = scene.clone();
+        missing["tracks"][0][field] = invalid;
+        assert!(save(&missing).is_err());
+    }
+    let mut movie = scene.clone();
+    movie["tracks"][1]["groupId"] = json!(music);
+    assert!(save(&movie).is_err());
+    scene["tracks"][0]["loopStartMs"] = Value::Null;
+    scene["tracks"][0]["loopEndMs"] = Value::Null;
+    for range in [[0, 2000], [3000, 2000], [1000, 3_600_001]] {
+        scene["tracks"][0]["loopGapMs"] = json!(range);
+        assert!(save(&scene).is_err());
+    }
+    scene["tracks"][0]["loopGapMs"] = json!([2000, 5000]);
+    scene["tracks"][0]["cueEvent"] = json!("turn");
+    for (key, value) in [
+        ("id", json!(atmosphere)),
+        ("level", json!(1.5)),
+        ("mode", json!("invalid")),
+        ("name", json!(" ")),
+    ] {
+        let mut bad = scene.clone();
+        bad["audioGroups"][0][key] = value;
+        assert!(save(&bad).is_err());
+    }
+    let first = save(&scene).unwrap();
+    assert_eq!(first["audioGroups"][1]["level"], 1.);
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let mut entry = layout(path.clone(), None).unwrap().unwrap();
+    entry.header["audioGroups"][1]["weather"] = "showers".into();
+    fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
+    let mut list = call(json!({"action":"list"})).unwrap();
+    assert_eq!(list["audioGroups"], true);
+    let mut changed = list["scenes"][0].take();
+    let legacy = command(
+        &state,
+        json!({"action":"list","sceneVersion":3,"audioPlaylist":true}),
+    )
+    .unwrap();
+    assert_eq!(legacy["scenes"], json!([]));
+    let mut old = changed.clone();
+    old["version"] = json!(3);
+    old.as_object_mut().unwrap().remove("audioGroups");
+    old["tracks"][0].as_object_mut().unwrap().remove("groupId");
+    assert!(
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":3,"scene":old})
+        )
+        .is_err()
+    );
+    changed["audioGroups"].as_array_mut().unwrap().reverse();
+    let mut saved = save(&changed).unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.header["audioGroups"][0]["weather"], "showers");
+    assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
+    assert_eq!(entry.scene.tracks[0].cue_event, Some(CueEvent::Turn));
+    assert_eq!(entry.scene.notes, scene["notes"]);
+    for field in ["groupId", "loopGapMs", "cueEvent"] {
+        saved["tracks"][0].as_object_mut().unwrap().remove(field);
+    }
+    saved["audioGroups"] = json!([]);
+    save(&saved).unwrap();
+    let entry = layout(path, None).unwrap().unwrap();
+    assert!(entry.header.get("audioGroups").is_none());
+    for field in ["groupId", "loopGapMs", "cueEvent"] {
+        assert!(entry.header["tracks"][0].get(field).is_none());
+    }
+}
+
+#[test]
 fn audio_playlists_round_trip_without_losing_track_defaults_or_allowing_a_legacy_overwrite() {
     let (_dir, state, root) = setup();
     let call = |mut input: Value, capable: bool| {

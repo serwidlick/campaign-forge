@@ -133,6 +133,112 @@ async function checkLongMix({ page, button, mixer, library }) {
   assert.ok(await button("Save scene").isDisabled());
 }
 
+// Convert an existing mix and exercise simultaneous, independently authored
+// groups. Undo all edits so the saved legacy scene remains the next fixture.
+async function checkAudioGroups({ page, button, mixer, inspector, library }) {
+  const group = (name) =>
+    mixer.getByRole("region", { name: name + " group", exact: true });
+  const loop = inspector.getByRole("checkbox", { name: "Loop", exact: true });
+  const target = library.getByLabel("Add to group");
+  await button("Use audio groups", mixer).click();
+  const songs = group("Together");
+  assert.ok(await loop.isChecked());
+  await songs.getByLabel("Group playback").selectOption("playlist");
+  await songs.getByLabel("Repeat playlist").check();
+  const carry = songs.getByLabel("Continue on Show");
+  assert.ok(!(await carry.isChecked()));
+  await carry.check();
+  await songs.getByLabel("Shuffle").check();
+  assert.equal(await carry.count(), 0);
+  await songs.getByLabel("Shuffle").uncheck();
+  assert.ok(!(await carry.isChecked()));
+  await songs.getByLabel("Shuffle").check();
+  assert.equal(await loop.count(), 0);
+  await button(/coast\.mp4/, library).click();
+  await button("Move coast.mp4 up", songs).click();
+  await songs
+    .getByRole("group", { name: /Playlist position 1 of 2 · coast/ })
+    .waitFor();
+
+  await button("New group", mixer).click();
+  await group("Group 2").getByLabel("Group name").fill("Rain and fire");
+  const ambience = group("Rain and fire");
+  assert.equal(await target.locator(":checked").innerText(), "Rain and fire");
+  await library.getByLabel("Add as").selectOption("effect");
+  await button(/river\.mp3/, library).click();
+  assert.ok(await loop.isChecked());
+  const gap = inspector.getByLabel("Pause between loops");
+  const loopStart = inspector.getByLabel("Loop from in seconds");
+  await loopStart.fill("0.1");
+  await gap.check();
+  assert.equal(await loopStart.count(), 0);
+  const min = inspector.getByLabel("Min pause in seconds");
+  const max = inspector.getByLabel("Max pause in seconds");
+  assert.equal(await min.inputValue(), "5");
+  assert.equal(await max.inputValue(), "15");
+  await min.fill("16");
+  assert.equal(await min.getAttribute("aria-invalid"), "true");
+  await max.fill("3600");
+  assert.equal(await min.inputValue(), "5");
+  await min.fill("60");
+  await max.fill("59");
+  assert.equal(await max.getAttribute("aria-invalid"), "true");
+  await max.blur();
+  assert.equal(await max.inputValue(), "3600");
+  await loop.uncheck();
+  assert.equal(await gap.count(), 0);
+  await loop.check();
+  assert.ok(!(await gap.isChecked()));
+  assert.equal(await loopStart.inputValue(), "0");
+  await ambience.getByLabel("Group level · Rain and fire percent").fill("36");
+  assert.equal(
+    await ambience.getByRole("slider", { name: /Group level/ }).inputValue(),
+    "36",
+  );
+  await button("Collapse Rain and fire", mixer).click();
+  assert.equal(await button("river.mp3", ambience).count(), 0);
+
+  await button("New group", mixer).click();
+  const cueName = "The keeper's warning ".repeat(7).trim();
+  await group("Group 3").getByLabel("Group name").fill(cueName);
+  const cues = group(cueName);
+  await cues.getByLabel("Group playback").selectOption("cues");
+  await cues.getByLabel("Lower music during cues").check();
+  assert.equal(await library.getByLabel("Add as").inputValue(), "dialogue");
+  await button(/coast\.mp4/, library).click();
+  const trigger = inspector.getByLabel("Cue trigger");
+  assert.equal(await trigger.inputValue(), "");
+  assert.ok(await trigger.locator('option[value="turn"]').isDisabled());
+  await trigger.selectOption("show");
+  await inspector.getByText(/Plays once on Show/).waitFor();
+  await inspector.getByLabel("When triggered again").selectOption("overlap");
+  assert.equal(await loop.count(), 0);
+  const remove = button("Delete group " + cueName, mixer);
+  assert.ok(await remove.isDisabled());
+  for (const width of [897, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const panel of [mixer, library, inspector, cues, songs]) {
+      assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await inspector
+    .getByLabel("Move to group")
+    .selectOption({ label: "Rain and fire" });
+  await button("coast.mp4", ambience).waitFor();
+  await remove.click();
+  assert.equal(await cues.count(), 0);
+  assert.ok(await songs.getByLabel("Shuffle").isChecked());
+  const save = button("Save scene");
+  for (let n = 0; n < 48 && (await save.isEnabled()); n++)
+    await button("Undo").click();
+  assert.ok(await save.isDisabled());
+  await button("Use audio groups", mixer).waitFor();
+  console.log(
+    "Audio groups preserve playlist order, automatic effects, manual dialogue and compact controls",
+  );
+}
+
 // Start with a saved scene containing one music channel and two ready copies.
 export async function checkPrivateMix({ page, button }) {
   const mixer = page.getByRole("tabpanel", { name: "Audio" });
@@ -145,6 +251,7 @@ export async function checkPrivateMix({ page, button }) {
   assert.ok(await volume.isEnabled());
   await button("Undo").click();
   const library = mixer.getByRole("region", { name: "Available tracks" });
+  await checkAudioGroups({ page, button, mixer, inspector, library });
   await checkLongMix({ page, button, mixer, library });
   await button(/coast\.mp4/, library).click();
   assert.ok(await library.isVisible());

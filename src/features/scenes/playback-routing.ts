@@ -1,6 +1,7 @@
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
 import { videoProfiles } from "../../../src-tauri/web/video-profiles.js";
-import { activePlaylist, playlistTracks, trackCut } from "./media-model";
+import { audioPlaylists } from "./audio/audition-plan";
+import { playlistTracks, trackCut } from "./media-model";
 import {
   visibleVideos,
   type Library,
@@ -29,13 +30,14 @@ export function auditionScene(scene: Scene, route?: PlaybackRouting): Scene {
   if (!route) return scene;
   const routed = (track: SceneTrack) =>
     route.audioTarget !== 0 || route.tracks[track.id]?.length !== 0;
-  const playlist = activePlaylist(scene);
-  const keepSlots = playlist.some(routed);
+  const keepSlots = new Set(
+    audioPlaylists(scene).flatMap(({ tracks }) =>
+      tracks.some(routed) ? tracks : [],
+    ),
+  );
   const tracks = audioTracks(scene, route.poster).flatMap((track) => {
     if (routed(track)) return [track];
-    return keepSlots && playlist.includes(track)
-      ? [{ ...track, muted: true }]
-      : [];
+    return keepSlots.has(track) ? [{ ...track, muted: true }] : [];
   });
   return { ...scene, tracks };
 }
@@ -63,7 +65,9 @@ export function playbackOptions(
     : videos.map((v) => library && trackCut(v, library));
   const tracks = audioTracks(scene, route.poster);
   const repeating =
-    scene.audioMode === "repeatPlaylist" ? playlistTracks(scene) : [];
+    !scene.audioGroups?.length && scene.audioMode === "repeatPlaylist"
+      ? playlistTracks(scene)
+      : [];
   const unavailable = targets.flatMap((s) => {
     const caps = s.mediaCapabilities;
     const problems = [];
@@ -77,12 +81,14 @@ export function playbackOptions(
       problems.push(
         "update the screen for multiple videos or choose still frames",
       );
-    if (!caps?.audio && tracks.some((t) => audible(route, t.id, s.target)))
+    const receives = (t: SceneTrack) => audible(route, t.id, s.target);
+    if (!caps?.audio && tracks.some(receives))
       problems.push("change sound destinations");
-    else if (
-      !caps?.audioPlaylist &&
-      repeating.some((t) => audible(route, t.id, s.target))
-    )
+    else if (!caps?.audioGroups && tracks.some((t) => t.groupId && receives(t)))
+      problems.push(
+        "update the screen for audio groups or route grouped tracks to another speaker",
+      );
+    else if (!caps?.audioPlaylist && repeating.some(receives))
       problems.push(
         "update the screen, turn off Repeat playlist or route the playlist to another speaker",
       );

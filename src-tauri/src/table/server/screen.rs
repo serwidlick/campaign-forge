@@ -668,6 +668,7 @@ impl ScreenHub {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
                         || scene.tracks != picture.scene.tracks
+                        || scene.audio_groups != picture.scene.audio_groups
                         || scene.audio_mode.unwrap_or_default()
                             != picture.scene.audio_mode.unwrap_or_default()
                         || scene.master != picture.scene.master

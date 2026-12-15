@@ -21,6 +21,8 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@/components/Button";
+import { trackStart } from "./audio/audition-plan";
+import { AudioGroupSection, AudioGroupTools } from "./AudioGroups";
 import { AudioPlayback, PlaylistPosition } from "./AudioPlayback";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
@@ -34,7 +36,13 @@ import {
 import { AuditionButton, MediaPreview } from "./MediaPreview";
 import { useAudition } from "./use-audition";
 import { useRevealRow } from "./use-reveal-row";
-import { maxTracks, visibleVideos, type Scene, type SceneTrack } from "./model";
+import {
+  maxTracks,
+  visibleVideos,
+  type AudioGroup,
+  type Scene,
+  type SceneTrack,
+} from "./model";
 import { audioTracks } from "./playback-routing";
 import { SaveMix } from "./SaveMix";
 import { icon, title } from "./scene-style";
@@ -55,18 +63,21 @@ function Channel({
   track,
   inspect,
   preview,
-  playlist,
+  order,
+  group,
 }: {
   preview: ReturnType<typeof useAudition>;
   editor: TrackProps["editor"];
   track: SceneTrack;
   inspect: () => void;
-  playlist?: SceneTrack[];
+  order?: SceneTrack[];
+  group?: AudioGroup;
 }) {
   const { scene, library, patch, endBurst } = editor;
   const selected = track === editor.track;
   const cut = trackCut(track, library);
-  const position = (playlist?.indexOf(track) ?? -1) + 1;
+  const position = (order?.indexOf(track) ?? -1) + 1;
+  const queued = position > 0 && (!group || group.mode === "playlist");
   const [Glyph, colour] = channels[track.kind];
   const status = track.video?.hidden
     ? "Hidden"
@@ -81,11 +92,13 @@ function Channel({
     name +
     " · this device";
   const trigger =
-    track.kind === "effect"
+    !group && track.kind === "effect"
       ? "Soundboard"
-      : track.manual
-        ? "Manual"
-        : "On show";
+      : {
+          show: "On show",
+          turn: "Public turn change",
+          manual: group ? "Manual cue" : "Manual",
+        }[trackStart(scene, track)];
   return (
     <div
       className={
@@ -95,12 +108,13 @@ function Channel({
           : "border-ink-800 bg-ink-900 hover:border-ink-600")
       }
     >
-      {playlist && position > 0 && (
+      {order && position > 0 && (queued || order.length > 1) && (
         <PlaylistPosition
           editor={editor}
           track={track}
           position={position}
-          total={playlist.length}
+          total={order.length}
+          numbered={queued}
         />
       )}
       {!status && (
@@ -156,13 +170,15 @@ function Channel({
             ) : (
               <span className="text-amber-200">· Check copy</span>
             )}
-            {position > 0 && track.muted && (
+            {queued && track.muted && (
               <span className="text-amber-200">· Muted, time reserved</span>
             )}
-            {!status && !position && (
+            {!status && !queued && (
               <>
                 <span>· {trigger}</span>
-                {track.loop && <Repeat2 size={13} aria-label="Loop" />}
+                {track.loop && group?.mode !== "cues" && (
+                  <Repeat2 size={13} aria-label="Loop" />
+                )}
               </>
             )}
           </span>
@@ -241,8 +257,8 @@ export function AudioWorkspace(
   props: TrackProps & {
     inspector: RefObject<HTMLElement | null>;
     open: (s: Scene) => void;
-    add: (track: SceneTrack) => void;
-    media: (kind: AudioKind, initialClip?: string) => void;
+    add: (track: SceneTrack, groupId?: string) => void;
+    media: (kind: AudioKind, initialClip?: string, groupId?: string) => void;
     editVideo: (id: string) => void;
   },
 ) {
@@ -251,15 +267,26 @@ export function AudioWorkspace(
   const { scene, library, track, offline, patch, endBurst } = editor;
   const preview = useAudition(scene, library, offline);
   const tracks = scene.tracks ?? [];
+  const groups = scene.audioGroups ?? [];
+  const grouped = groups.length > 0;
+  const [destination, setDestination] = useState<string>();
+  const target =
+    groups.find((g) => g.id === destination) ??
+    groups.find((g) => g.id === track?.groupId) ??
+    groups[0];
   const rows = useRef<HTMLDivElement>(null);
+  const selectedRows = grouped
+    ? tracks.filter((t) => t.groupId === track?.groupId)
+    : tracks;
   const mixer = useRevealRow(
-    track ? tracks.indexOf(track) : -1,
-    track?.id,
+    track ? selectedRows.indexOf(track) : -1,
+    track && (track.groupId ?? "") + track.id,
     rows,
   );
-  const mode = library.audioPlaylist
-    ? (scene.audioMode ?? "together")
-    : "together";
+  const mode =
+    !grouped && library.audioPlaylist
+      ? (scene.audioMode ?? "together")
+      : "together";
   const eligible = playlistTracks(scene);
   const playlist = mode === "together" ? undefined : eligible;
   const videos = visibleVideos(scene);
@@ -267,6 +294,38 @@ export function AudioWorkspace(
   useLayoutEffect(() => {
     inspector.current?.scrollTo({ top: 0 });
   }, [inspector, track?.id]);
+  function channelRows(items: SceneTrack[], group?: AudioGroup) {
+    const selected = !grouped || track?.groupId === group?.id;
+    return (
+      <div className="space-y-2" ref={selected ? rows : undefined}>
+        {items.map((t) => (
+          <Channel
+            key={t.id}
+            track={t}
+            editor={editor}
+            preview={preview}
+            group={group}
+            order={group ? items : playlist}
+            inspect={() => {
+              if (group) setDestination(group.id);
+              editor.selectTrack(t.id);
+              inspector.current?.scrollTo({ top: 0 });
+              inspector.current?.scrollIntoView({ block: "nearest" });
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+  const added = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (added.current && added.current === target?.id) {
+      mixer.current
+        ?.querySelector("[data-group-target]")
+        ?.scrollIntoView({ block: "nearest" });
+      added.current = undefined;
+    }
+  }, [target?.id, mixer]);
   return (
     <div className="relative grid min-h-0 min-w-0 flex-1 auto-rows-max grid-cols-[minmax(0,1fr)] content-start overflow-auto text-xs @min-[56rem]:grid-rows-[auto_minmax(0,1fr)] @min-[56rem]:overflow-hidden">
       {/* On narrow screens the library follows the mix. Anchor the scroll
@@ -322,47 +381,83 @@ export function AudioWorkspace(
         ref={mixer}
         className="@container/mixer relative flex min-w-0 flex-col gap-3 p-3 @max-[56rem]:[overflow-anchor:none] @min-[56rem]:overflow-auto @min-[70rem]:px-5"
       >
-        {tracks.length > 0 ? (
+        {library.audioGroups && (
+          <fieldset
+            disabled={offline || editor.loading || editor.pending}
+            className="min-w-0 disabled:opacity-60"
+          >
+            <AudioGroupTools
+              editor={editor}
+              activate={(id) => {
+                added.current = id;
+                setDestination(id);
+              }}
+            />
+          </fieldset>
+        )}
+        {tracks.length > 0 || grouped ? (
           <fieldset
             disabled={offline}
             className="min-w-0 space-y-3 disabled:opacity-60"
           >
-            {library.audioPlaylist && (eligible.length > 0 || playlist) && (
-              <AudioPlayback
-                mode={mode}
-                count={eligible.length}
-                patch={patch}
-              />
-            )}
-            <div className="space-y-2" ref={rows}>
-              {tracks.map((t) => (
-                <Channel
-                  key={t.id}
-                  track={t}
-                  editor={editor}
-                  preview={preview}
-                  playlist={playlist}
-                  inspect={() => {
-                    editor.selectTrack(t.id);
-                    inspector.current?.scrollTo({ top: 0 });
-                    inspector.current?.scrollIntoView({ block: "nearest" });
-                  }}
+            {!grouped &&
+              library.audioPlaylist &&
+              (eligible.length > 0 || playlist) && (
+                <AudioPlayback
+                  mode={mode}
+                  count={eligible.length}
+                  patch={patch}
                 />
-              ))}
-            </div>
-            <InspectorSection
-              label="Crossfade"
-              value={
-                scene.crossfadeMs ? scene.crossfadeMs / 1000 + "s fade" : "Cut"
-              }
-            >
-              <Seconds
+              )}
+            {!grouped ? (
+              channelRows(tracks)
+            ) : (
+              <>
+                {groups.map((group) => {
+                  const members = tracks.filter((t) => t.groupId === group.id);
+                  return (
+                    <AudioGroupSection
+                      key={group.id}
+                      group={group}
+                      editor={editor}
+                      active={target?.id === group.id}
+                      choose={() => {
+                        setDestination(group.id);
+                        sidebar.current?.scrollIntoView({ block: "nearest" });
+                      }}
+                      count={members.length}
+                    >
+                      {channelRows(members, group)}
+                    </AudioGroupSection>
+                  );
+                })}
+                {tracks.some((t) => t.video) && (
+                  <>
+                    <h3 className="border-t border-ink-800 pt-3 font-semibold">
+                      Video soundtracks
+                    </h3>
+                    {channelRows(tracks.filter((t) => t.video))}
+                  </>
+                )}
+              </>
+            )}
+            {tracks.length > 0 && (
+              <InspectorSection
                 label="Crossfade"
-                ms={scene.crossfadeMs ?? 0}
-                change={(crossfadeMs) => patch({ crossfadeMs }, "crossfade")}
-                finish={endBurst}
-              />
-            </InspectorSection>
+                value={
+                  scene.crossfadeMs
+                    ? scene.crossfadeMs / 1000 + "s fade"
+                    : "Cut"
+                }
+              >
+                <Seconds
+                  label="Crossfade"
+                  ms={scene.crossfadeMs ?? 0}
+                  change={(crossfadeMs) => patch({ crossfadeMs }, "crossfade")}
+                  finish={endBurst}
+                />
+              </InspectorSection>
+            )}
           </fieldset>
         ) : (
           <div className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-2 py-3 text-center @min-[56rem]:py-8">
@@ -390,10 +485,13 @@ export function AudioWorkspace(
           key={scene.id}
           library={library}
           playlist={!!playlist}
+          groups={groups}
+          target={target}
+          selectGroup={setDestination}
           disabled={offline || editor.loading || editor.pending}
           full={tracks.length >= maxTracks}
-          choose={add}
-          media={media}
+          choose={(t) => add(t, target?.id)}
+          media={(kind, clip) => media(kind, clip, target?.id)}
         />
         {track && (
           <section
@@ -415,6 +513,7 @@ export function AudioWorkspace(
               track={track}
               editor={editor}
               playlist={playlist}
+              moveGroup={setDestination}
               replace={replace}
               editVideo={() => editVideo(track.id)}
             />

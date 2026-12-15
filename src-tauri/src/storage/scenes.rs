@@ -5,7 +5,7 @@
 pub(crate) mod clips;
 mod media;
 mod mix;
-pub(crate) use mix::{AudioMode, Track};
+pub(crate) use mix::{AudioGroup, AudioMode, CueEvent, GroupMode, Track};
 mod pixels;
 #[cfg(desktop)]
 mod probe;
@@ -60,6 +60,8 @@ pub struct Scene {
     pub items: Vec<SceneItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_groups: Vec<AudioGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_mode: Option<AudioMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,11 +81,14 @@ pub(crate) struct EditorSupport {
     map_annotations_v1: bool,
     multi_video: bool,
     audio_playlist: bool,
+    audio_groups: bool,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
-        self.scene_version.unwrap_or(1).clamp(1, 3)
+        self.scene_version
+            .unwrap_or(1)
+            .clamp(1, if self.audio_groups { 4 } else { 3 })
     }
 
     /// Older version 3 editors cannot preserve more than one video or
@@ -261,7 +266,7 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=3).contains(&scene.version) {
+    if !(1..=4).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     mix::validate_tracks(scene)?;
@@ -841,7 +846,8 @@ fn list(
     });
     let mut result = json!({
         "scenes":scenes, "sceneVersion":version.max(2),
-        "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true
+        "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
+        "audioGroups":version >= 4
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".
@@ -943,7 +949,7 @@ pub fn command_with_guard<G>(
         Action::Save { scene } => save(open, scene, editor)?,
         Action::SaveRecord { record } => records::save(root, record)?,
         Action::Restore { id, revision } => {
-            if (version < 3 || !editor.multi_video || !editor.audio_playlist)
+            if (version < 4 || !editor.multi_video || !editor.audio_playlist)
                 && find_in(root, trash::TRASH, &id)?
                     .is_some_and(|x| !editor.supports_tracks(&x.scene))
             {
@@ -952,7 +958,7 @@ pub fn command_with_guard<G>(
             trash::transfer(root, &id, &revision, true)?
         }
         Action::Delete { id, revision } => {
-            if (version < 3 || !editor.multi_video || !editor.audio_playlist)
+            if (version < 4 || !editor.multi_video || !editor.audio_playlist)
                 && find(root, &id)?.is_some_and(|x| !editor.supports_tracks(&x.scene))
             {
                 return Err("Update the GM app before deleting this scene.".into());

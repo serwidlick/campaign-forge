@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
+import { moveGroupTrack } from "./audio/groups";
 import { movePlaylistTrack } from "./media-model";
 import type { Scene, SceneTrack } from "./model";
 import { choice, icon } from "./scene-style";
@@ -73,21 +74,26 @@ export function PlaylistPosition({
   track,
   position,
   total,
+  numbered = true,
 }: {
   editor: TrackProps["editor"];
   track: SceneTrack;
   position: number;
   total: number;
+  numbered?: boolean;
 }) {
+  const move = track.groupId ? moveGroupTrack : movePlaylistTrack;
   return (
     <div
       role="group"
-      aria-label={`Playlist position ${position} of ${total} · ${track.name}`}
+      aria-label={`${numbered ? "Playlist" : "Group"} position ${position} of ${total} · ${track.name}`}
       className="flex shrink-0 items-center gap-1 text-ember-300"
     >
-      <span className="min-w-4 text-center font-semibold tabular-nums">
-        {position}
-      </span>
+      {numbered && (
+        <span className="min-w-4 text-center font-semibold tabular-nums">
+          {position}
+        </span>
+      )}
       {total > 1 && (
         <div className="flex flex-col">
           <button
@@ -96,7 +102,7 @@ export function PlaylistPosition({
             title="Move up"
             aria-label={`Move ${track.name} up`}
             disabled={position === 1}
-            onClick={() => patch(movePlaylistTrack(scene, track.id, -1))}
+            onClick={() => patch(move(scene, track.id, -1))}
           >
             <ArrowUp size={14} />
           </button>
@@ -106,7 +112,7 @@ export function PlaylistPosition({
             title="Move down"
             aria-label={`Move ${track.name} down`}
             disabled={position === total}
-            onClick={() => patch(movePlaylistTrack(scene, track.id, 1))}
+            onClick={() => patch(move(scene, track.id, 1))}
           >
             <ArrowDown size={14} />
           </button>

@@ -27,6 +27,45 @@ impl Copy {
 struct Redraw {
     picture: Arc<Picture>,
     proof: String,
+    turn_changed: bool,
+}
+
+// The encounter follows the active combatant through a reordering. Its
+// private ID is used only on the host, after the rendered board has already
+// established that the new turn can be shown to the players.
+fn active_combatant(encounter: &Element) -> Option<&str> {
+    let data = &encounter.meta.extra;
+    let turn = usize::try_from(data.get("turn")?.as_u64()?).ok()?;
+    data.get("combatants")?
+        .get(turn)?
+        .get("id")?
+        .as_str()
+        .filter(|id| !id.is_empty())
+}
+
+fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: &Element) -> bool {
+    if new.active_turn.is_none()
+        || saved.meta.kind != "encounter"
+        || !new.scene.items.iter().any(|item| {
+            !item.hidden
+                && item.kind == "initiative"
+                && item.source_id.as_ref() == Some(&saved.meta.id)
+        })
+    {
+        return false;
+    }
+    if previous.meta.extra.get("status") != saved.meta.extra.get("status") {
+        return true;
+    }
+    match (active_combatant(previous), active_combatant(saved)) {
+        (Some(a), Some(b)) => a != b,
+        // Older campaigns may lack row IDs. Don't announce a changed
+        // public index caused by editing labels or visibility alone.
+        _ => {
+            new.active_turn != old.active_turn
+                && previous.meta.extra.get("turn") != saved.meta.extra.get("turn")
+        }
+    }
 }
 
 impl Redraw {
@@ -60,9 +99,11 @@ impl Redraw {
         ) {
             return None;
         }
+        let turn_changed = public_turn_changed(old, &picture, previous, saved);
         Some(Self {
             picture: Arc::new(picture),
             proof,
+            turn_changed,
         })
     }
 }
@@ -133,6 +174,7 @@ impl<'a> Renewal<'a> {
         caller: Option<&Controller>,
     ) -> usize {
         let mut count = 0;
+        let mut cue_at = None;
         // An unrelated save can invalidate a scan. Retry from disk with the
         // original proof, skipping any copy already installed or superseded.
         for _ in 0..3 {
@@ -160,7 +202,7 @@ impl<'a> Renewal<'a> {
                     Redraw::prepare(state, old, &copy.item.fingerprint, previous, saved)
                 });
                 if let Some(redraw) = redraw
-                    && self.install(state, copy, redraw, caller, epoch) == Ok(true)
+                    && self.install(state, copy, redraw, caller, epoch, &mut cue_at) == Ok(true)
                 {
                     count += 1;
                 }
@@ -179,8 +221,13 @@ impl<'a> Renewal<'a> {
         redraw: &Redraw,
         caller: Option<&Controller>,
         epoch: u64,
+        cue_at: &mut Option<u64>,
     ) -> Result<bool, String> {
-        let Redraw { picture, proof } = redraw;
+        let Redraw {
+            picture,
+            proof,
+            turn_changed,
+        } = redraw;
         if !picture.valid(state, proof) {
             return Ok(false);
         }
@@ -231,6 +278,12 @@ impl<'a> Renewal<'a> {
                 let deadline = session.render_due;
                 session.present(&item, false, now);
                 session.source_confirmed = true;
+                if *turn_changed {
+                    let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
+                    if session.playback.trigger_turn(at) {
+                        session.changed.send_replace(());
+                    }
+                }
                 // A burst of edits must never extend the paint deadline.
                 if deadline.is_some() {
                     session.render_due = deadline;

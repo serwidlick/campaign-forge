@@ -1,10 +1,12 @@
 import { AudioLines, Film, Replace, Trash2 } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { Button } from "@/components/Button";
+import { moveToGroup } from "./audio/groups";
+import { supportsTurnCue } from "./audio/audition-plan";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
 import { cutLabel, kinds, trackCut, withTrack } from "./media-model";
-import type { SceneTrack } from "./model";
+import type { Scene, SceneTrack } from "./model";
 import { choice, field, icon } from "./scene-style";
 import { MixerRange, Seconds } from "./track-controls";
 import type { useScenes } from "./use-scenes";
@@ -24,9 +26,127 @@ type Settings = TrackProps & { track: SceneTrack } & (
         };
         editVideo?: never;
         playlist?: never;
+        moveGroup?: never;
       }
-    | { visual?: never; editVideo: () => void; playlist?: SceneTrack[] }
+    | {
+        visual?: never;
+        editVideo: () => void;
+        playlist?: SceneTrack[];
+        moveGroup: (id: string) => void;
+      }
   );
+
+function CueStart({
+  scene,
+  value,
+  change,
+}: {
+  scene: Scene;
+  value: SceneTrack["cueEvent"];
+  change: (value: SceneTrack["cueEvent"]) => void;
+}) {
+  const turnOrder = supportsTurnCue(scene);
+  return (
+    <div className="space-y-1">
+      <label className="block space-y-1">
+        <span>Cue trigger</span>
+        <select
+          className={field}
+          value={value ?? ""}
+          onChange={(e) => {
+            const event = e.target.value;
+            change(event === "show" || event === "turn" ? event : undefined);
+          }}
+        >
+          <option value="">Manual only</option>
+          <option value="show">On Show</option>
+          <option value="turn" disabled={!turnOrder}>
+            Public turn change
+          </option>
+        </select>
+      </label>
+      <p className="text-ink-300">
+        {value === "show"
+          ? "Plays once on Show. Trigger again in Now playing."
+          : !turnOrder
+            ? "Manual only. Show one turn order layer to enable turn cues."
+            : value === "turn"
+              ? "Plays when the active public turn changes after Show. You can also trigger it manually."
+              : "Trigger this cue in Now playing."}
+      </p>
+    </div>
+  );
+}
+
+function LoopGap({
+  track,
+  custom,
+  update,
+  finish,
+}: {
+  track: SceneTrack;
+  custom: boolean;
+  update: (change: Partial<SceneTrack>, key?: string) => void;
+  finish: () => void;
+}) {
+  const gap = track.loopGapMs;
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          className="accent-ember-400"
+          checked={!!gap}
+          onChange={(e) =>
+            update(
+              e.target.checked
+                ? {
+                    loopGapMs: [5000, 15000],
+                    loopStartMs: null,
+                    loopEndMs: null,
+                  }
+                : { loopGapMs: undefined },
+            )
+          }
+        />
+        Pause between loops
+      </label>
+      {gap ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <Seconds
+              label="Min pause"
+              ms={gap[0]}
+              min={1000}
+              max={gap[1]}
+              change={(min) => update({ loopGapMs: [min, gap[1]] }, "min-gap")}
+              finish={finish}
+            />
+            <Seconds
+              label="Max pause"
+              ms={gap[1]}
+              min={gap[0]}
+              max={3600000}
+              change={(max) => update({ loopGapMs: [gap[0], max] }, "max-gap")}
+              finish={finish}
+            />
+          </div>
+          <p className="text-ink-300">
+            {gap[0] === gap[1]
+              ? "Same pause after each full clip."
+              : "Random pause after each full clip."}
+          </p>
+        </>
+      ) : (
+        custom && (
+          <p className="text-amber-200">
+            Enabling pauses clears the custom loop range.
+          </p>
+        )
+      )}
+    </div>
+  );
+}
 
 export function TrackInspector({
   track,
@@ -35,6 +155,7 @@ export function TrackInspector({
   visual,
   editVideo,
   playlist,
+  moveGroup,
 }: Settings) {
   const { scene, patch, endBurst, library } = editor;
   const [editing, setEditing] = useState<string>();
@@ -43,7 +164,15 @@ export function TrackInspector({
   const video = track.video;
   const audible = !visual && (!video || (video.audio && !video.hidden));
   const linked = !!video && !visual;
-  const queued = playlist?.includes(track);
+  const group = scene.audioGroups?.find((g) => g.id === track.groupId);
+  const queued = group ? group.mode === "playlist" : playlist?.includes(track);
+  const cue = group ? group.mode === "cues" : track.kind === "effect";
+  const supportsGap =
+    group?.mode === "together" &&
+    (track.kind === "ambience" || track.kind === "effect");
+  const customLoop =
+    !!track.loopStartMs ||
+    (track.loopEndMs != null && track.loopEndMs !== duration);
   function update(
     change: Partial<SceneTrack>,
     merge: boolean | string = false,
@@ -53,8 +182,15 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
-  const playback =
-    track.kind === "effect" ? (
+  const playback = cue ? (
+    <>
+      {group && (
+        <CueStart
+          scene={scene}
+          value={track.cueEvent}
+          change={(cueEvent) => update({ cueEvent })}
+        />
+      )}
       <label className="block space-y-1">
         <span>When triggered again</span>
         <select
@@ -66,8 +202,10 @@ export function TrackInspector({
           <option value="overlap">Overlap</option>
         </select>
       </label>
-    ) : (
-      <>
+    </>
+  ) : (
+    <>
+      {!group && (
         <label className="flex items-center gap-2">
           <span>Start</span>
           <select
@@ -82,69 +220,79 @@ export function TrackInspector({
             <option value="manual">Manual</option>
           </select>
         </label>
-        {video ? (
-          <div className="grid grid-cols-2 gap-2">
-            <label>
-              Speed
-              <select
-                className={field + " mt-1"}
-                value={video.rate}
-                onChange={(e) =>
-                  update({ video: { ...video, rate: Number(e.target.value) } })
-                }
-              >
-                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
-                  <option key={rate} value={rate}>
-                    {rate}×
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              At end
-              <select
-                className={field + " mt-1"}
-                value={track.loop ? "loop" : video.end}
-                onChange={(e) => {
-                  const end = e.target.value;
-                  if (end === "loop") update({ loop: true });
-                  else if (
-                    end === "hold" ||
-                    end === "poster" ||
-                    end === "blank"
-                  )
-                    update({ loop: false, video: { ...video, end } });
-                }}
-              >
-                <option value="loop">Loop</option>
-                <option value="hold">Hold</option>
-                <option value="poster">Poster</option>
-                <option value="blank">Blank</option>
-              </select>
-            </label>
-          </div>
-        ) : (
-          !queued && (
-            <label className="flex items-center gap-2">
-              <input
-                className="accent-ember-400"
-                type="checkbox"
-                checked={track.loop}
-                onChange={(e) => update({ loop: e.target.checked })}
-              />
-              Loop
-            </label>
-          )
-        )}
-        {!queued && track.loop && !!duration && (
+      )}
+      {video ? (
+        <div className="grid grid-cols-2 gap-2">
+          <label>
+            Speed
+            <select
+              className={field + " mt-1"}
+              value={video.rate}
+              onChange={(e) =>
+                update({ video: { ...video, rate: Number(e.target.value) } })
+              }
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}×
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            At end
+            <select
+              className={field + " mt-1"}
+              value={track.loop ? "loop" : video.end}
+              onChange={(e) => {
+                const end = e.target.value;
+                if (end === "loop") update({ loop: true });
+                else if (end === "hold" || end === "poster" || end === "blank")
+                  update({ loop: false, video: { ...video, end } });
+              }}
+            >
+              <option value="loop">Loop</option>
+              <option value="hold">Hold</option>
+              <option value="poster">Poster</option>
+              <option value="blank">Blank</option>
+            </select>
+          </label>
+        </div>
+      ) : (
+        !queued && (
+          <label className="flex items-center gap-2">
+            <input
+              className="accent-ember-400"
+              type="checkbox"
+              checked={track.loop}
+              onChange={(e) =>
+                update(
+                  e.target.checked
+                    ? { loop: true }
+                    : { loop: false, loopGapMs: undefined },
+                )
+              }
+            />
+            Loop
+          </label>
+        )
+      )}
+      {supportsGap && track.loop && (
+        <LoopGap
+          track={track}
+          custom={customLoop}
+          update={update}
+          finish={endBurst}
+        />
+      )}
+      {!queued &&
+        track.loop &&
+        !!duration &&
+        !(supportsGap && track.loopGapMs) && (
           <InspectorSection
             label="Loop range"
             initiallyOpen={!video}
-            value={
-              track.loopStartMs || track.loopEndMs != null
-                ? "Custom"
-                : "Whole clip"
-            }
+            value={customLoop ? "Custom" : "Whole clip"}
           >
             <div className="grid grid-cols-2 gap-2">
               <Seconds
@@ -165,19 +313,19 @@ export function TrackInspector({
             </div>
           </InspectorSection>
         )}
-        {!queued && track.kind === "music" && (
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              className="accent-ember-400"
-              checked={!!track.continueOnShow}
-              onChange={(e) => update({ continueOnShow: e.target.checked })}
-            />
-            Continue matching music
-          </label>
-        )}
-      </>
-    );
+      {!queued && track.kind === "music" && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="accent-ember-400"
+            checked={!!track.continueOnShow}
+            onChange={(e) => update({ continueOnShow: e.target.checked })}
+          />
+          Continue matching music
+        </label>
+      )}
+    </>
+  );
   return (
     <fieldset
       disabled={visual?.live || editor.offline}
@@ -265,7 +413,7 @@ export function TrackInspector({
       {!linked && (
         <label className="block space-y-1">
           <span className={visual ? "sr-only" : undefined}>
-            {track.kind === "effect" ? "Soundboard name" : "Track name"}
+            {cue ? "Soundboard name" : "Track name"}
           </span>
           <input
             type="text"
@@ -283,6 +431,26 @@ export function TrackInspector({
               endBurst();
             }}
           />
+        </label>
+      )}
+      {group && moveGroup && (
+        <label className="block space-y-1">
+          <span>Move to group</span>
+          <select
+            className={field}
+            value={group.id}
+            onChange={(e) => {
+              const groupId = e.target.value;
+              patch(moveToGroup(scene, track.id, groupId));
+              moveGroup(groupId);
+            }}
+          >
+            {scene.audioGroups?.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
         </label>
       )}
       {video && cut?.audioTrack != null && (

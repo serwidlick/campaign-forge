@@ -28,7 +28,7 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-media-stream.js"),
         )
         .replace(
-            "import { fadeGain } from \"./playback-gain.js\";",
+            "import { fadeGain, gapSchedule } from \"./playback-gain.js\";",
             include_str!("../../../../web/playback-gain.js"),
         )
         .replace(

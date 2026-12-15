@@ -5,6 +5,7 @@ import { loadModule } from "./load-module.mjs";
 import videoCases from "./video-profiles.json" with { type: "json" };
 import {
   createPlayback,
+  cueDucksMusic,
   trackPosition,
 } from "../src-tauri/web/screen-playback.js";
 import {
@@ -125,6 +126,123 @@ test("playlist pause, seeks and speaker changes stay on the selected round", () 
   assert.ok(seek(5030, 50).playing);
   assert.equal(seek(3030).at, 0);
   assert.equal(seek(103530).at, 500);
+});
+
+test("jumping or pausing one group leaves video, loops and triggered dialogue on the scene clock", () => {
+  const mix = { startMs: 1000, positionMs: 500, delayMs: 0 };
+  const track = {
+    durationMs: 2000,
+    playlistMs: 4000,
+    delayMs: 2000,
+    groupPositionMs: 2000,
+    groupFromMs: 1500,
+  };
+  const rain = { durationMs: 500, loop: true };
+  const film = { durationMs: 12000, video: { end: "hold" } };
+  const line = { durationMs: 1000, manual: true, triggerMs: 1750 };
+  assert.equal(trackPosition(mix, track, 1999).waiting, true);
+  assert.equal(trackPosition(mix, track, 2000).playing, true);
+  assert.equal(trackPosition(mix, track, 2100).at, 100);
+  assert.equal(trackPosition(mix, rain, 2100).at, 100);
+  assert.equal(trackPosition(mix, film, 2100).at, 1600);
+  assert.equal(trackPosition(mix, line, 2100).at, 350);
+  const held = { ...track, groupPositionMs: 2100, groupPaused: true };
+  assert.equal(trackPosition(mix, held, 15000).at, 100);
+  assert.equal(trackPosition(mix, held, 15000).playing, false);
+  const paused = { ...mix, positionMs: 1600, paused: true };
+  assert.equal(trackPosition(paused, track, 15000).at, 100);
+  assert.equal(trackPosition(paused, track, 15000).playing, false);
+  const resumed = { ...paused, paused: false, startMs: 15000 };
+  assert.equal(trackPosition(resumed, track, 15100).at, 200);
+  assert.equal(trackPosition(resumed, held, 15100).at, 100);
+  assert.equal(trackPosition(resumed, track, 19000).at, 100);
+});
+
+test("calibrated jumps never borrow the end of the skipped recording", () => {
+  const slot = 10000;
+  const target = 2 * slot;
+  for (const playlistMs of [undefined, 3 * slot]) {
+    for (const delayMs of [0, 1000, 2000]) {
+      const tv = { ...program, delayMs };
+      const tracks = [0, slot, target].map((start) => ({
+        durationMs: slot,
+        delayMs: start,
+        playlistMs,
+        groupFromMs: 1250,
+        groupPositionMs: target,
+        playlistSeekMs: target,
+      }));
+      const jump = tv.startMs + 1250;
+      const heard = (time) =>
+        tracks.flatMap((t, i) => {
+          const c = trackPosition(tv, t, jump + time);
+          return c.playing ? [[i, c.at]] : [];
+        });
+      assert.deepEqual(heard(-1), []);
+      if (delayMs) assert.deepEqual(heard(0), []);
+      assert.deepEqual(heard(delayMs - 1), []);
+      assert.deepEqual(heard(delayMs), [[2, 0]]);
+      assert.deepEqual(heard(delayMs + 150), [[2, 150]]);
+      assert.deepEqual(heard(delayMs + slot), playlistMs ? [[0, 0]] : []);
+    }
+  }
+});
+
+test("playlist seek boundaries survive pause and Show without delaying continuous audio again", () => {
+  const tv = { ...program, delayMs: 1000 };
+  const entry = { durationMs: 10000, delayMs: 10000, playlistSeekMs: 10000 };
+  const previous = { ...entry, delayMs: 0 };
+  for (const groupFromMs of [0, 5000]) {
+    // Continue on a new scene clock, or resume on the original one.
+    const at = (position, elapsed, t = entry) =>
+      trackPosition(
+        tv,
+        { ...t, groupFromMs, groupPositionMs: position },
+        tv.startMs + groupFromMs + elapsed,
+      );
+    assert.equal(at(10400, 599, previous).playing, false);
+    assert.equal(at(10400, 599).waiting, true);
+    assert.equal(at(10400, 600).at, 0);
+    assert.equal(at(10400, 600).playing, true);
+    assert.equal(at(11700, 0).at, 700);
+    assert.equal(at(11700, 0).playing, true);
+  }
+  // A scene-wide seek has no independent group origin.
+  const legacy = { ...tv, positionMs: 10000 };
+  assert.equal(trackPosition(legacy, previous, tv.startMs).playing, false);
+  assert.equal(trackPosition(legacy, entry, tv.startMs + 1000).playing, true);
+});
+
+test("ducking follows audible cues through delay, overlap, mute, pause and stop", () => {
+  const cue = {
+    manual: true,
+    duckMusic: true,
+    durationMs: 400,
+    delayMs: 25,
+    triggerMs: 2000,
+    level: 1,
+  };
+  const lowered = (now, ...tracks) =>
+    cueDucksMusic({ ...program, tracks }, now);
+  assert.equal(lowered(2054, cue), false);
+  assert.equal(lowered(2055, cue), true);
+  assert.equal(lowered(2455, cue), false);
+  assert.equal(lowered(2455, cue, { ...cue, triggerMs: 2200 }), true);
+  assert.equal(lowered(2455, cue, { ...cue, triggerMs: null }), false);
+  for (const change of [
+    { muted: true },
+    { level: 0 },
+    { duckMusic: false },
+    { triggerMs: null },
+  ])
+    assert.equal(lowered(2100, { ...cue, ...change }), false);
+  assert.equal(
+    cueDucksMusic(
+      { ...program, tracks: [cue], startMs: 2100, paused: true },
+      2200,
+    ),
+    false,
+  );
 });
 
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
@@ -248,6 +366,7 @@ test("receivers report each AVC profile independently", () => {
       continue;
     }
     assert.equal(caps.audioPlaylist, true);
+    assert.equal(caps.audioGroups, true);
     assert.equal(caps.video, flag === "video", codec);
     for (const [, other] of videoCases) {
       if (!other || other === "video") continue;

@@ -1,15 +1,18 @@
 //! Only a reviewed Show may introduce a new source or audience. Receiver
 //! reports, playback commands and transfers never renew display permission.
 use super::*;
-use crate::storage::scenes::{AudioMode, Track, clips};
+use crate::storage::scenes::{AudioMode, CueEvent, GroupMode, Track, clips};
 use std::collections::BTreeMap;
 
 mod commands;
+mod groups;
 mod program;
 mod transition;
 pub(super) use commands::Control;
 use program::{Program, Voice};
 use transition::Pending;
+
+pub(super) const LEAD_MS: u64 = 250;
 
 pub(super) fn clock() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -40,6 +43,8 @@ struct Capabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     audio_playlist: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    audio_groups: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_high40: bool,
@@ -56,6 +61,7 @@ impl Capabilities {
             video: self.video && other.video,
             multi_video: self.multi_video && other.multi_video,
             audio_playlist: self.audio_playlist && other.audio_playlist,
+            audio_groups: self.audio_groups && other.audio_groups,
             avc_main31: self.avc_main31 && other.avc_main31,
             avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,
@@ -92,7 +98,14 @@ impl Capabilities {
                 video = true;
             } else if !self.audio {
                 return Err("cannot play this audio. Choose another sound destination.");
-            } else if !self.audio_playlist && voice.playlist.is_some_and(|p| p.repeat) {
+            } else if !self.audio_groups && voice.track.group_id.is_some() {
+                return Err(
+                    "needs a newer player for audio groups. Reload the screen or choose another sound destination.",
+                );
+            } else if !self.audio_playlist
+                && voice.track.group_id.is_none()
+                && voice.playlist.is_some_and(|p| p.repeat)
+            {
                 return Err(
                     "needs a newer player to repeat a playlist. Reload the screen or play the playlist once.",
                 );
@@ -138,6 +151,7 @@ fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
         audio: true,
         multi_video: true,
         audio_playlist: true,
+        audio_groups: true,
         avc_main31: true,
         ..Default::default()
     };
@@ -145,6 +159,8 @@ fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
     assert!(common.audio);
     assert!(!common.multi_video);
     assert!(!common.audio_playlist);
+    assert!(!common.audio_groups);
+    assert_eq!(json!(new_probe)["audioGroups"], true);
     assert_eq!(json!(new_probe)["audioPlaylist"], true);
     assert_eq!(json!(new_probe)["multiVideo"], true);
     assert!(!common.supports_video(baseline));
@@ -266,6 +282,26 @@ impl HeldVideo {
 }
 
 impl Playback {
+    /// Called once for a public turn change by the display owner. Pending
+    /// proposals and crossfade tails never receive automatic triggers.
+    pub(super) fn trigger_turn(&mut self, at: u64) -> bool {
+        let Some(program) = &mut self.current else {
+            return false;
+        };
+        if program.stopped
+            || program.interrupted
+            || program.paused
+            || matches!(program.status, StatusCode::Blocked | StatusCode::Stopped)
+        {
+            return false;
+        }
+        if !program.trigger_event(CueEvent::Turn, at.max(program.start)) {
+            return false;
+        }
+        program.seq += 1;
+        true
+    }
+
     pub(super) fn clear(&mut self) {
         self.media_show = None;
         self.current = None;
@@ -347,7 +383,7 @@ impl Playback {
     pub(super) fn summary(&self) -> Summary {
         Summary {
             media_show: self.media_show.clone(),
-            playback: self.current.as_ref().map(Program::summary),
+            playback: self.current.as_ref().map(|p| p.summary(self.calibration.delay_ms)),
             pending_playback: self
                 .pending
                 .as_ref()
@@ -428,10 +464,12 @@ impl Playback {
 }
 
 /// All routed copies share the full timeline, including silent slots.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Playlist {
     duration_ms: u64,
     repeat: bool,
+    // Private identity for continuation across scenes. Never sent to a TV.
+    signature: Option<[u8; 32]>,
 }
 
 pub(super) struct Plan {
@@ -451,9 +489,6 @@ impl Plan {
         };
         scenes::validate(scene)?;
         let mut voices = vec![];
-        let mode = scene.audio_mode.unwrap_or_default();
-        let mut queued = vec![];
-        let mut duration_ms = 0;
         for t in &scene.tracks {
             if t.video.as_ref().is_some_and(|v| v.hidden) {
                 continue;
@@ -467,35 +502,18 @@ impl Plan {
                     continue;
                 }
             }
-            // Resolve against the whole scene before for_slot filters out
-            // other speakers. A muted channel still occupies its slot.
-            let mut track = t.clone();
-            if mode != AudioMode::Together
-                && !track.manual
-                && matches!(track.kind.as_str(), "music" | "ambience" | "dialogue")
-            {
-                track.delay_ms += duration_ms;
-                track.r#loop = false;
-                track.loop_start_ms = None;
-                track.loop_end_ms = None;
-                track.continue_on_show = None;
-                let voice = Voice::resolve(state, track, false)?;
-                duration_ms = voice.track.delay_ms + voice.stream.duration_ms;
-                queued.push(voices.len());
-                voices.push(voice);
-            } else {
-                voices.push(Voice::resolve(state, track, false)?);
-            }
-        }
-        for i in queued {
-            voices[i].playlist = Some(Playlist {
-                duration_ms,
-                repeat: mode == AudioMode::RepeatPlaylist,
-            });
+            voices.push(Voice::resolve(
+                state,
+                groups::effective_track(scene, t),
+                false,
+            )?);
         }
         if voices.is_empty() {
             return Ok(None);
         }
+        // Schedule before routing. Muted and separately routed entries still
+        // occupy their slots, even when the group is shuffled.
+        groups::schedule(scene, &mut voices);
         let outputs: Vec<_> = voices.iter().map(|v| (&v.id, &v.stream.revision)).collect();
         let proof = format!(
             "{:x}",

@@ -6,7 +6,8 @@ import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import type { PlaybackControl, ScreenSummary } from "@/lib/types";
 import { errorMessage } from "@/lib/tauri";
-import { PlaybackMixer, Slider } from "./PlaybackMixer";
+import { PlaybackMixer } from "./PlaybackMixer";
+import { Slider } from "./PlaybackSlider";
 import type { createScreenController } from "./screen-controller";
 import { pendingCue, screenAudience } from "./screen-status";
 

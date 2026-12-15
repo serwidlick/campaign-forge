@@ -34,6 +34,17 @@ export interface SceneItem {
   annotations: MapAnnotations;
 }
 
+export interface AudioGroup {
+  id: string;
+  name: string;
+  mode: "together" | "playlist" | "cues";
+  repeat?: boolean;
+  shuffle?: boolean;
+  continueOnShow?: boolean;
+  duckMusic?: boolean;
+  level?: number;
+}
+
 export interface Scene {
   id: string;
   name: string;
@@ -43,6 +54,7 @@ export interface Scene {
   items: SceneItem[];
   notes: string;
   tracks?: SceneTrack[];
+  audioGroups?: AudioGroup[];
   audioMode?: "together" | "playlist" | "repeatPlaylist";
   master?: number;
   crossfadeMs?: number;
@@ -62,6 +74,9 @@ export interface VideoSettings {
 
 export interface SceneTrack {
   id: string;
+  groupId?: string;
+  loopGapMs?: [number, number];
+  cueEvent?: "show" | "turn";
   clipId: string;
   cutId: string;
   name: string;
@@ -128,6 +143,7 @@ export interface Library {
   mapAnnotationsV1?: boolean;
   multiVideo?: boolean;
   audioPlaylist?: boolean;
+  audioGroups?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -227,6 +243,7 @@ export function newScene(
 }
 
 export function duplicate(scene: Scene, order: number): Scene {
+  const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
   return {
     ...scene,
     id: "",
@@ -236,8 +253,18 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    ...(scene.audioGroups && {
+      audioGroups: scene.audioGroups.map((group) => ({
+        ...group,
+        id: groupIds.get(group.id)!,
+      })),
+    }),
     ...(scene.tracks && {
-      tracks: scene.tracks.map((track) => ({ ...track, id: itemId() })),
+      tracks: scene.tracks.map((track) => ({
+        ...track,
+        id: itemId(),
+        ...(track.groupId && { groupId: groupIds.get(track.groupId) }),
+      })),
     }),
   };
 }
@@ -520,6 +547,7 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
     scene.audioMode ?? "together",
+    scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
       const clip = clipById(library.clips, track.clipId);
@@ -579,8 +607,30 @@ function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
   );
 }
 
+function sameGroups(a: AudioGroup[] = [], b: AudioGroup[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((g, i) => {
+        const other = b[i]!;
+        return (
+          g === other ||
+          (g.id === other.id &&
+            g.name === other.name &&
+            g.mode === other.mode &&
+            (g.level ?? 1) === (other.level ?? 1) &&
+            !!g.repeat === !!other.repeat &&
+            !!g.shuffle === !!other.shuffle &&
+            !!g.continueOnShow === !!other.continueOnShow &&
+            !!g.duckMusic === !!other.duckMusic)
+        );
+      }))
+  );
+}
+
 export function sameMix(a: Scene, b: Scene) {
   if (
+    !sameGroups(a.audioGroups, b.audioGroups) ||
     (a.audioMode ?? "together") !== (b.audioMode ?? "together") ||
     (a.master ?? 1) !== (b.master ?? 1) ||
     (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
@@ -596,6 +646,10 @@ export function sameMix(a: Scene, b: Scene) {
       return (
         t === s ||
         (t.id === s.id &&
+          t.groupId === s.groupId &&
+          t.loopGapMs?.[0] === s.loopGapMs?.[0] &&
+          t.loopGapMs?.[1] === s.loopGapMs?.[1] &&
+          t.cueEvent === s.cueEvent &&
           t.clipId === s.clipId &&
           t.cutId === s.cutId &&
           t.kind === s.kind &&
@@ -723,18 +777,20 @@ export function edit(
       ...draft.scene,
       ...patch,
       version:
-        draft.scene.version >= 3 ||
-        patch.tracks ||
-        patch.audioMode != null ||
-        patch.master != null ||
-        patch.crossfadeMs != null
-          ? 3
-          : draft.scene.version === 2 ||
-              patch.items?.some(
-                (i) => i.frameLocked || i.style || i.kind === "initiative",
-              )
-            ? 2
-            : 1,
+        draft.scene.version >= 4 || patch.audioGroups?.length
+          ? 4
+          : draft.scene.version >= 3 ||
+              patch.tracks ||
+              patch.audioMode != null ||
+              patch.master != null ||
+              patch.crossfadeMs != null
+            ? 3
+            : draft.scene.version === 2 ||
+                patch.items?.some(
+                  (i) => i.frameLocked || i.style || i.kind === "initiative",
+                )
+              ? 2
+              : 1,
     },
     past:
       merge && draft.past.length
