@@ -141,7 +141,7 @@ export function LiveAudioGroups({
             />
             {group.duckMusic && (
               <p className="text-xs text-ink-300">
-                Music lowers during these cues.
+                Tracks set to lower during cues turn down.
               </p>
             )}
           </>

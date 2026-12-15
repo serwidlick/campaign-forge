@@ -93,7 +93,13 @@ export interface SceneTrack {
   loopEndMs?: number | null;
   overlap?: boolean;
   continueOnShow?: boolean;
+  lowerDuringCues?: boolean;
   video?: VideoSettings | null;
+}
+
+/** Tracks saved before this was a setting were lowered only as music. */
+export function lowersDuringCues(track: SceneTrack) {
+  return track.lowerDuringCues ?? track.kind === "music";
 }
 
 export interface Media {
@@ -666,6 +672,7 @@ export function sameMix(a: Scene, b: Scene) {
           (t.loopEndMs ?? null) === (s.loopEndMs ?? null) &&
           !!t.overlap === !!s.overlap &&
           !!t.continueOnShow === !!s.continueOnShow &&
+          t.lowerDuringCues === s.lowerDuringCues &&
           sameVideo(t.video ?? null, s.video ?? null) &&
           t.video?.locked === s.video?.locked &&
           t.video?.rate === s.video?.rate &&

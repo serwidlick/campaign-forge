@@ -241,10 +241,7 @@ impl Program {
                     .iter()
                     .position(|v| Some(v.track.id.as_str()) == key && v.track.manual)
                     .ok_or(STALE)?;
-                if (self.voices[i].track.kind == "effect"
-                    || self.voices[i].track.group_id.is_some())
-                    && self.voices[i].track.overlap == Some(true)
-                {
+                if self.voices[i].track.overlap == Some(true) {
                     // The receiver rejects the entire deck above 32 channels.
                     // A video with sound already uses two of those slots.
                     if self.voices.len() >= 32

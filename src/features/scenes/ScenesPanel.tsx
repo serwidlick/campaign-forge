@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/Button";
 import { canManageMedia } from "@/lib/tauri";
@@ -48,13 +49,15 @@ import { recordsOf } from "./records";
 import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { MediaLibrary, type RenderMedia } from "./MediaLibrary";
-import { TrackPicker, type AudioKind } from "./TrackPicker";
+import { TrackPicker } from "./TrackPicker";
 import { AudioWorkspace } from "./AudioWorkspace";
-import { addToGroup } from "./audio/groups";
+import { addToGroup, lastAudioGroup, newAudioTrack } from "./audio/groups";
+import { placeAudioTrack, type AudioTrackTarget } from "./audio/track-order";
+import { useAudioEditor } from "./audio/use-audio-editor";
 import { TrackInspector } from "./TrackInspector";
 import { SceneHeader, WorkspaceTabs } from "./SceneHeader";
 import { SaveMix } from "./SaveMix";
-import { appendTrack, kinds, newTrack, withTrack } from "./media-model";
+import { appendTrack, withTrack } from "./media-model";
 import type { DisplayRow } from "./display-status";
 import { useLiveSources } from "./use-live-sources";
 import { SceneAlert } from "./SceneAlert";
@@ -82,7 +85,7 @@ type Modal =
   | "import"
   | "video"
   | { replace: SceneTrack }
-  | { audio: AudioKind; initialClip?: string; groupId?: string }
+  | { audio: true; initialClip?: string }
   | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
 const noScreen = () => () => {};
@@ -126,6 +129,7 @@ export function ScenesPanel({
   const controller = connection?.controller;
   const offline = !!connection?.offline;
   const editor = useScenes(initial, !!modal, controller, offline);
+  const audioEditor = useAudioEditor(editor);
   const screenMode = useSyncExternalStore(
     controller?.state.subscribe ?? noScreen,
     () => {
@@ -189,6 +193,7 @@ export function ScenesPanel({
   const [zoom, setZoom] = useState(1);
   const panelId = useId();
   const [mixing, setMixing] = useState(false);
+  const [trackSettings, setTrackSettings] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const audio = mediaEnabled && mixing && !broadcasting;
   const compact = !audio && tab === "Inspector";
@@ -382,21 +387,33 @@ export function ScenesPanel({
     />
   );
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
-  function chooseTrack(track: SceneTrack, groupId?: string) {
+  function chooseTrack(
+    track: SceneTrack,
+    groupId?: string,
+    place?: AudioTrackTarget,
+  ) {
     if (!trackEditing || pending || editor.loading) return;
+    // Audio goes into the groups the Audio tab shows. Videos are layers.
+    const target = track.video ? editor : audioEditor;
+    const mix = target.scene;
     if (typeof modal === "object" && "replace" in modal) {
-      if (!scene.tracks?.includes(modal.replace)) return;
-      patch(withTrack(scene, track));
+      if (!mix.tracks?.includes(modal.replace)) return;
+      target.patch(withTrack(mix, track));
     } else {
       if (!canAddTrack || (track.video && !canAddVideo)) return;
-      if (!track.video && scene.audioGroups?.length) {
-        if (
-          !groupId ||
-          !scene.audioGroups.some((group) => group.id === groupId)
-        )
+      let change: Partial<Scene>;
+      if (!track.video && mix.audioGroups?.length) {
+        if (!groupId || !mix.audioGroups.some((group) => group.id === groupId))
           return;
-        patch(addToGroup(scene, track, groupId));
-      } else patch(appendTrack(scene, track));
+        change = addToGroup(mix, track, groupId);
+      } else change = appendTrack(mix, track);
+      // A dragged recording lands where it was dropped, in one undo step.
+      if (place?.anchorId)
+        change = {
+          ...change,
+          ...placeAudioTrack({ ...mix, ...change }, track.id, place),
+        };
+      target.patch(change);
     }
     setModal(undefined);
     if (track.video) {
@@ -439,9 +456,10 @@ export function ScenesPanel({
               type="button"
               className={choice}
               disabled={!editor.track || tab === "Library"}
-              onClick={() =>
-                trackInspector.current?.scrollIntoView({ block: "start" })
-              }
+              onClick={() => {
+                flushSync(() => setTrackSettings(true));
+                trackInspector.current?.scrollIntoView({ block: "start" });
+              }}
             >
               Inspector
             </button>
@@ -578,14 +596,15 @@ export function ScenesPanel({
           >
             {audio ? (
               <AudioWorkspace
-                editor={editor}
+                editor={audioEditor}
+                draft={editor}
                 inspector={trackInspector}
+                settings={trackSettings}
+                showSettings={setTrackSettings}
                 replace={replaceTrack}
                 add={chooseTrack}
                 open={(s) => void open(s)}
-                media={(audio, initialClip, groupId) =>
-                  setModal({ audio, initialClip, groupId })
-                }
+                media={(initialClip) => setModal({ audio: true, initialClip })}
                 editVideo={(id) => {
                   setSelected(id);
                   setInteracting(false);
@@ -911,6 +930,7 @@ export function ScenesPanel({
                           player,
                           editSoundtrack: () => {
                             editor.selectTrack(selectedVideo.id);
+                            setTrackSettings(true);
                             changeWorkspace(true);
                           },
                         }}
@@ -1041,9 +1061,12 @@ export function ScenesPanel({
           picker: canAddTrack
             ? {
                 video: false,
-                label: "Add " + kinds[modal.audio].toLowerCase(),
-                choose: (take) =>
-                  chooseTrack(newTrack(take, modal.audio), modal.groupId),
+                label: "Add track",
+                // The same rule as clicking a recording in Add tracks.
+                choose: (take) => {
+                  const group = lastAudioGroup(audioEditor.scene);
+                  chooseTrack(newAudioTrack(take, group), group?.id);
+                },
               }
             : undefined,
         })}

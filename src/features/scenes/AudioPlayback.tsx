@@ -1,8 +1,5 @@
-import { ArrowDown, ArrowUp } from "lucide-react";
-import { moveGroupTrack } from "./audio/groups";
-import { movePlaylistTrack } from "./media-model";
 import type { Scene, SceneTrack } from "./model";
-import { choice, icon } from "./scene-style";
+import { choice } from "./scene-style";
 import type { TrackProps } from "./TrackInspector";
 
 export function AudioPlayback({
@@ -59,7 +56,7 @@ export function AudioPlayback({
       {playlist && (
         <p className="text-ink-300">
           {!count
-            ? "Add music, ambience or dialogue and choose In playlist under Start."
+            ? "Add a track and choose In playlist under Start."
             : mode === "repeatPlaylist"
               ? "Numbered tracks play in order, then the playlist starts again."
               : "Numbered tracks play in order and stop after the last track."}
@@ -69,55 +66,24 @@ export function AudioPlayback({
   );
 }
 
+// Order is changed by dragging the row or with the arrow keys on its grip,
+// so the position is only a number here.
 export function PlaylistPosition({
-  editor: { scene, patch },
   track,
   position,
   total,
-  numbered = true,
 }: {
-  editor: TrackProps["editor"];
   track: SceneTrack;
   position: number;
   total: number;
-  numbered?: boolean;
 }) {
-  const move = track.groupId ? moveGroupTrack : movePlaylistTrack;
   return (
-    <div
+    <span
       role="group"
-      aria-label={`${numbered ? "Playlist" : "Group"} position ${position} of ${total} · ${track.name}`}
-      className="flex shrink-0 items-center gap-1 text-ember-300"
+      aria-label={`Playlist position ${position} of ${total} · ${track.name}`}
+      className="min-w-4 shrink-0 text-center font-semibold tabular-nums text-ember-300"
     >
-      {numbered && (
-        <span className="min-w-4 text-center font-semibold tabular-nums">
-          {position}
-        </span>
-      )}
-      {total > 1 && (
-        <div className="flex flex-col">
-          <button
-            type="button"
-            className={icon + " size-6"}
-            title="Move up"
-            aria-label={`Move ${track.name} up`}
-            disabled={position === 1}
-            onClick={() => patch(move(scene, track.id, -1))}
-          >
-            <ArrowUp size={14} />
-          </button>
-          <button
-            type="button"
-            className={icon + " size-6"}
-            title="Move down"
-            aria-label={`Move ${track.name} down`}
-            disabled={position === total}
-            onClick={() => patch(move(scene, track.id, 1))}
-          >
-            <ArrowDown size={14} />
-          </button>
-        </div>
-      )}
-    </div>
+      {position}
+    </span>
   );
 }

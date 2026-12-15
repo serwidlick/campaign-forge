@@ -2,13 +2,13 @@ import { AudioLines, Film, Replace, Trash2 } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { Button } from "@/components/Button";
 import { moveToGroup } from "./audio/groups";
-import { supportsTurnCue } from "./audio/audition-plan";
+import { supportsTurnCue, trackStart } from "./audio/audition-plan";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
-import { cutLabel, kinds, trackCut, withTrack } from "./media-model";
-import type { Scene, SceneTrack } from "./model";
+import { cutLabel, trackCut, withoutTrack, withTrack } from "./media-model";
+import { lowersDuringCues, type Scene, type SceneTrack } from "./model";
 import { choice, field, icon } from "./scene-style";
-import { MixerRange, Seconds } from "./track-controls";
+import { LevelPercent, MixerRange, Seconds } from "./track-controls";
 import type { useScenes } from "./use-scenes";
 import { VideoInspector, VideoOrder } from "./VideoInspector";
 
@@ -26,13 +26,11 @@ type Settings = TrackProps & { track: SceneTrack } & (
         };
         editVideo?: never;
         playlist?: never;
-        moveGroup?: never;
       }
     | {
         visual?: never;
         editVideo: () => void;
         playlist?: SceneTrack[];
-        moveGroup: (id: string) => void;
       }
   );
 
@@ -155,7 +153,6 @@ export function TrackInspector({
   visual,
   editVideo,
   playlist,
-  moveGroup,
 }: Settings) {
   const { scene, patch, endBurst, library } = editor;
   const [editing, setEditing] = useState<string>();
@@ -166,10 +163,10 @@ export function TrackInspector({
   const linked = !!video && !visual;
   const group = scene.audioGroups?.find((g) => g.id === track.groupId);
   const queued = group ? group.mode === "playlist" : playlist?.includes(track);
-  const cue = group ? group.mode === "cues" : track.kind === "effect";
-  const supportsGap =
-    group?.mode === "together" &&
-    (track.kind === "ambience" || track.kind === "effect");
+  const cue = group?.mode === "cues";
+  // Without groups a manual track is a soundboard cue that can also loop.
+  const manual = cue || (!group && trackStart(scene, track) === "manual");
+  const supportsGap = group?.mode === "together";
   const customLoop =
     !!track.loopStartMs ||
     (track.loopEndMs != null && track.loopEndMs !== duration);
@@ -182,26 +179,27 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
+  const retrigger = manual && !video && (
+    <label className="block space-y-1">
+      <span>When triggered again</span>
+      <select
+        className={field}
+        value={track.overlap ? "overlap" : "restart"}
+        onChange={(e) => update({ overlap: e.target.value === "overlap" })}
+      >
+        <option value="restart">Restart</option>
+        <option value="overlap">Overlap</option>
+      </select>
+    </label>
+  );
   const playback = cue ? (
     <>
-      {group && (
-        <CueStart
-          scene={scene}
-          value={track.cueEvent}
-          change={(cueEvent) => update({ cueEvent })}
-        />
-      )}
-      <label className="block space-y-1">
-        <span>When triggered again</span>
-        <select
-          className={field}
-          value={track.overlap ? "overlap" : "restart"}
-          onChange={(e) => update({ overlap: e.target.value === "overlap" })}
-        >
-          <option value="restart">Restart</option>
-          <option value="overlap">Overlap</option>
-        </select>
-      </label>
+      <CueStart
+        scene={scene}
+        value={track.cueEvent}
+        change={(cueEvent) => update({ cueEvent })}
+      />
+      {retrigger}
     </>
   ) : (
     <>
@@ -211,8 +209,16 @@ export function TrackInspector({
           <select
             aria-label="Track start"
             className={field}
-            value={track.manual ? "manual" : "show"}
-            onChange={(e) => update({ manual: e.target.value === "manual" })}
+            value={manual ? "manual" : "show"}
+            onChange={(e) => {
+              const show = e.target.value === "show";
+              // An effect saved before Track start existed is always manual.
+              // Ambience shares its other defaults.
+              update({
+                manual: !show,
+                ...(show && track.kind === "effect" && { kind: "ambience" }),
+              });
+            }}
           >
             <option value="show">
               {playlist ? "In playlist" : "Start on Show"}
@@ -221,6 +227,7 @@ export function TrackInspector({
           </select>
         </label>
       )}
+      {retrigger}
       {video ? (
         <div className="grid grid-cols-2 gap-2">
           <label>
@@ -291,7 +298,7 @@ export function TrackInspector({
         !(supportsGap && track.loopGapMs) && (
           <InspectorSection
             label="Loop range"
-            initiallyOpen={!video}
+            initiallyOpen={customLoop && !video}
             value={customLoop ? "Custom" : "Whole clip"}
           >
             <div className="grid grid-cols-2 gap-2">
@@ -313,18 +320,46 @@ export function TrackInspector({
             </div>
           </InspectorSection>
         )}
-      {!queued && track.kind === "music" && (
-        <label className="flex items-center gap-2">
+      {!queued && !video && (
+        <label
+          className="flex items-center gap-2"
+          title="Keep playing from the same point when the next scene also uses this recording."
+        >
           <input
             type="checkbox"
             className="accent-ember-400"
             checked={!!track.continueOnShow}
             onChange={(e) => update({ continueOnShow: e.target.checked })}
           />
-          Continue matching music
+          Continue into the next scene
+        </label>
+      )}
+      {!video && (
+        <label
+          className="flex items-center gap-2"
+          title="Turn this track down while a cue from a group set to lower tracks plays, or while Duck is on in Now playing."
+        >
+          <input
+            type="checkbox"
+            className="accent-ember-400"
+            checked={lowersDuringCues(track)}
+            onChange={(e) => update({ lowerDuringCues: e.target.checked })}
+          />
+          Lower during cues
         </label>
       )}
     </>
+  );
+  // In the Audio tab the rarely changed settings share one closed section.
+  const advanced = audible && !linked && !visual;
+  const pan = (
+    <MixerRange
+      label="Pan"
+      pan
+      value={track.pan}
+      change={(pan) => update({ pan }, "pan")}
+      finish={endBurst}
+    />
   );
   return (
     <fieldset
@@ -366,7 +401,7 @@ export function TrackInspector({
       ) : (
         <div className="flex items-center justify-between gap-1">
           <span className="mr-auto shrink-0 font-semibold">
-            {kinds[track.kind]}
+            {video ? "Video" : "Track"}
           </span>
           {visual && scene.tracks && (
             <VideoOrder
@@ -391,9 +426,7 @@ export function TrackInspector({
             title="Remove track"
             disabled={video?.locked}
             onClick={() => {
-              patch({
-                tracks: scene.tracks?.filter((t) => t.id !== track.id),
-              });
+              patch(withoutTrack(scene, track.id));
               if (visual) editor.setSelected();
             }}
           >
@@ -433,16 +466,14 @@ export function TrackInspector({
           />
         </label>
       )}
-      {group && moveGroup && (
+      {group && !visual && (
         <label className="block space-y-1">
           <span>Move to group</span>
           <select
             className={field}
             value={group.id}
             onChange={(e) => {
-              const groupId = e.target.value;
-              patch(moveToGroup(scene, track.id, groupId));
-              moveGroup(groupId);
+              patch(moveToGroup(scene, track.id, e.target.value));
             }}
           >
             {scene.audioGroups?.map((g) => (
@@ -502,26 +533,35 @@ export function TrackInspector({
         className="min-w-0 space-y-2 disabled:opacity-60"
       >
         {!linked && !visual && playback}
-        {audible && (
-          <MixerRange
-            label="Pan"
-            pan
-            value={track.pan}
-            change={(pan) => update({ pan }, "pan")}
-            finish={endBurst}
-          />
+        {audible && !visual && (
+          <div className="flex items-center justify-between gap-2">
+            <span>Level</span>
+            <LevelPercent
+              label={"Level · " + channelLabel(scene, track)}
+              value={track.level}
+              change={(level) => update({ level }, "level")}
+              finish={endBurst}
+            />
+          </div>
         )}
+        {audible && !advanced && pan}
         {(audible || visual) && (
           <InspectorSection
-            label={linked ? "Fades" : "Timing"}
+            label={linked ? "Fades" : advanced ? "Advanced" : "Timing"}
             value={
               linked
                 ? undefined
-                : track.delayMs
-                  ? track.delayMs / 1000 + "s delay"
-                  : "No delay"
+                : [
+                    advanced && track.pan && "Pan",
+                    track.delayMs
+                      ? track.delayMs / 1000 + "s delay"
+                      : !advanced && "No delay",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Pan, fades, delay"
             }
           >
+            {advanced && pan}
             {audible && (
               <div className="grid grid-cols-2 gap-2">
                 <Seconds

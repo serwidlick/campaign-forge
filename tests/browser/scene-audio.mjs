@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 
+// The sidebar shows the recordings to add or the selected track's settings.
+const tool = (mixer, name) =>
+  mixer.getByRole("tab", { name, exact: true }).click();
+
 // Use the real click recording for both entries and observe actual play/end
 // events. The second player must stay silent until the first has ended.
 async function auditionPlaylist(page, button, mixer, repeat) {
@@ -44,7 +48,7 @@ async function auditionPlaylist(page, button, mixer, repeat) {
 
 // Work on two distinct audio tracks, including audio taken from a movie.
 // Each drop should make one undoable change, and Escape should make none.
-async function checkTrackDrag({ page, button, mixer, inspector }) {
+async function checkTrackDrag({ page, button, mixer, inspector, library }) {
   const originalSize = page.viewportSize();
   await page.setViewportSize({ width: 1400, height: 1050 });
   const undo = button("Undo");
@@ -83,11 +87,70 @@ async function checkTrackDrag({ page, button, mixer, inspector }) {
   await undo.click();
   assert.deepEqual(await order(), [river, coast]);
 
-  await button("Playlist", mixer).click();
-  await button("Use audio groups", mixer).click();
-  const songs = mixer.getByRole("region", { name: "Playlist group" });
+  const songs = mixer.getByRole("region", { name: "Together group" });
   await drag(coast, button(river, songs), 0.2);
   assert.deepEqual(await order(songs), [coast, river]);
+  await undo.click();
+  assert.deepEqual(await order(songs), [river, coast]);
+
+  // The whole row lifts at full size, follows the pointer from where it was
+  // grabbed and leaves an empty slot. Escape puts it back.
+  const preview = page.locator("[data-drag-preview]");
+  const row = songs.locator("[data-sort-row]").first();
+  const slot = await row.boundingBox();
+  const handle = await button("Drag " + river, songs).boundingBox();
+  const grabbed = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+  assert.ok(await preview.isHidden());
+  await page.mouse.move(...grabbed);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(grabbed[0] + 40, grabbed[1] + 60, { steps: 6 });
+    const lifted = preview.locator("[data-lifted]");
+    await lifted.waitFor();
+    assert.match(await lifted.innerText(), /river\.mp3/);
+    // Let the short lift transition settle before measuring.
+    await page.waitForTimeout(250);
+    const box = await lifted.boundingBox();
+    assert.ok(Math.abs(box.width / slot.width - 1.02) < 0.01);
+    assert.ok(Math.abs(box.height / slot.height - 1.02) < 0.02);
+    assert.ok(Math.abs(box.x - (slot.x + 40)) < slot.width * 0.03);
+    assert.ok(Math.abs(box.y - (slot.y + 60)) < 3);
+    assert.equal(await preview.getByRole("button").count(), 0);
+    assert.ok(await button("Drag " + river, songs).isHidden());
+    assert.ok(Math.abs((await row.boundingBox()).height - slot.height) < 1);
+    await page.keyboard.press("Escape");
+    await preview.waitFor({ state: "hidden" });
+  } finally {
+    await page.mouse.up();
+  }
+  assert.deepEqual(await order(songs), [river, coast]);
+
+  // A recording dragged from the list lands where it is dropped, as one
+  // undoable change. A plain click still adds it to the end.
+  await tool(mixer, "Add tracks");
+  async function dragRecording(to, fraction) {
+    const from = await button(/^Add river\.mp3 · /, library).boundingBox();
+    const dest = await to.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(
+        dest.x + dest.width / 2,
+        dest.y + dest.height * fraction,
+        { steps: 8 },
+      );
+      await preview.locator("[data-lifted]").waitFor();
+    } finally {
+      await page.mouse.up();
+    }
+  }
+  await dragRecording(button(coast, songs), 0.2);
+  assert.deepEqual(await order(songs), [river, river, coast]);
+  assert.ok(await library.isVisible());
+  await undo.click();
+  assert.deepEqual(await order(songs), [river, coast]);
+  await dragRecording(songs.getByLabel("Group name"), 0.5);
+  assert.deepEqual(await order(songs), [river, coast, river]);
   await undo.click();
   assert.deepEqual(await order(songs), [river, coast]);
 
@@ -160,8 +223,9 @@ async function checkTrackDrag({ page, button, mixer, inspector }) {
   await page.setViewportSize({ width: 1400, height: 1050 });
   for (let i = 0; i < 3; i++) await undo.click();
 
-  // Revert the cue mode, new group, conversion and scene-wide playlist.
-  for (let i = 0; i < 4; i++) await undo.click();
+  // Revert the cue mode and the new group.
+  for (let i = 0; i < 2; i++) await undo.click();
+  assert.deepEqual(await order(), [river, coast]);
   await button(coast, mixer).click();
   await page.setViewportSize(originalSize);
   console.log(
@@ -169,16 +233,16 @@ async function checkTrackDrag({ page, button, mixer, inspector }) {
   );
 }
 
-// Try a playlist in a draft with two music tracks and leave it unchanged.
+// Turn a group of two music tracks into a playlist and leave it unchanged.
 async function checkPlaylist({ page, button, mixer, inspector }) {
-  const together = button("Together", mixer);
-  const playlist = button("Playlist", mixer);
-  const repeat = mixer.getByRole("checkbox", { name: "Repeat playlist" });
+  const songs = mixer.getByRole("region", { name: "Together group" });
+  const settings = button("Group settings · Together", songs);
+  const playback = songs.getByLabel("Group playback");
+  const repeat = songs.getByRole("checkbox", { name: "Repeat playlist" });
   const loop = inspector.getByRole("checkbox", { name: "Loop", exact: true });
   const carry = inspector.getByRole("checkbox", {
-    name: "Continue matching music",
+    name: "Continue into the next scene",
   });
-  const start = inspector.getByLabel("Track start");
   const undo = button("Undo");
   const order = () =>
     mixer
@@ -188,20 +252,19 @@ async function checkPlaylist({ page, button, mixer, inspector }) {
     "Playlist position 1 of 2 · river.mp3",
     "Playlist position 2 of 2 · coast.mp4",
   ];
-  assert.equal(await together.getAttribute("aria-pressed"), "true");
+  await settings.click();
+  assert.equal(await playback.inputValue(), "together");
   assert.equal(await repeat.count(), 0);
   assert.ok(await loop.isChecked());
-  await playlist.click();
+  await playback.selectOption("playlist");
   assert.deepEqual(await order(), original);
   assert.equal(await loop.count(), 0);
   assert.equal(await carry.count(), 0);
-  assert.equal(await start.locator(":checked").innerText(), "In playlist");
-  assert.ok(await button("Move river.mp3 up", mixer).isDisabled());
-  assert.ok(await button("Move coast.mp4 down", mixer).isDisabled());
+  assert.equal(await button(/^Move /, mixer).count(), 0);
   await auditionPlaylist(page, button, mixer, false);
   await repeat.check();
   await auditionPlaylist(page, button, mixer, true);
-  await button("Move coast.mp4 up", mixer).click();
+  await button("Drag coast.mp4", mixer).press("ArrowUp");
   assert.deepEqual(await order(), [
     "Playlist position 1 of 2 · coast.mp4",
     "Playlist position 2 of 2 · river.mp3",
@@ -220,11 +283,7 @@ async function checkPlaylist({ page, button, mixer, inspector }) {
   await mixer.getByText(/Muted, time reserved/).waitFor();
   assert.deepEqual(await order(), original);
   await undo.click();
-  await start.selectOption("manual");
-  assert.deepEqual(await order(), ["Playlist position 1 of 1 · river.mp3"]);
-  assert.ok(await loop.isChecked());
-  await undo.click();
-  await together.click();
+  await playback.selectOption("together");
   assert.deepEqual(await order(), []);
   assert.ok(await loop.isChecked());
   assert.ok(await carry.isVisible());
@@ -233,13 +292,15 @@ async function checkPlaylist({ page, button, mixer, inspector }) {
   await undo.click();
   assert.ok(!(await repeat.isChecked()));
   await undo.click();
-  assert.equal(await together.getAttribute("aria-pressed"), "true");
+  assert.equal(await playback.inputValue(), "together");
+  await settings.click();
 }
 
 async function checkLongMix({ page, button, mixer, library }) {
   await page.setViewportSize({ width: 1280, height: 640 });
   const dock = page.getByRole("region", { name: "On screen" });
   const before = await dock.boundingBox();
+  await tool(mixer, "Add tracks");
   const add = button(/river\.mp3/, library);
   for (let i = 0; i < 8; i++) await add.click();
   await button(/coast\.mp4/, library).click();
@@ -260,16 +321,29 @@ async function checkLongMix({ page, button, mixer, library }) {
   assert.ok(await button("Save scene").isDisabled());
 }
 
-// Convert an existing mix and exercise simultaneous, independently authored
-// groups. Undo all edits so the saved legacy scene remains the next fixture.
+// Exercise simultaneous, independently authored groups in a mix saved
+// without them. Undo all edits so the saved legacy scene remains the next
+// fixture.
 async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   const group = (name) =>
     mixer.getByRole("region", { name: name + " group", exact: true });
   const loop = inspector.getByRole("checkbox", { name: "Loop", exact: true });
-  const target = library.getByLabel("Add to group");
-  await button("Use audio groups", mixer).click();
+  const lower = inspector.getByLabel("Lower during cues");
+  const carryOn = inspector.getByLabel("Continue into the next scene");
+  const gap = inspector.getByLabel("Pause between loops");
+  // A click adds to the bottom group. There is no type or group to choose.
+  const adds = (name) => library.getByText("Adds to " + name, { exact: true });
+  assert.equal(await library.getByRole("combobox").count(), 0);
   const songs = group("Together");
+  await tool(mixer, "Track settings");
   assert.ok(await loop.isChecked());
+  // A saved music track keeps being lowered for cues until that is turned off.
+  assert.ok(await lower.isChecked());
+  assert.ok(await gap.isVisible());
+  assert.ok(await carryOn.isVisible());
+  // Settings stay closed for a group that already has tracks.
+  assert.equal(await songs.getByLabel("Group playback").count(), 0);
+  await button("Group settings · Together", songs).click();
   await songs.getByLabel("Group playback").selectOption("playlist");
   await songs.getByLabel("Repeat playlist").check();
   const carry = songs.getByLabel("Continue on Show");
@@ -281,8 +355,9 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   assert.ok(!(await carry.isChecked()));
   await songs.getByLabel("Shuffle").check();
   assert.equal(await loop.count(), 0);
+  await tool(mixer, "Add tracks");
   await button(/coast\.mp4/, library).click();
-  await button("Move coast.mp4 up", songs).click();
+  await button("Drag coast.mp4", songs).press("ArrowUp");
   await songs
     .getByRole("group", { name: /Playlist position 1 of 2 · coast/ })
     .waitFor();
@@ -290,12 +365,28 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   await button("New group", mixer).click();
   await group("Group 2").getByLabel("Group name").fill("Rain and fire");
   const ambience = group("Rain and fire");
-  assert.equal(await target.locator(":checked").innerText(), "Rain and fire");
-  await library.getByLabel("Add as").selectOption("effect");
+  await adds("Rain and fire").waitFor();
   await button(/river\.mp3/, library).click();
+  await button("river.mp3", ambience).waitFor();
+  // Adding keeps the list open. Settings are one click away.
+  assert.ok(await library.isVisible());
+  await tool(mixer, "Track settings");
+  assert.ok(!(await library.isVisible()));
+
+  // The row's own remove button is one undoable step. The removed track
+  // was selected, so the sidebar goes back to the list.
+  await button("Remove river.mp3", ambience).click();
+  assert.equal(await button("river.mp3", ambience).count(), 0);
+  assert.ok(await library.isVisible());
+  await button("Undo").click();
+  await button("river.mp3", ambience).click();
+  assert.ok(!(await library.isVisible()));
+
   assert.ok(await loop.isChecked());
-  const gap = inspector.getByLabel("Pause between loops");
+  assert.ok(!(await lower.isChecked()));
+  assert.ok(await carryOn.isVisible());
   const loopStart = inspector.getByLabel("Loop from in seconds");
+  await inspector.getByText("Loop range", { exact: true }).click();
   await loopStart.fill("0.1");
   await gap.check();
   assert.equal(await loopStart.count(), 0);
@@ -330,9 +421,14 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   await group("Group 3").getByLabel("Group name").fill(cueName);
   const cues = group(cueName);
   await cues.getByLabel("Group playback").selectOption("cues");
-  await cues.getByLabel("Lower music during cues").check();
-  assert.equal(await library.getByLabel("Add as").inputValue(), "dialogue");
+  await cues.getByLabel("Lower tracks during cues").check();
+  await tool(mixer, "Add tracks");
+  await adds(cueName).waitFor();
   await button(/coast\.mp4/, library).click();
+  await button("coast.mp4", cues).waitFor();
+  await tool(mixer, "Track settings");
+  // A cue is what lowers other tracks, so it has no such setting itself.
+  assert.equal(await lower.count(), 0);
   const trigger = inspector.getByLabel("Cue trigger");
   assert.equal(await trigger.inputValue(), "");
   assert.ok(await trigger.locator('option[value="turn"]').isDisabled());
@@ -344,15 +440,24 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   assert.ok(await remove.isDisabled());
   for (const width of [897, 390]) {
     await page.setViewportSize({ width, height: 820 });
-    for (const panel of [mixer, library, inspector, cues, songs]) {
-      assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
-    }
+    const fits = (el) => el.scrollWidth <= el.clientWidth;
+    for (const panel of [mixer, inspector, cues, songs])
+      assert.ok(await panel.evaluate(fits));
+    await tool(mixer, "Add tracks");
+    assert.ok(await library.evaluate(fits));
+    await tool(mixer, "Track settings");
   }
   await page.setViewportSize({ width: 1280, height: 820 });
   await inspector
     .getByLabel("Move to group")
     .selectOption({ label: "Rain and fire" });
   await button("coast.mp4", ambience).waitFor();
+  // Wherever a track started, its settings follow the group it is in now.
+  assert.ok(!(await lower.isChecked()));
+  await lower.check();
+  await loop.check();
+  assert.ok(await gap.isVisible());
+  assert.ok(await carryOn.isVisible());
   await remove.click();
   assert.equal(await cues.count(), 0);
   assert.ok(await songs.getByLabel("Shuffle").isChecked());
@@ -360,10 +465,78 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   for (let n = 0; n < 48 && (await save.isEnabled()); n++)
     await button("Undo").click();
   assert.ok(await save.isDisabled());
-  await button("Use audio groups", mixer).waitFor();
+  assert.ok(await button("Undo").isDisabled());
+  await button("river.mp3", songs).waitFor();
+  // The pending groups keep their ids, so their open settings stay open.
+  await songs.getByLabel("Group playback").waitFor();
+  await button("Group settings · Together", songs).click();
   console.log(
     "Audio groups preserve playlist order, automatic effects, manual dialogue and compact controls",
   );
+}
+
+// Rewrite the open saved scene as one saved before audio groups, then reload it.
+async function loadLegacyMix(page, button, track) {
+  await page.evaluate((track) => {
+    const saved = window.lastSavedScene;
+    delete saved.audioGroups;
+    delete saved.audioMode;
+    saved.version = 3;
+    saved.revision = crypto.randomUUID();
+    saved.tracks = saved.tracks.map(
+      ({ groupId, cueEvent, overlap, lowerDuringCues, ...rest }) => ({
+        ...rest,
+        ...track,
+      }),
+    );
+  }, track);
+  await button("Refresh scenes").click();
+  await button("Reload").click();
+  await page.getByText("The saved scene has changed").waitFor({
+    state: "detached",
+  });
+}
+
+// An older mix is shown in groups without changing the scene. Only manual
+// loops, which grouping turns into one-shot cues, get a note.
+async function checkLegacyMix({ page, button, mixer }) {
+  const group = (name) =>
+    mixer.getByRole("region", { name: name + " group", exact: true });
+  const groups = () =>
+    mixer
+      .locator("[data-sort-group]")
+      .evaluateAll((all) => all.map((g) => g.ariaLabel));
+  const note = mixer.getByText(/play once as cues/);
+  const save = button("Save scene");
+  await loadLegacyMix(page, button, {
+    kind: "music",
+    manual: true,
+    loop: true,
+  });
+  await button("river.mp3", group("Cues")).waitFor();
+  assert.deepEqual(await groups(), ["Cues group"]);
+  await note.waitFor();
+  assert.ok(await save.isDisabled());
+  // Moving the loop to a Together group saves the grouping and keeps it
+  // looping. Undo restores the untouched scene and its note.
+  await button("New group", mixer).click();
+  await button("Drag river.mp3", mixer).press("ArrowRight");
+  await button("river.mp3", group("Group 2")).waitFor();
+  assert.equal(await note.count(), 0);
+  await button("Undo").click();
+  await button("Undo").click();
+  assert.ok(await save.isDisabled());
+  await note.waitFor();
+
+  await loadLegacyMix(page, button, {
+    kind: "music",
+    manual: false,
+    loop: true,
+  });
+  await button("river.mp3", group("Together")).waitFor();
+  assert.deepEqual(await groups(), ["Together group"]);
+  assert.equal(await note.count(), 0);
+  assert.ok(await save.isDisabled());
 }
 
 // Start with a saved scene containing one music channel and two ready copies.
@@ -374,24 +547,34 @@ export async function checkPrivateMix({ page, button }) {
     button("Audition track · " + name + " · this device", mixer);
   const stop = button("Stop audition · this device", mixer);
   const volume = mixer.getByRole("slider", { name: "Scene volume" });
+  const save = button("Save scene");
+  await checkLegacyMix({ page, button, mixer });
+  // The first edit saves the groups. One Undo returns to the saved scene.
   await button("Mute river.mp3", mixer).click();
   assert.ok(await volume.isEnabled());
+  assert.ok(await save.isEnabled());
   await button("Undo").click();
+  assert.ok(await save.isDisabled());
+  assert.ok(await button("Undo").isDisabled());
   const library = mixer.getByRole("region", { name: "Available tracks" });
   await checkAudioGroups({ page, button, mixer, inspector, library });
   await checkLongMix({ page, button, mixer, library });
   await button(/coast\.mp4/, library).click();
   assert.ok(await library.isVisible());
-  await checkTrackDrag({ page, button, mixer, inspector });
+  await checkTrackDrag({ page, button, mixer, inspector, library });
   await checkPlaylist({ page, button, mixer, inspector });
-  await inspector.getByLabel("Track start").selectOption("manual");
   // Two music tracks should only add their individual controls, including
-  // inside collapsed sections where a group level used to appear.
+  // inside collapsed sections, beside their group's level.
   assert.deepEqual(
     await mixer
       .locator('input[type="range"][min="0"]')
       .evaluateAll((sliders) => sliders.map((el) => el.ariaLabel)),
-    ["Scene volume", "Level · river.mp3", "Level · coast.mp4"],
+    [
+      "Scene volume",
+      "Group level · Together",
+      "Level · river.mp3",
+      "Level · coast.mp4",
+    ],
   );
   await listen("river.mp3").click();
   await stop.waitFor();
@@ -441,7 +624,6 @@ export async function checkPrivateMix({ page, button }) {
 
   // Restore the saved mix before the next fixture exercise.
   await page.setViewportSize({ width: 1280, height: 820 });
-  await button("Undo").click();
   await button("Undo").click();
   await button("Undo").click();
   assert.ok(await button("Save scene").isDisabled());

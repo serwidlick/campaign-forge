@@ -15,6 +15,8 @@ export interface ListDrop {
 interface Drag {
   id: string;
   target?: ListDrop;
+  /** The item comes from the source list and is not yet in this one. */
+  external?: boolean;
 }
 
 // Capture keeps the pointer on the grip, so hit-test the actual destination.
@@ -23,9 +25,15 @@ function destination(
   root: HTMLElement,
   x: number,
   y: number,
+  external: boolean,
 ): ListDrop | undefined {
   const hit = document.elementFromPoint(x, y);
-  if (!hit || !root.contains(hit)) return;
+  // A new item dropped on blank space joins the end of an ungrouped list.
+  // The blank space may reach past the rows, out to a data-drop-zone.
+  const loose = external && !root.querySelector("[data-sort-group]");
+  const zone = (loose && root.closest("[data-drop-zone]")) || root;
+  if (!hit || !zone.contains(hit)) return;
+  if (!root.contains(hit)) return {};
   const groupId =
     hit.closest<HTMLElement>("[data-sort-group]")?.dataset.sortGroup;
   let row = hit.closest<HTMLElement>("[data-sort-row]");
@@ -36,7 +44,7 @@ function destination(
         (el) => el.getBoundingClientRect().bottom >= y,
       ) ?? null;
   }
-  if (!row) return groupId ? { groupId } : undefined;
+  if (!row) return groupId ? { groupId } : loose ? {} : undefined;
   const bounds = row.getBoundingClientRect();
   return {
     groupId,
@@ -104,16 +112,71 @@ function scrollAtEdge(
   return previous !== panel.scrollTop;
 }
 
+// Rows are styled by the width of a container around them. Give the lifted
+// copy the same container, or it would lay out as if the panel were narrow.
+function matchContainer(box: HTMLElement, row: HTMLElement) {
+  for (let node = row.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.containerType === "normal") continue;
+    box.style.containerType = "inline-size";
+    box.style.containerName = style.containerName;
+    box.style.width =
+      node.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight) +
+      "px";
+    return;
+  }
+  box.style.containerType = box.style.containerName = "";
+  box.style.width = row.getBoundingClientRect().width + "px";
+}
+
+// Lift a full-size copy of the row so it follows the pointer from the point
+// where it was grabbed. The copy is inert and carries no ids or drag markers.
+function lift(box: HTMLElement, row: HTMLElement, x: number, y: number) {
+  const plate = box.firstElementChild as HTMLElement | null;
+  if (!plate) return;
+  const bounds = row.getBoundingClientRect();
+  const copy = row.cloneNode(true) as HTMLElement;
+  for (const node of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    for (const name of node.getAttributeNames())
+      if (/^(id|for|name|title|data-(sort|drag)-.*)$/.test(name))
+        node.removeAttribute(name);
+  }
+  copy.style.margin = "0";
+  matchContainer(box, row);
+  const grab = [x - bounds.left, y - bounds.top] as const;
+  plate.style.width = bounds.width + "px";
+  plate.style.minHeight = bounds.height + "px";
+  plate.style.transformOrigin = grab[0] + "px " + grab[1] + "px";
+  plate.replaceChildren(copy);
+  delete plate.dataset.lifted;
+  box.inert = true;
+  box.hidden = false;
+  // Start flat on the row, then rise on the next frame.
+  requestAnimationFrame(() => {
+    if (plate.firstChild === copy) plate.dataset.lifted = "";
+  });
+  return grab;
+}
+
 /**
  * Pointer sorting for vertical lists. Mark the grip and row with data-sort-handle
  * and data-sort-row. Optional data-sort-group sections accept cross-list drops.
  * Only a completed drop edits the model. A revision change cancels stale drags.
+ *
+ * Items marked data-drag-source in the optional source list can be dragged in
+ * with a mouse. Their drop reports `external`, with the marker's value as id.
+ *
+ * Render the preview as a fixed, hidden box with one empty child: the dragged
+ * row is copied into that child at full size while the drag lasts.
  */
 export function useListDrag(
   list: RefObject<HTMLElement | null>,
   revision: unknown,
   disabled: boolean,
-  onDrop: (id: string, target: ListDrop) => void,
+  onDrop: (id: string, target: ListDrop, external: boolean) => void,
+  source?: RefObject<HTMLElement | null>,
 ) {
   const [drag, setDrag] = useState<Drag>();
   const preview = useRef<HTMLDivElement>(null);
@@ -134,16 +197,24 @@ export function useListDrag(
     function start(event: PointerEvent) {
       if (!root || event.button !== 0 || !event.isPrimary || cancel) return;
       suppressClick.current = false;
-      const selector =
-        event.pointerType === "mouse"
+      const external =
+        event.target instanceof Node && !root.contains(event.target);
+      // Touch scrolls the source list, so only a mouse drags out of it.
+      if (external && event.pointerType !== "mouse") return;
+      const selector = external
+        ? "[data-drag-source]"
+        : event.pointerType === "mouse"
           ? "[data-sort-handle],[data-sort-mouse]"
           : "[data-sort-handle]";
       const grip =
         event.target instanceof Element &&
         event.target.closest<HTMLElement>(selector);
       if (!grip || grip.matches(":disabled")) return;
-      const id = grip.closest<HTMLElement>("[data-sort-row]")?.dataset.sortRow;
-      if (!id) return;
+      const row = external
+        ? grip
+        : grip.closest<HTMLElement>("[data-sort-row]");
+      const id = external ? grip.dataset.dragSource : row?.dataset.sortRow;
+      if (!row || !id) return;
       const pointer = event.pointerId;
       grip.setPointerCapture(pointer);
       const listeners = new AbortController();
@@ -152,6 +223,7 @@ export function useListDrag(
       let frame = 0;
       let point = event;
       let dragging = false;
+      let grab: readonly [number, number] | undefined;
       let previous: Drag | undefined;
       const paint = () => {
         frame = 0;
@@ -160,19 +232,16 @@ export function useListDrag(
           return;
         }
         const { clientX: x, clientY: y } = point;
-        const target = destination(root, x, y);
-        if (preview.current) {
-          const left = Math.max(8, Math.min(x + 12, window.innerWidth - 204));
-          const top = y < 56 ? y + 18 : y - 48;
-          preview.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
-        }
+        const target = destination(root, x, y, external);
+        if (preview.current && grab)
+          preview.current.style.transform = `translate3d(${x - grab[0]}px, ${y - grab[1]}px, 0)`;
         if (
           !previous ||
           target?.anchorId !== previous.target?.anchorId ||
           target?.edge !== previous.target?.edge ||
           target?.groupId !== previous.target?.groupId
         ) {
-          previous = { id, target };
+          previous = { id, target, external };
           setDrag(previous);
         }
         if (panel && scrollAtEdge(panel, root, x, y))
@@ -190,6 +259,12 @@ export function useListDrag(
             return;
           dragging = true;
           suppressClick.current = true;
+          // Copy the row before the drag state restyles it as an empty slot.
+          if (preview.current)
+            grab = lift(preview.current, row, event.clientX, event.clientY);
+          point = e;
+          paint();
+          return;
         }
         point = e;
         queuePaint();
@@ -200,6 +275,10 @@ export function useListDrag(
         if (grip.hasPointerCapture(pointer))
           grip.releasePointerCapture(pointer);
         if (dragging) setDrag(undefined);
+        if (preview.current) {
+          preview.current.hidden = true;
+          preview.current.firstElementChild?.replaceChildren();
+        }
         cancel = undefined;
       };
       const end = (e: PointerEvent) => {
@@ -207,9 +286,9 @@ export function useListDrag(
         const target =
           dragging &&
           e.type === "pointerup" &&
-          destination(root, e.clientX, e.clientY);
+          destination(root, e.clientX, e.clientY, external);
         cancel?.();
-        if (target && target.anchorId !== id) commit(id, target);
+        if (target && target.anchorId !== id) commit(id, target, external);
       };
       grip.addEventListener("pointermove", move, options);
       grip.addEventListener("pointerup", end, options);
@@ -233,14 +312,19 @@ export function useListDrag(
         { ...options, capture: true },
       );
     }
-    root.addEventListener("pointerdown", start);
-    root.addEventListener("click", click, true);
+    const roots = [root, source?.current].filter((node) => !!node);
+    for (const node of roots) {
+      node.addEventListener("pointerdown", start);
+      node.addEventListener("click", click, true);
+    }
     return () => {
       cancel?.();
-      root.removeEventListener("pointerdown", start);
-      root.removeEventListener("click", click, true);
+      for (const node of roots) {
+        node.removeEventListener("pointerdown", start);
+        node.removeEventListener("click", click, true);
+      }
     };
-  }, [list, revision, disabled]);
+  }, [list, source, revision, disabled]);
 
   return { drag, preview };
 }

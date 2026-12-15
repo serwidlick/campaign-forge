@@ -554,7 +554,9 @@ export function createPlayback(window, post) {
       for (const track of program.tracks) {
         const channel = deck.channels.get(track.id);
         if (channel) {
-          const lower = duck && track.kind === "music" && !track.duckMusic;
+          // A host from before the track setting sends only the kind.
+          const lowers = track.lowerDuringCues ?? track.kind === "music";
+          const lower = duck && lowers && !track.duckMusic;
           statuses.push(
             channel.tick(
               program,

@@ -79,7 +79,16 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_on_show: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower_during_cues: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Video>,
+}
+
+impl Track {
+    /// Tracks saved before this was a setting were lowered only as music.
+    pub(crate) fn lowers_during_cues(&self) -> bool {
+        self.lower_during_cues.unwrap_or(self.kind == "music")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,13 +161,11 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
             && (min < 1000
                 || min > max
                 || max > 3_600_000
-                || !matches!(t.kind.as_str(), "effect" | "ambience")
+                || t.video.is_some()
                 || t.loop_start_ms.unwrap_or(0) != 0
                 || t.loop_end_ms.is_some())
         {
-            return Err(
-                "Set whole-clip ambience or effect pauses between one second and one hour.".into(),
-            );
+            return Err("Set whole-clip loop pauses between one second and one hour.".into());
         }
         match &t.group_id {
             Some(id) if t.video.is_none() && groups.iter().any(|g| &g.id == id) => {}

@@ -400,14 +400,14 @@ async function checkMediaRefresh({ page, open, button }) {
   await button("Revoke screen access", dialog).click();
   await button("Enable for scenes", dialog).waitFor();
   assert.equal(await copies.inputValue(), pinned);
-  assert.equal(await button("Add music", dialog).count(), 0);
+  assert.equal(await button("Add track", dialog).count(), 0);
   // Reopening a revoked take must not restore scene access.
   await another.click();
   await existing.click();
   await review.waitFor();
   assert.equal(await copies.inputValue(), pinned);
   assert.ok(await button("Enable for scenes", dialog).isVisible());
-  assert.equal(await button("Add music", dialog).count(), 0);
+  assert.equal(await button("Add track", dialog).count(), 0);
   await button("Close", dialog).click();
   await page.getByRole("tab", { name: "Scene", exact: true }).click();
 
@@ -628,23 +628,60 @@ async function checkEmptyAudioLayout({ page, open, button }) {
   assert.equal(await button("Add track", panel).count(), 0);
   assert.equal(await panel.getByLabel("Track inspector").count(), 0);
 
-  // The library stays available even before the first track. The empty
-  // message and long scene link must fit the remaining mixer space.
+  // An empty mix shows three empty groups. Looking at them, folding one or
+  // switching tools leaves the saved scene unchanged.
+  const save = button("Save scene");
+  const groups = panel.locator("[data-sort-group]");
+  const ids = () =>
+    groups.evaluateAll((all) =>
+      all.map((g) => g.ariaLabel + g.dataset.sortGroup),
+    );
+  assert.deepEqual(
+    await groups.evaluateAll((all) => all.map((g) => g.ariaLabel)),
+    ["Music group", "Ambience group", "Cues group"],
+  );
+  assert.equal(
+    await panel.getByText("Drag a recording or a track here").count(),
+    3,
+  );
+  assert.equal(await panel.getByText(/play once as cues/).count(), 0);
+  const shown = await ids();
+  await button("Collapse Music", panel).click();
+  await button("Expand Music", panel).click();
+  await button("Group settings · Music", panel).click();
+  await button("Group settings · Music", panel).click();
+  assert.ok(await save.isDisabled());
+  assert.deepEqual(await ids(), shown);
+
+  // The library stays available even before the first track. The groups
+  // and long scene link must fit the remaining mixer space.
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 805 });
     const area = await panel.boundingBox();
     const tracks = await library.boundingBox();
-    const empty = await panel
-      .getByText("No tracks in this scene")
+    const music = await panel
+      .getByRole("region", { name: "Music group" })
       .boundingBox();
     const link = await destination.boundingBox();
     const right = width === 1280 ? tracks.x : area.x + area.width;
-    if (width === 1280) assert.ok(tracks.x > empty.x + empty.width);
+    if (width === 1280) assert.ok(tracks.x >= music.x + music.width);
     else assert.ok(tracks.y >= link.y + link.height);
-    assert.ok(Math.abs(empty.x + empty.width / 2 - (area.x + right) / 2) < 16);
+    assert.ok(music.x >= area.x && music.x + music.width <= right);
     assert.ok(link.x >= area.x && link.x + link.width <= right);
     assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
   }
+  await page.setViewportSize({ width: 1280, height: 805 });
+
+  // The first change saves the groups with it. One Undo returns to the
+  // untouched scene, which still shows the same groups.
+  await button("New group", panel).click();
+  assert.equal(await groups.count(), 4);
+  assert.ok(await save.isEnabled());
+  await button("Undo").click();
+  assert.ok(await save.isDisabled());
+  assert.deepEqual(await ids(), shown);
+  assert.ok(await button("Undo").isDisabled());
   await button("Open Media", library).click();
   await page.getByRole("dialog", { name: "Media" }).waitFor();
 }
@@ -654,9 +691,12 @@ async function checkAudioWorkspace({ page, button }) {
   const audio = page.getByRole("tab", { name: "Audio", exact: true });
   const mixer = page.getByRole("tabpanel", { name: "Audio" });
   const library = mixer.getByRole("region", { name: "Available tracks" });
+  const adding = mixer.getByRole("tab", { name: "Add tracks" });
+  const settings = mixer.getByRole("tab", { name: "Track settings" });
   const canvas = page.locator("[data-scene-canvas]");
   const caption = page.getByLabel("Visible text");
-  const start = page.getByLabel("Track start");
+  // A clicked recording joins the bottom group, Cues, of an empty mix.
+  const start = page.getByLabel("Cue trigger");
   const save = button("Save scene");
   const output = page.getByRole("region", { name: "On screen" });
 
@@ -684,11 +724,21 @@ async function checkAudioWorkspace({ page, button }) {
   assert.equal(await caption.isVisible(), false);
   assert.equal(await button("Add item").count(), 0);
   assert.deepEqual(await output.boundingBox(), dock);
-  assert.equal(await library.getByLabel("Add as").inputValue(), "music");
+  // Recordings are added without choosing a type first.
+  assert.equal(await library.getByRole("combobox").count(), 0);
+  assert.ok(await settings.isDisabled());
+  await library.getByText("Adds to Cues", { exact: true }).waitFor();
   await button(/river\.mp3/, library).click();
-  await start.selectOption("manual");
   await button(/coast\.mp4/, library).waitFor();
+  await button(
+    "river.mp3",
+    mixer.getByRole("region", { name: "Cues group" }),
+  ).waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
+  await settings.click();
+  assert.ok(!(await library.isVisible()));
+  assert.equal(await start.inputValue(), "");
+  await start.selectOption("show");
   // Replacements reuse the library's eligibility rules and keep the
   // channel settings. Undo must restore the previous recording.
   const inspector = mixer.getByLabel("Track inspector");
@@ -696,13 +746,13 @@ async function checkAudioWorkspace({ page, button }) {
   const replace = page.getByRole("dialog", { name: "Replace playback copy" });
   await button(/coast\.mp4/, replace).click();
   assert.equal(
-    await inspector.getByLabel("Track name").inputValue(),
+    await inspector.getByLabel("Soundboard name").inputValue(),
     "coast.mp4",
   );
-  assert.equal(await start.inputValue(), "manual");
+  assert.equal(await start.inputValue(), "show");
   await button("Undo").click();
   assert.equal(
-    await inspector.getByLabel("Track name").inputValue(),
+    await inspector.getByLabel("Soundboard name").inputValue(),
     "river.mp3",
   );
 
@@ -716,18 +766,22 @@ async function checkAudioWorkspace({ page, button }) {
   assert.ok(await save.isEnabled());
   await button("Undo").click();
   await audio.click();
-  assert.equal(await start.inputValue(), "show");
+  assert.equal(await start.inputValue(), "");
   await button("Redo").click();
-  assert.equal(await start.inputValue(), "manual");
-  await button("Undo").click();
   assert.equal(await start.inputValue(), "show");
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "");
+  // Only automatic cues join the mix audition below.
+  await button("Redo").click();
 
   // Settings must remain accessible as the sidebars collapse.
   for (const width of [897, 390]) {
     await page.setViewportSize({ width, height: 820 });
     await button("Mute river.mp3", mixer).click();
     await button("Unmute river.mp3", mixer).click();
+    await settings.click();
     await start.waitFor();
+    await adding.click();
     assert.ok(await library.isVisible());
     const tracks = button("Tracks", mixer);
     assert.equal(await tracks.isVisible(), width === 390);
@@ -757,11 +811,17 @@ async function checkAudioWorkspace({ page, button }) {
   await save.click();
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 1);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
   assert.equal(saved.items[0].text, "Road at dusk");
   assert.equal(saved.notes, "Keep the tide secret");
   assert.equal(saved.tracks[0].clipId, "river");
   assert.equal(saved.tracks[0].muted, false);
+  assert.equal(saved.tracks[0].cueEvent, "show");
+  assert.deepEqual(
+    saved.audioGroups.map((g) => g.name),
+    ["Music", "Ambience", "Cues"],
+  );
+  assert.equal(saved.tracks[0].groupId, saved.audioGroups[2].id);
   console.log(
     "Scene and Audio share drafts, history and screen controls across widths",
   );
@@ -796,12 +856,12 @@ async function checkMediaEligibility({ page, open, button }) {
     page.getByRole("region", { name: "Available tracks" }),
   ).click();
   assert.equal(await file.inputValue(), "rain");
-  await button("Add music", dialog).waitFor();
+  await button("Add track", dialog).waitFor();
   await button("Find", dialog).click();
   await button("dawn.mp4 No sound", dialog).click();
   assert.match(await file.locator(":checked").innerText(), /No sound/);
   await dialog.getByText("This copy has no sound.").waitFor();
-  assert.equal(await button("Add music", dialog).count(), 0);
+  assert.equal(await button("Add track", dialog).count(), 0);
   await button("Close", dialog).click();
 }
 
@@ -1087,16 +1147,13 @@ export async function checkSceneMedia({ page, open, button }) {
   await audioTab.click();
   const picker = page.getByRole("region", { name: "Available tracks" });
   assert.equal(await button(/river\.mp3/, picker).count(), 0);
-  const kind = picker.getByLabel("Add as");
-  await kind.selectOption("effect");
   await picker.getByLabel("Find a recording").fill("river");
   await button("river.mp3 Open in Media", picker).click();
   assert.equal(await file.inputValue(), "river");
-  assert.equal(await button("Add effect", dialog).count(), 0);
+  assert.equal(await button("Add track", dialog).count(), 0);
   await button("Enable for scenes", dialog).click();
-  await button("Add effect", dialog).waitFor();
+  await button("Add track", dialog).waitFor();
   await button("Close", dialog).click();
-  assert.equal(await kind.inputValue(), "effect");
   assert.equal(
     await picker.getByLabel("Find a recording").inputValue(),
     "river",
@@ -1104,8 +1161,13 @@ export async function checkSceneMedia({ page, open, button }) {
   await button(/river\.mp3/, picker).waitFor();
   await button("Open Media", picker).click();
   assert.equal(await file.inputValue(), "river");
-  await button("Add effect", dialog).click();
-  await page.getByText("Soundboard name").waitFor();
+  await button("Add track", dialog).click();
+  // The new track joins the bottom group, Cues, of this empty mix. It is
+  // selected, but the list stays open for the next one.
+  const added = page.getByLabel("Soundboard name");
+  await added.waitFor({ state: "attached" });
+  assert.equal(await added.inputValue(), "river.mp3");
+  assert.ok(await picker.isVisible());
   await button("Undo").click();
   await page.getByRole("tab", { name: "Scene", exact: true }).click();
   await button("Add item").click();
