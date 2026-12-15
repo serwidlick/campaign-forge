@@ -1,6 +1,7 @@
 // Launch via the ignored Rust browser_media_walkthrough test.
 /* global URL, window, HTMLMediaElement, performance, document, console */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser } from "./harness.mjs";
@@ -8,7 +9,7 @@ import { screenClient } from "./screen-client.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { scene, origin } = input;
-const { status, send, connect, receipt } = screenClient(input, 3);
+const { gm, status, send, connect, receipt } = screenClient(input, 3);
 const browser = await launchBrowser();
 const errors = [];
 const transfers = [[], []];
@@ -40,6 +41,8 @@ async function pair(target) {
   });
   const ready = await connect(page, target);
   assert.equal(ready.mediaCapabilities?.video, true, "Chromium H.264 support");
+  assert.equal(ready.mediaCapabilities?.multiVideo, true);
+  assert.equal(ready.mediaCapabilities?.audioPlaylist, true);
   assert.equal(ready.mediaCapabilities?.audio, true, "Chromium AAC support");
   return page;
 }
@@ -202,8 +205,8 @@ try {
       [...window.movies].every((v) => v.paused && !v.src),
     );
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
-  const show = async (routing) => {
-    const input = { scene, routing };
+  const show = async (routing, layout = scene) => {
+    const input = { scene: layout, routing };
     const preview = await send("preview", 0, input);
     await send("show", 0, { ...input, proof: preview.preview.proof }, preview);
   };
@@ -241,9 +244,169 @@ try {
     assert.equal(state.liveEligibility, "poster");
   }
   await send("blank", 0);
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+
+  // Reuse the same prepared file twice. Track identity, not the source file,
+  // must distinguish the decoders, placements, rates and audio destinations.
+  const [first] = scene.tracks;
+  const second = {
+    ...first,
+    id: randomUUID(),
+    name: "Silent inset",
+    video: {
+      ...first.video,
+      rect: [0.6, 0.6, 0.4, 0.4],
+      fit: "cover",
+      audio: false,
+      rate: 0.5,
+    },
+  };
+  const twin = await gm("scene_command", {
+    action: "save",
+    scene: {
+      ...scene,
+      id: "",
+      revision: null,
+      name: "Twin videos",
+      items: [{ ...scene.items[0], rect: [0.4, 0.4, 0.2, 0.2] }],
+      tracks: [first, second],
+    },
+  });
+  await assert.rejects(
+    gm("scene_command", {
+      action: "save",
+      multiVideo: false,
+      scene: { ...twin, tracks: [first] },
+    }),
+    /Update the GM app/,
+  );
+  await show(payload.routing, twin);
+  const [multi] = await both("playing");
+  for (const page of pages) {
+    await page.waitForFunction(() => {
+      const movies = [...document.querySelectorAll("#film video")];
+      return (
+        movies.length === 2 &&
+        movies.every((v) => !v.hidden && !v.paused && v.currentTime > 0.25)
+      );
+    });
+    assert.deepEqual(
+      await page
+        .locator("#film video")
+        .evaluateAll((movies) =>
+          movies.map((v) => [
+            v.style.left,
+            v.style.top,
+            v.style.objectFit,
+            v.muted,
+          ]),
+        ),
+      [
+        ["0%", "0%", "contain", true],
+        ["60%", "60%", "cover", true],
+      ],
+    );
+  }
+  const update = await send("editLive", 0);
+  assert.equal(update.live.tracks.length, 2);
+  update.live.items[0].view.center = [0.75, 0.5];
+  await send(
+    "updateLive",
+    0,
+    { proof: update.liveProof, scene: update.live },
+    update,
+  );
+  const [redrawn] = await both("playing");
+  assert.equal(redrawn.id, multi.id);
+  await control("pause");
+  await both("paused");
+  await control("seek", 8000);
+  for (const page of pages) {
+    await page.waitForFunction(() => {
+      const [a, b] = document.querySelectorAll("#film video");
+      return (
+        a?.paused &&
+        b?.paused &&
+        !a.seeking &&
+        !b.seeking &&
+        Math.abs(a.currentTime - 8) < 0.15 &&
+        Math.abs(b.currentTime - 4) < 0.15
+      );
+    });
+    assert.deepEqual(await colour(page), [0, 0, 255]);
+  }
+  for (const transfer of transfers) {
+    assert.ok(transfer.some((t) => t.trackId === second.id));
+    assert.ok(!transfer.some((t) => t.trackId === second.id + "-audio"));
+  }
+  await send("blank", 0);
+  for (const page of pages)
+    await page.waitForFunction(() =>
+      [...window.movies].every((v) => v.paused && !v.src),
+    );
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  for (const page of pages) await page.evaluate(() => window.sounds.clear());
+  const playlist = await gm("scene_command", {
+    action: "save",
+    scene: {
+      ...scene,
+      id: "",
+      revision: null,
+      name: "Two songs",
+      audioMode: "repeatPlaylist",
+      tracks: ["Opening", "Closing"].map((name) => ({
+        ...scene.tracks[0],
+        id: randomUUID(),
+        name,
+        kind: "music",
+        video: null,
+        loop: true,
+      })),
+    },
+  });
+  await show({ audioTarget: 0 }, playlist);
+  const [songs] = await both("playing");
+  assert.equal(songs.playlistDurationMs, 48_000);
+  assert.deepEqual(
+    songs.tracks.map((t) => t.playlistStartMs),
+    [0, 24_000],
+  );
+  for (const page of pages) {
+    await page.waitForFunction(() => {
+      const active = [...window.sounds].filter(
+        (el) => !el.paused && el.currentTime > 0.3,
+      );
+      if (active.length !== 1 || window.sounds.size !== 2) return false;
+      window.opening = active[0];
+      return true;
+    });
+  }
+  // Seek just before the boundary and let the actual receiver clock
+  // perform each hand-off, including the wrap back to the first entry.
+  for (const [seek, opening] of [
+    [23_000, false],
+    [47_000, true],
+  ]) {
+    await control("seek", seek);
+    await Promise.all(
+      pages.map((page) =>
+        page.waitForFunction((first) => {
+          const active = [...window.sounds].filter((el) => !el.paused);
+          return (
+            active.length === 1 &&
+            (active[0] === window.opening) === first &&
+            active[0].currentTime > 0.3 &&
+            active[0].currentTime < 8
+          );
+        }, opening),
+      ),
+    );
+  }
+  await send("blank", 0);
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
   assert.deepEqual(errors, []);
   console.log(
-    "Two displays decoded H.264, only Screen 1 played AAC. Map redraw, seek, silent pause/play/restart, explicit audio resume, Blank, gapless film replacement and poster eligibility passed.",
+    "Two displays decoded H.264, routed AAC, updated maps, controlled playback, switched video layers and advanced a repeating playlist together.",
   );
 } finally {
   await browser.close();

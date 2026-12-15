@@ -191,10 +191,18 @@ if (params.has("media")) {
       return new Promise((_, reject) => {
         pending = { job: args.job, reject };
         window.importProgress = (value) => args.progress.onmessage(value);
-        if (name === "delayed.mp4") window.importProgress(1);
-        else window.importProgress(args.request ? 3 : 45);
+        if (name === "delayed.mp4")
+          window.importProgress(args.request ? { stage: "connecting" } : 1);
+        else
+          window.importProgress(
+            args.request
+              ? { stage: "downloading", bytes: 1_200_000, total: 0 }
+              : 45,
+          );
       });
-    args.progress.onmessage(45);
+    args.progress.onmessage(
+      args.request ? { stage: "downloading", bytes: 45, total: 100 } : 45,
+    );
     if (name === "broken.mp4") throw Error("Unsupported codec");
     const existing = clips.find((c) => c.name === name);
     if (args.relinkId) {
@@ -206,7 +214,9 @@ if (params.has("media")) {
     if (name === "committed.mp4")
       await new Promise((resolve) => {
         window.finishImport = resolve;
-        args.progress.onmessage(99);
+        args.progress.onmessage(
+          args.request ? { stage: "saving", percent: 99 } : 99,
+        );
       });
     return { id: existing?.id ?? clips.at(-1).id, duplicate: false };
   };
@@ -235,6 +245,47 @@ window.sessionFile = {
   updatedAt: "rev1",
   beats: [{ title: "Departure", notes: "Private session field" }],
 };
+if (params.has("items")) {
+  window.turnReads = 0;
+  window.encounterFile = {
+    id: "encounter",
+    type: "encounter",
+    name: "At the harbour",
+    shared: true,
+    tags: [],
+    links: [],
+    version: "first",
+    updatedAt: "rev1",
+    status: "planned",
+    turn: 0,
+    round: 0,
+    body: "GM plans",
+    combatants: [
+      { name: "Mira", showOnScreen: true },
+      {
+        name: "Secret identity",
+        screenName: "Masked rider",
+        showOnScreen: true,
+      },
+      { name: "Hidden ambush", showOnScreen: false },
+      { name: "Tavi", showOnScreen: true },
+      { name: "Scout", showOnScreen: true },
+    ],
+  };
+  window.saveEncounter = async (input) => {
+    if (
+      input.id !== "encounter" ||
+      input.baseVersion !== window.encounterFile.version
+    )
+      throw Error("Encounter changed");
+    window.encounterFile = {
+      ...window.encounterFile,
+      ...input.extra,
+      version: crypto.randomUUID(),
+    };
+    return structuredClone(window.encounterFile);
+  };
+}
 useCampaignStore.setState({
   campaign: { id: "fixture" },
   elements: [
@@ -276,6 +327,7 @@ useCampaignStore.setState({
       updatedAt: "rev1",
     },
     window.sessionFile,
+    ...(window.encounterFile ? [structuredClone(window.encounterFile)] : []),
   ],
 });
 const initial = params.has("template")
@@ -295,6 +347,8 @@ window.project = async (input) => {
     return structuredClone({
       sceneVersion: params.has("media") ? 3 : 2,
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
+      multiVideo: params.has("media") && !params.has("legacyVideo"),
+      audioPlaylist: params.has("media"),
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
       clips: window.clips,
@@ -338,6 +392,26 @@ window.project = async (input) => {
     return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
   if (input.action === "layer" && fog && input.item.kind === "map")
     return { data: pixels, mime: "image/png", width: 500, height: 250 };
+  if (
+    input.action === "layer" &&
+    input.item.kind === "initiative" &&
+    window.encounterFile
+  ) {
+    window.turnReads++;
+    const { status, turn } = window.encounterFile;
+    const names = ["Mira", "Masked rider", "Tavi", "Scout"];
+    const current = status === "running" ? [0, 1, null, 2, 3][turn] : null;
+    return {
+      text: "Turn order\n\n" + names.join("\n"),
+      wholeBody: false,
+      board: { names, current, cellWidth: 7.72 },
+    };
+  }
+  if (input.action === "layer" && input.item.kind === "handout")
+    return {
+      text: "The coast\n\nThe last ferry leaves at dusk.",
+      wholeBody: false,
+    };
   if (
     input.action === "layer" &&
     params.has("details") &&
@@ -424,7 +498,13 @@ let seats = Array.from(
   tableMarks: true,
   fades: true,
   ...(params.has("media") && {
-    mediaCapabilities: { audio: true, video: true, reducedMotion: false },
+    mediaCapabilities: {
+      audio: true,
+      video: true,
+      multiVideo: true,
+      audioPlaylist: true,
+      reducedMotion: false,
+    },
   }),
   revision: 8,
   phase: "connected",
@@ -460,6 +540,13 @@ if (params.has("mix")) {
     name: "Inn theme",
   };
   const film = { ...effect, id: "film", name: "The view", kind: "video" };
+  const inset = {
+    ...film,
+    id: "inset",
+    name: "Fire",
+    manual: false,
+    hasAudio: false,
+  };
   seats = seats.map((s) => ({
     ...s,
     calibration: { muted: false, volume: 1, delayMs: 0 },
@@ -481,14 +568,17 @@ if (params.has("mix")) {
       groups: {},
       tracks: params.has("film")
         ? s.target === 1
-          ? [film, effect]
-          : [film]
+          ? [{ ...film, hasAudio: true }, effect, inset]
+          : [{ ...film, hasAudio: false }, inset]
         : s.target === 1
           ? [effect]
           : [effect, music],
       hasAudio: !params.has("film") || s.target === 1,
     },
   }));
+  if (params.has("idle")) {
+    for (const screen of seats) delete screen.playback;
+  }
 }
 const snapshot = (target = 1) => ({
   ...(seats.find((s) => s.target === target) ?? seats[0]),
@@ -508,22 +598,33 @@ const controller = (window.controller = createScreenController(
         window.finishSwitch = resolve;
       });
     if (params.has("mix") && cmd.action === "stopAudio") {
-      seats = seats.map((s) => ({
-        ...s,
-        playback: { ...s.playback, stopped: true, seq: s.playback.seq + 1 },
-      }));
+      seats = seats.map((s) =>
+        !s.playback
+          ? s
+          : {
+              ...s,
+              playback: {
+                ...s.playback,
+                stopped: true,
+                seq: s.playback.seq + 1,
+              },
+            },
+      );
     }
     if (params.has("mix") && cmd.action === "playback") {
       const control = cmd.playback;
       seats = seats.map((s) => {
         if (cmd.target && s.target !== cmd.target) return s;
-        if ((control.sequences?.[s.target] ?? control.seq) !== s.playback.seq)
+        if ((control.sequences?.[s.target] ?? control.seq) !== s.playback?.seq)
           throw Error("Stale command");
         return {
           ...s,
-          playback: {
+          playback: s.playback && {
             ...s.playback,
             seq: s.playback.seq + 1,
+            ...(control.op === "level" &&
+              !control.trackId && { master: control.value }),
+            ...(control.op === "duck" && { duck: control.muted }),
             ...(params.has("film") && {
               ...(control.op === "pause" && { paused: true }),
               ...(control.op === "play" && { paused: false }),

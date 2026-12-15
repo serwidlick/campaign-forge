@@ -5,6 +5,8 @@ use super::*;
 use crate::storage::scenes::{self, clips};
 use uuid::Uuid;
 
+mod playlist;
+
 fn save_mix(state: &AppState, id: &str, cut: &str) -> Value {
     let scene = json!({
         "id":"","name":"Inn","version":3,"canvas":[16,9],"order":1,"notes":"GM notes",
@@ -78,6 +80,120 @@ async fn begin(table: &Table, token: &str, scene: &Value, target: u8) -> Value {
     assert_eq!(frame["state"], "present");
     assert_eq!(frame["playback"]["current"]["id"], p["id"]);
     frame["playback"]["current"].clone()
+}
+
+#[tokio::test]
+async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_independently() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let first = clips::test_video_clip(&state, [255, 0, 0]);
+    let second = clips::test_video_clip(&state, [0, 0, 255]);
+    let track = |clip: &(String, String, String), x: f64, rate: f64| {
+        json!({
+            "id":Uuid::new_v4().to_string(),"clipId":clip.0,"cutId":clip.1,
+            "kind":"video","name":"Private cue","level":0.5,"pan":0,"muted":false,
+            "manual":false,"loop":true,"fadeInMs":0,"fadeOutMs":0,"delayMs":0,
+            "video":{"rect":[x,0,0.5,1],"fit":"cover","hidden":false,"locked":false,
+                "rate":rate,"posterMs":0,"end":"hold","audio":true}
+        })
+    };
+    let left = track(&first, 0., 0.5);
+    let right = track(&second, 0.5, 2.);
+    let left_id = left["id"].as_str().unwrap();
+    let right_id = right["id"].as_str().unwrap();
+    let scene = json!({
+        "name":"Two films","version":3,"canvas":[16,9],"order":1,"items":[],
+        "tracks":[left, right]
+    });
+    let tv = connect(&table, 1).await;
+    let mut input = json!({"action":"preview","sceneVersion":3,"scene":scene,"target":1});
+    assert!(
+        command(host, input.clone())
+            .await
+            .unwrap_err()
+            .contains("Update the GM app")
+    );
+    input["multiVideo"] = json!(true);
+    assert!(
+        command(host, input.clone())
+            .await
+            .unwrap_err()
+            .contains("multiple videos")
+    );
+    input["routing"] = json!({"poster":true});
+    assert!(command(host, input.clone()).await.is_ok());
+    input["scene"]["tracks"][0]["video"]["hidden"] = json!(true);
+    input["routing"] = json!({});
+    assert!(command(host, input.clone()).await.is_ok());
+    input["scene"]["tracks"][0]["video"]["hidden"] = json!(false);
+    input["routing"] = json!({"tracks":{(left_id):[], (right_id):[1]}});
+
+    let capable = async |current: Value, pending: Value| {
+        let input = json!({"pages":1,"dimensions":[1280,720],
+            "playback":{"audio":true,"video":true,"multiVideo":true,"current":current,"pending":pending}});
+        read(request(&table.http, &table.origin, "poll", &tv, input).await).await
+    };
+    capable(Value::Null, Value::Null).await;
+    let preview = command(host, input.clone()).await.unwrap();
+    input["action"] = json!("show");
+    input["proof"] = preview["preview"]["proof"].clone();
+    command(host, input).await.unwrap();
+    let proposal = capable(Value::Null, Value::Null).await;
+    let pending = &proposal["playback"]["pending"];
+    let tracks = &pending["tracks"];
+    assert_eq!(tracks.as_array().unwrap().len(), 3);
+    assert_eq!(tracks[0]["id"], left_id);
+    assert_eq!(tracks[0]["rate"], 0.5);
+    assert_eq!(tracks[1]["id"], right_id);
+    assert_eq!(tracks[1]["video"]["rect"], json!([0.5, 0., 0.5, 1.]));
+    assert_eq!(tracks[2]["id"], format!("{right_id}-audio"));
+    assert_eq!(tracks[2]["rate"], 2.);
+    let wire = proposal.to_string();
+    for secret in ["Private cue", &first.0, &first.1, &second.0, &second.1] {
+        assert!(!wire.contains(secret));
+    }
+    let active = capable(Value::Null, report(pending, "ready")).await;
+    let current = &active["playback"]["current"];
+    assert_eq!(current["id"], pending["id"]);
+    assert!(fetch(&table, &tv, current, 1).await.status().is_success());
+
+    // Both movies are present, but only the right one has audio on this TV.
+    // A solo on the silent movie must never silence the routed soundtrack.
+    let adjust = |op: &str, track: &str, seq: &Value| {
+        json!({"action":"playback","target":1,"playback":{"id":current["id"],"seq":seq,
+            "op":op,"trackId":track,"muted":true,"value":0.25}})
+    };
+    for op in ["solo", "level"] {
+        assert!(
+            command(host, adjust(op, left_id, &current["seq"]))
+                .await
+                .is_err()
+        );
+    }
+    let level = command(host, adjust("level", right_id, &current["seq"]))
+        .await
+        .unwrap();
+    let mix = &level["playback"];
+    assert_eq!(mix["tracks"][0]["id"], left_id);
+    assert_eq!(mix["tracks"][0]["hasAudio"], false);
+    assert_eq!(mix["tracks"][1]["hasAudio"], true);
+    assert_eq!(mix["tracks"][1]["level"], 0.25);
+    let solo = command(host, adjust("solo", right_id, &mix["seq"]))
+        .await
+        .unwrap();
+    assert_eq!(solo["playback"]["tracks"][1]["solo"], true);
+    let adjusted = capable(report(current, "playing"), Value::Null).await;
+    let current = &adjusted["playback"]["current"];
+    assert_eq!(current["tracks"][2]["muted"], false);
+    assert_eq!(current["tracks"][2]["level"], 0.25);
+
+    // A receiver reopened with a legacy page may not fetch even the first
+    // channel of a program it can no longer paint as approved.
+    let legacy = poll(&table, &tv, report(current, "playing"), Value::Null).await;
+    assert!(legacy["playback"]["current"].is_null());
+    assert!(!fetch(&table, &tv, current, 1).await.status().is_success());
+    table.close().await;
 }
 
 #[tokio::test]

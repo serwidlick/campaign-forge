@@ -23,7 +23,7 @@ import {
   soundTestSelection,
 } from "./screen-status";
 import { ScreenTargets } from "./ScreenTargets";
-import { Calibration, NowPlaying } from "./NowPlaying";
+import { NowPlaying } from "./NowPlaying";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
 
@@ -232,6 +232,7 @@ export function ScreenControls({
           ref={dialog}
           onKeyDown={(event) => event.stopPropagation()}
           onClose={(event) => {
+            if (event.target !== event.currentTarget) return;
             controller.closePanel();
             setOpen(false);
             if (event.currentTarget.returnValue === "scenes") onOpenScenes();
@@ -549,20 +550,6 @@ function ScreenManagement({
           </span>
         </div>
       )}
-      {status.screens
-        ?.filter(
-          (s) => s.phase === "connected" && (all || s.target === status.target),
-        )
-        .map((screen) => (
-          <Calibration
-            key={[status.epoch, screen.target, screen.pairingRevision].join(
-              "-",
-            )}
-            screen={screen}
-            status={status}
-            controller={controller}
-          />
-        ))}
       {!all &&
         status.display === "showing" &&
         status.sceneId == null &&

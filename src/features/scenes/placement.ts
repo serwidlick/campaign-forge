@@ -5,6 +5,7 @@ import {
   swap,
   transform,
   type Kind,
+  type Rect,
   type SceneItem,
 } from "./model";
 
@@ -18,11 +19,22 @@ export function emptySlot(item: SceneItem) {
 
 export interface Placement {
   kind: Kind;
+  portrait?: boolean;
+  overVideo?: boolean;
   sourceId?: string;
   text?: string;
   at?: [number, number];
   replace?: SceneItem;
 }
+
+// Presets are ordinary frames. Custom adjustments, undo and old templates
+// do not depend on a new saved layout mode.
+export const frames: Record<"full" | "card" | "side" | "strip", Rect> = {
+  full: [0, 0, 1, 1],
+  card: [0.2, 0.2, 0.6, 0.6],
+  side: [0.66, 0, 0.34, 1],
+  strip: [0, 0.75, 1, 0.25],
+};
 
 type Result =
   { items: SceneItem[]; item: SceneItem; error?: never } | { error: string };
@@ -31,7 +43,7 @@ type Result =
 // to its frame. A click uses the uppermost matching empty slot anywhere.
 export function placeLayer(
   items: SceneItem[],
-  { kind, sourceId, at, replace, text }: Placement,
+  { kind, sourceId, at, replace, text, portrait, overVideo }: Placement,
 ): Result {
   if (kind === "text" && !text?.trim())
     return { error: "Enter a caption before adding text." };
@@ -62,15 +74,26 @@ export function placeLayer(
       error: "Scenes can hold 16 layers. Fill an empty slot or swap an item.",
     };
   const [x, y] = at ?? [0.5, 0.5];
+  const overlay =
+    kind === "initiative" && (items.some((i) => !i.hidden) || overVideo);
+  const rect = overlay ? (portrait ? frames.strip : frames.side) : frames.card;
   const layer = slot
     ? swap(slot, kind, sourceId)
     : newItem(
         kind,
         sourceId,
-        items.length
-          ? transform([0.2, 0.2, 0.6, 0.6], "move", x - 0.5, y - 0.5)
-          : [0, 0, 1, 1],
+        at && (items.length || overlay)
+          ? transform(
+              rect,
+              "move",
+              x - rect[0] - rect[2] / 2,
+              y - rect[1] - rect[3] / 2,
+            )
+          : overlay || items.length
+            ? [...rect]
+            : [...frames.full],
       );
+  if (!slot && overlay) layer.transparent = true;
   if (slot && emptySlot(slot)) {
     layer.fit = slot.fit;
     layer.annotations = slot.annotations;

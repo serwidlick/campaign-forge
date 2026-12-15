@@ -8,6 +8,7 @@ pub(super) struct Voice {
     pub track: Track,
     pub stream: Arc<clips::Stream>,
     pub visual: bool,
+    pub playlist: Option<Playlist>,
     pub solo: bool,
     pub trigger: Option<u64>,
     pub offset: u64,
@@ -15,7 +16,7 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    pub fn resolve(state: &AppState, t: &Track, visual: bool) -> Result<Self, String> {
+    pub fn resolve(state: &AppState, t: Track, visual: bool) -> Result<Self, String> {
         let stream = clips::resolve(state, &t.clip_id, &t.cut_id, visual)
             .map_err(|e| format!("{}: {e}", t.name))?;
         let duration = stream.duration_ms;
@@ -32,9 +33,10 @@ impl Voice {
         };
         Ok(Self {
             id,
-            track: t.clone(),
+            track: t,
             stream: Arc::new(stream),
             visual,
+            playlist: None,
             solo: false,
             trigger: None,
             offset: 0,
@@ -58,6 +60,9 @@ impl Voice {
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
             "rate":t.video.as_ref().map_or(1.,|v|v.rate),
         });
+        if let Some(playlist) = self.playlist.filter(|p| p.repeat) {
+            wire["playlistMs"] = json!(playlist.duration_ms);
+        }
         if let Some((last, end)) = self.stream.sample_bounds_ms {
             wire["lastSampleMs"] = json!(last);
             wire["mediaEndMs"] = json!(end);
@@ -117,13 +122,7 @@ impl Program {
         })
     }
     pub fn compatible(&self, caps: Capabilities) -> bool {
-        self.voices.iter().all(|v| {
-            if v.visual {
-                caps.supports_video(&v.stream.mime)
-            } else {
-                caps.audio
-            }
-        })
+        caps.check_voices(&self.voices).is_ok()
     }
 
     pub fn has_video(&self) -> bool {
@@ -173,6 +172,9 @@ impl Program {
             .iter()
             .filter(|v| !v.extra)
             .map(|v| {
+                if let Some(playlist) = v.playlist {
+                    return playlist.duration_ms;
+                }
                 let rate = v.track.video.as_ref().map_or(1., |video| video.rate);
                 v.track.delay_ms + (v.stream.duration_ms as f64 / rate).ceil() as u64
             })
@@ -187,21 +189,40 @@ impl Program {
             .iter()
             .filter(|v| !v.extra && (v.visual || v.track.video.is_none()))
             .map(|v| {
-                let t = &v.track;
-                json!({
+                // A movie stays available for transport and cues even on a
+                // screen that didn't receive its soundtrack.
+                let audio = if v.visual {
+                    self.voices
+                        .iter()
+                        .find(|a| !a.visual && a.track.id == v.track.id)
+                } else {
+                    Some(v)
+                };
+                let t = &audio.unwrap_or(v).track;
+                let mut track = json!({
                     "id": t.id, "clipId": t.clip_id, "cutId": t.cut_id,
                     "name": t.name, "kind": t.kind, "level": t.level, "muted": t.muted,
-                    "pan": t.pan, "solo": v.solo, "manual": t.manual,
+                    "hasAudio": audio.is_some(), "solo": audio.is_some_and(|a| a.solo),
+                    "pan": t.pan, "manual": t.manual,
                     "durationMs": v.stream.duration_ms,
                     "fadeInMs": t.fade_in_ms, "fadeOutMs": t.fade_out_ms
-                })
+                });
+                if v.playlist.is_some() {
+                    track["playlistStartMs"] = json!(t.delay_ms);
+                }
+                track
             })
             .collect();
-        json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
+        let mut summary = json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
             "hasAudio":self.voices.iter().any(|v| !v.visual),
             "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
             "positionMs":self.elapsed(clock()),"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
-            "controller":self.controller.as_ref().map(|c|&c.player)})
+            "controller":self.controller.as_ref().map(|c|&c.player)});
+        if let Some(playlist) = self.voices.iter().find_map(|v| v.playlist) {
+            summary["playlistDurationMs"] = json!(playlist.duration_ms);
+            summary["repeatPlaylist"] = json!(playlist.repeat);
+        }
+        summary
     }
     pub fn check_size(&self) -> Result<(), String> {
         // Leave headroom for both active and pending manifests, including
@@ -219,7 +240,7 @@ impl Program {
     }
     pub fn manifest(&self, calibration: Calibration, include_index: bool) -> Value {
         let scene = &self.scene.scene;
-        let solo = self.voices.iter().any(|v| v.solo);
+        let solo = self.voices.iter().any(|v| !v.visual && v.solo);
         let tracks: Vec<_> = self
             .voices
             .iter()

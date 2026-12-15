@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+
+export async function checkSceneItems({ page, open, button, canvas }) {
+  const inspector = page.getByRole("complementary", {
+    name: "Scene inspector",
+  });
+  const dialog = page.getByRole("dialog");
+  const select = async (kind, name) => {
+    await button("Add item").click();
+    await button(kind, dialog).click();
+    await button(name, dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+
+  await open(1280, "media&items", 780);
+  const bounds = await canvas.boundingBox();
+  await select("Turn order", "At the harbour");
+  const order = button("At the harbour", canvas);
+  await order.getByText("TURN ORDER", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.turnReads), 1);
+  assert.equal(
+    await button("Side panel", inspector).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await button("Transparent", inspector).getAttribute("aria-pressed"),
+    "true",
+  );
+  await button("Start encounter", inspector).click();
+  await inspector.getByText(/Now .*Mira/).waitFor();
+  assert.ok(await button("Previous turn", inspector).isDisabled());
+  await button("Next turn", inspector).click();
+  await inspector.getByText(/Now .*Masked rider/).waitFor();
+  assert.equal(await order.getByText("NOW", { exact: true }).count(), 1);
+  assert.doesNotMatch(
+    await canvas.textContent(),
+    /Secret identity|Hidden ambush|GM plans|Round/,
+  );
+  await button("Next turn", inspector).click();
+  await inspector.getByText("No public turn").waitFor();
+  assert.equal(await order.getByText("NOW", { exact: true }).count(), 0);
+  await button("Previous turn", inspector).click();
+  await inspector.getByText(/Now .*Masked rider/).waitFor();
+  assert.equal(await page.evaluate(() => window.encounterFile.turn), 1);
+  const reads = await page.evaluate(() => window.turnReads);
+  await button("Bottom strip", inspector).click();
+  const strip = await order.boundingBox();
+  assert.equal(strip.width, bounds.width);
+  assert.ok(strip.height < bounds.height / 3);
+  assert.deepEqual(await canvas.boundingBox(), bounds);
+  await button("Undo").click();
+  assert.equal(
+    await button("Side panel", inspector).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(await page.evaluate(() => window.turnReads), reads);
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene);
+  const saved = await page.evaluate(() => window.lastSavedScene);
+  assert.equal(saved.items.at(-1).sourceId, "encounter");
+  assert.doesNotMatch(
+    JSON.stringify(saved),
+    /Masked rider|Hidden ambush|Secret identity|GM plans/,
+  );
+
+  await open(897, "items", 720);
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  await select("Turn order", "At the harbour");
+  await inspector.getByText(/Stop live to run turns/).waitFor();
+  assert.equal(await button("Start encounter", inspector).count(), 0);
+  await button("Stop live").click();
+  await button("Start encounter", inspector).waitFor();
+  assert.equal(
+    await inspector.evaluate((el) => el.scrollWidth - el.clientWidth),
+    0,
+  );
+
+  await open(390, "items");
+  await button("Add item").tap();
+  await button("Handout", dialog).tap();
+  await button(/The crossing/, dialog).waitFor();
+  await dialog.getByLabel("Hide private").check();
+  assert.equal(await button(/The crossing/, dialog).count(), 0);
+  await button("The coast", dialog).tap();
+  await canvas.getByText("The last ferry leaves at dusk.").waitFor();
+  await button("Inspector").tap();
+  await inspector
+    .locator("summary")
+    .filter({ hasText: /Public text/ })
+    .tap();
+  await inspector.getByText(/The last ferry/).waitFor();
+  assert.equal(
+    await inspector.evaluate((el) => el.scrollWidth - el.clientWidth),
+    0,
+  );
+
+  await open(1280, "picture");
+  await button(/^Last ferry/).click();
+  const slider = inspector.getByRole("slider", { name: /Zoom/ });
+  await slider.press("End");
+  const focus = button("Picture focus", inspector);
+  await focus.click({ position: { x: 15, y: 30 } });
+  await focus.press("ArrowRight");
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene);
+  const crop = await page.evaluate(() => window.lastSavedScene.items[0].view);
+  assert.equal(crop.zoom, 8);
+  assert.ok(crop.center.every((n) => n > 0 && n < 0.5));
+  await button("Reset view", inspector).click();
+  assert.equal(await slider.inputValue(), "1");
+  assert.ok(await focus.isDisabled());
+  await select("Portrait", "Guide");
+  await slider.press("ArrowRight");
+  assert.equal(await slider.inputValue(), "1.1");
+  console.log(
+    "Public turn boards, encounter controls, handouts, frame presets and picture focus passed",
+  );
+}

@@ -2,17 +2,17 @@ import { AudioLines, Film, Replace, Trash2 } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { Button } from "@/components/Button";
 import { InspectorSection } from "./InspectorSection";
+import { channelLabel } from "./channel-label";
 import { cutLabel, kinds, trackCut, withTrack } from "./media-model";
-import { Audition } from "./MediaPreview";
 import type { SceneTrack } from "./model";
 import { choice, field, icon } from "./scene-style";
 import { MixerRange, Seconds } from "./track-controls";
 import type { useScenes } from "./use-scenes";
-import { VideoInspector } from "./VideoInspector";
+import { VideoInspector, VideoOrder } from "./VideoInspector";
 
 export interface TrackProps {
   editor: ReturnType<typeof useScenes>;
-  pick: (video: boolean, replace?: SceneTrack) => void;
+  replace: (track: SceneTrack) => void;
 }
 
 type Settings = TrackProps & { track: SceneTrack } & (
@@ -23,16 +23,18 @@ type Settings = TrackProps & { track: SceneTrack } & (
           editSoundtrack: () => void;
         };
         editVideo?: never;
+        playlist?: never;
       }
-    | { visual?: never; editVideo: () => void }
+    | { visual?: never; editVideo: () => void; playlist?: SceneTrack[] }
   );
 
 export function TrackInspector({
   track,
   editor,
-  pick,
+  replace,
   visual,
   editVideo,
+  playlist,
 }: Settings) {
   const { scene, patch, endBurst, library } = editor;
   const [editing, setEditing] = useState<string>();
@@ -41,6 +43,7 @@ export function TrackInspector({
   const video = track.video;
   const audible = !visual && (!video || (video.audio && !video.hidden));
   const linked = !!video && !visual;
+  const queued = playlist?.includes(track);
   function update(
     change: Partial<SceneTrack>,
     merge: boolean | string = false,
@@ -50,16 +53,144 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
+  const playback =
+    track.kind === "effect" ? (
+      <label className="block space-y-1">
+        <span>When triggered again</span>
+        <select
+          className={field}
+          value={track.overlap ? "overlap" : "restart"}
+          onChange={(e) => update({ overlap: e.target.value === "overlap" })}
+        >
+          <option value="restart">Restart</option>
+          <option value="overlap">Overlap</option>
+        </select>
+      </label>
+    ) : (
+      <>
+        <label className="flex items-center gap-2">
+          <span>Start</span>
+          <select
+            aria-label="Track start"
+            className={field}
+            value={track.manual ? "manual" : "show"}
+            onChange={(e) => update({ manual: e.target.value === "manual" })}
+          >
+            <option value="show">
+              {playlist ? "In playlist" : "Start on Show"}
+            </option>
+            <option value="manual">Manual</option>
+          </select>
+        </label>
+        {video ? (
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              Speed
+              <select
+                className={field + " mt-1"}
+                value={video.rate}
+                onChange={(e) =>
+                  update({ video: { ...video, rate: Number(e.target.value) } })
+                }
+              >
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate}×
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              At end
+              <select
+                className={field + " mt-1"}
+                value={track.loop ? "loop" : video.end}
+                onChange={(e) => {
+                  const end = e.target.value;
+                  if (end === "loop") update({ loop: true });
+                  else if (
+                    end === "hold" ||
+                    end === "poster" ||
+                    end === "blank"
+                  )
+                    update({ loop: false, video: { ...video, end } });
+                }}
+              >
+                <option value="loop">Loop</option>
+                <option value="hold">Hold</option>
+                <option value="poster">Poster</option>
+                <option value="blank">Blank</option>
+              </select>
+            </label>
+          </div>
+        ) : (
+          !queued && (
+            <label className="flex items-center gap-2">
+              <input
+                className="accent-ember-400"
+                type="checkbox"
+                checked={track.loop}
+                onChange={(e) => update({ loop: e.target.checked })}
+              />
+              Loop
+            </label>
+          )
+        )}
+        {!queued && track.loop && !!duration && (
+          <InspectorSection
+            label="Loop range"
+            initiallyOpen={!video}
+            value={
+              track.loopStartMs || track.loopEndMs != null
+                ? "Custom"
+                : "Whole clip"
+            }
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <Seconds
+                label="Loop from"
+                ms={track.loopStartMs ?? 0}
+                max={(track.loopEndMs ?? duration) - 1}
+                change={(loopStartMs) => update({ loopStartMs }, "loop-in")}
+                finish={endBurst}
+              />
+              <Seconds
+                label="Loop to"
+                ms={track.loopEndMs ?? duration}
+                min={(track.loopStartMs ?? 0) + 1}
+                max={duration}
+                change={(loopEndMs) => update({ loopEndMs }, "loop-out")}
+                finish={endBurst}
+              />
+            </div>
+          </InspectorSection>
+        )}
+        {!queued && track.kind === "music" && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={!!track.continueOnShow}
+              onChange={(e) => update({ continueOnShow: e.target.checked })}
+            />
+            Continue matching music
+          </label>
+        )}
+      </>
+    );
   return (
     <fieldset
       disabled={visual?.live || editor.offline}
-      className="min-w-0 space-y-3 border-t border-ink-800 px-3 py-3 text-xs disabled:opacity-60"
+      className={
+        "min-w-0 px-3 text-xs disabled:opacity-60 " +
+        (visual ? "space-y-1.5 pb-2" : "space-y-3 border-t border-ink-800 py-3")
+      }
     >
       {linked ? (
         <div className="space-y-2">
           <span className="text-ink-300">Linked video soundtrack</span>
           <div className="truncate font-semibold" title={track.name}>
-            {track.name}
+            {channelLabel(scene, track)}
           </div>
           <Button
             type="button"
@@ -86,14 +217,23 @@ export function TrackInspector({
         </div>
       ) : (
         <div className="flex items-center justify-between gap-1">
-          <span className="truncate font-semibold">{kinds[track.kind]}</span>
+          <span className="mr-auto shrink-0 font-semibold">
+            {kinds[track.kind]}
+          </span>
+          {visual && scene.tracks && (
+            <VideoOrder
+              track={track}
+              tracks={scene.tracks}
+              change={(tracks) => patch({ tracks })}
+            />
+          )}
           <button
             type="button"
-            className={choice}
+            className={choice + " @max-[15rem]:px-1"}
             disabled={video?.locked}
-            onClick={() => pick(!!video, track)}
+            onClick={() => replace(track)}
           >
-            <Replace size={13} />
+            <Replace size={13} className="@max-[15rem]:hidden" />
             {cut ? "Replace" : "Relink"}
           </button>
           <button
@@ -114,7 +254,9 @@ export function TrackInspector({
         </div>
       )}
       {cut ? (
-        <p className="text-ink-300">{cutLabel(cut)}</p>
+        <p className="truncate text-[11px] text-ink-300" title={cutLabel(cut)}>
+          {cutLabel(cut)}
+        </p>
       ) : (
         <p className="text-amber-200">
           This copy is missing or private. Relink or enable it in Media.
@@ -122,7 +264,7 @@ export function TrackInspector({
       )}
       {!linked && (
         <label className="block space-y-1">
-          <span>
+          <span className={visual ? "sr-only" : undefined}>
             {track.kind === "effect" ? "Soundboard name" : "Track name"}
           </span>
           <input
@@ -162,9 +304,12 @@ export function TrackInspector({
               type="button"
               disabled={editor.invalid}
               className={choice + " text-ember-300"}
+              aria-label="Edit soundtrack"
+              title="Edit soundtrack in Audio"
               onClick={visual.editSoundtrack}
             >
-              <AudioLines size={14} /> Edit soundtrack
+              <AudioLines size={14} />{" "}
+              <span className="@max-[15rem]:sr-only">Audio</span>
             </button>
           )}
         </div>
@@ -180,86 +325,15 @@ export function TrackInspector({
           update={(opts, merge) =>
             update({ video: { ...video, ...opts } }, merge)
           }
-        />
+        >
+          {playback}
+        </VideoInspector>
       )}
       <fieldset
         disabled={video?.locked}
         className="min-w-0 space-y-2 disabled:opacity-60"
       >
-        {!linked &&
-          (track.kind === "effect" ? (
-            <label className="block space-y-1">
-              <span>When triggered again</span>
-              <select
-                className={field}
-                value={track.overlap ? "overlap" : "restart"}
-                onChange={(e) =>
-                  update({ overlap: e.target.value === "overlap" })
-                }
-              >
-                <option value="restart">Restart</option>
-                <option value="overlap">Overlap</option>
-              </select>
-            </label>
-          ) : (
-            <>
-              <label className="flex items-center gap-2">
-                <span>Start</span>
-                <select
-                  aria-label="Track start"
-                  className={field}
-                  value={track.manual ? "manual" : "show"}
-                  onChange={(e) =>
-                    update({ manual: e.target.value === "manual" })
-                  }
-                >
-                  <option value="show">Start on Show</option>
-                  <option value="manual">Manual</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  className="accent-ember-400"
-                  type="checkbox"
-                  checked={track.loop}
-                  onChange={(e) => update({ loop: e.target.checked })}
-                />
-                Loop
-              </label>
-              {track.loop && !!duration && (
-                <div className="grid grid-cols-2 gap-2">
-                  <Seconds
-                    label="Loop from"
-                    ms={track.loopStartMs ?? 0}
-                    max={(track.loopEndMs ?? duration) - 1}
-                    change={(loopStartMs) => update({ loopStartMs }, "loop-in")}
-                    finish={endBurst}
-                  />
-                  <Seconds
-                    label="Loop to"
-                    ms={track.loopEndMs ?? duration}
-                    min={(track.loopStartMs ?? 0) + 1}
-                    max={duration}
-                    change={(loopEndMs) => update({ loopEndMs }, "loop-out")}
-                    finish={endBurst}
-                  />
-                </div>
-              )}
-              {track.kind === "music" && (
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className="accent-ember-400"
-                    checked={!!track.continueOnShow}
-                    onChange={(e) =>
-                      update({ continueOnShow: e.target.checked })
-                    }
-                  />
-                  Continue matching music
-                </label>
-              )}
-            </>
-          ))}
+        {!linked && !visual && playback}
         {audible && (
           <MixerRange
             label="Pan"
@@ -298,7 +372,7 @@ export function TrackInspector({
             )}
             {!linked && (
               <Seconds
-                label="Delay"
+                label={queued ? "Delay before track" : "Delay"}
                 ms={track.delayMs}
                 max={3_600_000}
                 change={(delayMs) => update({ delayMs }, "delay")}
@@ -308,9 +382,6 @@ export function TrackInspector({
           </InspectorSection>
         )}
       </fieldset>
-      {audible && !track.muted && (
-        <Audition scene={scene} library={library} track={track} />
-      )}
     </fieldset>
   );
 }

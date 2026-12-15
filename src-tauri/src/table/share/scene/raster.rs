@@ -57,8 +57,12 @@ pub(super) fn canvas_at([w, h]: [u32; 2], fraction: f64) -> Result<Pixmap, Strin
 }
 
 /// A small comparison for GM previews. Sample only the completed public frame.
-pub(super) fn thumbnail(canvas: &Pixmap) -> Result<Vec<u8>, String> {
+pub(super) fn thumbnail(
+    canvas: &Pixmap,
+    underlay: impl FnOnce(&mut Pixmap) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     let mut small = matte(canvas.width().div_ceil(8), canvas.height().div_ceil(8))?;
+    underlay(&mut small)?;
     let paint = PixmapPaint {
         quality: FilterQuality::Bilinear,
         ..Default::default()
@@ -217,9 +221,19 @@ impl Viewport {
             } else {
                 (w / width).min(h / height)
             };
+        // Match the scene editor when a crop is resized or the canvas
+        // rotates. Maps intentionally allow free panning past their edges.
+        let focus = |point: f64, fraction: f64| {
+            let edge = fraction.min(1.) / 2.;
+            if matches!(item.kind.as_str(), "image" | "portrait") {
+                point.clamp(edge, 1. - edge)
+            } else {
+                point
+            }
+        };
         Self {
-            x: w * 0.5 - width * cx * scale,
-            y: h * 0.5 - height * cy * scale,
+            x: w * 0.5 - width * focus(cx, w / (width * scale)) * scale,
+            y: h * 0.5 - height * focus(cy, h / (height * scale)) * scale,
             width,
             height,
             scale,

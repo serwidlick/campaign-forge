@@ -75,7 +75,7 @@ If a screen reports **Sound blocked**, choose **Enable sound** on that TV while 
 
 Use **Blank** to stop one test or **Blank all** to stop every display. Showing a scene also ends the test on the selected screens. If a TV loses contact, it stays silent after reconnecting until you start another test.
 
-Before the session, check the volume on each TV. In **Manage screens** or **Now playing**, open the TV’s **speaker settings** to adjust volume, mute and delay. If you hear an echo during a scene, add a little delay to the **earlier** speaker, up to 2,000 ms. Speaker delay leaves the picture on the shared timeline. These settings belong to the pairing. For speakers in the same room, [sound on one screen](#choose-where-a-scene-plays) is often simpler.
+Before the session, open **Now playing** and expand each TV’s **speaker settings**. You can adjust **Speaker level**, mute and delay as soon as an audio-capable screen connects, even with nothing playing. These settings apply across scenes for that pairing. If you hear an echo, add a little delay to the **earlier** speaker, up to 2,000 ms. Speaker delay leaves the picture on the shared timeline. For speakers in the same room, [sound on one screen](#choose-where-a-scene-plays) is often simpler.
 
 ### Show a clue or handout
 
@@ -105,11 +105,15 @@ For a long import or playback copy, choose **Run in background**, close Media or
 
 Select a clip and press **Play** to listen or watch privately on this computer. Close the dialog or select another file to stop it. **Test sound** uses its own built-in pulses.
 
+With several files in **Media**, choose **Find** to search by filename and filter by type. Press Enter to open a single match. You can also search in **Available tracks** or the video picker. If the original still needs preparation, choose **Open in Media** beside it. Your search and track type stay in place when you return.
+
 Imports copy files into the campaign and reuse matching originals. Expand **Source** to find a clip's campaign copy. If it goes missing, choose **Relink file** and select an identical copy. If it changed, move the changed copy aside first. Import a different recording as a new file.
 
 ### Import from YouTube
 
 On the desktop campaign computer, open **Scenes → Media → Import from YouTube**. Paste a single HTTPS video link, choose **Video with audio**, **Silent video** or **Audio only**, then choose a maximum picture quality. Confirm that you have permission for automated access, download and use. Choose **Import** to connect. You can cancel while downloading or converting.
+
+The percentage starts over for each step. **Downloading** shows bytes received, **Converting** shows how much of the recording FFmpeg has processed and **Saving to Media** checks and stores the result. If the total is unknown, you still see bytes or recording time. The elapsed clock measures time since you started the import. Choose **Run in background** to keep working and reopen **Media** to check progress. A download that stops transferring for two minutes or a conversion that stops advancing for five minutes reports an error so you can retry.
 
 This optional importer needs [Node.js](https://nodejs.org/) 22.22.2 or later on 22.x, 24.15 or later on 24.x, or 26+, and FFmpeg with libx264, AAC and libmp3lame. Put both programs on `PATH` or set `CAMPAIGN_FORGE_NODE` and `CAMPAIGN_FORGE_FFMPEG` to the executable paths. Restart Campaign Forge after changing them.
 
@@ -137,43 +141,54 @@ Several scenes can reuse one copy. To change the trim or soundtrack, prepare ano
 
 ### Build a soundtrack
 
-On the campaign computer, open **Scenes → Audio** and choose **Add track**. Pick **Music**, **Ambience**, **Dialogue** or **Effect**, then a prepared recording. **Open Media** lets you prepare a recording without losing your track settings. A video with sound can also supply an audio track. Each scene has up to 16 tracks, including one optional video, alongside its 16 visual layers.
+On the campaign computer, open **Scenes → Audio**. In **Available tracks** on the right, set **Add as** to **Music**, **Ambience**, **Dialogue** or **Effect**. Click a recording to add it directly to the mix. The list stays open above **Track settings** so you can add more recordings. On narrow screens, the list sits below the mix. Use **Tracks** to jump to it from a populated mix.
+
+Choose **Open Media** to import or prepare a recording. A video with sound can also supply an audio track. Audio and video share a limit of 16 tracks, separate from the 16 foreground layers.
+
+**Together** is the default. To play recordings one after another, choose **Playlist** above the tracks. Use the up and down arrows to put the numbered tracks in order. Tick **Repeat playlist** to start again after the last track. Choose **Audition mix · this device** to listen privately, then **Save scene** to keep the order.
+
+Music, ambience and dialogue set to **In playlist** each play once per pass. A track’s delay comes before its turn. Muting keeps its time slot so screens stay in sync, even when they receive different tracks. Choose **Manual** to take a recording out of the sequence and trigger it yourself. Effects and video soundtracks remain independent. Switching back to **Together** restores individual loop and music continuation settings.
 
 - Adjust each track's level or mute it in the track list. Select a track to rename it or adjust pan. **Music** and **Ambience** start with **Loop** on. Enter loop points in seconds within the prepared copy. **Continue matching music** keeps the position when all selected speakers are playing the same recording in sync. If their positions differ, the music restarts together.
 - Choose **Start on Show** or **Manual**. **Timing** sets delay and fades. Give each effect a recognisable **Soundboard name** and choose whether another trigger restarts it or overlaps the previous play.
-- Adjust **Master** for the whole scene. Under **Mix settings**, set a crossfade for switching into this scene and adjust groups that have several tracks.
-- **Audition mix · this device** plays the automatic tracks privately on the campaign computer. Use **Audition track · this device** to check a manual cue. Opening another dialog or leaving the scene stops the audition. **Save scene** keeps your settings. Editing the saved mix leaves the live sound alone.
+- Set **Scene volume** for the whole scene and expand **Crossfade** to choose how sound fades in when you switch to it. **Save scene** keeps these defaults. Use **Now playing** to adjust a scene already playing on a screen.
+- **Audition mix · this device** plays the automatic tracks privately on the campaign computer. Choose the headphones beside any unmuted track to hear it alone, including manual cues. Stop from that row or the toolbar. You can drag a level or type a percentage while listening. Opening a dialog or leaving the scene stops the audition. **Save scene** keeps your settings. Editing the saved mix leaves the live sound alone.
 
 ### Prepare a video
 
 Use **New scene → Video** for a full-screen clip. Select a copy under **Scene video** and choose **Prepare scene**. If you need a new clip, choose **Open Media**, prepare the copy and select **Use video**. Your scene name and orientation stay in place.
 
-To add a looping background behind existing layers, choose **Scene → Add item → Video**. A background starts with its soundtrack off.
+Choose **Scene → Add item → Video** for each looping video you want to add. The first fills the canvas. Additional videos start as smaller insets with sound off. Drag or resize them independently, even when you use the same clip twice.
 
-Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. Set the speed, fit or fill, position and size. Choose **Loop** or an end behaviour of **Hold**, **Poster** or **Blank**.
+Videos play together behind the maps, pictures and text. In **Layers**, select a video and use **Bring video forward** or **Send video backward** to change which video appears on top. Give each a distinct **Track name** to help you find its channel in **Audio**. Each screen receives the full visible clips, so keep private details out of the recordings even where another layer covers them.
 
-If the copy has sound, turn on **Include soundtrack**. Choose **Edit soundtrack** to adjust its mix in **Audio**. The video and its soundtrack share one track. **Hide** removes both from the next presentation. Independent tracks keep their settings.
+Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, set the start and speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position & size** control framing.
+
+If the copy has sound, turn on **Include soundtrack**. Choose the audio icon beside it to adjust its mix in **Audio**. The video and its soundtrack share one track. The eye in **Layers** hides both from the next presentation. Independent tracks keep their settings.
 
 ### Choose where a scene plays
 
 1. Select a numbered TV or **All screens** and choose **Preview**. One compatible TV with default settings goes straight to the private preview. Choose **Playback settings** there to change the sound or video.
 2. For multiple TVs or incompatible settings, **Playback destinations** opens first. Adjust the settings and choose **Review preview**.
    - **Follow scene** sends sound to every selected TV. Untick destinations per track or choose **Sound on one screen**. Muting a TV still lets it receive the sound stream.
-   - For a TV that cannot play video or requests reduced motion, choose **First frame only · video sound off** or change displays. This uses the first frame of the cut, which may differ from your poster. Other audio tracks keep their destinations. After **Show**, the next preview of that video layer on the same screens keeps the still frame, even if you replace the clip. Use **Playback settings** to switch back to motion.
+   - If a TV requests reduced motion or cannot play the videos together, choose **First frame only · video sound off** or change displays. This uses the first frame of every visible video in layer order and silences their soundtracks. Other audio tracks keep their destinations. The next preview on those screens keeps this choice while a previously shown video layer remains visible. Use **Playback settings** to switch back to motion.
+   - Reload older screen pages before showing multiple videos. If a TV struggles to play them together, hide a video or use still frames. The number of streams a TV can decode depends on its hardware and the recordings.
 3. In the private preview, check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
-4. Check the playback status for each TV as well as picture confirmation. While **Buffering…** is visible, you can open it and choose **Cancel switch**. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
+4. Check the playback status for each TV as well as picture confirmation. While the next scene buffers, open **Now playing** and choose **Cancel switch** if needed. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
 
 ### Control live sound and video
 
-In **Run session**, the compact mixer shows the scene and destination with confirmed playback. Check the name before adjusting the live volume. The scene you have queued may be different.
+Open **Now playing** to change **Live volume**. It opens on the selected screen or group when their playback matches. If your screens are playing different scenes, choose a destination first. Check the name before adjusting levels. In **Run session**, the next cue can be different from what the audience hears.
 
-Open **Now playing** and select the group or one TV. You can pause, resume, restart, seek or mix while you prepare another scene. Group controls show channels shared by all members. Select one screen to change a track routed only there. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+For an audio playlist, use **Playlist** in **Now playing** to jump to a track. If screens have different track lists, choose one screen first. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene. If an older display cannot repeat a playlist, update the display or turn off **Repeat playlist**.
 
-Use the named buttons to trigger manual cues. With focus inside the mixer, press **Alt+1** through **Alt+9** for the first nine. **Duck music** lowers the music for speech. Use **Solo** to hear a single channel, or expand **Fades** to adjust a track’s fade times.
+You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Choose one screen to change a track routed only there. Expand **Group levels** to adjust several tracks of the same kind together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+
+Use the named buttons to trigger manual cues. With focus inside the mixer, press **Alt+1** through **Alt+9** for the first nine. **Duck music** lowers the music for speech. Use **Solo** to hear a single channel, or expand **Pan & fades** to adjust stereo position and fade times.
 
 **Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
 
-To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Master** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
+To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Scene volume** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
 
 ### Explore a map in a scene
 
@@ -204,6 +219,14 @@ Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** a
 On the desktop campaign computer, use **Scene** for visual layers and video framing and **Audio** for the [soundtrack](#build-a-soundtrack). Switching tabs keeps the same draft, undo history and screen selection. **Save scene** saves both the picture and the mix.
 
 Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
+
+The **Layers** list stays above the settings as you scroll. Select a frame on the canvas to bring its row into view. Use the eye and padlock on any row, including a video, to hide or lock that layer without changing selection.
+
+Use **Hide private** in **Add item** or **Swap item** to narrow your search. The host still checks the selected source before displaying it.
+
+- For **Image** and **Portrait**, zoom in and drag the focus rectangle in **Picture focus**. Arrow keys move the crop, Enter centres it and **Reset** restores the full picture.
+- For **Text**, **Handout** and **Turn order**, choose **Side panel**, **Bottom strip**, **Card** or **Full frame** under **Layout**. You can still move and resize the frame afterwards. **Public text** shows which words a handout includes.
+- A [turn board](encounters.md#turn-order-on-a-tv) added over a scene starts with a transparent background on the right, or at the bottom in portrait orientation. The current public name is highlighted. The inspector's turn controls save the encounter immediately and update every screen using it. Use **Stop live** first if editing the layout live.
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
 
@@ -246,8 +269,8 @@ Saving a private revision can leave the original on just one TV. If a **Live onl
 ### Run a session
 
 1. Open **Run session**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
-2. Choose a cue or use **Previous** and **Next**. This stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
-3. Check the note, prepare the picture and choose one TV or **All screens**. The other displays keep their pictures. Preview the exact destinations and choose **Show** when ready. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
+2. Choose a cue or use **Previous** and **Next** to stage it privately. The amber row marks the staged cue. Green monitor numbers show which TVs have confirmed each scene. Switching cues stops live editing, even when the next cue uses the same scene. Resolve any unsaved draft first. If a link is broken, choose **Repair** to edit the playlist or **Skip** to continue. **Find cue** filters the list without changing playback order.
+3. Choose one TV or **All screens** below the canvas. On small windows or with several TVs, use the destination menu. Select the preview icon beside a cue to stage and preview it in one step. Previewing the current cue keeps your edits. Check the destinations and choose **Show** when ready. The other displays keep their pictures. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
 4. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant. Once the scene is on screen, saving a new turn updates every screen showing that encounter. You can advance turns without reopening Scenes.
 
 If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.

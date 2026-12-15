@@ -99,4 +99,31 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   console.log(
     "Inspector sections fold independently, preserve edits and leave the canvas in place",
   );
+
+  await open(897, "template&limit", 600);
+  const layers = inspector.getByRole("group", { name: "Scene layers" });
+  const map = button("Map", layers);
+  const canvasMap = button("Choose map", canvas);
+  const mapInView = () =>
+    map.evaluate((row) => {
+      const bounds = row.getBoundingClientRect();
+      const stack = row.closest('[role="group"]').getBoundingClientRect();
+      return bounds.top >= stack.top - 1 && bounds.bottom <= stack.bottom + 1;
+    });
+  await map.waitFor();
+  assert.ok(await layers.evaluate((el) => el.scrollHeight > el.clientHeight));
+  assert.ok(await mapInView(), "The initial layer should be visible");
+  const stage = await canvas.boundingBox();
+  const stack = await layers.boundingBox();
+  await button("Align bottom", inspector).focus();
+  assert.deepEqual(await layers.boundingBox(), stack);
+  await button("Hidden 13", layers).click();
+  assert.ok(!(await mapInView()));
+  await canvasMap.focus();
+  assert.ok(await mapInView(), "Selecting on the canvas reveals the row");
+  assert.ok(await canvasMap.evaluate((el) => document.activeElement === el));
+  for (let n = 0; n < 6; n++) await button("Bring forward", inspector).click();
+  assert.ok(await mapInView(), "The selected layer follows a reorder");
+  assert.deepEqual(await canvas.boundingBox(), stage);
+  console.log("A full layer stack follows selection without moving the canvas");
 }

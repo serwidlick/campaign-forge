@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import {
+  sameTurn,
+  sceneTurn,
+  type TurnAction,
+} from "@/features/encounters/scene-turn";
 import type { FogWrite } from "@/features/map/fog-model";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
@@ -8,6 +13,7 @@ import { forgetCampaign, rememberCampaign } from "@/lib/recent";
 import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
+  RESERVED_ELEMENT_KEYS,
   extraOf,
   isConflictError,
   type CampaignMeta,
@@ -116,6 +122,11 @@ interface CampaignState {
   ) => Promise<{ element: Element; updated: number }>;
   /** Assign absent IDs only after an explicit request in the playlist editor. */
   saveBeatIds: (session: ElementSummary) => Promise<void>;
+  /** Change the source encounter even when it is not open in a pane. */
+  advanceEncounter: (
+    encounter: ElementSummary,
+    action: TurnAction,
+  ) => Promise<void>;
   /** Shorthand for saving the main column's element. */
   saveSelected: (patch: ElementPatch) => Promise<void>;
   /** Move an element to Recently deleted, where it can be restored. */
@@ -683,6 +694,100 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }));
       if (get().conflicts[id]) return;
       await writeShown(id);
+    },
+
+    async advanceEncounter(encounter, action) {
+      const { id } = encounter;
+      const campaign = get().campaign;
+      const stillOpen = () =>
+        campaign &&
+        get().campaign?.id === campaign.id &&
+        get().campaign?.path === campaign.path;
+      if (!campaign || !(await flushCampaignSaves()))
+        throw new Error("Resolve pending saves before changing the turn.");
+
+      let problem: Error | undefined;
+      const changed = new Error(
+        "The encounter changed. Check the latest turn before trying again.",
+      );
+      await queueWrite(id, async () => {
+        try {
+          if (!stillOpen()) throw changed;
+          const pane = shown(id);
+          const current = await storage.readElement(id);
+          // An unrelated file change can refresh every element summary.
+          const latest = get().elements.find((e) => e.id === id);
+          if (
+            !stillOpen() ||
+            !latest ||
+            (latest !== encounter && !sameTurn(latest, current)) ||
+            !current.version ||
+            !sameTurn(encounter, current) ||
+            (pane && pane.version !== current.version) ||
+            shown(id) !== pane ||
+            get().conflicts[id] ||
+            failedWrites.has(id) ||
+            editing.has(id)
+          )
+            throw changed;
+          const patch = sceneTurn(current, action);
+          if (!patch)
+            throw new Error(
+              "This turn is unavailable. Check the order in Encounters.",
+            );
+          // A shortcut must preserve even null fields and hand-written rows.
+          const fields = Object.entries(current).filter(
+            ([key]) => !RESERVED_ELEMENT_KEYS.has(key),
+          );
+          set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
+          const saved = await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body: current.body,
+            extra: { ...Object.fromEntries(fields), ...patch },
+            baseVersion: current.version,
+          });
+          if (
+            !stillOpen() ||
+            saved.id !== id ||
+            saved.type !== "encounter" ||
+            saved.status !== patch.status ||
+            saved.round !== patch.round ||
+            saved.turn !== patch.turn ||
+            !saved.version
+          )
+            throw new Error("Could not verify the saved turn.");
+          // Back can remount the encounter while the host is repainting a
+          // screen. Keep any edits made there and pause their queued save.
+          if (pane) for (const flush of editorFlushes) flush();
+          if (shown(id) !== pane || editing.has(id)) {
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+            throw new Error(
+              "Turn saved. Resolve the concurrent edit in Encounters.",
+            );
+          }
+          applySaved(saved, Object.keys(patch));
+          if (pane)
+            set((s) => ({
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            }));
+        } catch (error) {
+          // Keep the autosave queue usable after a failed shortcut.
+          const message = errorMessage(error);
+          problem =
+            error === changed || isConflictError(message)
+              ? changed
+              : new Error(message);
+        }
+      });
+      if (problem === changed && stillOpen())
+        await get().applyDiskChanges({
+          elementIds: [id],
+          listChanged: false,
+          campaignChanged: false,
+        });
+      if (problem) throw problem;
     },
 
     async saveBeatIds(session) {

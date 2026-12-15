@@ -1,11 +1,29 @@
 import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
-import type { Scene } from "./model";
+import type { Library, Scene } from "./model";
+import { channelLabel } from "./channel-label";
+import { activePlaylist } from "./media-model";
 import { audible, audioTracks, playbackOptions } from "./playback-routing";
 import { SceneDialog } from "./SceneDialog";
 
 type Props = { scene: Scene; targets: ScreenSummary[] };
+
+function PlaylistSummary({ scene }: { scene: Scene }) {
+  const queue = activePlaylist(scene);
+  if (!queue.length) return null;
+  return (
+    <p className="text-xs text-ink-300 wrap-anywhere">
+      <b>
+        {scene.audioMode === "repeatPlaylist"
+          ? "Repeating playlist"
+          : "Playlist"}
+      </b>
+      {" · "}
+      {queue.map((t) => t.name).join(" → ")}
+    </p>
+  );
+}
 
 export function RoutingSummary({
   scene,
@@ -18,12 +36,13 @@ export function RoutingSummary({
       {route.poster && (
         <p className="text-amber-200">First frame only · video sound off</p>
       )}
+      <PlaylistSummary scene={scene} />
       {targets.map((s) => {
         const tracks = audio.filter((t) => audible(route, t.id, s.target));
         return (
           <p key={s.target} className="break-words">
             <b>Screen {s.target}</b> ·{" "}
-            {tracks.map((t) => t.name).join(", ") || "No sound"}
+            {tracks.map((t) => channelLabel(scene, t)).join(", ") || "No sound"}
           </p>
         );
       })}
@@ -35,21 +54,21 @@ export function MediaDestinations({
   scene,
   targets,
   initial,
-  videoCodec,
+  library,
   close,
   review,
 }: Props & {
   initial: PlaybackRouting;
-  videoCodec?: string;
+  library: Library;
   close: () => void;
   review: (route: PlaybackRouting) => void;
 }) {
   const [route, setRoute] = useState(initial);
-  const { video, tracks, unavailable } = playbackOptions(
+  const { videos, tracks, unavailable } = playbackOptions(
     scene,
     targets,
     route,
-    videoCodec,
+    library,
   );
   function toggle(id: string, target: number) {
     const list = route.tracks[id] ?? targets.map((s) => s.target);
@@ -64,9 +83,13 @@ export function MediaDestinations({
         Check which screens receive each track. These choices stay with this
         selection while you prepare the next scene.
       </p>
-      {video && (
+      {!!videos.length && (
         <fieldset className="space-y-2">
-          <legend className="font-medium">Video · {video.name}</legend>
+          <legend className="font-medium break-words">
+            {videos.length === 1
+              ? "Video · " + videos[0]?.name
+              : "All videos · " + videos.length}
+          </legend>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -99,11 +122,12 @@ export function MediaDestinations({
           </select>
         </label>
       )}
+      {!route.audioTarget && <PlaylistSummary scene={scene} />}
       {!route.audioTarget &&
         tracks.map((t) => (
           <fieldset key={t.id} className="flex flex-wrap gap-x-4 gap-y-1">
             <legend className="mb-1 font-medium break-words">
-              {t.name} {t.manual ? "· manual" : ""}
+              {channelLabel(scene, t)} {t.manual ? "· manual" : ""}
             </legend>
             {targets.map((s) => (
               <label key={s.target} className="flex items-center gap-1 text-xs">

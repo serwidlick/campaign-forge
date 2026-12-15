@@ -1,7 +1,11 @@
 //! Turn the selected local streams into one private original. Screen playback
 //! still requires a separate cut through the normal preparation flow.
-use super::super::{encode::ffmpeg, ffmpeg_progress, prepared::MAX_DURATION};
-use super::{MAX_BYTES, Mode};
+use super::super::{
+    encode::{ffmpeg, video_encoder_threads},
+    ffmpeg_progress,
+    prepared::MAX_DURATION,
+};
+use super::{MAX_BYTES, Mode, Progress};
 use crate::storage::scenes::probe::{mp4_input, probe};
 use std::path::Path;
 use std::process::Stdio;
@@ -12,9 +16,12 @@ pub(super) fn convert(
     quality: u16,
     output: &Path,
     duration_hint: Option<u64>,
-    progress: &mut impl FnMut(u8) -> Result<(), String>,
+    progress: &mut impl FnMut(Progress) -> Result<(), String>,
 ) -> Result<(), String> {
-    progress(80)?;
+    progress(Progress::Converting {
+        processed_ms: 0,
+        duration_ms: duration_hint,
+    })?;
     let video = dir.join("video.bin");
     let audio = dir.join("audio.bin");
     // Progressive MP4 already contains the selected audio. Only the
@@ -35,7 +42,8 @@ pub(super) fn convert(
     // A service estimate only drives progress. The output probe enforces limits.
     let duration = input
         .duration_ms
-        .or(soundtrack.duration_ms)
+        .filter(|&ms| ms > 0)
+        .or(soundtrack.duration_ms.filter(|&ms| ms > 0))
         .or(duration_hint);
     let mut cmd = ffmpeg()?;
     cmd.args([
@@ -75,7 +83,7 @@ pub(super) fn convert(
         "-dn",
         "-fflags",
         "+bitexact",
-        "-threads",
+        "-threads:a",
         "2",
     ]);
     let extension = if matches!(mode, Mode::Audio) {
@@ -98,7 +106,7 @@ pub(super) fn convert(
         if input.h264_short_edge.is_some_and(|h| h <= quality) {
             cmd.args(["-c:v", "copy"]);
         } else {
-            cmd.arg("-vf")
+            cmd.arg("-threads:v").arg(video_encoder_threads().to_string()).arg("-vf")
                 .arg(format!("scale='if(lt(iw,ih),trunc(min(iw,{quality})/2)*2,-2)':'if(lt(iw,ih),-2,trunc(min(ih,{quality})/2)*2)'"))
                 .args([
                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
@@ -130,16 +138,20 @@ pub(super) fn convert(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Could not start FFmpeg on the campaign computer.")?;
-    let status = ffmpeg_progress::wait(
+    let status = ffmpeg_progress::wait_for_output(
         &mut child,
-        duration,
         ffmpeg_progress::ENCODE_TIMEOUT,
-        |percent| progress(80 + percent.div_ceil(11).min(9)),
+        |processed_ms| {
+            progress(Progress::Converting {
+                processed_ms,
+                duration_ms: duration,
+            })
+        },
     )?;
     if !status.success() {
         return Err("FFmpeg could not convert the selected streams. Check free space and FFmpeg support for H.264, AAC and MP3.".into());
     }
-    progress(89)?;
+    progress(Progress::Saving { percent: 0 })?;
     if output.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
         return Err(
             "The converted clip exceeds 2 GiB. Choose a lower quality or a shorter video.".into(),
@@ -152,7 +164,7 @@ pub(super) fn convert(
     if info.short_edge.is_some_and(|h| h > quality) {
         return Err("The converted video exceeds the selected resolution.".into());
     }
-    progress(90)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -208,14 +220,19 @@ mod tests {
             (Mode::Audio, 720, "sound.mp3", "MP3", None),
         ] {
             let file = dir.join(name);
-            let mut last = 0;
+            let mut last = None;
+            let mut position = 0;
             convert(dir, mode, quality, &file, None, &mut |p| {
-                assert!(p >= last);
-                last = p;
+                if let Progress::Converting { processed_ms, .. } = p {
+                    assert!(processed_ms >= position);
+                    position = processed_ms;
+                }
+                last = Some(p);
                 Ok(())
             })
             .unwrap();
-            assert_eq!(last, 90);
+            assert!(position > 0, "expected FFmpeg output time for {name}");
+            assert_eq!(last, Some(Progress::Saving { percent: 0 }));
             let clip = probe(&file, file.extension().unwrap().to_str().unwrap()).unwrap();
             assert_eq!(clip.codec, codec);
             assert_eq!(clip.short_edge, height);

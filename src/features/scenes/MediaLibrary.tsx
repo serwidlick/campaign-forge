@@ -12,11 +12,11 @@ import {
 } from "@/lib/tauri";
 
 import { MediaJobProgress } from "./MediaJobStatus";
+import { MediaFilePicker } from "./MediaFilePicker";
 import { useMediaComplete, useMediaWork } from "./media-jobs";
 import { ClipPreview } from "./ClipPreview";
-import { canUseCut, type TakeAction } from "./media-model";
+import { canPrepareClip, canUseCut, type TakeAction } from "./media-model";
 import { references, type Library, type Media, type Scene } from "./model";
-import { field } from "./scene-style";
 import { SceneDialog } from "./SceneDialog";
 import { useMediaImport } from "./use-media-import";
 import { YouTubeImport } from "./YouTubeImport";
@@ -150,6 +150,7 @@ function readPicture(file: File) {
 interface MediaActions {
   close: () => void;
   choose?: (id: string) => void;
+  initialClip?: string;
   picker?: TakeAction;
 }
 
@@ -163,6 +164,7 @@ export function MediaLibrary({
   close,
   choose,
   picker,
+  initialClip,
 }: MediaActions & {
   campaignId: string;
   library: Library;
@@ -181,6 +183,8 @@ export function MediaLibrary({
   const result = manage ? imports.result : undefined;
   const [selected, setSelected] = useState(() => {
     const work = useMediaWork.getState();
+    if (!work.active && initialClip && clips.some((c) => c.id === initialClip))
+      return initialClip;
     if (manage && work.campaignId === campaignId && work.preparation)
       return work.preparation.id;
     if (result?.selected) return result.selected;
@@ -189,12 +193,7 @@ export function MediaLibrary({
         clip.cuts?.some((cut) => canUseCut(clip, cut, picker.video)),
       );
       const source =
-        ready ??
-        clips.find(
-          (c) =>
-            c.status === "ready" &&
-            (picker.video ? c.extension === "mp4" : c.audioTracks !== 0),
-        );
+        ready ?? clips.find((c) => canPrepareClip(c, picker.video));
       if (source) return source.id;
     }
     return library.media[0]?.id ?? clips[0]?.id;
@@ -397,41 +396,18 @@ export function MediaLibrary({
                 </span>
               </div>
             )}
-            <select
-              aria-label={manage ? "Media file" : "Picture"}
-              value={selected ?? ""}
-              className={field}
-              onChange={(event) => {
+            <MediaFilePicker
+              files={[...library.media, ...clips]}
+              manage={manage}
+              selected={picture?.id ?? clip?.id}
+              select={(id) => {
                 if (manage) imports.clear();
-                setSelected(event.target.value);
+                setSelected(id);
                 setError("");
                 setDeleting("");
                 setDecoded(undefined);
               }}
-            >
-              {!picture && !clip && (
-                <option value="">
-                  {manage ? "Choose a file" : "Choose a picture"}
-                </option>
-              )}
-              {library.media.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} · {m.approved ? "Available" : "Private"}
-                </option>
-              ))}
-              {clips.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ·{" "}
-                  {c.status === "ready"
-                    ? c.cuts?.some((t) => t.approved && t.status === "ready")
-                      ? "Ready for scenes"
-                      : "Private"
-                    : c.status === "missing"
-                      ? "Missing"
-                      : "Changed"}
-                </option>
-              ))}
-            </select>
+            />
           </>
         )}
         {clip && !waiting && (

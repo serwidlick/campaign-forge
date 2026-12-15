@@ -12,7 +12,13 @@ import { formatBytes } from "@/features/documents/document-model";
 import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
 import type { Clip, Cut, Scene } from "./model";
-import { canUseCut, clock, cutLabel, type TakeAction } from "./media-model";
+import {
+  audioTrackCount,
+  canUseCut,
+  clock,
+  cutLabel,
+  type TakeAction,
+} from "./media-model";
 import {
   measurePreview,
   preparePlayback,
@@ -49,9 +55,7 @@ export function ClipPreparation({
   run,
   picker,
 }: Props) {
-  const audio =
-    clip.audioTracks ??
-    Number(clip.extension !== "mp4" || clip.codec.includes("AAC"));
+  const audio = audioTrackCount(clip);
   const previous = useMediaWork((s) =>
     s.campaignId === campaignId &&
     s.preparation?.id === clip.id &&

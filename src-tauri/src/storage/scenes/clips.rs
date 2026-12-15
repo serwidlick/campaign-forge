@@ -24,7 +24,7 @@ pub(crate) mod youtube;
 pub(crate) use encode::ffmpeg as test_ffmpeg;
 pub(crate) use prepared::{Checks, Stream, poster, resolve};
 #[cfg(all(test, desktop))]
-pub(crate) use tests::test_playback_clip;
+pub(crate) use tests::{test_playback_clip, test_video_clip};
 #[cfg(desktop)]
 mod encode;
 #[cfg(desktop)]
@@ -37,14 +37,14 @@ pub(crate) use encode::{prepare, prepare_with_progress};
 // Stop long jobs when the GM switches campaigns. During the final locked
 // publish, the caller already checks the campaign and polls progress directly.
 #[cfg(desktop)]
-fn campaign_progress(
+fn campaign_progress<P>(
     state: &AppState,
     campaign_id: &str,
     root: &Path,
-    progress: &mut dyn FnMut(u8) -> Result<(), String>,
-    percent: u8,
+    progress: &mut dyn FnMut(P) -> Result<(), String>,
+    update: P,
 ) -> Result<(), String> {
-    progress(percent)?;
+    progress(update)?;
     if desktop::campaign(state, campaign_id)? != root {
         return Err("The open campaign changed.".into());
     }

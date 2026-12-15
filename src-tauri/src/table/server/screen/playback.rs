@@ -1,7 +1,7 @@
 //! Only a reviewed Show may introduce a new source or audience. Receiver
 //! reports, playback commands and transfers never renew display permission.
 use super::*;
-use crate::storage::scenes::{Track, clips};
+use crate::storage::scenes::{AudioMode, Track, clips};
 use std::collections::BTreeMap;
 
 mod commands;
@@ -36,6 +36,10 @@ struct Capabilities {
     audio: bool,
     video: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    multi_video: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    audio_playlist: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_high40: bool,
@@ -50,6 +54,8 @@ impl Capabilities {
         Self {
             audio: self.audio && other.audio,
             video: self.video && other.video,
+            multi_video: self.multi_video && other.multi_video,
+            audio_playlist: self.audio_playlist && other.audio_playlist,
             avc_main31: self.avc_main31 && other.avc_main31,
             avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,
@@ -64,6 +70,34 @@ impl Capabilities {
                 r#"video/mp4; codecs="avc1.640028""# => self.avc_high40,
                 _ => false,
             }
+    }
+
+    // Check both the proposed Show and subsequent receiver polls. An older
+    // page can decode a film but only positions its first visual channel.
+    fn check_voices(self, voices: &[Voice]) -> Result<(), &'static str> {
+        let mut video = false;
+        for voice in voices {
+            if voice.visual {
+                if !self.supports_video(&voice.stream.mime) {
+                    return Err(
+                        "needs a still poster. Review the first frame or choose another display.",
+                    );
+                }
+                if video && !self.multi_video {
+                    return Err(
+                        "needs a newer player for multiple videos. Reload the screen or use first frames only.",
+                    );
+                }
+                video = true;
+            } else if !self.audio {
+                return Err("cannot play this audio. Choose another sound destination.");
+            } else if !self.audio_playlist && voice.playlist.is_some_and(|p| p.repeat) {
+                return Err(
+                    "needs a newer player to repeat a playlist. Reload the screen or play the playlist once.",
+                );
+            }
+        }
+        Ok(())
     }
 }
 
@@ -86,11 +120,17 @@ fn a_receiver_must_advertise_the_requested_avc_profile() {
     assert!(!caps.supports_video(main));
     let new_probe = Capabilities {
         audio: true,
+        multi_video: true,
+        audio_playlist: true,
         avc_main31: true,
         ..Default::default()
     };
     let common = caps.common(new_probe);
     assert!(common.audio);
+    assert!(!common.multi_video);
+    assert!(!common.audio_playlist);
+    assert_eq!(json!(new_probe)["audioPlaylist"], true);
+    assert_eq!(json!(new_probe)["multiVideo"], true);
     assert!(!common.supports_video(baseline));
     assert!(!common.supports_video(main));
     let mut caps: Capabilities =
@@ -381,6 +421,13 @@ impl Playback {
     }
 }
 
+/// All routed copies share the full timeline, including silent slots.
+#[derive(Clone, Copy)]
+struct Playlist {
+    duration_ms: u64,
+    repeat: bool,
+}
+
 pub(super) struct Plan {
     voices: Vec<Voice>,
     routing: Routing,
@@ -398,6 +445,9 @@ impl Plan {
         };
         scenes::validate(scene)?;
         let mut voices = vec![];
+        let mode = scene.audio_mode.unwrap_or_default();
+        let mut queued = vec![];
+        let mut duration_ms = 0;
         for t in &scene.tracks {
             if t.video.as_ref().is_some_and(|v| v.hidden) {
                 continue;
@@ -406,12 +456,36 @@ impl Plan {
                 if route.poster {
                     continue;
                 }
-                voices.push(Voice::resolve(state, t, true)?);
+                voices.push(Voice::resolve(state, t.clone(), true)?);
                 if !video.audio {
                     continue;
                 }
             }
-            voices.push(Voice::resolve(state, t, false)?);
+            // Resolve against the whole scene before for_slot filters out
+            // other speakers. A muted channel still occupies its slot.
+            let mut track = t.clone();
+            if mode != AudioMode::Together
+                && !track.manual
+                && matches!(track.kind.as_str(), "music" | "ambience" | "dialogue")
+            {
+                track.delay_ms += duration_ms;
+                track.r#loop = false;
+                track.loop_start_ms = None;
+                track.loop_end_ms = None;
+                track.continue_on_show = None;
+                let voice = Voice::resolve(state, track, false)?;
+                duration_ms = voice.track.delay_ms + voice.stream.duration_ms;
+                queued.push(voices.len());
+                voices.push(voice);
+            } else {
+                voices.push(Voice::resolve(state, track, false)?);
+            }
+        }
+        for i in queued {
+            voices[i].playlist = Some(Playlist {
+                duration_ms,
+                repeat: mode == AudioMode::RepeatPlaylist,
+            });
         }
         if voices.is_empty() {
             return Ok(None);
@@ -464,20 +538,8 @@ impl Plan {
             if now.duration_since(s.last_seen) >= LEASE {
                 return Err(format!("Reconnect Screen {} before showing media.", i + 1));
             }
-            for v in self.for_slot(i) {
-                if v.visual && !caps.supports_video(&v.stream.mime) {
-                    return Err(format!(
-                        "Screen {} needs a still poster. Review the first frame or choose another display.",
-                        i + 1
-                    ));
-                }
-                if !v.visual && !caps.audio {
-                    return Err(format!(
-                        "Screen {} cannot play this audio. Choose another sound destination.",
-                        i + 1
-                    ));
-                }
-            }
+            caps.check_voices(&self.for_slot(i))
+                .map_err(|reason| format!("Screen {} {reason}", i + 1))?;
         }
         Ok(())
     }

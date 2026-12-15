@@ -1,8 +1,7 @@
-import { AudioLines, Layers, Redo2, Save, Undo2 } from "lucide-react";
+import { AudioLines, Layers, Radio, Redo2, Save, Undo2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { Button } from "@/components/Button";
-import { SceneMode } from "./SceneOutput";
-import { choice, icon } from "./scene-style";
+import { choice, icon, title } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 
 type Editor = ReturnType<typeof useScenes>;
@@ -85,11 +84,15 @@ export function WorkspaceTabs({
 
 export function SceneHeader({
   editor,
+  live,
+  running,
   compact,
   workspace,
   canSave,
 }: {
   editor: Editor;
+  live: boolean;
+  running: boolean;
   compact: boolean;
   workspace?: Workspace;
   canSave: boolean;
@@ -103,7 +106,15 @@ export function SceneHeader({
       }
     >
       <div className="flex w-16 shrink-0 items-center">
-        <SceneMode />
+        {live ? (
+          <span className="flex items-center gap-1 rounded bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-200">
+            <Radio size={14} /> Live
+          </span>
+        ) : (
+          <span className={title + (running ? " text-ember-300!" : "")}>
+            {running ? "Staged" : "Prepare"}
+          </span>
+        )}
       </div>
       <input
         aria-label="Scene name · GM only"

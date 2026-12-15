@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentPropsWithRef } from "react";
 
 type Variant = "primary" | "ghost" | "danger";
 
@@ -10,7 +10,7 @@ const VARIANTS: Record<Variant, string> = {
     "bg-transparent text-red-300 hover:bg-red-500/10 disabled:text-ink-600",
 };
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: Variant;
   size?: "sm" | "md";
 }

@@ -2,24 +2,44 @@ import {
   AudioLines,
   Bell,
   Film,
+  Headphones,
+  ListMusic,
+  Lock,
   Mic,
   Music2,
-  Plus,
   Repeat2,
+  Square,
   Volume2,
   VolumeX,
   Waves,
 } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/Button";
+import { AudioPlayback, PlaylistPosition } from "./AudioPlayback";
 import { InspectorSection } from "./InspectorSection";
-import { clock, kinds, trackCut, withTrack } from "./media-model";
-import { Audition, MediaPreview } from "./MediaPreview";
-import { maxTracks, type Scene, type SceneTrack } from "./model";
+import { channelLabel } from "./channel-label";
+import {
+  clock,
+  kinds,
+  playlistTracks,
+  trackCut,
+  withTrack,
+} from "./media-model";
+import { AuditionButton, MediaPreview } from "./MediaPreview";
+import { useAudition } from "./use-audition";
+import { maxTracks, visibleVideos, type Scene, type SceneTrack } from "./model";
+import { audioTracks } from "./playback-routing";
 import { SaveMix } from "./SaveMix";
 import { icon, title } from "./scene-style";
 import { MixerRange, Seconds } from "./track-controls";
 import { TrackInspector, type TrackProps } from "./TrackInspector";
+import { AvailableTracks, type AudioKind } from "./TrackPicker";
 
 const channels = {
   music: [Music2, "bg-ember-500/15 text-ember-300"],
@@ -33,21 +53,32 @@ function Channel({
   editor,
   track,
   inspect,
+  preview,
+  playlist,
 }: {
+  preview: ReturnType<typeof useAudition>;
   editor: TrackProps["editor"];
   track: SceneTrack;
   inspect: () => void;
+  playlist?: SceneTrack[];
 }) {
   const { scene, library, patch, endBurst } = editor;
   const selected = track === editor.track;
   const cut = trackCut(track, library);
+  const position = (playlist?.indexOf(track) ?? -1) + 1;
   const [Glyph, colour] = channels[track.kind];
   const status = track.video?.hidden
     ? "Hidden"
     : track.video && !track.video.audio
       ? "Silent"
       : null;
-  const muteLabel = (track.muted ? "Unmute " : "Mute ") + track.name;
+  const name = channelLabel(scene, track);
+  const muteLabel = (track.muted ? "Unmute " : "Mute ") + name;
+  const playing = preview.playing?.trackId === track.id;
+  const auditionLabel =
+    (playing ? "Stop audition · " : "Audition track · ") +
+    name +
+    " · this device";
   const trigger =
     track.kind === "effect"
       ? "Soundboard"
@@ -57,35 +88,65 @@ function Channel({
   return (
     <div
       className={
-        "flex min-w-0 items-center gap-2 rounded-lg border px-2 py-2 @min-[30rem]/mixer:gap-4 @min-[30rem]/mixer:p-3 " +
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border p-2 @min-[30rem]/mixer:gap-x-3 @min-[30rem]/mixer:px-3 " +
         (selected
           ? "border-ember-400/70 bg-ember-500/10"
           : "border-ink-800 bg-ink-900 hover:border-ink-600")
       }
     >
+      {playlist && position > 0 && (
+        <PlaylistPosition
+          editor={editor}
+          track={track}
+          position={position}
+          total={playlist.length}
+        />
+      )}
+      {!status && (
+        <button
+          type="button"
+          aria-label={auditionLabel}
+          aria-pressed={playing}
+          title={
+            track.muted
+              ? "Unmute to audition this track"
+              : !cut
+                ? "Check the playback copy in Media"
+                : auditionLabel
+          }
+          disabled={!preview.available || !cut || track.muted}
+          onClick={() => (playing ? preview.stop() : preview.start(track))}
+          className={
+            icon +
+            " size-8 border border-ink-700 aria-pressed:border-ember-400/60"
+          }
+        >
+          {playing ? <Square size={14} /> : <Headphones size={15} />}
+        </button>
+      )}
       <button
         type="button"
         aria-pressed={selected}
-        aria-label={track.name}
+        aria-label={name}
         onClick={inspect}
         className="flex min-w-0 flex-1 items-center gap-2 rounded text-left"
       >
-        <span
-          className={
-            "hidden size-9 shrink-0 items-center justify-center rounded-md @min-[24rem]/mixer:flex " +
-            colour
-          }
-        >
-          <Glyph size={17} />
-        </span>
-        <span className="min-w-0 space-y-0.5">
+        {!position && (
           <span
-            className="block truncate text-sm font-medium"
-            title={track.name}
+            className={
+              "hidden size-8 shrink-0 items-center justify-center rounded-md @min-[32rem]/mixer:flex " +
+              colour
+            }
           >
-            {track.name}
+            <Glyph size={17} />
+          </span>
+        )}
+        <span className="min-w-0 space-y-0.5">
+          <span className="block truncate text-sm font-medium" title={name}>
+            {name}
           </span>
           <span className="flex flex-wrap items-center gap-x-1 text-[11px] text-ink-300">
+            {track.video?.locked && <Lock size={11} aria-label="Locked" />}
             {track.video ? "Video sound" : kinds[track.kind]}
             {cut ? (
               <span className="tabular-nums">
@@ -94,23 +155,28 @@ function Channel({
             ) : (
               <span className="text-amber-200">· Check copy</span>
             )}
+            {position > 0 && track.muted && (
+              <span className="text-amber-200">· Muted, time reserved</span>
+            )}
+            {!status && !position && (
+              <>
+                <span>· {trigger}</span>
+                {track.loop && <Repeat2 size={13} aria-label="Loop" />}
+              </>
+            )}
           </span>
         </span>
       </button>
-      <span className="hidden w-23 shrink-0 items-center gap-1 text-ink-300 @min-[32rem]/mixer:flex">
-        {track.loop && <Repeat2 size={13} aria-label="Loop" />}
-        {trigger}
-      </span>
       {status ? (
         <span className="text-ink-300">{status}</span>
       ) : (
         <fieldset
           disabled={track.video?.locked}
-          className="flex w-[46%] min-w-0 max-w-64 items-center gap-1 disabled:opacity-60"
+          className="flex w-full min-w-0 items-center gap-1 disabled:opacity-60 @min-[24rem]/mixer:w-[44%] @min-[24rem]/mixer:max-w-72"
         >
           <div className="min-w-0 flex-1">
             <MixerRange
-              label={"Level · " + track.name}
+              label={"Level · " + name}
               hideLabel
               value={track.level}
               change={(level) =>
@@ -124,7 +190,7 @@ function Channel({
             aria-label={muteLabel}
             aria-pressed={track.muted}
             title={muteLabel}
-            className={icon}
+            className={icon + " size-8"}
             onClick={() =>
               patch(withTrack(scene, { ...track, muted: !track.muted }))
             }
@@ -133,60 +199,6 @@ function Channel({
           </button>
         </fieldset>
       )}
-    </div>
-  );
-}
-
-function MixSettings({ editor }: Pick<TrackProps, "editor">) {
-  const { scene, patch, endBurst } = editor;
-  const tracks = scene.tracks ?? [];
-  return (
-    <div className="space-y-2 border-t border-ink-800 pt-3">
-      <MixerRange
-        label="Master"
-        value={scene.master ?? 1}
-        change={(master) => patch({ master }, "master")}
-        finish={endBurst}
-      />
-      <InspectorSection
-        label="Mix settings"
-        value={scene.crossfadeMs ? scene.crossfadeMs / 1000 + "s fade" : "Cut"}
-      >
-        <Seconds
-          label="Crossfade"
-          ms={scene.crossfadeMs ?? 0}
-          change={(crossfadeMs) => patch({ crossfadeMs }, "crossfade")}
-          finish={endBurst}
-        />
-        {(["music", "ambience", "dialogue", "effect"] as const).map((kind) => {
-          const group = tracks.filter((t) => t.kind === kind);
-          if (group.length < 2) return null;
-          const peak = Math.max(...group.map((t) => t.level));
-          return (
-            <MixerRange
-              key={kind}
-              label={kinds[kind]}
-              value={peak}
-              finish={endBurst}
-              change={(value) =>
-                patch(
-                  {
-                    tracks: tracks.map((t) =>
-                      t.kind === kind
-                        ? {
-                            ...t,
-                            level: peak ? value * (t.level / peak) : value,
-                          }
-                        : t,
-                    ),
-                  },
-                  "group-" + kind,
-                )
-              }
-            />
-          );
-        })}
-      </InspectorSection>
     </div>
   );
 }
@@ -228,101 +240,175 @@ export function AudioWorkspace(
   props: TrackProps & {
     inspector: RefObject<HTMLElement | null>;
     open: (s: Scene) => void;
-    media: () => void;
-    editVideo: () => void;
+    add: (track: SceneTrack) => void;
+    media: (kind: AudioKind, initialClip?: string) => void;
+    editVideo: (id: string) => void;
   },
 ) {
-  const { editor, pick, open, media, editVideo, inspector } = props;
-  const { scene, library, track, offline } = editor;
+  const { editor, add, replace, open, media, editVideo, inspector } = props;
+  const sidebar = useRef<HTMLElement>(null);
+  const { scene, library, track, offline, patch, endBurst } = editor;
+  const preview = useAudition(scene, library, offline);
   const tracks = scene.tracks ?? [];
-  const video = tracks.find((t) => t.video && !t.video.hidden);
-  const hasPoster = video && trackCut(video, library);
+  const mode = library.audioPlaylist
+    ? (scene.audioMode ?? "together")
+    : "together";
+  const eligible = playlistTracks(scene);
+  const playlist = mode === "together" ? undefined : eligible;
+  const videos = visibleVideos(scene);
+  const poster = videos.find((t) => t.id === track?.id) ?? videos.at(-1);
+  useLayoutEffect(() => {
+    inspector.current?.scrollTo({ top: 0 });
+  }, [inspector, track?.id]);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto text-xs @min-[56rem]:flex-row @min-[56rem]:overflow-hidden">
-      <div className="@container/mixer flex min-w-0 flex-none flex-col gap-4 p-3 @min-[56rem]:flex-1 @min-[56rem]:overflow-auto @min-[70rem]:p-5">
+    <div className="relative grid min-h-0 min-w-0 flex-1 auto-rows-max grid-cols-[minmax(0,1fr)] content-start overflow-auto text-xs @min-[56rem]:grid-rows-[auto_minmax(0,1fr)] @min-[56rem]:overflow-hidden">
+      <div className="@container/mixer sticky top-0 z-10 space-y-3 border-b border-ink-800 bg-ink-950 p-3 @min-[70rem]:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="mr-auto flex items-center gap-2 text-sm font-semibold @max-[25rem]/mixer:sr-only">
-            <AudioLines size={17} className="text-ember-300" />
-            Scene mix
-          </h2>
-          {!offline && <Audition scene={scene} library={library} />}
-          <Button
-            size="sm"
-            disabled={offline || tracks.length >= maxTracks}
-            onClick={() => pick(false)}
+          <h2
+            className={
+              "mr-auto flex items-center gap-2 text-sm font-semibold" +
+              (tracks.length ? " @max-[27rem]/mixer:sr-only" : "")
+            }
           >
-            <Plus size={14} />
-            Add track
-          </Button>
+            <AudioLines size={17} className="text-ember-300" />
+            Scene setup
+            <span className="hidden text-xs font-normal text-ink-300 @min-[34rem]/mixer:inline">
+              {tracks.length}/{maxTracks} tracks
+            </span>
+          </h2>
+          {!offline && <AuditionButton preview={preview} />}
+          {tracks.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto border border-ink-700 @min-[56rem]/scenes:hidden"
+              onClick={() =>
+                sidebar.current?.scrollIntoView({ block: "start" })
+              }
+            >
+              <ListMusic size={14} /> Tracks
+            </Button>
+          )}
         </div>
+        {audioTracks(scene, false).length > 0 && (
+          <fieldset
+            disabled={offline}
+            className="flex min-w-0 flex-col gap-1 disabled:opacity-60 @min-[32rem]/mixer:flex-row @min-[32rem]/mixer:items-center @min-[32rem]/mixer:gap-4"
+          >
+            <span className="shrink-0 text-ink-300">
+              Use Now playing for live levels.
+            </span>
+            <div className="min-w-0 @min-[32rem]/mixer:ml-auto @min-[32rem]/mixer:max-w-80 @min-[32rem]/mixer:flex-1">
+              <MixerRange
+                label="Scene volume"
+                value={scene.master ?? 1}
+                change={(master) => patch({ master }, "master")}
+                finish={endBurst}
+              />
+            </div>
+          </fieldset>
+        )}
+      </div>
+      <div className="@container/mixer flex min-w-0 flex-col gap-3 p-3 @min-[56rem]:overflow-auto @min-[70rem]:px-5">
         {tracks.length > 0 ? (
           <fieldset
             disabled={offline}
             className="min-w-0 space-y-3 disabled:opacity-60"
           >
-            <div className="flex items-center justify-between gap-2 text-ink-300">
-              <span>
-                Tracks · {tracks.length} / {maxTracks}
-              </span>
-              <span>Draft levels</span>
-            </div>
+            {library.audioPlaylist && (eligible.length > 0 || playlist) && (
+              <AudioPlayback
+                mode={mode}
+                count={eligible.length}
+                patch={patch}
+              />
+            )}
             <div className="space-y-2">
               {tracks.map((t) => (
                 <Channel
                   key={t.id}
                   track={t}
                   editor={editor}
+                  preview={preview}
+                  playlist={playlist}
                   inspect={() => {
                     editor.selectTrack(t.id);
+                    inspector.current?.scrollTo({ top: 0 });
                     inspector.current?.scrollIntoView({ block: "nearest" });
                   }}
                 />
               ))}
             </div>
-            <MixSettings editor={editor} />
+            <InspectorSection
+              label="Crossfade"
+              value={
+                scene.crossfadeMs ? scene.crossfadeMs / 1000 + "s fade" : "Cut"
+              }
+            >
+              <Seconds
+                label="Crossfade"
+                ms={scene.crossfadeMs ?? 0}
+                change={(crossfadeMs) => patch({ crossfadeMs }, "crossfade")}
+                finish={endBurst}
+              />
+            </InspectorSection>
           </fieldset>
         ) : (
-          <div className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+          <div className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-2 py-3 text-center @min-[56rem]:py-8">
             <Music2 size={26} className="text-ink-400" />
             <h3 className="font-semibold text-sm">No tracks in this scene</h3>
             <p className="text-ink-300">
-              Add music, ambience, dialogue or effects from Media. Video
-              soundtracks appear here automatically.
+              Choose a recording from Available tracks. Video soundtracks appear
+              here automatically.
             </p>
-            <Button
-              variant="ghost"
-              className="border border-ink-700"
-              size="sm"
-              disabled={offline}
-              onClick={media}
-            >
-              Open Media
-            </Button>
           </div>
         )}
         <SaveMix editor={editor} open={open} />
       </div>
-      {track && (
-        <aside
-          ref={inspector}
-          aria-label="Track inspector"
-          className="w-full min-w-0 shrink-0 border-t border-ink-800 bg-ink-900 @min-[56rem]:w-56 @min-[56rem]:overflow-auto @min-[56rem]:border-t-0 @min-[56rem]:border-l @min-[56rem]:[scrollbar-gutter:stable] @min-[70rem]:w-64"
-        >
-          <div className="space-y-3 p-3">
-            {hasPoster && !offline && (
-              <VideoShortcut editor={editor} editVideo={editVideo} />
-            )}
-            <div className={title}>Track settings</div>
-          </div>
-          <TrackInspector
-            key={track.id}
-            track={track}
-            editor={editor}
-            pick={pick}
-            editVideo={editVideo}
-          />
-        </aside>
-      )}
+      <aside
+        ref={sidebar}
+        aria-label="Audio tools"
+        className={
+          "grid min-h-0 min-w-0 scroll-mt-32 grid-cols-[minmax(0,1fr)] border-t border-ink-800 bg-ink-900 @min-[56rem]:col-start-2 @min-[56rem]:row-span-2 @min-[56rem]:row-start-1 @min-[56rem]:w-70 @min-[56rem]:overflow-auto @min-[56rem]:border-t-0 @min-[56rem]:border-l @min-[70rem]:w-76 " +
+          (track
+            ? "@min-[56rem]:grid-rows-[minmax(14rem,42%)_minmax(10rem,1fr)]"
+            : "@min-[56rem]:grid-rows-[minmax(14rem,1fr)]")
+        }
+      >
+        <AvailableTracks
+          key={scene.id}
+          library={library}
+          playlist={!!playlist}
+          disabled={offline || editor.loading || editor.pending}
+          full={tracks.length >= maxTracks}
+          choose={add}
+          media={media}
+        />
+        {track && (
+          <section
+            ref={inspector}
+            aria-label="Track inspector"
+            className="min-h-0 min-w-0 scroll-mt-32 border-t border-ink-700 @min-[56rem]:scroll-mt-0 @min-[56rem]:overflow-auto @min-[56rem]:[scrollbar-gutter:stable]"
+          >
+            <div className="space-y-3 p-3">
+              {poster && !offline && (
+                <VideoShortcut
+                  editor={editor}
+                  editVideo={() => editVideo(poster.id)}
+                />
+              )}
+              <div className={title}>Track settings</div>
+            </div>
+            <TrackInspector
+              key={track.id}
+              track={track}
+              editor={editor}
+              playlist={playlist}
+              replace={replace}
+              editVideo={() => editVideo(track.id)}
+            />
+          </section>
+        )}
+      </aside>
     </div>
   );
 }

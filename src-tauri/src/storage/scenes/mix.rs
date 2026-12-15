@@ -2,6 +2,15 @@
 //! properties of a Show and are never saved with the campaign.
 use super::*;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioMode {
+    #[default]
+    Together,
+    Playlist,
+    RepeatPlaylist,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
@@ -44,12 +53,14 @@ pub struct Video {
 }
 
 impl Scene {
-    pub(crate) fn video(&self) -> Option<&Video> {
+    /// Back to front, in the same order as the receiver's playback manifest.
+    pub(crate) fn visible_videos(&self) -> impl Iterator<Item = (&Track, &Video)> {
         self.tracks
             .iter()
-            .find_map(|t| t.video.as_ref())
-            .filter(|v| !v.hidden)
+            .filter_map(|track| track.video.as_ref().map(|video| (track, video)))
+            .filter(|(_, video)| !video.hidden)
     }
+
     pub(crate) fn has_media(&self) -> bool {
         self.tracks
             .iter()
@@ -59,7 +70,10 @@ impl Scene {
 
 pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
     if scene.version < 3
-        && (!scene.tracks.is_empty() || scene.master.is_some() || scene.crossfade_ms.is_some())
+        && (!scene.tracks.is_empty()
+            || scene.audio_mode.is_some()
+            || scene.master.is_some()
+            || scene.crossfade_ms.is_some())
     {
         return Err("Audio and video need scene version 3.".into());
     }
@@ -73,7 +87,6 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
         );
     }
     let mut ids: HashSet<_> = scene.items.iter().map(|item| &item.id).collect();
-    let mut video = false;
     for t in &scene.tracks {
         check_id(&t.id)?;
         check_id(&t.clip_id)?;
@@ -97,8 +110,7 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
         }
         if let Some(v) = &t.video {
             let [x, y, w, h] = v.rect;
-            if video
-                || !matches!(v.end.as_str(), "hold" | "poster" | "blank")
+            if !matches!(v.end.as_str(), "hold" | "poster" | "blank")
                 || !matches!(v.fit.as_str(), "contain" | "cover")
                 || !(0.5..=2.).contains(&v.rate)
                 || v.rect.iter().any(|n| !(0.0..=1.).contains(n))
@@ -107,9 +119,8 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
                 || x + w > 1. + 1e-9
                 || y + h > 1. + 1e-9
             {
-                return Err("Use one video inside the canvas at 0.5× to 2× speed.".into());
+                return Err("Keep each video inside the canvas at 0.5× to 2× speed.".into());
             }
-            video = true;
         }
     }
     Ok(())
@@ -124,12 +135,12 @@ pub(super) fn preserve_tracks(
     if scene.version < 3 {
         return;
     }
-    for key in ["tracks", "master", "crossfadeMs"] {
-        let remove = match key {
-            "tracks" => scene.tracks.is_empty(),
-            "master" => scene.master.is_none(),
-            _ => scene.crossfade_ms.is_none(),
-        };
+    for (key, remove) in [
+        ("tracks", scene.tracks.is_empty()),
+        ("audioMode", scene.audio_mode.is_none()),
+        ("master", scene.master.is_none()),
+        ("crossfadeMs", scene.crossfade_ms.is_none()),
+    ] {
         if remove && let Some(map) = header.as_mapping_mut() {
             map.remove(key);
         }

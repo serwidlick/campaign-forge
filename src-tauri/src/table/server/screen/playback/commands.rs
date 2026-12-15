@@ -149,7 +149,11 @@ impl Program {
             Duck => self.duck = control.flag()?,
             Group => {
                 let kind = key.ok_or(STALE)?;
-                if !self.voices.iter().any(|v| v.track.kind == kind) {
+                if !self
+                    .voices
+                    .iter()
+                    .any(|v| !v.visual && v.track.kind == kind)
+                {
                     return Err(STALE.into());
                 }
                 self.groups.insert(kind.to_owned(), control.level()?);
@@ -204,7 +208,7 @@ impl Program {
                 for v in self
                     .voices
                     .iter_mut()
-                    .filter(|v| Some(v.track.id.as_str()) == key)
+                    .filter(|v| !v.visual && Some(v.track.id.as_str()) == key)
                 {
                     found = true;
                     match control.op {

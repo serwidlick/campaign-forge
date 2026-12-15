@@ -16,13 +16,17 @@ export function SceneDialog({
   wide?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("scene-audition"));
     const node = dialog.current!;
     node.showModal();
-    node
-      .querySelector<HTMLInputElement>("[data-scene-focus]")
-      ?.focus({ preventScroll: true });
+    // The first button can be Stop all audio or Blank all. A second Enter
+    // after opening the dialog should never send an emergency command.
+    const focus =
+      node.querySelector<HTMLElement>("[data-scene-focus]") ??
+      closeButton.current;
+    focus?.focus({ preventScroll: true });
     return () => node.close();
   }, []);
   return (
@@ -43,6 +47,7 @@ export function SceneDialog({
         <h2 className="text-base font-semibold text-ink-100">{title}</h2>
         {emergency}
         <button
+          ref={closeButton}
           aria-label="Close"
           type="button"
           onClick={close}

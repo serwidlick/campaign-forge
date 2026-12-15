@@ -469,6 +469,8 @@ export interface Playback {
   interrupted: boolean;
   positionMs: number;
   seekMaxMs: number;
+  playlistDurationMs?: number;
+  repeatPlaylist?: boolean;
   master: number;
   duck: boolean;
   controller: string | null;
@@ -479,6 +481,9 @@ export interface Playback {
     cutId: string;
     kind: string;
     name: string;
+    /** A visible video can have no audio channel on this particular screen. */
+    hasAudio?: boolean;
+    playlistStartMs?: number;
     level: number;
     pan: number;
     muted: boolean;
@@ -542,6 +547,8 @@ export interface ScreenSummary {
     video: boolean;
     avcMain31?: boolean;
     avcHigh40?: boolean;
+    multiVideo?: boolean;
+    audioPlaylist?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };

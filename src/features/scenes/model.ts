@@ -42,6 +42,7 @@ export interface Scene {
   items: SceneItem[];
   notes: string;
   tracks?: SceneTrack[];
+  audioMode?: "together" | "playlist" | "repeatPlaylist";
   master?: number;
   crossfadeMs?: number;
   revision?: string | null;
@@ -123,6 +124,8 @@ export interface Library {
   warnings?: string[];
   sceneVersion?: number;
   mapAnnotationsV1?: boolean;
+  multiVideo?: boolean;
+  audioPlaylist?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -527,6 +530,7 @@ export function previewRevision(scene: Scene, library: Library) {
   return JSON.stringify([
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
+    scene.audioMode ?? "together",
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
       const clip = library.clips?.find((c) => c.id === track.clipId);
@@ -588,6 +592,7 @@ function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
 
 export function sameMix(a: Scene, b: Scene) {
   if (
+    (a.audioMode ?? "together") !== (b.audioMode ?? "together") ||
     (a.master ?? 1) !== (b.master ?? 1) ||
     (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
   )
@@ -628,8 +633,14 @@ export function sameMix(a: Scene, b: Scene) {
   );
 }
 
-export function visibleVideo(scene: Scene) {
-  return scene.tracks?.find((t) => t.video && !t.video.hidden);
+export function videoTracks(scene: Scene) {
+  return (scene.tracks ?? []).filter(
+    (t): t is SceneTrack & { video: VideoSettings } => !!t.video,
+  );
+}
+
+export function visibleVideos(scene: Scene) {
+  return videoTracks(scene).filter((t) => !t.video.hidden);
 }
 
 // Notes, layer locks, names and invisible items never trigger a live render.
@@ -637,14 +648,20 @@ export function samePicture(a: Scene, b: Scene) {
   if (a === b) return true;
   if (!sameCanvas(a, b)) return false;
   if (a.tracks !== b.tracks) {
-    const videoA = visibleVideo(a);
-    const videoB = visibleVideo(b);
-    if (
-      videoA?.clipId !== videoB?.clipId ||
-      videoA?.cutId !== videoB?.cutId ||
-      !sameVideo(videoA?.video, videoB?.video)
-    )
-      return false;
+    const videos = visibleVideos(b);
+    let index = 0;
+    for (const track of a.tracks ?? []) {
+      if (!track.video || track.video.hidden) continue;
+      const other = videos[index++];
+      if (
+        !other ||
+        track.clipId !== other.clipId ||
+        track.cutId !== other.cutId ||
+        !sameVideo(track.video, other.video)
+      )
+        return false;
+    }
+    if (index !== videos.length) return false;
   }
   const visible = b.items.filter((item) => !item.hidden);
   let index = 0;
@@ -719,6 +736,7 @@ export function edit(
       version:
         draft.scene.version >= 3 ||
         patch.tracks ||
+        patch.audioMode != null ||
         patch.master != null ||
         patch.crossfadeMs != null
           ? 3

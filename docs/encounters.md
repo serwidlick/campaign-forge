@@ -43,6 +43,10 @@ An encounter is private until you share it. Seated players can then see the name
 3. Share the encounter with **Everyone at the table**. Each linked character or creature also needs a page shared with everyone. A one-off combatant needs no linked page. Hidden or restricted rows stay off the TV.
 4. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
 
+The board fits the available frame. Its numbers count only the displayed names. **NOW** marks the current public turn in gold. When an unlisted combatant acts, the names stay in place with no highlight. The round, initiative values, conditions and GM controls stay off the TV.
+
+Select the board in **Scenes** to **Start encounter**, move to the **Next turn** or go back one turn. These controls save the encounter immediately and update every screen using it, even while preparing a different scene. They follow the full encounter order and skip downed combatants. Scene Undo affects the layout only. During **Edit live**, choose **Stop live** before advancing turns. The scene stays on screen.
+
 Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
 
 The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page.

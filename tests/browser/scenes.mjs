@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
+import { checkSceneQueue } from "./scene-queue.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
+import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneMedia } from "./scene-media.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
@@ -16,7 +18,9 @@ const modules = {
   "@/lib/tauri": `export { canManageMedia, pickSceneMedia, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
-   readElement:async id=>structuredClone(window.sessionFile),onFilesChanged:async callback=>{
+   readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
+   saveElement:async input=>window.saveEncounter(input),
+   onFilesChanged:async callback=>{
      const listener=event=>callback(event.detail);
      window.addEventListener("fixture-change",listener);
      return ()=>window.removeEventListener("fixture-change",listener);
@@ -244,8 +248,10 @@ try {
     "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
   );
   await checkSceneControls({ page, open, button, canvas });
+  await checkSceneQueue({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
   await checkSceneInspector({ page, open, button, canvas });
+  await checkSceneItems({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);

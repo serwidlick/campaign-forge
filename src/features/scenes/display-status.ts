@@ -1,5 +1,19 @@
-import { displayLabel, pendingCue } from "@/features/table/screen-status";
+import {
+  displayLabel,
+  pendingCue,
+  screenAudience,
+} from "@/features/table/screen-status";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
+
+// "All screens" and a single selected TV are different choices even when
+// only one TV is connected. A new pairing cannot inherit an old selection.
+export function destinationKey(status: ScreenStatus | null) {
+  return JSON.stringify([
+    status?.epoch,
+    status?.target ?? 1,
+    screenAudience(status).targets.map((s) => [s.target, s.pairingRevision]),
+  ]);
+}
 
 function confirmation(s: ScreenSummary) {
   if (s.display === "showing" || s.display === "blank") {

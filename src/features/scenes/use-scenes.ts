@@ -28,10 +28,17 @@ import {
   redo,
   sameLayout,
   undo,
+  videoTracks,
   type Draft,
   type Library,
   type Scene,
 } from "./model";
+
+function initialLayer(scene: Scene) {
+  if (scene.items[0]) return scene.items[0].id;
+  const videos = videoTracks(scene).reverse();
+  return (videos.find((t) => !t.video.hidden) ?? videos[0])?.id;
+}
 
 type Answer = "save" | "discard" | "stay";
 interface Prompt {
@@ -113,9 +120,7 @@ export function useScenes(
     initial ? openDraft(initial, null) : openDraft(newScene()),
   );
   // Track selection must not disturb a canvas selection or its map history.
-  const [selected, setSelected] = useState(
-    initial?.items[0]?.id ?? initial?.tracks?.find((t) => t.video)?.id,
-  );
+  const [selected, setSelected] = useState(initial && initialLayer(initial));
   const [trackId, setTrackId] = useState<string>();
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false);
@@ -239,7 +244,7 @@ export function useScenes(
   ) {
     setInvalid(false);
     setDraft(openDraft(next, mode === "saved" ? next : null));
-    setSelected(next.items[0]?.id ?? next.tracks?.find((t) => t.video)?.id);
+    setSelected(initialLayer(next));
     setTrackId(undefined);
     // The screen receipt and controller identify the exact host response,
     // even when the editor can use a newer, otherwise identical disk copy.
@@ -269,8 +274,7 @@ export function useScenes(
           ]?.id ??
             updated.items[scene.items.findIndex((item) => item.id === selected)]
               ?.id ??
-            updated.items[0]?.id ??
-            updated.tracks?.find((t) => t.video)?.id,
+            initialLayer(updated),
         );
         const trackIndex = scene.tracks?.findIndex((t) => t.id === trackId);
         setTrackId(updated.tracks?.[trackIndex ?? -1]?.id);
@@ -369,7 +373,7 @@ export function useScenes(
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, pending, liveOnly, modalOpen]);
 
-  async function prepareLive(resetView: () => void) {
+  async function prepareLive(resetView: (incoming: Scene) => void) {
     if (mounted.current !== origin || modalOpen || offline) return;
     const decision = await leave(true);
     if (!decision) return;
@@ -403,7 +407,7 @@ export function useScenes(
         file.revision !== incoming.revision &&
         sameLayout({ ...incoming, revision: file.revision }, file);
       open(matches ? file : incoming, "live", incoming, proof);
-      resetView();
+      resetView(incoming);
       return true;
     };
   }
@@ -413,7 +417,7 @@ export function useScenes(
     // When leaving can lose a copy, the library row from before the prompt
     // is not proof that its destination still exists.
     if (mode === "saved" && next.id && (dirty || liveOnly || lost === scene))
-      return stage(next.id);
+      return !!(await stage(next.id));
     const decision = await leave();
     if (!decision) return false;
     const active = mounted.current;
@@ -442,10 +446,10 @@ export function useScenes(
     controller?.stopLive();
     controller?.closePanel();
     staging.current = true;
+    setLoading(true);
     try {
       const decision = await leave();
       if (!decision || !mounted.current) return false;
-      setLoading(true);
       const ticket = ++request.current;
       const next = await sceneCommand<Library>({ action: "list", campaignId });
       if (liveOnly && decision === true && controller) {
@@ -482,7 +486,7 @@ export function useScenes(
           "The playlist or beat changed. Check the cue and select it again.",
         );
       open(target, "saved");
-      return true;
+      return target;
     } catch (e) {
       setError(errorMessage(e));
       return false;

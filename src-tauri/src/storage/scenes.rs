@@ -5,9 +5,9 @@
 pub(crate) mod clips;
 mod media;
 mod mix;
-pub(crate) use mix::Track;
 #[cfg(desktop)]
 use mix::check_clip_references;
+pub(crate) use mix::{AudioMode, Track};
 mod pixels;
 #[cfg(desktop)]
 mod probe;
@@ -60,6 +60,8 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_mode: Option<AudioMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossfade_ms: Option<u64>,
@@ -68,13 +70,41 @@ pub struct Scene {
     pub revision: Option<String>,
 }
 
-impl Scene {
+/// Capabilities of a GM editor, separate from a TV's playback capabilities.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct EditorSupport {
+    scene_version: Option<u32>,
+    map_annotations_v1: bool,
+    multi_video: bool,
+    audio_playlist: bool,
+}
+
+impl EditorSupport {
+    pub(crate) fn version(self) -> u32 {
+        self.scene_version.unwrap_or(1).clamp(1, 3)
+    }
+
+    /// Older version 3 editors cannot preserve more than one video or
+    /// distinguish a playlist from simultaneous tracks.
+    pub(crate) fn supports_tracks(self, scene: &Scene) -> bool {
+        scene.version <= self.version()
+            && (self.audio_playlist || scene.audio_mode.unwrap_or_default() == AudioMode::Together)
+            && (self.multi_video
+                || scene
+                    .tracks
+                    .iter()
+                    .filter(|t| t.video.is_some())
+                    .nth(1)
+                    .is_none())
+    }
+
     // An older GM editor treats any object as "show everything". Keep
     // the whole scene out of that editor, including hidden layers.
-    pub(crate) fn supported_by(&self, version: u32, map_annotations: bool) -> bool {
-        self.version <= version
-            && (map_annotations
-                || !self
+    pub(crate) fn can_open(self, scene: &Scene) -> bool {
+        self.supports_tracks(scene)
+            && (self.map_annotations_v1
+                || !scene
                     .items
                     .iter()
                     .any(|item| item.annotations.is_selective()))
@@ -636,7 +666,7 @@ fn preserve_unknown(current: &mut yaml::Value, old: &yaml::Value) {
     }
 }
 
-fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
+fn save(root: &Path, mut scene: Scene, editor: EditorSupport) -> Result<Value, String> {
     if scene.id.is_empty() {
         scene.id = Uuid::new_v4().to_string();
     }
@@ -647,6 +677,9 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     }
     let mut header = yaml::to_value(&scene).map_err(error)?;
     let path = if let Some(old) = old {
+        if !editor.supports_tracks(&old.scene) {
+            return Err("Update the GM app before editing this scene.".into());
+        }
         if old.scene.version > scene.version {
             return Err("A scene cannot be downgraded.".into());
         }
@@ -690,12 +723,8 @@ fn save(root: &Path, mut scene: Scene) -> Result<Value, String> {
     serde_json::to_value(scene).map_err(error)
 }
 
-fn list(
-    clip_host: Option<&AppState>,
-    root: &Path,
-    version: u32,
-    map_annotations: bool,
-) -> Result<Value, String> {
+fn list(clip_host: Option<&AppState>, root: &Path, editor: EditorSupport) -> Result<Value, String> {
+    let version = editor.version();
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
@@ -707,7 +736,7 @@ fn list(
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
                     );
                 }
-                if !entry.scene.supported_by(version, map_annotations) {
+                if !editor.can_open(&entry.scene) {
                     warnings.push("A scene needs a newer version of Campaign Forge.".to_string());
                 } else {
                     scenes.push(entry.scene);
@@ -729,7 +758,7 @@ fn list(
     let (media, clips) = media::list(clip_host, root, &mut warnings)?;
     let mut result = json!({
         "scenes":scenes, "media":media, "sceneVersion":version.max(2),
-        "mapFogV1":true, "mapAnnotationsV1":true
+        "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true
     });
     if version >= 2 {
         if clip_host.is_some() {
@@ -737,15 +766,13 @@ fn list(
         }
         let mut records = records::list(root, &mut warnings)?;
         let mut trash = trash::entries(root, &mut warnings)?;
-        if !map_annotations || version < 3 {
-            let total = records.len() + trash.len();
-            records.retain(|record| map_annotations || !record.needs_map_annotations());
-            trash.retain(|scene| scene.supported_by(version, map_annotations));
-            if records.len() + trash.len() != total {
-                warnings.push(
-                    "A template or deleted scene needs a newer version of Campaign Forge.".into(),
-                );
-            }
+        let total = records.len() + trash.len();
+        records.retain(|record| editor.map_annotations_v1 || !record.needs_map_annotations());
+        trash.retain(|scene| editor.can_open(scene));
+        if records.len() + trash.len() != total {
+            warnings.push(
+                "A template or deleted scene needs a newer version of Campaign Forge.".into(),
+            );
         }
         result["records"] = json!(records);
         result["trash"] = json!(trash);
@@ -773,11 +800,11 @@ pub fn command_with_guard<G>(
     {
         return Err("The open campaign changed.".into());
     }
-    let version = input["sceneVersion"].as_u64().unwrap_or(1).clamp(1, 3) as u32;
-    let map_annotations = input["mapAnnotationsV1"] == true;
+    let editor = EditorSupport::deserialize(&input).map_err(error)?;
+    let version = editor.version();
     let action: Action = serde_json::from_value(input).map_err(error)?;
     if (version < 2 && matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. }))
-        || matches!(&action,Action::Save{scene} if scene.version>version)
+        || matches!(&action, Action::Save { scene } if !editor.supports_tracks(scene))
     {
         return Err("Update the GM app before editing this scene.".into());
     }
@@ -786,12 +813,7 @@ pub fn command_with_guard<G>(
     let import = match &action {
         Action::List => {
             return Ok((
-                list(
-                    (local && version >= 2).then_some(state),
-                    root,
-                    version,
-                    map_annotations,
-                )?,
+                list((local && version >= 2).then_some(state), root, editor)?,
                 DiskChanges::default(),
             ));
         }
@@ -825,18 +847,21 @@ pub fn command_with_guard<G>(
         _ => DiskChanges::scene_assets(),
     };
     let output = match action {
-        Action::Save { scene } => save(root, scene)?,
+        Action::Save { scene } => save(root, scene, editor)?,
         Action::SaveRecord { record } => records::save(root, record)?,
         Action::Restore { id, revision } => {
-            if version < 3
-                && find_in(root, trash::TRASH, &id)?.is_some_and(|x| x.scene.version > version)
+            if (version < 3 || !editor.multi_video || !editor.audio_playlist)
+                && find_in(root, trash::TRASH, &id)?
+                    .is_some_and(|x| !editor.supports_tracks(&x.scene))
             {
                 return Err("Update the GM app before restoring this scene.".into());
             }
             trash::transfer(root, &id, &revision, true)?
         }
         Action::Delete { id, revision } => {
-            if version < 3 && find(root, &id)?.is_some_and(|x| x.scene.version > version) {
+            if (version < 3 || !editor.multi_video || !editor.audio_playlist)
+                && find(root, &id)?.is_some_and(|x| !editor.supports_tracks(&x.scene))
+            {
                 return Err("Update the GM app before deleting this scene.".into());
             }
             trash::transfer(root, &id, &revision, false)?

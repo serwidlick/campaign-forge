@@ -17,7 +17,15 @@ export function screenClient({ origin, token, code }, sceneVersion) {
       signal: AbortSignal.timeout(10000),
       body: JSON.stringify({
         command,
-        args: { input: { ...input, sceneVersion, mapAnnotationsV1: true } },
+        args: {
+          input: {
+            multiVideo: sceneVersion >= 3,
+            audioPlaylist: sceneVersion >= 3,
+            ...input,
+            sceneVersion,
+            mapAnnotationsV1: true,
+          },
+        },
       }),
     });
     if (!result.ok)

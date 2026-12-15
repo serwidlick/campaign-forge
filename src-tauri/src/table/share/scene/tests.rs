@@ -47,6 +47,7 @@ fn layout(items: Vec<SceneItem>) -> Scene {
         name: "Secret scene".into(),
         still: false,
         tracks: vec![],
+        audio_mode: None,
         master: None,
         crossfade_ms: None,
         version: 1,
@@ -71,6 +72,57 @@ fn bytes() -> Vec<u8> {
         .write_image(source.as_raw(), 100, 50, image::ExtendedColorType::Rgba8)
         .unwrap();
     bytes
+}
+
+#[test]
+#[cfg(desktop)]
+fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
+    let (_dir, state) = campaign();
+    let red = scenes::clips::test_video_clip(&state, [255, 0, 0]);
+    let blue = scenes::clips::test_video_clip(&state, [0, 0, 255]);
+    let video = |id: &str, cut: &str, x: f64, hidden| {
+        serde_json::from_value::<scenes::Track>(json!({
+            "id": Uuid::new_v4().to_string(), "clipId": id, "cutId": cut,
+            "name":"Film", "kind":"video", "level":1, "pan":0, "muted":false, "manual":false,
+            "loop":false, "fadeInMs":0, "fadeOutMs":0, "delayMs":0,
+            "video":{"rect":[x,0,0.75,1],"fit":"cover","hidden":hidden,"locked":false,
+                "rate":1,"posterMs":0,"end":"hold","audio":false}
+        }))
+        .unwrap()
+    };
+    let mut scene = layout(vec![]);
+    scene.version = 3;
+    scene.tracks = vec![
+        video(
+            &Uuid::new_v4().to_string(),
+            &Uuid::new_v4().to_string(),
+            0.,
+            true,
+        ),
+        video(&red.0, &red.1, 0., false),
+        video(&blue.0, &blue.1, 0.25, false),
+    ];
+    let assert_colors = |bytes: &[u8], top: usize| {
+        let image = image::load_from_memory(bytes).unwrap().to_rgb8();
+        let y = image.height() / 2;
+        assert!(image.get_pixel(image.width() / 8, y)[0] > 240);
+        assert!(image.get_pixel(image.width() / 2, y)[top] > 240);
+        assert!(image.get_pixel(image.width() * 7 / 8, y)[2] > 240);
+    };
+    assert_colors(&thumbnail(&state, scene.clone()).unwrap(), 2);
+    let live = render(&state, &scene).unwrap();
+    assert_colors(&live.thumbnail, 2);
+    let overlay = image::load_from_memory(&live.png).unwrap().to_rgba8();
+    assert!(overlay.pixels().all(|p| p[3] == 0));
+    scene.still = true;
+    assert_colors(&render(&state, &scene).unwrap().png, 2);
+    scene.tracks.swap(1, 2);
+    let reversed = render(&state, &scene).unwrap();
+    assert_colors(&reversed.png, 0);
+    let campaign = state.current_campaign().unwrap().id;
+    scenes::clips::approve(&state, &campaign, &red.0, &red.1, &red.2, false).unwrap();
+    assert!(check_render(&state, &scene, &reversed.fingerprint, None).is_err());
+    assert!(thumbnail(&state, scene).is_err());
 }
 
 #[test]
@@ -1152,7 +1204,11 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
     literal.text = Some("Inn\n\n(hidden)".into());
     let mut expected = tiny_skia::Pixmap::new(640, 360).unwrap();
     resolve(&state, &layout(vec![literal]), Some(&mut expected)).unwrap();
-    assert_eq!(tile.data(), expected.data());
+    // Preserve the exact public body below the title. Only the heading
+    // gains the board's accent and stronger weight.
+    let body = (640 * 180 * 4) as usize;
+    assert!(tile.data()[..body] != expected.data()[..body]);
+    assert!(tile.data()[body..] == expected.data()[body..]);
     let clue = update(clue, "Short clue".into());
     assert_eq!(
         layer(&state, &scene.items[0]).unwrap(),
@@ -1536,10 +1592,13 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
     let encounter = page(&state, "encounter", extra.clone());
     let board = item("initiative", &encounter.meta.id);
     let result = layer(&state, &board).unwrap();
-    assert_eq!(
-        result,
-        json!({"text":"Turn order\n\nNow · Mira\nFisher","wholeBody":false})
-    );
+    assert_eq!(result["text"], "Turn order\n\nNow · Mira\nFisher");
+    assert_eq!(result["wholeBody"], false);
+    assert_eq!(result["board"]["current"], 0);
+    assert_eq!(result["board"]["names"], json!(["Mira", "Fisher"]));
+    assert!(result["board"]["cellWidth"].as_f64().unwrap() > 0.);
+    assert_eq!(result["board"].as_object().unwrap().len(), 3);
+    assert_eq!(result.as_object().unwrap().len(), 3);
     let mut scene = layout(vec![board]);
     assert!(render(&state, &scene).is_err());
     scene.version = 2;
@@ -1556,10 +1615,78 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
         })
         .unwrap();
     assert!(check_render(&state, &scene, &original.fingerprint, None).is_err());
-    assert_eq!(
-        layer(&state, &scene.items[0]).unwrap()["text"],
-        "Turn order\n\nFisher"
+    let updated = layer(&state, &scene.items[0]).unwrap();
+    assert_eq!(updated["text"], "Turn order\n\nFisher");
+    assert_eq!(updated["board"]["current"], Value::Null);
+}
+
+#[test]
+fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_lists() {
+    let (_dir, state) = campaign();
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({
+            "shared":true,"status":"running","turn":2,"combatants":[
+                {"screenName":"Now · Scout"}, {"name":"Hidden"}, {"screenName":"Scout"}
+            ]
+        }),
     );
+    let board = item("initiative", &encounter.meta.id);
+    let data = layer(&state, &board).unwrap();
+    assert_eq!(data["board"]["names"], json!(["Now · Scout", "Scout"]));
+    assert_eq!(data["board"]["current"], 1);
+    let mut scene = layout(vec![board]);
+    scene.version = 2;
+    let mut tile = tiny_skia::Pixmap::new(480, 720).unwrap();
+    resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let gold = |y| tile.pixel(48, y).unwrap().red() > 240;
+    // The fine gold rule in the title also crosses this column.
+    assert!((0..360).filter(|&y| gold(y)).count() < 5);
+    assert!((360..720).filter(|&y| gold(y)).count() > 40);
+
+    let crowded = page(
+        &state,
+        "encounter",
+        json!({
+            "shared":true,"combatants":vec![json!({"screenName":"W".repeat(64)});24]
+        }),
+    );
+    scene.items[0].source_id = Some(crowded.meta.id);
+    // Even a sudden expansion during a live edit must not drop the scene.
+    resolve_sources(&state, &scene, Some(&mut tile), None, TurnOrder::OnScreen).unwrap();
+}
+
+#[test]
+fn portrait_focus_stays_in_bounds_after_a_resize_while_maps_pan_freely() {
+    let canvas = tiny_skia::Pixmap::new(108, 192).unwrap();
+    let source = canvas.clone();
+    for kind in ["image", "portrait", "map"] {
+        let mut frame = item(kind, "example");
+        frame.fit = "cover".into();
+        frame.view = Some(View {
+            center: [0.5, 0.2],
+            zoom: 1.,
+        });
+        let mut tile = raster::tile(&canvas, &frame).unwrap();
+        let [_, y, _] = tile
+            .picture(&frame, &source, Annotations::default())
+            .unwrap();
+        let expected = if kind == "map" { 57.6 } else { 0. };
+        assert!((y - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn transparent_captions_are_visible_over_video_without_opaque_margins() {
+    let mut overlay = tiny_skia::Pixmap::new(480, 180).unwrap();
+    text::draw(&mut overlay, "A clue", None, false).unwrap();
+    assert!(overlay.pixels().iter().any(|px| px.alpha() > 200));
+    assert_eq!(overlay.pixel(0, 0).unwrap().alpha(), 0);
+    assert!(overlay.pixels().iter().all(|px| px.red() <= px.alpha()));
+    let png = raster::encode_overlay(overlay).unwrap();
+    let public = image::load_from_memory(&png).unwrap().into_rgba8();
+    assert!(public.pixels().any(|p| p[3] > 200 && p[0] > 240));
 }
 
 #[test]

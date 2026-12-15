@@ -17,11 +17,16 @@ const {
   newItem,
   sameMix,
   hasSceneOutput,
+  visibleVideos,
 } = await loadModule("/src/features/scenes/model.ts");
 const {
   newTrack,
   trackCut,
   replaceTake,
+  appendTrack,
+  activePlaylist,
+  playlistTracks,
+  movePlaylistTrack,
   availableTakes,
   mixDefaults,
   cutLabel,
@@ -59,6 +64,61 @@ const music = newTrack({ clip, cut }, "music");
 const movie = newTrack({ clip, cut }, "video", true);
 const mixed = { ...saved, tracks: [music, movie], version: 3 };
 
+test("playlist order keeps manual cues and video layers independent and undoable", () => {
+  const ambience = { ...newTrack({ clip, cut }, "ambience"), muted: true };
+  const manual = { ...newTrack({ clip, cut }, "dialogue"), manual: true };
+  const effect = { ...newTrack({ clip, cut }, "effect"), manual: false };
+  const scene = { ...mixed, tracks: [music, manual, movie, effect, ambience] };
+  assert.deepEqual(activePlaylist(scene), []);
+  assert.deepEqual(playlistTracks(scene), [music, ambience]);
+  assert.ok(sameMix(scene, { ...scene, audioMode: "together" }));
+  const list = edit(openDraft(scene), { audioMode: "playlist" });
+  assert.ok(!sameLayout(scene, list.scene));
+  assert.ok(samePicture(scene, list.scene));
+  assert.notEqual(
+    previewRevision(scene, library),
+    previewRevision(list.scene, library),
+  );
+  const second = edit(list, movePlaylistTrack(list.scene, ambience.id, -1));
+  assert.deepEqual(second.scene.tracks, [
+    ambience,
+    manual,
+    movie,
+    effect,
+    music,
+  ]);
+  assert.ok(music.loop && ambience.loop);
+  assert.deepEqual(movePlaylistTrack(second.scene, movie.id, 1), {});
+  assert.deepEqual(movePlaylistTrack(second.scene, music.id, 1), {});
+  assert.deepEqual(activePlaylist(undo(second).scene), [music, ambience]);
+  assert.equal(duplicate(second.scene, 4).audioMode, "playlist");
+  assert.equal(undo(list).scene, scene);
+});
+
+test("repeat only needs playlist capability on screens receiving a playlist entry", () => {
+  const legacy = { target: 1, mediaCapabilities: { audio: true, video: true } };
+  const current = {
+    target: 2,
+    mediaCapabilities: { audio: true, video: true, audioPlaylist: true },
+  };
+  const once = { ...mixed, audioMode: "playlist" };
+  const repeat = { ...mixed, audioMode: "repeatPlaylist" };
+  assert.ok(!sameMix(once, repeat));
+  assert.ok(singleScreenRoute(once, legacy));
+  assert.equal(singleScreenRoute(repeat, legacy), undefined);
+  assert.ok(singleScreenRoute(repeat, current));
+  const route = { poster: false, audioTarget: 0, tracks: { [music.id]: [2] } };
+  assert.deepEqual(
+    playbackOptions(repeat, [legacy, current], route).unavailable,
+    [],
+  );
+  assert.equal(
+    playbackOptions(repeat, [legacy, current], { ...route, tracks: {} })
+      .unavailable.length,
+    1,
+  );
+});
+
 test("whole-video copies describe the streams actually copied or converted", () => {
   const label = (changes) =>
     cutLabel({ ...cut, startMs: 0, ...changes }, cut.endMs);
@@ -84,6 +144,10 @@ test("whole-video copies describe the streams actually copied or converted", () 
 });
 
 test("each screen must advertise the exact AVC profile for direct and grouped playback", () => {
+  const media = (videoCodec) => ({
+    ...library,
+    clips: [{ ...clip, cuts: [{ ...cut, videoCodec }] }],
+  });
   const profiles = [
     ["avc1.42C028", "video"],
     ["avc1.4D401F", "avcMain31"],
@@ -96,22 +160,22 @@ test("each screen must advertise the exact AVC profile for direct and grouped pl
       mediaCapabilities: { audio: true, video: false, [supported]: true },
     }));
     for (const screen of screens) {
-      const direct = singleScreenRoute(mixed, screen, undefined, codec);
+      const direct = singleScreenRoute(mixed, screen, undefined, media(codec));
       assert.deepEqual(
         direct,
         screen.mediaCapabilities[flag] ? route : undefined,
       );
       assert.equal(
-        singleScreenRoute(mixed, screen, undefined, "avc1.64001F"),
+        singleScreenRoute(mixed, screen, undefined, media("avc1.64001F")),
         undefined,
       );
     }
     assert.equal(
-      playbackOptions(mixed, screens, route, codec).unavailable.length,
+      playbackOptions(mixed, screens, route, media(codec)).unavailable.length,
       2,
     );
     assert.deepEqual(
-      playbackOptions(mixed, screens, { ...route, poster: true }, codec)
+      playbackOptions(mixed, screens, { ...route, poster: true }, media(codec))
         .unavailable,
       [],
     );
@@ -120,7 +184,7 @@ test("each screen must advertise the exact AVC profile for direct and grouped pl
       mediaCapabilities: { audio: true, [flag]: true, reducedMotion: true },
     };
     assert.equal(
-      singleScreenRoute(mixed, reduced, undefined, codec),
+      singleScreenRoute(mixed, reduced, undefined, media(codec)),
       undefined,
     );
   }
@@ -250,6 +314,81 @@ test("video geometry, visibility and replacement update the scene without adding
   );
 });
 
+test("every visible video participates in placement, redraw and playback routing", () => {
+  const second = newTrack(
+    { clip, cut: { ...cut, id: "other" } },
+    "video",
+    true,
+  );
+  const scene = { ...mixed, ...appendTrack(mixed, second) };
+  const [base, inset] = visibleVideos(scene);
+  assert.equal(base, movie);
+  assert.equal(inset.video.audio, false);
+  assert.deepEqual(inset.video.rect, [0.57, 0.03, 0.4, 0.4]);
+  assert.deepEqual(second.video.rect, [0, 0, 1, 1]);
+  assert.ok(!samePicture(mixed, scene));
+  assert.ok(!samePicture(scene, { ...scene, tracks: [music, inset, base] }));
+  assert.ok(
+    !samePicture(scene, {
+      ...scene,
+      tracks: [music, base, { ...inset, cutId: "changed" }],
+    }),
+  );
+  const hidden = {
+    ...scene,
+    tracks: [
+      music,
+      base,
+      { ...inset, video: { ...inset.video, hidden: true } },
+    ],
+  };
+  assert.ok(samePicture(mixed, hidden));
+  const legacy = { target: 1, mediaCapabilities: { audio: true, video: true } };
+  const modern = {
+    ...legacy,
+    mediaCapabilities: { ...legacy.mediaCapabilities, multiVideo: true },
+  };
+  const still = { audioTarget: 0, tracks: {}, poster: true };
+  assert.equal(singleScreenRoute(scene, legacy), undefined);
+  assert.ok(singleScreenRoute(hidden, legacy));
+  assert.ok(singleScreenRoute(scene, modern));
+  assert.equal(
+    singleScreenRoute(scene, modern, undefined, { media: [], scenes: [] }),
+    undefined,
+  );
+  const combined = {
+    ...library,
+    clips: [
+      {
+        ...clip,
+        cuts: [cut, { ...cut, id: "other", videoCodec: "avc1.640028" }],
+      },
+    ],
+  };
+  assert.equal(
+    singleScreenRoute(scene, modern, undefined, combined),
+    undefined,
+  );
+  assert.ok(
+    singleScreenRoute(
+      scene,
+      {
+        ...modern,
+        mediaCapabilities: { ...modern.mediaCapabilities, avcHigh40: true },
+      },
+      undefined,
+      combined,
+    ),
+  );
+  assert.deepEqual(singleScreenRoute(scene, legacy, still), still);
+  assert.equal(
+    playbackOptions(scene, [modern, legacy], { ...still, poster: false })
+      .unavailable.length,
+    1,
+  );
+  assert.deepEqual(playbackOptions(scene, [legacy], still).tracks, [music]);
+});
+
 test("approval and file changes invalidate only the reviewed copies", () => {
   const rev = previewRevision(mixed, library);
   assert.equal(trackCut(music, library), cut);
@@ -297,6 +436,12 @@ test("mix defaults check scene, base revision, exact tracks and selected authore
     mixDefaults({ ...mixed, id: "cellar" }, mixed, live, [music.id]),
     undefined,
   );
+  const silent = {
+    ...live,
+    tracks: live.tracks.map((t) => ({ ...t, hasAudio: !t.video })),
+  };
+  assert.equal(mixDefaults(mixed, mixed, silent, [movie.id]), undefined);
+  assert.ok(mixDefaults(mixed, mixed, silent, [music.id]));
   assert.equal(
     mixDefaults(mixed, { ...mixed, revision: "new" }, live, [music.id]),
     undefined,

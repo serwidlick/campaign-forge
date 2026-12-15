@@ -235,5 +235,14 @@ async function run([id, mode, quality, limit]) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  process.exitCode = await run(process.argv.slice(2));
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  // Rust waits for EOF and the exit status before starting FFmpeg. The client
+  // can leave handles open, but exiting before stdout finishes can lose the
+  // last packet even when write() never signalled backpressure.
+  process.stdout.on("error", () => process.exit(failed));
+  const status = await run(process.argv.slice(2));
+  process.stdout.end((error) => process.exit(error ? failed : status));
+}

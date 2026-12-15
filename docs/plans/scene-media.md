@@ -8,15 +8,17 @@
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Device test         | The GM reported a successful sound test. A Windows loopback run exercised two browser receivers. Physical speaker timing and Android TV remain open.                                                                                                            |
 | 2. Offline preparation | [Rust preparation](../../src-tauri/src/storage/scenes/clips/encode.rs) produces separate silent H.264 and AAC files and a first-frame JPEG. [Approval and delivery](../../src-tauri/src/storage/scenes/clips/prepared.rs) bind the cut and check each fragment. |
-| 3. Scene soundtracks   | [Version 3](../../src-tauri/src/storage/scenes/mix.rs) preserves tracks and mix defaults. Local audition is explicit. An approved Show owns a separate playback timeline.                                                                                       |
+| 3. Scene soundtracks   | [Version 3](../../src-tauri/src/storage/scenes/mix.rs) preserves tracks and mix defaults, including [simultaneous or sequential audio](../playing-at-the-table.md#build-a-soundtrack). Local audition and screens follow the saved order and optional repeat.   |
 | 4. Coordination        | [Group readiness](../../src-tauri/src/table/server/screen/playback/transition.rs), calibration, pause, seek, takeover and emergency controls are implemented. The tests include eight simulated displays, a blocked TV and independent Shows.                   |
 | 5. Mixing              | [Now playing](../../src/features/table/NowPlaying.tsx) handles live levels, channel groups, pan, mute, solo, ducking, fades, named cues and shortcuts. [Save mix as defaults](../../src/features/scenes/SaveMix.tsx) checks the staged scene and disk revision. |
-| 6–7. Video             | [Playback](../../src-tauri/web/screen-playback.js) supports a cinematic or a looping background under a public transparent foreground. The still alternative uses the first frame of the approved cut and omits its soundtrack.                                 |
+| 6–7. Video             | [Playback](../../src-tauri/web/screen-playback.js) supports simultaneous videos behind a transparent foreground. The still alternative layers the first frames of all visible cuts and omits their soundtracks.                                                 |
 | 8. YouTube import      | [Desktop importer](scene-media-import.md). A GM can explicitly import a permitted video as an offline private clip. Live service verification remains open.                                                                                                     |
 
 **Windows verification, 14 December 2026.** The [two-browser test](../../tests/browser/media-displays.mjs) paired two Edge pages to a Rust host using a temporary campaign with external browser requests blocked. Both decoded H.264. Only Screen 1 requested and played AAC. A live map redraw preserved playback through the change. Both screens replaced one film with another without hiding the video layer. After **Stop all audio**, pause, play and restart stayed silent until **Resume audio**. The test also exercised seek, Blank and the first-frame-only restriction on live editing. The [receiver test](../../tests/browser/screen-playback.mjs) checked fitted and cropped video against a transparent foreground at 1280×720, 1920×1080 and 600×900 within 2.5 CSS pixels, plus hold, poster and blank endings.
 
 Each scene owns its soundtrack, effects and video. The GM prepares the mix once and chooses where it plays with the existing **Preview → Show** controls. A campaign supplies its own files. Once imported, every scene must work over the local network with the internet disconnected.
+
+**Multiple videos.** Version 3 stores videos in track order, with later videos above earlier ones. Each has its own rectangle, fit, speed, end behaviour and optional soundtrack. A hidden video uses a track slot but sends neither picture nor sound. Editors advertise `multiVideo` before opening layouts with multiple videos. Moving playback requires every selected screen to support multiple videos and each visible clip's codec. This capability describes the player software. Hardware limits still need testing on physical TVs.
 
 ## A session at the Lantern Inn
 
@@ -113,7 +115,7 @@ Give each Show a playback ID and an ordered command sequence. Store live playbac
 
 ### 4. Coordinate multiple screens and release basic audio
 
-Bind each playback ID to the pairings approved for that Show. Address commands by playback ID, pairing and sequence. The [current group summary](../../src-tauri/src/table/server/screen/displays.rs) compares pictures. Two TVs showing the same picture can have different playheads. Replacing one TV's scene detaches only that pairing. Offer a test tone, per-screen volume, mute and delay calibration during setup. Keep those settings with the pairing.
+Bind each playback ID to the pairings approved for that Show. Address commands by playback ID, pairing and sequence. The [current group summary](../../src-tauri/src/table/server/screen/displays.rs) compares pictures. Two TVs showing the same picture can have different playheads. Replacing one TV's scene detaches only that pairing. Offer a test tone in **Manage screens**. Keep per-screen level, mute and delay with the pairing in **Now playing**, including before playback starts.
 
 The [presenter](../../src-tauri/src/table/server/screen/live_edit.rs) can replace a picture immediately. Media Shows stage a separate pending presentation before switching.
 
@@ -135,12 +137,12 @@ Start the proposed 10-second readiness limit when the host accepts Show. It neve
 
 ### 5. Add the full mixer, soundboard and crossfades
 
-| Control       | Behaviour                                                                                                                                                                  |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracks        | Layer music, ambience, effects and dialogue. Add pan, mute, solo, individual fades and group and master levels. Narrow a track to selected outputs in Preview.             |
-| Timing        | Set delays, trims and loop regions. Seek within approved ranges and continue matching music when all routed speakers agree on its position. Otherwise restart it together. |
-| Soundboard    | Trigger named effects with buttons or shortcuts. Choose restart or overlap. Play each deliberate trigger once, even after command retries.                                 |
-| Live controls | Add **Duck music**, individual fades and the soundboard to **Now playing** while the GM prepares another scene or runs an encounter.                                       |
+| Control       | Behaviour                                                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracks        | Set scene volume, track levels and mutes in **Scenes → Audio**. Keep live volume, track mixing and group levels in **Now playing**. Narrow a track to selected outputs in Preview. |
+| Timing        | Set delays, trims and loop regions. Seek within approved ranges and continue matching music when all routed speakers agree on its position. Otherwise restart it together.         |
+| Soundboard    | Trigger named effects with buttons or shortcuts. Choose restart or overlap. Play each deliberate trigger once, even after command retries.                                         |
+| Live controls | Add **Duck music**, individual fades and the soundboard to **Now playing** while the GM prepares another scene or runs an encounter.                                               |
 
 Crossfade only after the incoming presentation is ready and while both sources have valid approval. Stop an expired or revoked source immediately. **Stop all audio** cancels both sides of a fade, delayed effects and pending starts, including video sound. For a video, **Play** and **Restart** keep the soundtrack silent until **Resume audio**. For an audio-only mix, **Play** resumes sound.
 

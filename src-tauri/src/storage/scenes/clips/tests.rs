@@ -200,22 +200,29 @@ fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
         }))
         .unwrap()
     };
-    let cancelled = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
-        if p >= 2 {
+    let mut started = false;
+    let cancelled = youtube::import(&test.state, &test.campaign_id, &script, input(), |_| {
+        if started {
             return Err("cancelled".into());
         }
+        started = true;
         Ok(())
     });
     assert_eq!(cancelled.unwrap_err(), "cancelled");
     assert!(!test.root.join("screen-media").exists());
-    let mut last = 0;
+    let mut last = None;
     let first = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
-        assert!(p >= last);
-        last = p;
+        if let Some(youtube::Progress::Saving { percent }) = last {
+            assert!(matches!(p, youtube::Progress::Saving {percent: next} if next >= percent));
+        }
+        last = Some(p);
         Ok(())
     })
     .unwrap();
-    assert!(last >= 99);
+    assert!(matches!(
+        last,
+        Some(youtube::Progress::Saving { percent: 99.. })
+    ));
     let clip = test.clip(first["id"].as_str().unwrap());
     assert_eq!(clip.name, "YouTube - Test tone.mp3");
     assert!(clip.cuts.is_empty());
@@ -225,7 +232,7 @@ fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
     assert_eq!(second, json!({"id":clip.id,"duplicate":true}));
     let mut switched = false;
     let changed = youtube::import(&test.state, &test.campaign_id, &script, input(), |p| {
-        if !switched && p >= 80 {
+        if !switched && matches!(p, youtube::Progress::Converting { .. }) {
             switched = true;
             test.state
                 .create_campaign(
@@ -267,6 +274,71 @@ pub(crate) fn test_playback_clip(state: &AppState) -> (String, String, String) {
     (clip.id, cut.id.clone(), stream.revision)
 }
 
+// Small indexed fragments let the loopback suite exercise routing without
+// depending on a platform decoder. The browser suite uses actual FFmpeg.
+fn test_output(files: &Files, video: bool) -> Output {
+    let init: &[u8] = if video {
+        b"avcC\x01\x42\xc0\x28"
+    } else {
+        b"init"
+    };
+    let data = [
+        atom(b"ftyp", b"test"),
+        atom(b"moov", init),
+        atom(b"moof", &atom(b"traf", &atom(b"tfdt", &[0; 8]))),
+        atom(b"mdat", b"segment"),
+    ]
+    .concat();
+    fs::write(files.media(video), data).unwrap();
+    let (sha, index) = fragments::Index::build(&files.media(video), video, |_| Ok(())).unwrap();
+    fs::write(files.index(video), &index).unwrap();
+    Output {
+        media: encode::describe(&files.media(video), sha).unwrap(),
+        index: encode::describe(&files.index(video), digest(&index)).unwrap(),
+    }
+}
+
+pub(crate) fn test_video_clip(state: &AppState, color: [u8; 3]) -> (String, String, String) {
+    let root = state.root().unwrap();
+    let info = Metadata {
+        size: color.len() as u64,
+        sha256: digest(&color),
+        modified_ns: 0,
+        codec: "H.264 + AAC".into(),
+        duration_ms: 400,
+        audio_tracks: Some(1),
+    };
+    let id = media::store(&root, "Private.mp4".into(), "mp4", Some(info), |path| {
+        write(path, &color, None)
+    })
+    .unwrap();
+    let item = media::original(&root, &id).unwrap();
+    let cut = Uuid::new_v4().to_string();
+    let files = Files::new(&root, &id, &cut, true).unwrap();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&image::RgbImage::from_pixel(32, 18, image::Rgb(color)))
+        .unwrap();
+    fs::write(files.poster(), &jpeg).unwrap();
+    let record = Record::for_screens(Spec {
+        version: 1,
+        clip_id: id.clone(),
+        id: cut.clone(),
+        start_ms: 0,
+        end_ms: 400,
+        audio_track: Some(0),
+        source: encode::describe(&item.path, digest(&color)).unwrap(),
+        remux: None,
+        video: Some(test_output(&files, true)),
+        poster: Some(encode::describe(&files.poster(), digest(&jpeg)).unwrap()),
+        audio: Some(test_output(&files, false)),
+    })
+    .unwrap();
+    fs::write(&files.record, document(&record, "private notes").unwrap()).unwrap();
+    let stream = resolve(state, &id, &cut, true).unwrap();
+    (id, cut, stream.revision)
+}
+
 fn test_cut(state: &AppState) -> (Clip, Files) {
     let dir = tempfile::tempdir().unwrap();
     let root = state.root().unwrap();
@@ -284,16 +356,6 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
     let item = media::original(&root, result["id"].as_str().unwrap()).unwrap();
     let id = Uuid::new_v4().to_string();
     let files = Files::new(&root, &item.record.id, &id, true).unwrap();
-    let data = [
-        atom(b"ftyp", b"test"),
-        atom(b"moov", b"init"),
-        atom(b"moof", &atom(b"traf", &atom(b"tfdt", &[0; 8]))),
-        atom(b"mdat", b"segment"),
-    ]
-    .concat();
-    fs::write(files.media(false), data).unwrap();
-    let (sha, index) = fragments::Index::build(&files.media(false), false, |_| Ok(())).unwrap();
-    fs::write(files.index(false), &index).unwrap();
     let record = Record::for_screens(Spec {
         version: 1,
         clip_id: item.record.id.clone(),
@@ -305,10 +367,7 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
         remux: None,
         video: None,
         poster: None,
-        audio: Some(Output {
-            media: encode::describe(&files.media(false), sha).unwrap(),
-            index: encode::describe(&files.index(false), digest(&index)).unwrap(),
-        }),
+        audio: Some(test_output(&files, false)),
     })
     .unwrap();
     fs::write(&files.record, document(&record, "private notes").unwrap()).unwrap();

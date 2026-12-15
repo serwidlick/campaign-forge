@@ -183,7 +183,12 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return ipc<T>(command, args);
 }
 
-const sceneCapabilities = { sceneVersion: 3, mapAnnotationsV1: true };
+const sceneCapabilities = {
+  sceneVersion: 3,
+  mapAnnotationsV1: true,
+  multiVideo: true,
+  audioPlaylist: true,
+};
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
@@ -227,24 +232,32 @@ export interface YouTubeImportRequest {
   authorised: true;
 }
 
-async function mediaTask<T>(
+// Mirrors storage/scenes/clips/youtube.rs. A zero byte total means the
+// server didn't supply a content length for every stream.
+export type YouTubeProgress =
+  | { stage: "connecting" }
+  | { stage: "downloading"; bytes: number; total: number }
+  | { stage: "converting"; processedMs: number; durationMs: number | null }
+  | { stage: "saving"; percent: number };
+
+async function mediaTask<T, Update = number>(
   command: string,
   args: Record<string, unknown>,
   signal: AbortSignal,
-  onProgress: (percent: number) => void,
+  onProgress: (update: Update) => void,
 ) {
   requireMediaHost();
   signal.throwIfAborted();
   const job = crypto.randomUUID();
-  const progress = new Channel<number>();
+  const progress = new Channel<Update>();
   const cancel = () => {
     void ipc("cancel_scene_import", { job }).catch(() => undefined);
   };
   // Cancel can reach the host before the async import registers its job.
   // Progress confirms registration, so retry once if cancellation raced it.
   let retried = false;
-  progress.onmessage = (percent) => {
-    if (!signal.aborted) onProgress(percent);
+  progress.onmessage = (update) => {
+    if (!signal.aborted) onProgress(update);
     else if (!retried) {
       retried = true;
       cancel();
@@ -262,11 +275,14 @@ export function importSceneMedia(
   campaignId: string,
   source: string | YouTubeImportRequest,
   signal: AbortSignal,
-  onProgress: (percent: number) => void,
+  onProgress: (update: number | YouTubeProgress) => void,
   relinkId?: string,
 ) {
   const local = typeof source === "string";
-  return mediaTask<{ id: string; duplicate: boolean }>(
+  return mediaTask<
+    { id: string; duplicate: boolean },
+    number | YouTubeProgress
+  >(
     local ? "import_scene_media" : "import_youtube_media",
     {
       campaignId,

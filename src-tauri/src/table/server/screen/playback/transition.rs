@@ -31,7 +31,13 @@ impl Program {
         let previous = self
             .voices
             .iter()
-            .find(|v| v.track.kind == "music" && v.stream.revision == voice.stream.revision)?;
+            // A playlist playhead includes other tracks and their delays.
+            // Never reuse it as a position within this recording.
+            .find(|v| {
+                v.playlist.is_none()
+                    && v.track.kind == "music"
+                    && v.stream.revision == voice.stream.revision
+            })?;
         let elapsed = if previous.track.manual {
             let at = if self.paused { self.start } else { start };
             at.saturating_sub(previous.trigger?)

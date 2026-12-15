@@ -2,6 +2,7 @@ import type { Playback } from "@/lib/types";
 
 import {
   itemId,
+  videoTracks,
   type Clip,
   type Cut,
   type Library,
@@ -72,6 +73,21 @@ export interface TakeAction {
   choose: (take: Take) => void;
 }
 
+export function audioTrackCount(clip: Clip) {
+  // Older clips may only have codec information.
+  return (
+    clip.audioTracks ??
+    Number(clip.extension !== "mp4" || clip.codec.includes("AAC"))
+  );
+}
+
+export function canPrepareClip(clip: Clip, video: boolean) {
+  return (
+    clip.status === "ready" &&
+    (video ? clip.extension === "mp4" : audioTrackCount(clip) > 0)
+  );
+}
+
 export function canUseCut(clip: Clip, cut: Cut, video: boolean) {
   return (
     clip.status === "ready" &&
@@ -81,7 +97,10 @@ export function canUseCut(clip: Clip, cut: Cut, video: boolean) {
   );
 }
 
-export function availableTakes(library: Library, video: boolean) {
+export function availableTakes(
+  library: { clips?: readonly Clip[] },
+  video: boolean,
+) {
   return (library.clips ?? []).flatMap((clip) =>
     (clip.cuts ?? [])
       .filter((cut) => canUseCut(clip, cut, video))
@@ -175,7 +194,57 @@ export function withTrack(scene: Scene, track: SceneTrack) {
   return { tracks: scene.tracks?.map((t) => (t.id === track.id ? track : t)) };
 }
 
-type LiveMix = Pick<Playback, "sceneId" | "revision" | "master" | "tracks">;
+// A soundtrack follows its video. Manual cues and effects stay on the
+// soundboard. Muting a channel doesn't move the rest of the playlist.
+export function playlistTracks(scene: Scene) {
+  return (scene.tracks ?? []).filter(
+    (t) => !t.video && t.kind !== "effect" && !t.manual,
+  );
+}
+
+export function activePlaylist(scene: Scene) {
+  return scene.audioMode === "playlist" || scene.audioMode === "repeatPlaylist"
+    ? playlistTracks(scene)
+    : [];
+}
+
+/** Swap only the eligible slots, keeping video stacking and cue order intact. */
+export function movePlaylistTrack(
+  scene: Scene,
+  trackId: string,
+  direction: -1 | 1,
+): Partial<Scene> {
+  const queue = playlistTracks(scene);
+  const index = queue.findIndex((t) => t.id === trackId);
+  const current = queue[index];
+  const other = queue[index + direction];
+  if (!current || !other) return {};
+  return {
+    tracks: scene.tracks?.map((track) =>
+      track === current ? other : track === other ? current : track,
+    ),
+  };
+}
+
+// Leave the first video full-size. Stagger later ones in the corners so a
+// newly added video doesn't cover the whole scene or move existing layers.
+export function appendTrack(scene: Scene, track: SceneTrack) {
+  const tracks = scene.tracks ?? [];
+  const count = track.video ? videoTracks(scene).length : 0;
+  if (track.video && count) {
+    const index = count - 1;
+    const inset = 0.03 + Math.floor(index / 4) * 0.04;
+    const x = index % 2 ? inset : 0.6 - inset;
+    const y = index % 4 < 2 ? inset : 0.6 - inset;
+    track = { ...track, video: { ...track.video, rect: [x, y, 0.4, 0.4] } };
+  }
+  return { tracks: [...tracks, track] };
+}
+
+type LiveMix = Pick<
+  Playback,
+  "sceneId" | "revision" | "master" | "tracks" | "hasAudio"
+>;
 
 export function mixMatches(
   scene: Scene,
@@ -217,12 +286,14 @@ export function mixDefaults(
   channels: string[],
 ): Partial<Scene> | undefined {
   if (
+    live.hasAudio === false ||
     !mixMatches(scene, disk, live) ||
     !channels.length ||
     !channels.every(
       (id) =>
         id === "master" ||
-        (live.tracks.some((t) => t.id === id) && !mixChannelLocked(scene, id)),
+        (live.tracks.some((t) => t.id === id && t.hasAudio !== false) &&
+          !mixChannelLocked(scene, id)),
     )
   )
     return;

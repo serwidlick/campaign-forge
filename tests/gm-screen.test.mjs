@@ -76,7 +76,12 @@ test("native host and remote GM route the same screen input to the host", async 
     revision: 4,
   };
   await native.table.screen(live);
-  const capabilities = { sceneVersion: 3, mapAnnotationsV1: true };
+  const capabilities = {
+    sceneVersion: 3,
+    mapAnnotationsV1: true,
+    multiVideo: true,
+    audioPlaylist: true,
+  };
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [

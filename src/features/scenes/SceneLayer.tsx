@@ -11,6 +11,7 @@ import type { SceneItem, Source } from "./model";
 import { GmMapArtwork } from "./GmMapView";
 import type { GmMapView } from "./use-gm-map-view";
 import { LayerText } from "./LayerText";
+import { TurnOrderLayer } from "./TurnOrderLayer";
 import { SceneMapOverlay } from "./SceneMapOverlay";
 
 interface Frame {
@@ -23,7 +24,7 @@ interface Frame {
   gmArtwork?: GmMapView["artwork"];
 }
 
-type Appearance = Pick<SceneItem, "view" | "fit">;
+type Appearance = Pick<SceneItem, "view" | "fit" | "kind">;
 
 function PictureLayer({
   picture,
@@ -122,8 +123,19 @@ export const SceneLayer = memo(function SceneLayer({
         {layer.error}
       </span>
     );
-  if ("text" in layer) return <LayerText text={layer.text} {...frame} />;
+  if ("text" in layer) {
+    if (kind === "initiative" && layer.board)
+      return <TurnOrderLayer board={layer.board} {...frame} />;
+    return (
+      <LayerText text={layer.text} handout={kind === "handout"} {...frame} />
+    );
+  }
   return (
-    <PictureLayer key={key} item={{ fit, view }} picture={layer} {...frame} />
+    <PictureLayer
+      key={key}
+      item={{ kind, fit, view }}
+      picture={layer}
+      {...frame}
+    />
   );
 });

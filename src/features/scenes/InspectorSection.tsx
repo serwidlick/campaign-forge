@@ -20,11 +20,7 @@ export function InspectorSection({
 }) {
   return (
     <div className="relative min-w-0">
-      <details
-        open={initiallyOpen}
-        aria-label={label}
-        className="group/section min-w-0"
-      >
+      <details open={initiallyOpen} aria-label={label} className="min-w-0">
         <summary
           className={
             "flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs font-medium text-ink-200 hover:text-ember-300 focus-visible:outline-2 focus-visible:outline-ember-400 [&::-webkit-details-marker]:hidden" +
@@ -34,7 +30,7 @@ export function InspectorSection({
           <ChevronRight
             size={13}
             aria-hidden
-            className="shrink-0 text-ink-400 group-open/section:rotate-90"
+            className="shrink-0 text-ink-400 [details[open]>summary>&]:rotate-90"
           />
           <span className="min-w-0 truncate" title={label}>
             {label}
@@ -43,7 +39,7 @@ export function InspectorSection({
             <span className="ml-auto text-[11px] text-amber-300">{notice}</span>
           ) : value ? (
             <span
-              className="ml-auto truncate text-[11px] font-normal tabular-nums text-ink-400 group-open/section:hidden"
+              className="ml-auto truncate text-[11px] font-normal tabular-nums text-ink-400 [details[open]>summary>&]:hidden"
               title={value}
             >
               {value}

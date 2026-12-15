@@ -38,6 +38,10 @@ fn video_threads(cpus: usize) -> usize {
     cpus.div_ceil(2).clamp(2, 8)
 }
 
+pub(super) fn video_encoder_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| video_threads(n.get()))
+}
+
 #[test]
 fn video_encoding_scales_with_available_cpus_and_caps_at_eight() {
     for (cpus, threads) in [(1, 1), (2, 2), (4, 2), (8, 4), (16, 8), (64, 8)] {
@@ -156,10 +160,8 @@ impl Encoder<'_> {
             let fit = r"scale=w=min(iw\,1920):h=min(ih\,1080):force_original_aspect_ratio=decrease";
             let even = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1";
             let filter = format!("trim={trim},fps=30,setpts=PTS-STARTPTS,{fit},{even}");
-            let threads =
-                std::thread::available_parallelism().map_or(2, |n| video_threads(n.get()));
             cmd.arg("-threads")
-                .arg(threads.to_string())
+                .arg(video_encoder_threads().to_string())
                 .args(["-map", "0:v:0", "-an", "-vf", &filter])
                 .args([
                     "-c:v",

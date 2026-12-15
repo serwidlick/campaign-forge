@@ -49,6 +49,83 @@ test("speaker calibration delays the soundtrack without moving the picture", () 
   assert.equal(trackPosition(tv, soundtrack, 2000).at, 430);
 });
 
+test("playlist slots share exclusive boundaries and repeat after speaker calibration", () => {
+  // Calibration exceeds a whole round, so modulo before calibration would
+  // either lose the delay or start playing a slot before the first round.
+  const tv = { ...program, delayMs: 2000 };
+  const slots = [
+    { durationMs: 800, delayMs: 100, fadeInMs: 200, fadeOutMs: 100 },
+    { durationMs: 600, delayMs: 900 },
+    { durationMs: 200, delayMs: 1600 },
+  ];
+  const cycle = 1800;
+  const at = (time, repeat = true) =>
+    slots.map((slot) =>
+      trackPosition(
+        tv,
+        repeat ? { ...slot, playlistMs: cycle } : slot,
+        tv.startMs + tv.delayMs + time,
+      ),
+    );
+  const active = (cursors) => cursors.flatMap((c, i) => (c.playing ? [i] : []));
+  for (const time of [-2000, -1800, -100, -1])
+    assert.ok(at(time).every((c) => c.waiting && !c.playing));
+  for (const base of [0, cycle, 25 * cycle]) {
+    for (const [offset, expected] of [
+      [0, []],
+      [99, []],
+      [100, [0]],
+      [899, [0]],
+      [900, [1]],
+      [1499, [1]],
+      [1500, []],
+      [1599, []],
+      [1600, [2]],
+      [1799, [2]],
+      [1800, []],
+    ]) {
+      const t = base + offset;
+      assert.deepEqual(active(at(t)), expected, "repeat at " + t);
+      assert.deepEqual(
+        active(at(t, false)),
+        t < cycle ? expected : [],
+        "once at " + t,
+      );
+    }
+    assert.equal(at(base + 100)[0].gain, 0);
+    assert.equal(at(base + 200)[0].gain, 0.5);
+    assert.equal(at(base + 850)[0].gain, 0.5);
+    const waiting = at(base + 900)[0];
+    assert.ok(waiting.waiting && !waiting.finished && waiting.at === 0);
+  }
+  assert.ok(at(cycle, false).every((c) => c.finished));
+});
+
+test("playlist pause, seeks and speaker changes stay on the selected round", () => {
+  const slot = { playlistMs: 5000, delayMs: 3000, durationMs: 2000 };
+  const paused = { ...program, positionMs: 18230, paused: true };
+  const cursor = trackPosition(paused, slot, 100000);
+  assert.equal(cursor.at, 200);
+  assert.equal(cursor.playing, false);
+  const resume = { ...paused, paused: false, startMs: 101000 };
+  assert.equal(trackPosition(resume, slot, 100950).waiting, true);
+  assert.equal(trackPosition(resume, slot, 100950).at, 200);
+  assert.equal(
+    trackPosition({ ...resume, positionMs: 20030 }, slot, 100999).at,
+    0,
+    "preflight at a cycle boundary must not seek to the previous entry",
+  );
+  assert.equal(trackPosition(resume, slot, 101000).at, 200);
+  assert.equal(trackPosition(resume, slot, 101100).at, 300);
+  const seek = (positionMs, delayMs = 30) =>
+    trackPosition({ ...resume, positionMs, delayMs }, slot, resume.startMs);
+  assert.ok(seek(5029).playing);
+  assert.ok(seek(5030).waiting);
+  assert.ok(seek(5030, 50).playing);
+  assert.equal(seek(3030).at, 0);
+  assert.equal(seek(103530).at, 500);
+});
+
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
   const cue = { ...music, manual: true };
   const waiting = trackPosition(program, cue, 60000);
@@ -165,6 +242,7 @@ test("receivers report each AVC profile independently", () => {
   }
   const baseline = report("avc1.42C028");
   assert.equal(baseline.video, true);
+  assert.equal(baseline.audioPlaylist, true);
   assert.equal("avcMain31" in baseline, false);
   const main = report("avc1.4D401F");
   assert.equal(main.video, false);

@@ -98,6 +98,139 @@ fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes()
 }
 
 #[test]
+fn audio_playlists_round_trip_without_losing_track_defaults_or_allowing_a_legacy_overwrite() {
+    let (_dir, state, root) = setup();
+    let call = |mut input: Value, capable: bool| {
+        input["sceneVersion"] = json!(3);
+        input["multiVideo"] = json!(true);
+        input["audioPlaylist"] = json!(capable);
+        command(&state, input)
+    };
+    let save = |scene: &Value, capable| call(json!({"action":"save","scene":scene}), capable);
+    let list = |capable| call(json!({"action":"list"}), capable).unwrap();
+    let mut scene = mixed_draft();
+    scene["audioMode"] = json!("shuffle");
+    assert!(save(&scene, true).is_err());
+    scene["audioMode"] = json!("playlist");
+    assert!(save(&scene, false).is_err());
+    let mut saved = save(&scene, true).unwrap();
+    let library = list(true);
+    assert_eq!(library["audioPlaylist"], true);
+    assert_eq!(library["scenes"][0], saved);
+    assert_eq!(list(false)["scenes"], json!([]));
+    let mut dropped = saved.clone();
+    dropped.as_object_mut().unwrap().remove("audioMode");
+    assert!(save(&dropped, false).is_err());
+
+    saved["audioMode"] = json!("repeatPlaylist");
+    let mut repeating = save(&saved, true).unwrap();
+    let transfer = |action: &str, capable| {
+        call(
+            json!({"action":action,"id":repeating["id"],"revision":repeating["revision"]}),
+            capable,
+        )
+    };
+    assert!(transfer("delete", false).is_err());
+    assert_eq!(transfer("delete", true).unwrap(), repeating);
+    assert_eq!(list(false)["trash"], json!([]));
+    assert!(transfer("restore", false).is_err());
+    assert_eq!(transfer("restore", true).unwrap(), repeating);
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.header["audioMode"], "repeatPlaylist");
+    assert_eq!(entry.scene.notes, scene["notes"]);
+    assert_eq!(json!(entry.scene.tracks), scene["tracks"]);
+
+    repeating.as_object_mut().unwrap().remove("audioMode");
+    let mut cleared = save(&repeating, true).unwrap();
+    assert_eq!(list(false)["scenes"][0], cleared);
+    assert!(
+        layout(path, None)
+            .unwrap()
+            .unwrap()
+            .header
+            .get("audioMode")
+            .is_none()
+    );
+    cleared["audioMode"] = json!("together");
+    assert_eq!(save(&cleared, false).unwrap()["audioMode"], "together");
+    let mut older = draft();
+    older["audioMode"] = json!("playlist");
+    assert!(save(&older, true).is_err());
+}
+
+#[test]
+fn multiple_video_layers_preserve_order_and_require_a_capable_editor() {
+    let (_dir, state, _root) = setup();
+    let mut scene = mixed_draft();
+    let mut second = mixed_draft()["tracks"][1].take();
+    second["video"]["rect"] = json!([0.6, 0., 0.4, 0.3]);
+    second["video"]["audio"] = json!(true);
+    scene["tracks"][1]["video"]["hidden"] = json!(true);
+    scene["tracks"].as_array_mut().unwrap().push(second);
+    let call = |mut input: Value, multi: bool| {
+        input["sceneVersion"] = json!(3);
+        input["multiVideo"] = json!(multi);
+        command(&state, input)
+    };
+    let save = |scene: &Value, multi| call(json!({"action":"save","scene":scene}), multi);
+    let list = |multi| call(json!({"action":"list"}), multi).unwrap();
+    assert!(save(&scene, false).is_err());
+    let mut saved = save(&scene, true).unwrap();
+    let library = list(true);
+    assert_eq!(library["multiVideo"], true);
+    assert_eq!(library["scenes"][0]["tracks"], scene["tracks"]);
+    let loaded = read_scene(&state, saved["id"].as_str().unwrap()).unwrap();
+    assert_eq!(loaded.visible_videos().count(), 1);
+    assert_eq!(
+        loaded.visible_videos().next().unwrap().0.id,
+        loaded.tracks[2].id
+    );
+    saved["tracks"][1]["video"]["hidden"] = json!(false);
+    saved["tracks"].as_array_mut().unwrap().swap(1, 2);
+    let reordered = save(&saved, true).unwrap();
+    assert_eq!(list(true)["scenes"][0]["tracks"], saved["tracks"]);
+    assert_eq!(list(false)["scenes"], json!([]));
+
+    let mut truncated = reordered.clone();
+    truncated["tracks"].as_array_mut().unwrap().pop();
+    assert!(save(&truncated, false).is_err());
+    let transfer = |action: &str, multi| {
+        call(
+            json!({"action":action,"id":reordered["id"],"revision":reordered["revision"]}),
+            multi,
+        )
+    };
+    assert!(transfer("delete", false).is_err());
+    assert_eq!(transfer("delete", true).unwrap(), reordered);
+    assert_eq!(list(false)["trash"], json!([]));
+    assert!(transfer("restore", false).is_err());
+    assert_eq!(transfer("restore", true).unwrap(), reordered);
+    assert_eq!(
+        save(&truncated, true).unwrap()["tracks"],
+        truncated["tracks"]
+    );
+    assert_eq!(list(false)["scenes"][0]["tracks"], truncated["tracks"]);
+}
+
+#[test]
+fn every_video_obeys_the_frame_and_shared_mix_limits() {
+    let mut scene: Scene = serde_json::from_value(mixed_draft()).unwrap();
+    let mut video = scene.tracks[1].clone();
+    while scene.tracks.len() < 16 {
+        video.id = Uuid::new_v4().to_string();
+        scene.tracks.push(video.clone());
+    }
+    validate(&scene).unwrap();
+    video.id = Uuid::new_v4().to_string();
+    scene.tracks.push(video);
+    assert!(validate(&scene).is_err());
+    scene.tracks.pop();
+    scene.tracks[15].video.as_mut().unwrap().rect = [0.9, 0., 0.3, 1.];
+    assert!(validate(&scene).is_err());
+}
+
+#[test]
 fn older_scene_editors_cannot_save_downgrade_delete_or_restore_a_mix() {
     let (_dir, state, _root) = setup();
     let scene = mixed_draft();

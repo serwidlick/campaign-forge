@@ -107,6 +107,19 @@ test("screen management keeps TV controls and live copy recovery without a prese
   );
 });
 
+test("idle speakers open Now playing without a second mixer in Manage screens", () => {
+  const dialog = management({
+    display: "blank",
+    mediaCapabilities: { audio: true },
+    calibration: { volume: 1, muted: false, delayMs: 0 },
+  });
+  assert.match(dialog, /Now playing/);
+  assert.doesNotMatch(
+    dialog,
+    /type="range"|speaker settings<|Mute this speaker/,
+  );
+});
+
 test("replace and disconnect are visible immediately for individual screens only", () => {
   const single = management({ display: "blank" });
   assert.match(single, /Replace screen/);

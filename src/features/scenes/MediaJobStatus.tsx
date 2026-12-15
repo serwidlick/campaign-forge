@@ -11,28 +11,75 @@ import {
 } from "./media-jobs";
 import { clock } from "./media-model";
 
-// The host reserves ranges for each stage. Don't claim a measured percentage
-// while the downloader or encoder is still estimating the total.
-function stage(progress: Progress) {
-  const { kind, percent } = progress;
-  if (kind === "file") {
+interface Stage {
+  label: string;
+  value?: number;
+  detail?: string;
+  compact: string;
+}
+
+function percent(done: number, total: number | null) {
+  if (!total) return;
+  return Math.min(100, Math.floor((done / total) * 1000) / 10);
+}
+
+function time(ms: number) {
+  return clock(Math.floor(ms / 1000) * 1000);
+}
+
+function stage(progress: Progress): Stage {
+  if (progress.kind === "file") {
     const { number, total, name } = progress;
-    return { label: number + " of " + total + " · " + name, value: percent };
+    return {
+      label: number + " of " + total + " · " + name,
+      compact: "Importing",
+      value: progress.percent,
+    };
   }
-  if (kind === "prepare")
-    return { label: preparationStage(progress, percent) + "…", value: percent };
-  if (percent < 3) return { label: "Connecting to YouTube…" };
-  if (percent < 80)
+  if (progress.kind === "prepare")
     return {
-      label: "Downloading…",
-      value: percent === 3 ? undefined : percent,
+      label: preparationStage(progress, progress.percent) + "…",
+      compact: "Preparing",
+      value: progress.percent,
     };
-  if (percent < 90)
-    return {
-      label: "Converting…",
-      value: percent === 80 ? undefined : percent,
-    };
-  return { label: "Saving to Media…", value: percent };
+  const transfer = progress.transfer;
+  switch (transfer.stage) {
+    case "connecting":
+      return { label: "Connecting to YouTube…", compact: "Connecting" };
+    case "downloading": {
+      const { bytes, total } = transfer;
+      const mb = (n: number) => (n / 1_000_000).toFixed(1) + " MB";
+      return {
+        label: "Downloading…",
+        compact: "Downloading",
+        value: percent(bytes, total),
+        detail:
+          "Step 1 of 3 · " +
+          mb(bytes) +
+          (total ? " of " + mb(total) : " received"),
+      };
+    }
+    case "converting": {
+      const { processedMs, durationMs } = transfer;
+      return {
+        label: "Converting…",
+        compact: "Converting",
+        value: percent(processedMs, durationMs),
+        detail:
+          "Step 2 of 3 · " +
+          time(processedMs) +
+          (durationMs ? " of " + time(durationMs) : "") +
+          " processed",
+      };
+    }
+    case "saving":
+      return {
+        label: "Saving to Media…",
+        compact: "Saving",
+        detail: "Step 3 of 3",
+        value: transfer.percent,
+      };
+  }
 }
 
 function useCurrentWork() {
@@ -54,8 +101,7 @@ export function MediaButton({
   if (count === undefined && !progress && !result) return null;
   let label = "Media · " + count;
   if (progress) {
-    const { value } = stage(progress);
-    const action = progress.kind === "prepare" ? "Preparing" : "Importing";
+    const { value, compact: action } = stage(progress);
     label = work?.cancelling
       ? "Cancelling…"
       : value === undefined
@@ -91,7 +137,7 @@ function Elapsed({ start }: { start: number }) {
   }, []);
   return (
     <span aria-live="off" className="ml-auto shrink-0 tabular-nums">
-      {clock(Math.floor((now - start) / 1000) * 1000)} elapsed
+      {time(Math.max(0, now - start))} elapsed
     </span>
   );
 }
@@ -100,7 +146,7 @@ export function MediaJobProgress({ background }: { background: () => void }) {
   const work = useCurrentWork();
   const progress = work?.progress;
   if (!progress) return null;
-  const { label, value } = stage(progress);
+  const { label, value, detail } = stage(progress);
   const task = progress.kind === "prepare" ? "preparation" : "import";
   return (
     <div role="status" className="space-y-1">
@@ -108,7 +154,7 @@ export function MediaJobProgress({ background }: { background: () => void }) {
         <span className="truncate">
           {work?.cancelling ? "Cancelling " + task + "…" : label}
         </span>
-        {progress.kind === "prepare" && <Elapsed start={progress.startedAt} />}
+        <Elapsed start={progress.startedAt} />
         {value !== undefined && <span className="tabular-nums">{value}%</span>}
       </div>
       <progress
@@ -117,6 +163,11 @@ export function MediaJobProgress({ background }: { background: () => void }) {
         max={100}
         value={value}
       />
+      {detail && (
+        <p aria-live="off" className="text-xs tabular-nums text-ink-300">
+          {detail}
+        </p>
+      )}
       <div className="flex flex-wrap justify-between gap-1">
         <Button
           size="sm"

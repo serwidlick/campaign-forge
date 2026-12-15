@@ -8,6 +8,7 @@ import {
   prepareSceneClip,
   type ClipPreparationRequest,
   type YouTubeImportRequest,
+  type YouTubeProgress,
 } from "@/lib/tauri";
 
 type Preparation = {
@@ -19,11 +20,52 @@ type Preparation = {
   startedAt: number;
 };
 
-type MediaItem =
-  | { kind: "file" | "youtube"; number: number; total: number; name: string }
-  | Preparation;
+export type Progress =
+  | {
+      kind: "file";
+      number: number;
+      total: number;
+      name: string;
+      percent: number;
+      startedAt: number;
+    }
+  | { kind: "youtube"; number: 1; transfer: YouTubeProgress; startedAt: number }
+  | (Preparation & { percent: number });
 
-export type Progress = MediaItem & { percent: number };
+const stageOrder = { connecting: 0, downloading: 1, converting: 2, saving: 3 };
+
+function advance(
+  progress: Progress,
+  update: number | YouTubeProgress,
+): Progress | undefined {
+  if (progress.kind !== "youtube") {
+    if (typeof update === "number" && update > progress.percent)
+      return { ...progress, percent: update };
+    return;
+  }
+  if (typeof update === "number") return;
+  const last = progress.transfer;
+  if (stageOrder[update.stage] < stageOrder[last.stage]) return;
+  if (
+    last.stage === "downloading" &&
+    update.stage === "downloading" &&
+    update.bytes < last.bytes
+  )
+    return;
+  if (
+    last.stage === "converting" &&
+    update.stage === "converting" &&
+    update.processedMs < last.processedMs
+  )
+    return;
+  if (
+    last.stage === "saving" &&
+    update.stage === "saving" &&
+    update.percent < last.percent
+  )
+    return;
+  return { ...progress, transfer: update };
+}
 
 // Keep these ranges in step with storage/scenes/clips/encode.rs. A silent
 // video skips the audio pass and an audio-only copy needs no poster.
@@ -178,7 +220,9 @@ export function resetMediaWork() {
   useMediaWork.setState(({ active }) => ({ active }), true);
 }
 
-type StartItem = (item: MediaItem) => (percent: number) => boolean;
+type StartItem = (
+  item: Progress,
+) => (update: number | YouTubeProgress) => boolean;
 
 function runMediaWork(
   campaignId: string,
@@ -192,18 +236,19 @@ function runMediaWork(
   const controller = new AbortController();
   const { signal } = controller;
   const startItem: StartItem = (item) => {
-    useMediaWork.setState({ progress: { ...item, percent: 0 } });
-    return (percent) => {
+    useMediaWork.setState({ progress: item });
+    return (update) => {
       const { active, progress: current } = useMediaWork.getState();
       // Old IPC messages must never rewind the next file or a later job.
       if (
         signal.aborted ||
         active?.controller !== controller ||
-        current?.number !== item.number ||
-        percent <= current.percent
+        current?.number !== item.number
       )
         return false;
-      useMediaWork.setState({ progress: { ...item, percent } });
+      const next = advance(current, update);
+      if (!next) return false;
+      useMediaWork.setState({ progress: next });
       return true;
     };
   };
@@ -259,12 +304,24 @@ export function importMedia(
       const name = local
         ? source.split(/[\\/]/).pop() || "File"
         : "YouTube import";
-      const report = startItem({
-        kind: local ? "file" : "youtube",
-        name,
-        number: index + 1,
-        total: files.length,
-      });
+      const startedAt = performance.now();
+      const report = startItem(
+        local
+          ? {
+              kind: "file",
+              name,
+              number: index + 1,
+              total: files.length,
+              percent: 0,
+              startedAt,
+            }
+          : {
+              kind: "youtube",
+              number: 1,
+              transfer: { stage: "connecting" },
+              startedAt,
+            },
+      );
       try {
         const file = await importSceneMedia(
           campaignId,
@@ -312,7 +369,7 @@ export function preparePlayback(
         allowRemux: request.allowRemux === true,
         startedAt,
       };
-      const report = startItem(item);
+      const report = startItem({ ...item, percent: 0 });
       // Measure the stages as observed by the UI, including IPC.
       const durations: Record<string, number> = {};
       let stage = preparationStage(item, 0);

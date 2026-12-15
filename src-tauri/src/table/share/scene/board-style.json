@@ -1,0 +1,15 @@
+{
+  "maxSize": 96,
+  "heading": 1.28,
+  "titleSpace": 4.2,
+  "row": 1.52,
+  "gap": 0.16,
+  "gutter": 2.12,
+  "inset": 0.44,
+  "radius": 0.18,
+  "accent": [252, 190, 99],
+  "surface": [31, 37, 49],
+  "muted": [167, 181, 202],
+  "ink": [32, 25, 19],
+  "paper": [249, 249, 249]
+}

@@ -9,6 +9,7 @@ import { Button } from "@/components/Button";
 import { sceneCommand, errorMessage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
+import { channelLabel } from "./channel-label";
 import { mixChannelLocked, mixDefaults, mixMatches } from "./media-model";
 import type { Library, Scene } from "./model";
 import { SceneScreens } from "./screen-context";
@@ -49,7 +50,9 @@ export function SaveMix({
       active.current = null;
     };
   }, [scene, blocked, campaignId]);
-  const targets = screens?.filter((s) => s.playback);
+  const targets = screens?.filter(
+    (s) => s.playback && s.playback.hasAudio !== false,
+  );
   if (!targets?.length) return null;
   const matching = targets.filter(
     (s) => s.playback?.sceneId === scene.id && scene.id,
@@ -69,6 +72,8 @@ export function SaveMix({
             key={file.id}
             size="sm"
             variant="ghost"
+            className="max-w-full"
+            title={file.name}
             disabled={blocked}
             onClick={() => open(file)}
           >
@@ -147,11 +152,12 @@ export function SaveMix({
                 {[
                   {
                     id: "master",
-                    name: "Master",
+                    kind: "master",
+                    name: "Scene volume",
                     level: playback.master,
                     muted: false,
                   },
-                  ...playback.tracks,
+                  ...playback.tracks.filter((t) => t.hasAudio !== false),
                 ].map((t) => {
                   const locked = mixChannelLocked(scene, t.id);
                   return (
@@ -170,7 +176,7 @@ export function SaveMix({
                           });
                         }}
                       />
-                      <span className="truncate">{t.name}</span>
+                      <span className="truncate">{channelLabel(scene, t)}</span>
                       <span className="ml-auto tabular-nums text-ink-300">
                         {locked
                           ? "Locked"

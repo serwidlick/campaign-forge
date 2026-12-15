@@ -1,12 +1,20 @@
 import { useContext, useMemo, useState } from "react";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { cueList } from "./cue-list";
+import { destinationKey } from "./display-status";
+import type { Scene } from "./model";
 import { recordsOf } from "./records";
 import { SceneScreens } from "./screen-context";
 import type { useScenes } from "./use-scenes";
 
+export interface CuePreview {
+  scene: Scene;
+  destination: string;
+}
+
 export function useRunSession(
   editor: ReturnType<typeof useScenes>,
+  switching: boolean,
   reset: () => void,
 ) {
   const elements = useCampaignStore((s) => s.elements);
@@ -14,7 +22,8 @@ export function useRunSession(
   const [running, setRunning] = useState(false);
   const [active, setActive] = useState("");
   const [occurrence, setOccurrence] = useState<string>();
-  const { loading } = editor;
+  const [preview, setPreview] = useState<CuePreview>();
+  const loading = editor.loading || editor.pending || switching;
   const { library } = editor;
   const playlists = useMemo(
     () => recordsOf(library.records, "playlist"),
@@ -36,6 +45,7 @@ export function useRunSession(
       !!current?.missing ||
       (!!occurrence && current?.scene?.id !== editor.scene.id));
   function stop() {
+    setPreview(undefined);
     controller?.stopLive();
     controller?.closePanel();
   }
@@ -50,12 +60,24 @@ export function useRunSession(
     setActive(id);
     setOccurrence(undefined);
   }
-  async function stage(position: number) {
+  async function stage(position: number, review = false) {
     const entry = queue[position];
-    if (!entry || loading || editor.pending) return;
+    const screen = controller?.state.getState();
+    // closePanel would otherwise cancel the pending destination choice
+    // and leave the previous screen selected for this cue.
+    if (!entry || loading || screen?.busy === "select") return;
+    if (review && (!screen || editor.offline || editor.invalid)) return;
+    const destination = destinationKey(screen?.status ?? null);
     stop();
     if (entry.missing || !entry.scene) {
       setOccurrence(entry.cue.id);
+      reset();
+      return;
+    }
+    // Previewing the staged cue should keep its private edits. A second
+    // occurrence of the same scene is a separate load, with its own guard.
+    if (review && position === index && !blocked) {
+      setPreview({ scene: editor.scene, destination });
       reset();
       return;
     }
@@ -74,6 +96,7 @@ export function useRunSession(
     });
     if (loaded) {
       setOccurrence(entry.cue.id);
+      if (review) setPreview({ scene: loaded, destination });
       reset();
     }
   }
@@ -88,6 +111,12 @@ export function useRunSession(
     current,
     index,
     stage,
+    preview,
+    clearPreview: () => setPreview(undefined),
+    canPreview: !!controller && !editor.invalid && !editor.offline,
+    openLive: (scene: Scene) => {
+      if (scene.id !== current?.cue.sceneId) setOccurrence(undefined);
+    },
     blocked,
     loading,
     missing,

@@ -75,10 +75,7 @@ impl ScreenHub {
         let (snapshot, proof) = self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if !picture
-                .scene
-                .supported_by(cmd.scene_version.unwrap_or(1), cmd.map_annotations)
-            {
+            if !cmd.editor.can_open(&picture.scene) {
                 return Err("Update the GM app to open this scene.".into());
             }
             if editing {
@@ -142,7 +139,7 @@ impl ScreenHub {
         cmd: &Command,
     ) -> Result<&'a Picture, String> {
         let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
-        if picture.scene.version > cmd.scene_version.unwrap_or(1)
+        if !cmd.editor.supports_tracks(&picture.scene)
             || picture.live_eligibility() != LiveEligibility::Ready
             || cmd.proof.as_ref() != Some(&proof)
         {

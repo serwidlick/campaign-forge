@@ -63,10 +63,8 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
-    #[serde(rename = "sceneVersion")]
-    scene_version: Option<u32>,
-    #[serde(default, rename = "mapAnnotationsV1")]
-    map_annotations: bool,
+    #[serde(flatten)]
+    editor: scenes::EditorSupport,
     #[serde(default)]
     moving: bool,
     #[serde(default)]
@@ -585,11 +583,10 @@ impl ScreenHub {
         received: Instant,
     ) -> Result<Status, String> {
         self.check_campaign(state)?;
-        let version = cmd.scene_version.unwrap_or(1);
         if cmd
             .scene
             .as_ref()
-            .is_some_and(|scene| scene.version > version)
+            .is_some_and(|scene| !cmd.editor.supports_tracks(scene))
         {
             return Err("Update the GM app to present this scene.".into());
         }
@@ -618,7 +615,7 @@ impl ScreenHub {
             && cmd.routing.poster
             && let Some(scene) = &mut cmd.scene
         {
-            if scene.video().is_none() {
+            if scene.visible_videos().next().is_none() {
                 return Err("Select a visible video to use a poster.".into());
             }
             scene.still = true;
@@ -671,6 +668,8 @@ impl ScreenHub {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
                         || scene.tracks != picture.scene.tracks
+                        || scene.audio_mode.unwrap_or_default()
+                            != picture.scene.audio_mode.unwrap_or_default()
                         || scene.master != picture.scene.master
                         || scene.crossfade_ms != picture.scene.crossfade_ms
                 }) {

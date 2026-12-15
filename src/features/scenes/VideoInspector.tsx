@@ -1,29 +1,77 @@
+import { ArrowDown, ArrowUp, Pause, Play, RotateCcw } from "lucide-react";
 import {
-  Eye,
-  EyeOff,
-  Lock,
-  LockOpen,
-  Pause,
-  Play,
-  RotateCcw,
-} from "lucide-react";
-import { useLayoutEffect, useState, type RefObject } from "react";
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/Button";
 
 import type { Cut, SceneTrack, VideoSettings } from "./model";
 import { clock, backgroundFrame } from "./media-model";
 import { ImageFit } from "./FrameAppearance";
 import { Position } from "./SceneItems";
-import { choice, field, icon } from "./scene-style";
+import { InspectorSection } from "./InspectorSection";
+import { icon } from "./scene-style";
 
 interface Props {
   track: SceneTrack;
   video: VideoSettings;
   player: RefObject<HTMLVideoElement | null>;
   cut?: Cut;
+  children: ReactNode;
   invalid: (bad: boolean) => void;
   update: (patch: Partial<VideoSettings>, merge?: boolean | string) => void;
   finish: () => void;
+}
+
+export function VideoOrder({
+  track,
+  tracks,
+  change,
+}: {
+  track: SceneTrack;
+  tracks: SceneTrack[];
+  change: (tracks: SceneTrack[]) => void;
+}) {
+  const videos = tracks.filter((t) => t.video);
+  const index = videos.findIndex((t) => t.id === track.id);
+  if (videos.length < 2 || index < 0) return null;
+
+  // Swap adjacent video layers in place, leaving any audio rows between
+  // them in their original positions.
+  function swap(other?: SceneTrack) {
+    if (!other) return;
+    change(
+      tracks.map((t) =>
+        t.id === track.id ? other : t.id === other.id ? track : t,
+      ),
+    );
+  }
+  return (
+    <div className="ml-auto flex">
+      <button
+        type="button"
+        aria-label="Bring video forward"
+        title="Bring video forward"
+        className={icon}
+        disabled={track.video?.locked || index === videos.length - 1}
+        onClick={() => swap(videos[index + 1])}
+      >
+        <ArrowUp size={14} />
+      </button>
+      <button
+        type="button"
+        aria-label="Send video backward"
+        title="Send video backward"
+        className={icon}
+        disabled={track.video?.locked || index === 0}
+        onClick={() => swap(videos[index - 1])}
+      >
+        <ArrowDown size={14} />
+      </button>
+    </div>
+  );
 }
 
 function setTime(target: HTMLVideoElement, ms: number) {
@@ -84,7 +132,7 @@ function Timeline({
     });
   }
   return (
-    <div className="space-y-1">
+    <div className="space-y-1 rounded-md bg-ink-950 px-2 py-1.5">
       <div className="flex items-center justify-between gap-1 text-ink-300">
         <span>Silent preview</span>
         <span className="tabular-nums">{clock(position)}</span>
@@ -129,7 +177,7 @@ function Timeline({
       </div>
       <button
         type="button"
-        className="text-ember-300"
+        className="text-ember-300 tabular-nums"
         onClick={() => {
           player.current?.pause();
           seek(video.posterMs);
@@ -151,89 +199,48 @@ export function VideoInspector({
   video,
   player,
   cut,
+  children,
   update,
   invalid,
   finish,
 }: Props) {
   return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={choice}
-          disabled={video.locked}
-          aria-pressed={video.hidden}
-          onClick={() => update({ hidden: !video.hidden })}
-        >
-          {video.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
-          {video.hidden ? "Reveal" : "Hide"}
-        </button>
-        <button
-          type="button"
-          className={choice}
-          aria-pressed={video.locked}
-          onClick={() => update({ locked: !video.locked })}
-        >
-          {video.locked ? <Lock size={14} /> : <LockOpen size={14} />}
-          {video.locked ? "Unlock" : "Lock"}
-        </button>
-      </div>
-      <fieldset
-        className="min-w-0 space-y-2 disabled:opacity-60"
-        disabled={video.locked}
-      >
-        {cut && !video.hidden && (
-          <Timeline
-            key={cut.id + cut.revision}
-            player={player}
-            video={video}
-            cut={cut}
-            update={update}
-          />
-        )}
-        {video.hidden && (
-          <p className="text-ink-300">Video and its sound are hidden.</p>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          <label>
-            Speed
-            <select
-              className={field + " mt-1"}
-              value={video.rate}
-              onChange={(e) => update({ rate: Number(e.target.value) })}
-            >
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
-                <option key={rate} value={rate}>
-                  {rate}×
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            At end
-            <select
-              className={field + " mt-1"}
-              value={video.end}
-              onChange={(e) =>
-                update({ end: e.target.value as VideoSettings["end"] })
-              }
-            >
-              <option value="hold">Hold</option>
-              <option value="poster">Poster</option>
-              <option value="blank">Blank</option>
-            </select>
-          </label>
-        </div>
-        <ImageFit value={video.fit} onChange={(fit) => update({ fit })} />
-        <Position
-          item={backgroundFrame(track, video)}
-          change={({ rect }, merge) => {
-            if (rect) update({ rect }, merge);
-          }}
-          invalid={invalid}
-          endBurst={finish}
+    <fieldset
+      className="min-w-0 space-y-2 disabled:opacity-60"
+      disabled={video.locked}
+    >
+      {cut && !video.hidden && (
+        <Timeline
+          key={cut.id + cut.revision}
+          player={player}
+          video={video}
+          cut={cut}
+          update={update}
         />
-      </fieldset>
-    </>
+      )}
+      {video.hidden && (
+        <p className="text-ink-300">Video and its sound are hidden.</p>
+      )}
+      <InspectorSection
+        label="Playback"
+        initiallyOpen
+        value={
+          video.rate +
+          "× · " +
+          (track.loop ? "Loop" : track.manual ? "Manual" : "On show")
+        }
+      >
+        {children}
+      </InspectorSection>
+      <ImageFit value={video.fit} onChange={(fit) => update({ fit })} />
+      <Position
+        item={backgroundFrame(track, video)}
+        change={({ rect }, merge) => {
+          if (rect) update({ rect }, merge);
+        }}
+        invalid={invalid}
+        endBurst={finish}
+      />
+    </fieldset>
   );
 }

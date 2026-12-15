@@ -28,6 +28,7 @@ import {
   newScene,
   searchByName,
   sourceType,
+  visibleVideos,
   type Scene,
   type Sources,
   type Template,
@@ -260,8 +261,7 @@ const SceneSummary = memo(function SceneSummary({
     (item) => !item.hidden && describe(item, sources).warning,
   );
   const visible =
-    s.items.filter((i) => !i.hidden).length +
-    Number(!!s.tracks?.some((t) => t.video && !t.video.hidden));
+    s.items.filter((i) => !i.hidden).length + visibleVideos(s).length;
   return (
     <>
       <SceneThumbnail scene={s} revision={revision} />

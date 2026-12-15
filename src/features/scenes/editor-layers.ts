@@ -40,7 +40,14 @@ export type Picture = {
   navigation?: Record<string, { elementId?: string; label?: string }>;
   annotationError?: string;
 };
-type Page = { text: string; wholeBody: boolean };
+// Positions are relative to the names approved for this screen. Never join
+// these to the GM's combatants by index or parse aliases for a turn marker.
+export type TurnBoard = {
+  names: string[];
+  current: number | null;
+  cellWidth: number;
+};
+type Page = { text: string; wholeBody: boolean; board?: TurnBoard };
 export type Layer =
   Page | (Omit<Picture, "data" | "mime"> & { src: string }) | { error: string };
 export type KindWithSource = Exclude<Kind, "text">;
@@ -295,8 +302,15 @@ export function frameSize(
   };
 }
 
+// Recompute the visible focus when the frame changes shape. The requested
+// point is still saved, so resizing back restores the original crop.
+export function cropCenter(point: number, fraction: number) {
+  const edge = Math.min(1, fraction) / 2;
+  return Math.max(edge, Math.min(1 - edge, point));
+}
+
 export function viewport(
-  item: Pick<SceneItem, "fit" | "view">,
+  item: Pick<SceneItem, "fit" | "view"> & { kind?: Kind },
   w: number,
   h: number,
   picture: Pick<Picture, "width" | "height">,
@@ -313,9 +327,10 @@ export function viewport(
     );
   const width = picture.width * scale,
     height = picture.height * scale;
+  const crop = item.kind === "image" || item.kind === "portrait";
   return {
-    x: w / 2 - cx * width,
-    y: h / 2 - cy * height,
+    x: w / 2 - (crop ? cropCenter(cx, w / width) : cx) * width,
+    y: h / 2 - (crop ? cropCenter(cy, h / height) : cy) * height,
     width,
     height,
     scale,

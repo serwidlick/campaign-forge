@@ -33,6 +33,7 @@ pub(crate) mod timings {
         [&SCANS, &RENDER, &ENCODE].map(|c| c.swap(0, Ordering::Relaxed))
     }
 }
+mod board;
 mod geometry;
 mod initiative;
 pub(crate) use initiative::TurnOrder;
@@ -404,13 +405,16 @@ pub(crate) fn render(state: &AppState, scene: &Scene) -> Result<Rendered, String
 
 /// Use exactly the public geometry and redaction pass, skipping the
 /// full-resolution PNG encode. Nothing is persisted in the campaign.
-pub(crate) fn thumbnail(state: &AppState, scene: &Scene) -> Result<Vec<u8>, String> {
-    check_visible(scene)?;
-    scenes::validate(scene)?;
+pub(crate) fn thumbnail(state: &AppState, mut scene: Scene) -> Result<Vec<u8>, String> {
+    check_visible(&scene)?;
+    scenes::validate(&scene)?;
+    // The library has no media players. Use the same approved frames as
+    // first-frame-only presentations, including the post-render check.
+    scene.still = true;
     let mut canvas = raster::canvas(scene.canvas)?;
-    let (fingerprint, _, _) = resolve(state, scene, Some(&mut canvas))?;
-    let pixels = raster::thumbnail(&canvas)?;
-    check_render(state, scene, &fingerprint, None)?;
+    let (fingerprint, _, _) = resolve(state, &scene, Some(&mut canvas))?;
+    let pixels = raster::thumbnail(&canvas, |_| Ok(()))?;
+    check_render(state, &scene, &fingerprint, None)?;
     Ok(pixels)
 }
 
@@ -432,7 +436,7 @@ pub(crate) fn render_at(
     #[cfg(test)]
     let begin = std::time::Instant::now();
     let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
-    let overlay = !scene.still && scene.video().is_some();
+    let overlay = !scene.still && scene.visible_videos().next().is_some();
     if overlay {
         canvas.data_mut().fill(0);
     }
@@ -447,7 +451,14 @@ pub(crate) fn render_at(
         );
         std::time::Instant::now()
     };
-    let thumbnail = raster::thumbnail(&canvas)?;
+    let thumbnail = raster::thumbnail(&canvas, |small| {
+        // Keep the actual overlay transparent. Only the GM's small comparison
+        // picture needs the video frames beneath it.
+        if overlay {
+            posters(state, scene, Some(small), None)?;
+        }
+        Ok(())
+    })?;
     let png = if overlay {
         raster::encode_overlay(canvas)?
     } else {
@@ -565,35 +576,8 @@ fn resolve_sources(
     };
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
-    if scene.still
-        && let Some(track) = scene.tracks.iter().find(|t| t.video.is_some())
-    {
-        let (poster, revision) = scenes::clips::poster(state, &track.clip_id, &track.cut_id)?;
-        // Revocation followed by reapproval can leave the JPEG unchanged.
-        bind(&mut hash, &revision)?;
-        hash.update(Sha256::digest(&poster));
-        if let Some(canvas) = canvas.as_deref_mut() {
-            let video = track.video.as_ref().ok_or(PRIVATE)?;
-            let item = SceneItem {
-                id: track.id.clone(),
-                kind: "image".into(),
-                source_id: None,
-                text: None,
-                rect: video.rect,
-                fit: video.fit.clone(),
-                view: None,
-                transparent: false,
-                hidden: false,
-                locked: false,
-                frame_locked: false,
-                style: None,
-                annotations: Default::default(),
-            };
-            let source = raster::premultiply(scenes::decode(&poster)?)?;
-            let mut tile = raster::tile(canvas, &item)?;
-            tile.picture(&item, &source, Annotations::default())?;
-            tile.composite(canvas);
-        }
+    if scene.still {
+        posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
     let mut reads = FrameReads::default();
     let mut inputs = HashMap::new();
@@ -608,7 +592,12 @@ fn resolve_sources(
         let mut projection = None;
         let mut text_layout = None;
         let mut draw_text = |t: &mut raster::Tile, message: &str| {
-            text_layout = Some(text::draw(&mut t.image, message, item.style.as_ref())?);
+            text_layout = Some(text::draw(
+                &mut t.image,
+                message,
+                item.style.as_ref(),
+                item.kind == "handout",
+            )?);
             Ok(())
         };
         let id = item.source_id.as_deref().unwrap_or_default();
@@ -624,8 +613,11 @@ fn resolve_sources(
                 }
             }
             "initiative" => {
-                let order = sources.initiative(id, &mut hash, order)?;
-                tile.as_mut().map_or(Ok(()), |t| draw_text(t, &order))
+                let roster = sources.initiative(id, &mut hash, order)?;
+                tile.as_mut().map_or(Ok(()), |t| {
+                    text_layout = Some(board::draw(&mut t.image, &roster, item.style.as_ref())?);
+                    Ok(())
+                })
             }
             "handout" => {
                 let page = sources.handout(id)?;
@@ -695,6 +687,60 @@ fn resolve_sources(
         geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
     }
     Ok((hash, whole_body, geometry))
+}
+
+fn posters(
+    state: &AppState,
+    scene: &Scene,
+    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    mut proof: Option<&mut Sha256>,
+) -> Result<(), String> {
+    let epoch = state.version();
+    for (track, video) in scene.visible_videos() {
+        let (poster, revision) = scenes::clips::poster(state, &track.clip_id, &track.cut_id)?;
+        let digest = Sha256::digest(&poster);
+        if let Some(hash) = proof.as_deref_mut() {
+            // Revocation followed by reapproval can leave the JPEG unchanged.
+            bind(hash, &revision)?;
+            hash.update(digest);
+        }
+        let Some(canvas) = canvas.as_deref_mut() else {
+            continue;
+        };
+        if proof.is_none()
+            && (video.rect[2] * f64::from(canvas.width()) < 1.
+                || video.rect[3] * f64::from(canvas.height()) < 1.)
+        {
+            continue;
+        }
+        // Never reuse authorisation. The bounded pixel cache only saves a
+        // repeated JPEG decode after the cut and its bytes have been checked.
+        let owner = Sha256::digest(format!("poster:{}", track.cut_id));
+        let source = state
+            .scene_pixels
+            .get(epoch, owner.into(), digest.into(), || {
+                raster::premultiply(scenes::decode(&poster)?)
+            })?;
+        let item = SceneItem {
+            id: track.id.clone(),
+            kind: "image".into(),
+            source_id: None,
+            text: None,
+            rect: video.rect,
+            fit: video.fit.clone(),
+            view: None,
+            transparent: false,
+            hidden: false,
+            locked: false,
+            frame_locked: false,
+            style: None,
+            annotations: Default::default(),
+        };
+        let mut tile = raster::tile(canvas, &item)?;
+        tile.picture(&item, &source, Annotations::default())?;
+        tile.composite(canvas);
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -890,11 +936,13 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &HashSet::from([id]))?;
     let output = match item.kind.as_str() {
         "initiative" => {
-            let text = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
+            let roster = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
             if check_only {
                 json!({"wholeBody":false})
             } else {
-                json!({"text":text,"wholeBody":false})
+                // Older GM apps still consume the plain-text projection.
+                json!({"text":roster.plain(),"wholeBody":false,
+                    "board":{"names":roster.names,"current":roster.current,"cellWidth":board::cell_width(&roster)}})
             }
         }
         "handout" => {

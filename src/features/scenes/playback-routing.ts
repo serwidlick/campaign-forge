@@ -1,5 +1,6 @@
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
-import { visibleVideo, type Scene } from "./model";
+import { playlistTracks, trackCut } from "./media-model";
+import { visibleVideos, type Library, type Scene } from "./model";
 
 export function audioTracks(scene: Scene, poster: boolean) {
   return (
@@ -39,26 +40,45 @@ export function playbackOptions(
   scene: Scene,
   targets: ScreenSummary[],
   route: PlaybackRouting,
-  videoCodec?: string,
+  library?: Library,
 ) {
-  const video = visibleVideo(scene);
+  const videos = visibleVideos(scene);
+  const cuts = route.poster
+    ? []
+    : videos.map((v) => library && trackCut(v, library));
   const tracks = audioTracks(scene, route.poster);
+  const repeating =
+    scene.audioMode === "repeatPlaylist" ? playlistTracks(scene) : [];
   const unavailable = targets.flatMap((s) => {
     const caps = s.mediaCapabilities;
     const problems = [];
-    if (video && !route.poster && !supportsVideo(caps, videoCodec))
+    if (cuts.some((cut) => !supportsVideo(caps, cut?.videoCodec)))
       problems.push(
         caps?.video && !caps.reducedMotion
           ? "choose a still frame or prepare another copy with “Use fast preparation” unticked"
           : "choose a still frame or another screen",
       );
+    else if (cuts.length > 1 && !caps?.multiVideo)
+      problems.push(
+        "update the screen for multiple videos or choose still frames",
+      );
     if (!caps?.audio && tracks.some((t) => audible(route, t.id, s.target)))
       problems.push("change sound destinations");
+    else if (
+      !caps?.audioPlaylist &&
+      repeating.some((t) => audible(route, t.id, s.target))
+    )
+      problems.push(
+        "update the screen, turn off Repeat playlist or route the playlist to another speaker",
+      );
     return problems.length
       ? ["Screen " + s.target + " · " + problems.join(" and ")]
       : [];
   });
-  return { video, tracks, unavailable };
+  // A remote GM may not have the private clip library. Keep the routing
+  // form available so they can choose still frames before the host checks.
+  const missingCopy = !!library && cuts.some((cut) => !cut);
+  return { videos, tracks, unavailable, missingCopy };
 }
 
 /** The shortcut must not restore motion or sound the GM left out. */
@@ -66,20 +86,20 @@ export function singleScreenRoute(
   scene: Scene,
   screen: ScreenSummary,
   previous?: PlaybackRouting,
-  videoCodec?: string,
+  library?: Library,
 ): PlaybackRouting | undefined {
   const route = {
     poster: previous?.poster ?? false,
     audioTarget: 0,
     tracks: {},
   };
-  const { tracks, unavailable } = playbackOptions(
+  const { tracks, unavailable, missingCopy } = playbackOptions(
     scene,
     [screen],
     route,
-    videoCodec,
+    library,
   );
-  if (unavailable.length) return;
+  if (unavailable.length || missingCopy) return;
   if (previous && tracks.some((t) => !audible(previous, t.id, screen.target)))
     return;
   return route;

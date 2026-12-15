@@ -40,7 +40,7 @@ pub(crate) async fn import_youtube_media(
     campaign_id: String,
     request: clips::youtube::Request,
     job: String,
-    progress: Channel<u8>,
+    progress: Channel<clips::youtube::Progress>,
 ) -> Result<serde_json::Value, String> {
     let helper = app
         .path()
@@ -55,11 +55,11 @@ pub(crate) async fn import_youtube_media(
 
 type ImportResult = Result<serde_json::Value, String>;
 
-async fn run_import(
+async fn run_import<P: serde::Serialize + Copy + PartialEq + Send + 'static>(
     app: AppHandle,
     job: String,
-    progress: Channel<u8>,
-    run: impl FnOnce(&AppState, &mut dyn FnMut(u8) -> Result<(), String>) -> ImportResult
+    progress: Channel<P>,
+    run: impl FnOnce(&AppState, &mut dyn FnMut(P) -> Result<(), String>) -> ImportResult
     + Send
     + 'static,
 ) -> ImportResult {
@@ -79,7 +79,7 @@ async fn run_import(
         let state = worker.state::<AppState>();
         let imports = worker.state::<Imports>();
         let mut last = None;
-        run(&state, &mut |percent| {
+        run(&state, &mut |update| {
             if imports
                 .0
                 .lock()
@@ -89,11 +89,9 @@ async fn run_import(
             {
                 return Err("Import cancelled.".into());
             }
-            if last != Some(percent) {
-                progress
-                    .send(percent)
-                    .map_err(|_| "Import window closed.")?;
-                last = Some(percent);
+            if last != Some(update) {
+                progress.send(update).map_err(|_| "Import window closed.")?;
+                last = Some(update);
             }
             Ok(())
         })

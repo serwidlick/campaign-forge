@@ -12,11 +12,11 @@ import {
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
 import {
@@ -30,30 +30,31 @@ import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
 import {
   hasSceneOutput,
-  visibleVideo,
+  visibleVideos,
   type Library,
   type Scene,
 } from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
-import { trackCut } from "./media-model";
 import { singleScreenRoute } from "./playback-routing";
 import { Audition, MediaPreview } from "./MediaPreview";
 import { LiveTools } from "./LiveTools";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
 import { useLiveFrames } from "./use-live-frames";
 import { useScenePreview } from "./use-scene-preview";
-import { displayRows, type DisplayRow } from "./display-status";
+import { destinationKey, displayRows, type DisplayRow } from "./display-status";
+import type { CuePreview } from "./use-run-session";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
 import { ScreenTargets } from "@/features/table/ScreenTargets";
 import { SceneScreens } from "./screen-context";
-import { title } from "./scene-style";
 
 const changedPicture =
   "The live picture changed. Reopen its live copy or save this version as a new scene before replacing it.";
 
 type Props = LiveDraft & {
+  cuePreview?: CuePreview;
+  clearCuePreview: () => void;
   moving: boolean;
   scene: Scene;
   pageSource?: PagedScreenSource;
@@ -68,32 +69,14 @@ type Props = LiveDraft & {
 };
 type Connection = NonNullable<React.ContextType<typeof SceneScreens>>;
 
-export function SceneMode() {
-  const screen = useContext(SceneScreens);
-  return screen ? (
-    <Mode controller={screen.controller} />
-  ) : (
-    <span className={title}>Prepare</span>
-  );
-}
-
-function Mode({ controller }: Pick<Connection, "controller">) {
-  const live = useStore(controller.state, (s) => !!s.liveEdit);
-  return live ? (
-    <span className="flex items-center gap-1 rounded bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-200">
-      <Radio size={14} /> Live
-    </span>
-  ) : (
-    <span className={title}>Prepare</span>
-  );
-}
-
 export function SceneOutput(props: Props) {
   const connection = useContext(SceneScreens);
   return connection ? <Output {...props} {...connection} /> : null;
 }
 
 function Output({
+  cuePreview,
+  clearCuePreview,
   moving,
   scene,
   pageSource,
@@ -149,17 +132,15 @@ function Output({
   }>();
   const [lastRoute, setLastRoute] = useState<{
     audience: string;
-    videoId?: string;
+    videoIds: string[];
     route: PlaybackRouting;
   }>();
-  const audience = JSON.stringify([
-    status?.epoch,
-    targets.map((s) => [s.target, s.pairingRevision]),
-  ]);
+  const audience = destinationKey(status);
   const [fade, setFade] = useState(false);
   const [liveError, setLiveError] = useState("");
   const [dismissedWarning, setDismissedWarning] = useState<string>();
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const liveStatus = useRef<HTMLDivElement>(null);
   const { request, dismiss, frame, approved, pages, preparing, problem } =
     useScenePreview(controller, scene, library, pageSource, offline);
@@ -169,6 +150,10 @@ function Output({
     !!blocked || !!offline || !!busy || uncertain || opening || !!preparing;
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
+  const previewDisabled =
+    disabled ||
+    !hasSceneOutput(scene) ||
+    targets.some((s) => s.pendingPlayback);
   if (
     routingFor &&
     (!canSend ||
@@ -181,8 +166,6 @@ function Output({
   )
     setRoutingFor(undefined);
   const media = !!scene.tracks?.some((t) => !t.video?.hidden);
-  const video = visibleVideo(scene);
-  const videoCodec = video && trackCut(video, library)?.videoCodec;
   const routing = approved?.source.scene ? approved.source.routing : undefined;
   const aspect = scene.canvas[0] / scene.canvas[1];
   const failure = problem || liveError || error;
@@ -226,12 +209,13 @@ function Output({
               ...lastRoute.route,
               poster:
                 lastRoute.route.poster &&
-                !!lastRoute.videoId &&
-                lastRoute.videoId === video?.id,
+                visibleVideos(scene).some((v) =>
+                  lastRoute.videoIds.includes(v.id),
+                ),
             }
           : undefined;
       const direct =
-        single && singleScreenRoute(scene, single, previous, videoCodec);
+        single && singleScreenRoute(scene, single, previous, library);
       if (direct) void request(status, false, direct);
       else
         setRoutingFor({
@@ -283,12 +267,41 @@ function Output({
       setLastRoute({
         audience,
         route: routing,
-        videoId: visibleVideo(scene)?.id,
+        videoIds: visibleVideos(scene).map((v) => v.id),
       });
     presented(next, !!pages);
   }
 
   const single = status?.target ? targets[0] : undefined;
+  // A cue may have waited for a save or library refresh. Only open the
+  // ordinary private preview for that exact draft and original destination.
+  const previewStagedCue = useEffectEvent((cue: CuePreview) => {
+    if (cue !== cuePreview) return;
+    clearCuePreview();
+    if (
+      cue.scene !== scene ||
+      liveEdit ||
+      !previewButton.current ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (cue.destination !== audience || previewDisabled) {
+      setLiveError(
+        !hasSceneOutput(scene)
+          ? "This cue has no visible layers or audio to preview."
+          : "Cue staged. Check the selected screens and choose Preview when ready.",
+      );
+      return;
+    }
+    review(previewButton.current);
+  });
+  useEffect(() => {
+    if (!cuePreview) return;
+    // Let the unsaved-draft dialog release focus and the new cue paint
+    // before opening another modal. Leaving the queue cancels this handoff.
+    const id = requestAnimationFrame(() => previewStagedCue(cuePreview));
+    return () => cancelAnimationFrame(id);
+  }, [cuePreview]);
   const editable =
     canSend &&
     status.display === "showing" &&
@@ -487,7 +500,11 @@ function Output({
                   variant="ghost"
                   disabled={disabled}
                   aria-busy={opening}
-                  title={"Start broadcasting visible edits to " + label}
+                  title={
+                    single?.title
+                      ? "Edit “" + single.title + "” live on " + label
+                      : "Start broadcasting visible edits to " + label
+                  }
                   onClick={(event) => void edit(event.currentTarget)}
                 >
                   {opening ? (
@@ -533,15 +550,12 @@ function Output({
               </Button>
             ) : (
               <Button
+                ref={previewButton}
                 className="ml-1 min-w-42 justify-center"
                 size="sm"
                 variant={canSend ? "primary" : "ghost"}
                 aria-busy={preparing === "preview"}
-                disabled={
-                  disabled ||
-                  !hasSceneOutput(scene) ||
-                  targets.some((s) => s.pendingPlayback)
-                }
+                disabled={previewDisabled}
                 onClick={(event) => review(event.currentTarget)}
               >
                 {preparing === "preview" ? (
@@ -606,7 +620,7 @@ function Output({
         <MediaDestinations
           key={audience}
           initial={routingFor.initial}
-          videoCodec={videoCodec}
+          library={library}
           scene={scene}
           targets={targets}
           close={() => setRoutingFor(undefined)}

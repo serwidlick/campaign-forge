@@ -345,16 +345,12 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
         }
         let action = input["action"].as_str().unwrap_or("").to_owned();
         let id = input["id"].as_str().unwrap_or("").to_owned();
-        if input["scene"]["version"].as_u64().unwrap_or(1)
-            > input["sceneVersion"].as_u64().unwrap_or(1)
-        {
-            return Err("Update the GM app before using this scene.".into());
-        }
+        let editor = scenes::EditorSupport::deserialize(&input).map_err(|e| e.to_string())?;
         let revoke = action == "remove" || (action == "approve" && input["approved"] == false);
         // Only the GM editor receives individual layers. A TV can only
         // retrieve its own revalidated, flattened presentation.
         let output = if action == "saveBeatIds" {
-            if input["sceneVersion"].as_u64().unwrap_or(1) < 2 {
+            if editor.version() < 2 {
                 return Err("Update the GM app to link session beats.".into());
             }
             let _seat = check()?;
@@ -404,11 +400,11 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             let version = state.version();
             let scene = scenes::read_scene(&state, &id)?;
             if input["revision"].as_str() != scene.revision.as_deref()
-                || scene.version as u64 > input["sceneVersion"].as_u64().unwrap_or(1)
+                || !editor.supports_tracks(&scene)
             {
                 return Err(STALE.into());
             }
-            let image = share::scene::thumbnail(&state, &scene)?;
+            let image = share::scene::thumbnail(&state, scene)?;
             if version != state.version() {
                 // An unrelated save can interrupt the only request for this row.
                 // Retry under a fresh snapshot, including the revision check above.
@@ -417,6 +413,9 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
+            if !editor.supports_tracks(&scene) {
+                return Err("Update the GM app before using this scene.".into());
+            }
             let output = render(&state, &scene, RenderMode::Preview)?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
