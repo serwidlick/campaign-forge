@@ -408,7 +408,12 @@ pub(crate) fn render(state: &AppState, scene: &Scene) -> Result<Rendered, String
 
 /// Use exactly the public geometry and redaction pass, skipping the
 /// full-resolution PNG encode. Nothing is persisted in the campaign.
-pub(crate) fn thumbnail(state: &AppState, mut scene: Scene) -> Result<Vec<u8>, String> {
+/// `large` is the half-size picture Now playing shows beside its controls.
+pub(crate) fn thumbnail(
+    state: &AppState,
+    mut scene: Scene,
+    large: bool,
+) -> Result<Vec<u8>, String> {
     check_visible(&scene)?;
     scenes::validate(&scene)?;
     // The library has no media players. Use the same approved frames as
@@ -416,7 +421,7 @@ pub(crate) fn thumbnail(state: &AppState, mut scene: Scene) -> Result<Vec<u8>, S
     scene.still = true;
     let mut canvas = raster::canvas(scene.canvas)?;
     let (fingerprint, _, _) = resolve(state, &scene, Some(&mut canvas))?;
-    let pixels = raster::thumbnail(&canvas, |_| Ok(()))?;
+    let pixels = raster::thumbnail(&canvas, if large { 2 } else { 8 }, |_| Ok(()))?;
     check_render(state, &scene, &fingerprint, None)?;
     Ok(pixels)
 }
@@ -458,7 +463,7 @@ pub(crate) fn render_at(
         );
         std::time::Instant::now()
     };
-    let thumbnail = raster::thumbnail(&canvas, |small| {
+    let thumbnail = raster::thumbnail(&canvas, 8, |small| {
         // Keep the actual overlay transparent. Only the GM's small comparison
         // picture needs the video frames beneath it.
         if overlay {

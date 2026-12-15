@@ -1,12 +1,10 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Image } from "lucide-react";
-import { thumbnailQueue } from "./thumbnail-queue";
+import { sceneThumbnails as enqueue } from "./thumbnail-queue";
 import { sceneCommand } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { SceneScreens } from "./screen-context";
 import type { Scene } from "./model";
-
-const enqueue = thumbnailQueue();
 
 export function SceneThumbnail({
   scene,

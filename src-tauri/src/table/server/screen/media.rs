@@ -468,7 +468,8 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             {
                 return Err(STALE.into());
             }
-            let image = share::scene::thumbnail(&state, scene)?;
+            let large = input["size"].as_str() == Some("preview");
+            let image = share::scene::thumbnail(&state, scene, large)?;
             if version != state.version() {
                 // An unrelated save can interrupt the only request for this row.
                 // Retry under a fresh snapshot, including the revision check above.

@@ -38,3 +38,6 @@ export function thumbnailQueue() {
     };
   };
 }
+
+// One queue for every thumbnail in the GM app: the host admits one at a time.
+export const sceneThumbnails = thumbnailQueue();
