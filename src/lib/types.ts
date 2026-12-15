@@ -96,7 +96,7 @@ export function elementIdFromHref(
 ): string | null {
   if (!href?.startsWith(ELEMENT_LINK_PREFIX)) return null;
   const id = href.slice(ELEMENT_LINK_PREFIX.length);
-  return id.length === 36 ? id : null;
+  return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ? id : null;
 }
 
 export interface SaveElementInput {
@@ -117,6 +117,8 @@ export interface DiskChanges {
   scenesChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
+  /** Layout or library record changes with no picture or clip changes. */
+  sceneLayoutsOnly?: boolean;
   elementIds: string[];
   listChanged: boolean;
   campaignChanged: boolean;
@@ -481,6 +483,8 @@ export interface Playback {
     cutId: string;
     kind: string;
     name: string;
+    /** Original layer number for a video with a duplicate name. */
+    videoNumber?: number;
     /** A visible video can have no audio channel on this particular screen. */
     hasAudio?: boolean;
     playlistStartMs?: number;

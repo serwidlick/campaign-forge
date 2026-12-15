@@ -1,0 +1,82 @@
+# Campaign Forge project structure
+
+Use this guide to decide where a change belongs and which tests should exercise it. The [refactoring plan](plans/project-structure.md) tracks the migration. The [repository layout](../README.md#project-layout) describes the existing checkout.
+
+## Follow a change through the app
+
+| Concern                           | Owner                                                  | Responsibility                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| A field, list or dialog           | [Feature components](../src/features)                  | Show a view of the current state and send user actions to the feature. Keep keyboard focus, selection and measurements local.     |
+| A private draft                   | Feature model and editor hooks                         | Apply edits, undo and redo. Coordinate leaving the editor, saving a copy and resolving a conflict.                                |
+| A campaign or table session       | [Stores](../src/stores)                                | Share the current campaign, pending writes and live connection across pages. Own work that survives closing a panel.              |
+| A native or remote command        | [Typed bridge](../src/lib/tauri.ts)                    | Translate a feature request to a command and its result. Keep platform differences out of the view.                               |
+| A file or its revision            | [Rust storage](../src-tauri/src/storage)               | Validate, read, merge and write the campaign files. Preserve unrecognised Markdown and metadata. Resolve references by stable ID. |
+| What an audience can see          | [Table sharing](../src-tauri/src/table/share.rs)       | Apply audience and source rules before producing a player response, scene image or overlay. Recheck changes before delivery.      |
+| Who is connected and what is live | [Screen host](../src-tauri/src/table/server/screen.rs) | Own pairing, presentation revisions, group commands, playback clocks and delivery acknowledgements.                               |
+| What a TV paints or plays         | [Receiver](../src-tauri/web/screen.js)                 | Render the approved output, follow the host clock, report progress and release retired resources.                                 |
+
+### Saving an edit
+
+The editor changes a draft in memory. Saving sends the current revision through the bridge to storage. Storage compares it to the file, preserves unknown fields and returns the new revision. A conflicting write leaves the draft available for recovery. The library reconciles the response with folder notifications, including edits by other GMs. A local index may speed up lookups while the library is open. The campaign folder remains authoritative.
+
+The [draft hook](../src/features/scenes/editor/use-scene-draft.ts) applies edits and history to the same selection state. The [selection rules](../src/features/scenes/editor/selection.ts) keep foreground layers separate from the selected audio track and remap IDs when duplicating a scene. The [document hook](../src/features/scenes/editor/use-scene-document.ts) owns writes and compares the draft with the saved revision and live copy.
+
+[Navigation](../src/features/scenes/use-scenes.ts) checks the active draft again after a prompt, library read or live reply. A save can produce a new revision while the destination loads. Further edits, invalid dimensions or the loss of a confirmed live copy can invalidate the earlier decision. Closing the editor cancels an unanswered prompt.
+
+When a [library read](../src/features/scenes/library/use-scene-library.ts) has established a media catalog, a layout-only save can reuse it. A clip edit can leave thumbnails unchanged while still requiring a full catalog scan. Keep the two change hints separate. A missing hint, focus change, manual refresh or reconnect triggers a full read. A layout refresh racing a media update must include the media update.
+
+### Taking a scene live
+
+The GM selects one or more displays. The host prepares the public scene from its sources, checks the intended audience and associated media, then sends the approved result to receivers. A request to show a scene and a receiver confirming that it painted the scene are separate events. A spare screen only protects a live copy once it has confirmed the picture. Preserve that distinction through navigation, reconnect and replacement.
+
+Private audition and TV playback have different device lifecycles. They should use the same timing rules for the same authored track. The host owns the shared start time, delays and channel membership. Keep Web Audio nodes, timers and decoder state local to the player that created them.
+
+The [GM controller](../src/features/table/screen-controller.ts) gives each workspace one [screen session](../src/features/table/screen-session.ts). It shares the selected destination, host status and command generation across [live edits](../src/features/table/screen-live.ts), [copy recovery](../src/features/table/screen-copies.ts) and [playback controls](../src/features/table/screen-playback.ts). Use the same session to reject stale replies when switching screens. The [presentation components](../src/features/scenes/presentation) render those controls in the editor.
+
+The [Rust profile definitions](../src-tauri/src/storage/scenes/clips/avc.rs) and [browser profile definitions](../src-tauri/web/video-profiles.js) use the same [codec fixtures](../tests/video-profiles.json). A group command checks a stream once per path, cut and revision. Each owner is still checked separately. Independent operations never reuse a prior validation result.
+
+### Removing media
+
+The [editor inventory](../src/features/scenes/library/use-media-references.ts) identifies references in the open draft, saved files and Recently deleted. [Storage](../src-tauri/src/storage/scenes/references.rs) rechecks the files while holding the campaign lock. Picture confirmation names the saved and trashed revisions separately. Moving a scene between those lists requires a new review. A referenced playback copy cannot be removed until its tracks have been removed from recoverable scenes. The original clip and each playback copy are checked separately.
+
+### Editing campaign elements
+
+Sessions, encounters and stat blocks use [one draft hook](../src/features/bible/use-element-draft.ts). Typing waits 400 ms. Immediate edits include outstanding text. A drag waits for the drop. Closing the editor flushes the latest patch into the [campaign store](../src/stores/campaign-store.ts), which handles versions, failed writes and retries. Player edits continue through their own [save queue](../src/features/player/player-saves.ts).
+
+[Import limits](../src-tauri/src/storage/assets.rs) apply before allocation and during the file read for both native and LAN imports. PDF extraction and slicing read the file on a worker. [Element targets](../src-tauri/src/storage/links.rs) share UUID validation across indexing and table views. Frontend navigation preserves the ID spelling stored in the link.
+
+The [panel loader](../src/components/deferred-panel.tsx) starts large features on demand. Keep it inside the surrounding workspace so a missed download can be retried without reloading other panes. Character creation and the sheet use the same [choice button](../src/features/templates/ChoiceChip.tsx), including pressed and locked states.
+
+## Organise by responsibility
+
+Keep a feature together while it is small. Split a growing feature where a rule, lifecycle or test has a clear owner. For scenes, the following is a **target layout**. Migrate individual responsibilities as they change. Existing entry points can continue importing the extracted modules.
+
+```text
+src/features/scenes/
+  ScenesPanel.tsx    Composes the workspace and connects commands
+  editor/            Draft transitions, selection, history and navigation
+  library/           Library refresh, reconciliation and media lookup
+  canvas/            Layout, gestures and rendering the editable canvas
+  inspector/         Layer properties and validation feedback
+  audio/             Mixing, playlist authoring and private audition
+  video/             Video placement, posters and playback settings
+  presentation/      Preview, destinations and confirmation receipts
+  session/           Cue ordering and run-session controls
+  model/             Pure transformations, equality and geometry
+```
+
+| When adding a feature       | Choose this boundary                                                                                                                                                                      |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new audio option          | Define its stored default, equality and playback meaning together. Check older scenes with the field omitted as well as newly saved files.                                                |
+| A new map detail            | Extend [map selection](../src-tauri/src/table/share/map.rs) and its editor projection. Test both visible and hidden details in the player and scene views.                                |
+| A new live command          | Keep target selection and cancellation in the controller. Validate the screen revision and apply the operation on the host. Test a delayed reply after navigation.                        |
+| A reusable UI control       | Start in its feature. Promote it to [shared components](../src/components) when a second feature needs the same behaviour and accessibility semantics.                                    |
+| A rule used by two runtimes | Share a pure module or data file where the runtimes can load it. When Rust and the browser must implement it separately, use paired test cases with the same inputs and expected outputs. |
+
+## Review a change
+
+- Give each transition one owner. A toolbar and a keyboard shortcut should dispatch the same action.
+- Separate comparisons for saved content, public appearance and file revision. A private note can affect recovery without requiring a TV repaint.
+- Keep transient playback state out of scene files. Preserve per-display settings when changing the shared mix.
+- Measure repeated work with command counts, lookups and mounted players. Record elapsed time separately on representative hardware.
+- Exercise the appropriate boundary. Use pure model tests for rules, React tests for state transitions, browser tests for layout and media, and Rust storage or loopback tests for files and delivery. See the [verification checklist](plans/project-structure.md#verification).

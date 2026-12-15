@@ -34,19 +34,15 @@ import { Button } from "@/components/Button";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
-import { AgentPane } from "@/features/agent/AgentPane";
-import { GraphPanel } from "@/features/graph/GraphPanel";
+import { deferredPanel } from "@/components/deferred-panel";
 import { JournalList } from "@/features/journal/JournalList";
-import { PlayerScreen } from "@/features/player/PlayerScreen";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
-import { ImportPdfPanel } from "@/features/import/ImportPdfPanel";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { NowPlaying } from "@/features/table/NowPlaying";
-import { ScenesPanel } from "@/features/scenes/ScenesPanel";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
 import { leaveSceneEditor } from "@/features/scenes/leave";
 import { MediaButton } from "@/features/scenes/MediaJobStatus";
@@ -87,9 +83,27 @@ import {
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
-import { ElementEditorFor } from "./ElementEditorFor";
 import { OverviewPanel } from "./OverviewPanel";
 import { TrashList } from "./TrashList";
+
+const AgentPane = deferredPanel(() =>
+  import("@/features/agent/AgentPane").then((m) => m.AgentPane),
+);
+const GraphPanel = deferredPanel(() =>
+  import("@/features/graph/GraphPanel").then((m) => m.GraphPanel),
+);
+const PlayerScreen = deferredPanel(() =>
+  import("@/features/player/PlayerScreen").then((m) => m.PlayerScreen),
+);
+const ImportPdfPanel = deferredPanel(() =>
+  import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
+);
+const ScenesPanel = deferredPanel(() =>
+  import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
+);
+const ElementEditorFor = deferredPanel(() =>
+  import("./ElementEditorFor").then((m) => m.ElementEditorFor),
+);
 
 // Numbers in react-resizable-panels v4 are pixels; strings without units are
 // percentages. Pixels suit sidebars, which should not scale with the window.

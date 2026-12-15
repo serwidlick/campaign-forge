@@ -1,0 +1,81 @@
+import type { ScreenSummary } from "@/lib/types";
+import { MediaPreview } from "../MediaPreview";
+import type { Library, Scene } from "../model";
+
+// Only the letterboxing depends on the display. Match integer dimensions
+// exactly so nearby aspect ratios still get separate previews.
+function aspectRatio([width, height]: [number, number]) {
+  let a = width;
+  let b = height;
+  while (b) [a, b] = [b, a % b];
+  return width / a + "/" + height / a;
+}
+
+function previewGroups(canvas: Scene["canvas"], targets?: ScreenSummary[]) {
+  const groups = new Map<string, string[]>();
+  if (!targets) groups.set(canvas.join("/"), []);
+  for (const { target, dimensions } of targets ?? []) {
+    if (!dimensions) continue;
+    const aspect = aspectRatio(dimensions);
+    const labels = groups.get(aspect) ?? [];
+    labels.push(`Screen ${target} (${dimensions.join("×")})`);
+    groups.set(aspect, labels);
+  }
+  return groups;
+}
+
+export function PreviewFrames({
+  scene,
+  library,
+  data,
+  poster,
+  targets,
+}: {
+  scene: Scene;
+  library: Library;
+  data: string;
+  poster?: boolean;
+  targets?: ScreenSummary[];
+}) {
+  const aspect = scene.canvas[0] / scene.canvas[1];
+  const src = "data:image/png;base64," + data;
+  const captions = targets && targets.length > 1;
+  return Array.from(previewGroups(scene.canvas, targets), ([ratio, labels]) => (
+    <figure key={ratio}>
+      <div
+        className="mx-auto flex w-full items-center justify-center overflow-hidden rounded bg-black"
+        style={{
+          aspectRatio: ratio,
+          maxHeight: "55dvh",
+          maxWidth: `calc(55dvh * ${ratio})`,
+        }}
+      >
+        <div
+          className="relative"
+          style={{
+            aspectRatio: aspect,
+            width: `min(100%,calc(${100 * aspect}% / (${ratio})))`,
+          }}
+        >
+          {!poster && <MediaPreview scene={scene} library={library} />}
+          <img
+            className="absolute inset-0 size-full object-contain"
+            src={src}
+            alt={
+              captions
+                ? "Public frame"
+                : labels.length
+                  ? "Public frame for " + labels[0]
+                  : "Public frame at " + ratio
+            }
+          />
+        </div>
+      </div>
+      {captions && (
+        <figcaption className="mt-1 text-center text-xs text-ink-300">
+          {labels.join(", ")}
+        </figcaption>
+      )}
+    </figure>
+  ));
+}

@@ -2,6 +2,7 @@
 use super::*;
 use std::io::{Seek, SeekFrom};
 use std::process::Command;
+use tempfile::NamedTempFile;
 
 const CHUNK: usize = 512 * 1024;
 
@@ -406,6 +407,12 @@ pub(crate) fn remove(
     let clip = summary(state, &item)?;
     if clip.revision != expected || clip.status == "changed" {
         return Err(CONFLICT.into());
+    }
+    if !clip.unreadable_cuts.is_empty() {
+        return Err(
+            "Repair the unreadable playback copies listed in Media before deleting the original."
+                .into(),
+        );
     }
     let guard = state.lock().map_err(error)?;
     if !guard

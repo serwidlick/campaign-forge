@@ -14,24 +14,17 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent,
-} from "react";
+import { useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/Button";
+import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
 import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
-import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
+import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
   addCombatant,
@@ -54,8 +47,6 @@ import {
   type EncounterData,
 } from "./encounter-model";
 
-const AUTOSAVE_MS = 400;
-
 const NUM =
   "w-12 rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-center font-mono text-sm text-ink-100 outline-none focus:border-ember-500";
 
@@ -68,47 +59,17 @@ const NUM =
  */
 export function EncounterPanel({ element }: { element: Element }) {
   const elements = useCampaignStore((s) => s.elements);
-  const saveElement = useCampaignStore((s) => s.saveElement);
   const navigate = useCampaignStore((s) => s.navigate);
 
-  // Edited as a local draft and flushed on a short debounce, so typing a
-  // number does not hit the disk on every keystroke. Structural changes
-  // (add, remove, reorder, turn) save at once.
-  const [data, setData] = useState<EncounterData>(() => readEncounter(element));
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirty = useRef(false);
-  const latest = useRef(data);
-
-  const flush = useCallback(() => {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current) return;
-    dirty.current = false;
-    const current = latest.current;
-    void saveElement(element.id, {
-      status: current.status,
-      round: current.round,
-      turn: current.turn,
-      combatants: current.combatants,
-    });
-  }, [saveElement, element.id]);
-
-  const update = useCallback(
-    (fn: (data: EncounterData) => EncounterData, immediate = false) => {
-      latest.current = fn(latest.current);
-      setData(latest.current);
-      dirty.current = true;
-      if (timer.current) clearTimeout(timer.current);
-      if (immediate) flush();
-      else timer.current = setTimeout(flush, AUTOSAVE_MS);
-    },
-    [flush],
+  const {
+    draft: data,
+    update,
+    flush,
+  } = useElementDraft(
+    element.id,
+    () => readEncounter(element),
+    (encounter) => ({ ...encounter }),
   );
-
-  useEffect(() => registerEditorFlush(flush), [flush]);
-  useEffect(() => () => flush(), [flush]);
 
   // ---- Adding combatants ---------------------------------------------------
   const [query, setQuery] = useState("");
@@ -119,7 +80,7 @@ export function EncounterPanel({ element }: { element: Element }) {
   const optionCount = hits.length + (canAddCustom ? 1 : 0);
 
   function add(c: Combatant) {
-    update((d) => addCombatant(d, c), true);
+    update((d) => addCombatant(d, c), "immediate");
     setQuery("");
     setHighlight(0);
   }
@@ -170,14 +131,11 @@ export function EncounterPanel({ element }: { element: Element }) {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     // Reorder live as the pointer passes rows; the save waits for the drop.
-    const current = latest.current;
-    const from = current.combatants.findIndex((c) => c.id === dragging);
-    const to = current.combatants.findIndex((c) => c.id === overId);
-    if (from < 0 || to < 0 || from === to) return;
-    if (timer.current) clearTimeout(timer.current);
-    latest.current = moveCombatant(current, from, to);
-    setData(latest.current);
-    dirty.current = true;
+    update((current) => {
+      const from = current.combatants.findIndex((c) => c.id === dragging);
+      const to = current.combatants.findIndex((c) => c.id === overId);
+      return moveCombatant(current, from, to);
+    }, "manual");
   }
 
   function onDragEnd() {
@@ -224,7 +182,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           <Button
             size="sm"
             disabled={combatants.length === 0}
-            onClick={() => update(startEncounter, true)}
+            onClick={() => update(startEncounter, "immediate")}
             title="Round one, first combatant"
           >
             <Play size={14} /> Start encounter
@@ -235,14 +193,14 @@ export function EncounterPanel({ element }: { element: Element }) {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => update(prevTurn, true)}
+              onClick={() => update(prevTurn, "immediate")}
               title="Back one turn"
             >
               <SkipBack size={14} /> Back
             </Button>
             <Button
               size="sm"
-              onClick={() => update(nextTurn, true)}
+              onClick={() => update(nextTurn, "immediate")}
               title="Next combatant still standing"
             >
               Next turn <SkipForward size={14} />
@@ -250,7 +208,7 @@ export function EncounterPanel({ element }: { element: Element }) {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => update(endEncounter, true)}
+              onClick={() => update(endEncounter, "immediate")}
               title="Mark the encounter finished"
             >
               <Square size={13} /> End
@@ -261,7 +219,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => update(resetEncounter, true)}
+            onClick={() => update(resetEncounter, "immediate")}
             title="Back to planned; combatants and their hit points are kept"
           >
             <RotateCcw size={14} /> Reset
@@ -371,7 +329,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           size="sm"
           variant="ghost"
           disabled={combatants.length < 2}
-          onClick={() => update(sortByInitiative, true)}
+          onClick={() => update(sortByInitiative, "immediate")}
           title="Highest initiative first; blanks last"
         >
           <ArrowDownWideNarrow size={14} /> Sort by initiative
@@ -416,13 +374,15 @@ export function EncounterPanel({ element }: { element: Element }) {
               onDragStart={(e) => onDragStart(e, c.id)}
               onDragOver={(e) => onDragOver(e, c.id)}
               onDragEnd={onDragEnd}
-              onChange={(patch, immediate) =>
-                update((d) => patchCombatant(d, c.id, patch), immediate)
+              onChange={(patch, timing) =>
+                update((d) => patchCombatant(d, c.id, patch), timing)
               }
               onMove={(delta) =>
-                update((d) => moveCombatant(d, i, i + delta), true)
+                update((d) => moveCombatant(d, i, i + delta), "immediate")
               }
-              onRemove={() => update((d) => removeCombatant(d, c.id), true)}
+              onRemove={() =>
+                update((d) => removeCombatant(d, c.id), "immediate")
+              }
               onOpen={
                 c.element
                   ? (pane) => void navigate(c.element as string, { pane })
@@ -488,7 +448,7 @@ function CombatantRow({
   onDragStart: (e: DragEvent<HTMLLIElement>) => void;
   onDragOver: (e: DragEvent<HTMLLIElement>) => void;
   onDragEnd: () => void;
-  onChange: (patch: Partial<Combatant>, immediate?: boolean) => void;
+  onChange: (patch: Partial<Combatant>, timing?: "immediate") => void;
   onMove: (delta: -1 | 1) => void;
   onRemove: () => void;
   /** Opens the element this combatant stands for; absent for a one-off. */
@@ -518,13 +478,13 @@ function CombatantRow({
     const n = Number(text);
     const value = text.trim() && Number.isFinite(n) ? Math.round(n) : null;
     setText(value === null ? "" : String(value));
-    if (value !== c[key]) onChange({ [key]: value }, true);
+    if (value !== c[key]) onChange({ [key]: value }, "immediate");
   }
 
   function commitHp() {
     const value = applyHpInput(c.hp, hpText);
     setHpText(value === null ? "" : String(value));
-    if (value !== c.hp) onChange({ hp: value }, true);
+    if (value !== c.hp) onChange({ hp: value }, "immediate");
   }
 
   const show = shownOnScreen(c);
@@ -682,7 +642,7 @@ function CombatantRow({
 
         <button
           type="button"
-          onClick={() => onChange({ down: !c.down }, true)}
+          onClick={() => onChange({ down: !c.down }, "immediate")}
           title={c.down ? "Back in the fight" : "Out of the fight (skipped)"}
           aria-pressed={c.down}
           aria-label={c.down ? "Back in the fight" : "Out of the fight"}
@@ -735,7 +695,7 @@ function CombatantRow({
               onClick={() =>
                 onChange(
                   { conditions: c.conditions.filter((x) => x !== cond) },
-                  true,
+                  "immediate",
                 )
               }
               aria-label={`Remove ${cond}`}
@@ -750,7 +710,7 @@ function CombatantRow({
           onChange={(e) => {
             const cond = e.target.value;
             if (cond && !c.conditions.includes(cond)) {
-              onChange({ conditions: [...c.conditions, cond] }, true);
+              onChange({ conditions: [...c.conditions, cond] }, "immediate");
             }
           }}
           aria-label="Add a condition"
@@ -786,7 +746,7 @@ function CombatantRow({
                   showOnScreen: checked,
                   screenName: checked ? alias || lastAlias : "",
                 },
-                true,
+                "immediate",
               );
             }}
           />

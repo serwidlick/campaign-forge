@@ -1,4 +1,6 @@
 import { fragmentQueue, openStream } from "./screen-media-stream.js";
+import { fadeGain } from "./playback-gain.js";
+import { videoProfiles } from "./video-profiles.js";
 
 // The host owns the transport timeline. Polls and picture redraws are not
 // clock ticks and do not themselves start, seek or restart a track.
@@ -58,14 +60,9 @@ export function trackPosition(program, track, now) {
     Number.isSafeInteger(track.mediaEndMs) &&
     track.mediaEndMs > last &&
     position >= track.mediaEndMs;
-  let gain = betweenRounds ? 0 : 1;
-  if (track.fadeInMs)
-    gain = Math.min(gain, Math.max(0, local) / track.fadeInMs);
-  if (track.fadeOutMs && !track.loop)
-    gain = Math.min(
-      gain,
-      Math.max(0, track.durationMs - position) / rate / track.fadeOutMs,
-    );
+  const gain = betweenRounds
+    ? 0
+    : fadeGain(track, local, (track.durationMs - position) / rate);
   return {
     at,
     playing,
@@ -307,11 +304,11 @@ export function createPlayback(window, post) {
   const supported = (type) =>
     !!(URL?.createObjectURL && MediaSource?.isTypeSupported?.(type));
   const audio = supported('audio/mp4; codecs="mp4a.40.2"');
-  // The original wire flag means Baseline level 4.0, including for older
-  // hosts. Never infer support for one profile from the other.
-  const video = supported('video/mp4; codecs="avc1.42C028"');
-  const avcMain31 = supported('video/mp4; codecs="avc1.4D401F"');
-  const avcHigh40 = supported('video/mp4; codecs="avc1.640028"');
+  const videoCaps = { video: false };
+  for (const [flag, codec] of videoProfiles) {
+    if (supported(`video/mp4; codecs="${codec}"`)) videoCaps[flag] = true;
+  }
+  const available = audio || Object.values(videoCaps).some(Boolean);
   let context, token, current, pending, tail, visible, canvas, held;
   let needsGesture = false;
   let clock = 0,
@@ -586,14 +583,12 @@ export function createPlayback(window, post) {
       enable.removeEventListener("click", unlock);
     },
     report() {
-      if (!audio && !video && !avcMain31 && !avcHigh40) return undefined;
+      if (!available) return undefined;
       return {
         audio,
-        video,
+        ...videoCaps,
         multiVideo: true,
         audioPlaylist: true,
-        ...(avcMain31 && { avcMain31 }),
-        ...(avcHigh40 && { avcHigh40 }),
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),

@@ -144,7 +144,9 @@ export function ScenesPanel({
   const point = useScenePointer(
     modal || editor.prompt ? null : editor.liveOrigin,
   );
-  const { scene, selected, patch, prompt, pending, library } = editor;
+  const { scene, selected, setSelected, patch, prompt, pending, library } =
+    editor;
+  const { group, toggle, clearGroup } = editor.layers;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const elements = useCampaignStore((s) => s.elements);
   const sources = useMemo(
@@ -182,7 +184,6 @@ export function ScenesPanel({
   const [tab, setTab] = useState<(typeof tabs)[number]>("Prepare");
   const [interacting, setInteracting] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [selection, setSelection] = useState<string[]>([]);
   const [snap, setSnap] = useState(true);
   const [zoom, setZoom] = useState(1);
   const panelId = useId();
@@ -190,22 +191,6 @@ export function ScenesPanel({
   const [notesOpen, setNotesOpen] = useState(false);
   const audio = mediaEnabled && mixing && !broadcasting;
   const compact = !audio && tab === "Inspector";
-  const group = scene.items
-    .filter((i) => selection.includes(i.id) || selected === i.id)
-    .map((i) => i.id);
-  function setSelected(id?: string) {
-    if (!id || !group.includes(id)) setSelection([]);
-    else if (group.length > 1 && id !== selected) setSelection(group);
-    editor.setSelected(id);
-  }
-  function toggle(id: string) {
-    if (videos.some((t) => t.id === id)) return setSelected(id);
-    const next = group.includes(id)
-      ? group.filter((i) => i !== id)
-      : [...group, id];
-    setSelection(next);
-    editor.setSelected(next.at(-1));
-  }
   const maps = scene.items.filter(
     (item) =>
       item.kind === "map" &&
@@ -232,7 +217,7 @@ export function ScenesPanel({
 
   function resetView() {
     setZoom(1);
-    setSelection([]);
+    clearGroup();
     setInteracting(false);
     setTab("Prepare");
   }
@@ -310,7 +295,7 @@ export function ScenesPanel({
   );
 
   function changeMode(next: boolean) {
-    setSelection([]);
+    clearGroup();
     navigation.select();
     if (next && !maps.some((item) => item.id === selected))
       setSelected(maps.at(-1)?.id);

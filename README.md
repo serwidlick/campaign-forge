@@ -170,6 +170,8 @@ This repo uses [Conventional Commits](https://www.conventionalcommits.org/): `ty
 
 ## Project layout
 
+See the [architecture guide](docs/architecture.md) for module responsibilities and the [refactoring plan](docs/plans/project-structure.md) for the migration order and verification steps.
+
 - `src-tauri/src/storage/` — Rust storage layer. All file IO lives here.
 - `src-tauri/src/commands.rs` — Tauri commands exposed to the frontend.
 - `src/lib/tauri.ts` — typed wrappers for those commands.

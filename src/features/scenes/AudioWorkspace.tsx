@@ -33,6 +33,7 @@ import {
 } from "./media-model";
 import { AuditionButton, MediaPreview } from "./MediaPreview";
 import { useAudition } from "./use-audition";
+import { useRevealRow } from "./use-reveal-row";
 import { maxTracks, visibleVideos, type Scene, type SceneTrack } from "./model";
 import { audioTracks } from "./playback-routing";
 import { SaveMix } from "./SaveMix";
@@ -250,6 +251,12 @@ export function AudioWorkspace(
   const { scene, library, track, offline, patch, endBurst } = editor;
   const preview = useAudition(scene, library, offline);
   const tracks = scene.tracks ?? [];
+  const rows = useRef<HTMLDivElement>(null);
+  const mixer = useRevealRow(
+    track ? tracks.indexOf(track) : -1,
+    track?.id,
+    rows,
+  );
   const mode = library.audioPlaylist
     ? (scene.audioMode ?? "together")
     : "together";
@@ -262,7 +269,9 @@ export function AudioWorkspace(
   }, [inspector, track?.id]);
   return (
     <div className="relative grid min-h-0 min-w-0 flex-1 auto-rows-max grid-cols-[minmax(0,1fr)] content-start overflow-auto text-xs @min-[56rem]:grid-rows-[auto_minmax(0,1fr)] @min-[56rem]:overflow-hidden">
-      <div className="@container/mixer sticky top-0 z-10 space-y-3 border-b border-ink-800 bg-ink-950 p-3 @min-[70rem]:px-5">
+      {/* On narrow screens the library follows the mix. Anchor the scroll
+          position to the library while new channels appear above it. */}
+      <div className="@container/mixer sticky top-0 z-10 space-y-3 border-b border-ink-800 bg-ink-950 p-3 @max-[56rem]:[overflow-anchor:none] @min-[70rem]:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2
             className={
@@ -309,7 +318,10 @@ export function AudioWorkspace(
           </fieldset>
         )}
       </div>
-      <div className="@container/mixer flex min-w-0 flex-col gap-3 p-3 @min-[56rem]:overflow-auto @min-[70rem]:px-5">
+      <div
+        ref={mixer}
+        className="@container/mixer relative flex min-w-0 flex-col gap-3 p-3 @max-[56rem]:[overflow-anchor:none] @min-[56rem]:overflow-auto @min-[70rem]:px-5"
+      >
         {tracks.length > 0 ? (
           <fieldset
             disabled={offline}
@@ -322,7 +334,7 @@ export function AudioWorkspace(
                 patch={patch}
               />
             )}
-            <div className="space-y-2">
+            <div className="space-y-2" ref={rows}>
               {tracks.map((t) => (
                 <Channel
                   key={t.id}

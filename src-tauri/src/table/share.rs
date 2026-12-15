@@ -63,11 +63,9 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{
-    AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, extract_links,
+    AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, element_target,
+    extract_links,
 };
-
-const LINK_PREFIX: &str = "cf://element/";
-const UUID_LEN: usize = 36;
 
 /// The kind of a note: a page anyone at the table may write.
 pub const NOTE_KIND: &str = "note";
@@ -739,44 +737,24 @@ pub fn strip_private_links(body: &str, visible: &HashSet<String>) -> String {
     let mut rest = body;
     while let Some(pos) = rest.find(MID) {
         let after = &rest[pos + MID.len()..];
-        let Some(target) = after.strip_prefix(LINK_PREFIX) else {
+        if let Some((id, suffix)) = element_target(after)
+            && let Some(tail) = suffix.strip_prefix(')')
+            && let Some(open) = rest[..pos].rfind('[')
+        {
+            if visible.contains(&id.to_ascii_lowercase()) {
+                out.push_str(&rest[..rest.len() - tail.len()]);
+            } else {
+                out.push_str(&rest[..open]);
+                out.push_str(&rest[open + 1..pos]);
+            }
+            rest = tail;
+        } else {
             out.push_str(&rest[..pos + MID.len()]);
             rest = after;
-            continue;
-        };
-        let id_ok = target.len() > UUID_LEN
-            && target.is_char_boundary(UUID_LEN)
-            && target.as_bytes()[UUID_LEN] == b')'
-            && looks_like_uuid(&target[..UUID_LEN]);
-        let open = rest[..pos].rfind('[');
-        match (id_ok, open) {
-            (true, Some(open)) => {
-                let id = target[..UUID_LEN].to_ascii_lowercase();
-                let text = &rest[open + 1..pos];
-                out.push_str(&rest[..open]);
-                if visible.contains(&id) {
-                    out.push_str(&rest[open..pos + MID.len() + LINK_PREFIX.len() + UUID_LEN + 1]);
-                } else {
-                    out.push_str(text);
-                }
-                rest = &target[UUID_LEN + 1..];
-            }
-            _ => {
-                out.push_str(&rest[..pos + MID.len()]);
-                rest = after;
-            }
         }
     }
     out.push_str(rest);
     out
-}
-
-fn looks_like_uuid(s: &str) -> bool {
-    s.len() == UUID_LEN
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
 }
 
 #[cfg(test)]
@@ -865,6 +843,20 @@ mod tests {
         assert!(shared_summaries(&state, viewer).unwrap().is_empty());
         let body = shared_element(&state, &page.meta.id, viewer).unwrap();
         assert!(body.is_none());
+    }
+
+    #[test]
+    fn link_index_and_table_share_the_same_uuid_rules() {
+        let body = format!("🧙 [旅館](cf://element/{}) — café", B.to_uppercase());
+        assert_eq!(extract_links(&body), vec![B]);
+        assert_eq!(strip_private_links(&body, &HashSet::from([B.into()])), body);
+        assert_eq!(
+            strip_private_links(&body, &HashSet::new()),
+            "🧙 旅館 — café"
+        );
+        let malformed = format!("[?](cf://element/{}🧙)", &B[..35]);
+        assert!(extract_links(&malformed).is_empty());
+        assert_eq!(strip_private_links(&malformed, &HashSet::new()), malformed);
     }
 
     #[test]

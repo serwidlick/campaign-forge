@@ -1,5 +1,6 @@
 import { FileImage, Film, Music2, Search } from "lucide-react";
 import { useRef, useState } from "react";
+import { hasUsableCut } from "./media-model";
 import { searchByName, type Clip, type Media } from "./model";
 import { choice, field } from "./scene-style";
 
@@ -11,32 +12,42 @@ function fileType(source: Source) {
   return source.extension === "mp4" ? "Video" : "Audio";
 }
 
-function status(source: Source) {
+function status(source: Source, video?: boolean) {
   if (!("extension" in source))
-    return source.approved ? "Available" : "Private";
+    return source.approved
+      ? video == null
+        ? "Available"
+        : "Picture"
+      : "Private";
   if (source.status !== "ready")
     return source.status === "missing" ? "Missing" : "Changed";
-  return source.cuts?.some((c) => c.approved && c.status === "ready")
-    ? "Ready for scenes"
-    : "Private";
+  if (hasUsableCut(source, video)) return "Ready for scenes";
+  if (video != null && hasUsableCut(source))
+    return video ? "Audio only" : "No sound";
+  return "Private";
 }
 
 export function MediaFilePicker({
   files,
   selected,
   manage,
+  video,
   select,
 }: {
   files: Source[];
   selected?: string;
   manage: boolean;
+  video?: boolean;
   select: (id: string) => void;
 }) {
   const [browsing, setBrowsing] = useState(false);
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<"All" | keyof typeof types>("All");
+  const [filter, setFilter] = useState<"All" | keyof typeof types>("All");
   const find = useRef<HTMLButtonElement>(null);
   const categories = new Set(files.map(fileType));
+  // A delete or refresh can remove the last file of the selected type.
+  // Never filter by an option the GM can no longer see.
+  const kind = filter !== "All" && categories.has(filter) ? filter : "All";
   const matches = browsing
     ? searchByName(files, query).filter(
         (file) => kind === "All" || fileType(file) === kind,
@@ -46,7 +57,7 @@ export function MediaFilePicker({
   function close() {
     setBrowsing(false);
     setQuery("");
-    setKind("All");
+    setFilter("All");
     find.current?.focus();
   }
 
@@ -71,11 +82,11 @@ export function MediaFilePicker({
           )}
           {files.map((file) => (
             <option key={file.id} value={file.id}>
-              {file.name} · {status(file)}
+              {file.name} · {status(file, video)}
             </option>
           ))}
         </select>
-        {files.length > 1 && (
+        {(browsing || files.length > 1) && (
           <button
             ref={find}
             type="button"
@@ -124,7 +135,7 @@ export function MediaFilePicker({
                   key={category}
                   aria-pressed={kind === category}
                   className={choice}
-                  onClick={() => setKind(category)}
+                  onClick={() => setFilter(category)}
                 >
                   {category}
                 </button>
@@ -147,7 +158,7 @@ export function MediaFilePicker({
                     {file.name}
                   </span>
                   <span className="ml-auto shrink-0 text-ink-300">
-                    {status(file)}
+                    {status(file, video)}
                   </span>
                 </button>
               );

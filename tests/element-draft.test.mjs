@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act } from "react";
+
+import { loadModule } from "./load-module.mjs";
+import { find, mount } from "./react-probe.mjs";
+
+const [
+  { SessionPanel },
+  { EncounterPanel },
+  { StatBlock5e },
+  { store, storage },
+  { flushCampaignSaves },
+] = await loadModule([
+  "/src/features/sessions/SessionPanel.tsx",
+  "/src/features/encounters/EncounterPanel.tsx",
+  "/src/features/templates/StatBlock5e.tsx",
+  "/tests/store-fixture.mjs",
+  "/src/stores/campaign-store.ts",
+]);
+
+// Exercise panel callbacks and the real campaign write queue. Only disk I/O
+// and the 400 ms debounce clock are simulated.
+async function panel(t, Panel, fields, beforeSave) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = {
+    id: fields.type,
+    name: "At the gate",
+    tags: [],
+    body: "Notes",
+    links: [],
+    version: "v0",
+    ...fields,
+  };
+  store.setState({
+    selected: page,
+    selectedId: page.id,
+    elements: [page],
+    error: null,
+  });
+  const writes = [];
+  storage.saveElement = async (input) => {
+    writes.push(input);
+    await beforeSave?.(writes.length);
+    return { ...page, ...input.extra, version: "v" + writes.length };
+  };
+  let view;
+  const render = await mount(t, () => {
+    view = Panel({ element: store.getState().selected });
+  });
+  return {
+    writes,
+    row: (predicate) => find(view, predicate).props,
+    tick: (ms) => act(async () => t.mock.timers.tick(ms)),
+    unmount: () => render(null),
+  };
+}
+
+test("closing a session during a write drains the newer beat with the saved version", async (t) => {
+  const first = Promise.withResolvers();
+  const { row, writes, tick, unmount } = await panel(
+    t,
+    SessionPanel,
+    { type: "session", beats: [{ id: "intro", title: "Start" }] },
+    (count) => (count === 1 ? first.promise : undefined),
+  );
+  const beat = () => row((p) => p.beat?.id === "intro");
+  await act(() => beat().onChange({ title: "Opening" }));
+  await tick(399);
+  assert.equal(writes.length, 0);
+  await tick(1);
+  assert.equal(writes.length, 1);
+  await act(() => beat().onChange({ title: "Opening scene" }));
+  await unmount();
+  let closed = false;
+  const closing = flushCampaignSaves().then((saved) => (closed = saved));
+  await tick(500);
+  assert.equal(closed, false);
+  assert.equal(writes.length, 1);
+  first.resolve();
+  await closing;
+  assert.equal(closed, true);
+  assert.deepEqual(
+    writes.map((w) => [w.baseVersion, w.extra.beats[0].title]),
+    [
+      ["v0", "Opening"],
+      ["v1", "Opening scene"],
+    ],
+  );
+});
+
+test("a failed stat block patch blocks close and retries from the optimistic copy", async (t) => {
+  const { row, writes, tick } = await panel(
+    t,
+    StatBlock5e,
+    { type: "creature" },
+    (count) => {
+      if (count === 1) throw new Error("disk full");
+    },
+  );
+  await act(() => row((p) => p.label === "Speed").onChange("30 ft."));
+  assert.equal(await flushCampaignSaves(), false);
+  assert.equal(store.getState().saveStates.creature, "failed");
+  assert.equal(store.getState().selected.statblock.speed, "30 ft.");
+  await tick(500);
+  assert.equal(writes.length, 1);
+  // Same retry as the element header.
+  await act(() => store.getState().saveElement("creature", {}));
+  assert.equal(await flushCampaignSaves(), true);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
+});
+
+test("an immediate beat edit includes pending typing once, even before a rerender", async (t) => {
+  const { row, writes, tick } = await panel(t, SessionPanel, {
+    type: "session",
+    beats: [{ id: "a" }, { id: "b" }],
+  });
+  const beat = row((p) => p.beat?.id === "b");
+  await act(async () => {
+    beat.onChange({ title: "Finish" });
+    beat.onMove(-1);
+  });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].extra.beats[0].title, "Finish");
+  await tick(500);
+  assert.equal(writes.length, 1);
+});
+
+test("adding and removing a stat block trait saves immediately with outstanding text", async (t) => {
+  function Traits(props) {
+    const list = find(StatBlock5e(props), (p) => p.title === "Traits");
+    return list.type(list.props);
+  }
+  const { row, writes, tick } = await panel(t, Traits, { type: "creature" });
+  const add = () => row((p) => p.onClick && !p["aria-label"]).onClick();
+  await act(async () => add());
+  assert.equal(writes.length, 1);
+  await act(async () => {
+    row((p) => p.placeholder?.startsWith("Pack Tactics")).onChange({
+      target: { value: "Keen Smell" },
+    });
+    add();
+  });
+  await act(async () =>
+    row((p) => p["aria-label"] === "Remove entry").onClick(),
+  );
+  assert.equal(writes.length, 3);
+  assert.deepEqual(
+    writes.map((w) => w.extra.statblock.traits.map((e) => e.name)),
+    [[""], ["Keen Smell", ""], ["Keen Smell"]],
+  );
+  await tick(500);
+  assert.equal(writes.length, 3);
+});
+
+test("encounter drag cancels typing debounce and saves the final order on drop", async (t) => {
+  const { row, writes, tick } = await panel(t, EncounterPanel, {
+    type: "encounter",
+    combatants: [{ id: "a" }, { id: "b" }],
+  });
+  const combatant = (id) => row((p) => p.combatant?.id === id);
+  const event = { preventDefault() {}, dataTransfer: { setData() {} } };
+  await act(() => {
+    combatant("a").onChange({ notes: "Lookout" });
+    combatant("a").onDragStart(event);
+  });
+  await act(() => combatant("b").onDragOver(event));
+  await tick(500);
+  assert.equal(writes.length, 0);
+  await act(async () => combatant("a").onDragEnd());
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].extra.combatants[1].notes, "Lookout");
+});

@@ -82,6 +82,22 @@ async fn begin(table: &Table, token: &str, scene: &Value, target: u8) -> Value {
     frame["playback"]["current"].clone()
 }
 
+fn video_track(clip: &(String, String, String), x: f64, rate: f64) -> Value {
+    json!({
+        "id":Uuid::new_v4().to_string(),"clipId":clip.0,"cutId":clip.1,
+        "kind":"video","name":"Private cue","level":0.5,"pan":0,"muted":false,
+        "manual":false,"loop":true,"fadeInMs":0,"fadeOutMs":0,"delayMs":0,
+        "video":{"rect":[x,0,0.5,1],"fit":"cover","hidden":false,"locked":false,
+            "rate":rate,"posterMs":0,"end":"hold","audio":true}
+    })
+}
+
+async fn poll_multi_video(table: &Table, tv: &str, current: Value, pending: Value) -> Value {
+    let input = json!({"pages":1,"dimensions":[1280,720],
+        "playback":{"audio":true,"video":true,"multiVideo":true,"current":current,"pending":pending}});
+    read(request(&table.http, &table.origin, "poll", tv, input).await).await
+}
+
 #[tokio::test]
 async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_independently() {
     let table = plain_table().await;
@@ -89,17 +105,8 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     let state = table.app.state::<AppState>();
     let first = clips::test_video_clip(&state, [255, 0, 0]);
     let second = clips::test_video_clip(&state, [0, 0, 255]);
-    let track = |clip: &(String, String, String), x: f64, rate: f64| {
-        json!({
-            "id":Uuid::new_v4().to_string(),"clipId":clip.0,"cutId":clip.1,
-            "kind":"video","name":"Private cue","level":0.5,"pan":0,"muted":false,
-            "manual":false,"loop":true,"fadeInMs":0,"fadeOutMs":0,"delayMs":0,
-            "video":{"rect":[x,0,0.5,1],"fit":"cover","hidden":false,"locked":false,
-                "rate":rate,"posterMs":0,"end":"hold","audio":true}
-        })
-    };
-    let left = track(&first, 0., 0.5);
-    let right = track(&second, 0.5, 2.);
+    let left = video_track(&first, 0., 0.5);
+    let right = video_track(&second, 0.5, 2.);
     let left_id = left["id"].as_str().unwrap();
     let right_id = right["id"].as_str().unwrap();
     let scene = json!({
@@ -128,12 +135,15 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert!(command(host, input.clone()).await.is_ok());
     input["scene"]["tracks"][0]["video"]["hidden"] = json!(false);
     input["routing"] = json!({"tracks":{(left_id):[], (right_id):[1]}});
+    // A hidden first copy still counts toward the GM's layer numbers.
+    let mut hidden = video_track(&first, 0., 1.);
+    hidden["video"]["hidden"] = json!(true);
+    input["scene"]["tracks"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, hidden);
 
-    let capable = async |current: Value, pending: Value| {
-        let input = json!({"pages":1,"dimensions":[1280,720],
-            "playback":{"audio":true,"video":true,"multiVideo":true,"current":current,"pending":pending}});
-        read(request(&table.http, &table.origin, "poll", &tv, input).await).await
-    };
+    let capable = |current, pending| poll_multi_video(&table, &tv, current, pending);
     capable(Value::Null, Value::Null).await;
     let preview = command(host, input.clone()).await.unwrap();
     input["action"] = json!("show");
@@ -150,10 +160,15 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert_eq!(tracks[2]["id"], format!("{right_id}-audio"));
     assert_eq!(tracks[2]["rate"], 2.);
     let wire = proposal.to_string();
+    assert!(!wire.contains("videoNumber"));
     for secret in ["Private cue", &first.0, &first.1, &second.0, &second.1] {
         assert!(!wire.contains(secret));
     }
+    // Three routed channels, two distinct cuts. The right movie's audio
+    // and video share both a revision and one full set of disk checks.
+    let before = clips::Checks::stream_checks(&state);
     let active = capable(Value::Null, report(pending, "ready")).await;
+    assert_eq!(clips::Checks::stream_checks(&state) - before, 2);
     let current = &active["playback"]["current"];
     assert_eq!(current["id"], pending["id"]);
     assert!(fetch(&table, &tv, current, 1).await.status().is_success());
@@ -176,6 +191,8 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
         .unwrap();
     let mix = &level["playback"];
     assert_eq!(mix["tracks"][0]["id"], left_id);
+    assert_eq!(mix["tracks"][0]["videoNumber"], 2);
+    assert_eq!(mix["tracks"][1]["videoNumber"], 3);
     assert_eq!(mix["tracks"][0]["hasAudio"], false);
     assert_eq!(mix["tracks"][1]["hasAudio"], true);
     assert_eq!(mix["tracks"][1]["level"], 0.25);
@@ -197,10 +214,62 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
 }
 
 #[tokio::test]
+async fn overlapping_effects_cannot_overflow_a_full_video_deck() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let clip = clips::test_video_clip(&state, [255, 0, 0]);
+    let mut scene = save_mix(&state, &clip.0, &clip.1);
+    let tracks = scene["tracks"].as_array_mut().unwrap();
+    let effect = tracks[0]["id"].clone();
+    tracks[0]["kind"] = json!("effect");
+    tracks[0]["overlap"] = json!(true);
+    tracks[0]["loop"] = json!(false);
+    // Keep the first cue in flight without relying on test machine speed.
+    tracks[0]["delayMs"] = json!(60_000);
+    tracks.extend((0..15).map(|_| video_track(&clip, 0., 1.)));
+
+    let tv = connect(&table, 1).await;
+    let poll = |current, pending| poll_multi_video(&table, &tv, current, pending);
+    poll(Value::Null, Value::Null).await;
+    let mut input =
+        json!({"action":"preview","sceneVersion":3,"multiVideo":true,"scene":scene,"target":1});
+    let preview = command(host, input.clone()).await.unwrap();
+    input["action"] = json!("show");
+    input["proof"] = preview["preview"]["proof"].clone();
+    command(host, input).await.unwrap();
+    let proposal = poll(Value::Null, Value::Null).await;
+    let pending = &proposal["playback"]["pending"];
+    let active = poll(Value::Null, report(pending, "ready")).await;
+    let current = &active["playback"]["current"];
+    assert_eq!(current["tracks"].as_array().unwrap().len(), 31);
+    let trigger = |p: &Value| {
+        json!({"action":"playback","target":1,"playback":{
+            "op":"trigger","id":p["id"],"seq":p["seq"],"trackId":effect
+        }})
+    };
+    let first = command(host, trigger(current)).await.unwrap();
+    let playing = &first["playback"];
+    assert!(
+        command(host, trigger(playing))
+            .await
+            .unwrap_err()
+            .contains("Wait for an effect")
+    );
+    let after = poll(report(current, "playing"), Value::Null).await;
+    let kept = &after["playback"]["current"];
+    assert_eq!(kept["id"], current["id"]);
+    assert_eq!(kept["seq"], playing["seq"]);
+    assert_eq!(kept["tracks"].as_array().unwrap().len(), 32);
+    table.close().await;
+}
+
+#[tokio::test]
 async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_blanking() {
     let table = plain_table().await;
     let s = &table.served;
     let state = table.app.state::<AppState>();
+    let checks = || clips::Checks::stream_checks(&state);
     let (id, cut, _) = clips::test_playback_clip(&state);
     let scene = save_mix(&state, &id, &cut);
     let mut screens = vec![];
@@ -218,6 +287,8 @@ async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_
     for private in [&id[..], &cut[..], "GM notes", "GM cue", "pulse.mp3"] {
         assert!(!raw.contains(private));
     }
+    // A separate poll must still perform a fresh check on every receiver.
+    let before = checks();
     for token in &screens[..7] {
         let frame = poll(&table, token, Value::Null, report(p, "ready")).await;
         assert_eq!(frame["state"], "blank");
@@ -225,8 +296,11 @@ async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_
         assert_eq!(frame["playback"]["pending"]["id"], p["id"]);
     }
     let stalled = poll(&table, &screens[7], Value::Null, report(p, "buffering")).await;
+    assert_eq!(checks() - before, screens.len());
     assert_eq!(stalled["state"], "blank");
+    let before = checks();
     let response = fetch(&table, &screens[7], p, 1).await;
+    assert_eq!(checks() - before, 2, "before and after the fragment read");
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers().contains_key("x-screen-time"));
     assert_eq!(
@@ -236,7 +310,10 @@ async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     assert!(response.bytes().await.unwrap().ends_with(b"segment"));
     assert!(!fetch(&table, &screens[7], p, 2).await.status().is_success());
+    // Committing all eight destinations is one validation pass.
+    let before = checks();
     let ready = poll(&table, &screens[7], Value::Null, report(p, "ready")).await;
+    assert_eq!(checks() - before, 1);
     let active = &ready["playback"]["current"];
     assert_eq!(active["id"], p["id"]);
     assert!(active["startMs"].as_u64().unwrap() > 0);
@@ -248,6 +325,22 @@ async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_
         revisions.push(frame["revision"].clone());
     }
     revisions.push(ready["revision"].clone());
+    let before = checks();
+    command(
+        s,
+        json!({
+            "action":"playback","target":0,
+            "playback":{"op":"level","id":active["id"],"seq":active["seq"],
+                        "trackId":active["tracks"][0]["id"],"value":0.5}
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        checks() - before,
+        1,
+        "one fresh check for a group mixer change"
+    );
     command(s, json!({"action":"stopAudio","target":0}))
         .await
         .unwrap();

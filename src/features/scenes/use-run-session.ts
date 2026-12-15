@@ -68,8 +68,8 @@ export function useRunSession(
     if (!entry || loading || screen?.busy === "select") return;
     if (review && (!screen || editor.offline || editor.invalid)) return;
     const destination = destinationKey(screen?.status ?? null);
-    stop();
     if (entry.missing || !entry.scene) {
+      stop();
       setOccurrence(entry.cue.id);
       reset();
       return;
@@ -77,10 +77,14 @@ export function useRunSession(
     // Previewing the staged cue should keep its private edits. A second
     // occurrence of the same scene is a separate load, with its own guard.
     if (review && position === index && !blocked) {
+      stop();
       setPreview({ scene: editor.scene, destination });
       reset();
       return;
     }
+    // Staging owns live teardown and the draft guard. The two branches above
+    // stay on the current draft and must dismiss the old output themselves.
+    setPreview(undefined);
     const loaded = await editor.stage(entry.scene.id, (library) => {
       if (!playlist) return true;
       const saved = recordsOf(library.records, "playlist").find(

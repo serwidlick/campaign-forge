@@ -302,6 +302,11 @@ fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
     };
     move_scene("delete");
     check();
+    assert!(
+        check_clip_references(&root, clip, Some(cut))
+            .unwrap_err()
+            .contains("Recently deleted")
+    );
     let mut restored = move_scene("restore");
     restored["tracks"].as_array_mut().unwrap().remove(0);
     command(
@@ -382,6 +387,35 @@ fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() 
 }
 
 #[test]
+fn layout_reads_skip_the_media_directory_and_clip_changes_force_a_full_read() {
+    let (_dir, state, root) = setup();
+    let saved = save_scene(&state, &draft()).unwrap();
+    // A full catalog scan would reject this directory before returning a list.
+    fs::write(root.join(RECORDS), "not a directory").unwrap();
+    assert!(command(&state, json!({"action":"list","sceneVersion":3})).is_err());
+    let layouts = command(
+        &state,
+        json!({
+            "action":"list","sceneVersion":3,"layoutsOnly":true
+        }),
+    )
+    .unwrap();
+    assert_eq!(layouts["scenes"], json!([saved]));
+    assert!(layouts.get("media").is_none());
+    assert!(layouts.get("clips").is_none());
+    assert_eq!(layouts["trash"], json!([]));
+    assert_eq!(layouts["records"], json!([]));
+
+    let layout = root.join(SCENES).join("other.md");
+    let audio = root.join(ORIGINALS).join("audio.mp3");
+    for paths in [[layout.clone(), audio.clone()], [audio, layout]] {
+        let changes = state.apply_disk_changes(&paths).unwrap();
+        assert!(changes.scene_files_only);
+        assert!(!changes.scene_layouts_only);
+    }
+}
+
+#[test]
 fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
@@ -393,16 +427,19 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
         || Ok(()),
     )
     .unwrap();
-    assert!(local.scene_files_only && local.scenes_changed);
+    assert!(local.scene_files_only && local.scenes_changed && local.scene_layouts_only);
     assert_eq!(state.changes_since(before), local);
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
     let layout = files(&root, SCENES).unwrap().pop().unwrap();
-    assert_eq!(
+    let after_save = state.version();
+    let temporary = root.join(SCENES).join(".scene-write-123.tmp");
+    assert!(
         state
-            .apply_disk_changes(std::slice::from_ref(&layout))
-            .unwrap(),
-        local
+            .apply_disk_changes(&[temporary, layout.clone()])
+            .unwrap()
+            .is_empty()
     );
+    assert_eq!(state.version(), after_save);
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
 
     let saved = state.version();
@@ -428,6 +465,83 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     older.merge(&local);
     assert_eq!(older, media);
     assert!(!DiskChanges::everything().scene_files_only);
+}
+
+#[test]
+fn restoring_identical_scene_bytes_after_a_list_observed_a_gap_notifies_the_editor() {
+    let (_dir, state, root) = setup();
+    save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let original = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(library(&state)["scenes"], json!([]));
+    fs::write(&path, original).unwrap();
+    assert_eq!(
+        state.apply_disk_changes(&[path]).unwrap(),
+        DiskChanges::scene_layouts()
+    );
+}
+
+#[test]
+fn layout_watcher_checks_the_saved_path_and_forgets_external_changes() {
+    let (_dir, state, root) = setup();
+    let mut scene = save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let watch = || {
+        state
+            .apply_disk_changes(std::slice::from_ref(&path))
+            .unwrap()
+    };
+    let changed = DiskChanges::scene_layouts();
+    let original = fs::read(&path).unwrap();
+    let copy = root.join(SCENES).join("copy.md");
+    fs::copy(&path, &copy).unwrap();
+    assert_eq!(
+        state
+            .apply_disk_changes(&[path.clone(), copy.clone()])
+            .unwrap(),
+        changed
+    );
+    fs::remove_file(copy).unwrap();
+
+    scene["notes"] = "New draft".into();
+    let saved = save_scene(&state, &scene).unwrap();
+    let current = fs::read(&path).unwrap();
+    assert!(watch().is_empty());
+    fs::write(&path, &original).unwrap();
+    assert_eq!(watch(), changed);
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+
+    save_scene(&state, &saved).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(watch(), changed);
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+
+    save_scene(&state, &saved).unwrap();
+    command(
+        &state,
+        json!({"action":"delete","id":saved["id"],"revision":saved["revision"]}),
+    )
+    .unwrap();
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_layout_directory_cannot_hide_a_watcher_change() {
+    let (_dir, state, root) = setup();
+    save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let moved = root.join("moved");
+    fs::rename(root.join(SCENES), &moved).unwrap();
+    std::os::unix::fs::symlink(moved, root.join(SCENES)).unwrap();
+    assert_eq!(
+        state.apply_disk_changes(&[path]).unwrap(),
+        DiskChanges::scene_layouts()
+    );
 }
 
 #[test]
@@ -693,6 +807,54 @@ fn deleting_pictures_rechecks_confirmed_scene_revisions() {
     save_scene(&state, &draft()).unwrap(); // An unrelated save should not invalidate confirmation.
     remove(confirmed).unwrap();
     assert!(read_media(&state, id).is_err());
+}
+
+#[test]
+fn picture_deletion_requires_current_confirmation_for_recoverable_scenes() {
+    let (_dir, state, root) = setup();
+    let image = picture(13);
+    let media = approve(&state, &import(&state, &image), true).unwrap();
+    let id = media["id"].as_str().unwrap();
+    let mut scene = draft();
+    scene["items"][1]["kind"] = "image".into();
+    scene["items"][1]["sourceId"] = id.into();
+    let active = save_scene(&state, &scene).unwrap();
+    let deleted = save_scene(&state, &scene).unwrap();
+    let move_scene = |action: &str| {
+        command(
+            &state,
+            json!({"action":action,"sceneVersion":2,"id":deleted["id"],"revision":deleted["revision"]}),
+        )
+        .unwrap()
+    };
+    move_scene("delete");
+    let mut request = json!({
+        "action":"remove", "id":id, "revision":media["revision"],
+        "references":[[active["id"],active["revision"]]]
+    });
+    // An older client is unaware that restoring a scene would leave it broken.
+    assert!(
+        command(&state, request.clone())
+            .unwrap_err()
+            .contains("Recently deleted")
+    );
+    request["trashReferences"] = json!([[deleted["id"], deleted["revision"]]]);
+    let damaged = root.join(trash::TRASH).join("broken.md");
+    fs::write(&damaged, [0xff]).unwrap();
+    assert!(
+        command(&state, request.clone())
+            .unwrap_err()
+            .contains("broken.md")
+    );
+    fs::remove_file(damaged).unwrap();
+    assert_eq!(move_scene("restore"), deleted);
+    assert!(command(&state, request.clone()).is_err());
+    assert_eq!(read_media(&state, id).unwrap(), image);
+    move_scene("delete");
+    command(&state, request).unwrap();
+    assert!(read_media(&state, id).is_err());
+    // The GM can still restore the full layout, including the missing source.
+    assert_eq!(move_scene("restore"), deleted);
 }
 
 #[test]

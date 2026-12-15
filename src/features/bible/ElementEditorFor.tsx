@@ -1,6 +1,6 @@
 import { DocumentPanel } from "@/features/documents/DocumentPanel";
 import { EncounterPanel } from "@/features/encounters/EncounterPanel";
-import { MapPanel } from "@/features/map/MapPanel";
+import { deferredPanel } from "@/components/deferred-panel";
 import { ArcPanel } from "@/features/sessions/ArcPanel";
 import { SessionPanel } from "@/features/sessions/SessionPanel";
 import { JournalPanel } from "@/features/journal/JournalPanel";
@@ -14,6 +14,10 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import { CharacterRoleField } from "./CharacterRoleField";
 import { ElementEditor } from "./ElementEditor";
 import { NotePanel } from "./NotePanel";
+
+const MapPanel = deferredPanel(() =>
+  import("@/features/map/MapPanel").then((m) => m.MapPanel),
+);
 
 /**
  * Picks the kind-specific panel for an element. Every kind shares the same

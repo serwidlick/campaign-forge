@@ -8,6 +8,8 @@ use std::time::UNIX_EPOCH;
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
 
+mod avc;
+pub(crate) use avc::AvcProfile;
 #[cfg(desktop)]
 mod desktop;
 #[cfg(desktop)]
@@ -104,6 +106,8 @@ pub(super) struct Clip {
     status: &'static str,
     audio_tracks: usize,
     cuts: Vec<prepared::Cut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unreadable_cuts: Vec<String>,
 }
 
 fn modified(meta: &fs::Metadata) -> Result<u64, String> {
@@ -181,6 +185,7 @@ pub(super) fn summary(state: &AppState, item: &media::Original) -> Result<Clip, 
     let current = stamp(&item.path)?;
     let revision = revision(item, current);
     let status = source_status(state, item, current)?;
+    let (cuts, unreadable_cuts) = prepared::list(state, item)?;
     Ok(Clip {
         id: item.record.id.clone(),
         name: item.record.name.clone(),
@@ -191,6 +196,7 @@ pub(super) fn summary(state: &AppState, item: &media::Original) -> Result<Clip, 
         codec: info.codec.clone(),
         duration_ms: info.duration_ms,
         audio_tracks: info.audio_tracks(),
-        cuts: prepared::list(state, item)?,
+        cuts,
+        unreadable_cuts,
     })
 }

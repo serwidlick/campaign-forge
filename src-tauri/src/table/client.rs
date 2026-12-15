@@ -14,7 +14,7 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-use crate::storage::{Element, MAX_DOCUMENT_BYTES};
+use crate::storage::{Element, ImportKind};
 
 use crate::identity::{DeviceKey, device_label};
 
@@ -414,17 +414,13 @@ impl Session {
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_owned();
+        let asset = if kind == "document" {
+            ImportKind::Document
+        } else {
+            ImportKind::Image
+        };
         let read = tauri::async_runtime::spawn_blocking(move || {
-            let meta =
-                std::fs::metadata(&path).map_err(|e| format!("could not read the file: {e}"))?;
-            if meta.len() > MAX_DOCUMENT_BYTES {
-                return Err(format!(
-                    "file is too large ({} MB; limit is {} MB)",
-                    meta.len() / (1024 * 1024),
-                    MAX_DOCUMENT_BYTES / (1024 * 1024)
-                ));
-            }
-            std::fs::read(&path).map_err(|e| format!("could not read the file: {e}"))
+            asset.read(&path).map_err(|err| err.to_string())
         });
         let bytes = read
             .await

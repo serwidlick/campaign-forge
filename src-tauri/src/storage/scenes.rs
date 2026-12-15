@@ -5,8 +5,6 @@
 pub(crate) mod clips;
 mod media;
 mod mix;
-#[cfg(desktop)]
-use mix::check_clip_references;
 pub(crate) use mix::{AudioMode, Track};
 mod pixels;
 #[cfg(desktop)]
@@ -14,6 +12,9 @@ mod probe;
 pub(crate) use pixels::DecodedCache;
 mod records;
 pub(crate) use records::save_beat_ids;
+mod references;
+#[cfg(desktop)]
+use references::check_clip_references;
 #[cfg(test)]
 mod tests;
 mod trash;
@@ -27,10 +28,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use serde_yaml_ng as yaml;
 use sha2::{Digest, Sha256};
-use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use super::{AppState, DiskChanges, frontmatter, slug::slugify};
+use super::{AppState, DiskChanges, OpenCampaign, frontmatter, slug::slugify};
 
 pub(super) use media::source_digest;
 pub use media::{
@@ -38,6 +38,7 @@ pub use media::{
 };
 
 const SCENES: &str = "scenes";
+const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
 const MAX_DOCUMENT: usize = 1024 * 1024;
@@ -187,7 +188,10 @@ pub struct View {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Action {
-    List,
+    List {
+        #[serde(default, rename = "layoutsOnly")]
+        layouts_only: bool,
+    },
     Save {
         scene: Scene,
     },
@@ -218,6 +222,8 @@ enum Action {
         id: String,
         revision: String,
         references: Vec<(String, String)>,
+        #[serde(default, rename = "trashReferences")]
+        trash_references: Vec<(String, String)>,
     },
 }
 
@@ -337,9 +343,38 @@ pub(super) fn is_import_temp(root: &Path, path: &Path) -> bool {
             .is_some_and(|s| s.starts_with(".scene-import-") && s.ends_with(".tmp"))
 }
 
-pub(super) fn file_changes(root: &Path, path: &Path) -> Option<DiskChanges> {
+pub(super) fn file_changes(open: &mut OpenCampaign, path: &Path) -> Option<DiskChanges> {
+    let root = &open.root;
     if is_import_temp(root, path) {
         return Some(DiskChanges::default());
+    }
+    // A successful save already notified local and remote GMs. Verify just
+    // that layout under the same lock, including hand-edited frontmatter.
+    let layouts = root.join(SCENES);
+    // The native watcher can batch an atomic write's temporary name with
+    // the final layout. Only the committed Markdown file affects the list.
+    if path.starts_with(&layouts)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(WRITE_TEMP) && name.ends_with(".tmp"))
+    {
+        return Some(DiskChanges::default());
+    }
+    if path.parent() == Some(layouts.as_path())
+        && let Some(revision) = open.seen.get(path)
+    {
+        if matches!(real_path(&layouts, true), Ok(true))
+            && bytes(path, MAX_DOCUMENT).is_ok_and(|data| digest(&data) == *revision)
+        {
+            return Some(DiskChanges::default());
+        }
+        // A deletion, unreadable file or external edit ends the match. A
+        // later restore of the original bytes is itself a change.
+        open.seen.remove(path);
+    }
+    if path.starts_with(layouts) {
+        return Some(DiskChanges::scene_layouts());
     }
     // Clip records are part of the library but cannot affect a rendered
     // picture. Unknown or removed picture records stay conservative.
@@ -352,8 +387,7 @@ pub(super) fn file_changes(root: &Path, path: &Path) -> Option<DiskChanges> {
             && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| {
                 media::original(root, id).is_ok_and(|file| file.record.version == 2)
             }));
-    if path.starts_with(root.join(SCENES))
-        || only_clip
+    if only_clip
         || path.starts_with(root.join(RECORDS).join("cuts"))
         || path.starts_with(root.join(ORIGINALS).join("prepared"))
     {
@@ -491,7 +525,11 @@ fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
 /// Recheck the base immediately before the atomic replace. A new document
 /// must never claim an existing filename even if another process raced us.
 fn write(path: &Path, data: &[u8], base: Option<&str>) -> Result<(), String> {
-    let mut tmp = NamedTempFile::new_in(path.parent().ok_or("Missing folder.")?).map_err(error)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(WRITE_TEMP)
+        .suffix(".tmp")
+        .tempfile_in(path.parent().ok_or("Missing folder.")?)
+        .map_err(error)?;
     tmp.write_all(data).map_err(error)?;
     tmp.as_file().sync_all().map_err(error)?;
     if let Some(base) = base {
@@ -569,41 +607,6 @@ fn parse_layout(
     }))
 }
 
-/// Compare the exact scenes the GM confirmed under the same lock as save.
-/// Hidden layers count too. An unreadable scene might still need the picture.
-fn check_references(
-    root: &Path,
-    id: &str,
-    mut confirmed: Vec<(String, String)>,
-) -> Result<(), String> {
-    let mut current = vec![];
-    for path in files(root, SCENES)? {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let Some(entry) = layout(path.clone(), None).map_err(|_| {
-            format!("Could not check picture use in {name}. Repair the scene before deleting this picture.")
-        })? else {
-            continue;
-        };
-        let scene = entry.scene;
-        if scene
-            .items
-            .iter()
-            .any(|item| item.kind == "image" && item.source_id.as_deref() == Some(id))
-        {
-            current.push((scene.id, scene.revision.ok_or(CONFLICT)?));
-        }
-    }
-    current.sort_unstable();
-    confirmed.sort_unstable();
-    if current != confirmed {
-        return Err(
-            "Saved scenes using this picture changed. Review the updated list before deleting it."
-                .into(),
-        );
-    }
-    Ok(())
-}
-
 fn find(root: &Path, id: &str) -> Result<Option<Layout>, String> {
     find_in(root, SCENES, id)
 }
@@ -666,7 +669,8 @@ fn preserve_unknown(current: &mut yaml::Value, old: &yaml::Value) {
     }
 }
 
-fn save(root: &Path, mut scene: Scene, editor: EditorSupport) -> Result<Value, String> {
+fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Result<Value, String> {
+    let root = &open.root;
     if scene.id.is_empty() {
         scene.id = Uuid::new_v4().to_string();
     }
@@ -719,18 +723,30 @@ fn save(root: &Path, mut scene: Scene, editor: EditorSupport) -> Result<Value, S
     mapping.remove("revision");
     let text = document(&header, &scene.notes)?;
     write(&path, text.as_bytes(), scene.revision.as_deref())?;
-    scene.revision = Some(digest(text.as_bytes()));
+    let revision = digest(text.as_bytes());
+    open.seen.insert(path, revision.clone());
+    scene.revision = Some(revision);
     serde_json::to_value(scene).map_err(error)
 }
 
-fn list(clip_host: Option<&AppState>, root: &Path, editor: EditorSupport) -> Result<Value, String> {
+fn list(
+    state: &AppState,
+    local: bool,
+    root: &Path,
+    editor: EditorSupport,
+    layouts_only: bool,
+) -> Result<Value, String> {
     let version = editor.version();
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
+    let mut observed = HashMap::new();
     for path in files(root, SCENES)? {
         match layout(path.clone(), None) {
             Ok(Some(entry)) => {
+                if let Some(revision) = &entry.scene.revision {
+                    observed.insert(path, revision.clone());
+                }
                 if !ids.insert(entry.scene.id.clone()) {
                     return Err(
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
@@ -749,21 +765,43 @@ fn list(clip_host: Option<&AppState>, root: &Path, editor: EditorSupport) -> Res
             )),
         }
     }
+    // Sync can move a file away and restore the same bytes during one
+    // watcher batch. Once a list has observed the gap or an intermediate
+    // edit, the restore must no longer look like our own write.
+    let layouts = root.join(SCENES);
+    if let Some(open) = state.lock().map_err(error)?.as_mut()
+        && open.root == root
+    {
+        open.seen.retain(|path, revision| {
+            path.parent() != Some(&layouts) || observed.get(path) == Some(revision)
+        });
+    }
     scenes.sort_by(|a, b| {
         a.order
             .total_cmp(&b.order)
             .then(a.name.cmp(&b.name))
             .then(a.id.cmp(&b.id))
     });
-    let (media, clips) = media::list(clip_host, root, &mut warnings)?;
     let mut result = json!({
-        "scenes":scenes, "media":media, "sceneVersion":version.max(2),
+        "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true
     });
-    if version >= 2 {
+    // A layout-only read must not hash originals or probe playback copies.
+    // Omit media entirely so an empty collection still means "all removed".
+    if !layouts_only {
+        let clip_host = (local && version >= 2).then_some(state);
+        let mut media_warnings = Vec::new();
+        let (media, clips) = media::list(clip_host, root, &mut media_warnings)?;
+        result["media"] = json!(media);
         if clip_host.is_some() {
             result["clips"] = json!(clips);
         }
+        if !media_warnings.is_empty() {
+            result["mediaWarnings"] = json!(media_warnings);
+            warnings.extend(media_warnings);
+        }
+    }
+    if version >= 2 {
         let mut records = records::list(root, &mut warnings)?;
         let mut trash = trash::entries(root, &mut warnings)?;
         let total = records.len() + trash.len();
@@ -811,9 +849,9 @@ pub fn command_with_guard<G>(
     let root = Path::new(&campaign.path);
     // Read-only work and expensive image validation need no campaign lock.
     let import = match &action {
-        Action::List => {
+        Action::List { layouts_only } => {
             return Ok((
-                list((local && version >= 2).then_some(state), root, editor)?,
+                list(state, local, root, editor, *layouts_only)?,
                 DiskChanges::default(),
             ));
         }
@@ -830,24 +868,22 @@ pub fn command_with_guard<G>(
         _ => None,
     };
     let _seat = authorise()?;
-    let guard = state.lock().map_err(error)?;
-    if !guard
-        .as_ref()
-        .is_some_and(|open| open.root == root && open.meta.id == campaign.id)
-    {
-        return Err("The open campaign changed.".into());
-    }
+    let mut guard = state.lock().map_err(error)?;
+    let open = guard
+        .as_mut()
+        .filter(|open| open.root == root && open.meta.id == campaign.id)
+        .ok_or("The open campaign changed.")?;
     // Return the same hint to the local window that remote GMs receive
     // through the change log. Layout saves cannot invalidate other artwork.
     let changes = match &action {
         Action::Save { .. }
         | Action::SaveRecord { .. }
         | Action::Restore { .. }
-        | Action::Delete { .. } => DiskChanges::scene_files(),
+        | Action::Delete { .. } => DiskChanges::scene_layouts(),
         _ => DiskChanges::scene_assets(),
     };
     let output = match action {
-        Action::Save { scene } => save(root, scene, editor)?,
+        Action::Save { scene } => save(open, scene, editor)?,
         Action::SaveRecord { record } => records::save(root, record)?,
         Action::Restore { id, revision } => {
             if (version < 3 || !editor.multi_video || !editor.audio_playlist)
@@ -864,7 +900,13 @@ pub fn command_with_guard<G>(
             {
                 return Err("Update the GM app before deleting this scene.".into());
             }
-            trash::transfer(root, &id, &revision, false)?
+            let moved = trash::transfer(root, &id, &revision, false)?;
+            // Sync can restore an older version before the deletion event
+            // arrives. Discard only layout hints, never element versions.
+            let layouts = root.join(SCENES);
+            open.seen
+                .retain(|path, _| path.parent() != Some(layouts.as_path()));
+            moved
         }
         Action::Import { name, .. } => media::import(root, name, import.ok_or("Missing image.")?)?,
         Action::Approve {
@@ -876,11 +918,12 @@ pub fn command_with_guard<G>(
             id,
             revision,
             references,
+            trash_references,
         } => {
-            check_references(root, &id, references)?;
+            references::check_picture_references(root, &id, references, trash_references)?;
             media::remove(root, &id, &revision)?
         }
-        Action::List | Action::Inspect { .. } => unreachable!(),
+        Action::List { .. } | Action::Inspect { .. } => unreachable!(),
     };
     drop(guard);
     state.bump_with(changes.clone());

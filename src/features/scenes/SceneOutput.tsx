@@ -1,19 +1,10 @@
-import {
-  LoaderCircle,
-  Monitor,
-  MonitorOff,
-  MousePointer2,
-  Play,
-  Radio,
-  ScanEye,
-  Settings2,
-  Square,
-} from "lucide-react";
+import { Play, Settings2, Square } from "lucide-react";
 import {
   useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,7 +12,6 @@ import {
 import { Button } from "@/components/Button";
 import {
   displayLabel,
-  liveRestriction,
   LostLiveCopy,
   type PrepareLive,
 } from "@/features/table/screen-controller";
@@ -35,9 +25,20 @@ import {
   type Scene,
 } from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
-import { singleScreenRoute } from "./playback-routing";
-import { Audition, MediaPreview } from "./MediaPreview";
-import { LiveTools } from "./LiveTools";
+import { auditionScene, singleScreenRoute } from "./playback-routing";
+import { Audition } from "./MediaPreview";
+import { PreviewFrames } from "./presentation/PreviewFrames";
+import {
+  BlankButtons,
+  DestinationControls,
+  PreviewButton,
+} from "./presentation/DestinationControls";
+import {
+  CompactLiveStatus,
+  EditLiveButton,
+  LiveActions,
+  LiveStatus,
+} from "./presentation/LiveStatus";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
 import { useLiveFrames } from "./use-live-frames";
 import { useScenePreview } from "./use-scene-preview";
@@ -46,7 +47,6 @@ import type { CuePreview } from "./use-run-session";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
-import { ScreenTargets } from "@/features/table/ScreenTargets";
 import { SceneScreens } from "./screen-context";
 
 const changedPicture =
@@ -71,7 +71,7 @@ type Connection = NonNullable<React.ContextType<typeof SceneScreens>>;
 
 export function SceneOutput(props: Props) {
   const connection = useContext(SceneScreens);
-  return connection ? <Output {...props} {...connection} /> : null;
+  return connection ? <Output {...props} connection={connection} /> : null;
 }
 
 function Output({
@@ -93,11 +93,9 @@ function Output({
   onMissingCopy,
   onSaveCopy,
   onStatus,
-  controller,
-  hosting,
-  offline,
-  connect,
-}: Props & Connection) {
+  connection,
+}: Props & { connection: Connection }) {
+  const { controller, hosting, offline, connect } = connection;
   const {
     state,
     screens,
@@ -148,6 +146,7 @@ function Output({
     status?.target === 0 ? "all screens" : "Screen " + status?.target;
   const disabled =
     !!blocked || !!offline || !!busy || uncertain || opening || !!preparing;
+  const sending = busy === "updateLive";
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
   const previewDisabled =
@@ -167,13 +166,11 @@ function Output({
     setRoutingFor(undefined);
   const media = !!scene.tracks?.some((t) => !t.video?.hidden);
   const routing = approved?.source.scene ? approved.source.routing : undefined;
-  const aspect = scene.canvas[0] / scene.canvas[1];
+  const audition = useMemo(
+    () => auditionScene(scene, routing),
+    [scene, routing],
+  );
   const failure = problem || liveError || error;
-  const sizes = approved
-    ? Array.from(
-        new Set(targets.map((s) => s.dimensions?.join("/") ?? "")),
-      ).filter(Boolean)
-    : [];
 
   // A slow request can blur its disabled button before showModal runs.
   // Live replaces Edit live, so focus the new status when it succeeds.
@@ -187,8 +184,8 @@ function Output({
   }, [frame, disabled, failure, liveEdit?.origin]);
 
   useEffect(() => {
-    onStatus(displayRows(status, uncertain, busy === "updateLive"));
-  }, [onStatus, status, uncertain, busy]);
+    onStatus(displayRows(status, uncertain, sending));
+  }, [onStatus, status, uncertain, sending]);
 
   useLiveFrames(
     controller,
@@ -302,35 +299,12 @@ function Output({
     const id = requestAnimationFrame(() => previewStagedCue(cuePreview));
     return () => cancelAnimationFrame(id);
   }, [cuePreview]);
-  const editable =
-    canSend &&
-    status.display === "showing" &&
-    targets.every((s) => s.sceneId != null && s.display === "showing");
-  const restricted = editable ? liveRestriction(status) : undefined;
-  const blank = status && screens.length > 0 && (
-    <>
-      {single && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="@max-[25rem]:px-1"
-          aria-label={"Blank Screen " + single.target}
-          onClick={() => void controller.blank(status, single.target)}
-        >
-          <MonitorOff size={14} className="@max-[25rem]:hidden" /> Blank
-        </Button>
-      )}
-      {(!single || screens.length > 1) && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="@max-[25rem]:px-1"
-          onClick={() => void controller.blank(status, 0)}
-        >
-          <MonitorOff size={14} className="@max-[25rem]:hidden" /> Blank all
-        </Button>
-      )}
-    </>
+  const blank = status && (
+    <BlankButtons
+      selected={single?.target}
+      count={screens.length}
+      blank={(target) => void controller.blank(status, target)}
+    />
   );
   // Dismiss only this notification. Preview and Show still guard the live copy.
   const warningKey =
@@ -353,20 +327,13 @@ function Output({
       className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-700 bg-ink-900 text-xs text-ink-200"
     >
       {compact && liveEdit && (
-        <div className="flex flex-wrap items-center justify-between gap-1 p-1 @min-[56rem]:hidden">
-          <span className="font-semibold text-red-200">
-            Live · {label}
-            {busy === "updateLive" ? " · Sending…" : ""}
-          </span>
+        <CompactLiveStatus
+          label={label}
+          sending={sending}
+          stop={controller.stopLive}
+        >
           {blank}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => controller.stopLive()}
-          >
-            Stop live
-          </Button>
-        </div>
+        </CompactLiveStatus>
       )}
       <div
         className={
@@ -378,59 +345,18 @@ function Output({
           selection and retries so the canvas above keeps its dimensions. */}
         <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
           {liveEdit ? (
-            <div
+            <LiveStatus
               ref={liveStatus}
-              tabIndex={-1}
-              role="status"
-              className="flex min-h-14 min-w-0 flex-wrap content-center items-center gap-x-3 gap-y-1"
-            >
-              <span className="flex shrink-0 items-center gap-2 font-semibold text-red-200">
-                <Radio size={16} /> Live on {label}
-              </span>
-              <span className="flex items-center gap-1.5 text-ink-200">
-                <span
-                  aria-hidden="true"
-                  className={
-                    "size-1.5 shrink-0 rounded-full " +
-                    (busy === "updateLive" ? "bg-amber-300" : "bg-green-300")
-                  }
-                />
-                {busy === "updateLive" ? (
-                  "Sending changes…"
-                ) : (
-                  <span>
-                    {status?.motionFrame ? "Moving" : "Confirmed"}
-                    <span className="@min-[56rem]:@max-[65rem]:sr-only">
-                      {status?.motionFrame
-                        ? " · Full quality on release"
-                        : " · Visible edits go straight to the screen."}
-                    </span>
-                  </span>
-                )}
-              </span>
-            </div>
-          ) : hosting && status && status.screens ? (
-            <div className="grid min-h-14 min-w-0 items-center">
-              <ScreenTargets
-                compact
-                controller={controller}
-                connect={connect}
-                disabled={disabled}
-              />
-            </div>
+              label={label}
+              sending={sending}
+              moving={status?.motionFrame}
+            />
           ) : (
-            <div className="flex min-h-14 min-w-0 items-center gap-3">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="shrink-0 border border-ink-700"
-                onClick={connect}
-                disabled={hosting && !status}
-              >
-                <Monitor size={15} />{" "}
-                {hosting && !status ? "Checking screens…" : "Connect a screen"}
-              </Button>
-            </div>
+            <DestinationControls
+              connection={connection}
+              status={status}
+              disabled={disabled}
+            />
           )}
           <div
             className={
@@ -473,70 +399,30 @@ function Output({
                 </span>
               )}
               {!liveEdit && pageSource && connected && (
-                <Button
-                  variant="ghost"
-                  size="sm"
+                <PreviewButton
+                  pages
+                  busy={preparing === "pages"}
                   disabled={disabled}
-                  aria-busy={preparing === "pages"}
-                  onClick={(event) => review(event.currentTarget, true)}
-                >
-                  {preparing === "pages" ? (
-                    <LoaderCircle
-                      size={14}
-                      className="motion-safe:animate-spin"
-                    />
-                  ) : (
-                    <ScanEye size={14} />
-                  )}
-                  Preview as pages
-                </Button>
+                  review={review}
+                />
               )}
-              {!liveEdit && restricted && (
-                <span className="max-w-64 text-amber-300">{restricted}</span>
-              )}
-              {!liveEdit && editable && !restricted && (
-                <Button
-                  size="sm"
-                  variant="ghost"
+              {liveEdit ? (
+                <LiveActions
+                  controller={controller}
+                  label={label}
+                  marks={status?.tableMarks}
+                  pointer={liveEdit.pointer}
+                />
+              ) : canSend ? (
+                <EditLiveButton
+                  status={status}
+                  targets={targets}
+                  label={label}
                   disabled={disabled}
-                  aria-busy={opening}
-                  title={
-                    single?.title
-                      ? "Edit “" + single.title + "” live on " + label
-                      : "Start broadcasting visible edits to " + label
-                  }
-                  onClick={(event) => void edit(event.currentTarget)}
-                >
-                  {opening ? (
-                    <LoaderCircle
-                      size={14}
-                      className="motion-safe:animate-spin"
-                    />
-                  ) : (
-                    <Radio size={14} />
-                  )}{" "}
-                  Edit live
-                </Button>
-              )}
-              {liveEdit && status?.tableMarks && (
-                <LiveTools controller={controller} />
-              )}
-              {liveEdit && (
-                <Button
-                  size="sm"
-                  variant={liveEdit.pointer ? "primary" : "ghost"}
-                  className="justify-center @min-[25rem]:min-w-30"
-                  aria-pressed={liveEdit.pointer}
-                  aria-label="Show pointer"
-                  title={"Show your pointer over the scene on " + label}
-                  onClick={controller.togglePointer}
-                >
-                  <MousePointer2 size={14} />
-                  <span className="@max-[25rem]:sr-only">
-                    {liveEdit.pointer ? "Pointer on" : "Show pointer"}
-                  </span>
-                </Button>
-              )}
+                  opening={opening}
+                  edit={edit}
+                />
+              ) : null}
             </div>
             {blank}
             {liveEdit ? (
@@ -549,25 +435,13 @@ function Output({
                 <Square size={13} /> Stop live
               </Button>
             ) : (
-              <Button
+              <PreviewButton
                 ref={previewButton}
-                className="ml-1 min-w-42 justify-center"
-                size="sm"
-                variant={canSend ? "primary" : "ghost"}
-                aria-busy={preparing === "preview"}
+                destination={canSend ? label : undefined}
+                busy={preparing === "preview"}
                 disabled={previewDisabled}
-                onClick={(event) => review(event.currentTarget)}
-              >
-                {preparing === "preview" ? (
-                  <LoaderCircle
-                    size={15}
-                    className="motion-safe:animate-spin"
-                  />
-                ) : (
-                  <ScanEye size={15} />
-                )}
-                {canSend ? "Preview for " + label : "Private preview"}
-              </Button>
+                review={review}
+              />
             )}
           </div>
         </div>
@@ -654,48 +528,15 @@ function Output({
                   </p>
                 </article>
               ) : (
-                (approved ? sizes : [scene.canvas.join("/")]).map((size) => (
-                  <figure key={size}>
-                    <div
-                      className="mx-auto flex w-full items-center justify-center overflow-hidden rounded bg-black"
-                      style={{
-                        aspectRatio: size,
-                        maxHeight: "55dvh",
-                        maxWidth: "calc(55dvh * " + size + ")",
-                      }}
-                    >
-                      <div
-                        className="relative"
-                        style={{
-                          aspectRatio: aspect,
-                          width:
-                            "min(100%,calc(" +
-                            100 * aspect +
-                            "% / (" +
-                            size +
-                            ")))",
-                        }}
-                      >
-                        {!routing?.poster && (
-                          <MediaPreview scene={scene} library={library} />
-                        )}
-                        <img
-                          className="absolute inset-0 size-full object-contain"
-                          src={"data:image/png;base64," + frame.data}
-                          alt={"Public frame at " + size}
-                        />
-                      </div>
-                    </div>
-                    {approved && sizes.length > 1 && (
-                      <figcaption className="mt-1 text-center text-xs text-ink-300">
-                        {targets
-                          .filter((s) => s.dimensions?.join("/") === size)
-                          .map((s) => "Screen " + s.target)
-                          .join(", ")}
-                      </figcaption>
-                    )}
-                  </figure>
-                ))
+                frame.data && (
+                  <PreviewFrames
+                    scene={scene}
+                    library={library}
+                    data={frame.data}
+                    poster={routing?.poster}
+                    targets={approved ? targets : undefined}
+                  />
+                )
               )}
             </div>
             <div className="min-w-0 flex-[1_1_14rem] space-y-3">
@@ -733,21 +574,7 @@ function Output({
                 </div>
               )}
               {media && !pages && (
-                <Audition
-                  scene={
-                    routing
-                      ? {
-                          ...scene,
-                          tracks: scene.tracks?.filter(
-                            (t) =>
-                              !(t.video && routing.poster) &&
-                              routing.tracks[t.id]?.length !== 0,
-                          ),
-                        }
-                      : scene
-                  }
-                  library={library}
-                />
+                <Audition scene={audition} library={library} />
               )}
               {approved ? (
                 <>

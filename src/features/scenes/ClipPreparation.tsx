@@ -11,7 +11,8 @@ import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
 import { approveSceneCut, removeSceneCut, sceneCutUrl } from "@/lib/tauri";
 
-import type { Clip, Cut, Scene } from "./model";
+import type { Clip, Cut, Library, Scene } from "./model";
+import { useMediaReferences } from "./library/use-media-references";
 import {
   audioTrackCount,
   canUseCut,
@@ -39,7 +40,7 @@ function copyStatus(cut: Cut) {
 type Props = {
   campaignId: string;
   clip: Clip;
-  scenes: Scene[];
+  library: Library;
   draft: Scene;
   original: RefObject<HTMLMediaElement | null>;
   run: Action;
@@ -49,7 +50,7 @@ type Props = {
 export function ClipPreparation({
   campaignId,
   clip,
-  scenes,
+  library,
   draft,
   original,
   run,
@@ -135,10 +136,7 @@ export function ClipPreparation({
     valid &&
     clip.status === "ready" &&
     (cuts.find((c) => c.approved && matches(c)) ?? cuts.find(matches));
-  const inUse = (scene: Scene) =>
-    scene.tracks?.some((t) => t.clipId === clip.id && t.cutId === cut?.id);
-  const usedBy = scenes.filter(inUse);
-  const staged = inUse(draft);
+  const usage = useMediaReferences(library, draft, cut && clip.id, cut?.id);
 
   function prepare() {
     original.current?.pause();
@@ -347,15 +345,13 @@ export function ClipPreparation({
               run(job);
             }}
             picker={picker}
-            inUse={!!usedBy.length || !!staged}
+            inUse={usage.inUse}
           />
-          {(usedBy.length > 0 || staged) && (
+          {usage.inUse && (
             <p className="wrap-anywhere text-ink-300">
-              {usedBy.length > 0 &&
-                "Used in " +
-                  usedBy.map((s) => "“" + s.name + "”").join(", ") +
-                  "."}
-              {staged && " In the open draft."}
+              {usage.description}
+              {usage.trashReferences.length > 0 &&
+                " Restore the deleted scene to remove its track."}
             </p>
           )}
         </div>

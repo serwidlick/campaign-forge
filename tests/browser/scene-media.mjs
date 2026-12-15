@@ -767,6 +767,158 @@ async function checkAudioWorkspace({ page, button }) {
   );
 }
 
+async function checkMediaEligibility({ page, open, button }) {
+  await open(1280, "media");
+  await button("Media · 1").click();
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  const file = dialog.getByLabel("Media file");
+  await page.evaluate(() => window.pickedFiles.push("dawn.mp4", "rain.mp3"));
+  await button("Import files", dialog).click();
+  await dialog.getByLabel("Preview rain.mp3").waitFor();
+  await button("Prepare for scenes", dialog).click();
+  await button("Preview copy", dialog).waitFor();
+  await file.selectOption("dawn");
+  await dialog
+    .locator("summary")
+    .filter({ hasText: "Trim & soundtrack" })
+    .click();
+  await dialog.getByLabel("Soundtrack").selectOption("-1");
+  await button("Prepare for scenes", dialog).click();
+  await button("Preview copy", dialog).waitFor();
+  assert.match(await file.locator(":checked").innerText(), /Ready for scenes/);
+  await button("Close", dialog).click();
+
+  // The ready audio copy takes precedence over an earlier silent video,
+  // even though the original movie has sound and can be prepared again.
+  await page.getByRole("tab", { name: "Audio", exact: true }).click();
+  await button(
+    "Open Media",
+    page.getByRole("region", { name: "Available tracks" }),
+  ).click();
+  assert.equal(await file.inputValue(), "rain");
+  await button("Add music", dialog).waitFor();
+  await button("Find", dialog).click();
+  await button("dawn.mp4 No sound", dialog).click();
+  assert.match(await file.locator(":checked").innerText(), /No sound/);
+  await dialog.getByText("This copy has no sound.").waitFor();
+  assert.equal(await button("Add music", dialog).count(), 0);
+  await button("Close", dialog).click();
+}
+
+async function checkMediaReferences({ page, open, button }) {
+  await open(1280, "media&picture");
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = async (input) => {
+      if (input.action === "inspect")
+        return {
+          ...(await project({ action: "layer", item: { kind: "image" } })),
+          revision: "original",
+        };
+      if (input.action === "remove") {
+        window.pictureRemoval = input;
+        window.pictureList = [];
+        return;
+      }
+      const result = await project(input);
+      if (input.action === "list") {
+        const ferry = result.scenes.find((scene) => scene.id === "ferry");
+        result.trash = [
+          {
+            ...ferry,
+            id: "deleted",
+            name: "Old harbour",
+            revision: window.trashRevision ?? "old",
+            items: [{ ...ferry.items[0], hidden: true }],
+            tracks: [{ clipId: "lost", cutId: "used" }],
+          },
+        ];
+      }
+      return result;
+    };
+    window.clips.push({
+      ...window.clips[0],
+      id: "damaged",
+      name: "damaged.mp3",
+      unreadableCuts: ["broken.md"],
+    });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button("Media · 3").click();
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  await dialog
+    .getByText(/Used in .*Last ferry.*Recently deleted .*Old harbour/)
+    .waitFor();
+  await button("Delete", dialog).click();
+  const confirm = button("Delete picture permanently", dialog);
+  await confirm.waitFor();
+  // Editing a recoverable scene invalidates the old confirmation.
+  await page.evaluate(() => {
+    window.trashRevision = "new";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button("Delete", dialog).click();
+  await confirm.click();
+  await dialog.getByText(/campaign copy is missing/).waitFor();
+  const request = await page.evaluate(() => window.pictureRemoval);
+  assert.deepEqual(request.references, [["ferry", "second"]]);
+  assert.deepEqual(request.trashReferences, [["deleted", "new"]]);
+  await dialog.getByText(/Recently deleted .*Old harbour/).waitFor();
+  assert.ok(await button("Delete", dialog).isDisabled());
+  await dialog.getByLabel("Media file").selectOption("damaged");
+  await dialog.getByText("broken.md").waitFor();
+  assert.equal(await button("Delete", dialog).count(), 0);
+
+  // Only the specific playback copy used by the deleted scene is blocked.
+  await page.evaluate(() => {
+    window.clips[0].cuts = ["used", "unused"].map((id) => ({
+      id,
+      revision: id,
+      video: false,
+      audioTrack: 0,
+      approved: true,
+      status: "ready",
+      startMs: 0,
+      endMs: 960,
+      size: 1024,
+    }));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await dialog.getByLabel("Media file").selectOption("lost");
+  await dialog.getByText("Manage copy").click();
+  assert.ok(await button("Delete copy", dialog).isDisabled());
+  await dialog.getByLabel("Playback copy").selectOption("unused");
+  await dialog.getByText("Manage copy").click();
+  assert.ok(await button("Delete copy", dialog).isEnabled());
+}
+
+async function checkMediaFilterDeletion({ page, open, button }) {
+  await open(1280, "media");
+  await button("Media · 1").click();
+  const media = page.getByRole("dialog", { name: "Media" });
+  const find = button("Find", media);
+  await page.evaluate(() => window.pickedFiles.push("rain.mp3", "clouds.mp4"));
+  await button("Import files", media).click();
+  await media.getByLabel("Preview clouds.mp4").waitFor();
+  await find.click();
+  await button("Video", media).click();
+  const rain = button("rain.mp3 Private", media);
+  assert.equal(await rain.count(), 0);
+
+  // Deleting the last video removes the type controls. The remaining
+  // recordings must be searchable, even after only one file is left.
+  await button("Delete", media).click();
+  await button("Delete clip permanently", media).click();
+  await rain.waitFor();
+  assert.equal(await button("Video", media).count(), 0);
+  await button("Delete", media).click();
+  await button("Remove missing clip", media).click();
+  await media.getByLabel("Preview rain.mp3").waitFor();
+  await rain.waitFor();
+  await find.click();
+  assert.equal(await media.getByLabel("Search by filename").count(), 0);
+}
+
 export async function checkSceneMedia({ page, open, button }) {
   await open(1280);
   assert.equal(await page.getByRole("tab", { name: "Audio" }).count(), 0);
@@ -776,6 +928,9 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await button("Import from YouTube").count(), 0);
   await checkYouTubeImport({ page, open, button });
   await checkMediaRefresh({ page, open, button });
+  await checkMediaEligibility({ page, open, button });
+  await checkMediaFilterDeletion({ page, open, button });
+  await checkMediaReferences({ page, open, button });
   await checkWholeVideo({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
   await checkEmptyAudioLayout({ page, open, button });
@@ -1072,6 +1227,10 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Open Media", create).click();
   assert.equal(await file.inputValue(), "coast");
   await file.selectOption("river");
+  assert.match(await file.locator(":checked").innerText(), /Audio only/);
+  await button("Find", dialog).click();
+  await button("river.mp3 Audio only", dialog).waitFor();
+  await button("Find", dialog).click();
   await dialog.getByText("Choose a video for this layer.").waitFor();
   assert.equal(await button("Use video", dialog).count(), 0);
   await file.selectOption("coast");
@@ -1343,11 +1502,31 @@ async function checkVideoLayers({
   assert.notEqual(tracks[0].id, tracks[1].id);
   assert.equal(tracks[0].cutId, tracks[1].cutId);
   assert.equal(tracks[1].video.rect[2], 0.39);
-  await button("Preview for all screens").click();
-  await routing.getByText("All videos · 2").waitFor();
-  await button("Review preview", routing).click();
-  await review.getByLabel("Poster for Inset").waitFor();
+  // Use one set of video layers per shape, while retaining each receiver's
+  // exact dimensions and name on the shared preview.
+  const landscape = [
+    [1280, 720],
+    [1920, 1080],
+  ];
+  const preview = async (sizes) => {
+    await page.evaluate((sizes) => window.setScreenSizes(sizes), sizes);
+    await button("Preview for all screens").click();
+    await routing.getByText("All videos · 2").waitFor();
+    await button("Review preview", routing).click();
+    await review.getByLabel("Poster for Inset").first().waitFor();
+  };
+  const captions = review.locator("figcaption");
+  const shared = "Screen 1 (1280×720), Screen 2 (1920×1080)";
+  await preview(landscape);
+  assert.deepEqual(await captions.allTextContents(), [shared]);
   assert.equal(await review.locator("video").count(), 2);
+  await button("Close", review).click();
+  await preview([...landscape, [720, 1280]]);
+  assert.deepEqual(await captions.allTextContents(), [
+    shared,
+    "Screen 3 (720×1280)",
+  ]);
+  assert.equal(await review.locator("video").count(), 4);
   await button("Close", review).click();
   await button("Remove track", inspector).click();
   assert.equal(await canvas.locator("video").count(), 1);
