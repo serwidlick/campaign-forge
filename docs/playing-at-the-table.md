@@ -309,6 +309,8 @@ In the installed app, press a direction on the remote, tap the display or move t
 
 **Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
 
+If you switch tabs or minimise the paired screen app, the GM sees **In background** for a scene. The current scene keeps playing while the browser or app can still reach the host. **Blank** still stops it. When you return, the screen checks the latest picture and turn order before showing them. If the device suspends the app or freezes the tab, bring it back to the foreground and use **Retry playback** if offered.
+
 The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If the source changes or becomes private, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
 
 If you see **Clear unconfirmed** or **Expired**, check the physical display. A frozen browser may still be showing the last frame. After replacement, **Check previous TV** stays visible until you dismiss it or stop hosting.

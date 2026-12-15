@@ -1,5 +1,5 @@
 // Launch via the ignored Rust browser_media_walkthrough test.
-/* global URL, window, HTMLMediaElement, performance, document, console */
+/* global URL, window, HTMLMediaElement, performance, document, console, MutationObserver, Blob, Image, atob, Event */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -94,6 +94,256 @@ async function colour(page) {
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
   });
 }
+
+async function rapidTurns(pages, show, routing) {
+  const { encounter } = input;
+  const battle = await gm("scene_command", {
+    action: "save",
+    scene: {
+      ...scene,
+      id: "",
+      revision: null,
+      name: "Harbour watch",
+      items: [
+        {
+          id: randomUUID(),
+          kind: "initiative",
+          sourceId: encounter.id,
+          rect: [0.5, 0, 0.5, 1],
+          fit: "contain",
+        },
+      ],
+    },
+  });
+  await show(routing, battle);
+  const initial = await both("playing");
+  for (const [index, page] of pages.entries()) {
+    await page.evaluate((withAudio) => {
+      const film = document.getElementById("film");
+      const picture = document.getElementById("picture");
+      const movie = film.querySelector("video");
+      const media = [movie, ...[...window.sounds].filter((el) => el.src)];
+      if (media.length !== (withAudio ? 2 : 1) || media.some((el) => el.paused))
+        throw Error("Expected the movie and routed sound to be playing");
+      window.turnPlayers = media.map((el) => ({ el, start: el.currentTime }));
+      window.gap = false;
+      window.observer = new MutationObserver(() => {
+        if (
+          picture.hidden ||
+          !picture.firstElementChild ||
+          film.hidden ||
+          movie !== film.querySelector("video")
+        )
+          window.gap = true;
+      });
+      window.observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributeFilter: ["hidden"],
+      });
+    }, index === 0);
+  }
+
+  // One slower receiver. The GM saves against the last file version,
+  // without waiting for either TV to finish painting the previous turn.
+  const frameUrl = origin + "/api/screen/frame";
+  let delayed = 0;
+  let confirmationMs = 150;
+  let conflicts = 0;
+  const record = (response) => {
+    if (response.url() === frameUrl && response.status() === 409) conflicts++;
+  };
+  pages[0].on("response", record);
+  const slowPaint = async (route) => {
+    if (route.request().postDataJSON().confirm) {
+      delayed++;
+      await delay(confirmationMs);
+    }
+    await route.continue();
+  };
+  await pages[0].route(frameUrl, slowPaint);
+  const burst = [...Array(20).fill(1), ...Array(6).fill(-1)];
+  const turns = [...burst, 1, 1, -1, -1];
+  let position = 0;
+  for (const [index, step] of turns.entries()) {
+    // These four confirmations outlast the host's one-second pickup
+    // window. An active decoder still has time left in its request.
+    if (index === burst.length) confirmationMs = 1200;
+    position += step;
+    encounter.extra.turn = position % 3;
+    encounter.extra.round = 1 + Math.floor(position / 3);
+    const saved = await gm("save_element", encounter);
+    encounter.baseVersion = saved.version;
+  }
+  const { preview } = await send("preview", 0, { scene: battle, routing });
+  for (const [index, page] of pages.entries()) {
+    const { playback } = await receipt(index + 1, "showing");
+    assert.equal(
+      playback.interrupted,
+      false,
+      `Screen ${index + 1} reported ${playback.status} after ${turns.length} turn saves (${conflicts} frame conflicts on Screen 1)`,
+    );
+    assert.equal(playback.id, initial[index].id);
+    assert.equal(playback.seq, initial[index].seq);
+    await page.locator("#picture img").evaluate(async (image, data) => {
+      window.observer.disconnect();
+      if (window.gap) throw Error("Screen dropped during rapid turns");
+      for (const { el, start } of window.turnPlayers) {
+        if (!el.src || el.paused || el.currentTime <= start + 1)
+          throw Error(el.tagName + " stopped advancing during rapid turns");
+      }
+      // Check the actual painted pixels against the final saved turn.
+      const expected = new Image();
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      expected.src = URL.createObjectURL(
+        new Blob([bytes], { type: "image/png" }),
+      );
+      await expected.decode();
+      URL.revokeObjectURL(expected.src);
+      const canvas = document.createElement("canvas");
+      const pixels = (img) => {
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext("2d").drawImage(img, 0, 0);
+        return canvas.toDataURL();
+      };
+      if (pixels(image) !== pixels(expected)) throw Error("Stale turn order");
+    }, preview.data);
+  }
+  await pages[0].unroute(frameUrl, slowPaint);
+  pages[0].off("response", record);
+  console.log(
+    `${turns.length} turn saves, ${delayed} delayed confirmations and ${conflicts} frame conflicts on Screen 1.`,
+  );
+  assert.equal(delayed, turns.length);
+  assert.equal(conflicts, 0);
+}
+
+async function slowRedraw(page) {
+  // A competing edit can still overtake a paint. Hold the replacement
+  // until the stale overlay expires and verify the independent A/V lease.
+  const { revision } = await status(1);
+  const url = origin + "/api/screen/frame";
+  let confirmations = 0;
+  const race = async (route) => {
+    if (!route.request().postDataJSON().confirm) return route.continue();
+    if (++confirmations === 1) {
+      return route.fulfill({ status: 409, json: { retryPicture: revision } });
+    }
+    await page.waitForFunction(() => document.getElementById("picture").hidden);
+    await page.evaluate(() => {
+      if (document.getElementById("film").hidden)
+        throw Error("A late turn cleared the approved video");
+      for (const { el } of window.turnPlayers)
+        if (!el.src || el.paused)
+          throw Error(el.tagName + " stopped with the stale overlay");
+    });
+    return route.continue();
+  };
+  await page.route(url, race);
+  const { encounter } = input;
+  encounter.extra.turn = (encounter.extra.turn + 1) % 3;
+  if (!encounter.extra.turn) encounter.extra.round++;
+  const saved = await gm("save_element", encounter);
+  encounter.baseVersion = saved.version;
+  await both("playing");
+  await page.unroute(url, race);
+  assert.equal(confirmations, 2);
+}
+
+async function switchTabs(page) {
+  // Headless pages stay foregrounded. Simulate only the visibility change,
+  // keeping the real H.264 and AAC players, clocks and host connection.
+  const hide = (hidden) =>
+    page.evaluate((hidden) => {
+      if (hidden)
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          value: true,
+        });
+      else delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  // Leave enough of the fixture's 24 seconds to cross a full display lease.
+  await control("seek", 0);
+  await page.waitForFunction(() =>
+    window.turnPlayers.every(
+      ({ el }) => !el.paused && !el.seeking && el.currentTime < 2,
+    ),
+  );
+  const before = await playing(1, "playing");
+  await page.evaluate(() => {
+    for (const player of window.turnPlayers) {
+      player.start = player.el.currentTime;
+      player.el.addEventListener("pause", () => (player.paused = true));
+    }
+  });
+  const advancing = (seconds) =>
+    page.evaluate((seconds) => {
+      for (const player of window.turnPlayers) {
+        const { el, start, paused } = player;
+        if (paused || el.paused || !el.src || el.currentTime <= start + seconds)
+          throw Error(el.tagName + " interrupted during a tab switch");
+        player.start = el.currentTime;
+      }
+    }, seconds);
+  // Force the same redraw race as a save overtaking the first hidden
+  // poll. Only a matching previous paint permits a retry with audio.
+  const { revision } = await status(1);
+  const poll = origin + "/api/screen/poll";
+  let retried = false;
+  const conflict = (route) => {
+    if (retried || !route.request().postDataJSON().background)
+      return route.continue();
+    retried = true;
+    return route.fulfill({ status: 409, json: { retryPicture: revision } });
+  };
+  await page.route(poll, conflict);
+  await hide(true);
+  await receipt(1, "background");
+  await page.unroute(poll, conflict);
+  assert.equal(retried, true);
+  const { encounter } = input;
+  encounter.extra.turn = (encounter.extra.turn + 1) % 3;
+  if (!encounter.extra.turn) encounter.extra.round++;
+  await Promise.all([gm("save_element", encounter), delay(16000)]);
+  const hidden = await status(1);
+  assert.equal(hidden.display, "background");
+  assert.equal(hidden.playback.status, "playing");
+  assert.equal(hidden.playback.interrupted, false);
+  await advancing(14);
+  await hide(false);
+  const after = await playing(1, "playing");
+  assert.equal(after.id, before.id);
+  assert.equal(after.seq, before.seq);
+  assert.equal(after.interrupted, false);
+  await delay(350);
+  await advancing(0.1);
+  await page.evaluate(() => {
+    const film = document.getElementById("film");
+    if (film.hidden || film.querySelector("video") !== window.turnPlayers[0].el)
+      throw Error("The original video did not return with the picture");
+  });
+
+  // The host can still pause and release both players while hidden.
+  await hide(true);
+  await receipt(1, "background");
+  await control("pause");
+  await page.waitForFunction(
+    () => window.turnPlayers.every(({ el }) => el.paused && el.src),
+    null,
+    { polling: 50 },
+  );
+  await send("blank", 0);
+  await receipt(1, "blank");
+  await page.waitForFunction(
+    () => window.turnPlayers.every(({ el }) => el.paused && !el.src),
+    null,
+    { polling: 50 },
+  );
+  await hide(false);
+}
+
 try {
   const a = await pair(1);
   const b = await pair(2);
@@ -404,9 +654,13 @@ try {
   }
   await send("blank", 0);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  await rapidTurns(pages, show, payload.routing);
+  await slowRedraw(a);
+  await switchTabs(a);
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
   assert.deepEqual(errors, []);
   console.log(
-    "Two displays decoded H.264, routed AAC, updated maps, controlled playback, switched video layers and advanced a repeating playlist together.",
+    "Two displays decoded H.264, routed AAC, updated maps, controlled playback, switched video layers, advanced a repeating playlist and kept playing through rapid turns. A simulated tab switch preserved playback and Blank stopped it while hidden.",
   );
 } finally {
   await browser.close();

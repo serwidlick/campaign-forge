@@ -165,6 +165,12 @@ test("show requires confirmation of exactly the saved preview and waits for the 
     ]);
     assert.equal(controller.state.getState().preview, null);
     assert.equal(displayLabel(controller.state.getState().status), "Sending…");
+    live = { ...live, display: "background" };
+    await controller.poll();
+    assert.equal(
+      displayLabel(controller.state.getState().status),
+      "In background",
+    );
     live = { ...live, display: "showing", page: 1, pages: 3 };
     await controller.poll();
     assert.equal(displayLabel(controller.state.getState().status), "On screen");

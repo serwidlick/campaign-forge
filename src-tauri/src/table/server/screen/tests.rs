@@ -69,6 +69,36 @@ fn sound_test_checks_every_target_and_the_original_revision_before_starting() {
 }
 
 #[test]
+fn a_hidden_screen_can_confirm_blank_but_cannot_keep_or_start_a_sound_test() {
+    let now = Instant::now();
+    let mut tv = sound_screen(now, true);
+    tv.start_sound_test(now);
+    let revision = tv.revision;
+    tv.frame("tv", None, now, now).unwrap();
+    let mut poll: Poll = serde_json::from_value(json!({
+        "pages":1, "ack":revision, "background":true,
+        "soundTest":{"supported":true, "revision":revision, "status":"playing"}
+    }))
+    .unwrap();
+    assert!(tv.acknowledge("tv", &poll, now).unwrap());
+    let summary = json!(tv.summary(2));
+    assert_eq!(summary["display"], "blank");
+    assert_eq!(summary["background"], true);
+    assert_eq!(summary["soundTest"], "interrupted");
+    assert!(tv.sound_segment_delay("tv", revision, 0, now).is_err());
+    assert_eq!(
+        tv.check_sound_test(2, now).unwrap_err(),
+        "Bring Screen 2 to the foreground to test sound."
+    );
+
+    poll.background = false;
+    assert!(tv.acknowledge("tv", &poll, now).unwrap());
+    assert!(json!(tv.summary(2)).get("background").is_none());
+    assert!(!tv.sound_test.active());
+    tv.check_sound_test(2, now).unwrap();
+}
+
+#[test]
 fn sound_receipts_cannot_extend_expiry_or_restart_an_interrupted_test() {
     let now = Instant::now();
     let mut tv = sound_screen(now, true);
@@ -434,7 +464,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     assert_eq!(screen.summary(1).display, "expired");
 }
 
-fn picture_fixture() -> Presentation {
+pub(super) fn picture_fixture() -> Presentation {
     Presentation {
         picture: Some(Arc::new(Picture {
             active_turn: None,
@@ -457,6 +487,91 @@ fn picture_fixture() -> Presentation {
         title: String::new(),
         text: String::new(),
     }
+}
+
+#[test]
+fn an_unpainted_show_still_has_a_deadline_in_the_background() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    tv.token = Some("tv".into());
+    tv.present(&picture_fixture(), false, now);
+    let poll = Poll {
+        background: true,
+        dimensions: Some([1280, 720]),
+        pages: 1,
+        ..Default::default()
+    };
+    let later = now + POLL;
+    tv.acknowledge("tv", &poll, later).unwrap();
+    tv.frame("tv", Some(tv.revision), later, later).unwrap();
+    assert_eq!(tv.summary(1).display, "sending");
+    assert_eq!(tv.render_due, Some(now + LEASE));
+    assert_eq!(tv.lease, Some(later + LEASE));
+    tv.expire(now + LEASE);
+    assert!(tv.failed && tv.item.is_none());
+}
+
+#[test]
+fn background_polls_preserve_the_last_paint_without_confirming_or_renewing_it() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    tv.token = Some("tv".into());
+    let picture = picture_fixture();
+    tv.present(&picture, false, now);
+    let painted = tv.revision;
+    tv.frame("tv", Some(painted), now, now).unwrap();
+    let mut poll = Poll {
+        ack: Some(painted),
+        dimensions: Some([1280, 720]),
+        pages: 1,
+        ..Default::default()
+    };
+    assert!(tv.acknowledge("tv", &poll, now).unwrap());
+    assert_eq!(tv.summary(1).display, "showing");
+
+    let hidden = now + Duration::from_secs(1);
+    poll.background = true;
+    poll.ack = None;
+    tv.acknowledge("tv", &poll, hidden).unwrap();
+    assert_eq!(tv.summary(1).display, "background");
+    assert!(tv.ack.is_none() && tv.render_due.is_none());
+    assert!(tv.can_redraw());
+    assert_eq!(tv.lease, Some(now + LEASE));
+
+    // Even a matching receipt for an issued redraw cannot claim an unseen paint.
+    tv.present(&picture, true, hidden);
+    let redraw = tv.revision;
+    tv.frame("tv", Some(redraw), hidden, hidden).unwrap();
+    poll.ack = Some(redraw);
+    tv.acknowledge("tv", &poll, hidden + POLL).unwrap();
+    assert_eq!(tv.summary(1).display, "background");
+    assert!(tv.ack.is_none() && tv.render_due.is_none());
+    assert_eq!(tv.last_paint.as_ref().unwrap().revision, painted);
+    assert!(tv.can_redraw());
+    assert_eq!(tv.lease, Some(hidden + LEASE));
+
+    let visible = hidden + POLL + POLL;
+    poll.background = false;
+    poll.ack = None;
+    tv.acknowledge("tv", &poll, visible).unwrap();
+    assert_eq!(tv.summary(1).display, "sending");
+    assert_eq!(tv.render_due, Some(visible + LEASE));
+    tv.frame("tv", Some(redraw), visible, visible).unwrap();
+    assert_eq!(tv.summary(1).display, "sending");
+    poll.ack = Some(redraw);
+    assert!(tv.acknowledge("tv", &poll, visible).unwrap());
+    assert_eq!(tv.summary(1).display, "showing");
+    assert_eq!(tv.last_paint.as_ref().unwrap().revision, redraw);
+    assert!(tv.render_due.is_none());
+
+    poll.background = true;
+    poll.ack = None;
+    tv.acknowledge("tv", &poll, visible + POLL).unwrap();
+    tv.expire(visible + LEASE);
+    assert!(tv.item.is_none());
+    assert_eq!(tv.summary(1).display, "expired");
 }
 
 #[test]

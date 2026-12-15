@@ -365,6 +365,7 @@ export function createPlayback(window, post) {
   }
   const available = audio || Object.values(videoCaps).some(Boolean);
   let context, token, current, pending, tail, visible, canvas, held;
+  let awaitingPicture = false;
   let needsGesture = false;
   let clock = 0,
     bestRoundTrip = Infinity,
@@ -459,7 +460,7 @@ export function createPlayback(window, post) {
       releaseHold();
       visible = deck;
     }
-    film.hidden = false;
+    film.hidden = awaitingPicture;
     positionVideo();
   }
 
@@ -586,7 +587,7 @@ export function createPlayback(window, post) {
     hideVideo();
   }
   function tick() {
-    if (document.hidden || now() >= deadline) return interrupt();
+    if (now() >= deadline) return interrupt();
     const program = current?.program;
     const age = program ? hostNow() - current.fadeStart : 0;
     const progress =
@@ -625,6 +626,7 @@ export function createPlayback(window, post) {
   enable.addEventListener("click", unlock);
   function reset() {
     interrupt();
+    awaitingPicture = false;
     current = pending = undefined;
     token = undefined;
     bestRoundTrip = Infinity;
@@ -643,6 +645,21 @@ export function createPlayback(window, post) {
   return {
     unlock,
     interrupt,
+    expirePicture() {
+      // The short redraw hold covers the old overlay only. A confirmed
+      // program has its own permission timer. Never carry a held film or
+      // unpainted switch past the disappearance of its picture.
+      if (held || !current?.painted) interrupt();
+    },
+    background() {
+      // Keep the current decoders attached and on the GM's timeline. A
+      // hidden screen cannot confirm a proposed cut or show stale pixels.
+      awaitingPicture = true;
+      film.hidden = true;
+      if (held) hideVideo();
+      close(pending);
+      pending = undefined;
+    },
     reset,
     dispose() {
       reset();
@@ -664,7 +681,17 @@ export function createPlayback(window, post) {
     },
     sync(data, credential, until) {
       if (data.state === "pointer") return;
-      const state = data.playback;
+      let state = data.playback;
+      if (document.hidden) {
+        const continuing =
+          awaitingPicture &&
+          current?.painted &&
+          token === credential &&
+          data.state === "present" &&
+          typeof data.frame === "string" &&
+          state?.current?.id === current.program.id;
+        state = continuing ? { ...state, pending: null } : undefined;
+      }
       stopTimers();
       if (!state || !(state.pending || state.current)) {
         close(current);
@@ -679,7 +706,7 @@ export function createPlayback(window, post) {
       }
       if (
         !Number.isSafeInteger(state.nowMs) ||
-        document.hidden ||
+        (current && !current.ended && now() >= deadline) ||
         now() >= until
       )
         return interrupt();
@@ -755,6 +782,7 @@ export function createPlayback(window, post) {
       });
     },
     paint(image) {
+      awaitingPicture = false;
       canvas = [image.naturalWidth, image.naturalHeight];
       if (current && !current.ended) {
         current.painted = true;

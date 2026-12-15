@@ -305,9 +305,18 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     return next;
   };
 
+  // Each encounter save may redraw a live screen. An unstarted autosave
+  // reads the latest optimistic copy, so every turn in a burst can share
+  // that write until it starts. A move or forced save changes the tail.
+  const queuedEncounterSaves = new WeakSet<Promise<void>>();
+
   /** Only "keep mine" may skip the version check. */
-  const writeShown = (id: string, force = false): Promise<void> =>
-    queueWrite(id, async () => {
+  const writeShown = (id: string, force = false): Promise<void> => {
+    const encounter = !force && shown(id)?.type === "encounter";
+    const tail = saveChains.get(id);
+    if (encounter && tail && queuedEncounterSaves.has(tail)) return tail;
+    const write = queueWrite(id, async () => {
+      queuedEncounterSaves.delete(write);
       set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
       try {
         const current = shown(id);
@@ -338,6 +347,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         }
       }
     });
+    if (encounter) queuedEncounterSaves.add(write);
+    return write;
+  };
 
   /** Apply a saved element's metadata to every place it is shown. */
   const applySaved = (saved: Element, fields: readonly string[] = []) => {

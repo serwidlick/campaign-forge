@@ -61,6 +61,9 @@ impl Displays {
             playback: Default::default(),
             // Report each receiver separately, including older browsers.
             sound_test: None,
+            background: screens
+                .iter()
+                .any(|s| s.phase == Phase::Connected && s.background),
             fades: !screens.is_empty()
                 && screens
                     .iter()
@@ -107,7 +110,7 @@ impl Displays {
                 .any(|s| s.phase == Phase::Connected && s.display == state)
         };
         // Never claim a successful clear or paint based on just one TV.
-        group.display = ["expired", "clearing", "offline", "sending"]
+        group.display = ["expired", "clearing", "offline", "sending", "background"]
             .into_iter()
             .find(|state| has(*state))
             .unwrap_or(if !same_item {

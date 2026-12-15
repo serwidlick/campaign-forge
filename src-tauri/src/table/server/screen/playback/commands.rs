@@ -465,6 +465,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn background_polls_deliver_controls_between_requests_without_spinning() {
+        let now = Instant::now();
+        let mut tv = Session::new(now);
+        tv.phase = Phase::Connected;
+        tv.token = Some("tv".into());
+        let item = crate::table::server::screen::tests::picture_fixture();
+        tv.present(&item, false, now);
+        tv.frame("tv", Some(tv.revision), now, now).unwrap();
+        tv.playback.current = Some(Program::new("movie", &item, vec![]).unwrap());
+        let mut poll: Poll = serde_json::from_value(json!({
+            "pages":1, "ack":tv.revision, "dimensions":[1280,720],
+            "playback":{"audio":true,"video":true,
+                "current":{"id":"movie","seq":1,"status":"playing"}}
+        }))
+        .unwrap();
+        let delay = |tv: &mut Session, req: &Poll| tv.poll_delay("tv", req, now).unwrap();
+        let interval = Duration::from_millis(850);
+        assert_eq!(delay(&mut tv, &poll), interval);
+        poll.background = true;
+        poll.ack = None;
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        assert_eq!(delay(&mut tv, &poll), interval);
+
+        // There is no outstanding poll to wake when the GM presses Pause.
+        let pause = serde_json::from_value(json!({"op":"pause"})).unwrap();
+        let time = ControlTime {
+            now: 1000,
+            speaker_delay_ms: 0,
+        };
+        tv.playback
+            .current
+            .as_mut()
+            .unwrap()
+            .adjust(&pause, None, time)
+            .unwrap();
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        let receipt = poll.playback.as_mut().unwrap();
+        receipt.current.as_mut().unwrap().seq = 2;
+        assert_eq!(delay(&mut tv, &poll), interval);
+
+        // A hidden receiver cannot start a program it has never painted.
+        tv.playback.current = Some(Program::new("next", &item, vec![]).unwrap());
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        poll.playback.as_mut().unwrap().current = None;
+        assert_eq!(delay(&mut tv, &poll), interval);
+        poll.background = false;
+        poll.ack = Some(tv.revision);
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+    }
+
+    #[test]
     fn effect_expiry_uses_current_time_and_per_speaker_delay() {
         let timing = |now, speaker_delay_ms| ControlTime {
             now,

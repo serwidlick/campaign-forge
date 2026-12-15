@@ -132,6 +132,8 @@ struct Summary {
     playback: playback::Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
     sound_test: Option<sound_test::State>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    background: bool,
     fades: bool,
     table_marks: bool,
     motion_frame: bool,
@@ -235,6 +237,7 @@ struct Motion {
 struct Session {
     playback: playback::Playback,
     sound_test: sound_test::SoundTest,
+    background: bool,
     revealing: bool,
     // Unlike the current paint receipt, this survives a receiver retry
     // and a chain of verified redraws of the same confirmed scene.
@@ -280,6 +283,7 @@ impl Session {
         Self {
             playback: Default::default(),
             sound_test: Default::default(),
+            background: false,
             revealing: false,
             source_confirmed: false,
             #[cfg(test)]
@@ -358,6 +362,7 @@ impl Session {
     }
 
     fn retire(&mut self, reason: &'static str) {
+        self.background = false;
         self.playback = Default::default();
         self.sound_test = Default::default();
         self.dimensions = None;
@@ -410,6 +415,9 @@ impl Session {
             // A sound test changes the command revision but leaves the
             // confirmed blank picture in place while waiting for its poll.
             Phase::Connected if self.sound_test.active() => "blank",
+            Phase::Connected if self.background && self.can_redraw() && self.item.is_some() => {
+                "background"
+            }
             Phase::Connected if self.ack == Some(self.revision) => {
                 if self.item.is_some() {
                     "showing"
@@ -424,6 +432,7 @@ impl Session {
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
             sound_test: self.sound_test.state,
+            background: self.background,
             playback: self.playback.summary(),
             fades: self.fades,
             table_marks: self.table_marks,

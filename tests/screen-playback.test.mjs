@@ -567,6 +567,31 @@ test("late commands and pointer traffic cannot resume an expired or interrupted 
   sync("present", { ...active, seq: 4 });
   receiver.paint({ naturalWidth: 1600, naturalHeight: 900 });
   assert.equal(receiver.report().current.status, "stopped");
+
+  // Timers can run late in a hidden tab. Accept current transport updates,
+  // ignore new proposals and never revive a lease that already elapsed.
+  window.document.hidden = true;
+  receiver.background();
+  const renew = (current) =>
+    receiver.sync(
+      {
+        state: "present",
+        frame: "scene",
+        playback: { nowMs: now, current, pending: { ...active, id: "next" } },
+      },
+      "paired",
+      now + 15000,
+    );
+  now += 1000;
+  renew({ ...active, seq: 5 });
+  assert.equal(receiver.report().current.seq, 5);
+  assert.equal(receiver.report().pending, undefined);
+  now += 15000;
+  renew({ ...active, seq: 6 });
+  assert.equal(receiver.report().current.status, "interrupted");
+  assert.equal(receiver.report().current.seq, 5);
+  renew({ ...active, id: "other" });
+  assert.equal(receiver.report().current, undefined);
   receiver.sync({ state: "blank" }, "paired", now + 15000);
   assert.equal(receiver.report().current, undefined);
   assert.equal(tasks.size, 0);

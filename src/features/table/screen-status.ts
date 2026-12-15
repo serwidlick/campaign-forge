@@ -30,6 +30,8 @@ export function displayLabel(
       switch (status.display) {
         case "sending":
           return "Sending…";
+        case "background":
+          return "In background";
         case "showing":
           return "On screen";
         case "blank": {
@@ -104,10 +106,16 @@ export function soundTestSelection(status: ScreenStatus) {
     return;
   if (targets.some((s) => s.display !== "blank"))
     return { canStart: false, hint: "Waiting for a confirmed blank screen." };
+  const running = targets.some(soundTestRunning);
+  const hidden = targets.find((s) => s.background);
+  if (hidden && !running)
+    return {
+      canStart: false,
+      hint: `Bring Screen ${hidden.target} to the foreground to test sound.`,
+    };
   const unsupported = targets.find(
     (s) => !s.soundTest || s.soundTest === "unsupported",
   );
-  const running = targets.some(soundTestRunning);
   const blocked = targets.find((s) => s.soundTest === "blocked");
   const stop = status.target === 0 ? "Blank all" : "Blank";
   const canStart = !unsupported && !running;
@@ -133,6 +141,8 @@ export function soundTestSelection(status: ScreenStatus) {
 
 export function liveRestriction(status: ScreenStatus) {
   const { targets } = screenAudience(status);
+  if (targets.some((s) => s.display === "background"))
+    return "Bring the screen to the foreground before editing live.";
   if (targets.some((s) => s.pendingPlayback))
     return "Wait for the scene switch or cancel it in Now playing.";
   if (targets.some((s) => s.liveEligibility === "poster"))

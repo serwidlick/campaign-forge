@@ -318,7 +318,7 @@ impl Playback {
     pub(super) fn binding(&self) -> impl Serialize {
         (self.generation, self.capabilities)
     }
-    pub(super) fn needs_update(&self, receipt: Option<&Receipt>) -> bool {
+    pub(super) fn needs_update(&self, receipt: Option<&Receipt>, background: bool) -> bool {
         let actual = receipt
             .and_then(|r| r.current.as_ref())
             .map(|p| (&p.id, p.seq));
@@ -327,6 +327,12 @@ impl Playback {
             .as_ref()
             .filter(|p| !p.interrupted)
             .map(|p| (&p.id, p.seq));
+        if background {
+            // A hidden receiver can only continue the program it reports.
+            // Deliver changes to it immediately, but don't spin on a new
+            // Show or proposal it cannot prepare until it is visible.
+            return actual.is_some() && actual != wanted;
+        }
         let buffering = receipt
             .and_then(|r| r.pending.as_ref())
             .map(|p| (&p.id, p.seq));
@@ -339,7 +345,7 @@ impl Playback {
         buffering != proposal || actual != wanted
     }
     pub(super) fn can_send_pointer(&self, receipt: Option<&Receipt>) -> bool {
-        self.pending.is_none() && !self.needs_update(receipt)
+        self.pending.is_none() && !self.needs_update(receipt, false)
     }
     pub(super) fn wait(&self) -> Option<Duration> {
         if self.pending.is_some() {

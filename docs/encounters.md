@@ -32,6 +32,8 @@ Press **Start encounter**. The status turns to Running, the round counter reads 
 
 Everything saves as you go, so closing the app mid-fight loses nothing: reopen the encounter and it is still round 3, the ogre's turn.
 
+If you press **Next turn** or **Back** several times quickly, the editor counts every click. A TV catching up can skip intermediate turns and their sound cues while the scene’s music and video keep playing.
+
 ## What players see
 
 An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.

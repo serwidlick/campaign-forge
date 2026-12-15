@@ -172,3 +172,65 @@ test("encounter drag cancels typing debounce and saves the final order on drop",
   assert.equal(writes.length, 1);
   assert.equal(writes[0].extra.combatants[1].notes, "Lookout");
 });
+
+test("rapid encounter turns keep one queued save and navigation waits for the final draft", async (t) => {
+  const first = Promise.withResolvers();
+  const last = Promise.withResolvers();
+  const { row, writes, unmount } = await panel(
+    t,
+    EncounterPanel,
+    {
+      type: "encounter",
+      status: "running",
+      round: 1,
+      turn: 0,
+      combatants: [{ id: "a" }, { id: "b" }, { id: "c" }],
+    },
+    (count) => (count === 1 ? first.promise : last.promise),
+  );
+  const next = row((p) => p.title === "Next combatant still standing").onClick;
+  const back = row((p) => p.title === "Back one turn").onClick;
+  await act(async () => next());
+  assert.equal(writes.length, 1);
+  await act(() => {
+    for (let i = 0; i < 23; i++) next();
+    for (let i = 0; i < 4; i++) back();
+    row((p) => p.combatant?.id === "a").onChange({ notes: "Lookout" });
+  });
+  assert.equal(store.getState().selected.round, 7);
+  assert.equal(store.getState().selected.turn, 2);
+  await unmount();
+  const leaving = store.getState().select(null);
+  assert.equal(writes.length, 1);
+  await act(async () => first.resolve());
+  assert.equal(writes.length, 2);
+  assert.equal(store.getState().selectedId, "encounter");
+  last.resolve();
+  await leaving;
+  assert.equal(store.getState().selectedId, null);
+  assert.deepEqual(
+    writes.map((w) => [w.baseVersion, w.extra.round, w.extra.turn]),
+    [
+      ["v0", 1, 1],
+      ["v1", 7, 2],
+    ],
+  );
+  assert.equal(writes[1].extra.combatants[0].notes, "Lookout");
+});
+
+test("encounter autosaves stay separate from a forced conflict resolution", async (t) => {
+  const { writes } = await panel(t, EncounterPanel, { type: "encounter" });
+  t.mock.method(storage, "listElements", async () => []);
+  const { saveElement, resolveConflict } = store.getState();
+  await act(async () => {
+    const before = saveElement("encounter", { body: "Revised notes" });
+    store.setState({ conflicts: { encounter: true } });
+    const keep = resolveConflict("encounter", "mine");
+    const after = saveElement("encounter", { name: "Evening watch" });
+    await Promise.all([before, keep, after]);
+  });
+  assert.deepEqual(
+    writes.map((w) => w.baseVersion),
+    ["v0", undefined, "v2"],
+  );
+});

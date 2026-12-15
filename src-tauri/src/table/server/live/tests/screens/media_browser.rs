@@ -83,10 +83,34 @@ fn movie_scene(table: &Table) -> Value {
 async fn browser_media_walkthrough() {
     let table = plain_table().await;
     let scene = movie_scene(&table);
+    let encounter = table
+        .app
+        .state::<AppState>()
+        .create_element(
+            "encounter",
+            "Harbour watch",
+            Some(
+                serde_json::from_value(json!({
+                    "shared":true,"status":"running","round":1,"turn":0,
+                    "combatants":[
+                        {"id":"mira","name":"Mira","showOnScreen":true},
+                        {"id":"guide","name":"Guide","showOnScreen":true},
+                        {"id":"warden","name":"Warden","showOnScreen":true}
+                    ]
+                }))
+                .unwrap(),
+            ),
+        )
+        .unwrap();
     let seat = table.seat("Fixture GM").await;
     table.pair(&seat.token, "Fixture GM", true);
-    let fixture =
-        json!({"scene":scene,"origin":table.origin,"token":seat.token,"code":table.served.code});
+    let fixture = json!({
+        "scene":scene,"origin":table.origin,"token":seat.token,"code":table.served.code,
+        "encounter":{
+            "id":encounter.meta.id,"name":encounter.meta.name,"tags":encounter.meta.tags,
+            "body":encounter.body,"extra":encounter.meta.extra,"baseVersion":encounter.version
+        }
+    });
     let status = tokio::task::spawn_blocking(move || {
         let mut process = Command::new("node")
             .current_dir(env!("CARGO_MANIFEST_DIR"))

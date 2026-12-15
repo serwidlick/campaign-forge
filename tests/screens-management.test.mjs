@@ -129,6 +129,39 @@ test("replace and disconnect are visible immediately for individual screens only
   assert.doesNotMatch(management({}, null, 0), /Replace screen|Disconnect/);
 });
 
+function testButton(markup) {
+  return markup
+    .match(/<button\b.*?<\/button>/gs)
+    ?.find((button) => button.includes("Test sound"));
+}
+
+test("a hidden blank TV prevents sound tests only for selections that include it", () => {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "blank",
+    soundTest: "ready",
+  };
+  const second = { ...first, target: 2, background: true };
+  function dialog(target, soundTest = "ready") {
+    const screens = [{ ...first, soundTest }, second];
+    return renderControls({
+      ...(target === 2 ? second : first),
+      target,
+      screens,
+    });
+  }
+  for (const target of [0, 2]) {
+    const markup = dialog(target);
+    assert.match(testButton(markup), /disabled=/);
+    assert.match(markup, /Bring Screen 2 to the foreground to test sound/);
+  }
+  assert.doesNotMatch(testButton(dialog(1)), /disabled=/);
+  const running = dialog(0, "playing");
+  assert.match(testButton(running), /disabled=/);
+  assert.match(running, /Testing sound\. Use Blank all to stop/);
+});
+
 test("sound tests show per-TV playback and keep Blank available through blocked playback", () => {
   const first = {
     target: 1,
@@ -143,11 +176,6 @@ test("sound tests show per-TV playback and keep Blank available through blocked 
       target: 0,
       screens: [{ ...first, soundTest: firstSound }, second],
     });
-  }
-  function testButton(markup) {
-    return markup
-      .match(/<button\b.*?<\/button>/gs)
-      ?.find((button) => button.includes("Test sound"));
   }
   assert.equal(testButton(dialog("ready", "showing")), undefined);
   for (const display of ["offline", "clearing"]) {

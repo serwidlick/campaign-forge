@@ -235,7 +235,7 @@ pub(super) fn command<G>(
     if let Some(renewal) = &mut renewal {
         renewal.committed = true;
         if op == Apply {
-            updated = renewal.refresh(state, &page, &saved, owner);
+            updated = renewal.refresh(state, &page, &saved, owner).len();
         }
     }
     Ok(json!({"element":saved,"updated":updated}))

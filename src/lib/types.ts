@@ -575,6 +575,8 @@ export interface ScreenSummary {
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
+  /** A receiver can confirm Blank while its window is in the background. */
+  background?: boolean;
   /** Per receiver. Audio receipts are independent of picture confirmation. */
   soundTest?:
     | "unsupported"
@@ -608,6 +610,7 @@ export interface ScreenSummary {
   display:
     | "offline"
     | "blank"
+    | "background"
     | "sending"
     | "showing"
     | "clearing"

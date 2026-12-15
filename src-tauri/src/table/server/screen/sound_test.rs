@@ -90,6 +90,11 @@ impl SoundTest {
 
 impl Session {
     pub(super) fn check_sound_test(&self, target: usize, now: Instant) -> Result<(), String> {
+        if self.background {
+            return Err(format!(
+                "Bring Screen {target} to the foreground to test sound."
+            ));
+        }
         if self.item.is_some()
             || self.ack != Some(self.revision)
             || now.duration_since(self.last_seen) >= LEASE
@@ -130,9 +135,8 @@ impl Session {
         if !test.active() {
             return;
         }
-        // A lost poll or hidden receiver reconnects without a paint receipt.
-        // Never replay a test even if the previous command is still current.
-        if req.ack.is_none() {
+        // A hidden receiver can confirm Blank, but cannot run a sound test.
+        if req.background || req.ack.is_none() {
             test.start = None;
             test.state = Some(State::Interrupted);
         } else if test.issued_revision.is_some()
