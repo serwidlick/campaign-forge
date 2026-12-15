@@ -2086,9 +2086,16 @@ async function checkNowPlayingLayout({ page, open, button }) {
   assert.equal(speaker.target, 2);
   assert.equal(speaker.playback.op, "calibrate");
   assert.equal(speaker.playback.value, 0.99);
-  await button("More for Screen 2", panel).click();
-  await panel.getByRole("slider", { name: "Speaker delay" }).waitFor();
+  const more = button("More for Screen 2", panel);
+  await more.click();
+  const delay = panel.getByRole("slider", { name: "Screen 2 speaker delay" });
+  await delay.press("End");
+  speaker = await command();
+  assert.equal(speaker.target, 2);
+  assert.equal(speaker.playback.delayMs, 2000);
   await button("Blank Screen 2", panel).waitFor();
+  await more.click();
+  assert.equal(await delay.count(), 0);
   // All channels replaces the scene view; cues and screens stay.
   await button("All channels", panel).click();
   await channels.waitFor();

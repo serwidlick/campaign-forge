@@ -9,6 +9,7 @@ import {
   Square,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { channelLabel } from "@/features/scenes/channel-label";
@@ -35,6 +36,9 @@ export const toolButton =
 /** A quiet icon button for a row. */
 const rowIcon =
   "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
+
+const screenAction =
+  "-ml-1.5 inline-flex h-6 items-center justify-self-start gap-1.5 whitespace-nowrap rounded-md px-1.5 text-ink-200 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
 
 /** A cell of the volume block: name and buttons, one line of text, slider. */
 function Cell({
@@ -471,34 +475,24 @@ function ScreenRow({
         </p>
       ))}
       {more && status && (
-        <div className="col-start-2 col-end-[-1] mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+        <div className="col-start-2 col-end-[-1] mt-1 grid grid-cols-subgrid items-center gap-y-1 text-xs">
           <button
             type="button"
-            className={toolButton}
+            className={screenAction}
             aria-label={"Blank " + name}
             onClick={() => void controller.blank(status, s.target)}
           >
             <MonitorOff size={14} />
             Blank
           </button>
-          {s.pendingPlayback && (
-            <button
-              type="button"
-              className={toolButton}
-              disabled={blocked || sending}
-              onClick={() =>
-                toScreen({ op: "cancel", id: s.pendingPlayback!.id })
-              }
-            >
-              Cancel switch
-            </button>
-          )}
           {mix && (
             <fieldset
-              className="grid min-w-36 flex-1 grid-cols-[auto_minmax(0,1fr)_3rem] items-center gap-2 text-ink-300"
+              className="contents whitespace-nowrap text-ink-300 [&_output]:justify-self-start"
               disabled={blocked || sending}
             >
-              <span aria-hidden>Delay</span>
+              <span aria-hidden className="justify-self-end">
+                Delay
+              </span>
               <Slider
                 contents
                 hideLabel
@@ -510,6 +504,19 @@ function ScreenRow({
                 commit={(delayMs) => toScreen({ op: "calibrate", delayMs })}
               />
             </fieldset>
+          )}
+          {s.pendingPlayback && (
+            <button
+              type="button"
+              className={screenAction + " col-span-full"}
+              disabled={blocked || sending}
+              onClick={() =>
+                toScreen({ op: "cancel", id: s.pendingPlayback!.id })
+              }
+            >
+              <X size={14} />
+              Cancel switch
+            </button>
           )}
         </div>
       )}
