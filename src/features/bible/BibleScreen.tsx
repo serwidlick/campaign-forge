@@ -422,8 +422,9 @@ export function BibleScreen() {
   }
 
   async function openScenes(kind?: "map" | "portrait" | "media") {
-    if (workspace) return;
-    if (!(await leaveSceneEditor()) || !(await flushCampaignSaves())) return;
+    if (workspace) return true;
+    if (!(await leaveSceneEditor()) || !(await flushCampaignSaves()))
+      return false;
     const initial =
       kind && kind !== "media" && selected
         ? {
@@ -432,6 +433,7 @@ export function BibleScreen() {
           }
         : undefined;
     setWorkspace({ initial, openMedia: kind === "media" });
+    return true;
   }
 
   async function leaveWorkspace() {
@@ -456,7 +458,7 @@ export function BibleScreen() {
       embedded={!!workspace}
       pairOnOpen={connecting}
       open={connecting || screenOpen === hosting.code}
-      onOpenScenes={() => void openScenes()}
+      onOpenScenes={() => openScenes()}
       setOpen={(open) => {
         if (!open) setConnecting(false);
         setScreenOpen(open ? hosting.code : null);

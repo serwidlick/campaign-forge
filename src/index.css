@@ -595,3 +595,93 @@ body {
 .element-chip:hover {
   background: color-mix(in srgb, var(--color-ember-500) 26%, transparent);
 }
+
+/* Now playing sliders: a thin track with an ember fill and a round handle.
+   The input sets --fill to its position. */
+.mix-range {
+  --track: 6px;
+  --thumb: 14px;
+  --on: var(--color-ember-400);
+  --handle: var(--color-ember-300);
+  appearance: none;
+  height: var(--thumb);
+  background: transparent;
+  cursor: pointer;
+}
+
+.mix-range-sm {
+  --track: 4px;
+  --thumb: 10px;
+}
+
+.mix-range-off {
+  --on: var(--color-ink-400);
+  --handle: var(--color-ink-300);
+  opacity: 0.45;
+}
+
+.mix-range::-webkit-slider-runnable-track {
+  height: var(--track);
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--on) var(--fill, 0%),
+    var(--color-ink-700) var(--fill, 0%)
+  );
+}
+
+.mix-range::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((var(--track) - var(--thumb)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--handle);
+}
+
+.mix-range::-moz-range-track {
+  height: var(--track);
+  border-radius: 9999px;
+  background: var(--color-ink-700);
+}
+
+.mix-range::-moz-range-progress {
+  height: var(--track);
+  border-radius: 9999px;
+  background: var(--on);
+}
+
+.mix-range::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--handle);
+}
+
+.mix-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* Sending a change disables Now playing's controls for a moment. Show them
+   as disabled only when that lasts, or every slider and button would flash
+   each time one is used. */
+.now-playing :is(button, select, input) {
+  transition:
+    opacity 0s,
+    color 0s;
+}
+
+.now-playing :is(button, select, input):disabled {
+  transition:
+    opacity 120ms 400ms,
+    color 120ms 400ms;
+}
+
+.mix-range:focus-visible {
+  outline: 2px solid var(--color-ember-400);
+  outline-offset: 3px;
+  border-radius: 4px;
+}

@@ -1473,6 +1473,8 @@ export async function checkSceneMedia({ page, open, button }) {
   );
   await checkVideoLayers({ page, button, inspector, canvas, routing, review });
   await checkNowPlaying({ page, open, button });
+  await checkNowPlayingLayout({ page, open, button });
+  await checkPlayOrder({ page, open, button });
 }
 
 async function checkVideoLayers({
@@ -1601,8 +1603,21 @@ async function checkVideoLayers({
 
 async function checkNowPlaying({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
-  const selection = panel.getByLabel("Playback group or screen");
-  const master = panel.getByRole("slider", { name: "Live volume" });
+  // The scene view controls every screen playing the scene. One screen at a
+  // time, each channel, restart, seek and take over are in All channels.
+  const channels = panel.getByRole("region", { name: "All channels" });
+  const openChannels = () =>
+    button("All channels", panel)
+      .click()
+      .then(() => channels.waitFor());
+  const toScene = () => button("Back to scene", panel).click();
+  const selection = channels.getByLabel("Playback group or screen");
+  // Live volume for one screen, in All channels.
+  const master = channels.getByRole("slider", { name: "Live volume" });
+  // Live volume for every screen playing the scene, in the scene view.
+  const live = panel
+    .getByRole("group", { name: "Scene volumes" })
+    .getByRole("slider", { name: "Live volume" });
   const command = () =>
     page.evaluate(() =>
       window.actions.findLast((a) => a.action === "playback"),
@@ -1623,9 +1638,13 @@ async function checkNowPlaying({ page, open, button }) {
     state.setState({ status });
   });
   await button("Now playing").click();
-  const playlist = panel.getByLabel("Playlist track");
+  await openChannels();
+  const playlist = channels.getByLabel("Playlist track");
+  // The screens' playlists differ, so choose one screen first.
+  assert.equal(await playlist.count(), 0);
+  await selection.selectOption({ label: "Screen 1" });
   assert.equal(await playlist.inputValue(), "theme");
-  assert.equal(await panel.getByLabel("Seek").inputValue(), "0.25");
+  assert.equal(await channels.getByLabel("Seek").inputValue(), "0.25");
   await playlist.selectOption("ferry");
   const jump = await command();
   assert.equal(jump.target, 1);
@@ -1634,12 +1653,23 @@ async function checkNowPlaying({ page, open, button }) {
   await button("Close", panel).click();
   await open(390, "media&mix&audioGroups");
   await button("Now playing").click();
-  const queue = panel.getByLabel("Music playlist track");
-  assert.equal(await queue.inputValue(), "theme");
-  assert.ok(await queue.isEnabled(), "Films must not disable group seeking");
+  // The cells' detail lines are text. Tracks are chosen in All channels.
+  const volumes = panel.getByRole("group", { name: "Scene volumes" });
+  assert.equal(await volumes.locator("select").count(), 0);
+  const weather = volumes.getByRole("group", { name: "Weather" });
+  assert.equal(await weather.getByRole("button").count(), 1);
+  assert.equal(
+    await volumes
+      .getByRole("group", { name: "Music" })
+      .getByRole("button")
+      .count(),
+    3,
+  );
+  await volumes.getByText("Inn theme · 1 of 2").waitFor();
+  await weather.getByText("Light rain", { exact: true }).waitFor();
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  const checkControl = async (label, op, id, value) => {
-    await button(label, panel).click();
+  const checkControl = async (label, op, id, value, area = panel) => {
+    await button(label, area).click();
     const { playback } = await command();
     assert.equal(playback.op, op);
     assert.equal(playback.trackId, id);
@@ -1647,43 +1677,50 @@ async function checkNowPlaying({ page, open, button }) {
   };
   await checkControl("Next track in Music", "groupSeek", "songs", 3200);
   await checkControl("Pause Weather", "groupPause", "bed", true);
-  await checkControl("Mute Light rain", "mute", "rain", true);
   await checkControl("Stop Door creak", "stopCue", "creak");
-  await checkControl(/Door creak.*Alt\+1/, "trigger", "creak");
-  assert.equal(await panel.getByText("Group levels").count(), 0);
-  const volume = panel
-    .getByRole("region", { name: "Music", exact: true })
-    .getByLabel("Volume");
-  await volume.press("ArrowLeft");
+  await checkControl("Door creak", "trigger", "creak");
+  await panel.getByRole("slider", { name: "Music volume" }).press("ArrowLeft");
   assert.equal((await command()).playback.op, "group");
   assert.equal((await command()).playback.trackId, "songs");
-  // Rain is muted on Screen 1 only. The group action must identify the
-  // difference and apply the same mute to both speakers.
-  await selection.selectOption({ label: "The inn · Screens 1, 2" });
-  const muteAll = "Mute Light rain on all selected screens";
-  const mixedRain = button(muteAll, panel);
-  assert.equal(await mixedRain.getAttribute("aria-pressed"), "mixed");
-  assert.match(await mixedRain.innerText(), /Mixed · Mute all/);
-  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await checkControl(muteAll, "mute", "rain", true);
-  assert.equal((await command()).target, 0);
-  assert.equal(
-    await button("Unmute Light rain", panel).getAttribute("aria-pressed"),
-    "false",
-  );
-  await checkControl("Unmute Light rain", "mute", "rain", false);
-  assert.equal(
-    await button("Mute Light rain", panel).getAttribute("aria-pressed"),
-    "true",
-  );
-  // One recording is reused in two groups. Identify both controls even
-  // when the group headings are outside the visible area.
-  await panel.getByText(/Individual channels/).click();
+  await openChannels();
+  assert.equal(await channels.getByText("Group levels").count(), 0);
+  const queue = channels.getByLabel("Music playlist track");
+  assert.equal(await queue.inputValue(), "theme");
+  assert.ok(await queue.isEnabled(), "Films must not disable group seeking");
+  await queue.selectOption("last");
+  assert.equal((await command()).playback.op, "groupSeek");
+  assert.equal((await command()).playback.value, 3200);
+  // One recording is reused in two groups. Identify both channels.
+  const rain = channels.getByRole("group", {
+    name: "Weather · Light rain",
+    exact: true,
+  });
   for (const name of ["Music · Light rain", "Weather · Light rain"]) {
-    const channel = panel.getByRole("region", { name, exact: true });
-    await channel.getByText(name, { exact: true }).waitFor();
-    assert.ok(await channel.getByLabel("Level").isEnabled());
+    const channel = channels.getByRole("group", { name, exact: true });
+    await channel.getByText("Light rain", { exact: true }).waitFor();
+    // Enabled once the track jump above is confirmed.
+    await channel
+      .getByRole("slider", { name: "Level" })
+      .and(page.locator(":enabled"))
+      .waitFor();
   }
+  // Rain muted on Screen 1 only. All screens must identify the difference
+  // and apply the same mute to both speakers.
+  await selection.selectOption({ label: "Screen 1" });
+  await checkControl("Mute", "mute", "rain", true, rain);
+  assert.equal((await command()).target, 1);
+  await selection.selectOption({ label: "All screens" });
+  const rainMute = button("Mute", rain);
+  assert.equal(await rainMute.getAttribute("aria-pressed"), "mixed");
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await checkControl("Mute", "mute", "rain", true, rain);
+  assert.equal((await command()).target, 0);
+  assert.equal(await rainMute.getAttribute("aria-pressed"), "true");
+  await toScene();
+  await weather.getByText("All muted").waitFor();
+  await openChannels();
+  await checkControl("Mute", "mute", "rain", false, rain);
+  assert.equal(await rainMute.getAttribute("aria-pressed"), "false");
   await button("Close", panel).click();
   await open(1280, "media&mix&idle");
   await button("Now playing").click();
@@ -1693,9 +1730,12 @@ async function checkNowPlaying({ page, open, button }) {
     await safeFocus(),
     "Opening the idle mixer must not focus Blank all",
   );
-  assert.equal(await master.count(), 0);
-  await panel.getByText("Screen 1 · Speaker settings").click();
-  const level = panel.getByRole("slider", { name: "Speaker level" });
+  assert.equal(
+    await panel.getByRole("slider", { name: "Live volume" }).count(),
+    0,
+  );
+  // Each screen row has its own speaker mute and level.
+  const level = panel.getByRole("slider", { name: "Screen 1 speaker level" });
   await level.press("ArrowLeft");
   const speaker = await command();
   assert.equal(speaker.target, 1);
@@ -1710,65 +1750,66 @@ async function checkNowPlaying({ page, open, button }) {
     await safeFocus(),
     "Opening the mixer must not focus Stop all audio",
   );
-  assert.equal(await selection.locator("option").count(), 3);
-  assert.equal(
-    await selection.locator(":checked").innerText(),
-    "The inn · Screen 1",
-  );
-  assert.equal(await panel.getByText("Group levels").count(), 0);
-  assert.equal(await button("Duck music", panel).count(), 0);
-  await selection.selectOption({ label: "The inn · Screens 1, 2" });
-  await button("Pause", panel).click();
+  await button("Pause scene", panel).click();
   const pause = await command();
   assert.equal(pause.target, 0);
   assert.equal(pause.playback.op, "pause");
   assert.equal(pause.playback.id, "shared");
   assert.deepEqual(pause.playback.sequences, { 1: 5, 2: 6 });
-  assert.equal(await panel.getByText("Inn theme").count(), 0);
-  await selection.selectOption({ label: "The inn · Screen 2" });
-  await panel.getByText("Inn theme").waitFor();
-  await button("Duck music", panel).click();
+  await openChannels();
+  assert.equal(await selection.locator("option").count(), 3);
+  assert.equal(await selection.locator(":checked").innerText(), "All screens");
+  assert.equal(await channels.getByText("Inn theme").count(), 0);
+  await selection.selectOption({ label: "Screen 1" });
+  assert.equal(await channels.getByText("Group levels").count(), 0);
+  assert.equal(await button("Lower music", channels).count(), 0);
+  await selection.selectOption({ label: "Screen 2" });
+  await channels.getByText("Inn theme").waitFor();
+  await button("Lower music", channels).click();
   const duck = await command();
   assert.equal(duck.target, 2);
   assert.equal(duck.playback.op, "duck");
   assert.equal(duck.playback.seq, 7);
   assert.equal(duck.playback.sequences, undefined);
-  await button(/Door creak/, panel).press("Alt+1");
+  // Alt+number always plays the listed cue on every screen of the scene.
+  await button("Lower music", channels).press("Alt+1");
   const cue = await command();
-  assert.equal(cue.target, 2);
+  assert.equal(cue.target, 0);
   assert.equal(cue.playback.op, "trigger");
   assert.equal(cue.playback.trackId, "creak");
-  assert.equal(cue.playback.seq, 8);
+  assert.deepEqual(cue.playback.sequences, { 1: 6, 2: 8 });
   assert.equal(
     await page.evaluate(
       () => window.actions.filter((a) => a.playback?.op === "trigger").length,
     ),
     1,
   );
-  await panel.getByText("Screen 1 · Speaker settings").click();
-  await panel.getByLabel("Mute this speaker").first().check();
+  await button("Mute Screen 1", panel).click();
   const mute = await command();
   assert.equal(mute.target, 1);
   assert.equal(mute.playback.op, "calibrate");
   assert.equal(mute.playback.muted, true);
   assert.equal(mute.playback.value, undefined);
   assert.equal(mute.playback.delayMs, undefined);
-  // Only Screen 2 has music. The group must reflect its duck state and
+  // Only Screen 2 has music. All screens must reflect its duck state and
   // identify independently adjusted levels before applying a common level.
   await master.press("ArrowRight");
-  await selection.selectOption({ label: "The inn · Screens 1, 2" });
-  assert.equal(
-    await master.getAttribute("aria-valuetext"),
-    "Mixed across screens",
-  );
-  const groupDuck = button("Duck music", panel);
+  assert.equal((await command()).target, 2);
+  await selection.selectOption({ label: "All screens" });
+  assert.equal(await master.count(), 0, "The scene view has Live volume");
+  const groupDuck = button("Lower music", channels);
   assert.equal(await groupDuck.getAttribute("aria-pressed"), "true");
   await groupDuck.click();
   assert.equal((await command()).playback.muted, false);
-  await master.press("ArrowLeft");
+  await toScene();
+  assert.equal(
+    await live.getAttribute("aria-valuetext"),
+    "Mixed across screens",
+  );
+  await live.press("ArrowLeft");
   assert.equal((await command()).target, 0);
-  assert.equal(await master.getAttribute("aria-valuetext"), null);
-  await selection.selectOption({ label: "The inn · Screen 2" });
+  assert.equal(await live.getAttribute("aria-valuetext"), null);
+  // Another GM splits the group: never move the controls to what is left.
   await page.evaluate(() => {
     const state = window.controller.state;
     const { status } = state.getState();
@@ -1777,7 +1818,7 @@ async function checkNowPlaying({ page, open, button }) {
     });
   });
   await panel
-    .getByText("Choose a playback group or screen")
+    .getByText("Choose a playing scene")
     .waitFor({ state: "attached" });
   assert.equal(
     await panel.getByText("Door creak", { exact: false }).count(),
@@ -1822,48 +1863,59 @@ async function checkNowPlaying({ page, open, button }) {
     state.setState({ status });
   });
   await button("Now playing").click();
+  const scene = panel.getByLabel("Playing scene");
   assert.equal(
-    await selection.inputValue(),
+    await scene.inputValue(),
     "",
     "Separate playbacks need an explicit target",
   );
-  assert.equal(await master.count(), 0);
-  await selection.selectOption({ label: "The inn · Screen 1" });
-  const effects = panel.getByRole("slider", { name: "effect group" });
+  assert.equal(await live.count(), 0);
+  await scene.selectOption({ label: "The inn · Screen 1" });
+  await openChannels();
+  assert.equal(await selection.count(), 0, "One screen plays this scene");
+  const effects = channels.getByRole("slider", { name: "effect group" });
   assert.equal(await effects.count(), 0);
-  await panel.getByText("Group levels").click();
+  await channels.getByText("Group levels").click();
   await effects.waitFor();
   await button("Close", panel).click();
   await open(1280, "media&mix&film");
   await button("Now playing").click();
-  await selection.selectOption({ label: "The inn · Screens 1, 2" });
-  const solos = panel.getByRole("button", { name: "Solo", exact: true });
+  await openChannels();
+  const solos = channels.getByRole("button", { name: "Solo", exact: true });
   assert.equal(
     await solos.count(),
     0,
     "No soundtrack is routed to both displays",
   );
   await button("Stop all audio", panel).click();
-  await button("Resume audio", panel).waitFor();
-  await button("Pause", panel).click();
+  await button("Resume audio", channels).waitFor();
+  await toScene();
+  await button("Pause scene", panel).click();
   assert.equal((await command()).playback.op, "pause");
   assert.ok(await button(/The view/, panel).isDisabled());
-  await button("Play", panel).click();
+  await button("Play scene", panel).click();
   assert.equal((await command()).playback.op, "play");
-  await selection.selectOption({ label: "The inn · Screen 2" });
-  assert.equal(await button("Resume audio", panel).count(), 0);
-  await button("Pause", panel).waitFor();
+  await openChannels();
+  await selection.selectOption({ label: "Screen 2" });
+  assert.equal(await button("Resume audio", channels).count(), 0);
+  await button("Pause", channels).waitFor();
   await button(/The view/, panel).click();
   assert.equal((await command()).playback.trackId, "film");
-  await selection.selectOption({ label: "The inn · Screen 1" });
+  await selection.selectOption({ label: "Screen 1" });
   assert.equal(await solos.count(), 2, "The silent inset has no mixer channel");
-  assert.ok(await button(/Door creak/, panel).isDisabled());
-  await button("Pause", panel).press("Alt+2");
+  // Door creak plays on Screen 1 only, so it is not in the Cues list.
+  const creak = button("Door creak", channels);
+  assert.ok(await creak.isDisabled());
+  await button("Pause", channels).press("Alt+2");
   assert.equal((await command()).playback.trackId, "film");
-  await button("Resume audio", panel).click();
+  await button("Resume audio", channels).click();
   assert.equal((await command()).playback.op, "resumeAudio");
-  await button("Stop audio", panel).waitFor();
-  assert.ok(await button(/Door creak/, panel).isEnabled());
+  await button("Stop audio", channels).waitFor();
+  assert.ok(await creak.isEnabled());
+  await creak.click();
+  const single = await command();
+  assert.equal(single.target, 1);
+  assert.equal(single.playback.trackId, "creak");
   await button("Close", panel).click();
   console.log(
     "Stopping audio preserves film controls until explicit sound resume",
@@ -1873,7 +1925,7 @@ async function checkNowPlaying({ page, open, button }) {
   const run = page.getByRole("region", { name: "Run session" });
   await run.waitFor();
   assert.equal(await run.getByRole("slider").count(), 0);
-  assert.equal(await button("Duck music", run).count(), 0);
+  assert.equal(await button("Lower music", run).count(), 0);
   assert.equal(
     await page
       .getByRole("button", { name: "Now playing", exact: true })
@@ -1881,16 +1933,12 @@ async function checkNowPlaying({ page, open, button }) {
     1,
   );
   await button("Now playing").click();
-  assert.equal(
-    await selection.locator(":checked").innerText(),
-    "The inn · Screen 1",
-  );
-  assert.equal(await master.inputValue(), "50");
-  await master.press("ArrowRight");
+  assert.equal(await live.inputValue(), "50");
+  await live.press("ArrowRight");
   const changed = await command();
   assert.equal(changed.playback.op, "level");
   assert.equal(changed.playback.value, 0.51);
-  assert.equal(changed.target, 1);
+  assert.equal(changed.target, 0);
   await button("Close", panel).click();
   // The last receipt still names Screen 1 during selection. Do not let a
   // quick adjustment go to that speaker while Screen 2 is being confirmed.
@@ -1902,8 +1950,9 @@ async function checkNowPlaying({ page, open, button }) {
   assert.ok(await button("Stop all audio", run).isEnabled());
   await button("Now playing").click();
   await panel.getByText("Switching screens…").waitFor();
-  assert.ok(await selection.isDisabled());
-  assert.equal(await master.count(), 0);
+  assert.equal(await live.count(), 0);
+  // No scene to adjust until the switch is confirmed.
+  assert.equal(await button("All channels", panel).count(), 0);
   assert.ok(await button("Stop all audio", panel).isEnabled());
   await button("Close", panel).click();
   await page.evaluate(() => window.finishSwitch());
@@ -1912,10 +1961,8 @@ async function checkNowPlaying({ page, open, button }) {
     return status.target === 2 && !busy;
   });
   await button("Now playing").click();
-  assert.equal(
-    await selection.locator(":checked").innerText(),
-    "The inn · Screen 2",
-  );
+  await openChannels();
+  await selection.selectOption({ label: "Screen 2" });
   assert.equal(await master.count(), 0, "No live level for a silent film");
   await button("Close", panel).click();
   await page.evaluate(() => {
@@ -1952,9 +1999,9 @@ async function checkNowPlaying({ page, open, button }) {
   assert.equal(await button("Edit live").count(), 0);
   // A staged or buffering cue must never retarget the running mix.
   await button("Now playing").click();
-  await master.press("ArrowLeft");
+  await live.press("ArrowLeft");
   const running = await command();
-  assert.equal(running.target, 1);
+  assert.equal(running.target, 0);
   assert.equal(running.playback.id, "shared");
   assert.equal(running.playback.op, "level");
   // Simulate another GM having already changed the same mix.
@@ -1964,7 +2011,7 @@ async function checkNowPlaying({ page, open, button }) {
     status.screens[0].playback.seq--;
     state.setState({ status });
   });
-  await master.press("ArrowRight");
+  await live.press("ArrowRight");
   await panel.getByRole("alert").filter({ hasText: "Stale command" }).waitFor();
   await button("Stop all audio", panel).click({ trial: true });
   await page.setViewportSize({ width: 390, height: 820 });
@@ -1981,4 +2028,244 @@ async function checkNowPlaying({ page, open, button }) {
   console.log(
     "Run session separates the next media cue from the confirmed picture",
   );
+}
+
+// The scene view addresses every screen playing the scene; a screen row
+// addresses that screen only.
+async function checkNowPlayingLayout({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const command = () =>
+    page.evaluate(() =>
+      window.actions.findLast((a) => a.action === "playback"),
+    );
+  const toGroup = async (op, trackId) => {
+    const { target, playback } = await command();
+    assert.equal(target, 0);
+    assert.equal(playback.op, op);
+    assert.equal(playback.id, "shared");
+    assert.deepEqual(Object.keys(playback.sequences), ["1", "2"]);
+    if (trackId) assert.equal(playback.trackId, trackId);
+    return playback;
+  };
+  const focused = (name) =>
+    button(name, panel).evaluate((el) => document.activeElement === el);
+  await open(1280, "media&mix&audioGroups");
+  await button("Now playing").click();
+  assert.ok(await focused("Close"));
+  await panel.getByRole("img", { name: "Preview of The inn" }).waitFor();
+  assert.equal(await panel.getByLabel("Playing scene").count(), 0);
+  await panel.getByText("On Screen 1 and 2").waitFor();
+  const channels = panel.getByRole("region", { name: "All channels" });
+  assert.equal(await channels.count(), 0);
+  const music = panel.getByRole("slider", { name: "Music volume" });
+  await music.press("ArrowLeft");
+  assert.equal((await toGroup("group", "songs")).value, 0.69);
+  await button("Stop Door creak", panel).click();
+  await toGroup("stopCue", "creak");
+  const triggers = () =>
+    page.evaluate(
+      () => window.actions.filter((a) => a.playback?.op === "trigger").length,
+    );
+  const before = await triggers();
+  // Alt+1 works from anywhere in the dialog, once.
+  await music.press("Alt+1");
+  await toGroup("trigger", "creak");
+  assert.equal(await triggers(), before + 1);
+  await button("Pause scene", panel).click();
+  await toGroup("pause");
+  await button("Mute Screen 2", panel).click();
+  let speaker = await command();
+  assert.equal(speaker.target, 2);
+  assert.equal(speaker.playback.op, "calibrate");
+  assert.equal(speaker.playback.muted, true);
+  await panel.getByText("Screen 2 is playing the scene silently").waitFor();
+  await panel
+    .getByRole("slider", { name: "Screen 2 speaker level" })
+    .press("ArrowLeft");
+  speaker = await command();
+  assert.equal(speaker.target, 2);
+  assert.equal(speaker.playback.op, "calibrate");
+  assert.equal(speaker.playback.value, 0.99);
+  const more = button("More for Screen 2", panel);
+  await more.click();
+  const delay = panel.getByRole("slider", { name: "Screen 2 speaker delay" });
+  await delay.press("End");
+  speaker = await command();
+  assert.equal(speaker.target, 2);
+  assert.equal(speaker.playback.delayMs, 2000);
+  await button("Blank Screen 2", panel).waitFor();
+  await more.click();
+  assert.equal(await delay.count(), 0);
+  // All channels replaces the scene view; cues and screens stay.
+  await button("All channels", panel).click();
+  await channels.waitFor();
+  assert.ok(await focused("Back to scene"));
+  assert.equal(await panel.getByRole("img").count(), 0);
+  assert.equal(await music.count(), 0, "No second group volume");
+  assert.ok(await button("Take over playback", channels).isVisible());
+  await button("Pan and fades for Music · Inn theme", channels).click();
+  await channels.getByRole("slider", { name: "Fade in" }).waitFor();
+  await button("Back to scene", panel).press("Alt+1");
+  await toGroup("trigger", "creak");
+  await button("Back to scene", panel).click();
+  assert.ok(await focused("All channels"));
+  await panel.getByRole("img", { name: "Preview of The inn" }).waitFor();
+  await button("All channels", panel).click();
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  // A scene saved before audio groups keeps its channels in the same shell.
+  await open(1280, "media&mix");
+  await button("Now playing").click();
+  await button("Mute Door creak", panel).click();
+  assert.equal((await toGroup("mute", "creak")).muted, true);
+  await button("All channels", panel).click();
+  await channels.getByRole("slider", { name: "Seek" }).waitFor();
+  await button("Close", panel).click();
+  console.log(
+    "Now playing shows the scene, group volumes, cues and every screen, with all channels on request",
+  );
+}
+
+// Previous, Next and the play order stage a cue privately in Run session.
+// Nothing reaches a screen until the GM previews and shows it from Scenes.
+async function checkPlayOrder({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const rail = panel.getByRole("navigation", { name: "Play order" });
+  const queue = page.getByRole("group", { name: "Scene queue" });
+  const presented = () =>
+    page.evaluate(
+      () =>
+        window.actions.filter((a) =>
+          ["show", "run", "updateLive", "editLive", "preview"].includes(
+            a.action,
+          ),
+        ).length,
+    );
+  const playing = (sceneId) =>
+    page.evaluate((sceneId) => {
+      const { state } = window.controller;
+      const status = structuredClone(state.getState().status);
+      for (const s of status.screens) s.playback.sceneId = sceneId;
+      state.setState({ status });
+    }, sceneId);
+  await open(1280, "media&mix&audioGroups");
+  await playing("ferry");
+  await button("Now playing").click();
+  assert.ok(
+    await button("Close", panel).evaluate(
+      (el) => document.activeElement === el,
+    ),
+    "Opening must not focus Previous or Next",
+  );
+  assert.deepEqual(await rail.getByRole("button").allInnerTexts(), [
+    "1. Hill road",
+    "2. Last ferry",
+    "3. Map and guide",
+  ]);
+  assert.equal(
+    await rail.locator("[aria-current]").innerText(),
+    "2. Last ferry",
+  );
+  await panel.getByText("2 of 3", { exact: true }).waitFor();
+  await button("Previous · Hill road", panel).waitFor();
+  const before = await presented();
+  await button("Next · Map and guide", panel).click();
+  await panel.waitFor({ state: "detached" });
+  await page.getByRole("region", { name: "Run session" }).waitFor();
+  await queue
+    .locator("[aria-current]")
+    .filter({ hasText: "3. Map and guide" })
+    .getByText("Staged")
+    .waitFor();
+  assert.equal(await presented(), before, "Staging never presents");
+  await button("Now playing").click();
+  await rail.getByText("Staged").waitFor();
+  assert.match(
+    await rail.getByRole("button", { name: /Map and guide/ }).innerText(),
+    /Staged/,
+  );
+  await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
+  await panel.waitFor({ state: "detached" });
+  await queue
+    .locator("[aria-current]")
+    .filter({ hasText: "1. Hill road" })
+    .waitFor();
+  assert.equal(await presented(), before);
+  // The playing scene is not in this play order.
+  await playing("inn");
+  await button("Now playing").click();
+  assert.equal(await rail.locator("[aria-current]").count(), 0);
+  assert.equal(await panel.getByText(/ of 3$/).count(), 0);
+  assert.ok(await button("Next", panel).isDisabled());
+  assert.ok(await button("Previous", panel).isDisabled());
+  assert.match(
+    await button("Next", panel).getAttribute("title"),
+    /not in this play order/,
+  );
+  await button("Close", panel).click();
+  // A playlist cue whose scene is gone cannot be chosen.
+  await page.evaluate(() => {
+    window.playlists.push({
+      id: "crossing",
+      version: 1,
+      revision: "one",
+      name: "Crossing",
+      data: {
+        kind: "playlist",
+        cues: [
+          { id: "c1", sceneId: "road", note: "" },
+          { id: "c2", sceneId: "gone", note: "" },
+          { id: "c3", sceneId: "ferry", note: "" },
+        ],
+      },
+    });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page
+    .getByLabel("Playlist", { exact: true })
+    .locator("option", { hasText: "Crossing" })
+    .waitFor({ state: "attached" });
+  await page.getByLabel("Playlist", { exact: true }).selectOption("crossing");
+  await playing("ferry");
+  await button("Now playing").click();
+  await rail.getByText("Playlist · Crossing").waitFor();
+  const gone = rail.getByRole("button", { name: /^2\. Missing scene/ });
+  assert.ok(await gone.isDisabled());
+  await panel.getByText("3 of 3", { exact: true }).waitFor();
+  assert.ok(await button("Previous · Missing scene", panel).isDisabled());
+  await button("Close", panel).click();
+  console.log(
+    "Now playing stages the play order privately and never shows a scene",
+  );
+  // Another page: Scenes opens through its guards, then stages the cue once.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("http://127.0.0.1/?media&mix&audioGroups&closed");
+  await playing("ferry");
+  await page.evaluate(() => (window.refuseScenes = true));
+  await button("Now playing").click();
+  await rail.getByRole("button", { name: /^3\. Map and guide/ }).waitFor();
+  await button("Next · Map and guide", panel).click();
+  await panel.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.scenesOpened), 1);
+  assert.equal(
+    await page.getByRole("region", { name: "Run session" }).count(),
+    0,
+  );
+  // A refused guard leaves nothing waiting for the next time Scenes opens.
+  await page.evaluate(() => (window.refuseScenes = false));
+  await button("Now playing").click();
+  await button("Previous · Hill road", panel).click();
+  await queue
+    .locator("[aria-current]")
+    .filter({ hasText: "1. Hill road" })
+    .getByText("Staged")
+    .waitFor();
+  assert.equal(await page.evaluate(() => window.scenesOpened), 2);
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((a) => a.action === "show").length,
+    ),
+    0,
+  );
+  console.log("Now playing on another page opens Scenes to stage a cue");
 }

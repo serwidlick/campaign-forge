@@ -336,6 +336,23 @@ const initial = params.has("template")
     ? ferry
     : road;
 const frame = () => ({ data: pixels, wholeBody: false, proof: "reviewed" });
+// A landscape scene for review screenshots of the Now playing preview.
+const landscape = () => {
+  const art = document.createElement("canvas");
+  art.width = 320;
+  art.height = 180;
+  const ctx = art.getContext("2d");
+  const sky = ctx.createLinearGradient(0, 0, 0, 180);
+  sky.addColorStop(0, "#3a2c22");
+  sky.addColorStop(1, "#14161c");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 320, 180);
+  ctx.fillStyle = "#e69a57";
+  ctx.fillRect(140, 70, 40, 50);
+  ctx.fillStyle = "#22262f";
+  ctx.fillRect(0, 120, 320, 60);
+  return { ...frame(), data: art.toDataURL().split(",")[1] };
+};
 window.actions = [];
 window.mapReads = 0;
 window.project = async (input) => {
@@ -483,7 +500,7 @@ window.project = async (input) => {
       if (window.revoke) throw Error("Source removed");
       if (window.holdThumbnail)
         await new Promise((resolve) => (window.finishThumbnail = resolve));
-      return frame();
+      return params.has("landscape") ? landscape() : frame();
     } finally {
       stats.active--;
     }
@@ -757,6 +774,26 @@ window.setScreenSizes = (sizes) => {
   }));
   return controller.poll();
 };
+// Now playing on another page: Scenes opens only when asked, and the
+// guards may refuse.
+window.scenesOpened = 0;
+function ClosedScenes() {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <NowPlaying
+        controller={controller}
+        openScenes={async () => {
+          window.scenesOpened++;
+          if (window.refuseScenes) return false;
+          setOpen(true);
+          return true;
+        }}
+      />
+      {open && <ScenesPanel />}
+    </>
+  );
+}
 async function mount() {
   await controller.poll();
   if (params.has("none"))
@@ -768,8 +805,14 @@ async function mount() {
       <SceneScreens.Provider
         value={{ controller, hosting: true, offline, connect() {} }}
       >
-        {params.has("mix") && <NowPlaying controller={controller} />}
-        <ScenesPanel initial={initial} />
+        {params.has("closed") ? (
+          <ClosedScenes />
+        ) : (
+          <>
+            {params.has("mix") && <NowPlaying controller={controller} />}
+            <ScenesPanel initial={initial} />
+          </>
+        )}
       </SceneScreens.Provider>,
     );
   window.offline(false);

@@ -18,7 +18,11 @@ type Props = Pick<
   "controller"
 >;
 
-export function EmergencyStop({ controller }: Props) {
+/** `compact` is the filled "Stop all" of Now playing, with the same name. */
+export function EmergencyStop({
+  controller,
+  compact = false,
+}: Props & { compact?: boolean }) {
   const status = useStore(controller.state, (s) => s.status);
   const { screens } = screenAudience(status);
   if (
@@ -26,6 +30,18 @@ export function EmergencyStop({ controller }: Props) {
     !screens.some((s) => s.playback || s.pendingPlayback || soundTestRunning(s))
   )
     return null;
+  if (compact)
+    return (
+      <button
+        type="button"
+        className="shrink-0 rounded-[7px] bg-red-700 px-3 py-[5px] font-semibold text-white hover:bg-red-600"
+        title="Stop all audio · Ctrl+Shift+M"
+        aria-label="Stop all audio"
+        onClick={() => void controller.stopAudio(status)}
+      >
+        Stop all
+      </button>
+    );
   return (
     <Button
       type="button"

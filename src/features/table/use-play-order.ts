@@ -1,0 +1,83 @@
+import { useEffect, useState } from "react";
+import { cueList } from "@/features/scenes/cue-list";
+import type { Library } from "@/features/scenes/model";
+import { errorMessage, sceneCommand } from "@/lib/tauri";
+import { useCampaignStore } from "@/stores/campaign-store";
+import {
+  useRunSessionStore,
+  type QueueEntry,
+} from "@/stores/run-session-store";
+
+/**
+ * The play order beside Now playing. With Scenes open it is Run session's
+ * own queue; otherwise the saved scenes are read once for this dialog, in
+ * the play order. Choosing a cue only stages it in Run session.
+ */
+export function usePlayOrder({
+  playingSceneId,
+  openScenes,
+  close,
+}: {
+  playingSceneId?: string;
+  /** Opens Scenes through its usual guards; false when a guard refuses. */
+  openScenes?: () => Promise<boolean>;
+  close: () => void;
+}) {
+  const campaignId = useCampaignStore((s) => s.campaign?.id);
+  const elements = useCampaignStore((s) => s.elements);
+  const mounted = useRunSessionStore((s) => s.mounted);
+  const shared = useRunSessionStore((s) => s.queue);
+  const playlistName = useRunSessionStore((s) => s.playlistName);
+  const staged = useRunSessionStore((s) => s.staged);
+  const [read, setRead] = useState<{ scenes: Library["scenes"] } | string>();
+  const reading = !mounted && !!campaignId && !!openScenes;
+  useEffect(() => {
+    if (!reading) return;
+    let current = true;
+    sceneCommand<Library>({ action: "list", campaignId }).then(
+      (library) => current && setRead({ scenes: library.scenes }),
+      (e) => current && setRead(errorMessage(e)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [reading, campaignId]);
+  const queue: QueueEntry[] | undefined = mounted
+    ? shared
+    : reading && typeof read === "object"
+      ? cueList(read.scenes, undefined, elements)
+      : undefined;
+  const error = !mounted && typeof read === "string" ? read : undefined;
+  // The staged occurrence settles a scene that appears twice.
+  const stagedAt = queue?.findIndex((e) => e.cue.id === staged) ?? -1;
+  const position = !playingSceneId
+    ? -1
+    : stagedAt >= 0 && queue![stagedAt]!.cue.sceneId === playingSceneId
+      ? stagedAt
+      : (queue?.findIndex((e) => e.cue.sceneId === playingSceneId) ?? -1);
+  function choose(entry: QueueEntry) {
+    if (entry.missing) return;
+    const request = {
+      cueId: entry.cue.id,
+      sceneId: entry.cue.sceneId,
+      playlist: useRunSessionStore.getState().active,
+    };
+    close();
+    if (useRunSessionStore.getState().mounted)
+      useRunSessionStore.getState().set({ request });
+    else
+      void openScenes?.().then((opened) => {
+        if (opened) useRunSessionStore.getState().set({ request });
+      });
+  }
+  return {
+    queue: mounted || openScenes ? queue : undefined,
+    playlistName: mounted ? playlistName : undefined,
+    staged: mounted ? staged : undefined,
+    position,
+    error,
+    choose,
+  };
+}
+
+export type PlayOrder = ReturnType<typeof usePlayOrder>;

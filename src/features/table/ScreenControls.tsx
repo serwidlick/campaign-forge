@@ -57,7 +57,8 @@ export function ScreenControls({
   pairOnOpen?: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
-  onOpenScenes: () => void;
+  /** Opens Scenes through its guards; resolves false if one refuses. */
+  onOpenScenes: () => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -223,7 +224,7 @@ export function ScreenControls({
             </span>
           )}
           <span className="flex-1" />
-          <NowPlaying controller={controller} />
+          <NowPlaying controller={controller} openScenes={onOpenScenes} />
           {blank}
         </div>
       )}
@@ -235,7 +236,8 @@ export function ScreenControls({
             if (event.target !== event.currentTarget) return;
             controller.closePanel();
             setOpen(false);
-            if (event.currentTarget.returnValue === "scenes") onOpenScenes();
+            if (event.currentTarget.returnValue === "scenes")
+              void onOpenScenes();
           }}
           aria-labelledby="screen-heading"
           className="m-auto max-h-[90vh] w-[min(38rem,94vw)] rounded-xl border border-ink-700 bg-ink-900 text-sm text-ink-200 shadow-2xl backdrop:bg-black/60"
@@ -250,7 +252,18 @@ export function ScreenControls({
               </h2>
               {summary}
             </div>
-            <NowPlaying controller={controller} />
+            <NowPlaying
+              controller={controller}
+              openScenes={
+                embedded
+                  ? undefined
+                  : async () => {
+                      const opened = await onOpenScenes();
+                      if (opened) dialog.current?.close();
+                      return opened;
+                    }
+              }
+            />
             {blank}
             <Button
               autoFocus

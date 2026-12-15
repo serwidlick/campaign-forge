@@ -110,7 +110,13 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
         assert!(image.get_pixel(image.width() / 2, y)[top] > 240);
         assert!(image.get_pixel(image.width() * 7 / 8, y)[2] > 240);
     };
-    assert_colors(&thumbnail(&state, scene.clone()).unwrap(), 2);
+    let small = thumbnail(&state, scene.clone(), false).unwrap();
+    assert_colors(&small, 2);
+    // Now playing asks for the same public frame at half size, not an eighth.
+    let large = thumbnail(&state, scene.clone(), true).unwrap();
+    assert_colors(&large, 2);
+    let width = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().width();
+    assert_eq!(width(&large), width(&small) * 4);
     let live = render(&state, &scene).unwrap();
     assert_colors(&live.thumbnail, 2);
     let overlay = image::load_from_memory(&live.png).unwrap().to_rgba8();
@@ -123,7 +129,8 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     let campaign = state.current_campaign().unwrap().id;
     scenes::clips::approve(&state, &campaign, &red.0, &red.1, &red.2, false).unwrap();
     assert!(check_render(&state, &scene, &reversed.fingerprint, None).is_err());
-    assert!(thumbnail(&state, scene).is_err());
+    assert!(thumbnail(&state, scene.clone(), false).is_err());
+    assert!(thumbnail(&state, scene, true).is_err());
 }
 
 #[test]
