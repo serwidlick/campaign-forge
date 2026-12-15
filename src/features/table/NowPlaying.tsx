@@ -78,6 +78,21 @@ export function NowPlayingDialog({
   if (!status) return null;
   const { target } = live;
   const playing = target?.group[0]!.playback;
+  // Scenes, on the scene the screens show: staged through Run session when
+  // it is in the play order, otherwise Scenes as it is.
+  const entry = order.queue?.find(
+    (e) => e.cue.sceneId === cue.sceneId && !e.missing,
+  );
+  const openScene = entry
+    ? () => order.openInScenes(entry)
+    : openScenes
+      ? () => {
+          close();
+          void openScenes();
+        }
+      : order.queue
+        ? close
+        : undefined;
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
   // A scene without audio or video has no playback. Show it all the same,
@@ -161,6 +176,24 @@ export function NowPlayingDialog({
                 className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
               >
                 <p className="min-w-0 flex-1 basis-60">{cue.refused.reason}</p>
+                {cue.refused.confirm && (
+                  <>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={() => void cue.show(cue.refused!.entry, true)}
+                    >
+                      Show anyway
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={cue.dismiss}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
                 {order.queue && (
                   <button
                     type="button"
@@ -196,6 +229,8 @@ export function NowPlayingDialog({
                   sceneId={playing.sceneId}
                   revision={playing.revision}
                   name={playing.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
                 />
                 <SceneMix live={live} />
               </>
@@ -210,6 +245,8 @@ export function NowPlayingDialog({
                   sceneId={still.sceneId}
                   revision={still.revision}
                   name={still.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
                 />
                 <p className="text-xs text-ink-400">
                   This scene has no audio or video to mix.

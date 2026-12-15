@@ -17,25 +17,22 @@ import {
   useRunSessionStore,
   type QueueEntry,
 } from "@/stores/run-session-store";
+import {
+  destinationFor,
+  nowPlayingSessions,
+  sameTargets,
+  screenNames,
+} from "./now-playing-screens";
 import { lastLiveCopies, screenAudience } from "./screen-status";
 import type { SceneTarget } from "./use-scene-target";
+
+export { screenNames };
 
 /** The screens a show goes to, and what they were playing when chosen. */
 type Anchor = { playback?: string; sceneId?: string; targets: number[] };
 
-const sameTargets = (a: number[], b: number[]) =>
-  a.length === b.length && a.every((n) => b.includes(n));
-
-/** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
-export function screenNames(targets: number[]) {
-  const names = targets.map(String);
-  return (
-    "Screen " +
-    (names.length < 2
-      ? names.join("")
-      : names.slice(0, -1).join(", ") + " and " + names.at(-1))
-  );
-}
+/** Why a show did not happen. `confirm` asks before replacing a live copy. */
+type Refusal = { reason: string; confirm?: boolean };
 
 /** The screens still playing what the anchor was playing. */
 function groupOf(status: ScreenStatus | null, anchor: Anchor) {
@@ -81,10 +78,7 @@ export function useShowCue(live: SceneTarget) {
   const offline = useContext(SceneScreens)?.offline;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const [showing, setShowing] = useState<QueueEntry>();
-  const [refused, setRefused] = useState<{
-    entry: QueueEntry;
-    reason: string;
-  }>();
+  const [refused, setRefused] = useState<Refusal & { entry: QueueEntry }>();
   const [shown, setShown] = useState<
     Anchor & { sceneId: string; followed: boolean }
   >();
@@ -128,14 +122,19 @@ export function useShowCue(live: SceneTarget) {
         ? undefined
         : pictureOnly(status);
 
-  async function present(entry: QueueEntry, anchor: Anchor) {
+  async function present(
+    entry: QueueEntry,
+    anchor: Anchor,
+    replaceCopy: boolean,
+  ): Promise<Refusal | string | undefined> {
     const name = entry.name;
     const changed = `The screens playing this scene changed. ${name} was not shown.`;
     const ready = () => {
       const { status, busy, uncertain, liveEdit } = controller.state.getState();
       if (!status || offline || uncertain)
         return "The screens are not confirmed. Check them before showing a scene.";
-      if (liveEdit)
+      // A map moved from this dialog is its own session, ended below.
+      if (liveEdit && !nowPlayingSessions.has(liveEdit.origin))
         return "A screen is being edited live in Scenes. Stop live there first.";
       if (busy) return "The screens are busy. Try again in a moment.";
       if (!sameTargets(groupOf(status, anchor), anchor.targets)) return changed;
@@ -143,22 +142,10 @@ export function useShowCue(live: SceneTarget) {
     const first = ready();
     if (first) return first;
     const seen = controller.state.getState();
-    const { screens, targets: selected } = screenAudience(seen.status);
+    const { screens } = screenAudience(seen.status);
     const group = screens.filter((s) => anchor.targets.includes(s.target));
     // Scenes presents to one screen or to all of them.
-    const destination = sameTargets(
-      selected.map((s) => s.target),
-      anchor.targets,
-    )
-      ? (seen.status!.target ?? 1)
-      : anchor.targets.length === 1
-        ? anchor.targets[0]!
-        : sameTargets(
-              screens.map((s) => s.target),
-              anchor.targets,
-            )
-          ? 0
-          : undefined;
+    const destination = destinationFor(seen.status!, anchor.targets);
     if (destination === undefined)
       return `Scenes shows a scene on one screen or on every screen, and this scene plays on ${screenNames(anchor.targets)} only. Open ${name} in Scenes to choose where it goes.`;
     if (group.some((s) => s.pendingPlayback))
@@ -168,8 +155,21 @@ export function useShowCue(live: SceneTarget) {
     const copy = lastLiveCopies({ ...seen.status!, target: destination }).find(
       (s) => !s.variant || !seen.preserved.includes(s.variant),
     );
-    if (copy)
-      return `Screen ${copy.target} has the only live copy of “${copy.title}”. Open ${name} in Scenes to save that copy or replace it there.`;
+    // As Scenes warns before replacing the last live copy, ask first.
+    if (copy && !replaceCopy)
+      return {
+        confirm: true,
+        reason: `${screenNames([copy.target])} shows an unsaved live copy of “${copy.title}”. Showing ${name} replaces it.`,
+      };
+
+    // A show replaces the picture of the dialog's own live session anyway.
+    const own = controller.state.getState().liveEdit?.origin;
+    if (own) {
+      controller.stopLive(own);
+      if (controller.state.getState().uncertain) await controller.poll();
+      const after = ready();
+      if (after) return after;
+    }
 
     // Read the saved scene as it is now, never a draft. Any change to it or
     // to what it shows before the show is sent cancels the show.
@@ -272,7 +272,7 @@ export function useShowCue(live: SceneTarget) {
     }
   }
 
-  async function show(entry: QueueEntry) {
+  async function show(entry: QueueEntry, replaceCopy = false) {
     if (flight.current || entry.missing || !anchor) return;
     flight.current = true;
     setRefused(undefined);
@@ -280,8 +280,12 @@ export function useShowCue(live: SceneTarget) {
     // The flush before a preview blurs the focused control.
     const trigger = document.activeElement;
     try {
-      const reason = await present(entry, anchor);
-      if (reason && open.current) setRefused({ entry, reason });
+      const result = await present(entry, anchor, replaceCopy);
+      if (result && open.current)
+        setRefused({
+          entry,
+          ...(typeof result === "string" ? { reason: result } : result),
+        });
     } finally {
       flight.current = false;
       if (open.current) {
