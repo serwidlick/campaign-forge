@@ -157,7 +157,11 @@ For a tavern scene, try the following setup.
 
 For automatic cues, choose **On Show** to play once when the scene goes live. Choose **Public turn change** for a scene with one visible turn order layer. The cue plays when a saved encounter advances to a different visible turn. Hidden turns, label edits and paused playback stay silent. The button remains available for manual triggers.
 
-Click a group name to rename it. Use **New group** for another independent playlist, set of loops or soundboard. To move a track, select it and choose **Move to group**. Empty a group before deleting it. **Copy group** copies settings and track references from another saved scene. Editing the copy leaves the source scene unchanged.
+Drag a track by its grip to reorder it or move it to another group. The orange line shows where it will land. Drop on a group header to add it at the end, even if the group is collapsed. Press **Escape** to cancel a drag or **Undo** to reverse a move.
+
+With the grip focused, use **↑** and **↓** to reorder or **←** and **→** to move to the previous or next group. You can also select a track and choose **Move to group**. Video soundtracks stay with their video layers.
+
+Click a group name to rename it. Use **New group** for another independent playlist, set of loops or soundboard. Empty a group before deleting it. **Copy group** copies settings and track references from another saved scene. Editing the copy leaves the source scene unchanged.
 
 For music that spans scenes, copy the playlist into the next scene and enable **Continue on Show** there. Keep the same recordings, order, delays and repeat setting. Shuffle must be off. If the previous playlist ended, more than one playlist matches, or the selected speakers disagree about the playhead, the new playlist starts at the beginning.
 

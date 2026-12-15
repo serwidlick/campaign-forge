@@ -5,6 +5,7 @@ import {
   type Scene,
   type SceneTrack,
 } from "../model";
+import { placeAudioTrack, stepAudioTrack } from "./track-order";
 
 const names = { playlist: "Music", together: "Ambience", cues: "Cues" };
 
@@ -63,19 +64,9 @@ export function moveToGroup(
   trackId: string,
   groupId: string,
 ): Partial<Scene> {
-  const tracks = scene.tracks ?? [];
-  const track = tracks.find((t) => t.id === trackId);
-  if (
-    !track ||
-    track.video ||
-    track.groupId === groupId ||
-    !scene.audioGroups?.some((g) => g.id === groupId)
-  )
+  if (scene.tracks?.find((t) => t.id === trackId)?.groupId === groupId)
     return {};
-  // Append to the destination even when the source preceded it in the flat list.
-  return {
-    tracks: [...tracks.filter((t) => t !== track), { ...track, groupId }],
-  };
+  return placeAudioTrack(scene, trackId, { groupId });
 }
 
 export function moveGroupTrack(
@@ -83,19 +74,7 @@ export function moveGroupTrack(
   trackId: string,
   direction: -1 | 1,
 ): Partial<Scene> {
-  const tracks = scene.tracks ?? [];
-  const index = tracks.findIndex((t) => t.id === trackId);
-  const current = tracks[index];
-  if (!current?.groupId) return {};
-  // Swap just this group's slots so other queues and video stacking stay intact.
-  for (let i = index + direction; tracks[i]; i += direction) {
-    if (tracks[i]!.groupId !== current.groupId) continue;
-    const copy = [...tracks];
-    copy[index] = tracks[i]!;
-    copy[i] = current;
-    return { tracks: copy };
-  }
-  return {};
+  return stepAudioTrack(scene, trackId, direction, (t) => !!t.groupId);
 }
 
 export function copyAudioGroup(

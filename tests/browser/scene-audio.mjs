@@ -42,6 +42,133 @@ async function auditionPlaylist(page, button, mixer, repeat) {
   }
 }
 
+// Work on two distinct audio tracks, including audio taken from a movie.
+// Each drop should make one undoable change, and Escape should make none.
+async function checkTrackDrag({ page, button, mixer, inspector }) {
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ width: 1400, height: 1050 });
+  const undo = button("Undo");
+  const river = "river.mp3";
+  const coast = "coast.mp4";
+  const order = (scope = mixer) =>
+    scope
+      .getByRole("button", { name: /^Drag / })
+      .evaluateAll((handles) => handles.map((el) => el.ariaLabel.slice(5)));
+  async function drag(name, to, fraction, cancel = false) {
+    const grip = button("Drag " + name, mixer);
+    await grip.scrollIntoViewIfNeeded();
+    await to.scrollIntoViewIfNeeded();
+    const from = await grip.boundingBox();
+    const dest = await to.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(
+        dest.x + dest.width / 2,
+        dest.y + dest.height * fraction,
+        { steps: 8 },
+      );
+      if (cancel) await page.keyboard.press("Escape");
+    } finally {
+      await page.mouse.up();
+    }
+  }
+
+  await drag(river, button(coast, mixer), 0.8, true);
+  assert.deepEqual(await order(), [river, coast]);
+  assert.equal(await inspector.getByLabel("Track name").inputValue(), coast);
+  await drag(river, button(coast, mixer), 0.8);
+  assert.deepEqual(await order(), [coast, river]);
+  assert.equal(await inspector.getByLabel("Track name").inputValue(), river);
+  await undo.click();
+  assert.deepEqual(await order(), [river, coast]);
+
+  await button("Playlist", mixer).click();
+  await button("Use audio groups", mixer).click();
+  const songs = mixer.getByRole("region", { name: "Playlist group" });
+  await drag(coast, button(river, songs), 0.2);
+  assert.deepEqual(await order(songs), [coast, river]);
+  await undo.click();
+  assert.deepEqual(await order(songs), [river, coast]);
+
+  await button("New group", mixer).click();
+  const cues = mixer.getByRole("region", { name: "Group 2 group" });
+  await cues.getByLabel("Group playback").selectOption("cues");
+  await button("Collapse Group 2", cues).click();
+  await drag(river, cues.getByLabel("Group name"), 0.5);
+  await button(river, cues).waitFor();
+  assert.deepEqual(await order(songs), [coast]);
+  assert.equal(await inspector.getByLabel("Cue trigger").inputValue(), "");
+  await drag(river, button(coast, songs), 0.8);
+  assert.deepEqual(await order(songs), [coast, river]);
+  assert.deepEqual(await order(cues), []);
+  await undo.click();
+  assert.deepEqual(await order(cues), [river]);
+  await undo.click();
+  assert.deepEqual(await order(songs), [river, coast]);
+
+  // Auto-scroll stops at the last group, even though the same scroll panel
+  // continues into the recording library and inspector below the mix.
+  await page.setViewportSize({ width: 390, height: 650 });
+  const grip = button("Drag " + river, mixer);
+  await grip.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const from = await grip.boundingBox();
+  const bottom = await mixer
+    .locator("[data-sort-sticky]")
+    .evaluate((header) => header.parentElement.getBoundingClientRect().bottom);
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x, bottom - 4, { steps: 5 });
+    await page.waitForFunction(
+      ({ last, edge }) => last.getBoundingClientRect().bottom <= edge + 1,
+      { last: await cues.elementHandle(), edge: bottom },
+    );
+    const last = await cues.boundingBox();
+    assert.ok(Math.abs(last.y + last.height - bottom) <= 1);
+  } finally {
+    await page.mouse.up();
+  }
+  assert.deepEqual(await order(cues), [river]);
+  await page.setViewportSize({ width: 1400, height: 1050 });
+  await undo.click();
+
+  // The grip must stay visible after changing groups even if the entire
+  // row no longer fits between the sticky scene controls and screen dock.
+  await page.setViewportSize({ width: 390, height: 370 });
+  await grip.press("ArrowRight");
+  assert.deepEqual(await order(cues), [river]);
+  assert.ok(
+    await grip.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        el === document.activeElement &&
+        el.contains(
+          document.elementFromPoint(
+            rect.x + rect.width / 2,
+            rect.y + rect.height / 2,
+          ),
+        )
+      );
+    }),
+  );
+  await grip.press("ArrowLeft");
+  assert.deepEqual(await order(songs), [coast, river]);
+  await grip.press("ArrowUp");
+  assert.deepEqual(await order(songs), [river, coast]);
+  await page.setViewportSize({ width: 1400, height: 1050 });
+  for (let i = 0; i < 3; i++) await undo.click();
+
+  // Revert the cue mode, new group, conversion and scene-wide playlist.
+  for (let i = 0; i < 4; i++) await undo.click();
+  await button(coast, mixer).click();
+  await page.setViewportSize(originalSize);
+  console.log(
+    "Audio drag reorders tracks, moves between groups and cancels cleanly",
+  );
+}
+
 // Try a playlist in a draft with two music tracks and leave it unchanged.
 async function checkPlaylist({ page, button, mixer, inspector }) {
   const together = button("Together", mixer);
@@ -255,6 +382,7 @@ export async function checkPrivateMix({ page, button }) {
   await checkLongMix({ page, button, mixer, library });
   await button(/coast\.mp4/, library).click();
   assert.ok(await library.isVisible());
+  await checkTrackDrag({ page, button, mixer, inspector });
   await checkPlaylist({ page, button, mixer, inspector });
   await inspector.getByLabel("Track start").selectOption("manual");
   // Two music tracks should only add their individual controls, including

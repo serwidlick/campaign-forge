@@ -1,4 +1,5 @@
 import type { Playback } from "@/lib/types";
+import { stepAudioTrack } from "./audio/track-order";
 
 import {
   clipById,
@@ -204,10 +205,12 @@ export function withTrack(scene: Scene, track: SceneTrack) {
 
 // A soundtrack follows its video. Manual cues and effects stay on the
 // soundboard. Muting a channel doesn't move the rest of the playlist.
+function inPlaylist(t: SceneTrack) {
+  return !t.video && t.kind !== "effect" && !t.manual;
+}
+
 export function playlistTracks(scene: Scene) {
-  return (scene.tracks ?? []).filter(
-    (t) => !t.video && t.kind !== "effect" && !t.manual,
-  );
+  return (scene.tracks ?? []).filter(inPlaylist);
 }
 
 export function activePlaylist(scene: Scene) {
@@ -222,16 +225,7 @@ export function movePlaylistTrack(
   trackId: string,
   direction: -1 | 1,
 ): Partial<Scene> {
-  const queue = playlistTracks(scene);
-  const index = queue.findIndex((t) => t.id === trackId);
-  const current = queue[index];
-  const other = queue[index + direction];
-  if (!current || !other) return {};
-  return {
-    tracks: scene.tracks?.map((track) =>
-      track === current ? other : track === other ? current : track,
-    ),
-  };
+  return stepAudioTrack(scene, trackId, direction, inPlaylist);
 }
 
 // Leave the first video full-size. Stagger later ones in the corners so a

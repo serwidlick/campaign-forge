@@ -125,6 +125,7 @@ export function AudioGroupSection({
   group,
   count,
   active,
+  receiving,
   choose,
   children,
 }: {
@@ -132,6 +133,7 @@ export function AudioGroupSection({
   group: AudioGroup;
   count: number;
   active: boolean;
+  receiving: boolean;
   choose: () => void;
   children: ReactNode;
 }) {
@@ -140,6 +142,7 @@ export function AudioGroupSection({
   const [folded, setFolded] = useState<{ selected?: string }>();
   // A newly selected track (including one moved from the inspector) must be visible.
   if (folded && selected && folded.selected !== selected) setFolded(undefined);
+  if (folded?.selected && !selected) setFolded({});
   const collapsed = !!folded;
   const groups = scene.audioGroups ?? [];
   function update(change: Partial<AudioGroup>, key?: string) {
@@ -179,8 +182,10 @@ export function AudioGroupSection({
   return (
     <section
       aria-label={group.name + " group"}
+      data-sort-group={group.id}
+      data-receiving={receiving || undefined}
       data-group-target={active || undefined}
-      className="min-w-0 space-y-2 border-t border-ink-800 pt-2"
+      className="min-w-0 space-y-2 border-t border-ink-800 pt-2 data-receiving:rounded-md data-receiving:bg-ember-500/10 data-receiving:outline data-receiving:outline-ember-400"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <button
