@@ -184,10 +184,11 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 3,
+  sceneVersion: 4,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,
+  audioGroups: true,
 };
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {

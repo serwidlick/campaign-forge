@@ -145,7 +145,33 @@ On the campaign computer, open **Scenes → Audio**. In **Available tracks** on 
 
 Choose **Open Media** to import or prepare a recording. A video with sound can also supply an audio track. Audio and video share a limit of 16 tracks, separate from the 16 foreground layers.
 
-**Together** is the default. To play recordings one after another, choose **Playlist** above the tracks. Use the up and down arrows to put the numbered tracks in order. Tick **Repeat playlist** to start again after the last track. Choose **Audition mix · this device** to listen privately, then **Save scene** to keep the order.
+#### Independent audio groups
+
+Choose **Use audio groups** to run a playlist, ambient sounds and dialogue in the same scene. An empty mix starts with three groups. Click **Add here** on a group or choose **Add to group** in the recording list. **Add as** describes the recording. The group's playback mode determines when it plays.
+
+For a tavern scene, try the following setup.
+
+1. Put three songs in **Music**. Choose **Playlist**, use the arrows to order the songs and tick **Repeat playlist**. **Shuffle** chooses a fresh order each time you audition or show the scene. The same order repeats for that performance across all screens.
+2. Put rain and a fire in **Ambience**. Choose **Together** and turn on **Loop** for each sound. For occasional thunder, add an effect and enable **Pause between loops**. Set a minimum and maximum pause after each full clip. Use equal values for regular intervals.
+3. Put the innkeeper's lines in **Cues**. Leave each line on **Manual only** to play it once from **Now playing**. Choose **Restart** or **Overlap** for repeated button presses. Enable **Lower music during cues** to make speech easier to hear. Music returns to its previous level after the last audible cue ends.
+
+For automatic cues, choose **On Show** to play once when the scene goes live. Choose **Public turn change** for a scene with one visible turn order layer. The cue plays when a saved encounter advances to a different visible turn. Hidden turns, label edits and paused playback stay silent. The button remains available for manual triggers.
+
+Drag a track by its grip to reorder it or move it to another group. The orange line shows where it will land. Drop on a group header to add it at the end, even if the group is collapsed. Press **Escape** to cancel a drag or **Undo** to reverse a move.
+
+With the grip focused, use **↑** and **↓** to reorder or **←** and **→** to move to the previous or next group. You can also select a track and choose **Move to group**. Video soundtracks stay with their video layers.
+
+Click a group name to rename it. Use **New group** for another independent playlist, set of loops or soundboard. Empty a group before deleting it. **Copy group** copies settings and track references from another saved scene. Editing the copy leaves the source scene unchanged.
+
+For music that spans scenes, copy the playlist into the next scene and enable **Continue on Show** there. Keep the same recordings, order, delays and repeat setting. Shuffle must be off. If the previous playlist ended, more than one playlist matches, or the selected speakers disagree about the playhead, the new playlist starts at the beginning.
+
+**Audition mix · this device** plays the automatic parts privately. Use a track's headphones to check a manual cue. Save your scene and use **Preview → Show** to send the new mix to your screens. Older apps need an update to open a saved grouped scene or play grouped audio.
+
+#### Scene-wide playback
+
+Existing scenes keep their current playback until you choose **Use audio groups**. Converting keeps the automatic tracks together or in their existing queue. Manual tracks become one-shot cues. Move any former manual loops into a **Together** group to loop them on Show.
+
+Without groups, **Together** is the default. To play recordings one after another, choose **Playlist** above the tracks. Use the up and down arrows to put the numbered tracks in order. Tick **Repeat playlist** to start again after the last track. Choose **Audition mix · this device** to listen privately, then **Save scene** to keep the order.
 
 Music, ambience and dialogue set to **In playlist** each play once per pass. A track’s delay comes before its turn. Muting keeps its time slot so screens stay in sync, even when they receive different tracks. Choose **Manual** to take a recording out of the sequence and trigger it yourself. Effects and video soundtracks remain independent. Switching back to **Together** restores individual loop and music continuation settings.
 
@@ -180,7 +206,9 @@ If the copy has sound, turn on **Include soundtrack**. Choose the audio icon bes
 
 Open **Now playing** to change **Live volume**. It opens on the selected screen or group when their playback matches. If your screens are playing different scenes, choose a destination first. Check the name before adjusting levels. In **Run session**, the next cue can be different from what the audience hears.
 
-For an audio playlist, use **Playlist** in **Now playing** to jump to a track. If screens have different track lists, choose one screen first. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene. If an older display cannot repeat a playlist, update the display or turn off **Repeat playlist**.
+With [independent audio groups](#independent-audio-groups), use the playlist's arrows or track selector to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. Click a sound in a **Together** group to mute or unmute it. Use **Stop** beside an active cue to stop all its overlapping plays. Expand **Individual channels** for fine adjustments. To keep live levels, choose **Save mix as defaults** in the Audio tab, select the groups or channels, then save the scene.
+
+With scene-wide playback, use **Playlist** to jump to a track. If screens have different track lists, choose one screen first. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene. If an older display cannot repeat a playlist, update the display or turn off **Repeat playlist**.
 
 You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Choose one screen to change a track routed only there. Expand **Group levels** to adjust several tracks of the same kind together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
 

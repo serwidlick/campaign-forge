@@ -48,6 +48,8 @@ mod text;
 pub(crate) use geometry::{Geometry, movement};
 
 pub(crate) struct Rendered {
+    /// Public roster position from the exact projection used to draw the board.
+    pub active_turn: Option<usize>,
     pub(crate) geometry: Geometry,
     pub thumbnail: Vec<u8>,
     pub png: Vec<u8>,
@@ -441,8 +443,12 @@ pub(crate) fn render_at(
     if overlay {
         canvas.data_mut().fill(0);
     }
-    let (hash, whole_body, geometry) =
-        resolve_sources(state, scene, Some(&mut canvas), None, order)?;
+    let Resolved {
+        hash,
+        whole_body,
+        geometry,
+        active_turn,
+    } = resolve_sources(state, scene, Some(&mut canvas), None, order)?;
     let fingerprint = scene_proof(hash, scene)?;
     #[cfg(test)]
     let encoding = {
@@ -471,6 +477,7 @@ pub(crate) fn render_at(
         std::sync::atomic::Ordering::Relaxed,
     );
     Ok(Rendered {
+        active_turn,
         geometry,
         thumbnail,
         png,
@@ -484,7 +491,7 @@ pub(crate) fn render_at(
 pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, String> {
     scenes::validate(scene)?;
     resolve_sources(state, scene, None, None, TurnOrder::OnScreen)
-        .and_then(|(hash, _, _)| scene_proof(hash, scene))
+        .and_then(|resolved| scene_proof(resolved.hash, scene))
 }
 
 fn resolve(
@@ -492,9 +499,12 @@ fn resolve(
     scene: &Scene,
     canvas: Option<&mut tiny_skia::Pixmap>,
 ) -> Result<(String, bool, Geometry), String> {
-    let (sources, whole_body, geometry) =
-        resolve_sources(state, scene, canvas, None, TurnOrder::RequireNames)?;
-    Ok((scene_proof(sources, scene)?, whole_body, geometry))
+    let sources = resolve_sources(state, scene, canvas, None, TurnOrder::RequireNames)?;
+    Ok((
+        scene_proof(sources.hash, scene)?,
+        sources.whole_body,
+        sources.geometry,
+    ))
 }
 
 fn scene_proof(mut sources: Sha256, scene: &Scene) -> Result<String, String> {
@@ -512,7 +522,7 @@ pub(crate) fn check_render(
     rendered: &str,
     previous: Option<(&Scene, &str)>,
 ) -> Result<(), String> {
-    let (sources, _, _) = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?;
+    let sources = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?.hash;
     if scene_proof(sources.clone(), scene)? != rendered {
         return Err("A scene source changed during rendering. Preview again.".into());
     }
@@ -555,8 +565,15 @@ pub(crate) fn prior_to_source_edit(
     proof: &str,
 ) -> bool {
     resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen)
-        .and_then(|(hash, _, _)| scene_proof(hash, scene))
+        .and_then(|resolved| scene_proof(resolved.hash, scene))
         .is_ok_and(|current| current == proof)
+}
+
+struct Resolved {
+    hash: Sha256,
+    whole_body: bool,
+    geometry: Geometry,
+    active_turn: Option<usize>,
 }
 
 fn resolve_sources(
@@ -565,7 +582,7 @@ fn resolve_sources(
     mut canvas: Option<&mut tiny_skia::Pixmap>,
     previous: Option<(&Element, &str)>,
     order: TurnOrder,
-) -> Result<(Sha256, bool, Geometry), String> {
+) -> Result<Resolved, String> {
     let visible = || scene.items.iter().filter(|item| !item.hidden);
     let sources = if visible().all(|item| item.kind == "text") {
         Sources::literal(state)?
@@ -577,6 +594,7 @@ fn resolve_sources(
     };
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
+    let mut active_turn = None;
     if scene.still {
         posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
@@ -615,6 +633,7 @@ fn resolve_sources(
             }
             "initiative" => {
                 let roster = sources.initiative(id, &mut hash, order)?;
+                active_turn = roster.current;
                 tile.as_mut().map_or(Ok(()), |t| {
                     text_layout = Some(board::draw(&mut t.image, &roster, item.style.as_ref())?);
                     Ok(())
@@ -687,7 +706,20 @@ fn resolve_sources(
     if let Some(canvas) = canvas {
         geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
     }
-    Ok((hash, whole_body, geometry))
+    // A cue has no unambiguous target on a scene with multiple boards.
+    if visible()
+        .filter(|i| i.kind == "initiative")
+        .nth(1)
+        .is_some()
+    {
+        active_turn = None;
+    }
+    Ok(Resolved {
+        hash,
+        whole_body,
+        geometry,
+        active_turn,
+    })
 }
 
 fn posters(

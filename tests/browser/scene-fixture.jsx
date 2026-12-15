@@ -345,10 +345,11 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("media") ? 3 : 2,
+      sceneVersion: params.has("media") ? 4 : 2,
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
+      audioGroups: params.has("media"),
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
       clips: window.clips,
@@ -576,6 +577,48 @@ if (params.has("mix")) {
       hasAudio: !params.has("film") || s.target === 1,
     },
   }));
+  if (params.has("audioGroups")) {
+    const base = { positionMs: 250, level: 0.7, paused: false };
+    for (const { playback } of seats) {
+      playback.audioGroups = [
+        {
+          ...base,
+          id: "songs",
+          name: "Music",
+          mode: "playlist",
+          repeat: true,
+          playlistDurationMs: 6400,
+        },
+        { ...base, id: "bed", name: "Weather", mode: "together" },
+        {
+          ...base,
+          id: "lines",
+          name: "Dialogue",
+          mode: "cues",
+          duckMusic: true,
+        },
+      ];
+      playback.tracks = [
+        {
+          ...music,
+          id: "last",
+          name: "Light rain",
+          groupId: "songs",
+          playlistStartMs: 3200,
+        },
+        { ...music, groupId: "songs", playlistStartMs: 0 },
+        {
+          ...effect,
+          id: "rain",
+          name: "Light rain",
+          manual: false,
+          groupId: "bed",
+        },
+        { ...effect, kind: "dialogue", groupId: "lines", cueActive: true },
+        inset,
+      ];
+    }
+  }
   if (params.has("idle")) {
     for (const screen of seats) delete screen.playback;
   }
@@ -625,6 +668,11 @@ const controller = (window.controller = createScreenController(
             ...(control.op === "level" &&
               !control.trackId && { master: control.value }),
             ...(control.op === "duck" && { duck: control.muted }),
+            ...(control.op === "mute" && {
+              tracks: s.playback.tracks.map((t) =>
+                t.id === control.trackId ? { ...t, muted: control.muted } : t,
+              ),
+            }),
             ...(params.has("film") && {
               ...(control.op === "pause" && { paused: true }),
               ...(control.op === "play" && { paused: false }),

@@ -447,6 +447,9 @@ export interface PlaybackControl {
     | "trigger"
     | "duck"
     | "group"
+    | "groupSeek"
+    | "groupPause"
+    | "stopCue"
     | "fadeIn"
     | "fadeOut";
   id?: string;
@@ -456,6 +459,18 @@ export interface PlaybackControl {
   value?: number;
   muted?: boolean;
   delayMs?: number;
+}
+
+export interface PlaybackGroup {
+  id: string;
+  name: string;
+  mode: "playlist" | "together" | "cues";
+  level: number;
+  paused: boolean;
+  positionMs: number;
+  playlistDurationMs?: number;
+  repeat?: boolean;
+  duckMusic?: boolean;
 }
 
 export interface Playback {
@@ -477,8 +492,11 @@ export interface Playback {
   duck: boolean;
   controller: string | null;
   groups: Record<string, number>;
+  audioGroups?: PlaybackGroup[];
   tracks: {
     id: string;
+    groupId?: string;
+    cueActive?: boolean;
     clipId: string;
     cutId: string;
     kind: string;
@@ -553,6 +571,7 @@ export interface ScreenSummary {
     avcHigh40?: boolean;
     multiVideo?: boolean;
     audioPlaylist?: boolean;
+    audioGroups?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };

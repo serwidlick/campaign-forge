@@ -5,6 +5,7 @@ use super::*;
 use crate::storage::scenes::{self, clips};
 use uuid::Uuid;
 
+mod groups;
 mod playlist;
 
 fn save_mix(state: &AppState, id: &str, cut: &str) -> Value {

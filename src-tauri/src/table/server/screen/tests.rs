@@ -437,6 +437,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
 fn picture_fixture() -> Presentation {
     Presentation {
         picture: Some(Arc::new(Picture {
+            active_turn: None,
             motion_frame: false,
             geometry: share::scene::Geometry::default(),
             whole_body: false,

@@ -11,10 +11,53 @@ pub enum AudioMode {
     RepeatPlaylist,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupMode {
+    Playlist,
+    Together,
+    Cues,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CueEvent {
+    Show,
+    Turn,
+}
+
+fn unity() -> f64 {
+    1.
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioGroup {
+    pub id: String,
+    pub name: String,
+    pub mode: GroupMode,
+    #[serde(default = "unity")]
+    pub level: f64,
+    #[serde(default)]
+    pub repeat: bool,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub continue_on_show: bool,
+    #[serde(default)]
+    pub duck_music: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_gap_ms: Option<[u64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_event: Option<CueEvent>,
     pub clip_id: String,
     pub cut_id: String,
     pub name: String,
@@ -86,8 +129,45 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
                 .into(),
         );
     }
+    let groups = &scene.audio_groups;
+    if !groups.is_empty() && (scene.version < 4 || scene.audio_mode.is_some()) {
+        return Err("Audio groups need scene version 4 and replace scene-wide playback.".into());
+    }
+    if groups.len() > 16 {
+        return Err("Use at most 16 audio groups.".into());
+    }
     let mut ids: HashSet<_> = scene.items.iter().map(|item| &item.id).collect();
+    for group in groups {
+        check_id(&group.id)?;
+        check_name(&group.name)?;
+        if !ids.insert(&group.id) || !(0.0..=1.0).contains(&group.level) {
+            return Err("Use unique audio group IDs and levels between 0 and 100%.".into());
+        }
+    }
     for t in &scene.tracks {
+        if (t.cue_event.is_some() || t.loop_gap_ms.is_some()) && t.group_id.is_none() {
+            return Err("Automatic cues and loop pauses require an audio group.".into());
+        }
+        if let Some([min, max]) = t.loop_gap_ms
+            && (min < 1000
+                || min > max
+                || max > 3_600_000
+                || !matches!(t.kind.as_str(), "effect" | "ambience")
+                || t.loop_start_ms.unwrap_or(0) != 0
+                || t.loop_end_ms.is_some())
+        {
+            return Err(
+                "Set whole-clip ambience or effect pauses between one second and one hour.".into(),
+            );
+        }
+        match &t.group_id {
+            Some(id) if t.video.is_none() && groups.iter().any(|g| &g.id == id) => {}
+            None if groups.is_empty() || t.video.is_some() => {}
+            _ => return Err(
+                "Assign every audio track to one group. Keep video sound linked to its picture."
+                    .into(),
+            ),
+        }
         check_id(&t.id)?;
         check_id(&t.clip_id)?;
         check_id(&t.cut_id)?;
@@ -137,12 +217,18 @@ pub(super) fn preserve_tracks(
     }
     for (key, remove) in [
         ("tracks", scene.tracks.is_empty()),
+        ("audioGroups", scene.audio_groups.is_empty()),
         ("audioMode", scene.audio_mode.is_none()),
         ("master", scene.master.is_none()),
         ("crossfadeMs", scene.crossfade_ms.is_none()),
     ] {
         if remove && let Some(map) = header.as_mapping_mut() {
             map.remove(key);
+        }
+    }
+    for (i, group) in scene.audio_groups.iter().enumerate() {
+        if let Some(j) = previous.audio_groups.iter().position(|g| g.id == group.id) {
+            preserve_unknown(&mut header["audioGroups"][i], &old["audioGroups"][j]);
         }
     }
     for (i, track) in scene.tracks.iter().enumerate() {
@@ -152,6 +238,9 @@ pub(super) fn preserve_tracks(
         let current = &mut header["tracks"][i];
         let prior = &old["tracks"][j];
         let omitted: Vec<_> = [
+            "groupId",
+            "cueEvent",
+            "loopGapMs",
             "loopStartMs",
             "loopEndMs",
             "continueOnShow",

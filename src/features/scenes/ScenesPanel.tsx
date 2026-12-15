@@ -50,6 +50,7 @@ import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { MediaLibrary, type RenderMedia } from "./MediaLibrary";
 import { TrackPicker, type AudioKind } from "./TrackPicker";
 import { AudioWorkspace } from "./AudioWorkspace";
+import { addToGroup } from "./audio/groups";
 import { TrackInspector } from "./TrackInspector";
 import { SceneHeader, WorkspaceTabs } from "./SceneHeader";
 import { SaveMix } from "./SaveMix";
@@ -81,7 +82,7 @@ type Modal =
   | "import"
   | "video"
   | { replace: SceneTrack }
-  | { audio: AudioKind; initialClip?: string }
+  | { audio: AudioKind; initialClip?: string; groupId?: string }
   | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
 const noScreen = () => () => {};
@@ -381,14 +382,21 @@ export function ScenesPanel({
     />
   );
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
-  function chooseTrack(track: SceneTrack) {
+  function chooseTrack(track: SceneTrack, groupId?: string) {
     if (!trackEditing || pending || editor.loading) return;
     if (typeof modal === "object" && "replace" in modal) {
       if (!scene.tracks?.includes(modal.replace)) return;
       patch(withTrack(scene, track));
     } else {
       if (!canAddTrack || (track.video && !canAddVideo)) return;
-      patch(appendTrack(scene, track));
+      if (!track.video && scene.audioGroups?.length) {
+        if (
+          !groupId ||
+          !scene.audioGroups.some((group) => group.id === groupId)
+        )
+          return;
+        patch(addToGroup(scene, track, groupId));
+      } else patch(appendTrack(scene, track));
     }
     setModal(undefined);
     if (track.video) {
@@ -575,7 +583,9 @@ export function ScenesPanel({
                 replace={replaceTrack}
                 add={chooseTrack}
                 open={(s) => void open(s)}
-                media={(audio, initialClip) => setModal({ audio, initialClip })}
+                media={(audio, initialClip, groupId) =>
+                  setModal({ audio, initialClip, groupId })
+                }
                 editVideo={(id) => {
                   setSelected(id);
                   setInteracting(false);
@@ -1032,7 +1042,8 @@ export function ScenesPanel({
             ? {
                 video: false,
                 label: "Add " + kinds[modal.audio].toLowerCase(),
-                choose: (take) => chooseTrack(newTrack(take, modal.audio)),
+                choose: (take) =>
+                  chooseTrack(newTrack(take, modal.audio), modal.groupId),
               }
             : undefined,
         })}

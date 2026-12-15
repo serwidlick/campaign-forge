@@ -1,6 +1,6 @@
 # Scene audio and video
 
-**Local implementation complete · Physical acceptance pending · 14 December 2026 · [Scenes](scenes.md) · [Screen mode](screen-mode.md) · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+**Local implementation complete · Physical acceptance pending · 15 December 2026 · [Scenes](scenes.md) · [Screen mode](screen-mode.md) · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
 
 **Available in this checkout.** Start in [Scenes → Media](../playing-at-the-table.md#import-and-preview-media). Preparing new copies needs a local FFmpeg with libx264 and AAC. Set `CAMPAIGN_FORGE_FFMPEG` to its absolute path or put it on PATH. No executable is bundled or downloaded. [Approved playback](../playing-at-the-table.md#prepare-a-playback-copy) uses only the campaign files and LAN.
 
@@ -19,6 +19,14 @@
 Each scene owns its soundtrack, effects and video. The GM prepares the mix once and chooses where it plays with the existing **Preview → Show** controls. A campaign supplies its own files. Once imported, every scene must work over the local network with the internet disconnected.
 
 **Multiple videos.** Version 3 stores videos in track order, with later videos above earlier ones. Each has its own rectangle, fit, speed, end behaviour and optional soundtrack. A hidden video uses a track slot but sends neither picture nor sound. Editors advertise `multiVideo` before opening layouts with multiple videos. Moving playback requires every selected screen to support multiple videos and each visible clip's codec. This capability describes the player software. Hardware limits still need testing on physical TVs.
+
+### Independent audio groups
+
+[Scene version 4](../playing-at-the-table.md#independent-audio-groups) adds named playlists, simultaneous tracks and cue buttons under the existing 16-track limit. Only opting into groups upgrades a layout. Each audio track refers to its group by ID. Video sound stays attached to its picture. Editors and receivers advertise `audioGroups` support separately.
+
+The [host scheduler](../../src-tauri/src/table/server/screen/playback/groups.rs) assigns playlist slots before speaker routing. Muted and unrouted recordings keep their slots. Local playheads let the GM skip or pause music without disturbing a movie or active cue. Shuffle and varied pauses use one sequence for all speakers. The [receiver](../../src-tauri/web/screen-playback.js) lowers music only where a cue is audible. Group names, encounter data and recording paths stay off the public playback manifest.
+
+The [host tests](../../src-tauri/src/table/server/live/tests/screens/playback/groups.rs) cover speaker routing, scene transitions and public turn changes. The [browser walkthrough](../../tests/browser/screen-playback.mjs) exercises real decoders for simultaneous music, dialogue, looping ambience and video. Physical TV and speaker checks remain open.
 
 ## A session at the Lantern Inn
 

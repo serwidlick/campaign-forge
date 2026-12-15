@@ -1570,6 +1570,59 @@ async function checkNowPlaying({ page, open, button }) {
   assert.equal(jump.playback.op, "seek");
   assert.equal(jump.playback.value, 3600);
   await button("Close", panel).click();
+  await open(390, "media&mix&audioGroups");
+  await button("Now playing").click();
+  const queue = panel.getByLabel("Music playlist track");
+  assert.equal(await queue.inputValue(), "theme");
+  assert.ok(await queue.isEnabled(), "Films must not disable group seeking");
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  const checkControl = async (label, op, id, value) => {
+    await button(label, panel).click();
+    const { playback } = await command();
+    assert.equal(playback.op, op);
+    assert.equal(playback.trackId, id);
+    if (value != null) assert.equal(playback.value ?? playback.muted, value);
+  };
+  await checkControl("Next track in Music", "groupSeek", "songs", 3200);
+  await checkControl("Pause Weather", "groupPause", "bed", true);
+  await checkControl("Mute Light rain", "mute", "rain", true);
+  await checkControl("Stop Door creak", "stopCue", "creak");
+  await checkControl(/Door creak.*Alt\+1/, "trigger", "creak");
+  assert.equal(await panel.getByText("Group levels").count(), 0);
+  const volume = panel
+    .getByRole("region", { name: "Music", exact: true })
+    .getByLabel("Volume");
+  await volume.press("ArrowLeft");
+  assert.equal((await command()).playback.op, "group");
+  assert.equal((await command()).playback.trackId, "songs");
+  // Rain is muted on Screen 1 only. The group action must identify the
+  // difference and apply the same mute to both speakers.
+  await selection.selectOption({ label: "The inn · Screens 1, 2" });
+  const muteAll = "Mute Light rain on all selected screens";
+  const mixedRain = button(muteAll, panel);
+  assert.equal(await mixedRain.getAttribute("aria-pressed"), "mixed");
+  assert.match(await mixedRain.innerText(), /Mixed · Mute all/);
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await checkControl(muteAll, "mute", "rain", true);
+  assert.equal((await command()).target, 0);
+  assert.equal(
+    await button("Unmute Light rain", panel).getAttribute("aria-pressed"),
+    "false",
+  );
+  await checkControl("Unmute Light rain", "mute", "rain", false);
+  assert.equal(
+    await button("Mute Light rain", panel).getAttribute("aria-pressed"),
+    "true",
+  );
+  // One recording is reused in two groups. Identify both controls even
+  // when the group headings are outside the visible area.
+  await panel.getByText(/Individual channels/).click();
+  for (const name of ["Music · Light rain", "Weather · Light rain"]) {
+    const channel = panel.getByRole("region", { name, exact: true });
+    await channel.getByText(name, { exact: true }).waitFor();
+    assert.ok(await channel.getByLabel("Level").isEnabled());
+  }
+  await button("Close", panel).click();
   await open(1280, "media&mix&idle");
   await button("Now playing").click();
   const safeFocus = () =>

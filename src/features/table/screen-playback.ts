@@ -1,6 +1,18 @@
 import { errorMessage } from "@/lib/tauri";
-import type { PlaybackControl, ScreenStatus, ScreenSummary } from "@/lib/types";
+import type {
+  Playback,
+  PlaybackControl,
+  PlaybackGroup,
+  ScreenStatus,
+  ScreenSummary,
+} from "@/lib/types";
 import { watchdog, type ScreenSession } from "./screen-session";
+
+export function playlistPosition(mix: Playback, group?: PlaybackGroup) {
+  const { positionMs, playlistDurationMs: duration } = group ?? mix;
+  const repeat = group ? group.repeat : mix.repeatPlaylist;
+  return repeat && duration ? positionMs % duration : positionMs;
+}
 
 export function createPlaybackControls({
   state,

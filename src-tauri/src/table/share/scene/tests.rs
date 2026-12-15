@@ -48,6 +48,7 @@ fn layout(items: Vec<SceneItem>) -> Scene {
         still: false,
         tracks: vec![],
         audio_mode: None,
+        audio_groups: vec![],
         master: None,
         crossfade_ms: None,
         version: 1,

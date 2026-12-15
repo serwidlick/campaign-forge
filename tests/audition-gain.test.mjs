@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { trackPosition } from "../src-tauri/web/screen-playback.js";
+import { gapSchedule } from "../src-tauri/web/playback-gain.js";
 import { loadModule } from "./load-module.mjs";
 
 const { auditionGain } = await loadModule(
   "/src/features/scenes/audio/audition.ts",
+);
+const { auditionMix } = await loadModule(
+  "/src/features/scenes/audio/audition-plan.ts",
 );
 
 // Input positions are decoded media time. The receiver starts from transport
@@ -103,6 +107,7 @@ async function privateMixer(t) {
   globalThis.Audio = class {
     currentTime = 0;
     loop = false;
+    paused = true;
     starts = [];
     constructor() {
       players.push(this);
@@ -112,6 +117,7 @@ async function privateMixer(t) {
       this.ondurationchange?.();
     }
     async play() {
+      this.paused = false;
       this.starts.push(this.currentTime);
     }
     get ended() {
@@ -119,9 +125,12 @@ async function privateMixer(t) {
     }
     end() {
       this.currentTime = this.loop ? 0 : this.duration;
+      this.paused = !this.loop;
       if (!this.loop) this.onended();
     }
-    pause() {}
+    pause() {
+      this.paused = true;
+    }
     removeAttribute() {}
     load() {}
   };
@@ -154,27 +163,42 @@ async function privateMixer(t) {
     approved: true,
   };
   const clip = { id: "clip", status: "ready", cuts: [cut] };
+  function playMix(mix, settings, soloId) {
+    const finish = t.mock.fn();
+    const tracks = settings.map((options, i) => ({
+      id: String(i),
+      clipId: clip.id,
+      cutId: cut.id,
+      delayMs: 0,
+      level: 1,
+      pan: 0,
+      fadeInMs: 10000,
+      ...options,
+    }));
+    const scene = { tracks, ...mix };
+    const preview = audition(
+      "gm",
+      auditionMix(scene, soloId),
+      { clips: [clip] },
+      !!soloId,
+      finish,
+    );
+    return {
+      players: players.splice(0),
+      finish,
+      stop: preview.stop,
+      change: (patch) =>
+        preview.mix(auditionMix({ ...scene, ...patch }, soloId)),
+    };
+  }
   return {
     tick: (ms) => t.mock.timers.tick(ms),
-    play(...settings) {
-      const finish = t.mock.fn();
-      const tracks = settings.map((options, i) => ({
-        id: String(i),
-        clipId: clip.id,
-        cutId: cut.id,
-        delayMs: 0,
-        level: 1,
-        pan: 0,
-        fadeInMs: 10000,
-        ...options,
-      }));
-      const scene = {
-        tracks,
-        audioMode: tracks.length > 1 ? "playlist" : "together",
-      };
-      const preview = audition("gm", scene, { clips: [clip] }, false, finish);
-      return { players: players.splice(0), finish, stop: preview.stop };
-    },
+    playMix,
+    play: (...settings) =>
+      playMix(
+        { audioMode: settings.length > 1 ? "playlist" : "together" },
+        settings,
+      ),
   };
 }
 
@@ -269,4 +293,230 @@ test("a short playlist entry keeps its silent tail before the next track's delay
   tick(1);
   assert.deepEqual(second.starts, [0]);
   stop();
+});
+
+test("independent auditions preserve loops, manual cues and per-group levels", async (t) => {
+  const { playMix, tick } = await privateMixer(t);
+  const music = { id: "music", mode: "playlist", repeat: true, level: 0.5 };
+  const sound = { id: "rain", mode: "together", level: 0.3 };
+  const cues = { id: "lines", mode: "cues" };
+  const audioGroups = [music, sound, cues];
+  const tracks = [
+    { kind: "music", groupId: music.id, level: 0.8, loop: true },
+    { kind: "effect", groupId: sound.id, manual: true, loop: true },
+    { kind: "dialogue", groupId: cues.id, manual: false, loop: true },
+    { kind: "ambience", groupId: music.id, delayMs: 140, loop: true },
+  ];
+  const { players, change, finish, stop } = playMix(
+    { audioGroups, master: 0.5 },
+    tracks,
+  );
+  assert.equal(players.length, 3, "one-shot dialogue is not automatic");
+  const [first, rain, next] = players;
+  for (const player of players) player.metadata(10);
+  assert.deepEqual(
+    players.map((a) => a.starts),
+    [[0], [0], []],
+  );
+  assert.deepEqual(
+    players.map((a) => a.loop),
+    [false, true, false],
+  );
+  first.currentTime = rain.currentTime = 5;
+  tick(32);
+  assert.equal(first.volume, 0.1);
+  assert.equal(rain.volume, 0.075);
+  change({ audioGroups: [{ ...music, level: 1 }, sound, cues] });
+  assert.equal(first.volume, 0.2);
+  assert.equal(rain.volume, 0.075);
+  first.end();
+  tick(139);
+  assert.deepEqual(next.starts, []);
+  tick(1);
+  assert.deepEqual(next.starts, [0]);
+  next.end();
+  assert.deepEqual(first.starts, [0, 0]);
+  assert.deepEqual(rain.starts, [0]);
+  assert.equal(finish.mock.callCount(), 0);
+  stop();
+  const solo = playMix({ audioGroups }, tracks, "2");
+  assert.equal(solo.players.length, 1);
+  solo.players[0].metadata(10);
+  assert.equal(solo.players[0].loop, false);
+  solo.players[0].end();
+  assert.equal(solo.finish.mock.callCount(), 1);
+  assert.ok(
+    tracks.every((t) => t.loop),
+    "audition preserves authored defaults",
+  );
+});
+
+test("two private playlists advance and finish independently with one shuffle per audition", async (t) => {
+  const { playMix } = await privateMixer(t);
+  const rng = t.mock.method(Math, "random", () => 0);
+  const audioGroups = [
+    { id: "a", mode: "playlist", shuffle: true },
+    { id: "b", mode: "playlist" },
+  ];
+  const tracks = ["a", "b", "a", "b"].map((groupId) => ({ groupId }));
+  const { players, finish, change } = playMix({ audioGroups }, tracks);
+  const [a1, b1, a2, b2] = players;
+  for (const player of players) player.metadata(10);
+  assert.deepEqual(
+    players.map((a) => a.starts),
+    [[], [0], [0], []],
+  );
+  change({ master: 0.4 });
+  assert.equal(rng.mock.callCount(), 1);
+  b1.end();
+  assert.deepEqual(
+    players.map((a) => a.starts),
+    [[], [0], [0], [0]],
+  );
+  b2.end();
+  assert.equal(finish.mock.callCount(), 0);
+  a2.end();
+  assert.deepEqual(a1.starts, [0]);
+  a1.end();
+  assert.equal(finish.mock.callCount(), 1);
+});
+
+test("spaced ambience stays aligned on every speaker through silence, long seeks and group pauses", () => {
+  const track = {
+    kind: "ambience",
+    durationMs: 1000,
+    loop: true,
+    loopGapMs: [1000, 2700],
+    gapSeed: 0,
+    delayMs: 150,
+    fadeInMs: 200,
+    fadeOutMs: 400,
+  };
+  const tv = { startMs: 100, positionMs: 0, delayMs: 20 };
+  const schedule = gapSchedule(
+    track.loopGapMs,
+    track.durationMs,
+    track.gapSeed,
+  );
+  const gaps = Array.from({ length: 32 }, (_, i) => schedule.after(i));
+  assert.ok(gaps.every((gap) => gap >= 1000 && gap <= 2700));
+  assert.ok(new Set(gaps).size > 1);
+  assert.equal(schedule.after(32), gaps[0]);
+  const cycle = gaps.reduce((sum, gap) => sum + 1000 + gap, 0);
+  const first = 100 + 150 + 20;
+  const second = 1000 + gaps[0];
+  for (const pass of [first, first + cycle * 450]) {
+    const at = (time) => trackPosition(tv, track, pass + time);
+    assert.equal(at(0).gain, 0);
+    assert.equal(at(100).gain, 0.5);
+    assert.equal(at(800).gain, 0.5);
+    for (const offset of [1000, second - 1]) {
+      const gap = at(offset);
+      assert.ok(gap.waiting && !gap.playing && !gap.finished);
+      assert.equal(gap.at, 0);
+      assert.equal(gap.gain, 0);
+    }
+    assert.ok(at(second).playing);
+    assert.equal(at(second).gain, 0);
+    assert.equal(at(second + 100).gain, 0.5);
+    assert.deepEqual(
+      at(second + 100),
+      trackPosition({ ...tv, delayMs: 120 }, { ...track }, pass + second + 200),
+    );
+  }
+  const held = {
+    ...track,
+    groupPositionMs: second + 150 + 20 - 1,
+    groupPaused: true,
+  };
+  assert.equal(trackPosition(tv, held, 99999).gain, 0);
+  const resumed = {
+    ...held,
+    groupPaused: false,
+    groupFromMs: 99999 - tv.startMs,
+  };
+  assert.equal(trackPosition(tv, resumed, 99999).waiting, true);
+  assert.equal(trackPosition(tv, resumed, 100000).playing, true);
+  assert.equal(trackPosition(tv, resumed, 100100).gain, 0.5);
+});
+
+test("private effect loops wait for the authored tail and gap, reset fades, and cancel on stop", async (t) => {
+  const { playMix, tick } = await privateMixer(t);
+  const audioGroups = [{ id: "other", mode: "together" }];
+  const loopGapMs = [1000, 2500];
+  const gap = gapSchedule(loopGapMs, 10000, 0).after(0);
+  t.mock.method(Math, "random", () => 0);
+  const {
+    players: [sound, rain],
+    stop,
+  } = playMix({ audioGroups }, [
+    {
+      groupId: "other",
+      kind: "effect",
+      loop: true,
+      loopGapMs,
+      fadeInMs: 1000,
+      fadeOutMs: 2000,
+    },
+    { groupId: "other", kind: "ambience", loop: true },
+  ]);
+  sound.metadata(9.5);
+  rain.metadata(10);
+  assert.equal(sound.loop, false);
+  assert.equal(rain.loop, true);
+  sound.currentTime = 9;
+  tick(32);
+  assert.equal(sound.volume, 0.5);
+  sound.end();
+  tick(500 + gap - 1);
+  assert.deepEqual(sound.starts, [0]);
+  assert.equal(sound.volume, 0);
+  tick(1);
+  assert.deepEqual(sound.starts, [0, 0]);
+  sound.currentTime = 0.4;
+  tick(32);
+  assert.equal(sound.volume, 0.4);
+  assert.deepEqual(rain.starts, [0]);
+  sound.end();
+  stop();
+  tick(3200);
+  assert.deepEqual(sound.starts, [0, 0]);
+});
+
+test("only automatic Show cues join the private mix and duck while playing", async (t) => {
+  const { playMix, tick } = await privateMixer(t);
+  const audioGroups = [
+    { id: "music", mode: "together" },
+    { id: "cues", mode: "cues", duckMusic: true },
+  ];
+  const tracks = [
+    { groupId: "music", kind: "music", loop: true, fadeInMs: 0 },
+    {
+      groupId: "cues",
+      kind: "dialogue",
+      manual: true,
+      loop: true,
+      cueEvent: "show",
+      delayMs: 200,
+      fadeInMs: 0,
+    },
+    { groupId: "cues", kind: "dialogue", cueEvent: "turn" },
+  ];
+  const { players, stop } = playMix({ audioGroups }, tracks);
+  assert.equal(players.length, 2);
+  const [music, line] = players;
+  line.metadata(10);
+  tick(192);
+  assert.equal(music.volume, 1);
+  tick(32);
+  assert.equal(music.volume, 0.22);
+  assert.equal(line.volume, 1);
+  assert.equal(line.loop, false);
+  line.end();
+  tick(32);
+  assert.equal(music.volume, 1);
+  stop();
+  const solo = playMix({ audioGroups }, tracks, "2");
+  assert.deepEqual(solo.players[0].starts, [0]);
+  solo.stop();
 });

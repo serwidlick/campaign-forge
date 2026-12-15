@@ -649,6 +649,116 @@ async function checkVideo() {
   await page.evaluate(() => receiver.dispose());
 }
 
+// Independently seek and pause music while an ambience loop, a film and a
+// one-shot all advance. Observe the actual audio graph, including ducking.
+async function exerciseAudioGroups() {
+  await page.evaluate(() => {
+    const [song, rain] = nextProgram.tracks;
+    const playlistMs = song.durationMs * 2;
+    window.grouped = {
+      ...nextProgram,
+      id: "groups",
+      startMs: 0,
+      volume: 1,
+      tracks: [
+        { ...song, playlistMs },
+        { ...song, playlistMs, id: "nextSong", delayMs: song.durationMs },
+        { ...rain, kind: "effect", loop: true },
+        {
+          ...song,
+          id: "line",
+          kind: "dialogue",
+          manual: true,
+          duckMusic: true,
+        },
+        filmTrack,
+      ],
+    };
+    const createGain = AudioContext.prototype.createGain;
+    window.groupGains = [];
+    AudioContext.prototype.createGain = function () {
+      const node = createGain.call(this);
+      groupGains.push(node.gain);
+      return node;
+    };
+    try {
+      sync(null, grouped);
+    } finally {
+      AudioContext.prototype.createGain = createGain;
+    }
+    window.band = players.slice(-5);
+  });
+  await page.waitForFunction(
+    () => receiver.report().pending?.status === "ready",
+  );
+  await page.evaluate(async () => {
+    grouped = { ...grouped, seq: 2, startMs: Date.now() };
+    sync(grouped, null);
+    await paint();
+  });
+  await page.waitForFunction(
+    () =>
+      groupGains[0].value > 0.45 &&
+      !band[0].paused &&
+      !band[2].paused &&
+      !band[4].paused,
+  );
+  await page.evaluate(() => {
+    grouped.tracks[3].triggerMs = Date.now() + 120;
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[3].currentTime > 0.15 && groupGains[0].value < 0.15,
+  );
+  await page.evaluate(() => {
+    window.beforeSkip = band.slice(2).map((player) => player.currentTime);
+    const groupFromMs = Date.now() - grouped.startMs + 180;
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupFromMs = groupFromMs;
+      track.groupPositionMs = track.durationMs;
+    }
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () =>
+      band[0].paused &&
+      !band[1].paused &&
+      band[1].currentTime > 0.1 &&
+      groupGains[1].value > 0.08 &&
+      groupGains[1].value < 0.15 &&
+      band
+        .slice(2)
+        .every((p, i) => !p.paused && p.currentTime > beforeSkip[i] + 0.2),
+  );
+  await page.evaluate(() => {
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupPaused = true;
+      track.groupPositionMs += Date.now() - grouped.startMs - track.groupFromMs;
+    }
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[1].paused && band.slice(2).every((p) => !p.paused),
+  );
+  await page.evaluate(() => {
+    const groupFromMs = Date.now() - grouped.startMs + 120;
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupPaused = false;
+      track.groupFromMs = groupFromMs;
+    }
+    grouped.tracks[3].triggerMs = null;
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[3].paused && !band[1].paused && groupGains[1].value > 0.45,
+  );
+  await page.evaluate(() => sync(null, null));
+}
+
 try {
   await page.goto("http://127.0.0.1/");
   await page.evaluate(
@@ -759,6 +869,7 @@ try {
   assert.ok(caps?.audio && caps.video, "Requires H.264 + AAC MSE");
   assert.equal(caps.multiVideo, true);
   assert.equal(caps.audioPlaylist, true);
+  assert.equal(caps.audioGroups, true);
   assert.equal(caps.avcMain31, true, "Requires H.264 Main level 3.1");
   await page.evaluate(() => sync(null, program));
   await page.waitForFunction(
@@ -1142,6 +1253,7 @@ try {
     "Skipping over a finished entry must not download its tail",
   );
   await page.evaluate(() => sync(null, null));
+  await exerciseAudioGroups();
   // A loop spanning several keyframes must never evict the start as it
   // approaches the wrap, or download pictures past its exclusive end.
   await page.evaluate(async () => {

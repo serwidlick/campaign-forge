@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 
 pub(super) struct Picture {
+    pub active_turn: Option<usize>,
     pub thumbnail: String,
     pub motion_frame: bool,
     pub whole_body: bool,
@@ -157,6 +158,7 @@ impl Picture {
         Ok((
             Self {
                 scene: scene.clone(),
+                active_turn: output.active_turn,
                 motion_frame,
                 geometry: output.geometry,
                 whole_body: output.whole_body,
@@ -194,7 +196,7 @@ fn same_layout(disk: &mut Scene, displayed: &Scene) -> bool {
 
     disk.still = displayed.still;
     disk.revision.clone_from(&displayed.revision);
-    if disk.version == 3 {
+    if disk.version >= 3 {
         align_default(
             &mut disk.audio_mode,
             displayed.audio_mode,

@@ -1,10 +1,12 @@
 import type { Playback } from "@/lib/types";
+import { stepAudioTrack } from "./audio/track-order";
 
 import {
   clipById,
   cutById,
   itemId,
   videoTracks,
+  type AudioGroup,
   type Clip,
   type Cut,
   type Library,
@@ -203,10 +205,12 @@ export function withTrack(scene: Scene, track: SceneTrack) {
 
 // A soundtrack follows its video. Manual cues and effects stay on the
 // soundboard. Muting a channel doesn't move the rest of the playlist.
+function inPlaylist(t: SceneTrack) {
+  return !t.video && t.kind !== "effect" && !t.manual;
+}
+
 export function playlistTracks(scene: Scene) {
-  return (scene.tracks ?? []).filter(
-    (t) => !t.video && t.kind !== "effect" && !t.manual,
-  );
+  return (scene.tracks ?? []).filter(inPlaylist);
 }
 
 export function activePlaylist(scene: Scene) {
@@ -221,16 +225,7 @@ export function movePlaylistTrack(
   trackId: string,
   direction: -1 | 1,
 ): Partial<Scene> {
-  const queue = playlistTracks(scene);
-  const index = queue.findIndex((t) => t.id === trackId);
-  const current = queue[index];
-  const other = queue[index + direction];
-  if (!current || !other) return {};
-  return {
-    tracks: scene.tracks?.map((track) =>
-      track === current ? other : track === other ? current : track,
-    ),
-  };
+  return stepAudioTrack(scene, trackId, direction, inPlaylist);
 }
 
 // Leave the first video full-size. Stagger later ones in the corners so a
@@ -250,7 +245,7 @@ export function appendTrack(scene: Scene, track: SceneTrack) {
 
 type LiveMix = Pick<
   Playback,
-  "sceneId" | "revision" | "master" | "tracks" | "hasAudio"
+  "sceneId" | "revision" | "master" | "tracks" | "hasAudio" | "audioGroups"
 >;
 
 export function mixMatches(
@@ -258,13 +253,19 @@ export function mixMatches(
   disk: Scene | undefined,
   live: LiveMix,
 ) {
-  const matches = (track: Pick<SceneTrack, "id" | "clipId" | "cutId">) =>
+  const matches = (
+    track: Pick<SceneTrack, "id" | "clipId" | "cutId" | "groupId">,
+  ) =>
     scene.tracks?.some(
       (t) =>
         t.id === track.id &&
         t.clipId === track.clipId &&
-        t.cutId === track.cutId,
+        t.cutId === track.cutId &&
+        t.groupId === track.groupId,
     );
+  const matchesGroup = (group: Pick<AudioGroup, "id" | "mode">) =>
+    scene.audioGroups?.some((g) => g.id === group.id && g.mode === group.mode);
+  const routedGroups = live.audioGroups ?? [];
   return (
     !!scene.id &&
     !!scene.revision &&
@@ -278,7 +279,18 @@ export function mixMatches(
     !!disk.tracks?.length &&
     scene.tracks?.length === disk.tracks.length &&
     disk.tracks.every(matches) &&
-    live.tracks.every(matches)
+    (scene.audioGroups?.length ?? 0) === (disk.audioGroups?.length ?? 0) &&
+    (disk.audioGroups ?? []).every(matchesGroup) &&
+    live.tracks.every(
+      (track) =>
+        matches(track) &&
+        (!track.groupId || routedGroups.some((g) => g.id === track.groupId)),
+    ) &&
+    routedGroups.every(
+      (g) =>
+        matchesGroup(g) &&
+        live.tracks.some((t) => t.groupId === g.id && t.hasAudio !== false),
+    )
   );
 }
 
@@ -292,6 +304,10 @@ export function mixDefaults(
   live: LiveMix,
   channels: string[],
 ): Partial<Scene> | undefined {
+  // Group and channel IDs are unique across a saved scene. Only copy levels
+  // for explicitly selected groups, never a paused clock or live cue state.
+  const selectedGroups =
+    live.audioGroups?.filter((g) => channels.includes(g.id)) ?? [];
   if (
     live.hasAudio === false ||
     !mixMatches(scene, disk, live) ||
@@ -299,6 +315,9 @@ export function mixDefaults(
     !channels.every(
       (id) =>
         id === "master" ||
+        selectedGroups.some(
+          (g) => g.id === id && g.level >= 0 && g.level <= 1,
+        ) ||
         (live.tracks.some((t) => t.id === id && t.hasAudio !== false) &&
           !mixChannelLocked(scene, id)),
     )
@@ -306,6 +325,12 @@ export function mixDefaults(
     return;
   return {
     ...(channels.includes("master") && { master: live.master }),
+    ...(selectedGroups.length > 0 && {
+      audioGroups: scene.audioGroups?.map((g) => {
+        const group = selectedGroups.find((v) => v.id === g.id);
+        return group ? { ...g, level: group.level } : g;
+      }),
+    }),
     tracks: scene.tracks?.map((t) => {
       const track = live.tracks.find((v) => v.id === t.id);
       return track && channels.includes(t.id)

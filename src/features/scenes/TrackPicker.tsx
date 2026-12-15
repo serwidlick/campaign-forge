@@ -12,7 +12,12 @@ import {
   type Take,
 } from "./media-model";
 import type { RenderMedia } from "./MediaLibrary";
-import { searchByName, type Library, type SceneTrack } from "./model";
+import {
+  searchByName,
+  type AudioGroup,
+  type Library,
+  type SceneTrack,
+} from "./model";
 import { SceneDialog } from "./SceneDialog";
 import { choice, field } from "./scene-style";
 
@@ -129,6 +134,9 @@ function RecordingList({
 export function AvailableTracks({
   library,
   playlist,
+  groups,
+  target,
+  selectGroup,
   disabled,
   full,
   choose,
@@ -136,12 +144,23 @@ export function AvailableTracks({
 }: {
   library: Library;
   playlist: boolean;
+  groups: AudioGroup[];
+  target?: AudioGroup;
+  selectGroup: (id: string) => void;
   disabled: boolean;
   full: boolean;
   choose: (track: SceneTrack) => void;
   media: (kind: AudioKind, initialClip?: string) => void;
 }) {
-  const [kind, setKind] = useState<AudioKind>("music");
+  const [kindsByGroup, setKinds] = useState<Record<string, AudioKind>>({});
+  const key = target?.id ?? "";
+  const kind =
+    kindsByGroup[key] ??
+    (target?.mode === "cues"
+      ? "dialogue"
+      : target?.mode === "together"
+        ? "ambience"
+        : "music");
   const recordings = useRecordings(library, false);
   // Volume changes update the draft continuously. Keep the list stable
   // while making each click act on the latest draft.
@@ -202,14 +221,31 @@ export function AvailableTracks({
             onChange={(e) => recordings.setQuery(e.target.value)}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-ink-300">
+        <div
+          className={
+            target
+              ? "grid grid-cols-[minmax(6rem,2fr)_minmax(0,3fr)] gap-2"
+              : "flex flex-wrap items-center gap-2"
+          }
+        >
+          <label
+            className={
+              target
+                ? "grid min-w-0 gap-1 text-ink-300"
+                : "flex items-center gap-2 text-ink-300"
+            }
+          >
             <span className="shrink-0">Add as</span>
             <select
-              className="rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
+              className="min-w-0 rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
               value={kind}
               disabled={full}
-              onChange={(e) => setKind(e.target.value as AudioKind)}
+              onChange={(e) =>
+                setKinds({
+                  ...kindsByGroup,
+                  [key]: e.target.value as AudioKind,
+                })
+              }
             >
               {audioKinds.map((k) => (
                 <option key={k} value={k}>
@@ -218,7 +254,26 @@ export function AvailableTracks({
               ))}
             </select>
           </label>
-          {!full && <span className="ml-auto text-ink-300">{hint}</span>}
+          {target ? (
+            <label className="grid min-w-0 gap-1 text-ink-300">
+              Add to group
+              <select
+                className="min-w-0 truncate rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100"
+                title={target.name}
+                value={target.id}
+                disabled={full}
+                onChange={(e) => selectGroup(e.target.value)}
+              >
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            !full && <span className="ml-auto text-ink-300">{hint}</span>
+          )}
         </div>
         {full && (
           <p role="status" className="text-amber-200">

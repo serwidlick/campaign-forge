@@ -2,25 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canManageMedia } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { audition } from "./audio/audition";
-import { activePlaylist, trackCut } from "./media-model";
+import { auditionMix } from "./audio/audition-plan";
+import { trackCut } from "./media-model";
 import type { Library, Scene, SceneTrack } from "./model";
 import { onAuditionStop } from "./private-playback";
-
-function preview(scene: Scene, trackId?: string) {
-  const playlist = activePlaylist(scene);
-  return {
-    ...scene,
-    tracks: (scene.tracks ?? [])
-      .filter(
-        (t) =>
-          (trackId
-            ? t.id === trackId && !t.muted
-            : !t.manual && t.kind !== "effect") &&
-          (!t.video || (t.video.audio && !t.video.hidden)),
-      )
-      .map((t) => (playlist.includes(t) && t.loop ? { ...t, loop: false } : t)),
-  };
-}
 
 // Levels, pan and fades can update in place. Replacing a source or changing
 // its timing retires the private player, including any delayed starts.
@@ -33,13 +18,17 @@ function playbackKey(
     campaignId,
     mix.id,
     mix.audioMode ?? "together",
+    mix.audioGroups?.map((g) => [g.id, g.mode, g.repeat, g.shuffle]),
     mix.tracks?.map((t) => [
       t.id,
+      t.groupId,
       t.clipId,
       t.cutId,
       t.loop,
       t.loopStartMs,
       t.loopEndMs,
+      t.loopGapMs,
+      t.cueEvent,
       t.delayMs,
       t.video?.rate,
       trackCut(t, library)?.revision,
@@ -56,7 +45,7 @@ export function useAudition(scene: Scene, library: Library, offline = false) {
   const [error, setError] = useState("");
   const current = useRef<ReturnType<typeof audition> | undefined>(undefined);
   const mix = useMemo(
-    () => preview(scene, playing?.trackId),
+    () => auditionMix(scene, playing?.trackId),
     [scene, playing?.trackId],
   );
   if (
@@ -89,7 +78,7 @@ export function useAudition(scene: Scene, library: Library, offline = false) {
 
   function start(track?: SceneTrack) {
     if (!available) return;
-    const next = preview(scene, track?.id);
+    const next = auditionMix(scene, track?.id);
     if (!next.tracks.length || next.tracks.some((t) => !trackCut(t, library)))
       return;
     window.dispatchEvent(new Event("scene-audition"));

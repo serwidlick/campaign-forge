@@ -35,7 +35,7 @@ const {
 const { auditionScene, singleScreenRoute, playbackOptions } = await loadModule(
   "/src/features/scenes/playback-routing.ts",
 );
-const { channelLabel } = await loadModule(
+const { channelLabel, groupedChannelLabel } = await loadModule(
   "/src/features/scenes/channel-label.ts",
 );
 
@@ -84,6 +84,21 @@ test("Now playing keeps duplicate video layer numbers even for one visible copy"
     channelLabel(scene, third),
   );
   assert.equal(channelLabel({ tracks: [movie] }, movie), movie.name);
+});
+
+test("routing and defaults identify the same clip in different groups", () => {
+  const audioGroups = [
+    { id: "inn", name: "At the inn" },
+    { id: "road", name: "On the road" },
+  ];
+  for (const group of audioGroups) {
+    const track = { ...music, groupId: group.id };
+    assert.equal(
+      groupedChannelLabel({ audioGroups }, track),
+      group.name + " · " + music.name,
+    );
+  }
+  assert.equal(groupedChannelLabel({ audioGroups }, movie), movie.name);
 });
 
 test("playlist order keeps manual cues and video layers independent and undoable", () => {
@@ -169,6 +184,52 @@ test("repeat only needs playlist capability on screens receiving a playlist entr
       .unavailable.length,
     1,
   );
+});
+
+test("group routes keep gaps only in heard queues and leave video-only screens compatible", () => {
+  const intro = { ...music, id: "intro", groupId: "theme", delayMs: 300 };
+  const song = { ...music, id: "song", groupId: "theme" };
+  const unused = { ...music, id: "unused", groupId: "other" };
+  const movieAudio = { ...movie, video: { ...movie.video, audio: true } };
+  const scene = {
+    ...mixed,
+    audioGroups: [
+      { id: "theme", mode: "playlist", repeat: true },
+      { id: "other", mode: "playlist" },
+    ],
+    tracks: [intro, unused, song, movieAudio],
+  };
+  const legacy = {
+    target: 1,
+    mediaCapabilities: { audio: true, video: true, audioPlaylist: true },
+  };
+  const current = {
+    target: 2,
+    mediaCapabilities: { audio: true, video: true, audioGroups: true },
+  };
+  const route = {
+    audioTarget: 0,
+    poster: false,
+    tracks: { intro: [], unused: [], song: [2] },
+  };
+  assert.deepEqual(auditionScene(scene, route).tracks, [
+    { ...intro, muted: true },
+    song,
+    movieAudio,
+  ]);
+  assert.equal(intro.muted, false);
+  assert.deepEqual(
+    playbackOptions(scene, [legacy, current], route).unavailable,
+    [],
+  );
+  assert.ok(singleScreenRoute(scene, current));
+  assert.equal(singleScreenRoute(scene, legacy), undefined);
+  const allToLegacy = { ...route, audioTarget: 1 };
+  assert.match(
+    playbackOptions(scene, [legacy, current], allToLegacy).unavailable[0],
+    /Screen 1.*audio groups/,
+  );
+  assert.deepEqual(auditionScene(scene, allToLegacy).tracks, scene.tracks);
 });
 
 test("whole-video copies describe the streams actually copied or converted", () => {
@@ -534,4 +595,73 @@ test("mix defaults check scene, base revision, exact tracks and selected authore
     muted: true,
   });
   assert.equal(undo(edit(openDraft(mixed), patch)).scene, mixed);
+});
+
+test("saving group levels checks membership and copies only the selected live controls", () => {
+  const score = {
+    id: "score",
+    name: "Music",
+    mode: "playlist",
+    repeat: true,
+    level: 0.6,
+  };
+  const cues = { id: "cues", name: "Effects", mode: "cues" };
+  const song = { ...music, groupId: score.id };
+  const cue = { ...newTrack({ clip, cut }, "effect"), groupId: cues.id };
+  const locked = { ...movie, video: { ...movie.video, locked: true } };
+  const scene = {
+    ...mixed,
+    version: 4,
+    audioGroups: [score, cues],
+    tracks: [song, cue, locked],
+  };
+  const group = { ...score, level: 0.25, paused: true, positionMs: 10 };
+  const track = { ...song, level: 0.15, solo: true };
+  const live = {
+    sceneId: scene.id,
+    revision: scene.revision,
+    master: 0.5,
+    audioGroups: [group],
+    tracks: [track, locked],
+  };
+  const apply = (channels, patch = {}, draft = scene) =>
+    mixDefaults(draft, scene, { ...live, ...patch }, channels);
+  const patch = apply([score.id]);
+  assert.deepEqual(patch.audioGroups, [{ ...score, level: 0.25 }, cues]);
+  assert.equal(patch.tracks[0], song);
+  assert.equal(patch.master, undefined);
+  assert.equal(apply([song.id]).audioGroups, undefined);
+  const both = apply([song.id, score.id, "master"]);
+  assert.equal(both.master, 0.5);
+  assert.deepEqual(both.audioGroups, patch.audioGroups);
+  assert.deepEqual(both.tracks[0], { ...song, level: 0.15 });
+  assert.equal(undo(edit(openDraft(scene), both)).scene, scene);
+  assert.equal(apply([score.id, locked.id]), undefined);
+  assert.equal(apply([cues.id]), undefined, "unrouted group");
+  assert.equal(apply([score.id], { audioGroups: [] }), undefined);
+  assert.equal(
+    apply([score.id], { audioGroups: [{ ...group, mode: "together" }] }),
+    undefined,
+  );
+  assert.equal(
+    apply([score.id], { audioGroups: [{ ...group, level: 1.1 }] }),
+    undefined,
+  );
+  assert.equal(
+    apply([score.id], { tracks: [{ ...track, hasAudio: false }] }),
+    undefined,
+  );
+  assert.equal(
+    apply([score.id], { tracks: [{ ...track, groupId: cues.id }] }),
+    undefined,
+  );
+  const moved = {
+    ...scene,
+    tracks: [song, { ...cue, groupId: score.id }, locked],
+  };
+  assert.equal(
+    apply([score.id], {}, moved),
+    undefined,
+    "membership changed in another destination",
+  );
 });

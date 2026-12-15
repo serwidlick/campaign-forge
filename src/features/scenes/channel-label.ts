@@ -1,5 +1,6 @@
 interface Channel {
   id: string;
+  groupId?: string;
   kind: string;
   name: string;
   videoNumber?: number;
@@ -20,4 +21,15 @@ export function channelLabel(
     number = videos.findIndex((t) => t.id === track.id) + 1;
   }
   return `Video ${number} · ${track.name}`;
+}
+
+// Flat routing and defaults lists need the group context that the main
+// mixer already provides in its headings.
+export function groupedChannelLabel(
+  scene: { tracks?: Channel[]; audioGroups?: { id: string; name: string }[] },
+  track: Channel,
+) {
+  const group = scene.audioGroups?.find((g) => g.id === track.groupId);
+  const label = channelLabel(scene, track);
+  return group ? group.name + " · " + label : label;
 }

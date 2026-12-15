@@ -1,6 +1,17 @@
 import { fragmentQueue, openStream } from "./screen-media-stream.js";
-import { fadeGain } from "./playback-gain.js";
+import { fadeGain, gapSchedule } from "./playback-gain.js";
 import { videoProfiles } from "./video-profiles.js";
+
+// Receiver tracks are immutable for the lifetime of a manifest.
+const gapSchedules = new WeakMap();
+function gapPosition(track, elapsedMs) {
+  let schedule = gapSchedules.get(track);
+  if (!schedule) {
+    schedule = gapSchedule(track.loopGapMs, track.durationMs, track.gapSeed);
+    gapSchedules.set(track, schedule);
+  }
+  return schedule.position(elapsedMs);
+}
 
 // The host owns the transport timeline. Polls and picture redraws are not
 // clock ticks and do not themselves start, seek or restart a track.
@@ -11,17 +22,29 @@ export function trackPosition(program, track, now) {
   const speakerDelay = track.video ? 0 : (program.delayMs ?? 0);
   const manual = track.manual && track.triggerMs == null;
   const clock = program.paused ? program.startMs : now;
+  // An independent group has its own origin on the scene timeline. Whole
+  // scene pauses therefore freeze it, while jumping between songs leaves
+  // the other groups, video and already triggered cues untouched.
+  const sceneMs = program.positionMs + Math.max(0, clock - program.startMs);
+  const groupMs = sceneMs - (track.groupFromMs ?? 0);
+  const paused = program.paused || track.groupPaused;
   // Before a scheduled start, prime the selected position. Moving
   // backwards here can fetch the tail of the previous entry.
   const elapsed = manual
     ? 0
     : track.triggerMs != null
       ? clock - track.triggerMs
-      : program.positionMs + Math.max(0, clock - program.startMs);
+      : (track.groupPositionMs ?? 0) +
+        (track.groupPaused ? 0 : Math.max(0, groupMs));
   // Repeating playlists share a cycle, including gaps and tracks routed
   // elsewhere. Apply speaker delay once before wrapping the shared clock.
   // Negative lead-in must never wrap into the previous round.
-  const calibrated = elapsed - speakerDelay;
+  // Prime the requested slot in silence while the speaker catches up.
+  // The boundary is on the unwrapped clock so later rounds play normally.
+  const delayed = elapsed - speakerDelay;
+  const beforeSeek =
+    track.playlistSeekMs != null && delayed < track.playlistSeekMs;
+  const calibrated = beforeSeek ? track.playlistSeekMs : delayed;
   const cycle = track.playlistMs;
   const phase =
     cycle > 0 && calibrated >= cycle ? calibrated % cycle : calibrated;
@@ -29,11 +52,13 @@ export function trackPosition(program, track, now) {
   let at = Math.max(0, local * rate + (track.offsetMs ?? 0));
   const loopEnd = track.loopEndMs ?? track.durationMs;
   const loopStart = track.loopStartMs ?? 0;
-  if (track.loop && at >= loopEnd && loopStart < loopEnd)
+  const spaced = track.loop && track.loopGapMs;
+  if (spaced) at = gapPosition(track, at);
+  else if (track.loop && at >= loopEnd && loopStart < loopEnd)
     at = loopStart + ((at - loopEnd) % (loopEnd - loopStart));
   // Prime the next round at the beginning, even if this is the last
   // playlist entry routed to this particular screen.
-  const betweenRounds = cycle > 0 && at >= track.durationMs;
+  const betweenRounds = at == null || (cycle > 0 && at >= track.durationMs);
   if (betweenRounds) at = 0;
   // Loop, end actions and fades belong to the shared selection. Only the
   // decoder's seek position is limited to the samples in this track.
@@ -50,9 +75,13 @@ export function trackPosition(program, track, now) {
   at = Math.min(at, Math.max(0, limit));
   const waiting =
     !manual &&
-    !program.paused &&
-    (betweenRounds || local < 0 || now < program.startMs);
-  const playing = !program.paused && !finished && !manual && !waiting;
+    !paused &&
+    (beforeSeek ||
+      betweenRounds ||
+      local < 0 ||
+      groupMs < 0 ||
+      now < program.startMs);
+  const playing = !paused && !finished && !manual && !waiting;
   // A seek into the silent tail must not replay the final AAC packet.
   const audioEnded =
     !video &&
@@ -62,7 +91,11 @@ export function trackPosition(program, track, now) {
     position >= track.mediaEndMs;
   const gain = betweenRounds
     ? 0
-    : fadeGain(track, local, (track.durationMs - position) / rate);
+    : fadeGain(
+        track,
+        spaced ? position : local,
+        (track.durationMs - position) / rate,
+      );
   return {
     at,
     playing,
@@ -75,6 +108,23 @@ export function trackPosition(program, track, now) {
     gain,
     hidden: finished && video?.end === "blank",
   };
+}
+
+// Each speaker only lowers its music for cues audible on that destination.
+// Test the shared clock instead of scheduling a browser timer, so a pause,
+// delayed cue, mute or overlapping trigger cannot leave music attenuated.
+export function cueDucksMusic(program, now) {
+  return program.tracks.some((track) => {
+    if (
+      !track.duckMusic ||
+      track.muted ||
+      !track.level ||
+      track.triggerMs == null
+    )
+      return false;
+    const cursor = trackPosition(program, track, now);
+    return cursor.playing && !cursor.audioEnded && cursor.gain > 0;
+  });
 }
 
 function clampVolume(v) {
@@ -243,7 +293,12 @@ function createChannel(window, program, track, load, context, fail) {
         player.currentTime = at / 1000;
       }
       // Repriming a later entry should not mark the active one as buffering.
-      if (!pending && checked && track.playlistMs && cursor.waiting)
+      if (
+        !pending &&
+        checked &&
+        (track.playlistMs || track.loopGapMs) &&
+        cursor.waiting
+      )
         return "ready";
       // A MIME probe only admits a proposal. Wait for current data and
       // valid video dimensions before the host can commit the switch.
@@ -494,10 +549,21 @@ export function createPlayback(window, post) {
       const time = hostNow();
       if (time >= deck.program.startMs) deck.previous = undefined;
       const program = deck.previous ?? deck.program;
+      const duck = cueDucksMusic(program, time);
       for (const track of program.tracks) {
         const channel = deck.channels.get(track.id);
-        if (channel)
-          statuses.push(channel.tick(program, track, time, silent, gain));
+        if (channel) {
+          const lower = duck && track.kind === "music" && !track.duckMusic;
+          statuses.push(
+            channel.tick(
+              program,
+              track,
+              time,
+              silent,
+              lower ? gain * 0.22 : gain,
+            ),
+          );
+        }
       }
       if (deck.ended) return;
       deck.status = mixStatus(statuses, program, silent);
@@ -589,6 +655,7 @@ export function createPlayback(window, post) {
         ...videoCaps,
         multiVideo: true,
         audioPlaylist: true,
+        audioGroups: true,
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),
