@@ -317,6 +317,22 @@ useCampaignStore.setState({
       links: [],
       updatedAt: "rev1",
     },
+    // A second public map the first one's Harbour pin links to.
+    ...(params.has("linkMap")
+      ? [
+          {
+            id: "town",
+            name: "Harbour town",
+            shared: true,
+            type: "map",
+            image: "town.png",
+            width: 500,
+            height: 500,
+            links: [],
+            updatedAt: "rev1",
+          },
+        ]
+      : []),
     {
       id: "npc",
       name: "Guide",
@@ -403,6 +419,11 @@ window.project = async (input) => {
     return structuredClone(saved);
   }
   if (input.action === "checkLayer") {
+    // Where a live layer check falls among the screen commands.
+    (window.layerChecks ??= []).push({
+      sourceId: input.item.sourceId,
+      at: window.actions.length,
+    });
     if (window.artChanged) throw Error("This source is no longer available.");
     return { wholeBody: false };
   }
@@ -478,7 +499,10 @@ window.project = async (input) => {
           },
         ],
       },
-      navigation: { "route:0": { label: "Coast road" } },
+      navigation: {
+        "route:0": { label: "Coast road" },
+        ...(params.has("linkMap") && { "pin:0": { elementId: "town" } }),
+      },
       hiddenMarks: window.sharedAll
         ? undefined
         : {
@@ -707,8 +731,14 @@ const controller = (window.controller = createScreenController(
         };
       });
     }
-    if (cmd.action === "preview")
+    if (cmd.action === "preview") {
+      // Hold a preview to change the screens before the reply arrives.
+      if (window.holdPreview)
+        await new Promise((resolve) => {
+          window.finishPreview = resolve;
+        });
       return { ...snapshot(cmd.target), preview: frame() };
+    }
     if (cmd.action === "editLive") {
       if (window.delayEntry)
         await new Promise((resolve) => {
@@ -733,6 +763,8 @@ const controller = (window.controller = createScreenController(
         liveProof: "live",
       };
     }
+    if (cmd.action === "readLive" && window.failReadLive)
+      throw Error("Update the table host to read the live picture.");
     if (cmd.action === "readLive")
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
@@ -743,6 +775,18 @@ const controller = (window.controller = createScreenController(
           ? s
           : {
               ...s,
+              // A shown scene takes over the mix of the screens it reaches.
+              ...(params.has("mix") &&
+                cmd.action === "show" &&
+                s.playback && {
+                  playback: {
+                    ...s.playback,
+                    id: "play-" + current.id,
+                    sceneId: current.id,
+                    name: current.name,
+                    revision: current.revision,
+                  },
+                }),
               display: blank ? "blank" : "showing",
               revision: s.revision + 1,
               title: blank ? null : current.name,
@@ -762,6 +806,24 @@ const controller = (window.controller = createScreenController(
   },
   async () => true,
 ));
+// The scene each screen's mix belongs to, as the host would report it.
+window.setPlaying = (sceneId, ids = {}, poll = true) => {
+  seats = seats.map((s) =>
+    s.playback
+      ? {
+          ...s,
+          playback: {
+            ...s.playback,
+            sceneId,
+            name: scenes.find((x) => x.id === sceneId)?.name ?? "The inn",
+            ...(ids[s.target] && { id: ids[s.target] }),
+          },
+        }
+      : s,
+  );
+  // Without a poll, the next reply carries the change.
+  if (poll) return controller.poll();
+};
 window.refreshPicture = () => {
   seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
   return controller.poll();

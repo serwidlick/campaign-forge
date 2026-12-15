@@ -11,7 +11,8 @@ import {
 /**
  * The play order beside Now playing. With Scenes open it is Run session's
  * own queue; otherwise the saved scenes are read once for this dialog, in
- * the play order. Choosing a cue only stages it in Run session.
+ * the play order. Showing a cue is `useShowCue`; `openInScenes` is the
+ * fallback that stages a cue privately in Run session instead.
  */
 export function usePlayOrder({
   playingSceneId,
@@ -28,7 +29,8 @@ export function usePlayOrder({
   const mounted = useRunSessionStore((s) => s.mounted);
   const shared = useRunSessionStore((s) => s.queue);
   const playlistName = useRunSessionStore((s) => s.playlistName);
-  const staged = useRunSessionStore((s) => s.staged);
+  // Run session's place, or the cue last shown from Now playing.
+  const occurrence = useRunSessionStore((s) => s.occurrence);
   const [read, setRead] = useState<{ scenes: Library["scenes"] } | string>();
   const reading = !mounted && !!campaignId && !!openScenes;
   useEffect(() => {
@@ -48,14 +50,14 @@ export function usePlayOrder({
       ? cueList(read.scenes, undefined, elements)
       : undefined;
   const error = !mounted && typeof read === "string" ? read : undefined;
-  // The staged occurrence settles a scene that appears twice.
-  const stagedAt = queue?.findIndex((e) => e.cue.id === staged) ?? -1;
+  // That occurrence settles a scene that appears twice.
+  const placed = queue?.findIndex((e) => e.cue.id === occurrence) ?? -1;
   const position = !playingSceneId
     ? -1
-    : stagedAt >= 0 && queue![stagedAt]!.cue.sceneId === playingSceneId
-      ? stagedAt
+    : placed >= 0 && queue![placed]!.cue.sceneId === playingSceneId
+      ? placed
       : (queue?.findIndex((e) => e.cue.sceneId === playingSceneId) ?? -1);
-  function choose(entry: QueueEntry) {
+  function openInScenes(entry: QueueEntry) {
     if (entry.missing) return;
     const request = {
       cueId: entry.cue.id,
@@ -73,10 +75,9 @@ export function usePlayOrder({
   return {
     queue: mounted || openScenes ? queue : undefined,
     playlistName: mounted ? playlistName : undefined,
-    staged: mounted ? staged : undefined,
     position,
     error,
-    choose,
+    openInScenes,
   };
 }
 

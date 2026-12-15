@@ -14,6 +14,7 @@ import {
   type PlaybackSession,
 } from "./use-playback";
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
+import { screenNames, useShowCue } from "./use-show-cue";
 
 function SceneChoice({ live }: { live: SceneTarget }) {
   const { scenes, blocked, sending } = live.playback;
@@ -41,17 +42,6 @@ function SceneChoice({ live }: { live: SceneTarget }) {
   );
 }
 
-/** "On Screen 1", "On Screen 1 and 2", "On Screen 1, 2 and 3". */
-function onScreens(targets: number[]) {
-  const names = targets.map(String);
-  return (
-    "On Screen " +
-    (names.length < 2
-      ? names.join("")
-      : names.slice(0, -1).join(", ") + " and " + names.at(-1))
-  );
-}
-
 /** Now playing: the scene, its volumes and cues, and every screen. */
 export function NowPlayingDialog({
   playback,
@@ -64,8 +54,9 @@ export function NowPlayingDialog({
   openScenes?: () => Promise<boolean>;
 }) {
   const live = useSceneTarget(playback);
+  const cue = useShowCue(live);
   const order = usePlayOrder({
-    playingSceneId: live.target?.group[0]!.playback!.sceneId,
+    playingSceneId: cue.sceneId,
     openScenes,
     close,
   });
@@ -87,8 +78,40 @@ export function NowPlayingDialog({
   if (!status) return null;
   const { target } = live;
   const playing = target?.group[0]!.playback;
+  // Scenes, on the scene the screens show: staged through Run session when
+  // it is in the play order, otherwise Scenes as it is.
+  const entry = order.queue?.find(
+    (e) => e.cue.sceneId === cue.sceneId && !e.missing,
+  );
+  const openScene = entry
+    ? () => order.openInScenes(entry)
+    : openScenes
+      ? () => {
+          close();
+          void openScenes();
+        }
+      : order.queue
+        ? close
+        : undefined;
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
+  // A scene without audio or video has no playback. Show it all the same,
+  // by the name its screens report and the saved scene's picture.
+  const shown = cue.silent
+    ? (status.screens ?? []).filter((s) => cue.targets!.includes(s.target))
+    : [];
+  const saved = order.queue?.find((e) => e.cue.sceneId === cue.sceneId)?.scene;
+  const still = shown.length
+    ? {
+        sceneId: cue.sceneId!,
+        name: saved?.name ?? shown[0]!.title ?? "Scene",
+        // A live copy on a screen is not the saved picture.
+        revision: shown.some((s) => s.variant) ? undefined : saved?.revision,
+      }
+    : undefined;
+  const onScreens = target
+    ? target.group.map((s) => s.target)
+    : still && cue.targets;
   return (
     <SceneDialog
       title="Now playing"
@@ -103,7 +126,7 @@ export function NowPlayingDialog({
       lead={
         <PlayOrderNav
           order={order}
-          playing={!!playing}
+          cue={cue}
           disabled={playback.blocked || playback.sending}
         />
       }
@@ -114,9 +137,9 @@ export function NowPlayingDialog({
               {notice}
             </p>
           ) : (
-            target && (
+            onScreens && (
               <p className="text-xs text-emerald-300">
-                {onScreens(target.group.map((s) => s.target))}
+                {"On " + screenNames(onScreens)}
               </p>
             )
           )}
@@ -137,6 +160,7 @@ export function NowPlayingDialog({
           <div className="hidden min-h-0 @min-[58rem]/now:grid">
             <PlayOrderRail
               order={order}
+              cue={cue}
               disabled={playback.blocked || playback.sending}
             />
           </div>
@@ -145,6 +169,41 @@ export function NowPlayingDialog({
               <p role="alert" className="text-red-300">
                 {error}
               </p>
+            )}
+            {cue.refused && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
+              >
+                <p className="min-w-0 flex-1 basis-60">{cue.refused.reason}</p>
+                {cue.refused.confirm && (
+                  <>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={() => void cue.show(cue.refused!.entry, true)}
+                    >
+                      Show anyway
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={cue.dismiss}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                {order.queue && (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                    onClick={() => order.openInScenes(cue.refused!.entry)}
+                  >
+                    Open in Scenes
+                  </button>
+                )}
+              </div>
             )}
             {order.error && (
               <p className="text-xs text-amber-200">
@@ -170,8 +229,30 @@ export function NowPlayingDialog({
                   sceneId={playing.sceneId}
                   revision={playing.revision}
                   name={playing.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
                 />
                 <SceneMix live={live} />
+              </>
+            ) : still ? (
+              <>
+                <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
+                  {still.name}
+                </h3>
+                <ScenePreview
+                  key={still.sceneId}
+                  controller={controller}
+                  sceneId={still.sceneId}
+                  revision={still.revision}
+                  name={still.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
+                />
+                <p className="text-xs text-ink-400">
+                  This scene has no audio or video to mix.
+                  {hasSpeakers &&
+                    " You can still adjust each screen’s speaker settings."}
+                </p>
               </>
             ) : (
               !choosing &&

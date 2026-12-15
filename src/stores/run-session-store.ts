@@ -19,7 +19,8 @@ interface RunSessionState {
   running: boolean;
   /** The chosen playlist id, or "" for the play order. */
   active: string;
-  /** The staged cue occurrence, as Run session chose it. */
+  /** The GM's place: the cue Run session staged, or the cue last shown
+   * from Now playing. */
   occurrence?: string;
   /** The cue Run session shows as staged, if any. */
   staged?: string;

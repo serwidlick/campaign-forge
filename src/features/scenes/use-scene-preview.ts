@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import type { createScreenController } from "@/features/table/screen-controller";
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
 import type {
+  DiskChanges,
   PagedScreenSource,
   PlaybackRouting,
   ScreenSource,
@@ -23,6 +24,26 @@ type Review = {
 const changed = {
   error: "The campaign changed. Preview this scene again before showing it.",
 };
+
+/** Whether a change on disk can alter what a preview of this scene showed. */
+export function changesPreview(changes: DiskChanges, scene: Scene) {
+  return (
+    changes.listChanged ||
+    changes.campaignChanged ||
+    scene.items.some(
+      (i) =>
+        !i.hidden &&
+        i.sourceId &&
+        (changes.elementIds.includes(i.sourceId) ||
+          // Linked names, permissions and public initiative can change
+          // even when the referring file is untouched.
+          (changes.elementIds.length > 0 &&
+            (i.kind === "handout" ||
+              i.kind === "initiative" ||
+              (i.kind === "map" && anyDetails(i.annotations))))),
+    )
+  );
+}
 
 /** A paged clue or handout can belong to many drafts. Keep the exact draft and
  * request that opened the dialog, even while waiting for the host to render. */
@@ -68,24 +89,7 @@ export function useScenePreview(
     if (!review) return;
     let active = true;
     const unlisten = storage.onFilesChanged((changes) => {
-      if (!active) return;
-      if (
-        !changes.listChanged &&
-        !changes.campaignChanged &&
-        !review.scene.items.some(
-          (i) =>
-            !i.hidden &&
-            i.sourceId &&
-            (changes.elementIds.includes(i.sourceId) ||
-              // Linked names, permissions and public initiative can change
-              // even when the referring file is untouched.
-              (changes.elementIds.length > 0 &&
-                (i.kind === "handout" ||
-                  i.kind === "initiative" ||
-                  (i.kind === "map" && anyDetails(i.annotations))))),
-        )
-      )
-        return;
+      if (!active || !changesPreview(changes, review.scene)) return;
       if (review.source) controller.dismissPreview(review.source);
       setResult(changed);
     });
