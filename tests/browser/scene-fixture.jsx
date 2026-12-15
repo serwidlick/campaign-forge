@@ -317,6 +317,22 @@ useCampaignStore.setState({
       links: [],
       updatedAt: "rev1",
     },
+    // A second public map the first one's Harbour pin links to.
+    ...(params.has("linkMap")
+      ? [
+          {
+            id: "town",
+            name: "Harbour town",
+            shared: true,
+            type: "map",
+            image: "town.png",
+            width: 500,
+            height: 500,
+            links: [],
+            updatedAt: "rev1",
+          },
+        ]
+      : []),
     {
       id: "npc",
       name: "Guide",
@@ -403,6 +419,11 @@ window.project = async (input) => {
     return structuredClone(saved);
   }
   if (input.action === "checkLayer") {
+    // Where a live layer check falls among the screen commands.
+    (window.layerChecks ??= []).push({
+      sourceId: input.item.sourceId,
+      at: window.actions.length,
+    });
     if (window.artChanged) throw Error("This source is no longer available.");
     return { wholeBody: false };
   }
@@ -478,7 +499,10 @@ window.project = async (input) => {
           },
         ],
       },
-      navigation: { "route:0": { label: "Coast road" } },
+      navigation: {
+        "route:0": { label: "Coast road" },
+        ...(params.has("linkMap") && { "pin:0": { elementId: "town" } }),
+      },
       hiddenMarks: window.sharedAll
         ? undefined
         : {
@@ -739,6 +763,8 @@ const controller = (window.controller = createScreenController(
         liveProof: "live",
       };
     }
+    if (cmd.action === "readLive" && window.failReadLive)
+      throw Error("Update the table host to read the live picture.");
     if (cmd.action === "readLive")
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {

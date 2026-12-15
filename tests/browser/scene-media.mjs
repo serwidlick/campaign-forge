@@ -1475,6 +1475,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkNowPlaying({ page, open, button });
   await checkNowPlayingLayout({ page, open, button });
   await checkPlayOrder({ page, open, button });
+  await checkLiveMap({ page, open, button });
 }
 
 async function checkVideoLayers({
@@ -2150,10 +2151,15 @@ async function checkPlayOrder({ page, open, button }) {
   const queue = page.getByRole("group", { name: "Scene queue" });
   const refusal = panel.getByRole("alert");
   const shots = process.env.CF_NOW_PLAYING_SHOTS;
-  // Everything sent except status reads, which also carry a selection.
+  // Everything sent except status reads, which also carry a selection, and
+  // the live picture reads, which change nothing.
   const sent = () =>
     page.evaluate(() =>
-      structuredClone(window.actions.filter((a) => a.action !== "status")),
+      structuredClone(
+        window.actions.filter(
+          (a) => a.action !== "status" && a.action !== "readLive",
+        ),
+      ),
     );
   const shows = async () =>
     (await sent()).filter((a) => a.action === "show").length;
@@ -2261,7 +2267,7 @@ async function checkPlayOrder({ page, open, button }) {
   assert.equal(await shows(), 3, "A changed group shows nothing");
   await playing("road", { 1: "play-road", 2: "play-road" });
   await panel.getByText("1 of 3", { exact: true }).waitFor();
-  // A live copy the GM has not saved is never replaced from here.
+  // A live copy the GM has not saved is not replaced without asking.
   await page.evaluate(() => {
     const { state } = window.controller;
     const status = structuredClone(state.getState().status);
@@ -2270,8 +2276,8 @@ async function checkPlayOrder({ page, open, button }) {
   });
   const quiet = (await sent()).length;
   await button("Next · Last ferry", panel).click();
-  await refusal.getByText(/only live copy/).waitFor();
-  assert.equal((await sent()).length, quiet, "A refusal sends nothing");
+  await refusal.getByText(/shows an unsaved live copy/).waitFor();
+  assert.equal((await sent()).length, quiet, "Asking sends nothing");
   if (shots) await page.screenshot({ path: shots + "/refused.png" });
   // Open in Scenes stages the cue privately instead.
   await button("Open in Scenes", refusal).click();
@@ -2283,7 +2289,7 @@ async function checkPlayOrder({ page, open, button }) {
     .waitFor();
   assert.equal(await shows(), 3, "Staging never presents");
   console.log(
-    "Now playing shows the play order through Scenes' preview and show, once, and refuses changed screens and live copies",
+    "Now playing shows the play order through Scenes' preview and show, once, refuses changed screens and asks before replacing a live copy",
   );
   // An unsaved draft in Scenes stays as it is; the saved scene is shown.
   const name = page.getByLabel("Scene name · GM only");
@@ -2395,4 +2401,188 @@ async function checkPlayOrder({ page, open, button }) {
   console.log(
     "Now playing on another page shows without Scenes and opens it only as the fallback",
   );
+}
+
+// A map on the Now playing preview moves on the players' screens straight
+// away, through Edit live. Opening the dialog starts nothing.
+async function checkLiveMap({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const map = panel.getByRole("button", { name: "Map · The coast" });
+  const shots = process.env.CF_NOW_PLAYING_SHOTS;
+  const sent = (names) =>
+    page.evaluate(
+      (names) =>
+        structuredClone(window.actions.filter((a) => names.includes(a.action))),
+      names,
+    );
+  const live = ["editLive", "updateLive"];
+  const drag = async (by) => {
+    const box = await map.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by, y, { steps: 4 });
+    await page.mouse.up();
+  };
+  // More frames than `count`, with nothing in flight.
+  const settled = (count) =>
+    page.waitForFunction(
+      (count) =>
+        window.actions.filter((a) => a.action === "updateLive").length >
+          count && !window.controller.state.getState().busy,
+      count,
+    );
+  const frames = async () => (await sent(["updateLive"])).length;
+  const query = "media&mix&audioGroups&liveMap&details&linkMap";
+  await open(1280, query);
+  await page.evaluate(() =>
+    window.setPlaying("road", { 1: "shared", 2: "shared" }),
+  );
+  // An older or busy host: the saved thumbnail stays.
+  await page.evaluate(() => (window.failReadLive = true));
+  await button("Now playing").click();
+  await panel.locator('img[data-source="saved"]').waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await panel.locator('img[data-source="live"]').count(), 0);
+  await button("Close", panel).click();
+  await page.evaluate(() => (window.failReadLive = false));
+  // A refusal moves nothing and says why.
+  await page.evaluate(() => {
+    const { state } = window.controller;
+    const status = structuredClone(state.getState().status);
+    for (const s of status.screens) s.liveEligibility = "poster";
+    state.setState({ status });
+  });
+  await button("Now playing").click();
+  await map.waitFor();
+  await drag(-80);
+  await panel
+    .getByRole("alert")
+    .getByText(/First frame only/)
+    .waitFor();
+  assert.deepEqual(await sent(live), [], "A refusal sends nothing");
+  if (shots) await page.screenshot({ path: shots + "/map-refused.png" });
+  await button("Close", panel).click();
+  await page.evaluate(() => window.controller.poll());
+  // Opening shows the players' picture and starts no live session.
+  await page.evaluate(() => (window.actions.length = 0));
+  await button("Now playing").click();
+  await panel.locator('img[data-source="live"]').waitFor();
+  await panel.getByText("Drag to move the map for players").waitFor();
+  assert.deepEqual(await sent(live), [], "Opening starts nothing");
+  // Only the host's public marks can be chosen; its hidden ones never arrive.
+  assert.deepEqual(
+    await map
+      .locator("[data-map-mark]")
+      .evaluateAll((marks) =>
+        [...new Set(marks.map((m) => m.dataset.mapMark))].sort(),
+      ),
+    ["pin:0", "route:0", "territory:0"],
+  );
+  if (shots) await page.screenshot({ path: shots + "/map.png" });
+  // The first drag takes the proof, then sends the moved map to both screens.
+  await drag(-80);
+  await settled(0);
+  const [entry, ...moves] = await sent(live);
+  assert.equal(entry.action, "editLive");
+  assert.equal(entry.target, 0, "Both screens showing the scene");
+  assert.ok(moves.length && moves.every((f) => f.action === "updateLive"));
+  assert.equal(moves[0].proof, "live", "The first frame uses editLive's proof");
+  const moved = moves.at(-1);
+  assert.equal(moved.target, 0);
+  assert.ok(moved.scene.items[0].view.center[0] > 0.5, "The map moved");
+  await panel
+    .getByText("Players see a moved map · not saved as a scene")
+    .waitFor();
+  await button("Open in Scenes", panel).waitFor();
+  if (shots) await page.screenshot({ path: shots + "/after-pan.png" });
+  // Zoom and Fit.
+  let count = await frames();
+  await button("Zoom in the map", panel).click();
+  await settled(count);
+  let last = (await sent(["updateLive"])).at(-1);
+  assert.equal(last.scene.items[0].view.zoom, 1.25);
+  count = await frames();
+  await button("Fit the map", panel).click();
+  await settled(count);
+  last = (await sent(["updateLive"])).at(-1);
+  assert.equal(last.scene.items[0].view, null);
+  assert.equal(await sent(["editLive"]).then((a) => a.length), 1);
+  // Following a public link: the host checks that map first.
+  await map.locator('[data-map-mark="pin:0"]').click();
+  await button("Open map · Harbour", panel).click();
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (a) => a.action === "updateLive" && a.scene.items[0].sourceId === "town",
+    ),
+  );
+  const check = await page.evaluate(() =>
+    window.layerChecks.find((c) => c.sourceId === "town"),
+  );
+  const swap = await page.evaluate(() =>
+    window.actions.findIndex(
+      (a) => a.action === "updateLive" && a.scene.items[0].sourceId === "town",
+    ),
+  );
+  assert.ok(check && check.at <= swap, "checkLayer before the new map");
+  await panel.getByRole("button", { name: "Map · Harbour town" }).waitFor();
+  await button("Back to The coast", panel).waitFor();
+  // Closing ends the session and leaves the screens as they are.
+  const before = (await sent(live)).length;
+  await button("Close", panel).click();
+  await panel.waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() => window.controller.state.getState().liveEdit),
+    null,
+  );
+  await page.waitForTimeout(400);
+  assert.equal((await sent(live)).length, before, "No revert on close");
+  console.log(
+    "Now playing moves and follows a map live from its first drag, and releases it on close",
+  );
+  // Next after a move asks before replacing the unsaved copy.
+  await button("Now playing").click();
+  await panel
+    .getByText("Players see a moved map · not saved as a scene")
+    .waitFor();
+  const shows = () => sent(["preview", "show"]);
+  const quiet = (await shows()).length;
+  await button("Next · Last ferry", panel).click();
+  const ask = panel.getByRole("alert").filter({ hasText: /unsaved live copy/ });
+  await ask
+    .getByText(/Screen 1 shows an unsaved live copy of “Hill road”/)
+    .waitFor();
+  await button("Show anyway", ask).waitFor();
+  await button("Open in Scenes", ask).waitFor();
+  if (shots) await page.screenshot({ path: shots + "/next-confirm.png" });
+  await button("Cancel", ask).click();
+  await ask.waitFor({ state: "detached" });
+  assert.equal((await shows()).length, quiet, "Cancelling sends nothing");
+  await button("Next · Last ferry", panel).click();
+  await button("Show anyway", ask).click();
+  await panel.getByText("2 of 3", { exact: true }).waitFor();
+  assert.deepEqual(
+    (await shows()).slice(quiet).map((a) => a.action),
+    ["preview", "show"],
+  );
+  await button("Close", panel).click();
+  console.log("Next after a moved map asks before replacing it");
+  // Scenes editing live: the dialog's map is view-only and sends nothing.
+  await open(1280, query);
+  await page.evaluate(() =>
+    window.setPlaying("road", { 1: "shared", 2: "shared" }),
+  );
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  const editor = (await sent(live)).length;
+  await button("Now playing").click();
+  await panel.getByText("Editing live in Scenes").waitFor();
+  assert.ok(await map.isDisabled());
+  assert.equal(await button("Zoom in the map", panel).count(), 0);
+  await map.dispatchEvent("pointerdown", { button: 0, pointerId: 1 });
+  await page.waitForTimeout(300);
+  assert.equal((await sent(live)).length, editor, "View-only sends nothing");
+  if (shots) await page.screenshot({ path: shots + "/view-only.png" });
+  await button("Close", panel).click();
+  console.log("Now playing leaves Scenes' live session alone");
 }
