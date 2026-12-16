@@ -35,7 +35,7 @@ export function createLiveEditing(
   let cancelEntry: (() => void) | undefined;
   let queued: { scene: Scene; moving: boolean } | null = null;
 
-  const tools = createLiveTools(session);
+  const { timerForUpdate, ...tools } = createLiveTools(session);
 
   // The GM must explicitly enter live editing on a confirmed screen. Merely
   // opening the same scene from the library never grants a live link.
@@ -202,8 +202,14 @@ export function createLiveEditing(
     );
     session.trackPending({ epoch, target, revision });
     state.setState({ busy: "updateLive", error: null, preview: null });
+    const countdown = timerForUpdate(
+      liveEdit.confirmed,
+      outgoing,
+      liveEdit.destination,
+    );
+    let releaseUnused: (() => void) | undefined;
     try {
-      const { liveProof, ...next } = await timer.wait(
+      const { liveProof, toolProof, ...next } = await timer.wait(
         send({
           action: "updateLive",
           epoch,
@@ -211,9 +217,11 @@ export function createLiveEditing(
           revision,
           proof: liveEdit.proof,
           scene: outgoing,
+          ...(countdown && { timer: countdown.request }),
           ...(moving && { moving: true }),
         }),
       );
+      if (toolProof) releaseUnused = countdown?.receive(next, toolProof);
       if (ticket !== session.generation) return;
       if (
         !sameTarget(next, status) ||
@@ -254,6 +262,7 @@ export function createLiveEditing(
       });
       await poll();
     } finally {
+      releaseUnused?.();
       timer.stop();
     }
   }

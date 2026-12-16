@@ -146,9 +146,104 @@ export async function checkMonitorTools({ page, open, button }) {
   );
   assert.equal((await actions()).at(-1).sample.op, "release");
   await checkMapAndToolDestinations({ page, open, button });
+  await checkMapTimer({ page, open, button });
   console.log(
     "Shared monitor pointer, ping, ink, timer, grouping and cancellation",
   );
+}
+
+async function checkMapTimer({ page, open, button }) {
+  await open(1280, "watch&liveMap&details&count=2");
+  await button("Now playing").click();
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const bar = panel.getByLabel("Live table tools");
+  const timer = panel
+    .frameLocator('iframe[title="Preview of Screen 1"]')
+    .locator("#countdown");
+  await button("Timer", bar).click();
+  await button("30 sec", panel).click();
+  await timer.waitFor();
+  const deadline = await page.evaluate(() => {
+    // Hold the monitor behind the controller receipt, then pause decoding.
+    const watch = window.watchScreen;
+    window.watchScreen = async (...args) => {
+      const reply = await watch(...args);
+      if (reply.output.revision === 9) {
+        reply.output.keepVisuals = true;
+        if (!window.finishWatch)
+          await new Promise((resolve) => (window.finishWatch = resolve));
+      }
+      return reply;
+    };
+    const read = window.watchAsset;
+    window.watchAsset = async (...args) => {
+      if (args[0].frame && args[0].revision === 9)
+        await new Promise((resolve) => (window.finishPaint = resolve));
+      return read(...args);
+    };
+    return window.controller.state.getState().activeTool.tool.until;
+  });
+  await button("Zoom in", panel).click();
+  const countdownVisible = () =>
+    timer.evaluate(
+      (node) =>
+        node.checkVisibility({ visibilityProperty: true }) &&
+        window.frameElement.checkVisibility({ visibilityProperty: true }),
+    );
+  await page.waitForFunction(() => !!window.finishWatch);
+  assert.ok(
+    await countdownVisible(),
+    "Timer remains visible before the watch arrives",
+  );
+  await page.evaluate(() => window.finishWatch());
+  await page.waitForFunction(() => !!window.finishPaint);
+  assert.ok(await countdownVisible(), "Timer remains visible during decode");
+  assert.ok(await button("Stop timer", bar).isEnabled());
+  for (const name of ["Show pointer", "Draw", "Ping"])
+    assert.ok(await button(name, bar).isDisabled());
+  await page.evaluate(() => window.finishPaint());
+  await panel.locator('[data-paint="ready"][data-revision="9"]').waitFor();
+  await timer.waitFor();
+  const map = panel.locator("[data-playing-canvas] button:enabled").first();
+  await map.waitFor();
+  const rect = await map.boundingBox();
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width / 3, rect.y + rect.height / 2, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const { status, busy } = window.controller.state.getState();
+    const monitor = document.querySelector("[data-screen-monitor]");
+    return (
+      !busy &&
+      status.revision > 9 &&
+      +monitor.dataset.revision === status.revision &&
+      monitor.dataset.paint === "ready" &&
+      window.actions.some(
+        (a) => a.mark?.kind === "timer" && a.revision === status.revision,
+      )
+    );
+  });
+  await timer.waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => window.controller.state.getState().activeTool.tool.until,
+    ),
+    deadline,
+  );
+  const actions = await page.evaluate(() => window.actions);
+  assert.ok(actions.filter((a) => a.mark).every((a) => a.target === 1));
+  assert.ok(
+    actions
+      .filter((a) => a.action === "updateLive")
+      .every((a) => a.target === 0),
+  );
+  // The same scene and audience painted by a different controller must stop it.
+  await page.evaluate(() => window.refreshPicture());
+  await button("Timer", bar).waitFor();
+  await timer.waitFor({ state: "hidden" });
 }
 
 // The map belongs to the presentation. A tool belongs to the GM's explicit

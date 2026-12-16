@@ -214,9 +214,9 @@ If the copy has sound, turn on **Include soundtrack**. Choose the audio icon bes
 
 ### Prepare and use visual cues
 
-Open **Scene → Visual cues → Add cue**. Choose **Title** for one or two lines of player text, **Focus** to ring a spot on the canvas, or **Edge** to show a coloured border with a symbol. Give the button a GM name. Only **Player text** appears in a title. Use **Place on canvas** or the position sliders to set a focus ring. Moving the map clears the ring.
+Open **Scene → Visual cues → Add cue**. Choose **Title** for one or two lines of player text, **Focus** to ring a spot on the canvas, or **Edge** to show a coloured border with a symbol. Give the button a GM name. Only **Player text** appears in a title. Use **Place on canvas** or the position sliders to set a focus ring. The ring stays at the same spot on screen as you pan or zoom.
 
-- **Map highlight** links a ring to a shared pin, route or territory. Choose the map layer and detail, then adjust the radius. Each press finds that detail again in the current map view. If the camera moves, press the button again to highlight its new position. A hidden, fogged, covered, off-screen or ambiguous detail cannot be highlighted.
+- **Map highlight** links a ring to a shared pin, route or territory. Choose the map layer and detail, then adjust the radius. The ring follows the detail as you move the map. If it leaves the view, the ring disappears and can return before the cue ends. A hidden, fogged, covered, off-screen or ambiguous detail cannot be highlighted.
 - **Image card** uses a picture approved for screens. **Portrait card** uses a portrait shared with everyone. Choose left, centre or right. Check the card with **Try here**. If you change the artwork, preview and show the scene again before using that card. Revoking a card removes it without interrupting the underlying scene.
 - **Rain**, **Mist / fog**, **Thunder** and **Waves** each have a **Strength** slider from 1% to 100%. Choose **Light** (25%), **Normal** (50%) or **Heavy** (100%) for a starting point. Adjust the slider during **Try here** to see the change. Rain gets denser, fog rolls across the scene in overlapping wisps, thunder brings darker cloud and a brighter lightning strike, and waves wash further up the picture. Each wave runs in from the bottom edge with a little spray, then drains back and leaves foam behind. Pick a colour to tint the weather. Displays with reduced motion show static effects.
 
@@ -226,7 +226,7 @@ In **Now playing**, choose the playing scene if prompted. Two independent Shows 
 
 In **Preview**, try several weather cues together behind a title or card. In **Now playing**, press a weather cue for a timed burst or choose **Keep on** to hold it until stopped. Each screen can show rain, fog, thunder and waves together. A new rain cue replaces only the previous rain. **Keep on** changes to **Off** in the same row. Press **Off** to stop that effect and its linked sound.
 
-When several weather effects are active, use the crossed-out cloud beside **Visuals** to **Stop all weather** on the selected screens. The foreground cue keeps playing. When screens differ, each stop control shows which screens it affects. Changing the picture, including moving a live map, clears the effects. A screen that loses the picture will not replay missed cues when it reconnects.
+When several weather effects are active, use the crossed-out cloud beside **Visuals** to **Stop all weather** on the selected screens. The foreground cue keeps playing. When screens differ, each stop control shows which screens it affects. Panning, zooming or resetting the map view keeps active cues, weather and linked sounds on their original timing. Switching to a different map or showing a new scene clears the effects. A screen that loses the picture will not replay missed cues when it reconnects.
 
 For a storm, keep rain and light fog on. **Thunder** briefly lights up the whole scene with each lightning strike. **Strength** controls the brightness. Turn off **Screen flash** to keep the bolt without lighting up the scene. Displays using reduced motion show a still bolt and skip the flash.
 
@@ -254,7 +254,7 @@ The monitor and private player previews use the TV’s display code for layout, 
 
 Drag any unlocked map in the preview to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
 
-Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. A map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
+Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. A map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Panning or zooming keeps a running timer on the screens you selected for it, with the same finish time. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
 
 Switching scenes in **Now playing** replaces the live view without a save prompt. To keep it, choose **Manage screens** → **Save as new scene** before switching. The pencil beside the scene title opens the saved scene privately in **Scenes**, even when it’s outside the selected playlist.
 

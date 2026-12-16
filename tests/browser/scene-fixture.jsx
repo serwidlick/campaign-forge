@@ -1131,7 +1131,10 @@ const controller = (window.controller = createScreenController(
     }
     return {
       ...snapshot(cmd.target),
-      liveProof: cmd.action === "updateLive" ? "next" : undefined,
+      liveProof:
+        cmd.action === "updateLive"
+          ? "next-" + snapshot(cmd.target).revision
+          : undefined,
     };
   },
   async () => true,

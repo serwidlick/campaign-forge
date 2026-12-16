@@ -4,8 +4,10 @@ import { createRoot } from "react-dom/client";
 import { NowPlaying } from "@/features/table/NowPlaying";
 import { createScreenController } from "@/features/table/screen-controller";
 import { setRemoteGm, table } from "@/lib/tauri";
+import { useCampaignStore } from "@/stores/campaign-store";
 
 setRemoteGm(true);
+void useCampaignStore.getState().refreshElements();
 const controller = createScreenController(table.screen, async () => true);
 createRoot(document.getElementById("board")).render(
   <NowPlaying controller={controller} />,

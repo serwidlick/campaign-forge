@@ -154,8 +154,22 @@ fn highlights_use_only_unambiguous_visible_features_and_follow_the_layer_camera(
         project(&scene, "west").unwrap()["center"],
         json!([0.75, 0.25])
     );
+    let west = cue("west");
+    scene.visual_cues = vec![west.clone()];
+    let visible = render_live(&state, &scene).unwrap();
+    assert_eq!(
+        *visible.geometry.highlights[&west.id],
+        project(&scene, "west").unwrap()
+    );
     scene.items[0].view.as_mut().unwrap().center = [0.9, 0.5];
     assert!(project(&scene, "west").is_err());
+    assert!(
+        render_live(&state, &scene)
+            .unwrap()
+            .geometry
+            .highlights
+            .is_empty()
+    );
     scene.items[0].view = None;
     scene.items[0].annotations = MapAnnotations::Selected {
         pins: false,

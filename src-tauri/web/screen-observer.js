@@ -12,6 +12,7 @@ export function observeDisplay(
   // An iframe has its own time origin. Only exchange host times across it.
   const time = () =>
     Math.floor(now?.() ?? (output?.nowMs ?? 0) + performance.now() - received);
+  const age = (host) => Math.max(0, host - (output.nowMs ?? host));
   const display = createDisplay(
     window,
     segment,
@@ -99,14 +100,18 @@ export function observeDisplay(
     status(state, display.bounds(), output);
   }
 
-  function cancel() {
-    card?.abort();
-    card = undefined;
+  function cancel(camera = false, timer = false) {
+    // Completed artwork is bound to the cue. In-flight asset requests are
+    // bound to a picture revision and need the new approval after a move.
+    if (!camera || !card?.bytes || card.seq !== output.visual?.cue?.visualSeq) {
+      card?.abort();
+      card = undefined;
+    }
     picture?.abort();
     picture = undefined;
     display.cancel();
-    marks.clear();
-    visuals.reset();
+    if (!timer) marks.clear();
+    if (!camera) visuals.reset();
   }
   function hidePicture() {
     paintedRevision = undefined;
@@ -177,13 +182,12 @@ export function observeDisplay(
     const { visual, pointer } = output;
     const host = time();
     const timestamp = performance.now();
-    const elapsed = Math.max(0, host - (output.nowMs ?? host));
     // Retain each optimistic ring's original node and expiry when the
     // authoritative sample arrives with a different transport sequence.
     const local = feedback && pointer?.sampleId !== feedback.sampleId;
     marks.receive(
       local ? feedback : pointer,
-      timestamp - (local ? 0 : elapsed),
+      timestamp - (local ? 0 : age(host)),
     );
 
     const visualSeq = visual?.cue?.visualSeq;
@@ -192,7 +196,7 @@ export function observeDisplay(
       card = undefined;
     }
     if (!visual) return visuals.clear();
-    if (!visual.cue) visuals.clearForeground();
+    if (!visual.cue && visual.hiddenFocus !== true) visuals.clearForeground();
     if (visualSeq == null)
       return visuals.receive({ ...visual, nowMs: host }, timestamp, true);
     // A large card must never hold up independent weather or pointer input.
@@ -246,11 +250,19 @@ export function observeDisplay(
       data.revision !== previous?.revision ||
       data.still !== previous?.still ||
       data.poster !== previous?.poster;
+    const camera = data.keepVisuals === true && data.revision > paintedRevision;
+    const retained = camera && visuals.retain(data.visual);
+    const timer =
+      camera && marks.retainTimer(data.pointer, received - age(time()));
     if (changed) {
-      cancel();
+      cancel(camera, timer);
       // A skipped or still-decoding snapshot cannot authorise interpolation
-      // from the older raster that is actually on screen.
-      if (!data.motion || data.motion.previous !== paintedRevision)
+      // from the older raster. Ongoing cues can still run until a direct cut.
+      if (
+        !retained &&
+        !timer &&
+        (!data.motion || data.motion.previous !== paintedRevision)
+      )
         hidePicture();
       picture = new window.AbortController();
       report();

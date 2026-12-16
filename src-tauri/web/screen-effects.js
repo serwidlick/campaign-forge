@@ -178,10 +178,16 @@ function fitVisualTitle(element) {
 }
 
 function visualRing(element, { color, center, radius }) {
+  function setCenter(point) {
+    element.style.visibility = point ? "" : "hidden";
+    if (!point) return;
+    const [x, y] = point;
+    element.style.left = x * 100 + "%";
+    element.style.top = y * 100 + "%";
+  }
+  setCenter(center);
   Object.assign(element.style, {
     position: "absolute",
-    left: center[0] * 100 + "%",
-    top: center[1] * 100 + "%",
     transform: "translate(-50%, -50%)",
     width: radius * 200 + "cqmin",
     aspectRatio: "1",
@@ -191,6 +197,7 @@ function visualRing(element, { color, center, radius }) {
       "0 0 0 0.2cqmin #000a, inset 0 0 0 0.2cqmin #000a, 0 0 2cqmin " + color,
   });
   return {
+    setCenter,
     animate() {
       element.animate(
         [1, 1.08, 1].map((scale) => ({
@@ -301,7 +308,7 @@ function mountVisual(
   });
   layer.setAttribute("data-effect", cue.kind);
   const effect = doc.createElement("span");
-  const { setStrength, measure, animate, dispose } =
+  const { setStrength, setCenter, measure, animate, dispose } =
     draw(effect, cue, { layer, image }) ?? {};
   setStrength?.(cue.strength ?? visualSettings.strength.default);
   layer.append(effect);
@@ -330,6 +337,7 @@ function mountVisual(
     dispose?.();
     layer.remove();
   };
+  if (setCenter) remove.setCenter = setCenter;
   if (setStrength)
     remove.setStrength = (strength) => {
       if (validStrength(strength)) setStrength(strength);

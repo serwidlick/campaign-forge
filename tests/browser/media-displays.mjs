@@ -36,14 +36,26 @@ async function prepareMonitor() {
   }
   const frame = page.frameLocator("[data-screen-monitor] iframe");
   const movie = frame.locator("#film video");
-  return { page, frame, movie, assets };
+  async function open() {
+    await page.goto(origin);
+    await page
+      .getByRole("button", { name: "Now playing", exact: true })
+      .click();
+    await page.locator('[data-paint="ready"]').waitFor();
+  }
+  return {
+    page,
+    frame,
+    movie,
+    assets,
+    open,
+    moveMap: (pages) => moveMap(page, frame, pages),
+  };
 }
 
 async function checkWatch(monitor, [speaker, silent]) {
   const { page, frame, movie, assets } = monitor;
-  await page.goto(origin);
-  await page.getByRole("button", { name: "Now playing", exact: true }).click();
-  await page.locator('[data-paint="ready"]').waitFor();
+  await monitor.open();
   await movie.waitFor();
   assert.deepEqual(await colour(frame), [255, 0, 0]);
   assert.ok(
@@ -88,6 +100,41 @@ async function checkWatch(monitor, [speaker, silent]) {
   await before.evaluate((v) => {
     window.monitoredMovie = v;
   });
+}
+
+// Exercise both a drag and a settled zoom through the joined GM's controls.
+// The final updateLive reply includes both TVs' paint receipts.
+async function moveMap(page, frame, pages) {
+  const zoom = page.getByRole("button", { name: "Zoom in" });
+  async function move(gesture) {
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => {
+        if (!res.url().endsWith("/api/gm/call")) return false;
+        const command = res.request().postDataJSON().args.input;
+        return command?.action === "updateLive" && !command.moving;
+      }),
+      gesture(),
+    ]);
+    if (!response.ok()) assert.fail(await response.text());
+    const { screens } = await response.json();
+    await page
+      .locator(`[data-paint="ready"][data-revision="${screens[0].revision}"]`)
+      .waitFor();
+    await zoom.waitFor();
+    return screens;
+  }
+  const map = page.getByRole("button", { name: "Map · Bay" });
+  await zoom.waitFor();
+  const { x, y, width, height } = await map.boundingBox();
+  await move(async () => {
+    await page.mouse.move(x + width * 0.9, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
+    await page.mouse.up();
+  });
+  for (const display of [...pages, frame])
+    assert.deepEqual(await colour(display), [0, 0, 255]);
+  return move(() => zoom.click());
 }
 
 // Record two short samples on the same TV and media program. Timings are
@@ -608,7 +655,7 @@ try {
       .contentWindow.monitoredMovie;
     return v.paused && !v.seeking && Math.abs(v.currentTime - 12) < 0.15;
   });
-  await monitor.page.close();
+  await monitor.page.goto("about:blank");
   console.log(
     "A joined GM followed the TV movie, map and paused seek. A pointer sweep transferred no picture bytes.",
   );
@@ -816,7 +863,7 @@ try {
   await checkLinkedVisuals(
     pages,
     scene,
-    { ...screenClient(input, 8), control },
+    { ...screenClient(input, 8), control, monitor },
     input.builtInSounds.find((clip) => clip.name === "Waves"),
   );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());
