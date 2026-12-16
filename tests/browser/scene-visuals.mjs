@@ -45,7 +45,17 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await button("Add cue").click();
   await page.getByLabel("Visual type").selectOption("title");
   await page.getByLabel("GM name").fill("Enter West Light");
+  const duration = page.getByLabel("Duration in seconds");
+  const durationBox = await duration.boundingBox();
   await page.getByLabel("Player text").fill("West Light");
+  assert.deepEqual(await duration.boundingBox(), durationBox);
+  await duration.focus();
+  const twoSeconds = button("2 s");
+  const presetBox = await twoSeconds.boundingBox();
+  await duration.fill("31");
+  assert.equal(await duration.getAttribute("aria-invalid"), "true");
+  assert.deepEqual(await twoSeconds.boundingBox(), presetBox);
+  await duration.fill("4");
   await button("Try here").click();
   await canvas.getByText("West Light", { exact: true }).waitFor();
   await button("Done").click();
@@ -190,6 +200,26 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.equal(new Set(saved.visualCues.map((c) => c.id)).size, 3);
   assert.ok(saved.visualCues[2].center.every((n) => Math.abs(n - 0.25) < 0.01));
   assert.equal((await triggers()).length, 0);
+  await open(897, "visuals&media&sounds");
+  await page
+    .getByText(/^Visual cues/)
+    .first()
+    .click();
+  await button("Add cue").click();
+  await page.getByLabel("Visual type").selectOption("thunder");
+  const sound = page.getByLabel("Play sound with this cue");
+  const trigger = page.getByRole("combobox", { name: "Trigger" });
+  await sound.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const fields = () =>
+    Promise.all([trigger.boundingBox(), sound.boundingBox()]);
+  const manual = await fields();
+  await sound.selectOption({ label: "Add Waves" });
+  assert.ok(await trigger.isDisabled());
+  assert.deepEqual(await fields(), manual);
+  await sound.selectOption("");
+  await trigger.selectOption("show");
+  assert.ok(await sound.isDisabled());
+  assert.deepEqual(await fields(), manual);
   await checkRichVisuals({ open, page, button, canvas, panel, triggers });
   await checkWeather({ open, page, button, panel, triggers });
   await open(1320, "media&mix&visuals");
@@ -473,8 +503,10 @@ async function checkRichVisuals({
   await page.evaluate(() => {
     window.artChanged = true;
   });
+  const pictureBox = await choose("Picture").boundingBox();
   await button("Try here").click();
   await page.getByText("This source is no longer available.").waitFor();
+  assert.deepEqual(await choose("Picture").boundingBox(), pictureBox);
   assert.equal(await card(canvas).count(), 0);
   await page.evaluate(() => {
     window.artChanged = false;
@@ -508,11 +540,22 @@ async function checkRichVisuals({
     window.project = async (input) => {
       if (input.action !== "visualFeatures") return project(input);
       window.project = project;
+      await new Promise((resolve) => {
+        window.continueLookup = resolve;
+      });
       throw Error("The host is rendering two pictures. Try again in a moment.");
     };
   });
+  const radius = page.getByRole("slider", { name: "Radius" });
+  const radiusBox = await radius.boundingBox();
+  assert.ok(await choose("Map detail").isDisabled());
   await choose("Map layer").selectOption({ index: 1 });
+  await page.waitForFunction(() => !!window.continueLookup);
+  await page.getByText("Finding shared details…").waitFor();
+  assert.deepEqual(await radius.boundingBox(), radiusBox);
+  await page.evaluate(() => window.continueLookup());
   await choose("Map detail").selectOption("harbour");
+  assert.deepEqual(await radius.boundingBox(), radiusBox);
   await button("Try here").click();
   await canvas.locator('[data-visual-trial="focus"] > span').waitFor();
   assert.equal(

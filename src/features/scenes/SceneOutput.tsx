@@ -181,6 +181,9 @@ function Output({
     [scene, routing],
   );
   const failure = problem || liveError || error;
+  const retrying = uncertain && !liveEdit && !offline && !failure;
+  const toolError =
+    liveEdit && state.toolError?.source === "edit" && state.toolError.message;
 
   // A slow request can blur its disabled button before showModal runs.
   // Live replaces Edit live, so focus the new status when it succeeds.
@@ -364,26 +367,29 @@ function Output({
           )}
           <div
             className={
-              "flex min-h-8.5 min-w-0 flex-wrap content-center items-center justify-end gap-2 py-1 @min-[56rem]:min-h-[50px] @max-[20rem]:gap-x-0 " +
-              (liveEdit
-                ? "@min-[48rem]:flex-nowrap"
-                : "@min-[56rem]:min-w-[19rem]")
+              "flex min-h-[42px] min-w-0 items-center justify-end gap-2 @max-[26rem]:gap-x-1 @max-[20rem]:flex-wrap @min-[56rem]:min-h-[50px] " +
+              (liveEdit ? "" : "@min-[56rem]:w-[19rem]")
             }
           >
-            <div className="flex min-h-8.5 w-full items-center justify-end gap-2 @min-[48rem]:contents">
-              {uncertain && (
-                <span role="alert" className="text-amber-200">
-                  Cannot confirm the screens · Retrying…
+            <div className="flex min-h-8.5 min-w-0 items-center justify-end gap-2 @max-[20rem]:basis-full">
+              {retrying && (
+                <span
+                  role="status"
+                  className="text-amber-200"
+                  title="Cannot confirm the screens"
+                >
+                  <span className="sr-only">Cannot confirm the screens · </span>
+                  Retrying…
                 </span>
               )}
               {!uncertain && !connected && (
                 <span className="text-ink-400">
                   {screens.length
                     ? "Select a screen to present."
-                    : "Prepare privately or pair a TV to present."}
+                    : "Pair a TV to present."}
                 </span>
               )}
-              {connected && !canSend && (
+              {!uncertain && connected && !canSend && (
                 <span
                   className="text-amber-200"
                   title="Use one handout or a single text clue of up to 2,000 characters. Reconnect the selected screens to show pictures."
@@ -408,6 +414,7 @@ function Output({
                   label={label}
                   disabled={disabled}
                   opening={opening}
+                  retrying={retrying}
                   edit={edit}
                 />
               ) : null}
@@ -416,7 +423,7 @@ function Output({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-8 min-w-30 justify-center rounded-[7px] text-[13px] text-red-200 ring-1 ring-red-400/50 ring-inset"
+                className="h-8 w-[125px] shrink-0 justify-center rounded-[7px] text-[13px] text-red-200 ring-1 ring-red-400/50 ring-inset @max-[26rem]:w-[109px] @max-[24rem]:w-19 @max-[24rem]:gap-1 @max-[24rem]:px-1"
                 onClick={() => controller.stopLive()}
               >
                 <Square size={13} /> Stop live
@@ -438,7 +445,7 @@ function Output({
           </div>
         </div>
       </div>
-      {!frame && (checkPreviousScreen || warn || failure) && (
+      {!frame && (checkPreviousScreen || warn || failure || toolError) && (
         <div className="absolute right-3 bottom-full z-10 mb-2 flex max-h-[40dvh] max-w-[min(28rem,calc(100%-1.5rem))] flex-col items-end gap-2 overflow-auto overscroll-contain">
           {checkPreviousScreen && (
             <p
@@ -465,6 +472,16 @@ function Output({
               message={changedPicture}
               dismissLabel="Dismiss live copy warning"
               dismiss={() => setDismissedWarning(warningKey)}
+            />
+          )}
+          {toolError && (
+            <SceneAlert
+              inline
+              tone="warning"
+              message={toolError}
+              dismiss={() =>
+                controller.state.setState({ toolError: undefined })
+              }
             />
           )}
           {failure && (
