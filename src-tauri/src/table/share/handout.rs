@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use pulldown_cmark::{BrokenLink, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
-use super::{LINK_PREFIX, is_players_heading, looks_like_uuid};
+use super::is_players_heading;
+use crate::storage::element_target;
 
 #[cfg(test)]
 mod tests;
@@ -57,8 +58,8 @@ pub(super) fn render(
                 let url = dest_url.to_ascii_lowercase();
                 let keep = if matches!(link_type, LinkType::Autolink | LinkType::Email) {
                     false
-                } else if let Some(id) = url.strip_prefix(LINK_PREFIX) {
-                    looks_like_uuid(id) && public(id)?
+                } else if let Some((id, "")) = element_target(&url) {
+                    public(id)?
                 } else {
                     url.starts_with("https://") || url.starts_with("http://")
                 };

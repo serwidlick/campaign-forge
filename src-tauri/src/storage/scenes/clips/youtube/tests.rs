@@ -58,13 +58,51 @@ fn packet(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn download_progress_distinguishes_unknown_size_from_a_measured_transfer() {
-    for (total, expected) in [(0, 3), (4, 79)] {
+    for total in [0, 4] {
         let dir = tempfile::tempdir().unwrap();
         let header = format!(r#"{{"title":"Test","total":{total},"muxed":true}}"#);
         let bytes = [packet(header.as_bytes()), packet(b"abcd"), packet(b"")].concat();
-        let progress = AtomicU8::new(2);
+        let progress = Mutex::new(Progress::Connecting);
         receive(bytes.as_slice(), dir.path(), Mode::Video, &progress).unwrap();
-        assert_eq!(progress.load(Ordering::Relaxed), expected);
+        assert_eq!(
+            progress.into_inner().unwrap(),
+            Progress::Downloading { bytes: 4, total }
+        );
+    }
+}
+
+#[test]
+fn download_watch_uses_bytes_even_if_the_percent_is_unchanged_or_unknown() {
+    let start = Instant::now();
+    for total in [0, MAX_BYTES] {
+        let mut watch = DownloadWatch {
+            last: Progress::Connecting,
+            advanced: start,
+        };
+        let mut now = start;
+        for bytes in [0, 1, 2] {
+            now += DOWNLOAD_IDLE - Duration::from_secs(1);
+            watch
+                .check(Progress::Downloading { bytes, total }, now)
+                .unwrap();
+        }
+        assert!(watch.check(watch.last, now + DOWNLOAD_IDLE).is_err());
+    }
+}
+
+#[test]
+fn conversion_reports_real_positions_between_whole_percent_ticks() {
+    for ms in [180_000, 180_500] {
+        let update = Progress::Converting {
+            processed_ms: ms,
+            duration_ms: Some(10_800_000),
+        };
+        assert_eq!(
+            serde_json::to_value(update).unwrap(),
+            serde_json::json!({
+                "stage": "converting", "processedMs": ms, "durationMs": 10_800_000
+            })
+        );
     }
 }
 
@@ -83,6 +121,14 @@ fn reject_broken_packets_and_missing_streams() {
         packet(br#"{"title":"Large","total":2147483649}"#),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        assert!(receive(data.as_slice(), dir.path(), Mode::Video, &AtomicU8::new(0)).is_err());
+        assert!(
+            receive(
+                data.as_slice(),
+                dir.path(),
+                Mode::Video,
+                &Mutex::new(Progress::Connecting)
+            )
+            .is_err()
+        );
     }
 }

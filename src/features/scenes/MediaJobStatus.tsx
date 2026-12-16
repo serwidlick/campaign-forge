@@ -1,4 +1,4 @@
-import { Files } from "lucide-react";
+import { Files, Link2, Scissors, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
@@ -11,28 +11,75 @@ import {
 } from "./media-jobs";
 import { clock } from "./media-model";
 
-// The host reserves ranges for each stage. Don't claim a measured percentage
-// while the downloader or encoder is still estimating the total.
-function stage(progress: Progress) {
-  const { kind, percent } = progress;
-  if (kind === "file") {
+interface Stage {
+  label: string;
+  value?: number;
+  detail?: string;
+  compact: string;
+}
+
+function percent(done: number, total: number | null) {
+  if (!total) return;
+  return Math.min(100, Math.floor((done / total) * 1000) / 10);
+}
+
+function time(ms: number) {
+  return clock(Math.floor(ms / 1000) * 1000);
+}
+
+function stage(progress: Progress): Stage {
+  if (progress.kind === "file") {
     const { number, total, name } = progress;
-    return { label: number + " of " + total + " · " + name, value: percent };
+    return {
+      label: number + " of " + total + " · " + name,
+      compact: "Importing",
+      value: progress.percent,
+    };
   }
-  if (kind === "prepare")
-    return { label: preparationStage(progress, percent) + "…", value: percent };
-  if (percent < 3) return { label: "Connecting to YouTube…" };
-  if (percent < 80)
+  if (progress.kind === "prepare")
     return {
-      label: "Downloading…",
-      value: percent === 3 ? undefined : percent,
+      label: preparationStage(progress, progress.percent) + "…",
+      compact: "Preparing",
+      value: progress.percent,
     };
-  if (percent < 90)
-    return {
-      label: "Converting…",
-      value: percent === 80 ? undefined : percent,
-    };
-  return { label: "Saving to Media…", value: percent };
+  const transfer = progress.transfer;
+  switch (transfer.stage) {
+    case "connecting":
+      return { label: "Connecting to YouTube…", compact: "Connecting" };
+    case "downloading": {
+      const { bytes, total } = transfer;
+      const mb = (n: number) => (n / 1_000_000).toFixed(1) + " MB";
+      return {
+        label: "Downloading…",
+        compact: "Downloading",
+        value: percent(bytes, total),
+        detail:
+          "Step 1 of 3 · " +
+          mb(bytes) +
+          (total ? " of " + mb(total) : " received"),
+      };
+    }
+    case "converting": {
+      const { processedMs, durationMs } = transfer;
+      return {
+        label: "Converting…",
+        compact: "Converting",
+        value: percent(processedMs, durationMs),
+        detail:
+          "Step 2 of 3 · " +
+          time(processedMs) +
+          (durationMs ? " of " + time(durationMs) : "") +
+          " processed",
+      };
+    }
+    case "saving":
+      return {
+        label: "Saving to Media…",
+        compact: "Saving",
+        detail: "Step 3 of 3",
+        value: transfer.percent,
+      };
+  }
 }
 
 function useCurrentWork() {
@@ -54,8 +101,7 @@ export function MediaButton({
   if (count === undefined && !progress && !result) return null;
   let label = "Media · " + count;
   if (progress) {
-    const { value } = stage(progress);
-    const action = progress.kind === "prepare" ? "Preparing" : "Importing";
+    const { value, compact: action } = stage(progress);
     label = work?.cancelling
       ? "Cancelling…"
       : value === undefined
@@ -90,50 +136,82 @@ function Elapsed({ start }: { start: number }) {
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <span aria-live="off" className="ml-auto shrink-0 tabular-nums">
-      {clock(Math.floor((now - start) / 1000) * 1000)} elapsed
+    <span aria-live="off" className="tabular-nums">
+      {time(Math.max(0, now - start))} elapsed
     </span>
   );
 }
 
+const headings = {
+  file: "Importing files",
+  youtube: "Importing from YouTube",
+  prepare: "Preparing playback copy",
+};
+const icons = { file: Upload, youtube: Link2, prepare: Scissors };
+
+/** One line under Media's header while the campaign's one job runs. */
 export function MediaJobProgress({ background }: { background: () => void }) {
   const work = useCurrentWork();
   const progress = work?.progress;
   if (!progress) return null;
-  const { label, value } = stage(progress);
+  const { label, value, detail } = stage(progress);
   const task = progress.kind === "prepare" ? "preparation" : "import";
+  const Icon = icons[progress.kind];
   return (
-    <div role="status" className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate">
+    <div
+      role="status"
+      className="flex min-h-[42px] flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 bg-ink-950/60 py-[7px] pr-3 pl-[18px]"
+    >
+      <Icon size={15} aria-hidden className="shrink-0 text-ember-300" />
+      <span className="min-w-0 truncate">
+        <span className="font-semibold text-ink-100">
+          {headings[progress.kind]}
+        </span>
+        <span aria-hidden className="text-ink-300">
+          {" · "}
+        </span>
+        <span className="text-ink-300">
           {work?.cancelling ? "Cancelling " + task + "…" : label}
         </span>
-        {progress.kind === "prepare" && <Elapsed start={progress.startedAt} />}
-        {value !== undefined && <span className="tabular-nums">{value}%</span>}
-      </div>
+      </span>
+      {detail && (
+        <span
+          aria-live="off"
+          className="whitespace-nowrap text-xs tabular-nums text-ink-300"
+        >
+          {detail}
+        </span>
+      )}
       <progress
-        className="w-full accent-ember-400"
+        className="h-1.5 min-w-16 flex-1 basis-16 appearance-none overflow-hidden rounded-full bg-ink-700 indeterminate:animate-pulse [&::-webkit-progress-bar]:bg-ink-700 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-ember-400 [&::-moz-progress-bar]:bg-ember-400"
         aria-label="File progress"
         max={100}
         value={value}
       />
-      <div className="flex flex-wrap justify-between gap-1">
-        <Button
-          size="sm"
+      <span className="whitespace-nowrap text-xs text-ink-200">
+        {value !== undefined && (
+          <span className="tabular-nums">{value}% · </span>
+        )}
+        <Elapsed start={progress.startedAt} />
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        <button
+          type="button"
           autoFocus={progress.kind === "prepare"}
+          className="h-7 whitespace-nowrap rounded-[7px] border border-ink-700 px-[11px] text-ink-100 hover:bg-ink-800"
           onClick={background}
         >
           Run in background
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
+        </button>
+        <button
+          type="button"
           disabled={work?.cancelling}
+          className="h-7 whitespace-nowrap rounded-[7px] px-2 text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50"
           onClick={cancelMediaWork}
         >
           Cancel {task}
-        </Button>
-      </div>
+        </button>
+      </span>
     </div>
   );
 }

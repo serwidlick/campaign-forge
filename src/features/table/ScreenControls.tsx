@@ -23,7 +23,7 @@ import {
   soundTestSelection,
 } from "./screen-status";
 import { ScreenTargets } from "./ScreenTargets";
-import { Calibration, NowPlaying } from "./NowPlaying";
+import { NowPlaying } from "./NowPlaying";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
 
@@ -57,7 +57,8 @@ export function ScreenControls({
   pairOnOpen?: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
-  onOpenScenes: () => void;
+  /** Opens Scenes through its guards; resolves false if one refuses. */
+  onOpenScenes: () => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -223,7 +224,7 @@ export function ScreenControls({
             </span>
           )}
           <span className="flex-1" />
-          <NowPlaying controller={controller} />
+          <NowPlaying controller={controller} openScenes={onOpenScenes} />
           {blank}
         </div>
       )}
@@ -232,9 +233,11 @@ export function ScreenControls({
           ref={dialog}
           onKeyDown={(event) => event.stopPropagation()}
           onClose={(event) => {
+            if (event.target !== event.currentTarget) return;
             controller.closePanel();
             setOpen(false);
-            if (event.currentTarget.returnValue === "scenes") onOpenScenes();
+            if (event.currentTarget.returnValue === "scenes")
+              void onOpenScenes();
           }}
           aria-labelledby="screen-heading"
           className="m-auto max-h-[90vh] w-[min(38rem,94vw)] rounded-xl border border-ink-700 bg-ink-900 text-sm text-ink-200 shadow-2xl backdrop:bg-black/60"
@@ -249,7 +252,18 @@ export function ScreenControls({
               </h2>
               {summary}
             </div>
-            <NowPlaying controller={controller} />
+            <NowPlaying
+              controller={controller}
+              openScenes={
+                embedded
+                  ? undefined
+                  : async () => {
+                      const opened = await onOpenScenes();
+                      if (opened) dialog.current?.close();
+                      return opened;
+                    }
+              }
+            />
             {blank}
             <Button
               autoFocus
@@ -549,20 +563,6 @@ function ScreenManagement({
           </span>
         </div>
       )}
-      {status.screens
-        ?.filter(
-          (s) => s.phase === "connected" && (all || s.target === status.target),
-        )
-        .map((screen) => (
-          <Calibration
-            key={[status.epoch, screen.target, screen.pairingRevision].join(
-              "-",
-            )}
-            screen={screen}
-            status={status}
-            controller={controller}
-          />
-        ))}
       {!all &&
         status.display === "showing" &&
         status.sceneId == null &&

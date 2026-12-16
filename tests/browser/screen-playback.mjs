@@ -90,10 +90,12 @@ const sources = {
 };
 const documentText = readFileSync("src-tauri/web/screen.html", "utf8");
 const modules = new Map(
-  ["screen-playback.js", "screen-media-stream.js"].map((file) => [
-    "/" + file,
-    readFileSync("src-tauri/web/" + file, "utf8"),
-  ]),
+  [
+    "screen-playback.js",
+    "screen-media-stream.js",
+    "playback-gain.js",
+    "video-profiles.js",
+  ].map((file) => ["/" + file, readFileSync("src-tauri/web/" + file, "utf8")]),
 );
 const browser = await launchBrowser();
 const page = await browser.newPage();
@@ -144,7 +146,7 @@ await page.route("**/*", async (route) => {
   const source =
     playbackId === "long-gops"
       ? sources.long
-      : trackId === "film"
+      : trackId === "film" || trackId === "inset"
         ? sources.video
         : sources.audio;
   const body = source.data[index];
@@ -349,6 +351,110 @@ async function checkCut() {
   await page.evaluate(() => sync(null, null));
 }
 
+async function checkVideoLayers() {
+  // Both registration marks line up with the same green foreground mark.
+  // The upper layer starts near its cyan ending, while the lower one loops
+  // across the red section at a different rate.
+  await presentFilm("overlay", "contain");
+  await page.evaluate(async () => {
+    const base = program.tracks[0];
+    program = {
+      ...program,
+      id: "layers",
+      tracks: [
+        { ...base, loop: true, loopEndMs: 2000, rate: 2 },
+        {
+          ...filmTrack,
+          id: "inset",
+          offsetMs: 10400,
+          video: {
+            ...filmTrack.video,
+            rect: [0.2, 0.2, 0.5, 0.5],
+            end: "blank",
+          },
+        },
+      ],
+    };
+    sync(program, null);
+    await paint();
+    window.layers = [...document.querySelectorAll("#film video")];
+  });
+  const readyAt = (times) =>
+    page.waitForFunction(
+      (times) =>
+        layers.length === times.length &&
+        layers.every(
+          (el, i) =>
+            el.isConnected &&
+            el.readyState >= 2 &&
+            !el.seeking &&
+            Math.abs(el.currentTime - times[i]) < 0.1,
+        ),
+      times,
+    );
+  await readyAt([1.2, 11]);
+  assert.deepEqual(
+    await page.evaluate(() => layers.map((el) => el.style.objectFit)),
+    ["contain", "cover"],
+  );
+  await verifyOverlay("contain", "cyan");
+  assert.equal(
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {});
+      observer.observe(document.getElementById("film"), { childList: true });
+      sync(compact(program), null);
+      receiver.paint({ naturalWidth: 1600, naturalHeight: 900 });
+      const changes = observer.takeRecords();
+      observer.disconnect();
+      return changes.length;
+    }),
+    0,
+    "Polling and redrawing the foreground leave both decoders attached",
+  );
+  await page.evaluate(() => {
+    program = { ...program, seq: 2, positionMs: 1700 };
+    sync(compact(program), null);
+  });
+  await readyAt([1.4, 12]);
+  assert.ok(await page.evaluate(() => layers[1].hidden && !layers[0].hidden));
+  await verifyOverlay("contain", "red");
+  await page.evaluate(() => {
+    program = { ...program, seq: 3, positionMs: 600 };
+    sync(compact(program), null);
+  });
+  await readyAt([1.2, 11]);
+  await verifyOverlay("contain", "cyan");
+  await page.evaluate(() => {
+    program = { ...program, seq: 4, paused: false, startMs: Date.now() };
+    sync(compact(program), null);
+  });
+  await page.waitForFunction(
+    () => layers.every((el) => !el.paused) && layers[1].currentTime > 11.1,
+  );
+  await page.evaluate(() => {
+    program = { ...program, seq: 5, paused: true };
+    sync(compact(program), null);
+  });
+  await readyAt([1.2, 11]);
+  await switchFilm("new-layers");
+  assert.ok(
+    await page.evaluate(() =>
+      layers.every((el) => el.isConnected && el.paused && el.readyState >= 2),
+    ),
+    "Hold both outgoing layers until the replacement is painted",
+  );
+  await verifyOverlay("contain", "cyan");
+  await page.evaluate(() => paint());
+  assert.ok(
+    await page.evaluate(() => layers.every((el) => !el.isConnected && !el.src)),
+  );
+  assert.equal(await page.locator("#film video").count(), 2);
+  await verifyOverlay("contain", "cyan");
+  await page.evaluate(() => sync(null, null));
+  assert.ok(await page.evaluate(() => players.every((el) => !el.src)));
+  assert.equal(await page.locator("#film video").count(), 0);
+}
+
 async function checkLongGroups() {
   const waiting = page.waitForRequest(
     (req) =>
@@ -460,6 +566,7 @@ async function checkLongGroups() {
 
 async function checkVideo() {
   await checkCut();
+  await checkVideoLayers();
   await checkLongGroups();
   const film = page.locator("#film video");
   for (const fit of ["cover", "contain"]) {
@@ -540,6 +647,116 @@ async function checkVideo() {
   await presentFilm("fresh-approval", "contain");
   await verifyOverlay("contain", "red");
   await page.evaluate(() => receiver.dispose());
+}
+
+// Independently seek and pause music while an ambience loop, a film and a
+// one-shot all advance. Observe the actual audio graph, including ducking.
+async function exerciseAudioGroups() {
+  await page.evaluate(() => {
+    const [song, rain] = nextProgram.tracks;
+    const playlistMs = song.durationMs * 2;
+    window.grouped = {
+      ...nextProgram,
+      id: "groups",
+      startMs: 0,
+      volume: 1,
+      tracks: [
+        { ...song, playlistMs },
+        { ...song, playlistMs, id: "nextSong", delayMs: song.durationMs },
+        { ...rain, kind: "effect", loop: true },
+        {
+          ...song,
+          id: "line",
+          kind: "dialogue",
+          manual: true,
+          duckMusic: true,
+        },
+        filmTrack,
+      ],
+    };
+    const createGain = AudioContext.prototype.createGain;
+    window.groupGains = [];
+    AudioContext.prototype.createGain = function () {
+      const node = createGain.call(this);
+      groupGains.push(node.gain);
+      return node;
+    };
+    try {
+      sync(null, grouped);
+    } finally {
+      AudioContext.prototype.createGain = createGain;
+    }
+    window.band = players.slice(-5);
+  });
+  await page.waitForFunction(
+    () => receiver.report().pending?.status === "ready",
+  );
+  await page.evaluate(async () => {
+    grouped = { ...grouped, seq: 2, startMs: Date.now() };
+    sync(grouped, null);
+    await paint();
+  });
+  await page.waitForFunction(
+    () =>
+      groupGains[0].value > 0.45 &&
+      !band[0].paused &&
+      !band[2].paused &&
+      !band[4].paused,
+  );
+  await page.evaluate(() => {
+    grouped.tracks[3].triggerMs = Date.now() + 120;
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[3].currentTime > 0.15 && groupGains[0].value < 0.15,
+  );
+  await page.evaluate(() => {
+    window.beforeSkip = band.slice(2).map((player) => player.currentTime);
+    const groupFromMs = Date.now() - grouped.startMs + 180;
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupFromMs = groupFromMs;
+      track.groupPositionMs = track.durationMs;
+    }
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () =>
+      band[0].paused &&
+      !band[1].paused &&
+      band[1].currentTime > 0.1 &&
+      groupGains[1].value > 0.08 &&
+      groupGains[1].value < 0.15 &&
+      band
+        .slice(2)
+        .every((p, i) => !p.paused && p.currentTime > beforeSkip[i] + 0.2),
+  );
+  await page.evaluate(() => {
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupPaused = true;
+      track.groupPositionMs += Date.now() - grouped.startMs - track.groupFromMs;
+    }
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[1].paused && band.slice(2).every((p) => !p.paused),
+  );
+  await page.evaluate(() => {
+    const groupFromMs = Date.now() - grouped.startMs + 120;
+    for (const track of grouped.tracks.slice(0, 2)) {
+      track.groupPaused = false;
+      track.groupFromMs = groupFromMs;
+    }
+    grouped.tracks[3].triggerMs = null;
+    grouped.seq++;
+    sync(compact(grouped), null);
+  });
+  await page.waitForFunction(
+    () => band[3].paused && !band[1].paused && groupGains[1].value > 0.45,
+  );
+  await page.evaluate(() => sync(null, null));
 }
 
 try {
@@ -650,6 +867,9 @@ try {
   await page.getByRole("button", { name: "Connect" }).click();
   const caps = await page.evaluate(() => receiver.report());
   assert.ok(caps?.audio && caps.video, "Requires H.264 + AAC MSE");
+  assert.equal(caps.multiVideo, true);
+  assert.equal(caps.audioPlaylist, true);
+  assert.equal(caps.audioGroups, true);
   assert.equal(caps.avcMain31, true, "Requires H.264 Main level 3.1");
   await page.evaluate(() => sync(null, program));
   await page.waitForFunction(
@@ -954,6 +1174,86 @@ try {
     return !audio.paused && !audio.seeking && audio.currentTime < 3;
   });
   await page.evaluate(() => sync(null, null));
+  // Seek to the final entry and let the playlist cross its real boundary.
+  // The first voice should prime at zero without fetching its last packet.
+  await page.evaluate(() => {
+    const lead = 450;
+    const length = nextProgram.tracks[0].durationMs;
+    const playlistMs = lead + 2 * length;
+    window.queueProgram = {
+      ...nextProgram,
+      id: "playlist",
+      delayMs: 300,
+      startMs: 0,
+      positionMs: 0,
+      tracks: nextProgram.tracks.map((t, i) => ({
+        ...t,
+        playlistMs,
+        delayMs: lead + i * length,
+      })),
+    };
+    sync(null, queueProgram);
+  });
+  await page.waitForFunction(
+    () => receiver.report().pending?.status === "ready",
+  );
+  await page.evaluate(async () => {
+    window.entries = players.slice(-2);
+    window.overlap = false;
+    for (const el of entries)
+      el.addEventListener("playing", () => {
+        if (entries.every((e) => !e.paused)) overlap = true;
+      });
+    queueProgram = {
+      ...queueProgram,
+      seq: 2,
+      startMs: Date.now(),
+      positionMs:
+        queueProgram.tracks[0].playlistMs + queueProgram.delayMs - 1400,
+    };
+    sync(queueProgram, null);
+    await paint();
+  });
+  await page.waitForFunction(
+    () => !entries[1].paused && entries[1].currentTime > 10,
+  );
+  await page.waitForFunction(
+    () =>
+      entries.every((e) => e.paused) &&
+      receiver.report().current?.status === "ready",
+  );
+  await page.waitForFunction(
+    () =>
+      !entries[0].paused && entries[0].currentTime > 0.1 && entries[1].paused,
+  );
+  assert.equal(await page.evaluate(() => overlap), false);
+  // Reconnect beyond the last slot of a play-once list. No decoder should
+  // need to seek to the end just to report completion.
+  await page.evaluate(async () => {
+    const once = {
+      ...queueProgram,
+      id: "playlist-once",
+      startMs: Date.now() + 150,
+      positionMs: queueProgram.tracks[0].playlistMs + queueProgram.delayMs,
+      tracks: queueProgram.tracks.map(({ playlistMs, ...slot }) => slot),
+    };
+    sync(once, null);
+    await paint();
+  });
+  await page.waitForFunction(
+    () => receiver.report().current?.status === "finished",
+  );
+  assert.ok(
+    !fetches.some(
+      (f) =>
+        (f.playbackId === "playlist-once" ||
+          (f.playbackId === "playlist" && f.trackId === "score")) &&
+        f.index > 4,
+    ),
+    "Skipping over a finished entry must not download its tail",
+  );
+  await page.evaluate(() => sync(null, null));
+  await exerciseAudioGroups();
   // A loop spanning several keyframes must never evict the start as it
   // approaches the wrap, or download pictures past its exclusive end.
   await page.evaluate(async () => {
@@ -1000,7 +1300,7 @@ try {
   await checkVideo();
   assert.deepEqual(errors, []);
   console.log(
-    "Two tracks and H.264 video, bounded seek, long GOPs at 2×, deferred switch, crossfade, stop, silent film, interruption, blocked autoplay, overlapping cues, short loops, 720p/1080p/portrait fit and crop, all video endings and media withdrawal passed",
+    "Audio playlists and overlapping H.264 layers, bounded seek, long GOPs at 2×, deferred switch, crossfade, stop, silent film, interruption, blocked autoplay, overlapping cues, short loops, 720p/1080p/portrait fit and crop, all video endings and media withdrawal passed",
   );
 } catch (error) {
   console.error(

@@ -1,8 +1,8 @@
 import { Plus, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 
+import { useElementDraft } from "@/features/bible/use-element-draft";
 import type { Element } from "@/lib/types";
-import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 
 import {
   ABILITIES,
@@ -20,13 +20,11 @@ import {
   crInfo,
   readStatBlock5e,
   type NamedEntry,
-  type StatBlock5e,
 } from "./dnd5e-statblock";
 
 const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
 const LABEL = "text-[11px] text-ink-400";
-const AUTOSAVE_MS = 400;
 
 type ListKey =
   "traits" | "actions" | "bonusActions" | "reactions" | "legendary";
@@ -41,38 +39,11 @@ const LISTS: { key: ListKey; title: string; hint: string }[] = [
 
 /** A D&D 5e stat block above a creature's body. Saves on a short debounce. */
 export function StatBlock5e({ element }: { element: Element }) {
-  const saveElement = useCampaignStore((s) => s.saveElement);
-  const [sb, setSb] = useState<StatBlock5e>(
+  const { draft: sb, update } = useElementDraft(
+    element.id,
     () => readStatBlock5e(element.statblock) ?? EMPTY_STATBLOCK,
+    (statblock) => ({ statblock }),
   );
-  // Kept outside React state so the unmount flush can still save it; a state
-  // update during unmount is ignored (see CharacterSheet5e).
-  const latest = useRef(sb);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirty = useRef(false);
-
-  function update(fn: (s: StatBlock5e) => StatBlock5e) {
-    latest.current = fn(latest.current);
-    setSb(latest.current);
-    dirty.current = true;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => flushRef.current(), AUTOSAVE_MS);
-  }
-  function flush() {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    if (!dirty.current) return;
-    dirty.current = false;
-    void saveElement(element.id, { statblock: latest.current });
-  }
-  const flushRef = useRef(flush);
-  useEffect(() => {
-    flushRef.current = flush;
-  });
-  useEffect(() => registerEditorFlush(() => flushRef.current()), []);
-  useEffect(() => () => flushRef.current(), []);
 
   const cr = crInfo(sb.cr);
   return (
@@ -295,7 +266,9 @@ export function StatBlock5e({ element }: { element: Element }) {
           title={title}
           hint={hint}
           entries={sb[key]}
-          onChange={(entries) => update((s) => ({ ...s, [key]: entries }))}
+          onChange={(change, timing) =>
+            update((s) => ({ ...s, [key]: change(s[key]) }), timing)
+          }
         />
       ))}
     </section>
@@ -311,10 +284,13 @@ function EntryList({
   title: string;
   hint: string;
   entries: NamedEntry[];
-  onChange: (entries: NamedEntry[]) => void;
+  onChange: (
+    change: (entries: NamedEntry[]) => NamedEntry[],
+    timing?: "immediate",
+  ) => void;
 }) {
   const set = (id: string, patch: Partial<NamedEntry>) =>
-    onChange(entries.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+    onChange((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
   return (
     <div>
       <div className="mb-1 flex items-center gap-2">
@@ -324,7 +300,10 @@ function EntryList({
         <button
           type="button"
           onClick={() =>
-            onChange([...entries, { id: newId(), name: "", text: "" }])
+            onChange(
+              (list) => [...list, { id: newId(), name: "", text: "" }],
+              "immediate",
+            )
           }
           className="inline-flex items-center gap-1 rounded border border-ink-700 px-1.5 py-0.5 text-[11px] text-ink-300 hover:bg-ink-800"
         >
@@ -349,7 +328,12 @@ function EntryList({
             />
             <button
               type="button"
-              onClick={() => onChange(entries.filter((x) => x.id !== e.id))}
+              onClick={() =>
+                onChange(
+                  (list) => list.filter((x) => x.id !== e.id),
+                  "immediate",
+                )
+              }
               aria-label={`Remove ${e.name || "entry"}`}
               className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded text-ink-600 hover:bg-ink-800 hover:text-red-300"
             >

@@ -1,5 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   createClient,
@@ -219,6 +229,63 @@ test("the helper streams bounded packets in video and audio order", async () => 
     assert.ok(offset <= bytes.length);
   }
   assert.deepEqual(lengths.slice(1), [65536, 1, 0, 25, 0]);
+});
+
+test("the CLI flushes every packet and exits despite lingering client handles", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-youtube-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, "import.mjs");
+  copyFileSync(
+    new URL("../src-tauri/youtube/import.mjs", import.meta.url),
+    script,
+  );
+  // Run the actual entry point against an offline client with a referenced timer.
+  const client = join(dir, "node_modules", "@distube", "ytdl-core");
+  mkdirSync(client, { recursive: true });
+  const size = 2 * 1024 * 1024 + 12345;
+  writeFileSync(
+    join(client, "index.js"),
+    `exports.Ytdl = class {
+      async getInfo(id) {
+        setInterval(() => {}, 60000);
+        if (id === "Unavailable") throw Object.assign(new Error(), { code: "NOT_FOUND" });
+        return {
+          videoDetails: { id, title: "Test", lengthSeconds: 60 },
+          formats: [{ ...${JSON.stringify(picture)}, contentLength: ${size} }],
+        };
+      }
+      *download() {
+        yield Buffer.alloc(${size}, 42);
+        // Leave the final four-byte terminator buffered until stdout ends.
+        process.stdout.cork();
+      }
+    };`,
+  );
+  function cli(videoId) {
+    const result = spawnSync(
+      process.execPath,
+      [script, videoId, "silent", "720", String(size)],
+      { windowsHide: true, timeout: 5000, maxBuffer: size + 65536 },
+    );
+    assert.ifError(result.error);
+    return result;
+  }
+  const { status, stdout } = cli(id);
+  assert.equal(status, 0);
+  let offset = 4 + stdout.readUInt32BE(0);
+  const packets = [];
+  for (;;) {
+    const length = stdout.readUInt32BE(offset);
+    offset += 4;
+    if (!length) break;
+    packets.push(stdout.subarray(offset, offset + length));
+    offset += length;
+  }
+  assert.equal(offset, stdout.length);
+  assert.deepEqual(Buffer.concat(packets), Buffer.alloc(size, 42));
+  const unavailable = cli("Unavailable");
+  assert.equal(unavailable.status, 10);
+  assert.equal(unavailable.stdout.length, 0);
 });
 
 test("an MP4 with sound fits the cap without an extra audio download", async () => {

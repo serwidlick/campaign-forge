@@ -96,7 +96,7 @@ export function elementIdFromHref(
 ): string | null {
   if (!href?.startsWith(ELEMENT_LINK_PREFIX)) return null;
   const id = href.slice(ELEMENT_LINK_PREFIX.length);
-  return id.length === 36 ? id : null;
+  return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ? id : null;
 }
 
 export interface SaveElementInput {
@@ -117,6 +117,8 @@ export interface DiskChanges {
   scenesChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
+  /** Layout or library record changes with no picture or clip changes. */
+  sceneLayoutsOnly?: boolean;
   elementIds: string[];
   listChanged: boolean;
   campaignChanged: boolean;
@@ -445,6 +447,9 @@ export interface PlaybackControl {
     | "trigger"
     | "duck"
     | "group"
+    | "groupSeek"
+    | "groupPause"
+    | "stopCue"
     | "fadeIn"
     | "fadeOut";
   id?: string;
@@ -454,6 +459,18 @@ export interface PlaybackControl {
   value?: number;
   muted?: boolean;
   delayMs?: number;
+}
+
+export interface PlaybackGroup {
+  id: string;
+  name: string;
+  mode: "playlist" | "together" | "cues";
+  level: number;
+  paused: boolean;
+  positionMs: number;
+  playlistDurationMs?: number;
+  repeat?: boolean;
+  duckMusic?: boolean;
 }
 
 export interface Playback {
@@ -469,21 +486,33 @@ export interface Playback {
   interrupted: boolean;
   positionMs: number;
   seekMaxMs: number;
+  playlistDurationMs?: number;
+  repeatPlaylist?: boolean;
   master: number;
   duck: boolean;
   controller: string | null;
   groups: Record<string, number>;
+  audioGroups?: PlaybackGroup[];
   tracks: {
     id: string;
+    groupId?: string;
+    cueActive?: boolean;
     clipId: string;
     cutId: string;
     kind: string;
     name: string;
+    /** Original layer number for a video with a duplicate name. */
+    videoNumber?: number;
+    /** A visible video can have no audio channel on this particular screen. */
+    hasAudio?: boolean;
+    playlistStartMs?: number;
     level: number;
     pan: number;
     muted: boolean;
     solo: boolean;
     manual: boolean;
+    /** Lowered by a cue or Duck. Absent from a host older than the setting. */
+    lowerDuringCues?: boolean;
     durationMs: number;
     fadeInMs: number;
     fadeOutMs: number;
@@ -542,9 +571,14 @@ export interface ScreenSummary {
     video: boolean;
     avcMain31?: boolean;
     avcHigh40?: boolean;
+    multiVideo?: boolean;
+    audioPlaylist?: boolean;
+    audioGroups?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
+  /** A receiver can confirm Blank while its window is in the background. */
+  background?: boolean;
   /** Per receiver. Audio receipts are independent of picture confirmation. */
   soundTest?:
     | "unsupported"
@@ -578,6 +612,7 @@ export interface ScreenSummary {
   display:
     | "offline"
     | "blank"
+    | "background"
     | "sending"
     | "showing"
     | "clearing"

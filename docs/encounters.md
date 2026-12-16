@@ -32,6 +32,8 @@ Press **Start encounter**. The status turns to Running, the round counter reads 
 
 Everything saves as you go, so closing the app mid-fight loses nothing: reopen the encounter and it is still round 3, the ogre's turn.
 
+If you press **Next turn** or **Back** several times quickly, the editor counts every click. A TV catching up can skip intermediate turns and their sound cues while the scene’s music and video keep playing.
+
 ## What players see
 
 An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
@@ -42,6 +44,10 @@ An encounter is private until you share it. Seated players can then see the name
 2. Leave **Display name** blank to use the combatant’s name, or enter a short alias such as “Masked rider”. Clearing the alias while checked restores the usual name. Untick **Show on screen** to omit the row and clear its saved alias. You can tick it again before leaving the encounter to restore the alias.
 3. Share the encounter with **Everyone at the table**. Each linked character or creature also needs a page shared with everyone. A one-off combatant needs no linked page. Hidden or restricted rows stay off the TV.
 4. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
+
+The board fits the available frame. Its numbers count only the displayed names. **NOW** marks the current public turn in gold. When an unlisted combatant acts, the names stay in place with no highlight. The round, initiative values, conditions and GM controls stay off the TV.
+
+Select the board in **Scenes** to **Start encounter**, move to the **Next turn** or go back one turn. These controls save the encounter immediately and update every screen using it, even while preparing a different scene. They follow the full encounter order and skip downed combatants. Scene Undo affects the layout only. During **Edit live**, choose **Stop live** before advancing turns. The scene stays on screen.
 
 Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
 

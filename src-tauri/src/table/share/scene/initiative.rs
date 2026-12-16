@@ -2,6 +2,28 @@
 //! encounter name. Never look up a name from a linked page.
 use super::*;
 
+// Only filtered, public positions are meaningful here. An alias can itself
+// start with “Now · ”, so never recover the active turn from display text.
+#[derive(Serialize)]
+pub(super) struct Roster<'a> {
+    pub names: Vec<&'a str>,
+    pub current: Option<usize>,
+}
+
+impl Roster<'_> {
+    pub fn plain(&self) -> String {
+        let mut text = String::from("Turn order\n");
+        for (index, name) in self.names.iter().enumerate() {
+            text.push('\n');
+            if Some(index) == self.current {
+                text.push_str("Now · ");
+            }
+            text.push_str(name);
+        }
+        text
+    }
+}
+
 /// Before the checkbox existed, only a non-empty alias opted a row in.
 /// Ignore malformed preferences rather than disclosing a name by mistake.
 fn display_name(row: &Value) -> Option<&str> {
@@ -33,7 +55,7 @@ impl Sources {
         id: &str,
         hash: &mut Sha256,
         policy: TurnOrder,
-    ) -> Result<String, String> {
+    ) -> Result<Roster<'_>, String> {
         let version = self.public_version(id)?.ok_or(PRIVATE)?;
         let element = self.selected.get(id).ok_or(PRIVATE)?;
         if element.meta.kind != "encounter" {
@@ -46,7 +68,10 @@ impl Sources {
         } else {
             None
         };
-        let mut names = Vec::new();
+        let mut roster = Roster {
+            names: Vec::new(),
+            current: None,
+        };
         let mut restricted = false;
         if let Some(turns) = data.get("combatants").and_then(Value::as_array) {
             for (index, row) in turns.iter().enumerate() {
@@ -66,7 +91,7 @@ impl Sources {
                     // comes from the encounter, never the linked page.
                     bind(hash, link)?;
                 }
-                if names.len() >= 24 {
+                if roster.names.len() >= 24 {
                     if policy == TurnOrder::OnScreen {
                         break;
                     }
@@ -83,25 +108,20 @@ impl Sources {
                         index + 1
                     ));
                 }
-                let prefix = if current == Some(index as u64) {
-                    "Now · "
-                } else {
-                    ""
-                };
-                names.push(format!("{prefix}{name}"));
+                if current == Some(index as u64) {
+                    roster.current = Some(roster.names.len());
+                }
+                roster.names.push(name);
             }
         }
-        bind(hash, &names)?;
-        if names.is_empty() {
-            if policy == TurnOrder::OnScreen {
-                return Ok("Turn order".into());
-            }
+        bind(hash, &roster)?;
+        if roster.names.is_empty() && policy == TurnOrder::RequireNames {
             return Err(if restricted {
                 "No selected combatant is visible to everyone. Check the linked pages and sharing settings in Encounters."
             } else {
                 "Open Encounters → Turn order and tick Show on screen for at least one combatant."
             }.into());
         }
-        Ok(format!("Turn order\n\n{}", names.join("\n")))
+        Ok(roster)
     }
 }

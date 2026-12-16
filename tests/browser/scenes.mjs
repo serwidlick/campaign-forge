@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { launchBrowser, mount } from "./harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
+import { checkSceneQueue } from "./scene-queue.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
-import { checkSceneMedia } from "./scene-media.mjs";
+import { checkSceneItems } from "./scene-items.mjs";
+import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const platform =
@@ -16,7 +18,9 @@ const modules = {
   "@/lib/tauri": `export { canManageMedia, pickSceneMedia, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
-   readElement:async id=>structuredClone(window.sessionFile),onFilesChanged:async callback=>{
+   readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
+   saveElement:async input=>window.saveEncounter(input),
+   onFilesChanged:async callback=>{
      const listener=event=>callback(event.detail);
      window.addEventListener("fixture-change",listener);
      return ()=>window.removeEventListener("fixture-change",listener);
@@ -244,8 +248,10 @@ try {
     "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
   );
   await checkSceneControls({ page, open, button, canvas });
+  await checkSceneQueue({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
   await checkSceneInspector({ page, open, button, canvas });
+  await checkSceneItems({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
@@ -327,6 +333,7 @@ try {
   await page.waitForFunction(
     () => document.activeElement.getAttribute("aria-label") === "Visible text",
   );
+  await unfold(page, "Position and size");
   await page.getByLabel("Left %", { exact: true }).fill("30");
   const width = page.getByLabel("Width %", { exact: true });
   await width.fill("80");
@@ -342,6 +349,7 @@ try {
   await page.getByText("Not shared · 1 route, 2 territories").waitFor();
   await page.getByText("Unavailable link · 1 pin").waitFor();
   await page.getByText("Covered by fog · 1 route").waitFor();
+  await unfold(page, "Shared map details");
   const details = page.getByRole("group", { name: "Shared map details" });
   const pins = details.getByRole("checkbox", { name: "Shared pins" });
   const routes = details.getByRole("checkbox", { name: "Shared routes" });
@@ -383,6 +391,15 @@ try {
   await button("The ferry", canvas).waitFor();
   await button(/^Map and guide/).click();
   await forest.waitFor();
+  // Reopened, the folded section's summary names what is still shared.
+  assert.match(
+    await page
+      .locator("summary")
+      .filter({ hasText: /^Shared map details/ })
+      .innerText(),
+    /Routes, Territories/i,
+  );
+  await unfold(page, "Shared map details");
   assert.equal(await pins.isChecked(), false);
   assert.ok(await coast.isVisible());
   assert.equal(await harbour.count(), 0);
@@ -408,6 +425,7 @@ try {
   assert.equal(await button("Harbour Focus").count(), 0);
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({ path: "src-tauri/target/map-details.png" });
+  await unfold(page, "Shared map details");
   await pins.check();
   await canvas.locator('[data-map-mark="pin:0"]').waitFor();
   await button("Harbour Focus").waitFor();
@@ -427,6 +445,7 @@ try {
   await open(1400, "liveMap&details");
   await button("Edit live").click();
   await button("Stop live").waitFor();
+  await unfold(page, "Shared map details");
   await pins.uncheck();
   await routes.uncheck();
   await territories.uncheck();
@@ -481,6 +500,7 @@ try {
   await page.getByText("Campaign sources", { exact: true }).click();
   await button("The coast").dragTo(button("Choose map", canvas));
   await button("The coast", canvas).waitFor();
+  await unfold(page, "Map details");
   await page.getByLabel("Shared pins, routes and territories").waitFor();
   assert.equal(await details.count(), 0);
   assert.equal(await canvas.getByRole("button").count(), 2);
@@ -494,6 +514,7 @@ try {
   await page.getByLabel("Bookmark name").fill("Landing");
   await button("Save camera position").click();
   await button("Recall Landing").waitFor();
+  await unfold(page, "Map controls");
   const zoom = page.getByRole("slider", { name: /Zoom/ });
   await zoom.press("End");
   assert.equal(await zoom.inputValue(), "8");
@@ -506,7 +527,9 @@ try {
   await page.waitForFunction(
     () => document.querySelector('input[type="range"]').value === "1",
   );
-  await button("Save variant").click();
+  // Save variant moved to the scene options menu in the top bar.
+  await button("Scene options").click();
+  await page.getByRole("menuitem", { name: "Save variant" }).click();
   const variant = page.getByRole("dialog");
   await variant.getByLabel("Variant name").fill("Landing at dusk");
   await button("Save variant", variant).click();

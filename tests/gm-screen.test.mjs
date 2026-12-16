@@ -76,7 +76,13 @@ test("native host and remote GM route the same screen input to the host", async 
     revision: 4,
   };
   await native.table.screen(live);
-  const capabilities = { sceneVersion: 3, mapAnnotationsV1: true };
+  const capabilities = {
+    sceneVersion: 4,
+    mapAnnotationsV1: true,
+    multiVideo: true,
+    audioPlaylist: true,
+    audioGroups: true,
+  };
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
@@ -159,6 +165,12 @@ test("show requires confirmation of exactly the saved preview and waits for the 
     ]);
     assert.equal(controller.state.getState().preview, null);
     assert.equal(displayLabel(controller.state.getState().status), "Sending…");
+    live = { ...live, display: "background" };
+    await controller.poll();
+    assert.equal(
+      displayLabel(controller.state.getState().status),
+      "In background",
+    );
     live = { ...live, display: "showing", page: 1, pages: 3 };
     await controller.poll();
     assert.equal(displayLabel(controller.state.getState().status), "On screen");
@@ -608,6 +620,43 @@ function multi(
 ) {
   return { ...connected, target, screens, expiredTargets: [] };
 }
+
+test("a late group playback reply refreshes the selected screen without replacing its preview", async () => {
+  const first = multi(1);
+  const second = multi(2);
+  const group = first.screens.map((screen) => ({
+    ...screen,
+    playback: { id: "show", seq: 10 + screen.target },
+  }));
+  const pending = Promise.withResolvers();
+  const calls = [];
+  const controller = createScreenController(
+    async (input) => {
+      calls.push(input);
+      if (input.action === "playback") return pending.promise;
+      if (input.action === "preview") return { ...second, preview };
+      return input.target === 2 ? second : first;
+    },
+    async () => true,
+  );
+  await controller.poll();
+  const pause = controller.playback(first, group[0], { op: "pause" }, group);
+  assert.deepEqual(calls.at(-1), {
+    action: "playback",
+    epoch: first.epoch,
+    target: 0,
+    revision: 4,
+    playback: { id: "show", seq: 11, op: "pause", sequences: { 1: 11, 2: 12 } },
+  });
+  await controller.select(first, 2);
+  const source = { id: "river" };
+  await controller.run(second, { action: "preview", source });
+  pending.resolve(first);
+  await pause;
+  assert.deepEqual(calls.at(-1), { action: "status", target: 2 });
+  assert.equal(controller.state.getState().status.target, 2);
+  assert.equal(controller.state.getState().preview.source, source);
+});
 
 test("the sound check targets one blank TV or all eligible TVs with a single command", async () => {
   const first = { ...connected, target: 1, soundTest: "ready" };

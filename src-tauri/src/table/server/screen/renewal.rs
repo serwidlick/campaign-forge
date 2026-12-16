@@ -27,6 +27,45 @@ impl Copy {
 struct Redraw {
     picture: Arc<Picture>,
     proof: String,
+    turn_changed: bool,
+}
+
+// The encounter follows the active combatant through a reordering. Its
+// private ID is used only on the host, after the rendered board has already
+// established that the new turn can be shown to the players.
+fn active_combatant(encounter: &Element) -> Option<&str> {
+    let data = &encounter.meta.extra;
+    let turn = usize::try_from(data.get("turn")?.as_u64()?).ok()?;
+    data.get("combatants")?
+        .get(turn)?
+        .get("id")?
+        .as_str()
+        .filter(|id| !id.is_empty())
+}
+
+fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: &Element) -> bool {
+    if new.active_turn.is_none()
+        || saved.meta.kind != "encounter"
+        || !new.scene.items.iter().any(|item| {
+            !item.hidden
+                && item.kind == "initiative"
+                && item.source_id.as_ref() == Some(&saved.meta.id)
+        })
+    {
+        return false;
+    }
+    if previous.meta.extra.get("status") != saved.meta.extra.get("status") {
+        return true;
+    }
+    match (active_combatant(previous), active_combatant(saved)) {
+        (Some(a), Some(b)) => a != b,
+        // Older campaigns may lack row IDs. Don't announce a changed
+        // public index caused by editing labels or visibility alone.
+        _ => {
+            new.active_turn != old.active_turn
+                && previous.meta.extra.get("turn") != saved.meta.extra.get("turn")
+        }
+    }
 }
 
 impl Redraw {
@@ -60,9 +99,11 @@ impl Redraw {
         ) {
             return None;
         }
+        let turn_changed = public_turn_changed(old, &picture, previous, saved);
         Some(Self {
             picture: Arc::new(picture),
             proof,
+            turn_changed,
         })
     }
 }
@@ -73,6 +114,84 @@ pub(super) struct Renewal<'a> {
     copies: Vec<Copy>,
     change: SourceChange,
     pub committed: bool,
+}
+
+/// Only a changed picture needs a new receipt. Slot revisions survive
+/// disconnects, so a replacement screen cannot inherit this wait.
+pub(super) struct PendingPaint {
+    slot: usize,
+    revision: u64,
+}
+
+impl PendingPaint {
+    fn deadline(&self, screen: &Session, started: Instant) -> Option<Instant> {
+        if !screen.can_redraw()
+            || screen.background
+            || screen.revision != self.revision
+            || screen.ack == Some(self.revision)
+        {
+            return None;
+        }
+        // A missing TV gets one second to pick up the frame. Once issued,
+        // let a slow decoder finish within the receiver's 7s request limit.
+        // A late poll or retry must not restart the budget for this save.
+        let request = Duration::from_secs(7);
+        let budget = if screen.sent == Some(self.revision) {
+            request
+        } else {
+            Duration::from_secs(1)
+        };
+        Some((started + budget).min(screen.last_seen + request))
+    }
+
+    pub async fn wait(self, hub: &ScreenHub, started: Instant) {
+        // Subscribe under the same lock as acknowledge. Volume changes can
+        // wake us too. Blank or a newer picture ends this wait immediately.
+        while let Ok(Some((until, mut updates))) = hub.change(|displays, now| {
+            let screen = &displays.slots[self.slot];
+            Ok(self
+                .deadline(screen, started)
+                .filter(|until| now < *until)
+                .map(|until| (until, screen.changed.subscribe())))
+        }) {
+            // Issuing the frame does not wake subscribers. Recheck once
+            // at the pickup deadline before giving up on the receiver.
+            if let Ok(Err(_)) = tokio::time::timeout_at(until.into(), updates.changed()).await {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn turn_wait_only_gives_an_in_flight_frame_the_remaining_request_time() {
+    let now = Instant::now();
+    let mut screen = Session::new(now);
+    screen.phase = Phase::Connected;
+    screen.lease = Some(now + LEASE);
+    screen.source_confirmed = true;
+    let paint = PendingPaint {
+        slot: 0,
+        revision: screen.revision,
+    };
+    let deadline = |s: &Session| paint.deadline(s, now);
+    assert_eq!(deadline(&screen), Some(now + Duration::from_secs(1)));
+    screen.sent = Some(screen.revision);
+    screen.last_seen = now - Duration::from_secs(2);
+    assert_eq!(deadline(&screen), Some(now + Duration::from_secs(5)));
+    screen.last_seen = now + Duration::from_secs(2);
+    assert_eq!(deadline(&screen), Some(now + Duration::from_secs(7)));
+    screen.last_seen = now - Duration::from_secs(8);
+    assert!(deadline(&screen).unwrap() < now);
+    screen.last_seen = now;
+    screen.background = true;
+    assert!(deadline(&screen).is_none());
+    screen.background = false;
+    screen.ack = screen.sent;
+    assert!(deadline(&screen).is_none());
+    screen.ack = None;
+    screen.phase = Phase::Closing;
+    assert!(deadline(&screen).is_none());
 }
 
 impl<'a> Renewal<'a> {
@@ -131,8 +250,9 @@ impl<'a> Renewal<'a> {
         previous: &Element,
         saved: &Element,
         caller: Option<&Controller>,
-    ) -> usize {
-        let mut count = 0;
+    ) -> Vec<PendingPaint> {
+        let mut paints = Vec::new();
+        let mut cue_at = None;
         // An unrelated save can invalidate a scan. Retry from disk with the
         // original proof, skipping any copy already installed or superseded.
         for _ in 0..3 {
@@ -160,16 +280,17 @@ impl<'a> Renewal<'a> {
                     Redraw::prepare(state, old, &copy.item.fingerprint, previous, saved)
                 });
                 if let Some(redraw) = redraw
-                    && self.install(state, copy, redraw, caller, epoch) == Ok(true)
+                    && let Ok(Some(paint)) =
+                        self.install(state, copy, redraw, caller, epoch, &mut cue_at)
                 {
-                    count += 1;
+                    paints.push(paint);
                 }
             }
             if state.version() == epoch {
                 break;
             }
         }
-        count
+        paints
     }
 
     fn install(
@@ -179,10 +300,15 @@ impl<'a> Renewal<'a> {
         redraw: &Redraw,
         caller: Option<&Controller>,
         epoch: u64,
-    ) -> Result<bool, String> {
-        let Redraw { picture, proof } = redraw;
+        cue_at: &mut Option<u64>,
+    ) -> Result<Option<PendingPaint>, String> {
+        let Redraw {
+            picture,
+            proof,
+            turn_changed,
+        } = redraw;
         if !picture.valid(state, proof) {
-            return Ok(false);
+            return Ok(None);
         }
         self.hub.check_campaign(state)?;
         let prior = copy.item.owner.as_ref();
@@ -199,7 +325,7 @@ impl<'a> Renewal<'a> {
         if let (Some(_), Some(owner), Some(seats)) = (caller, prior, &seats)
             && !seats.get(&owner.token).is_some_and(|s| owner.holds_seat(s))
         {
-            return Ok(false);
+            return Ok(None);
         }
         self.hub.change(|displays, now| {
             let session = &mut displays.slots[copy.slot];
@@ -210,7 +336,7 @@ impl<'a> Renewal<'a> {
                 || state.version() != epoch
                 || displays.removing.as_deref() == Some(&picture.scene.id)
             {
-                return Ok(false);
+                return Ok(None);
             }
             let mut item = copy.item.clone();
             item.fingerprint = proof.clone();
@@ -226,17 +352,27 @@ impl<'a> Renewal<'a> {
                 session.item = Some(item);
                 session.revealing = false;
                 session.changed.send_replace(());
+                Ok(None)
             } else {
                 item.picture = Some(picture.clone());
                 let deadline = session.render_due;
                 session.present(&item, false, now);
                 session.source_confirmed = true;
+                if *turn_changed {
+                    let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
+                    if session.playback.trigger_turn(at) {
+                        session.changed.send_replace(());
+                    }
+                }
                 // A burst of edits must never extend the paint deadline.
                 if deadline.is_some() {
                     session.render_due = deadline;
                 }
+                Ok(Some(PendingPaint {
+                    slot: copy.slot,
+                    revision: session.revision,
+                }))
             }
-            Ok(true)
         })
     }
 }

@@ -27,6 +27,14 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             "import { fragmentQueue, openStream } from \"./screen-media-stream.js\";",
             include_str!("../../../../web/screen-media-stream.js"),
         )
+        .replace(
+            "import { fadeGain, gapSchedule } from \"./playback-gain.js\";",
+            include_str!("../../../../web/playback-gain.js"),
+        )
+        .replace(
+            "import { videoProfiles } from \"./video-profiles.js\";",
+            include_str!("../../../../web/video-profiles.js"),
+        )
 });
 
 pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
@@ -147,6 +155,8 @@ pub(super) struct Poll {
     pub(super) playback: Option<playback::Receipt>,
     pub(super) sound_test: Option<sound_test::Receipt>,
     #[serde(default)]
+    pub(super) background: bool,
+    #[serde(default)]
     pub(super) leave: bool,
     pub(super) dimensions: Option<[u32; 2]>,
     #[serde(default)]
@@ -177,6 +187,23 @@ impl Session {
             .map_or(POLL, |due| due.saturating_duration_since(now).min(POLL))
     }
 
+    pub(super) fn poll_delay(
+        &mut self,
+        token: &str,
+        req: &Poll,
+        now: Instant,
+    ) -> Result<Duration, String> {
+        // A command between polls has already sent its change notification.
+        if !self.acknowledge(token, req, now)?
+            || self
+                .playback
+                .needs_update(req.playback.as_ref(), req.background)
+        {
+            return Ok(Duration::ZERO);
+        }
+        Ok(self.poll_wait(now).min(self.pointer_wait(req, now)))
+    }
+
     // Acknowledge only a frame this display was actually sent. A Blank
     // or new item supersedes every outstanding acknowledgement.
     pub(super) fn acknowledge(
@@ -200,6 +227,8 @@ impl Session {
             return Ok(false);
         }
         self.last_seen = now;
+        let was_background = self.background;
+        self.background = req.background;
         self.playback
             .observe(req.playback.as_ref(), req.ack.is_some());
         self.observe_sound(req);
@@ -218,6 +247,21 @@ impl Session {
         {
             self.fail();
             return Ok(false);
+        }
+        // Hidden screens can report playback and an actual clear, never
+        // a new paint. Only an already confirmed source may wait for the
+        // foreground without a paint deadline. Its lease still expires.
+        if self.background && self.phase == Phase::Connected && self.item.is_some() {
+            self.ack = None;
+            self.motion = None;
+            self.pointer = Pointer::default();
+            if self.can_redraw() {
+                self.render_due = None;
+            }
+            if !was_background {
+                self.changed.send_replace(());
+            }
+            return Ok(was_background);
         }
         if req.ack.is_none() && self.phase == Phase::Connected {
             self.ack = None;
@@ -472,6 +516,12 @@ impl ScreenHub {
                 if s.token.as_deref() == Some(token) && s.phase == Phase::Connected {
                     s.playback
                         .attach(&mut frame, req.playback.as_ref(), held.as_ref(), now);
+                    if req.background {
+                        // The receiver keeps its playback clock running but
+                        // requests a fresh picture only on return.
+                        frame["background"] = json!(true);
+                        return Ok((frame, None));
+                    }
                 }
                 let mut png = None;
                 // Only attach a hint to the validated public frame, and only
@@ -530,12 +580,7 @@ async fn poll<R: tauri::Runtime>(
     let (wait, mut updates, mut pointers) = s
         .screen
         .with_tv(&token, |screen, now| {
-            let wait = screen.acknowledge(&token, &req, now)?;
-            let delay = if wait && !screen.playback.needs_update(req.playback.as_ref()) {
-                screen.poll_wait(now).min(screen.pointer_wait(&req, now))
-            } else {
-                Duration::ZERO
-            };
+            let delay = screen.poll_delay(&token, &req, now)?;
             Ok((
                 delay,
                 screen.changed.subscribe(),

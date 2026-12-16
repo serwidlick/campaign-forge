@@ -1,15 +1,20 @@
 import { memo, useMemo } from "react";
+import { boardStyle } from "./turn-board";
 import type { FrameStyle } from "./model";
 import { unit, wrapLayerText } from "./layer-type";
+
+const { accent } = boardStyle;
 
 export const LayerText = memo(function LayerText({
   text,
   appearance,
+  handout,
   width,
   height,
   font,
 }: {
   appearance?: FrameStyle | null;
+  handout?: boolean;
   text: string;
   width: number;
   height: number;
@@ -31,6 +36,7 @@ export const LayerText = memo(function LayerText({
       </span>
     );
   const { lines, size } = fit;
+  const heading = handout ? lines.indexOf("") : 0;
   const align = appearance?.align ?? (lines.length <= 3 ? "center" : "left");
   const gap = height - 1.2 * size * lines.length;
   const top =
@@ -63,6 +69,9 @@ export const LayerText = memo(function LayerText({
         {lines.map((line, i) => (
           <tspan
             key={i}
+            fill={i < heading ? accent : undefined}
+            stroke={i < heading ? accent : undefined}
+            strokeWidth={0.8}
             x={
               align === "center"
                 ? width / 2

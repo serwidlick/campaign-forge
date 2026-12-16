@@ -5,20 +5,61 @@ mod convert;
 mod tests;
 
 use super::{AppState, Path, Value, desktop, encode, wait_for_child};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
+const DOWNLOAD_IDLE: Duration = Duration::from_secs(120);
 const ADDRESS: &str = "Paste an HTTPS link to a single YouTube video.";
 const TOOL: &str = "Install a supported Node.js version (22.22.2+, 24.15+ or 26+) on the campaign computer. Put node on PATH or set CAMPAIGN_FORGE_NODE to its full path.";
 const LIMIT: &str = "Choose a shorter video or a lower quality. The limit is 4 hours and 2 GiB.";
 const FAILED: &str = "YouTube import failed. Check your connection or import a local file instead.";
 const DISK: &str = "Could not save the temporary media. Check available disk space.";
+
+// Conversion can take longer than the download. Report actual work within
+// each stage so a multi-hour encode never looks like a stalled transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "stage",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum Progress {
+    Connecting,
+    Downloading {
+        bytes: u64,
+        total: u64,
+    },
+    Converting {
+        processed_ms: u64,
+        duration_ms: Option<u64>,
+    },
+    Saving {
+        percent: u8,
+    },
+}
+
+struct DownloadWatch {
+    last: Progress,
+    advanced: Instant,
+}
+
+impl DownloadWatch {
+    fn check(&mut self, update: Progress, now: Instant) -> Result<(), String> {
+        if update != self.last {
+            self.last = update;
+            self.advanced = now;
+        } else if now.duration_since(self.advanced) >= DOWNLOAD_IDLE {
+            return Err("No download progress for two minutes. Check your connection and retry the YouTube import.".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,7 +151,7 @@ fn receive(
     input: impl Read,
     dir: &Path,
     mode: Mode,
-    progress: &AtomicU8,
+    progress: &Mutex<Progress>,
 ) -> Result<Header, String> {
     let mut input = BufReader::with_capacity(128 * 1024, input);
     let mut buffer = vec![0; 65536];
@@ -123,6 +164,14 @@ fn receive(
     if header.total > MAX_BYTES {
         return Err(LIMIT.into());
     }
+    let report = |bytes| -> Result<(), String> {
+        *progress.lock().map_err(|_| FAILED)? = Progress::Downloading {
+            bytes,
+            total: header.total,
+        };
+        Ok(())
+    };
+    report(0)?;
     let files: &[&str] = match mode {
         Mode::Audio => &["audio.bin"],
         Mode::Silent => &["video.bin"],
@@ -146,11 +195,7 @@ fn receive(
             let bytes = buffer.get_mut(..n).ok_or(FAILED)?;
             input.read_exact(bytes).map_err(|_| FAILED)?;
             output.write_all(bytes).map_err(|_| DISK)?;
-            // 3 signals an indeterminate download when the total is unknown.
-            let percent = (total * 74)
-                .checked_div(header.total)
-                .map_or(3, |part| 5 + part.min(74));
-            progress.store(percent as u8, Ordering::Relaxed);
+            report(total)?;
         }
         if total == before {
             return Err(FAILED.into());
@@ -170,7 +215,7 @@ fn download(
     id: &str,
     dir: &Path,
     request: &Request,
-    progress: &mut impl FnMut(u8) -> Result<(), String>,
+    progress: &mut impl FnMut(Progress) -> Result<(), String>,
 ) -> Result<Header, String> {
     if !helper.is_absolute() || !helper.is_file() {
         return Err(
@@ -201,11 +246,17 @@ fn download(
         .spawn()
         .map_err(|_| TOOL)?;
     let pipe = child.stdout.take().expect("piped helper output");
-    let percent = AtomicU8::new(2);
+    let transfer = Mutex::new(Progress::Connecting);
+    let mut watch = DownloadWatch {
+        last: Progress::Connecting,
+        advanced: Instant::now(),
+    };
     std::thread::scope(|scope| {
-        let reader = scope.spawn(|| receive(pipe, dir, request.mode, &percent));
+        let reader = scope.spawn(|| receive(pipe, dir, request.mode, &transfer));
         let status = wait_for_child(&mut child, DOWNLOAD_TIMEOUT, || {
-            progress(percent.load(Ordering::Relaxed))
+            let update = *transfer.lock().map_err(|_| FAILED)?;
+            progress(update)?;
+            watch.check(update, Instant::now())
         })?;
         let received = reader.join().map_err(|_| FAILED)?;
         match status.code() {
@@ -246,12 +297,12 @@ pub(crate) fn import(
     campaign_id: &str,
     helper: &Path,
     request: Request,
-    mut progress: impl FnMut(u8) -> Result<(), String>,
+    mut progress: impl FnMut(Progress) -> Result<(), String>,
 ) -> Result<Value, String> {
     let id = request.video_id()?;
     let root = desktop::campaign(state, campaign_id)?;
     let mut check = |p| super::campaign_progress(state, campaign_id, &root, &mut progress, p);
-    check(1)?;
+    check(Progress::Connecting)?;
     encode::ffmpeg()?;
     let temp = tempfile::Builder::new()
         .prefix("campaign-media-")
@@ -273,6 +324,8 @@ pub(crate) fn import(
     inputs
         .close()
         .map_err(|_| "Could not remove temporary media streams.")?;
-    check(90)?;
-    desktop::import_download(state, campaign_id, &output, |p| progress(90 + p / 10))
+    check(Progress::Saving { percent: 0 })?;
+    desktop::import_download(state, campaign_id, &output, |percent| {
+        progress(Progress::Saving { percent })
+    })
 }

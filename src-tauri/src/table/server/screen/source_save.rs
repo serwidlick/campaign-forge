@@ -1,8 +1,9 @@
 //! Keep the displayed layout in sync with version-checked GM edits.
 //! Local and remote GM saves must follow the same path.
-use super::renewal::{Renewal, SourceChange};
+use super::renewal::{PendingPaint, Renewal, SourceChange};
 use super::*;
 use crate::storage::{Element, SaveElementInput};
+use futures_util::future::join_all;
 use tauri::Emitter;
 
 // This is only a routing hint. The host checks the saved source and the
@@ -21,11 +22,20 @@ pub(in crate::table) async fn save_scene_source<R: tauri::Runtime>(
     owner: Option<Controller>,
     input: SaveElementInput,
 ) -> Result<Element, String> {
-    tokio::task::spawn_blocking(move || {
-        save_source(&app.state::<AppState>(), &hub, owner.as_ref(), input)
+    let worker = hub.clone();
+    let (saved, paints) = tokio::task::spawn_blocking(move || {
+        save_source(&app.state::<AppState>(), &worker, owner.as_ref(), input)
     })
     .await
-    .map_err(|_| "The host could not save the scene source.".to_owned())?
+    .map_err(|_| "The host could not save the scene source.".to_owned())??;
+    // The editor serializes saves per page. Give this turn a chance to
+    // paint before its next queued edit invalidates the frame in flight.
+    // The file is already saved and all edit and seat locks are released.
+    if saved.meta.kind == "encounter" && !paints.is_empty() {
+        let started = Instant::now();
+        join_all(paints.into_iter().map(|paint| paint.wait(&hub, started))).await;
+    }
+    Ok(saved)
 }
 
 // Notes, tags and editor settings can be normalised alongside a mark or
@@ -46,7 +56,7 @@ fn save_source(
     hub: &ScreenHub,
     owner: Option<&Controller>,
     input: SaveElementInput,
-) -> Result<Element, String> {
+) -> Result<(Element, Vec<PendingPaint>), String> {
     hub.check_campaign(state)?;
     let mut renewal = Renewal::reserve(hub, &input.id, SourceChange::Save)?;
     let previous = if renewal.is_empty() {
@@ -72,14 +82,16 @@ fn save_source(
         state.save_element(input).map_err(|e| e.to_string())?
     };
     renewal.committed = true;
-    if let Some(previous) = previous
+    let paints = if let Some(previous) = previous
         && let Ok(current) = state.read_element(&saved.meta.id)
         && current.version == saved.version
         && same_publication(&previous, &current)
     {
-        renewal.refresh(state, &previous, &current, owner);
-    }
-    Ok(saved)
+        renewal.refresh(state, &previous, &current, owner)
+    } else {
+        Vec::new()
+    };
+    Ok((saved, paints))
 }
 
 pub(in crate::table::server) async fn remote_save<R: tauri::Runtime>(

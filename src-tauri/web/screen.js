@@ -95,6 +95,8 @@ export function startScreen(window, send, onView) {
     sound.interrupt();
     playback.interrupt();
     if (!session) return reset("Could not reach the table. Try again.");
+    session.background = false;
+    session.retryPaint = null;
     session.ack = null;
     showStatus(
       "Reconnecting…",
@@ -116,9 +118,12 @@ export function startScreen(window, send, onView) {
 
   async function superseded(response, attempt, started) {
     sound.interrupt();
-    const painted = redraw?.revision ?? session.ack;
+    const painted =
+      visibleImage && !picture.hidden
+        ? (redraw?.revision ?? session.ack)
+        : session.retryPaint;
     let keep = false;
-    if (visibleImage && !picture.hidden && Number.isSafeInteger(painted)) {
+    if (Number.isSafeInteger(painted)) {
       // Older hosts and explicit clears return a plain conflict. Only a
       // matching last-paint revision allows an image to stay on screen.
       try {
@@ -132,6 +137,12 @@ export function startScreen(window, send, onView) {
     if (expired(started)) return interrupted();
     cancel();
     session.ack = null;
+    if (keep && !visibleImage) {
+      // The overlay was already removed while hidden or catching up.
+      // A retry never renews the independent playback deadline.
+      timeout = window.setTimeout(poll, 50);
+      return;
+    }
     if (keep && visibleImage) {
       if (redraw) {
         // Avoid a tight loop during a burst of edits.
@@ -140,7 +151,8 @@ export function startScreen(window, send, onView) {
         redraw = {
           revision: painted,
           timer: window.setTimeout(() => {
-            playback.interrupt();
+            session.retryPaint = painted;
+            playback.expirePicture();
             show("idle");
           }, redrawLimit),
         };
@@ -148,6 +160,7 @@ export function startScreen(window, send, onView) {
       }
       return;
     }
+    session.retryPaint = null;
     playback.interrupt();
     show("idle");
     if (session.refreshing) timeout = window.setTimeout(poll, 2000);
@@ -177,7 +190,10 @@ export function startScreen(window, send, onView) {
   // A suspended browser can deliver the response before its timeout
   // callback. Check the original request clock again before drawing.
   function expired(started) {
-    return document.hidden || performance.now() - started >= requestLimit;
+    return (
+      (document.hidden && !session?.background) ||
+      performance.now() - started >= requestLimit
+    );
   }
 
   function begin() {
@@ -733,6 +749,7 @@ export function startScreen(window, send, onView) {
     if (current.status === 409) return superseded(current, attempt, started);
     if (!current.ok || expired(started)) return interrupted();
     endRedraw();
+    session.retryPaint = null;
     const old = visibleUrl;
     playback.paint(image);
     present(image, data.motion);
@@ -815,22 +832,29 @@ export function startScreen(window, send, onView) {
   }
 
   async function poll() {
-    if (!session || document.hidden) return;
+    if (!session || (document.hidden && !session.background)) return;
     const attempt = begin();
     const started = performance.now();
     try {
-      const { token, ack, pages } = session;
-      const size = dimensions();
+      const { token, ack, pages, background } = session;
+      // Minimized WebViews can report a zero-sized viewport. Keep the
+      // last visible dimensions until the display can measure itself again.
+      if (!background) {
+        const measured = dimensions();
+        if (measured?.every((side) => side > 0)) session.size = measured;
+      }
+      const size = session.size;
       const response = await post(
         "poll",
         {
           ack,
           pages,
+          background: background || undefined,
           dimensions: size,
           failed: session.failed,
-          inlineFrame: size ? true : undefined,
+          inlineFrame: size && !background ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
-          pointerSeq: size ? pointerSeq : undefined,
+          pointerSeq: size && !background ? pointerSeq : undefined,
           tableMarks: size ? true : undefined,
           fades: size && supportsFade() ? true : undefined,
           soundTest: sound.report(),
@@ -858,6 +882,9 @@ export function startScreen(window, send, onView) {
         return interrupted();
       if (request !== attempt) return;
       const revision = data.revision;
+      // Hosting can end during a long poll with no outstanding receipt.
+      if (data.state === "closed" && revision === null)
+        return reset(data.reason || "Hosting ended.");
       if (
         expired(started) ||
         !Number.isSafeInteger(revision) ||
@@ -868,7 +895,7 @@ export function startScreen(window, send, onView) {
       const receivedAt = performance.now();
       // Stop before any replacement picture fetch or paint. A segment
       // download never blocks the next poll or extends this deadline.
-      sound.sync(data, token, started + displayLimit);
+      if (!background) sound.sync(data, token, started + displayLimit);
       playback.sync(data, token, started + displayLimit);
       if (data.state === "pointer") {
         if (revision !== ack || !visibleImage || picture.hidden)
@@ -880,6 +907,8 @@ export function startScreen(window, send, onView) {
       }
       session.revision = revision;
       session.failed = undefined;
+      if (data.state !== "present" || typeof data.frame !== "string")
+        session.retryPaint = null;
       if (data.state === "closed") {
         reset(data.reason || "Screen disconnected.");
         // The display is already empty. Don't block pairing on this receipt.
@@ -888,6 +917,18 @@ export function startScreen(window, send, onView) {
         post("poll", { ack: revision, pages: 1 }, receipt.signal, token)
           .catch(() => {})
           .finally(() => window.clearTimeout(stop));
+        return;
+      }
+      if (background) {
+        // Animation frames can stop in a hidden tab. Keep polling for
+        // playback and Blank without downloading or claiming a new paint.
+        if (data.state !== "present" && data.state !== "blank")
+          return interrupted();
+        session.ack = data.state === "blank" ? revision : null;
+        cancel();
+        // An older host immediately answers a poll without a receipt.
+        if (data.background === true) poll();
+        else timeout = window.setTimeout(poll, 500);
         return;
       }
       const isPicture =
@@ -979,10 +1020,25 @@ export function startScreen(window, send, onView) {
     }
   });
   listen(window, "pagehide", leave);
+  listen(document, "freeze", () => {
+    if (session || request) interrupted();
+  });
   listen(document, "visibilitychange", () => {
     if (!session && !request) return;
-    if (document.hidden) interrupted();
-    else poll();
+    if (document.hidden) {
+      if (!session || currentView === "status") return interrupted();
+      cancel();
+      sound.interrupt();
+      playback.background();
+      session.background = true;
+      if (visibleImage) session.retryPaint = redraw?.revision ?? session.ack;
+      session.ack = null;
+      show("idle");
+    } else if (session) {
+      session.background = false;
+      session.ack = null;
+    }
+    poll();
   });
   code.focus();
   return () => {

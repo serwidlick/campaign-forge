@@ -107,6 +107,19 @@ test("screen management keeps TV controls and live copy recovery without a prese
   );
 });
 
+test("idle speakers open Now playing without a second mixer in Manage screens", () => {
+  const dialog = management({
+    display: "blank",
+    mediaCapabilities: { audio: true },
+    calibration: { volume: 1, muted: false, delayMs: 0 },
+  });
+  assert.match(dialog, /Now playing/);
+  assert.doesNotMatch(
+    dialog,
+    /type="range"|speaker settings<|Mute this speaker/,
+  );
+});
+
 test("replace and disconnect are visible immediately for individual screens only", () => {
   const single = management({ display: "blank" });
   assert.match(single, /Replace screen/);
@@ -114,6 +127,39 @@ test("replace and disconnect are visible immediately for individual screens only
   const disclosures = single.match(/<details\b.*?<\/details>/gs) ?? [];
   assert.doesNotMatch(disclosures.join(""), /Replace screen|Disconnect/);
   assert.doesNotMatch(management({}, null, 0), /Replace screen|Disconnect/);
+});
+
+function testButton(markup) {
+  return markup
+    .match(/<button\b.*?<\/button>/gs)
+    ?.find((button) => button.includes("Test sound"));
+}
+
+test("a hidden blank TV prevents sound tests only for selections that include it", () => {
+  const first = {
+    target: 1,
+    phase: "connected",
+    display: "blank",
+    soundTest: "ready",
+  };
+  const second = { ...first, target: 2, background: true };
+  function dialog(target, soundTest = "ready") {
+    const screens = [{ ...first, soundTest }, second];
+    return renderControls({
+      ...(target === 2 ? second : first),
+      target,
+      screens,
+    });
+  }
+  for (const target of [0, 2]) {
+    const markup = dialog(target);
+    assert.match(testButton(markup), /disabled=/);
+    assert.match(markup, /Bring Screen 2 to the foreground to test sound/);
+  }
+  assert.doesNotMatch(testButton(dialog(1)), /disabled=/);
+  const running = dialog(0, "playing");
+  assert.match(testButton(running), /disabled=/);
+  assert.match(running, /Testing sound\. Use Blank all to stop/);
 });
 
 test("sound tests show per-TV playback and keep Blank available through blocked playback", () => {
@@ -130,11 +176,6 @@ test("sound tests show per-TV playback and keep Blank available through blocked 
       target: 0,
       screens: [{ ...first, soundTest: firstSound }, second],
     });
-  }
-  function testButton(markup) {
-    return markup
-      .match(/<button\b.*?<\/button>/gs)
-      ?.find((button) => button.includes("Test sound"));
   }
   assert.equal(testButton(dialog("ready", "showing")), undefined);
   for (const display of ["offline", "clearing"]) {

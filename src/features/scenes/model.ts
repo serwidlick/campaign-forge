@@ -1,3 +1,4 @@
+import { createIdLookup } from "./library/by-id";
 import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
@@ -33,6 +34,17 @@ export interface SceneItem {
   annotations: MapAnnotations;
 }
 
+export interface AudioGroup {
+  id: string;
+  name: string;
+  mode: "together" | "playlist" | "cues";
+  repeat?: boolean;
+  shuffle?: boolean;
+  continueOnShow?: boolean;
+  duckMusic?: boolean;
+  level?: number;
+}
+
 export interface Scene {
   id: string;
   name: string;
@@ -42,6 +54,8 @@ export interface Scene {
   items: SceneItem[];
   notes: string;
   tracks?: SceneTrack[];
+  audioGroups?: AudioGroup[];
+  audioMode?: "together" | "playlist" | "repeatPlaylist";
   master?: number;
   crossfadeMs?: number;
   revision?: string | null;
@@ -60,6 +74,9 @@ export interface VideoSettings {
 
 export interface SceneTrack {
   id: string;
+  groupId?: string;
+  loopGapMs?: [number, number];
+  cueEvent?: "show" | "turn";
   clipId: string;
   cutId: string;
   name: string;
@@ -76,7 +93,13 @@ export interface SceneTrack {
   loopEndMs?: number | null;
   overlap?: boolean;
   continueOnShow?: boolean;
+  lowerDuringCues?: boolean;
   video?: VideoSettings | null;
+}
+
+/** Tracks saved before this was a setting were lowered only as music. */
+export function lowersDuringCues(track: SceneTrack) {
+  return track.lowerDuringCues ?? track.kind === "music";
 }
 
 export interface Media {
@@ -98,6 +121,7 @@ export interface Clip {
   status: "ready" | "missing" | "changed";
   audioTracks?: number;
   cuts?: Cut[];
+  unreadableCuts?: string[];
 }
 
 export interface Cut {
@@ -123,6 +147,9 @@ export interface Library {
   warnings?: string[];
   sceneVersion?: number;
   mapAnnotationsV1?: boolean;
+  multiVideo?: boolean;
+  audioPlaylist?: boolean;
+  audioGroups?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -222,6 +249,7 @@ export function newScene(
 }
 
 export function duplicate(scene: Scene, order: number): Scene {
+  const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
   return {
     ...scene,
     id: "",
@@ -231,8 +259,18 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    ...(scene.audioGroups && {
+      audioGroups: scene.audioGroups.map((group) => ({
+        ...group,
+        id: groupIds.get(group.id)!,
+      })),
+    }),
     ...(scene.tracks && {
-      tracks: scene.tracks.map((track) => ({ ...track, id: itemId() })),
+      tracks: scene.tracks.map((track) => ({
+        ...track,
+        id: itemId(),
+        ...(track.groupId && { groupId: groupIds.get(track.groupId) }),
+      })),
     }),
   };
 }
@@ -363,22 +401,9 @@ export function searchByName<T extends { name: string }>(
     : entries;
 }
 
-// Every catalog has immutable, name-sorted lists for the pickers. Index a
-// role once when a layer needs it. Replacing its list drops the old lookup.
-const sourceIndexes = new WeakMap<readonly Source[], Map<string, Source>>();
-export function sourceById(list: readonly Source[], id?: string | null) {
-  if (!id) return;
-  let index = sourceIndexes.get(list);
-  if (!index) {
-    index = new Map();
-    for (const source of list) {
-      // Keep the first match, as a picker lookup did before indexing.
-      if (!index.has(source.id)) index.set(source.id, source);
-    }
-    sourceIndexes.set(list, index);
-  }
-  return index.get(id);
-}
+export const sourceById = createIdLookup<Source>();
+export const clipById = createIdLookup<Clip>();
+export const cutById = createIdLookup<Cut>();
 
 // The store replaces immutable summaries on save, even within one timestamp
 // second. Give each snapshot a local identity so layers also refresh after
@@ -527,10 +552,12 @@ export function previewRevision(scene: Scene, library: Library) {
   return JSON.stringify([
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
+    scene.audioMode ?? "together",
+    scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
-      const clip = library.clips?.find((c) => c.id === track.clipId);
-      const cut = clip?.cuts?.find((c) => c.id === track.cutId);
+      const clip = clipById(library.clips, track.clipId);
+      const cut = cutById(clip?.cuts, track.cutId);
       return [
         track,
         clip?.revision,
@@ -586,8 +613,31 @@ function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
   );
 }
 
+function sameGroups(a: AudioGroup[] = [], b: AudioGroup[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((g, i) => {
+        const other = b[i]!;
+        return (
+          g === other ||
+          (g.id === other.id &&
+            g.name === other.name &&
+            g.mode === other.mode &&
+            (g.level ?? 1) === (other.level ?? 1) &&
+            !!g.repeat === !!other.repeat &&
+            !!g.shuffle === !!other.shuffle &&
+            !!g.continueOnShow === !!other.continueOnShow &&
+            !!g.duckMusic === !!other.duckMusic)
+        );
+      }))
+  );
+}
+
 export function sameMix(a: Scene, b: Scene) {
   if (
+    !sameGroups(a.audioGroups, b.audioGroups) ||
+    (a.audioMode ?? "together") !== (b.audioMode ?? "together") ||
     (a.master ?? 1) !== (b.master ?? 1) ||
     (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
   )
@@ -602,6 +652,10 @@ export function sameMix(a: Scene, b: Scene) {
       return (
         t === s ||
         (t.id === s.id &&
+          t.groupId === s.groupId &&
+          t.loopGapMs?.[0] === s.loopGapMs?.[0] &&
+          t.loopGapMs?.[1] === s.loopGapMs?.[1] &&
+          t.cueEvent === s.cueEvent &&
           t.clipId === s.clipId &&
           t.cutId === s.cutId &&
           t.kind === s.kind &&
@@ -618,6 +672,7 @@ export function sameMix(a: Scene, b: Scene) {
           (t.loopEndMs ?? null) === (s.loopEndMs ?? null) &&
           !!t.overlap === !!s.overlap &&
           !!t.continueOnShow === !!s.continueOnShow &&
+          t.lowerDuringCues === s.lowerDuringCues &&
           sameVideo(t.video ?? null, s.video ?? null) &&
           t.video?.locked === s.video?.locked &&
           t.video?.rate === s.video?.rate &&
@@ -628,8 +683,14 @@ export function sameMix(a: Scene, b: Scene) {
   );
 }
 
-export function visibleVideo(scene: Scene) {
-  return scene.tracks?.find((t) => t.video && !t.video.hidden);
+export function videoTracks(scene: Scene) {
+  return (scene.tracks ?? []).filter(
+    (t): t is SceneTrack & { video: VideoSettings } => !!t.video,
+  );
+}
+
+export function visibleVideos(scene: Scene) {
+  return videoTracks(scene).filter((t) => !t.video.hidden);
 }
 
 // Notes, layer locks, names and invisible items never trigger a live render.
@@ -637,14 +698,20 @@ export function samePicture(a: Scene, b: Scene) {
   if (a === b) return true;
   if (!sameCanvas(a, b)) return false;
   if (a.tracks !== b.tracks) {
-    const videoA = visibleVideo(a);
-    const videoB = visibleVideo(b);
-    if (
-      videoA?.clipId !== videoB?.clipId ||
-      videoA?.cutId !== videoB?.cutId ||
-      !sameVideo(videoA?.video, videoB?.video)
-    )
-      return false;
+    const videos = visibleVideos(b);
+    let index = 0;
+    for (const track of a.tracks ?? []) {
+      if (!track.video || track.video.hidden) continue;
+      const other = videos[index++];
+      if (
+        !other ||
+        track.clipId !== other.clipId ||
+        track.cutId !== other.cutId ||
+        !sameVideo(track.video, other.video)
+      )
+        return false;
+    }
+    if (index !== videos.length) return false;
   }
   const visible = b.items.filter((item) => !item.hidden);
   let index = 0;
@@ -717,17 +784,20 @@ export function edit(
       ...draft.scene,
       ...patch,
       version:
-        draft.scene.version >= 3 ||
-        patch.tracks ||
-        patch.master != null ||
-        patch.crossfadeMs != null
-          ? 3
-          : draft.scene.version === 2 ||
-              patch.items?.some(
-                (i) => i.frameLocked || i.style || i.kind === "initiative",
-              )
-            ? 2
-            : 1,
+        draft.scene.version >= 4 || patch.audioGroups?.length
+          ? 4
+          : draft.scene.version >= 3 ||
+              patch.tracks ||
+              patch.audioMode != null ||
+              patch.master != null ||
+              patch.crossfadeMs != null
+            ? 3
+            : draft.scene.version === 2 ||
+                patch.items?.some(
+                  (i) => i.frameLocked || i.style || i.kind === "initiative",
+                )
+              ? 2
+              : 1,
     },
     past:
       merge && draft.past.length

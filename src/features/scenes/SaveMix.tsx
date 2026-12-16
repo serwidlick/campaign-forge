@@ -9,6 +9,7 @@ import { Button } from "@/components/Button";
 import { sceneCommand, errorMessage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
+import { groupedChannelLabel } from "./channel-label";
 import { mixChannelLocked, mixDefaults, mixMatches } from "./media-model";
 import type { Library, Scene } from "./model";
 import { SceneScreens } from "./screen-context";
@@ -49,7 +50,9 @@ export function SaveMix({
       active.current = null;
     };
   }, [scene, blocked, campaignId]);
-  const targets = screens?.filter((s) => s.playback);
+  const targets = screens?.filter(
+    (s) => s.playback && s.playback.hasAudio !== false,
+  );
   if (!targets?.length) return null;
   const matching = targets.filter(
     (s) => s.playback?.sceneId === scene.id && scene.id,
@@ -69,6 +72,8 @@ export function SaveMix({
             key={file.id}
             size="sm"
             variant="ghost"
+            className="max-w-full"
+            title={file.name}
             disabled={blocked}
             onClick={() => open(file)}
           >
@@ -137,7 +142,10 @@ export function SaveMix({
               Save mix as defaults · Screen {target}
             </summary>
             <p className="wrap-anywhere">
-              {playback.name} · level, pan and mute
+              {playback.name} ·{" "}
+              {playback.audioGroups?.length
+                ? "Group levels and track settings"
+                : "Level, pan and mute"}
             </p>
             {canApply ? (
               <fieldset
@@ -147,11 +155,19 @@ export function SaveMix({
                 {[
                   {
                     id: "master",
-                    name: "Master",
+                    kind: "master",
+                    name: "Scene volume",
                     level: playback.master,
                     muted: false,
                   },
-                  ...playback.tracks,
+                  ...(playback.audioGroups ?? []).map((g) => ({
+                    id: g.id,
+                    kind: "group",
+                    name: "Group · " + g.name,
+                    level: g.level,
+                    muted: false,
+                  })),
+                  ...playback.tracks.filter((t) => t.hasAudio !== false),
                 ].map((t) => {
                   const locked = mixChannelLocked(scene, t.id);
                   return (
@@ -170,7 +186,9 @@ export function SaveMix({
                           });
                         }}
                       />
-                      <span className="truncate">{t.name}</span>
+                      <span className="truncate">
+                        {groupedChannelLabel(scene, t)}
+                      </span>
                       <span className="ml-auto tabular-nums text-ink-300">
                         {locked
                           ? "Locked"
@@ -191,7 +209,7 @@ export function SaveMix({
               </fieldset>
             ) : (
               <p className="text-amber-200">
-                The live copy needs to match the saved scene and track IDs.
+                The live copy needs to match the saved scene, groups and tracks.
               </p>
             )}
           </details>

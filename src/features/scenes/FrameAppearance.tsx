@@ -20,7 +20,9 @@ export function FrameAppearance({
   item: SceneItem;
   change: (next: Partial<SceneItem>) => void;
 }) {
-  const style = item.style ?? base;
+  const style =
+    item.style ??
+    (item.kind === "initiative" ? { ...base, align: "left" as const } : base);
   const text = ["text", "handout", "initiative"].includes(item.kind);
   const control = (key: keyof FrameStyle, label: string) => (
     <label className="flex items-center justify-between gap-2">
@@ -81,7 +83,6 @@ export function LayerBackground({
   return (
     <InspectorSection
       label="Background"
-      initiallyOpen
       value={value ? "Transparent" : "Solid"}
     >
       <div className="flex gap-1.5">

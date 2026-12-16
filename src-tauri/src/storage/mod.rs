@@ -40,10 +40,12 @@ use std::sync::{Mutex, MutexGuard};
 
 use tokio::sync::watch;
 
+pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
 pub use conversations::{Conversation, ConversationSummary};
 pub use error::StorageError;
 pub use links::extract_links;
+pub(crate) use links::{element_target, looks_like_uuid};
 pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
@@ -65,7 +67,8 @@ struct OpenCampaign {
     meta: CampaignMeta,
     /// element id -> absolute path of its Markdown file
     index: HashMap<String, PathBuf>,
-    /// Element file -> version this process last wrote or already reported.
+    /// Element version last written or reported, or a saved scene layout's
+    /// exact content revision. Scene files never enter the element index.
     /// The folder watcher uses it to tell the app's own writes apart from
     /// edits made elsewhere (a sync client, another program).
     seen: HashMap<PathBuf, String>,
@@ -144,6 +147,8 @@ pub struct DiskChanges {
     /// Every scene change in this batch is covered by saved scene revisions
     /// or library records. Missing hints from older hosts stay conservative.
     pub scene_files_only: bool,
+    /// No media records changed, including clips that don't affect thumbnails.
+    pub scene_layouts_only: bool,
     /// The file version each changed element now has, by id. A reader that
     /// already shows that version (it made the change) can skip the reload.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -171,6 +176,13 @@ impl DiskChanges {
             scenes_changed: true,
             scene_files_only: true,
             ..Default::default()
+        }
+    }
+
+    fn scene_layouts() -> Self {
+        Self {
+            scene_layouts_only: true,
+            ..Self::scene_files()
         }
     }
 
@@ -219,6 +231,8 @@ impl DiskChanges {
         if other.scenes_changed {
             self.scene_files_only =
                 other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
+            self.scene_layouts_only =
+                other.scene_layouts_only && (!self.scenes_changed || self.scene_layouts_only);
             self.scenes_changed = true;
         }
     }
@@ -281,8 +295,9 @@ impl AppState {
             *v += 1;
             // scene_files_only describes just the scene part of a watcher batch.
             // Match the whole note so mixed and unclassified writes still evict.
-            let layouts_only = note == DiskChanges::scene_files();
-            self.scene_pixels.advance(*v, layouts_only);
+            let keep_pixels =
+                note == DiskChanges::scene_files() || note == DiskChanges::scene_layouts();
+            self.scene_pixels.advance(*v, keep_pixels);
             if let Ok(mut log) = self.log.lock() {
                 log.push_back((*v, note));
                 while log.len() > CHANGE_LOG_LEN {
@@ -897,7 +912,7 @@ impl AppState {
         let elements_dir = open.root.join(campaign::ELEMENTS_DIR);
 
         for path in paths {
-            if let Some(note) = scenes::file_changes(&open.root, path) {
+            if let Some(note) = scenes::file_changes(open, path) {
                 changes.merge(&note);
                 continue;
             }

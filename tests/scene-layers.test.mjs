@@ -28,6 +28,60 @@ const { mapMarks, visitMap, parentView, focusMark } = await loadModule(
 const source = { id: "bridge", name: "Bridge", available: true, revision: "1" };
 const tick = () => new Promise((resolve) => globalThis.setImmediate(resolve));
 
+test("turn boards adapt to side panels, strips and portrait scenes without refetching layout", async () => {
+  const { placeLayer, frames } = await loadModule(
+    "/src/features/scenes/placement.ts",
+  );
+  const { turnGrid } = await loadModule("/src/features/scenes/turn-board.ts");
+  const source = { kind: "initiative", sourceId: "fight" };
+  const alone = placeLayer([], source).item;
+  assert.deepEqual(alone.rect, frames.full);
+  assert.equal(alone.transparent, false);
+  const map = newItem("map", "road");
+  const over = placeLayer([map], source).item;
+  assert.deepEqual(over.rect, frames.side);
+  assert.ok(over.transparent);
+  assert.deepEqual(
+    placeLayer([], { ...source, overVideo: true, portrait: true }).item.rect,
+    frames.strip,
+  );
+  assert.deepEqual(
+    placeLayer([map], { ...source, at: [0.01, 0.5] }).item.rect,
+    [0, 0, 0.34, 1],
+  );
+  const swapped = placeLayer([over], {
+    ...source,
+    sourceId: "another",
+    replace: over,
+  }).item;
+  assert.deepEqual(swapped.rect, over.rect);
+  assert.ok(swapped.transparent);
+
+  const board = {
+    names: ["Mira", "Scout", "Guide", "Mira"],
+    current: 2,
+    cellWidth: 7.72,
+  };
+  const side = turnGrid(board, 653, 1080);
+  const strip = turnGrid(board, 1920, 270);
+  assert.equal(side.cols, 1);
+  assert.equal(strip.cols, 4);
+  assert.deepEqual(turnGrid({ ...board, current: null }, 1920, 270), strip);
+  for (const [w, h] of [
+    [300, 500],
+    [1920, 1080],
+    [1080, 1920],
+    [480, 70],
+  ]) {
+    const result = turnGrid({ ...board, names: Array(24).fill("Guide") }, w, h);
+    assert.ok(
+      result.size > 0 &&
+        result.width * result.size <= w &&
+        result.height * result.size <= h,
+    );
+  }
+});
+
 test("every map glyph has a distinct full-HD mask for host-rendered screens", () => {
   const masks = JSON.parse(
     readFileSync(

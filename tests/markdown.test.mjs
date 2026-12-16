@@ -4,6 +4,18 @@ import { Editor } from "@tiptap/core";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { loadModule } from "./load-module.mjs";
+test("element links validate UUIDs and preserve the exact ID for navigation", async () => {
+  const { elementHref, elementIdFromHref } =
+    await loadModule("/src/lib/types.ts");
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  assert.equal(
+    elementIdFromHref(elementHref(id.toUpperCase())),
+    id.toUpperCase(),
+  );
+  for (const bad of [id.replace("-", "_"), id + "/more", "z".repeat(36), "x"]) {
+    assert.equal(elementIdFromHref(elementHref(bad)), null);
+  }
+});
 const { applySourceEdit, needsMarkdownSource } = await loadModule(
   "/src/features/bible/markdown-source.ts",
 );

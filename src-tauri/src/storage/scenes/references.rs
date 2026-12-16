@@ -1,0 +1,85 @@
+//! Recheck all recoverable layouts under the same campaign lock as deletion.
+//! Hidden layers count. A damaged scene may still reference the original.
+use super::*;
+
+fn scan(
+    root: &Path,
+    mut visit: impl FnMut(Scene, bool) -> Result<(), String>,
+) -> Result<(), String> {
+    for (directory, deleted) in [(SCENES, false), (trash::TRASH, true)] {
+        for path in files(root, directory)? {
+            let entry = layout(path.clone(), None).map_err(|_| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!("Repair {directory}/{name} before removing media. Its references could not be checked.")
+            })?;
+            if let Some(entry) = entry {
+                visit(entry.scene, deleted)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_picture_references(
+    root: &Path,
+    id: &str,
+    mut confirmed: Vec<(String, String)>,
+    mut confirmed_trash: Vec<(String, String)>,
+) -> Result<(), String> {
+    let mut saved = vec![];
+    let mut trash = vec![];
+    scan(root, |scene, deleted| {
+        if scene
+            .items
+            .iter()
+            .any(|item| item.kind == "image" && item.source_id.as_deref() == Some(id))
+        {
+            let group = if deleted { &mut trash } else { &mut saved };
+            group.push((scene.id, scene.revision.ok_or(CONFLICT)?));
+        }
+        Ok(())
+    })?;
+    // A move preserves the file revision but changes what the GM reviewed.
+    // Legacy clients can still delete pictures without any trash references.
+    trash.sort_unstable();
+    confirmed_trash.sort_unstable();
+    if trash != confirmed_trash {
+        return Err("Review this picture's use in Recently deleted on the latest GM app before deleting it.".into());
+    }
+    saved.sort_unstable();
+    confirmed.sort_unstable();
+    if saved != confirmed {
+        return Err(
+            "Saved scenes using this picture changed. Review the updated list before deleting it."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(desktop)]
+pub(super) fn check_clip_references(
+    root: &Path,
+    clip_id: &str,
+    cut_id: Option<&str>,
+) -> Result<(), String> {
+    scan(root, |scene, deleted| {
+        if scene
+            .tracks
+            .iter()
+            .any(|track| track.clip_id == clip_id && cut_id.is_none_or(|id| track.cut_id == id))
+        {
+            let name = scene.name;
+            return Err(if deleted {
+                format!(
+                    "Restore “{name}” from Recently deleted and remove the track before deleting this file."
+                )
+            } else {
+                format!(
+                    "Used in “{name}”. Remove the track from the scene before deleting this file."
+                )
+            });
+        }
+        Ok(())
+    })
+}

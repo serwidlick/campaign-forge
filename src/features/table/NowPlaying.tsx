@@ -1,362 +1,388 @@
-import { AudioLines, VolumeX } from "lucide-react";
-import { useState } from "react";
-import { useStore } from "zustand";
+import { AudioLines, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button";
+import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
-import { SceneAlert } from "@/features/scenes/SceneAlert";
-import type { PlaybackControl, ScreenStatus, ScreenSummary } from "@/lib/types";
-import { errorMessage } from "@/lib/tauri";
-import { MasterControls, PlaybackMixer, Slider } from "./PlaybackMixer";
-import type { createScreenController } from "./screen-controller";
-import { pendingCue, screenAudience } from "./screen-status";
+import { ChannelsView } from "./ChannelsView";
+import { CueList, SceneMix, ScreenList } from "./NowPlayingParts";
+import { PlayOrderNav, PlayOrderRail } from "./PlayOrder";
+import { ScenePreview } from "./ScenePreview";
+import { usePlayOrder } from "./use-play-order";
+import {
+  usePlayback,
+  type Controller,
+  type PlaybackSession,
+} from "./use-playback";
+import { useSceneTarget, type SceneTarget } from "./use-scene-target";
+import { screenNames, useShowCue } from "./use-show-cue";
 
-type Controller = ReturnType<typeof createScreenController>;
-type Props = {
-  controller: Controller;
-  status: ScreenStatus;
-  screen: ScreenSummary;
-};
-
-export function Calibration({ controller, status, screen }: Props) {
-  const [error, setError] = useState("");
-  const mix = screen.calibration;
-  if (!mix || !screen.mediaCapabilities?.audio) return null;
-  function set(patch: Partial<NonNullable<ScreenSummary["calibration"]>>) {
-    if (!mix) return;
-    const { volume, muted, delayMs } = patch;
-    setError("");
-    void controller
-      .playback(status, screen, {
-        op: "calibrate",
-        value: volume,
-        muted,
-        delayMs,
-      })
-      .catch((e) => setError(errorMessage(e)));
-  }
+function SceneChoice({ live }: { live: SceneTarget }) {
+  const { scenes, blocked, sending } = live.playback;
   return (
-    <details className="space-y-3 text-xs">
-      <summary className="cursor-pointer">
-        Screen {screen.target} · speaker settings{mix.muted ? " · muted" : ""}
-      </summary>
-      <Slider
-        label="Volume"
-        value={100 * mix.volume}
-        commit={(v) => set({ volume: v / 100 })}
-      />
-      <Slider
-        label="Delay"
-        value={mix.delayMs}
-        max={2000}
-        unit=" ms"
-        commit={(delayMs) => set({ delayMs })}
-      />
-      <label className="flex gap-2">
-        <input
-          type="checkbox"
-          checked={mix.muted}
-          onChange={(e) => set({ muted: e.target.checked })}
+    <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-ink-300">
+      Playing scene
+      <select
+        className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm text-ink-100"
+        value={live.target?.key ?? ""}
+        disabled={blocked || sending}
+        onChange={(e) => live.choose(e.target.value)}
+      >
+        {!live.target && (
+          <option disabled value="">
+            Choose a playing scene
+          </option>
+        )}
+        {scenes.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Now playing: the scene, its volumes and cues, and every screen. */
+export function NowPlayingDialog({
+  playback,
+  close,
+  openScenes,
+}: {
+  playback: PlaybackSession;
+  close: () => void;
+  /** Opens Scenes, through its guards, when it is not already open. */
+  openScenes?: () => Promise<boolean>;
+}) {
+  const live = useSceneTarget(playback);
+  const cue = useShowCue(live);
+  const order = usePlayOrder({
+    playingSceneId: cue.sceneId,
+    openScenes,
+    close,
+  });
+  const [view, setView] = useState<"scene" | "channels">("scene");
+  const back = useRef<HTMLButtonElement>(null);
+  const channelsLink = useRef<HTMLButtonElement>(null);
+  const moved = useRef(false);
+  // Move focus with the view, never on opening the dialog.
+  useEffect(() => {
+    if (!moved.current) return;
+    (view === "channels" ? back : channelsLink).current?.focus();
+  }, [view]);
+  const show = (next: typeof view) => {
+    moved.current = true;
+    setView(next);
+  };
+  const { controller, status, scenes, pending, hasSpeakers, notice, error } =
+    playback;
+  if (!status) return null;
+  const { target } = live;
+  const playing = target?.group[0]!.playback;
+  // Scenes, on the scene the screens show: staged through Run session when
+  // it is in the play order, otherwise Scenes as it is.
+  const entry = order.queue?.find(
+    (e) => e.cue.sceneId === cue.sceneId && !e.missing,
+  );
+  const openScene = entry
+    ? () => order.openInScenes(entry)
+    : openScenes
+      ? () => {
+          close();
+          void openScenes();
+        }
+      : order.queue
+        ? close
+        : undefined;
+  const choosing =
+    scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
+  // A scene without audio or video has no playback. Show it all the same,
+  // by the name its screens report and the saved scene's picture.
+  const shown = cue.silent
+    ? (status.screens ?? []).filter((s) => cue.targets!.includes(s.target))
+    : [];
+  const saved = order.queue?.find((e) => e.cue.sceneId === cue.sceneId)?.scene;
+  const still = shown.length
+    ? {
+        sceneId: cue.sceneId!,
+        name: saved?.name ?? shown[0]!.title ?? "Scene",
+        // A live copy on a screen is not the saved picture.
+        revision: shown.some((s) => s.variant) ? undefined : saved?.revision,
+      }
+    : undefined;
+  const onScreens = target
+    ? target.group.map((s) => s.target)
+    : still && cue.targets;
+  return (
+    <SceneDialog
+      title="Now playing"
+      flush
+      width="now-playing w-[min(calc(100vw-2rem),64rem)] min-[48rem]:h-[min(90dvh,40rem)]"
+      close={close}
+      // Alt+1 to 9 anywhere in the dialog, in either view: the cues listed
+      // on the right, for every screen playing the scene.
+      onKeyDown={(event) => {
+        if (!event.defaultPrevented) live.shortcut(event);
+      }}
+      lead={
+        <PlayOrderNav
+          order={order}
+          cue={cue}
+          disabled={playback.blocked || playback.sending}
         />
-        Mute this speaker
-      </label>
-      {error && (
-        <p role="alert" className="text-red-300">
-          {error}
-        </p>
-      )}
-    </details>
+      }
+      emergency={
+        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          {notice ? (
+            <p role="status" className="text-xs text-amber-200">
+              {notice}
+            </p>
+          ) : (
+            onScreens && (
+              <p className="text-xs text-emerald-300">
+                {"On " + screenNames(onScreens)}
+              </p>
+            )
+          )}
+          <button
+            type="button"
+            className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-200 hover:bg-ink-800"
+            onClick={() => void controller.blank(status, 0)}
+          >
+            Blank all
+          </button>
+          <EmergencyStop controller={controller} compact />
+        </div>
+      }
+    >
+      <div className="@container/now min-h-0 flex-1 [overflow-y:auto]">
+        <div className="grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-cols-[8rem_minmax(0,1fr)_19.75rem]">
+          {/* Narrower dialogs keep Previous and Next in the top bar only. */}
+          <div className="hidden min-h-0 @min-[58rem]/now:grid">
+            <PlayOrderRail
+              order={order}
+              cue={cue}
+              disabled={playback.blocked || playback.sending}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto">
+            {error && (
+              <p role="alert" className="text-red-300">
+                {error}
+              </p>
+            )}
+            {cue.refused && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
+              >
+                <p className="min-w-0 flex-1 basis-60">{cue.refused.reason}</p>
+                {cue.refused.confirm && (
+                  <>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={() => void cue.show(cue.refused!.entry, true)}
+                    >
+                      Show anyway
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                      onClick={cue.dismiss}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                {order.queue && (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
+                    onClick={() => order.openInScenes(cue.refused!.entry)}
+                  >
+                    Open in Scenes
+                  </button>
+                )}
+              </div>
+            )}
+            {order.error && (
+              <p className="text-xs text-amber-200">
+                Play order unavailable · {order.error}
+              </p>
+            )}
+            {choosing && <SceneChoice live={live} />}
+            {view === "channels" ? (
+              <ChannelsView
+                key={target?.key}
+                live={live}
+                back={() => show("scene")}
+                backRef={back}
+              />
+            ) : playing ? (
+              <>
+                <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
+                  {playing.name}
+                </h3>
+                <ScenePreview
+                  key={target!.key}
+                  controller={controller}
+                  sceneId={playing.sceneId}
+                  revision={playing.revision}
+                  name={playing.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
+                />
+                <SceneMix live={live} />
+              </>
+            ) : still ? (
+              <>
+                <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
+                  {still.name}
+                </h3>
+                <ScenePreview
+                  key={still.sceneId}
+                  controller={controller}
+                  sceneId={still.sceneId}
+                  revision={still.revision}
+                  name={still.name}
+                  targets={cue.targets}
+                  openInScenes={openScene}
+                />
+                <p className="text-xs text-ink-400">
+                  This scene has no audio or video to mix.
+                  {hasSpeakers &&
+                    " You can still adjust each screen’s speaker settings."}
+                </p>
+              </>
+            ) : (
+              !choosing &&
+              !notice && (
+                <p>
+                  {pending
+                    ? "Keeping the current scene until every screen is ready."
+                    : hasSpeakers
+                      ? "No scene media playing. You can still adjust each screen’s speaker settings."
+                      : "No scene media playing."}
+                </p>
+              )
+            )}
+          </div>
+          <aside
+            aria-label="Cues and screens"
+            className="flex min-w-0 flex-col gap-3.5 border-t border-ink-800 bg-ink-900 p-4 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto @min-[46rem]/now:border-l @min-[46rem]/now:border-t-0"
+          >
+            <CueList live={live} />
+            <div
+              className={
+                "mt-auto flex flex-col gap-2.5" +
+                (live.state ? " border-t border-ink-800 pt-3.5" : "")
+              }
+            >
+              <ScreenList playback={playback} />
+              {view === "scene" && target && (
+                <button
+                  ref={channelsLink}
+                  type="button"
+                  className="self-start rounded text-xs text-ink-300 underline-offset-2 hover:text-ink-100 hover:underline"
+                  onClick={() => show("channels")}
+                >
+                  All channels
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      </div>
+    </SceneDialog>
   );
 }
 
 export function NowPlaying({
   controller,
-  inline = false,
+  openScenes,
+  persistent = false,
 }: {
   controller: Controller;
-  inline?: boolean;
+  /** Opens Scenes through its guards; resolves false if one refuses. */
+  openScenes?: () => Promise<boolean>;
+  /**
+   * The Scenes safety bar's outlined button. It stays in place while nothing
+   * plays, and is disabled only without a screen status.
+   */
+  persistent?: boolean;
 }) {
-  const status = useStore(controller.state, (s) => s.status);
-  const uncertain = useStore(controller.state, (s) => s.uncertain);
-  const switching = useStore(controller.state, (s) => s.busy === "select");
+  const playback = usePlayback(controller);
   const [open, setOpen] = useState(false);
-  const [selected, select] = useState("");
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  const { screens, targets } = screenAudience(status);
-  const pending = screens.some((s) => s.pendingPlayback);
-  const failed = screens.some(
-    (s) =>
-      s.playbackError ||
-      s.playback?.interrupted ||
-      s.playback?.status === "blocked",
-  );
-  const playing = screens.filter((s) => s.playback);
-  if (!status || (!playing.length && !pending && !failed && !open))
-    return inline ? <span className="text-ink-400">No live media</span> : null;
-
-  const options = Array.from(
-    new Set(playing.map((s) => s.playback!.id)),
-  ).flatMap((id) => {
-    const group = playing.filter((s) => s.playback!.id === id);
-    const name = group[0]!.playback!.name;
-    return [
-      ...(group.length > 1
-        ? [
-            {
-              key: id + "-group-" + group.map((s) => s.target).join("-"),
-              label:
-                name + " · Screens " + group.map((s) => s.target).join(", "),
-              group,
-            },
-          ]
-        : []),
-      ...group.map((s) => ({
-        key: id + "-" + s.target,
-        label: name + " · Screen " + s.target,
-        group: [s],
-      })),
-    ];
-  });
-  // Never silently redirect cues when a different GM splits or replaces a group.
-  const target = options.find((t) => t.key === selected);
-  // The strip follows the screen picker, never the queued scene. Mixed
-  // destinations require an explicit target in the full mixer.
-  const active =
-    inline && !uncertain && !switching
-      ? options.find(
-          (option) =>
-            option.group.length === targets.length &&
-            option.group.every((s, i) => s === targets[i]),
-        )
-      : undefined;
-  const speaker = active?.group.find(
-    (s) => s.playback?.hasAudio !== false,
-  )?.playback;
-  const label = pending
-    ? "Buffering…"
+  const { status, pending, failed, playing, hasSpeakers, setError } = playback;
+  const idle = !playing.length && !hasSpeakers && !pending && !failed;
+  if (!persistent && (!status || (idle && !open))) return null;
+  const indicator = !status
+    ? "Host a table to play scenes on screens"
     : failed
       ? "Check playback"
-      : "Now playing";
-  const liveLabel = switching
-    ? "Switching screens…"
-    : uncertain
-      ? "Playback unconfirmed"
-      : (active?.label ?? (playing.length ? "Choose live mix" : label));
-  async function send(cmd: PlaybackControl, group: ScreenSummary[]) {
-    if (!status || sending) return;
-    setSending(true);
-    setError("");
-    try {
-      await controller.playback(
-        status,
-        group[0]!,
-        cmd,
-        group.length > 1 ? group : undefined,
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSending(false);
-    }
-  }
-  const trigger = (
-    <Button
-      size="sm"
-      variant="ghost"
-      title={inline ? "Open live mixer · " + liveLabel : undefined}
-      className={
-        (inline ? "min-w-0 flex-1 " : "shrink-0 ") +
-        (failed ? "text-amber-200" : "")
-      }
-      aria-haspopup="dialog"
-      onClick={() => {
-        setError("");
-        select((inline ? active : options[0])?.key ?? "");
-        setOpen(true);
-      }}
-    >
-      <AudioLines
-        size={14}
-        className={active && !failed ? "shrink-0 text-emerald-300" : "shrink-0"}
-      />
-      <span className="truncate">{inline ? liveLabel : label}</span>
-    </Button>
+      : pending
+        ? "Buffering…"
+        : idle
+          ? "Nothing is playing on a screen"
+          : "Live mix and speaker settings";
+  const icon = failed ? (
+    <TriangleAlert size={14} className="text-amber-300" />
+  ) : pending ? (
+    <LoaderCircle
+      size={14}
+      className="text-amber-300 motion-safe:animate-spin"
+    />
+  ) : (
+    <AudioLines
+      size={14}
+      className={playing.length ? "text-emerald-300" : ""}
+    />
   );
+  const show = () => {
+    setError("");
+    setOpen(true);
+  };
   return (
     <>
-      {inline ? (
-        <div
-          role="group"
-          aria-label="Live mix"
-          className="@container relative flex w-full min-w-0 items-center gap-1"
+      {persistent ? (
+        <button
+          type="button"
+          title={indicator}
+          aria-description={indicator}
+          aria-haspopup="dialog"
+          disabled={!status}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-3 whitespace-nowrap text-ink-200 enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-500 @max-[28rem]:px-2"
+          onClick={show}
         >
-          {trigger}
-          {active &&
-            speaker &&
-            !active.group.some((s) => s.playback?.interrupted) && (
-              <fieldset
-                key={active.key}
-                disabled={sending}
-                className="shrink-0"
-              >
-                <MasterControls
-                  inline
-                  mix={speaker}
-                  send={(cmd) => void send(cmd, active.group)}
-                />
-              </fieldset>
-            )}
-          <Button
-            size="sm"
-            variant="danger"
-            aria-label="Stop all audio"
-            title="Stop all audio · Ctrl+Shift+M"
-            className="shrink-0"
-            onClick={() => void controller.stopAudio(status)}
-          >
-            <VolumeX size={14} />
-            <span className="hidden @min-[40rem]:inline">Stop all audio</span>
-          </Button>
-          {!open && error && (
-            <div className="absolute top-full right-0 z-10 mt-2 max-h-[30dvh] max-w-full overflow-auto overscroll-contain">
-              <SceneAlert inline message={error} dismiss={() => setError("")} />
-            </div>
+          {/* Idle shows the name alone; a state shows its icon. A
+            phone-width header shows the icon alone. */}
+          {status && !idle ? (
+            icon
+          ) : (
+            <AudioLines size={15} className="hidden @max-[28rem]:block" />
           )}
-        </div>
+          <span className="@max-[28rem]:sr-only">Now playing</span>
+        </button>
       ) : (
-        trigger
+        <Button
+          size="sm"
+          variant="ghost"
+          title={indicator}
+          aria-description={indicator}
+          className="shrink-0"
+          aria-haspopup="dialog"
+          onClick={show}
+        >
+          {icon}
+          Now playing
+        </Button>
       )}
       {open && (
-        <SceneDialog
-          title="Now playing"
-          wide
+        <NowPlayingDialog
+          playback={playback}
           close={() => setOpen(false)}
-          emergency={
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-red-200"
-                title="Ctrl+Shift+M"
-                onClick={() => void controller.stopAudio(status)}
-              >
-                Stop all audio
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void controller.blank(status, 0)}
-              >
-                Blank all
-              </Button>
-            </div>
-          }
-        >
-          <div className="grid gap-5 md:grid-cols-[minmax(14rem,1fr)_3fr]">
-            <div className="space-y-3">
-              {screens.map((s) => (
-                <section
-                  key={[status.epoch, s.target, s.pairingRevision].join("-")}
-                  className="space-y-2 rounded-lg bg-ink-950 p-3 text-xs"
-                >
-                  <b>Screen {s.target}</b>
-                  {s.playback && (
-                    <p className="break-words">
-                      {s.playback.name} · {s.playback.status}
-                      {s.playback.stopped && s.playback.hasAudio !== false
-                        ? " · audio stopped"
-                        : ""}
-                    </p>
-                  )}
-                  {s.pendingPlayback && (
-                    <>
-                      <p role="status" className="break-words">
-                        {pendingCue(s)}
-                      </p>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          void send(
-                            { op: "cancel", id: s.pendingPlayback!.id },
-                            [s],
-                          )
-                        }
-                      >
-                        Cancel switch
-                      </Button>
-                    </>
-                  )}
-                  {s.playbackError && (
-                    <p role="alert" className="text-amber-200">
-                      {s.playbackError}
-                    </p>
-                  )}
-                  {s.playback?.status === "blocked" && (
-                    <p className="text-amber-200">
-                      Choose Enable sound on this screen.
-                    </p>
-                  )}
-                  <Calibration
-                    controller={controller}
-                    status={status}
-                    screen={s}
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void controller.blank(status, s.target)}
-                  >
-                    Blank Screen {s.target}
-                  </Button>
-                </section>
-              ))}
-            </div>
-            <div className="min-w-0 space-y-4">
-              {error && (
-                <p role="alert" className="text-red-300">
-                  {error}
-                </p>
-              )}
-              {options.length ? (
-                <>
-                  <select
-                    aria-label="Playback group or screen"
-                    className="w-full rounded border border-ink-700 bg-ink-950 p-2"
-                    value={target?.key ?? ""}
-                    onChange={(e) => select(e.target.value)}
-                  >
-                    {!target && (
-                      <option disabled value="">
-                        Choose a playback group or screen
-                      </option>
-                    )}
-                    {options.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  {target && (
-                    <fieldset disabled={sending}>
-                      <PlaybackMixer
-                        key={target.key}
-                        mixes={target.group.map((s) => s.playback!)}
-                        send={(cmd) => void send(cmd, target.group)}
-                      />
-                    </fieldset>
-                  )}
-                </>
-              ) : (
-                <p>
-                  {pending
-                    ? "Keeping the current scene until every screen is ready."
-                    : "No scene media playing."}
-                </p>
-              )}
-            </div>
-          </div>
-        </SceneDialog>
+          openScenes={openScenes}
+        />
       )}
     </>
   );

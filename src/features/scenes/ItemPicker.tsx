@@ -1,0 +1,302 @@
+import { ArrowRight, Film, ImagePlus, Lock, Radio, Search } from "lucide-react";
+import { useState } from "react";
+
+import { Button } from "@/components/Button";
+import { SceneDialog } from "./SceneDialog";
+import { LayerIcon } from "./SceneLayers";
+import {
+  labels,
+  maxItems,
+  placeholderAction,
+  searchByName,
+  type Kind,
+  type SceneItem,
+  type Sources,
+} from "./model";
+import { emptySlot } from "./placement";
+import { choice, field, title } from "./scene-style";
+
+const sourceInfo = {
+  map: {
+    heading: "Maps",
+    hint: "Choose a map with artwork. Set the camera and visible details in the inspector.",
+  },
+  image: {
+    heading: "Pictures",
+    hint: "Use a picture from your screen library or import a new one.",
+  },
+  portrait: {
+    heading: "Portraits",
+    hint: "Add a portrait to a campaign page to use its artwork here.",
+  },
+  handout: {
+    heading: "Campaign pages",
+    hint: "Handouts use the Players know section. Without it, the entire page body needs a private preview.",
+  },
+  initiative: {
+    heading: "Encounters",
+    hint: (
+      <>
+        In <strong>Encounters → Turn order</strong>, tick{" "}
+        <strong>Show on screen</strong> for each name. Optional display names
+        only affect TVs. Share the encounter and linked pages with everyone.
+      </>
+    ),
+  },
+};
+
+export function ItemPicker({
+  item,
+  sources,
+  choose,
+  close,
+  pictures,
+  modern,
+  problem,
+  live,
+  video,
+  full,
+}: {
+  modern?: boolean;
+  problem?: string;
+  live?: boolean;
+  item?: SceneItem;
+  sources: Sources;
+  choose: (kind: Kind, id?: string, text?: string) => void;
+  close: () => void;
+  pictures: () => void;
+  video?: () => void;
+  full?: boolean;
+}) {
+  const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
+  const [caption, setCaption] = useState("");
+  const pickerTitle = item
+    ? (placeholderAction(item) ?? "Swap item")
+    : "Add item";
+  const videoOnly = full && !item;
+  const slot = item && emptySlot(item);
+  const broadcasting = live && !item?.hidden;
+  return (
+    <SceneDialog title={pickerTitle} close={close}>
+      {problem && (
+        <p role="alert" className="text-amber-200">
+          {problem}
+        </p>
+      )}
+      {broadcasting && (
+        <p className="flex items-center gap-2 text-xs text-red-200">
+          <Radio size={14} className="shrink-0" />
+          {kind === "text"
+            ? "Choosing Add sends this caption live."
+            : "Selecting a source updates the live scene."}
+        </p>
+      )}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        {!slot && (
+          <div
+            role="group"
+            aria-label="Item type"
+            className="grid grid-cols-3 gap-1 sm:flex sm:w-28 sm:shrink-0 sm:flex-col"
+          >
+            {!videoOnly &&
+              (Object.keys(labels) as Kind[]).map((type) => {
+                if (type === "initiative" && !modern) return null;
+                return (
+                  <button
+                    type="button"
+                    className={
+                      choice + " min-h-9 px-1! sm:justify-start sm:px-2!"
+                    }
+                    key={type}
+                    aria-pressed={kind === type}
+                    onClick={() => setKind(type)}
+                  >
+                    <LayerIcon kind={type} />
+                    {labels[type]}
+                  </button>
+                );
+              })}
+            {video && !item && (
+              <button
+                className={
+                  choice +
+                  " col-span-full min-h-9 border border-ink-700 sm:mt-1 sm:justify-start"
+                }
+                type="button"
+                onClick={video}
+              >
+                <Film size={15} />
+                Video
+                <ArrowRight className="sm:ml-auto" size={13} />
+              </button>
+            )}
+          </div>
+        )}
+        {videoOnly ? (
+          <p className="text-sm text-ink-300">
+            All {maxItems} foreground layers are in use. You can still add
+            videos behind them.
+          </p>
+        ) : (
+          <div className="flex min-h-72 min-w-0 flex-1 flex-col gap-2">
+            {kind === "text" ? (
+              <>
+                <label className="flex flex-1 flex-col gap-2">
+                  <span className={title}>New caption</span>
+                  <textarea
+                    data-scene-focus
+                    aria-label="New caption"
+                    className={field + " flex-1"}
+                    rows={4}
+                    maxLength={4096}
+                    value={caption}
+                    placeholder="Write what the players will see"
+                    onChange={(e) => setCaption(e.target.value)}
+                  />
+                </label>
+                <p className="text-xs text-ink-300">
+                  Use plain text without links or file paths.
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <Button variant="ghost" onClick={close}>
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => choose("text", undefined, caption)}
+                    disabled={!caption.trim()}
+                  >
+                    Add
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <SourcePicker
+                key={kind}
+                kind={kind}
+                entries={sources[kind]}
+                currentId={item?.kind === kind ? item.sourceId : undefined}
+                broadcasting={broadcasting}
+                pictures={pictures}
+                select={(id) => choose(kind, id)}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </SceneDialog>
+  );
+}
+
+function SourcePicker({
+  kind,
+  entries,
+  currentId,
+  broadcasting,
+  pictures,
+  select,
+}: {
+  kind: keyof Sources;
+  entries: Sources[keyof Sources];
+  currentId?: string | null;
+  broadcasting?: boolean;
+  pictures: () => void;
+  select: (id: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [hidePrivate, setHidePrivate] = useState(false);
+  const hasPrivate = entries.some((source) => !source.available);
+  const list = searchByName(
+    hidePrivate ? entries.filter((source) => source.available) : entries,
+    search,
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className={title} aria-live="polite">
+          {sourceInfo[kind].heading} · {list.length}
+        </span>
+        {hasPrivate && (
+          <label className="flex items-center gap-1.5 text-xs text-ink-300">
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={hidePrivate}
+              onChange={(e) => setHidePrivate(e.target.checked)}
+            />
+            Hide private
+          </label>
+        )}
+      </div>
+      <div className="relative">
+        <Search
+          size={15}
+          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-400"
+        />
+        <input
+          type="search"
+          data-scene-focus
+          aria-label="Find a source"
+          placeholder="Search by name"
+          className={field + " pl-8!"}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      <div className="min-h-20 flex-1 basis-0 overflow-auto overscroll-contain rounded-md border border-ink-700">
+        {!list.length && (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-ink-300">
+            <LayerIcon kind={kind} />
+            {search.trim()
+              ? "No matches"
+              : hidePrivate && hasPrivate
+                ? "All sources are private"
+                : "No " + sourceInfo[kind].heading.toLowerCase() + " yet"}
+          </div>
+        )}
+        {list.map((source) => {
+          const current = currentId === source.id;
+          return (
+            <button
+              key={source.id}
+              type="button"
+              disabled={broadcasting && !source.available}
+              aria-current={current}
+              className="flex w-full items-center gap-2 border-b border-ink-800 px-2.5 py-2.5 text-left last:border-0 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-55 aria-[current=true]:bg-ember-500/10"
+              onClick={() => select(source.id)}
+            >
+              <LayerIcon kind={kind} />
+              <span className="min-w-0 flex-1 truncate" title={source.name}>
+                {source.name}
+              </span>
+              {!source.available && (
+                <span className="flex items-center gap-1 text-xs text-amber-300">
+                  <Lock size={12} />
+                  Private
+                </span>
+              )}
+              {current && (
+                <span className="text-xs text-ember-300">Current</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {kind === "image" && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="justify-center border border-ink-700"
+          onClick={pictures}
+        >
+          <ImagePlus size={14} /> Import or review pictures
+        </Button>
+      )}
+      <p className="text-xs text-ink-300">{sourceInfo[kind].hint}</p>
+      {hasPrivate && !hidePrivate && (
+        <p className="text-xs text-amber-300">
+          Private items are for drafts only.
+        </p>
+      )}
+    </>
+  );
+}

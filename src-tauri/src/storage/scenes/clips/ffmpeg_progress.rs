@@ -8,13 +8,17 @@ use std::time::{Duration, Instant};
 
 // Four hours of video can encode slower than real time on small machines.
 pub(super) const ENCODE_TIMEOUT: Duration = Duration::from_secs(12 * 3600);
-const STALL_TIMEOUT: Duration = Duration::from_secs(3600);
+const STALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 fn read(input: impl BufRead, output_us: &AtomicU64) {
     // Ignore diagnostics and missing or negative timestamps. Never forward
     // arbitrary FFmpeg output to the user.
     for line in input.split(b'\n').map_while(Result::ok) {
-        let Some(us) = line.strip_prefix(b"out_time_us=") else {
+        // Both fields contain microseconds, including the legacy out_time_ms.
+        let Some(us) = line
+            .strip_prefix(b"out_time_us=")
+            .or_else(|| line.strip_prefix(b"out_time_ms="))
+        else {
             continue;
         };
         let Ok(us) = std::str::from_utf8(us).unwrap_or("").trim().parse::<u64>() else {
@@ -39,18 +43,22 @@ impl Progress {
         }
     }
 
-    fn sample(&mut self, us: u64, duration_ms: Option<u64>, now: Instant) -> Result<u8, String> {
+    fn sample(&mut self, us: u64, now: Instant) -> Result<u64, String> {
         if us > self.last_us {
             self.last_us = us;
             self.advanced = now;
         } else if now.duration_since(self.advanced) >= STALL_TIMEOUT {
-            return Err("No conversion progress for an hour. Try a shorter clip.".into());
+            return Err("No conversion progress for five minutes. Try a shorter clip.".into());
         }
-        let percent = duration_ms
-            .and_then(|ms| (self.last_us / 10).checked_div(ms))
-            .unwrap_or(0);
-        Ok(percent.min(100) as u8)
+        Ok(self.last_us / 1000)
     }
+}
+
+fn percent(output_ms: u64, duration_ms: Option<u64>) -> u8 {
+    duration_ms
+        .and_then(|ms| output_ms.saturating_mul(100).checked_div(ms))
+        .unwrap_or(0)
+        .min(100) as u8
 }
 
 pub(super) fn wait(
@@ -59,16 +67,32 @@ pub(super) fn wait(
     timeout: Duration,
     mut check: impl FnMut(u8) -> Result<(), String>,
 ) -> Result<ExitStatus, String> {
+    wait_for_output(child, timeout, |ms| check(percent(ms, duration_ms)))
+}
+
+/// Report the actual output position in milliseconds on every cancellation
+/// poll, including when the source duration is unknown.
+pub(super) fn wait_for_output(
+    child: &mut Child,
+    timeout: Duration,
+    mut check: impl FnMut(u64) -> Result<(), String>,
+) -> Result<ExitStatus, String> {
     let pipe = child.stderr.take().expect("piped FFmpeg progress");
     let output_us = AtomicU64::new(0);
-    std::thread::scope(|scope| {
+    let mut progress = Progress::new(Instant::now());
+    let status = std::thread::scope(|scope| {
         scope.spawn(|| read(BufReader::new(pipe), &output_us));
-        let mut progress = Progress::new(Instant::now());
         wait_for_child(child, timeout, || {
             let us = output_us.load(Ordering::Relaxed);
-            check(progress.sample(us, duration_ms, Instant::now())?)
+            check(progress.sample(us, Instant::now())?)
         })
-    })
+    })?;
+    // A short conversion may exit before the reader drains the final report.
+    let final_us = output_us.into_inner();
+    if status.success() && final_us > progress.last_us {
+        check(final_us / 1000)?;
+    }
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -85,39 +109,48 @@ mod tests {
             &b"out_time_us=5400000000\r\nout_time_us=1\nout_time_us=N/A\n"[..],
             &output,
         );
-        assert_eq!(
-            progress.sample(output.load(Ordering::Relaxed), duration, now),
-            Ok(50)
-        );
+        let ms = progress
+            .sample(output.load(Ordering::Relaxed), now)
+            .unwrap();
+        assert_eq!(ms, 5_400_000);
+        assert_eq!(percent(ms, duration), 50);
         read(&b"out_time_us=18446744073709551615\n"[..], &output);
-        assert_eq!(
-            progress.sample(output.load(Ordering::Relaxed), duration, now),
-            Ok(100)
+        let ms = progress
+            .sample(output.load(Ordering::Relaxed), now)
+            .unwrap();
+        assert_eq!(percent(ms, duration), 100);
+    }
+
+    #[test]
+    fn legacy_timestamps_report_elapsed_media_even_without_a_duration() {
+        let output = AtomicU64::new(0);
+        read(
+            &b"out_time_ms=12345678\r\nout_time_ms=N/A\nout_time_ms=-50\nout_time_ms=1000\n"[..],
+            &output,
         );
+        let now = Instant::now();
+        let ms = Progress::new(now).sample(output.into_inner(), now).unwrap();
+        assert_eq!(ms, 12_345);
+        assert_eq!(percent(ms, None), 0);
+        assert_eq!(percent(ms, Some(0)), 0);
     }
 
     #[test]
     fn only_stalled_timestamps_time_out_even_if_the_display_percent_is_unchanged() {
         let start = Instant::now();
-        for (duration, display) in [
-            (None, 0),
-            (Some(0), 0),
-            (Some(1000), 100),
-            (Some(100_000), 1),
-        ] {
-            let mut progress = Progress::new(start);
-            assert_eq!(progress.sample(1_000_000, duration, start), Ok(display));
-            let advanced = start + STALL_TIMEOUT - Duration::from_secs(1);
-            assert_eq!(progress.sample(1_000_001, duration, advanced), Ok(display));
-            assert_eq!(
-                progress.sample(1_000_001, duration, start + STALL_TIMEOUT),
-                Ok(display)
-            );
-            assert!(
-                progress
-                    .sample(1_000_001, duration, advanced + STALL_TIMEOUT)
-                    .is_err()
-            );
+        let mut progress = Progress::new(start);
+        let mut now = start;
+        for us in 1_000_000..1_000_100 {
+            now += STALL_TIMEOUT - Duration::from_secs(1);
+            let ms = progress.sample(us, now).unwrap();
+            assert_eq!(ms, 1000);
+            assert_eq!(percent(ms, Some(10_800_000)), 0);
         }
+        assert!(progress.sample(1_000_099, now + STALL_TIMEOUT).is_err());
+        assert!(
+            Progress::new(start)
+                .sample(0, start + STALL_TIMEOUT)
+                .is_err()
+        );
     }
 }

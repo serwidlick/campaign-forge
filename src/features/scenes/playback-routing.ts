@@ -1,5 +1,13 @@
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
-import { visibleVideo, type Scene } from "./model";
+import { videoProfiles } from "../../../src-tauri/web/video-profiles.js";
+import { audioPlaylists } from "./audio/audition-plan";
+import { playlistTracks, trackCut } from "./media-model";
+import {
+  visibleVideos,
+  type Library,
+  type Scene,
+  type SceneTrack,
+} from "./model";
 
 export function audioTracks(scene: Scene, poster: boolean) {
   return (
@@ -15,23 +23,33 @@ export function audible(route: PlaybackRouting, track: string, target: number) {
     : (route.tracks[track]?.includes(target) ?? true);
 }
 
-// The legacy video flag advertises Baseline only. Keep these exact codec
-// checks in sync with the host's Capabilities::supports_video.
+// The host schedules a playlist before routing individual tracks to screens.
+// Keep silent slots (including their delays) in the private mix, but don't
+// offer an audition for a playlist that no speaker will receive.
+export function auditionScene(scene: Scene, route?: PlaybackRouting): Scene {
+  if (!route) return scene;
+  const routed = (track: SceneTrack) =>
+    route.audioTarget !== 0 || route.tracks[track.id]?.length !== 0;
+  const keepSlots = new Set(
+    audioPlaylists(scene).flatMap(({ tracks }) =>
+      tracks.some(routed) ? tracks : [],
+    ),
+  );
+  const tracks = audioTracks(scene, route.poster).flatMap((track) => {
+    if (routed(track)) return [track];
+    return keepSlots.has(track) ? [{ ...track, muted: true }] : [];
+  });
+  return { ...scene, tracks };
+}
+
 function supportsVideo(
   caps: ScreenSummary["mediaCapabilities"],
-  codec = "avc1.42C028",
+  codec?: string,
 ) {
   if (!caps || caps.reducedMotion) return false;
-  switch (codec) {
-    case "avc1.42C028":
-      return caps.video;
-    case "avc1.4D401F":
-      return caps.avcMain31;
-    case "avc1.640028":
-      return caps.avcHigh40;
-    default:
-      return false;
-  }
+  // Converted and legacy copies omit the codec and always use Baseline.
+  if (codec === undefined) return caps.video;
+  return videoProfiles.some(([flag, id]) => id === codec && caps[flag]);
 }
 
 // The single-screen shortcut must respect the same limits as the routing form.
@@ -39,26 +57,49 @@ export function playbackOptions(
   scene: Scene,
   targets: ScreenSummary[],
   route: PlaybackRouting,
-  videoCodec?: string,
+  library?: Library,
 ) {
-  const video = visibleVideo(scene);
+  const videos = visibleVideos(scene);
+  const cuts = route.poster
+    ? []
+    : videos.map((v) => library && trackCut(v, library));
   const tracks = audioTracks(scene, route.poster);
+  const repeating =
+    !scene.audioGroups?.length && scene.audioMode === "repeatPlaylist"
+      ? playlistTracks(scene)
+      : [];
   const unavailable = targets.flatMap((s) => {
     const caps = s.mediaCapabilities;
     const problems = [];
-    if (video && !route.poster && !supportsVideo(caps, videoCodec))
+    if (cuts.some((cut) => !supportsVideo(caps, cut?.videoCodec)))
       problems.push(
         caps?.video && !caps.reducedMotion
           ? "choose a still frame or prepare another copy with “Use fast preparation” unticked"
           : "choose a still frame or another screen",
       );
-    if (!caps?.audio && tracks.some((t) => audible(route, t.id, s.target)))
+    else if (cuts.length > 1 && !caps?.multiVideo)
+      problems.push(
+        "update the screen for multiple videos or choose still frames",
+      );
+    const receives = (t: SceneTrack) => audible(route, t.id, s.target);
+    if (!caps?.audio && tracks.some(receives))
       problems.push("change sound destinations");
+    else if (!caps?.audioGroups && tracks.some((t) => t.groupId && receives(t)))
+      problems.push(
+        "update the screen for audio groups or route grouped tracks to another speaker",
+      );
+    else if (!caps?.audioPlaylist && repeating.some(receives))
+      problems.push(
+        "update the screen, turn off Repeat playlist or route the playlist to another speaker",
+      );
     return problems.length
       ? ["Screen " + s.target + " · " + problems.join(" and ")]
       : [];
   });
-  return { video, tracks, unavailable };
+  // A remote GM may not have the private clip library. Keep the routing
+  // form available so they can choose still frames before the host checks.
+  const missingCopy = !!library && cuts.some((cut) => !cut);
+  return { videos, tracks, unavailable, missingCopy };
 }
 
 /** The shortcut must not restore motion or sound the GM left out. */
@@ -66,20 +107,20 @@ export function singleScreenRoute(
   scene: Scene,
   screen: ScreenSummary,
   previous?: PlaybackRouting,
-  videoCodec?: string,
+  library?: Library,
 ): PlaybackRouting | undefined {
   const route = {
     poster: previous?.poster ?? false,
     audioTarget: 0,
     tracks: {},
   };
-  const { tracks, unavailable } = playbackOptions(
+  const { tracks, unavailable, missingCopy } = playbackOptions(
     scene,
     [screen],
     route,
-    videoCodec,
+    library,
   );
-  if (unavailable.length) return;
+  if (unavailable.length || missingCopy) return;
   if (previous && tracks.some((t) => !audible(previous, t.id, screen.target)))
     return;
   return route;

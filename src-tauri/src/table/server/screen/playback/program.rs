@@ -1,6 +1,7 @@
 //! The wire manifest contains no GM names, local IDs for files or source
 //! paths. A voice maps a public channel to one approved stream.
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Clone)]
 pub(super) struct Voice {
@@ -8,14 +9,16 @@ pub(super) struct Voice {
     pub track: Track,
     pub stream: Arc<clips::Stream>,
     pub visual: bool,
+    pub playlist: Option<Playlist>,
     pub solo: bool,
     pub trigger: Option<u64>,
     pub offset: u64,
     pub extra: bool,
+    gap_seed: Option<u32>,
 }
 
 impl Voice {
-    pub fn resolve(state: &AppState, t: &Track, visual: bool) -> Result<Self, String> {
+    pub fn resolve(state: &AppState, t: Track, visual: bool) -> Result<Self, String> {
         let stream = clips::resolve(state, &t.clip_id, &t.cut_id, visual)
             .map_err(|e| format!("{}: {e}", t.name))?;
         let duration = stream.duration_ms;
@@ -30,11 +33,21 @@ impl Voice {
         } else {
             t.id.clone()
         };
+        // Choose once before routing, never per receiver or manifest poll.
+        // effective_track turns off looping outside a Together group.
+        let gap_seed = (t.group_id.is_some()
+            && t.r#loop
+            && t.loop_gap_ms.is_some()
+            && t.loop_start_ms.unwrap_or(0) == 0
+            && t.loop_end_ms.is_none())
+        .then(|| Uuid::new_v4().as_u128() as u32);
         Ok(Self {
             id,
-            track: t.clone(),
+            gap_seed,
+            track: t,
             stream: Arc::new(stream),
             visual,
+            playlist: None,
             solo: false,
             trigger: None,
             offset: 0,
@@ -42,22 +55,48 @@ impl Voice {
         })
     }
 
-    fn manifest(&self, duck: bool, solo: bool, include_index: bool) -> Value {
+    fn manifest(&self, program: &Program, solo: bool, include_index: bool) -> Value {
         let t = &self.track;
         let channel = if !self.visual && t.video.is_some() {
             "soundtrack"
         } else {
             &t.kind
         };
-        let level = t.level * if duck && t.kind == "music" { 0.22 } else { 1. };
+        let group = program.group(self);
+        let group_level = group
+            .map(|g| g.level)
+            .or_else(|| program.groups.get(&t.kind).copied())
+            .unwrap_or(1.);
+        let lower = program.duck && t.lowers_during_cues();
+        let level = t.level * group_level * if lower { 0.22 } else { 1. };
         let mut wire = json!({
             "id":self.id,"kind":channel,"mime":self.stream.mime,"durationMs":self.stream.duration_ms,
             "level":level,"pan":t.pan,"muted":t.muted || (solo&&!self.solo),
-            "loop":t.r#loop,"manual":t.manual || t.kind=="effect",
+            "loop":t.r#loop,"manual":t.manual,
             "fadeInMs":t.fade_in_ms,"fadeOutMs":t.fade_out_ms,"delayMs":t.delay_ms,
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
-            "rate":t.video.as_ref().map_or(1.,|v|v.rate),
+            "rate":t.video.as_ref().map_or(1.,|v|v.rate),"lowerDuringCues":t.lowers_during_cues(),
         });
+        if let Some(playlist) = self.playlist {
+            if playlist.repeat {
+                wire["playlistMs"] = json!(playlist.duration_ms);
+            }
+            let floor = group.map_or(program.playlist_seek_ms, |g| g.clock.seek_floor_ms);
+            if floor > 0 {
+                wire["playlistSeekMs"] = json!(floor);
+            }
+        }
+        if let Some(seed) = self.gap_seed {
+            wire["gapSeed"] = json!(seed);
+            wire["loopGapMs"] = json!(t.loop_gap_ms);
+        }
+        if let Some(group) = group {
+            group.clock.write(&mut wire);
+            // A manually engaged duck is already applied to level.
+            if group.duck_music && !program.duck {
+                wire["duckMusic"] = json!(true);
+            }
+        }
         if let Some((last, end)) = self.stream.sample_bounds_ms {
             wire["lastSampleMs"] = json!(last);
             wire["mediaEndMs"] = json!(end);
@@ -84,11 +123,13 @@ pub(super) struct Program {
     pub scene: Arc<Picture>,
     pub start: u64,
     pub position: u64,
+    pub playlist_seek_ms: u64,
     pub paused: bool,
     pub stopped: bool,
     pub interrupted: bool,
     pub master: f64,
     pub groups: BTreeMap<String, f64>,
+    pub audio_groups: BTreeMap<String, groups::LiveGroup>,
     pub duck: bool,
     pub status: StatusCode,
     pub issued: bool,
@@ -102,9 +143,11 @@ impl Program {
             seq: 1,
             owner: item.owner.clone(),
             controller: item.owner.clone(),
+            audio_groups: groups::LiveGroup::routed(&scene.scene, &voices),
             voices,
             start: 0,
             position: 0,
+            playlist_seek_ms: 0,
             paused: false,
             stopped: false,
             interrupted: false,
@@ -117,13 +160,7 @@ impl Program {
         })
     }
     pub fn compatible(&self, caps: Capabilities) -> bool {
-        self.voices.iter().all(|v| {
-            if v.visual {
-                caps.supports_video(&v.stream.mime)
-            } else {
-                caps.audio
-            }
-        })
+        caps.check_voices(&self.voices).is_ok()
     }
 
     pub fn has_video(&self) -> bool {
@@ -173,6 +210,9 @@ impl Program {
             .iter()
             .filter(|v| !v.extra)
             .map(|v| {
+                if let Some(playlist) = v.playlist {
+                    return playlist.duration_ms;
+                }
                 let rate = v.track.video.as_ref().map_or(1., |video| video.rate);
                 v.track.delay_ms + (v.stream.duration_ms as f64 / rate).ceil() as u64
             })
@@ -180,28 +220,84 @@ impl Program {
             .unwrap_or_default()
     }
 
-    pub fn summary(&self) -> Value {
+    pub fn summary(&self, speaker_delay_ms: u64) -> Value {
         let scene = &self.scene.scene;
+        let now = clock();
+        let elapsed = self.elapsed(now);
+        let cue_time = if self.paused { self.start } else { now };
         let tracks: Vec<_> = self
             .voices
             .iter()
             .filter(|v| !v.extra && (v.visual || v.track.video.is_none()))
             .map(|v| {
-                let t = &v.track;
-                json!({
+                // A movie stays available for transport and cues even on a
+                // screen that didn't receive its soundtrack.
+                let audio = if v.visual {
+                    self.voices
+                        .iter()
+                        .find(|a| !a.visual && a.track.id == v.track.id)
+                } else {
+                    Some(v)
+                };
+                let t = &audio.unwrap_or(v).track;
+                let mut track = json!({
                     "id": t.id, "clipId": t.clip_id, "cutId": t.cut_id,
                     "name": t.name, "kind": t.kind, "level": t.level, "muted": t.muted,
-                    "pan": t.pan, "solo": v.solo, "manual": t.manual,
+                    "hasAudio": audio.is_some(), "solo": audio.is_some_and(|a| a.solo),
+                    "pan": t.pan, "manual": t.manual, "lowerDuringCues": t.lowers_during_cues(),
                     "durationMs": v.stream.duration_ms,
                     "fadeInMs": t.fade_in_ms, "fadeOutMs": t.fade_out_ms
-                })
+                });
+                if v.playlist.is_some() {
+                    track["playlistStartMs"] = json!(t.delay_ms);
+                }
+                if let Some(id) = &t.group_id {
+                    track["groupId"] = json!(id);
+                    if t.manual {
+                        // Overlap creates extra voices. One stop button covers
+                        // all of them, including a delayed or paused cue.
+                        track["cueActive"] = json!(self.voices.iter().any(|other| {
+                            other.track.id == t.id
+                                && other.trigger.is_some_and(|start| {
+                                    cue_time
+                                        < start
+                                            + speaker_delay_ms
+                                            + t.delay_ms
+                                            + other.stream.duration_ms
+                                })
+                        }));
+                    }
+                }
+                // Only the GM sees the layer number. Count hidden videos too,
+                // so duplicate names match the editor even on a filtered mix.
+                if v.visual
+                    && scene
+                        .tracks
+                        .iter()
+                        .any(|other| other.id != t.id && other.name == t.name)
+                    && let Some(index) = scene
+                        .tracks
+                        .iter()
+                        .filter(|other| other.video.is_some())
+                        .position(|other| other.id == t.id)
+                {
+                    track["videoNumber"] = json!(index + 1);
+                }
+                track
             })
             .collect();
-        json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
+        let mut summary = json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
             "hasAudio":self.voices.iter().any(|v| !v.visual),
             "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
-            "positionMs":self.elapsed(clock()),"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
-            "controller":self.controller.as_ref().map(|c|&c.player)})
+            "positionMs":elapsed,"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
+            "controller":self.controller.as_ref().map(|c|&c.player)});
+        if !self.audio_groups.is_empty() {
+            summary["audioGroups"] = json!(self.group_summary(elapsed));
+        } else if let Some(playlist) = self.voices.iter().find_map(|v| v.playlist) {
+            summary["playlistDurationMs"] = json!(playlist.duration_ms);
+            summary["repeatPlaylist"] = json!(playlist.repeat);
+        }
+        summary
     }
     pub fn check_size(&self) -> Result<(), String> {
         // Leave headroom for both active and pending manifests, including
@@ -219,30 +315,37 @@ impl Program {
     }
     pub fn manifest(&self, calibration: Calibration, include_index: bool) -> Value {
         let scene = &self.scene.scene;
-        let solo = self.voices.iter().any(|v| v.solo);
+        let solo = self.voices.iter().any(|v| !v.visual && v.solo);
         let tracks: Vec<_> = self
             .voices
             .iter()
             .filter(|v| !self.stopped || v.visual)
-            .map(|v| {
-                let mut m = v.manifest(self.duck, solo, include_index);
-                if let Some(level) = self.groups.get(&v.track.kind) {
-                    m["level"] = json!(m["level"].as_f64().unwrap_or_default() * level);
-                }
-                m
-            })
+            .map(|v| v.manifest(self, solo, include_index))
             .collect();
         json!({"id":self.id,"seq":self.seq,"canvas":scene.canvas,"startMs":self.start,"positionMs":self.position,
            "paused":self.paused,"stopped":self.stopped,"volume":if calibration.muted{0.}else{self.master*calibration.volume},
            "delayMs":calibration.delay_ms,"crossfadeMs":scene.crossfade_ms.unwrap_or(0),"tracks":tracks})
     }
     pub fn validate(&self, state: &AppState, campaign: &(String, String)) -> Result<(), String> {
-        if let Some(o) = &self.owner {
-            drop(o.authorise(state, campaign)?);
-        }
-        for v in &self.voices {
-            if !v.extra {
-                v.stream.check(state)?;
+        Self::validate_group(state, campaign, [self])
+    }
+
+    // Share disk reads only while validating one immutable snapshot. Every
+    // owner still needs a current seat, even on a silent destination.
+    pub(super) fn validate_group<'a>(
+        state: &AppState,
+        campaign: &(String, String),
+        programs: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<(), String> {
+        let mut checked = HashSet::new();
+        for program in programs {
+            if let Some(owner) = &program.owner {
+                drop(owner.authorise(state, campaign)?);
+            }
+            for voice in &program.voices {
+                if !voice.extra && checked.insert(voice.stream.validation_key()) {
+                    voice.stream.check(state)?;
+                }
             }
         }
         Ok(())

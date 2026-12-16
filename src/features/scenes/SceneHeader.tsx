@@ -1,8 +1,10 @@
-import { AudioLines, Layers, Redo2, Save, Undo2 } from "lucide-react";
-import type { KeyboardEvent } from "react";
-import { Button } from "@/components/Button";
-import { SceneMode } from "./SceneOutput";
-import { choice, icon } from "./scene-style";
+import { MoreHorizontal, Radio, Redo2, Undo2 } from "lucide-react";
+import { useContext, type KeyboardEvent, type ReactNode } from "react";
+import { NowPlaying } from "@/features/table/NowPlaying";
+import { BlankControl, EmergencyStop } from "./EmergencyBlank";
+import { SceneMenu } from "./SceneMenu";
+import { SceneScreens } from "./screen-context";
+import { icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 
 type Editor = ReturnType<typeof useScenes>;
@@ -50,13 +52,12 @@ export function WorkspaceTabs({
       role="tablist"
       aria-label="Scene workspace"
       className={
-        "shrink-0 items-center rounded-lg border border-ink-700 bg-ink-950 p-0.5 " +
+        "shrink-0 items-center rounded-lg border border-ink-700 p-[3px] " +
         (mobile ? "flex" : "hidden @min-[56rem]:flex")
       }
     >
       {(["Scene", "Audio"] as const).map((label) => {
         const sound = label === "Audio";
-        const Icon = sound ? AudioLines : Layers;
         return (
           <button
             type="button"
@@ -67,14 +68,10 @@ export function WorkspaceTabs({
             tabIndex={audio === sound ? 0 : -1}
             disabled={disabled || (sound && !!audioUnavailable)}
             title={sound ? audioUnavailable : undefined}
-            className={
-              choice +
-              " aria-selected:bg-ember-500/15 aria-selected:text-ember-300"
-            }
+            className="rounded-[5px] px-3 py-1 text-[13px] text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-selected:bg-ember-500/15 aria-selected:font-semibold aria-selected:text-ember-300"
             onKeyDown={navigate}
             onClick={() => change(sound)}
           >
-            <Icon size={14} className="@max-[28rem]:hidden" />
             {label}
           </button>
         );
@@ -83,88 +80,138 @@ export function WorkspaceTabs({
   );
 }
 
+/**
+ * Now playing, Stop all audio and Blank: the same three controls, in the same
+ * place, whatever the editor is doing. Nothing here takes focus on its own.
+ */
+export function SafetyGroup() {
+  const connection = useContext(SceneScreens);
+  if (!connection) return null;
+  const { controller } = connection;
+  return (
+    <div
+      role="group"
+      aria-label="Screen safety"
+      className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 text-[13px] @max-[28rem]:flex-nowrap @max-[28rem]:gap-1"
+    >
+      <NowPlaying controller={controller} persistent />
+      <EmergencyStop controller={controller} outline persistent />
+      <BlankControl controller={controller} />
+    </div>
+  );
+}
+
 export function SceneHeader({
   editor,
+  live,
+  running,
   compact,
   workspace,
   canSave,
+  options,
 }: {
   editor: Editor;
+  live: boolean;
+  running: boolean;
   compact: boolean;
   workspace?: Workspace;
   canSave: boolean;
+  /** The scene options menu's items. */
+  options: ReactNode;
 }) {
   const { scene, patch, pending } = editor;
   return (
-    <div
-      className={
-        (compact ? "@max-[56rem]:hidden " : "") +
-        "flex shrink-0 flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-2 @max-[28rem]:gap-1 @max-[28rem]:px-2"
-      }
-    >
-      <div className="flex w-16 shrink-0 items-center">
-        <SceneMode />
-      </div>
-      <input
-        aria-label="Scene name · GM only"
-        value={scene.name}
-        placeholder="Scene name"
-        maxLength={160}
-        className="min-w-16 flex-1 rounded-md border border-transparent px-2 py-1 font-serif font-semibold hover:border-ink-700 focus:border-ember-400 focus:outline-none"
-        onBlur={editor.endBurst}
-        onChange={(event) => patch({ name: event.target.value }, "name")}
-      />
-      {workspace && <WorkspaceTabs workspace={workspace} />}
-      <span
-        role="status"
-        className="w-17 shrink-0 text-right text-[11px] whitespace-nowrap text-ink-300 @max-[22rem]:sr-only"
+    <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:flex-nowrap @max-[28rem]:gap-x-1.5 @max-[28rem]:px-2">
+      {/* A narrow inspector keeps the safety controls and hides the rest. */}
+      <div
+        className={
+          (compact ? "@max-[56rem]:hidden " : "") +
+          "flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-x-3 gap-y-1.5 @max-[28rem]:flex-nowrap @max-[28rem]:gap-x-1"
+        }
       >
-        {editor.loading
-          ? "Loading…"
-          : pending
-            ? "Saving…"
-            : editor.liveOnly
-              ? "Live only"
-              : editor.conflict
-                ? "Conflict"
-                : editor.saved
-                  ? "Saved"
-                  : editor.dirty
-                    ? "Unsaved"
-                    : "Private draft"}
-      </span>
-      <button
-        className={icon}
-        disabled={!editor.past.length}
-        aria-label="Undo"
-        title="Undo"
-        onClick={editor.undo}
-      >
-        <Undo2 size={15} />
-      </button>
-      <button
-        className={icon}
-        disabled={!editor.future.length}
-        aria-label="Redo"
-        title="Redo"
-        onClick={editor.redo}
-      >
-        <Redo2 size={15} />
-      </button>
-      {!editor.conflict && (
-        <Button
-          size="sm"
-          aria-label="Save scene"
-          title="Save scene (Ctrl/Cmd+S)"
-          disabled={!canSave}
-          onClick={() => void editor.save()}
-        >
-          <Save size={14} />
-          <span className="@max-[24rem]:hidden">
-            Save<span className="@max-[28rem]:hidden"> scene</span>
+        {live ? (
+          <span className="flex shrink-0 items-center gap-1 rounded bg-red-500/15 px-2 py-0.5 text-xs font-semibold text-red-200">
+            <Radio size={13} aria-hidden /> Live
           </span>
-        </Button>
-      )}
-    </div>
+        ) : (
+          running && (
+            <span className="shrink-0 text-xs font-semibold text-ember-300">
+              Staged
+            </span>
+          )
+        )}
+        <input
+          aria-label="Scene name · GM only"
+          value={scene.name}
+          placeholder="Scene name"
+          maxLength={160}
+          className="field-sizing-content min-w-24 max-w-[min(22rem,100%)] shrink truncate @max-[28rem]:min-w-0 @max-[28rem]:text-[15px] rounded-md border border-transparent px-1 py-0.5 font-serif text-[17px] font-bold text-ink-100 placeholder:text-ink-500 hover:border-ink-700 focus:border-ember-400 focus:outline-none"
+          onBlur={editor.endBurst}
+          onChange={(event) => patch({ name: event.target.value }, "name")}
+        />
+        {workspace && <WorkspaceTabs workspace={workspace} />}
+        <div className="flex shrink-0 items-center gap-1 @max-[28rem]:gap-0">
+          {/* On a phone Save scene's own state stands in for the word. */}
+          <span
+            role="status"
+            className="mr-1 text-xs whitespace-nowrap text-ink-300 @max-[28rem]:sr-only"
+          >
+            {editor.loading
+              ? "Loading…"
+              : pending
+                ? "Saving…"
+                : editor.liveOnly
+                  ? "Live only"
+                  : editor.conflict
+                    ? "Conflict"
+                    : editor.saved
+                      ? "Saved"
+                      : editor.dirty
+                        ? "Unsaved"
+                        : "Private draft"}
+          </span>
+          <button
+            type="button"
+            className={icon + " p-1"}
+            disabled={!editor.past.length}
+            aria-label="Undo"
+            title="Undo · Ctrl+Z"
+            onClick={editor.undo}
+          >
+            <Undo2 size={16} />
+          </button>
+          <button
+            type="button"
+            className={icon + " p-1"}
+            disabled={!editor.future.length}
+            aria-label="Redo"
+            title="Redo · Ctrl+Y"
+            onClick={editor.redo}
+          >
+            <Redo2 size={16} />
+          </button>
+          {!editor.conflict && (
+            <button
+              type="button"
+              aria-label="Save scene"
+              title="Save scene · Ctrl+S"
+              disabled={!canSave}
+              className="ml-1 h-[26px] shrink-0 rounded-[7px] bg-ember-500 px-2.5 text-xs font-semibold text-ink-900 hover:bg-ember-400 disabled:cursor-not-allowed disabled:bg-transparent disabled:font-normal disabled:text-ink-500"
+              onClick={() => void editor.save()}
+            >
+              Save<span className="@max-[28rem]:hidden"> scene</span>
+            </button>
+          )}
+          <SceneMenu
+            label="Scene options"
+            className={icon + " p-1"}
+            trigger={<MoreHorizontal size={17} aria-hidden />}
+          >
+            {options}
+          </SceneMenu>
+        </div>
+      </div>
+      <SafetyGroup />
+    </header>
   );
 }

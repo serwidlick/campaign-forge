@@ -7,218 +7,37 @@ import {
   AlignStartVertical,
   ArrowDown,
   ArrowUp,
-  Eye,
-  EyeOff,
-  FileText,
-  Image,
-  Lock,
-  LockOpen,
-  ListOrdered,
-  Map,
+  MoreHorizontal,
   Replace,
   Trash2,
-  Type,
-  Video,
-  UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { useLayoutEffect, useState, type Ref, type ReactNode } from "react";
 import { FrameAppearance, ImageFit, LayerBackground } from "./FrameAppearance";
+import { PictureControls } from "./PictureControls";
+import { LayoutChoice, ReadingControls } from "./ReadingControls";
+import { MenuItem, SceneMenu } from "./SceneMenu";
 import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
 import { SceneIssues } from "./SceneIssues";
 import { MapVisibility } from "./MapVisibility";
 import { GmMapControls } from "./GmMapView";
-import { emptySlot } from "./placement";
-
-import { Button } from "@/components/Button";
 
 import {
   describe,
   labels,
   moveLayer,
   placeholderAction,
-  searchByName,
   transform,
-  type Kind,
   type Rect,
+  type Scene,
   type SceneItem,
   type Sources,
 } from "./model";
-import { choice, field, icon } from "./scene-style";
-import { SceneDialog } from "./SceneDialog";
+import { field, icon } from "./scene-style";
 import type { MapNavigation } from "./use-scene-map";
 
-const kinds: Record<Kind, LucideIcon> = {
-  map: Map,
-  image: Image,
-  portrait: UserRound,
-  handout: FileText,
-  initiative: ListOrdered,
-  text: Type,
-};
-
-export function ItemPicker({
-  item,
-  sources,
-  choose,
-  close,
-  pictures,
-  modern,
-  problem,
-  live,
-  video,
-  full,
-}: {
-  modern?: boolean;
-  problem?: string;
-  live?: boolean;
-  item?: SceneItem;
-  sources: Sources;
-  choose: (kind: Kind, id?: string, text?: string) => void;
-  close: () => void;
-  pictures: () => void;
-  video?: () => void;
-  full?: boolean;
-}) {
-  const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
-  const [caption, setCaption] = useState("");
-  const [search, setSearch] = useState("");
-  const pickerTitle = item
-    ? (placeholderAction(item) ?? "Swap item")
-    : "Add item";
-  const list = kind === "text" ? [] : searchByName(sources[kind], search);
-  return (
-    <SceneDialog title={pickerTitle} close={close}>
-      {problem && (
-        <p role="alert" className="text-amber-200">
-          {problem}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-1">
-        {video && !item && (
-          <button className={choice} type="button" onClick={video}>
-            <Video size={15} />
-            Video
-          </button>
-        )}
-        {(!full || !!item) &&
-          (Object.keys(kinds) as Kind[]).map((type) => {
-            if (type === "initiative" && !modern) return null;
-            const Icon = kinds[type];
-            return (
-              <button
-                className={choice}
-                key={type}
-                disabled={!!item && emptySlot(item) && type !== item.kind}
-                aria-pressed={kind === type}
-                onClick={() => {
-                  setKind(type);
-                  setSearch("");
-                }}
-              >
-                <Icon size={15} />
-                {labels[type]}
-              </button>
-            );
-          })}
-      </div>
-      {full && !item && (
-        <p>
-          The 16 foreground layers are full. You can still add one video behind
-          them.
-        </p>
-      )}
-      {kind === "initiative" && (
-        <p className="text-sm text-ink-300">
-          In <strong>Encounters → Turn order</strong>, tick{" "}
-          <strong>Show on screen</strong> for each combatant. The TV uses their
-          name unless you enter a display name. Share the encounter and any
-          linked pages with everyone. Seated players can still see the usual
-          names, initiative and conditions. Preview each new turn.
-        </p>
-      )}
-      {full && !item ? null : kind === "text" ? (
-        <>
-          <label className="block space-y-2">
-            <span>New caption</span>
-            <textarea
-              data-scene-focus
-              aria-label="New caption"
-              className={field}
-              rows={4}
-              maxLength={4096}
-              value={caption}
-              placeholder="Write what the players will see"
-              onChange={(e) => setCaption(e.target.value)}
-            />
-          </label>
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="ghost" onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => choose("text", undefined, caption)}
-              disabled={!caption.trim()}
-            >
-              Add
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <input
-            type="search"
-            data-scene-focus
-            aria-label="Find a source"
-            placeholder="Search by name"
-            className={field}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="max-h-60 overflow-auto rounded-md border border-ink-700">
-            {!list.length && (
-              <div className="p-4 text-center text-ink-400">
-                {search
-                  ? "No matches"
-                  : "No " + labels[kind].toLowerCase() + " sources yet"}
-              </div>
-            )}
-            {list.map((source) => (
-              <button
-                key={source.id}
-                disabled={live && !source.available && !item?.hidden}
-                className="flex w-full items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 hover:bg-ink-800"
-                onClick={() => choose(kind, source.id)}
-              >
-                <span className="min-w-0 flex-1 truncate">{source.name}</span>
-                {!source.available && (
-                  <span className="text-xs text-amber-300">Private</span>
-                )}
-                {item?.kind === kind && item.sourceId === source.id && (
-                  <span className="text-xs text-ember-300">Current</span>
-                )}
-              </button>
-            ))}
-          </div>
-          {kind === "image" && (
-            <Button
-              variant="ghost"
-              className="border border-ink-700"
-              onClick={pictures}
-            >
-              <Image size={14} /> Import or review pictures
-            </Button>
-          )}
-          <p className="text-xs text-ink-300">
-            Private items can be saved in drafts. Only items available to
-            everyone can appear on screen.
-          </p>
-        </>
-      )}
-    </SceneDialog>
-  );
-}
+export { ItemPicker } from "./ItemPicker";
 
 const alignments: [string, LucideIcon, (r: Rect) => Rect][] = [
   ["Align left", AlignStartVertical, ([, y, w, h]) => [0, y, w, h]],
@@ -261,8 +80,7 @@ export function Position({
   useLayoutEffect(() => () => invalid?.(false), [invalid]);
   return (
     <InspectorSection
-      label="Position & size"
-      initiallyOpen
+      label="Position and size"
       notice={typing?.error ? "Check value" : undefined}
       value={`${Math.round(rect[2] * 100)} × ${Math.round(rect[3] * 100)}%`}
     >
@@ -394,19 +212,19 @@ function Caption({
 }
 
 export function Inspector({
-  background,
+  canvas,
+  offline,
+  live,
   separateDetails,
   checkingMap,
   cancelCheck,
-  group,
-  toggle,
   modern,
   camera,
-  live,
   items,
   navigation,
   interacting,
   selected,
+  hasVideo,
   sources,
   select,
   update,
@@ -416,15 +234,14 @@ export function Inspector({
   invalid,
   endBurst,
 }: {
-  background?: ReactNode;
+  canvas: Scene["canvas"];
+  offline: boolean;
+  live: boolean;
   separateDetails: boolean;
   checkingMap?: SceneItem;
   cancelCheck: () => void;
-  group: string[];
-  toggle: (id: string) => void;
   modern: boolean;
   camera?: (item: SceneItem) => ReactNode;
-  live?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   invalid?: (value: boolean) => void;
   endBurst?: () => void;
@@ -432,6 +249,8 @@ export function Inspector({
   navigation: MapNavigation;
   interacting: boolean;
   selected?: string;
+  /** A video layer is selected: its own inspector follows. */
+  hasVideo: boolean;
   sources: Sources;
   select: (id?: string) => void;
   update: (item: SceneItem, merge?: boolean | string) => void;
@@ -446,7 +265,7 @@ export function Inspector({
   }
 
   return (
-    <div className="px-3 py-1.5 text-xs">
+    <div className="space-y-3 px-3.5 pb-4 text-xs">
       <SceneIssues
         items={items}
         reader={navigation.reader}
@@ -458,215 +277,122 @@ export function Inspector({
           if (layer === item) select();
         }}
       />
-      <InspectorSection
-        label={`Layers · ${items.length + (background ? 1 : 0)}`}
-        initiallyOpen
-        tools={
-          group.length > 1 && (
-            <button type="button" className={choice} onClick={() => select()}>
-              Clear group
-            </button>
-          )
-        }
-      >
-        {!items.length && !background && (
-          <p className="text-ink-300">
-            Add an item or start with a template to arrange your scene.
-          </p>
-        )}
-        <div className="max-h-40 overflow-auto">
-          {[...items].reverse().map((layer) => {
-            const { label, warning } = describe(layer, sources);
-            const Icon = kinds[layer.kind];
-            const Visibility = layer.hidden ? EyeOff : Eye;
-            const LockIcon = layer.locked ? Lock : LockOpen;
-            return (
-              <div
-                key={layer.id}
-                className={
-                  "flex items-center gap-0.5 rounded-md " +
-                  (layer === item
-                    ? "bg-ember-500/15 text-ember-300"
-                    : "text-ink-300 hover:bg-ink-800")
-                }
-              >
-                {!interacting && (
-                  <input
-                    type="checkbox"
-                    className="ml-1 size-3.5 shrink-0 accent-ember-400"
-                    checked={group.includes(layer.id)}
-                    aria-label={"Include " + label + " in selection"}
-                    onChange={() => toggle(layer.id)}
-                  />
-                )}
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-                  aria-pressed={layer === item}
-                  onClick={(event) =>
-                    event.shiftKey ? toggle(layer.id) : select(layer.id)
-                  }
-                >
-                  <Icon
-                    size={14}
-                    className={
-                      "shrink-0 " +
-                      (warning && !layer.hidden ? "text-amber-300" : "")
-                    }
-                  />
-                  <span
-                    className={"truncate " + (layer.hidden ? "opacity-60" : "")}
-                    title={label}
-                  >
-                    {label}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={icon}
-                  aria-label={
-                    (layer.hidden
-                      ? live
-                        ? "Reveal live "
-                        : "Reveal "
-                      : "Hide ") + label
-                  }
-                  title={
-                    layer.hidden
-                      ? live
-                        ? "Reveal on the live screen"
-                        : "Reveal in this draft"
-                      : "Hide item"
-                  }
-                  disabled={layer.locked}
-                  onClick={() => update({ ...layer, hidden: !layer.hidden })}
-                >
-                  {layer.hidden ? (
-                    <span className="text-[11px]">
-                      {live ? "Reveal live" : "Reveal"}
-                    </span>
-                  ) : (
-                    <Visibility size={14} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={icon}
-                  aria-label={(layer.locked ? "Unlock " : "Lock ") + label}
-                  title={layer.locked ? "Unlock item" : "Lock item"}
-                  onClick={() => update({ ...layer, locked: !layer.locked })}
-                >
-                  <LockIcon size={13} />
-                </button>
-              </div>
-            );
-          })}
-          {background}
-        </div>
-      </InspectorSection>
+      {!item && !hasVideo && items.length > 0 && (
+        <p className="border-t border-ink-800 pt-3 text-ink-400">
+          Select a layer to edit it.
+        </p>
+      )}
       {item && info && (
-        <div className="border-t border-ink-800 pt-1">
-          <InspectorSection
-            key={item.id}
-            label={
-              item.sourceId
-                ? labels[item.kind] + " · " + info.label
-                : labels[item.kind]
-            }
-            initiallyOpen
-            tools={
-              <>
-                <button
-                  className={icon}
-                  title="Bring forward"
-                  aria-label="Bring forward"
-                  disabled={item.locked || index === items.length - 1}
-                  onClick={() => arrange(moveLayer(items, index, 1))}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  className={icon}
-                  title="Send backward"
-                  aria-label="Send backward"
-                  disabled={item.locked || !index}
-                  onClick={() => arrange(moveLayer(items, index, -1))}
-                >
-                  <ArrowDown size={14} />
-                </button>
-                <button
-                  className={icon + " hover:text-red-300"}
-                  title="Remove item"
-                  aria-label="Remove item"
-                  disabled={item.locked}
-                  onClick={() => {
-                    arrange(items.filter((i) => i !== item));
-                    select();
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </>
-            }
-          >
-            <fieldset
-              disabled={item.locked}
-              className="min-w-0 space-y-1.5 disabled:opacity-60"
+        <div key={item.id} className="space-y-3 border-t border-ink-800 pt-3">
+          <div className="flex min-h-6 items-center gap-2 text-[13px]">
+            <h3
+              className="min-w-0 flex-1 truncate"
+              title={item.sourceId ? info.label : undefined}
             >
+              <span className="font-semibold text-ink-100">
+                {labels[item.kind]}
+              </span>
+              {item.sourceId && (
+                <span className="text-ink-300"> · {info.label}</span>
+              )}
+            </h3>
+            <SceneMenu
+              label="Layer options"
+              className={icon + " p-1"}
+              trigger={<MoreHorizontal size={17} aria-hidden />}
+            >
+              <MenuItem
+                disabled={item.locked || index === items.length - 1}
+                onClick={() => arrange(moveLayer(items, index, 1))}
+              >
+                <ArrowUp size={14} aria-hidden /> Bring forward
+              </MenuItem>
+              <MenuItem
+                disabled={item.locked || !index}
+                onClick={() => arrange(moveLayer(items, index, -1))}
+              >
+                <ArrowDown size={14} aria-hidden /> Send backward
+              </MenuItem>
               {item.kind === "text" && (
-                <Caption
-                  key={"caption-" + item.id}
-                  item={item}
-                  endBurst={endBurst}
-                  inputRef={inputRef}
-                  change={(text) => change({ text }, "text-" + item.id)}
-                />
+                <MenuItem disabled={item.locked} onClick={() => replace(item)}>
+                  <Replace size={14} aria-hidden /> Swap item
+                </MenuItem>
               )}
-              {info.warning && (
-                <p className="text-amber-300">
-                  {info.warning}
-                  {info.warning === "Private" &&
-                    (item.kind === "image"
-                      ? " · Review in Pictures"
-                      : " · Share with everyone first")}
-                </p>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full justify-center border border-ink-700"
+              <MenuItem
+                className="text-red-300"
+                disabled={item.locked}
+                onClick={() => {
+                  arrange(items.filter((i) => i !== item));
+                  select();
+                }}
+              >
+                <Trash2 size={14} aria-hidden /> Remove item
+              </MenuItem>
+            </SceneMenu>
+          </div>
+          {/* The main choice first: the source, then its frame. */}
+          <fieldset
+            disabled={item.locked}
+            className="min-w-0 space-y-2 disabled:opacity-60"
+          >
+            {info.warning && (
+              <p className="text-amber-300">
+                {info.warning}
+                {info.warning === "Private" &&
+                  (item.kind === "image"
+                    ? " · Review in Pictures"
+                    : " · Share with everyone first")}
+              </p>
+            )}
+            {item.kind === "text" ? (
+              <Caption
+                key={"caption-" + item.id}
+                item={item}
+                endBurst={endBurst}
+                inputRef={inputRef}
+                change={(text) => change({ text }, "text-" + item.id)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="w-full truncate rounded-[7px] border border-ink-700 px-2 py-[7px] text-[13px] text-ink-100 hover:bg-ink-800"
                 onClick={() => replace(item)}
               >
-                <Replace size={14} />
                 {placeholderAction(item) ??
-                  (info.warning ? "Relink" : "Swap item")}
-              </Button>
-            </fieldset>
-          </InspectorSection>
+                  (info.warning
+                    ? "Relink"
+                    : "Choose " + labels[item.kind].toLowerCase())}
+              </button>
+            )}
+            {!interacting && !item.frameLocked && (
+              <LayoutChoice item={item} change={change} />
+            )}
+          </fieldset>
           {navigation.gmView && <GmMapControls view={navigation.gmView} />}
           <fieldset
             className="min-w-0 disabled:opacity-60"
             disabled={item.locked}
           >
-            {modern && <FrameAppearance item={item} change={change} />}
+            {(item.kind === "initiative" ||
+              item.kind === "handout" ||
+              item.kind === "text") && (
+              <ReadingControls
+                key={item.id + "-" + (item.sourceId ?? "")}
+                item={item}
+                canvas={canvas}
+                source={info.source}
+                reader={navigation.reader}
+                offline={offline}
+                live={live}
+              />
+            )}
             <LayerBackground
               transparent={item.transparent}
               onChange={(transparent) => change({ transparent })}
             />
-            {(item.kind === "map" ||
-              item.kind === "image" ||
-              item.kind === "portrait") && (
-              <ImageFit value={item.fit} onChange={(fit) => change({ fit })} />
-            )}
+            {modern && <FrameAppearance item={item} change={change} />}
             {item.kind === "map" && (
               <>
-                <MapControls
-                  item={item}
-                  modern={modern}
-                  interacting={interacting}
-                  endBurst={endBurst}
-                  change={change}
-                />
                 <MapVisibility
                   key={"marks-" + item.id + item.sourceId}
                   value={item.annotations}
@@ -681,9 +407,30 @@ export function Inspector({
                   cancelCheck={cancelCheck}
                   hidden={navigation.hiddenMarks}
                 />
+                <ImageFit
+                  value={item.fit}
+                  onChange={(fit) => change({ fit })}
+                />
+                <MapControls
+                  item={item}
+                  modern={modern}
+                  interacting={interacting}
+                  endBurst={endBurst}
+                  change={change}
+                />
                 {camera?.(item)}
                 {interacting && <MapLocations navigation={navigation} />}
               </>
+            )}
+            {(item.kind === "image" || item.kind === "portrait") && (
+              <PictureControls
+                item={item}
+                source={info.source}
+                reader={navigation.reader}
+                canvas={canvas}
+                endBurst={endBurst}
+                change={change}
+              />
             )}
             {!interacting && !item.frameLocked && (
               <Position

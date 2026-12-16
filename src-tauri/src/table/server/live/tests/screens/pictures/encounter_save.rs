@@ -14,6 +14,31 @@ async fn save(table: &Table, token: &str, encounter: Element) -> Element {
         .unwrap()
 }
 
+// The next queued turn can start as soon as the save reply arrives. A
+// download alone must not release that reply before the paint receipt.
+async fn save_and_paint(
+    table: &Table,
+    gm: &str,
+    tv: &str,
+    encounter: Element,
+    previous: &Value,
+) -> (Element, Value) {
+    let write = save(table, gm, encounter);
+    tokio::pin!(write);
+    let next = tokio::select! {
+        _ = &mut write => panic!("Save returned before the receiver got the turn"),
+        next = poll_media(table, tv, previous["revision"].as_u64()) => next,
+    };
+    assert_ne!(next["revision"], previous["revision"]);
+    assert!(frame(table, tv, &next).await.status().is_success());
+    assert!(futures_util::poll!(&mut write).is_pending());
+    let saved = tokio::select! {
+        saved = &mut write => saved,
+        _ = poll_media(table, tv, next["revision"].as_u64()) => panic!("Missing receipt"),
+    };
+    (saved, next)
+}
+
 #[tokio::test]
 async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns() {
     let table = plain_table().await;
@@ -100,9 +125,9 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
     let rows = encounter.meta.extra.get_mut("combatants").unwrap();
     rows[0]["showOnScreen"] = json!(false);
     rows[1]["showOnScreen"] = json!(false);
-    let mut encounter = save(&table, &gm.token, encounter).await;
+    let (mut encounter, empty) =
+        save_and_paint(&table, &gm.token, &token, encounter, &latest).await;
     assert!(preview().await.is_err());
-    let empty = paint(&table, 1, &token).await;
     let mut heading = scene.clone();
     heading["items"][1]["kind"] = json!("text");
     heading["items"][1]
@@ -120,9 +145,8 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
     assert!(BASE64_STANDARD.encode(bytes) == expected["preview"]["data"].as_str().unwrap());
 
     encounter.meta.extra.get_mut("combatants").unwrap()[0]["showOnScreen"] = json!(true);
-    let mut encounter = save(&table, &gm.token, encounter).await;
-    let latest = paint(&table, 1, &token).await;
-    assert_ne!(latest["revision"], empty["revision"]);
+    let (mut encounter, latest) =
+        save_and_paint(&table, &gm.token, &token, encounter, &empty).await;
 
     // Withdrawing the source is never permission to keep serving its pixels.
     encounter.meta.extra.insert("shared".into(), json!(false));

@@ -96,7 +96,7 @@ pub(super) struct Cut {
     pub remuxed_video: bool,
     pub remuxed_audio: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub video_codec: Option<String>,
+    pub video_codec: Option<&'static str>,
     pub approved: bool,
     pub previous_approval: bool,
     pub size: u64,
@@ -192,9 +192,19 @@ impl DerivedIndex {
 pub(crate) struct Checks {
     verified: Mutex<HashMap<PathBuf, Checked>>,
     indexes: Mutex<std::collections::VecDeque<CachedIndex>>,
+    #[cfg(all(test, desktop))]
+    stream_checks: std::sync::atomic::AtomicUsize,
 }
 
 impl Checks {
+    #[cfg(all(test, desktop))]
+    pub(crate) fn stream_checks(state: &AppState) -> usize {
+        state
+            .clip_checks
+            .stream_checks
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn retain(&self, paths: &HashSet<PathBuf>) {
         if let Ok(mut entries) = self.verified.lock() {
             entries.retain(|_, e| paths.contains(&e.owner));
@@ -380,13 +390,17 @@ pub(super) fn load(
         .ok_or("Missing cut record.")?;
     let record: Record = yaml::from_str(header).map_err(error)?;
     let spec = &record.spec;
+    let profile = spec
+        .remux
+        .as_ref()
+        .and_then(|r| AvcProfile::from_id(&r.video_codec));
     let valid_format = match (spec.version, &spec.remux) {
         (1, None) => true,
         (2, Some(remux)) => {
             spec.video.is_some()
                 && spec.start_ms == 0
                 && spec.end_ms == info.duration_ms
-                && matches!(remux.video_codec.as_str(), "42C028" | "4D401F" | "640028")
+                && profile.is_some()
                 && remux
                     .audio_rate
                     .is_none_or(|rate| spec.audio_track.is_some() && matches!(rate, 44100 | 48000))
@@ -439,10 +453,7 @@ pub(super) fn load(
         video: spec.video.is_some(),
         remuxed_video: spec.remux.is_some(),
         remuxed_audio: spec.remux.as_ref().is_some_and(|r| r.audio_rate.is_some()),
-        video_codec: spec
-            .remux
-            .as_ref()
-            .map(|r| format!("avc1.{}", r.video_codec)),
+        video_codec: profile.map(AvcProfile::codec),
         size: checked.size,
         previous_approval: record.approval.is_some(),
         status: checked.status,
@@ -515,27 +526,36 @@ fn verify(
     })
 }
 
-pub(super) fn list(state: &AppState, item: &media::Original) -> Result<Vec<Cut>, String> {
+pub(super) fn list(
+    state: &AppState,
+    item: &media::Original,
+) -> Result<(Vec<Cut>, Vec<String>), String> {
     let root = item
         .record_path
         .parent()
         .and_then(Path::parent)
         .ok_or(CONFLICT)?;
     let mut cuts = vec![];
+    let mut unreadable = vec![];
     for path in files(root, &records(&item.record.id))? {
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if check_id(id).is_err() {
-            continue;
-        }
-        // A broken cut doesn't prevent importing or relinking its original.
-        if let Ok(data) = load(state, root, item, id, Mode::Inspect) {
+        // Report every record that blocks deletion, even when its filename
+        // or contents are invalid. Keep good copies and relinking available.
+        if let Some(id) = path.file_stem().and_then(|s| s.to_str())
+            && let Ok(data) = load(state, root, item, id, Mode::Inspect)
+        {
             cuts.push(data.cut);
+        } else {
+            unreadable.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
     }
     cuts.sort_by(|a, b| (a.start_ms, a.end_ms, &a.id).cmp(&(b.start_ms, b.end_ms, &b.id)));
-    Ok(cuts)
+    unreadable.sort_unstable();
+    Ok((cuts, unreadable))
 }
 
 #[derive(Clone, Debug)]
@@ -576,8 +596,7 @@ pub(crate) fn resolve(
         output.media.size,
     )?;
     let mime = if video {
-        let codec = data.cut.video_codec.as_deref().unwrap_or("avc1.42C028");
-        format!(r#"video/mp4; codecs="{codec}""#)
+        AvcProfile::cut_mime(data.cut.video_codec)
     } else {
         r#"audio/mp4; codecs="mp4a.40.2""#.to_owned()
     };
@@ -621,7 +640,19 @@ pub(crate) fn poster(
 }
 
 impl Stream {
+    // check() verifies the entire cut, including both audio and video. Keep
+    // the source path in the key so identical copies in different campaign
+    // folders cannot share a result.
+    pub(crate) fn validation_key(&self) -> impl std::hash::Hash + Eq + '_ {
+        (&self.source, &self.spec.id, &self.revision)
+    }
+
     pub fn check(&self, state: &AppState) -> Result<(), String> {
+        #[cfg(all(test, desktop))]
+        state
+            .clip_checks
+            .stream_checks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if state.root().map_err(error)? != self.root {
             return Err(CHANGED.into());
         }

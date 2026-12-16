@@ -27,6 +27,7 @@ import { LayerText } from "./LayerText";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
 import { VideoPoster } from "./MediaPreview";
+import { channelLabel } from "./channel-label";
 import { backgroundFrame, trackCut } from "./media-model";
 import { SceneMapControls } from "./SceneMapControls";
 import { mapAspect, useMapWheel, zoomAtPointer } from "./use-map-wheel";
@@ -37,7 +38,7 @@ import {
   layout,
   placeholderAction,
   sourceType,
-  visibleVideo,
+  visibleVideos,
   zoomMap,
   type Scene,
   type Library,
@@ -70,6 +71,8 @@ interface Props {
   drop: (x: number, y: number) => void;
   onMoving: (active: boolean) => void;
   marks?: ReactNode;
+  /** The GM notes toggle, first in the row under the canvas. */
+  notes?: ReactNode;
   onPoint?: (point: [number, number] | null) => void;
 }
 
@@ -98,6 +101,7 @@ export function SceneCanvas({
   onPoint,
   onMoving,
   marks,
+  notes,
 }: Props) {
   const [guides, setGuides] = useState<Guides>({});
   const gesture = useRef<Gesture | null>(null);
@@ -110,23 +114,29 @@ export function SceneCanvas({
     null,
   );
   const canvas = useRef<HTMLDivElement>(null);
-  const visible = scene.items
-    .filter((item) => !item.hidden)
-    .map((item) => ({ item, ...describe(item, sources) }));
-  const video = visibleVideo(scene);
-  if (video?.video) {
+  const backgrounds = visibleVideos(scene).map((video) => {
     const item = backgroundFrame(video, video.video);
     if (!videoEditing) item.locked = true;
-    visible.unshift({
+    return {
       item,
-      label: video.name,
+      video,
+      label: channelLabel(scene, video),
       warning:
         videoEditing && !trackCut(video, library)
           ? "Check video in Media"
           : null,
       source: undefined,
-    });
-  }
+    };
+  });
+  const visible = [
+    ...backgrounds,
+    ...scene.items
+      .filter((item) => !item.hidden)
+      .map((item) => ({ item, video: undefined, ...describe(item, sources) })),
+  ];
+  const selectedVideo = backgrounds.find(
+    ({ item }) => item.id === selected,
+  )?.video;
   const activeLayer = visible.find(
     ({ item, warning }) =>
       interacting &&
@@ -182,12 +192,12 @@ export function SceneCanvas({
       g.scene.id === scene.id &&
       g.scene.revision === scene.revision &&
       ((!g.scene.items.includes(g.latest) && scene.items.includes(g.latest)) ||
-        (video?.id === g.item.id &&
-          video.video?.rect === g.latest.rect &&
+        (selectedVideo?.video.rect === g.latest.rect &&
+          !selectedVideo.video.locked &&
           videoEditing));
     if (!ownEdit) return cancelDrag();
     g.scene = scene;
-  }, [cancelDrag, scene, selected, video, videoEditing]);
+  }, [cancelDrag, scene, selected, selectedVideo, videoEditing]);
 
   function point(event: PointerEvent<HTMLDivElement>) {
     if (!onPoint || !event.isPrimary) return;
@@ -250,7 +260,11 @@ export function SceneCanvas({
     }
     const canvasBounds = canvas.current!.getBoundingClientRect();
     gesture.current = {
-      original: video?.id === item.id ? [...scene.items, item] : scene.items,
+      // Snap a video to its neighbours without writing background frames
+      // into the foreground item list during a group drag.
+      original: backgrounds.some((layer) => layer.item === item)
+        ? [...scene.items, ...backgrounds.map((layer) => layer.item)]
+        : scene.items,
       group: group.includes(item.id) ? group : [item.id],
       item,
       latest: item,
@@ -394,8 +408,7 @@ export function SceneCanvas({
                 : "Add the first item"}
             </button>
           )}
-          {visible.map(({ item, warning, label, source }) => {
-            const background = video?.id === item.id;
+          {visible.map(({ item, warning, label, source, video }) => {
             const frame = frameSize(scene.canvas, item.rect);
             const active = selected === item.id;
             const included =
@@ -409,7 +422,7 @@ export function SceneCanvas({
                 ref={activeMap === item ? wheelTarget : undefined}
                 type="button"
                 disabled={
-                  (interacting && !navigable) || (background && !videoEditing)
+                  (interacting && !navigable) || (!!video && !videoEditing)
                 }
                 aria-label={choose || label}
                 aria-pressed={included}
@@ -452,8 +465,7 @@ export function SceneCanvas({
                     swap(item);
                 }}
                 onDoubleClick={(event) => {
-                  if (background || item.locked || choose || dragged.current)
-                    return;
+                  if (video || item.locked || choose || dragged.current) return;
                   if (item.kind === "text") return editingText(item);
                   if (!navigable) return swap(item);
                   if (pressedMark.current) {
@@ -534,12 +546,12 @@ export function SceneCanvas({
                   if (next) update(next, event.repeat);
                 }}
               >
-                {background ? (
+                {video ? (
                   <VideoPoster
                     key={video.cutId}
                     track={video}
                     library={library}
-                    playerRef={player}
+                    playerRef={active ? player : undefined}
                   />
                 ) : choose ? (
                   <span className="flex max-w-full items-center gap-1 rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-ember-300">
@@ -598,14 +610,15 @@ export function SceneCanvas({
                   }
                 />
                 {active && !interacting && (
-                  <span className="pointer-events-none absolute left-0 top-0 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950">
-                    {item.locked ? (
-                      <Lock size={12} />
-                    ) : background ? (
-                      "Video"
-                    ) : (
-                      labels[item.kind]
-                    )}
+                  <span className="pointer-events-none absolute left-0 top-0 flex max-w-full items-center gap-1 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950">
+                    {item.locked && <Lock className="shrink-0" size={12} />}
+                    <span className="truncate">
+                      {video
+                        ? backgrounds.length > 1 || label !== video.name
+                          ? label
+                          : "Video"
+                        : labels[item.kind]}
+                    </span>
                   </span>
                 )}
                 {active && movable(item) && !interacting && (
@@ -639,28 +652,33 @@ export function SceneCanvas({
       <div
         className={
           (compact ? "@max-[56rem]:hidden " : "") +
-          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-1.5 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
+          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-3 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
         }
       >
-        {activeMap ? (
-          <SceneMapControls
-            item={activeMap}
-            update={update}
-            navigation={navigation}
-          />
-        ) : visible.some(({ warning }) => warning) ? (
-          <span className="text-amber-300">
-            Choose, relink or hide unavailable items before preview.
-          </span>
-        ) : interacting ? (
-          "Select a map to explore."
-        ) : group.length > 1 ? (
-          group.length + " selected · Drag or use arrows to move together."
-        ) : selected ? (
-          "Drag to move · Shift-click to group · Alt + arrows to resize."
-        ) : (
-          "Select a layer to move or resize it."
-        )}
+        {notes}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right">
+          {activeMap ? (
+            <SceneMapControls
+              item={activeMap}
+              update={update}
+              navigation={navigation}
+            />
+          ) : visible.some(({ warning }) => warning) ? (
+            <span className="text-amber-300">
+              Choose, relink or hide unavailable items before preview.
+            </span>
+          ) : interacting ? (
+            "Select a map to explore."
+          ) : group.length > 1 ? (
+            group.length + " selected · Drag or use arrows to move together."
+          ) : selectedVideo ? (
+            "Drag to move · Alt + arrows to resize."
+          ) : selected ? (
+            "Drag to move · Shift-click to group · Alt + arrows to resize."
+          ) : (
+            "Select a layer to move or resize it."
+          )}
+        </div>
       </div>
     </>
   );

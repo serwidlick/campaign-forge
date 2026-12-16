@@ -116,6 +116,11 @@ export async function checkSceneFog({ page, open, button, canvas }) {
   await button("Grey fog", view).click();
   await canvas.getByText("GM only · Grey fog").waitFor();
   await button("Interact").click();
+  // Map controls start folded with the zoom as their summary.
+  await page
+    .locator("summary")
+    .filter({ hasText: /^Map controls/ })
+    .click();
   await page.getByRole("slider", { name: /Zoom/ }).press("End");
   const map = button("The coast", canvas);
   await map.press("ArrowRight");

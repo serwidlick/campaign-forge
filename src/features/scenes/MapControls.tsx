@@ -1,4 +1,5 @@
 import { InspectorSection } from "./InspectorSection";
+import { LayerZoom } from "./LayerZoom";
 import type { SceneItem } from "./model";
 import { choice } from "./scene-style";
 import type { MapNavigation } from "./use-scene-map";
@@ -22,11 +23,7 @@ export function MapControls({
   };
 
   return (
-    <InspectorSection
-      label="Map controls"
-      initiallyOpen
-      value={view.zoom.toFixed(1) + "×"}
-    >
+    <InspectorSection label="Map controls" value={view.zoom.toFixed(1) + "×"}>
       {modern && (
         <label className="flex items-start gap-2">
           <input
@@ -43,28 +40,13 @@ export function MapControls({
           ? "Double-click a location to open or focus it."
           : "Choose Interact to explore the map."}
       </p>
-      <label className="flex items-center gap-2">
-        Zoom
-        <input
-          type="range"
-          min={1}
-          max={8}
-          step={0.1}
-          className="min-w-0 flex-1 accent-ember-400"
-          value={view.zoom}
-          onBlur={endBurst}
-          onPointerUp={endBurst}
-          onChange={(event) =>
-            change(
-              {
-                view: { ...view, zoom: event.target.valueAsNumber },
-              },
-              "zoom-" + item.id,
-            )
-          }
-        />
-        <span className="tabular-nums">{view.zoom.toFixed(1)}×</span>
-      </label>
+      <LayerZoom
+        zoom={view.zoom}
+        change={(zoom) =>
+          change({ view: { ...view, zoom } }, "zoom-" + item.id)
+        }
+        endBurst={endBurst}
+      />
     </InspectorSection>
   );
 }

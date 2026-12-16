@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { loadModule } from "./load-module.mjs";
+import videoCases from "./video-profiles.json" with { type: "json" };
 import {
   createPlayback,
+  cueDucksMusic,
   trackPosition,
 } from "../src-tauri/web/screen-playback.js";
 import {
@@ -47,6 +49,200 @@ test("speaker calibration delays the soundtrack without moving the picture", () 
   assert.equal(trackPosition(tv, soundtrack, 1200).waiting, true);
   assert.equal(trackPosition(tv, film, 2000).at, 930);
   assert.equal(trackPosition(tv, soundtrack, 2000).at, 430);
+});
+
+test("playlist slots share exclusive boundaries and repeat after speaker calibration", () => {
+  // Calibration exceeds a whole round, so modulo before calibration would
+  // either lose the delay or start playing a slot before the first round.
+  const tv = { ...program, delayMs: 2000 };
+  const slots = [
+    { durationMs: 800, delayMs: 100, fadeInMs: 200, fadeOutMs: 100 },
+    { durationMs: 600, delayMs: 900 },
+    { durationMs: 200, delayMs: 1600 },
+  ];
+  const cycle = 1800;
+  const at = (time, repeat = true) =>
+    slots.map((slot) =>
+      trackPosition(
+        tv,
+        repeat ? { ...slot, playlistMs: cycle } : slot,
+        tv.startMs + tv.delayMs + time,
+      ),
+    );
+  const active = (cursors) => cursors.flatMap((c, i) => (c.playing ? [i] : []));
+  for (const time of [-2000, -1800, -100, -1])
+    assert.ok(at(time).every((c) => c.waiting && !c.playing));
+  for (const base of [0, cycle, 25 * cycle]) {
+    for (const [offset, expected] of [
+      [0, []],
+      [99, []],
+      [100, [0]],
+      [899, [0]],
+      [900, [1]],
+      [1499, [1]],
+      [1500, []],
+      [1599, []],
+      [1600, [2]],
+      [1799, [2]],
+      [1800, []],
+    ]) {
+      const t = base + offset;
+      assert.deepEqual(active(at(t)), expected, "repeat at " + t);
+      assert.deepEqual(
+        active(at(t, false)),
+        t < cycle ? expected : [],
+        "once at " + t,
+      );
+    }
+    assert.equal(at(base + 100)[0].gain, 0);
+    assert.equal(at(base + 200)[0].gain, 0.5);
+    assert.equal(at(base + 850)[0].gain, 0.5);
+    const waiting = at(base + 900)[0];
+    assert.ok(waiting.waiting && !waiting.finished && waiting.at === 0);
+  }
+  assert.ok(at(cycle, false).every((c) => c.finished));
+});
+
+test("playlist pause, seeks and speaker changes stay on the selected round", () => {
+  const slot = { playlistMs: 5000, delayMs: 3000, durationMs: 2000 };
+  const paused = { ...program, positionMs: 18230, paused: true };
+  const cursor = trackPosition(paused, slot, 100000);
+  assert.equal(cursor.at, 200);
+  assert.equal(cursor.playing, false);
+  const resume = { ...paused, paused: false, startMs: 101000 };
+  assert.equal(trackPosition(resume, slot, 100950).waiting, true);
+  assert.equal(trackPosition(resume, slot, 100950).at, 200);
+  assert.equal(
+    trackPosition({ ...resume, positionMs: 20030 }, slot, 100999).at,
+    0,
+    "preflight at a cycle boundary must not seek to the previous entry",
+  );
+  assert.equal(trackPosition(resume, slot, 101000).at, 200);
+  assert.equal(trackPosition(resume, slot, 101100).at, 300);
+  const seek = (positionMs, delayMs = 30) =>
+    trackPosition({ ...resume, positionMs, delayMs }, slot, resume.startMs);
+  assert.ok(seek(5029).playing);
+  assert.ok(seek(5030).waiting);
+  assert.ok(seek(5030, 50).playing);
+  assert.equal(seek(3030).at, 0);
+  assert.equal(seek(103530).at, 500);
+});
+
+test("jumping or pausing one group leaves video, loops and triggered dialogue on the scene clock", () => {
+  const mix = { startMs: 1000, positionMs: 500, delayMs: 0 };
+  const track = {
+    durationMs: 2000,
+    playlistMs: 4000,
+    delayMs: 2000,
+    groupPositionMs: 2000,
+    groupFromMs: 1500,
+  };
+  const rain = { durationMs: 500, loop: true };
+  const film = { durationMs: 12000, video: { end: "hold" } };
+  const line = { durationMs: 1000, manual: true, triggerMs: 1750 };
+  assert.equal(trackPosition(mix, track, 1999).waiting, true);
+  assert.equal(trackPosition(mix, track, 2000).playing, true);
+  assert.equal(trackPosition(mix, track, 2100).at, 100);
+  assert.equal(trackPosition(mix, rain, 2100).at, 100);
+  assert.equal(trackPosition(mix, film, 2100).at, 1600);
+  assert.equal(trackPosition(mix, line, 2100).at, 350);
+  const held = { ...track, groupPositionMs: 2100, groupPaused: true };
+  assert.equal(trackPosition(mix, held, 15000).at, 100);
+  assert.equal(trackPosition(mix, held, 15000).playing, false);
+  const paused = { ...mix, positionMs: 1600, paused: true };
+  assert.equal(trackPosition(paused, track, 15000).at, 100);
+  assert.equal(trackPosition(paused, track, 15000).playing, false);
+  const resumed = { ...paused, paused: false, startMs: 15000 };
+  assert.equal(trackPosition(resumed, track, 15100).at, 200);
+  assert.equal(trackPosition(resumed, held, 15100).at, 100);
+  assert.equal(trackPosition(resumed, track, 19000).at, 100);
+});
+
+test("calibrated jumps never borrow the end of the skipped recording", () => {
+  const slot = 10000;
+  const target = 2 * slot;
+  for (const playlistMs of [undefined, 3 * slot]) {
+    for (const delayMs of [0, 1000, 2000]) {
+      const tv = { ...program, delayMs };
+      const tracks = [0, slot, target].map((start) => ({
+        durationMs: slot,
+        delayMs: start,
+        playlistMs,
+        groupFromMs: 1250,
+        groupPositionMs: target,
+        playlistSeekMs: target,
+      }));
+      const jump = tv.startMs + 1250;
+      const heard = (time) =>
+        tracks.flatMap((t, i) => {
+          const c = trackPosition(tv, t, jump + time);
+          return c.playing ? [[i, c.at]] : [];
+        });
+      assert.deepEqual(heard(-1), []);
+      if (delayMs) assert.deepEqual(heard(0), []);
+      assert.deepEqual(heard(delayMs - 1), []);
+      assert.deepEqual(heard(delayMs), [[2, 0]]);
+      assert.deepEqual(heard(delayMs + 150), [[2, 150]]);
+      assert.deepEqual(heard(delayMs + slot), playlistMs ? [[0, 0]] : []);
+    }
+  }
+});
+
+test("playlist seek boundaries survive pause and Show without delaying continuous audio again", () => {
+  const tv = { ...program, delayMs: 1000 };
+  const entry = { durationMs: 10000, delayMs: 10000, playlistSeekMs: 10000 };
+  const previous = { ...entry, delayMs: 0 };
+  for (const groupFromMs of [0, 5000]) {
+    // Continue on a new scene clock, or resume on the original one.
+    const at = (position, elapsed, t = entry) =>
+      trackPosition(
+        tv,
+        { ...t, groupFromMs, groupPositionMs: position },
+        tv.startMs + groupFromMs + elapsed,
+      );
+    assert.equal(at(10400, 599, previous).playing, false);
+    assert.equal(at(10400, 599).waiting, true);
+    assert.equal(at(10400, 600).at, 0);
+    assert.equal(at(10400, 600).playing, true);
+    assert.equal(at(11700, 0).at, 700);
+    assert.equal(at(11700, 0).playing, true);
+  }
+  // A scene-wide seek has no independent group origin.
+  const legacy = { ...tv, positionMs: 10000 };
+  assert.equal(trackPosition(legacy, previous, tv.startMs).playing, false);
+  assert.equal(trackPosition(legacy, entry, tv.startMs + 1000).playing, true);
+});
+
+test("ducking follows audible cues through delay, overlap, mute, pause and stop", () => {
+  const cue = {
+    manual: true,
+    duckMusic: true,
+    durationMs: 400,
+    delayMs: 25,
+    triggerMs: 2000,
+    level: 1,
+  };
+  const lowered = (now, ...tracks) =>
+    cueDucksMusic({ ...program, tracks }, now);
+  assert.equal(lowered(2054, cue), false);
+  assert.equal(lowered(2055, cue), true);
+  assert.equal(lowered(2455, cue), false);
+  assert.equal(lowered(2455, cue, { ...cue, triggerMs: 2200 }), true);
+  assert.equal(lowered(2455, cue, { ...cue, triggerMs: null }), false);
+  for (const change of [
+    { muted: true },
+    { level: 0 },
+    { duckMusic: false },
+    { triggerMs: null },
+  ])
+    assert.equal(lowered(2100, { ...cue, ...change }), false);
+  assert.equal(
+    cueDucksMusic(
+      { ...program, tracks: [cue], startMs: 2100, paused: true },
+      2200,
+    ),
+    false,
+  );
 });
 
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
@@ -163,18 +359,20 @@ test("receivers report each AVC profile independently", () => {
     receiver.dispose();
     return result;
   }
-  const baseline = report("avc1.42C028");
-  assert.equal(baseline.video, true);
-  assert.equal("avcMain31" in baseline, false);
-  const main = report("avc1.4D401F");
-  assert.equal(main.video, false);
-  assert.equal(main.avcMain31, true);
-  assert.equal("avcHigh40" in main, false);
-  const high = report("avc1.640028");
-  assert.equal(high.video, false);
-  assert.equal("avcMain31" in high, false);
-  assert.equal(high.avcHigh40, true);
-  assert.equal(report("avc1.4D4028"), undefined);
+  for (const [codec, flag] of videoCases) {
+    const caps = report(codec);
+    if (!flag) {
+      assert.equal(caps, undefined, codec);
+      continue;
+    }
+    assert.equal(caps.audioPlaylist, true);
+    assert.equal(caps.audioGroups, true);
+    assert.equal(caps.video, flag === "video", codec);
+    for (const [, other] of videoCases) {
+      if (!other || other === "video") continue;
+      assert.equal(caps[other], other === flag ? true : undefined, codec);
+    }
+  }
 });
 
 test("a shorter picture holds without moving the Show clock, audio fades or loop", () => {
@@ -369,6 +567,31 @@ test("late commands and pointer traffic cannot resume an expired or interrupted 
   sync("present", { ...active, seq: 4 });
   receiver.paint({ naturalWidth: 1600, naturalHeight: 900 });
   assert.equal(receiver.report().current.status, "stopped");
+
+  // Timers can run late in a hidden tab. Accept current transport updates,
+  // ignore new proposals and never revive a lease that already elapsed.
+  window.document.hidden = true;
+  receiver.background();
+  const renew = (current) =>
+    receiver.sync(
+      {
+        state: "present",
+        frame: "scene",
+        playback: { nowMs: now, current, pending: { ...active, id: "next" } },
+      },
+      "paired",
+      now + 15000,
+    );
+  now += 1000;
+  renew({ ...active, seq: 5 });
+  assert.equal(receiver.report().current.seq, 5);
+  assert.equal(receiver.report().pending, undefined);
+  now += 15000;
+  renew({ ...active, seq: 6 });
+  assert.equal(receiver.report().current.status, "interrupted");
+  assert.equal(receiver.report().current.seq, 5);
+  renew({ ...active, id: "other" });
+  assert.equal(receiver.report().current, undefined);
   receiver.sync({ state: "blank" }, "paired", now + 15000);
   assert.equal(receiver.report().current, undefined);
   assert.equal(tasks.size, 0);

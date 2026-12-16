@@ -1,15 +1,18 @@
 //! Only a reviewed Show may introduce a new source or audience. Receiver
 //! reports, playback commands and transfers never renew display permission.
 use super::*;
-use crate::storage::scenes::{Track, clips};
+use crate::storage::scenes::{AudioMode, CueEvent, GroupMode, Track, clips};
 use std::collections::BTreeMap;
 
 mod commands;
+mod groups;
 mod program;
 mod transition;
 pub(super) use commands::Control;
 use program::{Program, Voice};
 use transition::Pending;
+
+pub(super) const LEAD_MS: u64 = 250;
 
 pub(super) fn clock() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -36,6 +39,12 @@ struct Capabilities {
     audio: bool,
     video: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    multi_video: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    audio_playlist: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    audio_groups: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_high40: bool,
@@ -50,6 +59,9 @@ impl Capabilities {
         Self {
             audio: self.audio && other.audio,
             video: self.video && other.video,
+            multi_video: self.multi_video && other.multi_video,
+            audio_playlist: self.audio_playlist && other.audio_playlist,
+            audio_groups: self.audio_groups && other.audio_groups,
             avc_main31: self.avc_main31 && other.avc_main31,
             avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,
@@ -57,52 +69,102 @@ impl Capabilities {
     }
 
     fn supports_video(self, mime: &str) -> bool {
+        use clips::AvcProfile;
         !self.reduced_motion
-            && match mime {
-                r#"video/mp4; codecs="avc1.42C028""# => self.video,
-                r#"video/mp4; codecs="avc1.4D401F""# => self.avc_main31,
-                r#"video/mp4; codecs="avc1.640028""# => self.avc_high40,
-                _ => false,
+            && match AvcProfile::from_mime(mime) {
+                Some(AvcProfile::Baseline) => self.video,
+                Some(AvcProfile::Main31) => self.avc_main31,
+                Some(AvcProfile::High40) => self.avc_high40,
+                None => false,
             }
+    }
+
+    // Check both the proposed Show and subsequent receiver polls. An older
+    // page can decode a film but only positions its first visual channel.
+    fn check_voices(self, voices: &[Voice]) -> Result<(), &'static str> {
+        let mut video = false;
+        for voice in voices {
+            if voice.visual {
+                if !self.supports_video(&voice.stream.mime) {
+                    return Err(
+                        "needs a still poster. Review the first frame or choose another display.",
+                    );
+                }
+                if video && !self.multi_video {
+                    return Err(
+                        "needs a newer player for multiple videos. Reload the screen or use first frames only.",
+                    );
+                }
+                video = true;
+            } else if !self.audio {
+                return Err("cannot play this audio. Choose another sound destination.");
+            } else if !self.audio_groups && voice.track.group_id.is_some() {
+                return Err(
+                    "needs a newer player for audio groups. Reload the screen or choose another sound destination.",
+                );
+            } else if !self.audio_playlist
+                && voice.track.group_id.is_none()
+                && voice.playlist.is_some_and(|p| p.repeat)
+            {
+                return Err(
+                    "needs a newer player to repeat a playlist. Reload the screen or play the playlist once.",
+                );
+            }
+        }
+        Ok(())
     }
 }
 
 #[test]
 fn a_receiver_must_advertise_the_requested_avc_profile() {
+    let cases = clips::AvcProfile::cases();
+    for flag in cases.iter().filter_map(|(_, flag)| *flag) {
+        let mut report = json!({"audio": false, "video": false});
+        report[flag] = json!(true);
+        let caps: Capabilities = serde_json::from_value(report).unwrap();
+        let reduced = Capabilities {
+            reduced_motion: true,
+            ..caps
+        };
+        for &(codec, expected) in &cases {
+            let mime = format!(r#"video/mp4; codecs="{codec}""#);
+            assert_eq!(
+                caps.supports_video(&mime),
+                expected == Some(flag),
+                "{flag}: {codec}"
+            );
+            assert!(!caps.supports_video(codec));
+            assert!(!caps.common(reduced).supports_video(&mime));
+            assert!(!caps.common(Capabilities::default()).supports_video(&mime));
+        }
+    }
+}
+
+#[test]
+fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
     let baseline = r#"video/mp4; codecs="avc1.42C028""#;
     let main = r#"video/mp4; codecs="avc1.4D401F""#;
-    let high = r#"video/mp4; codecs="avc1.640028""#;
     let legacy = json!({"audio": true, "video": true, "reducedMotion": false});
     let caps: Capabilities = serde_json::from_value(legacy.clone()).unwrap();
     assert_eq!(json!(caps), legacy);
-    assert!(caps.supports_video(baseline));
-    assert!(!caps.supports_video(high));
-    let high_only: Capabilities =
-        serde_json::from_value(json!({"audio":true, "video":false, "avcHigh40":true})).unwrap();
-    assert!(high_only.supports_video(high));
-    assert!(!high_only.supports_video(main));
-    assert!(!high_only.supports_video(baseline));
-    assert!(!caps.common(high_only).supports_video(high));
-    assert!(!caps.supports_video(main));
     let new_probe = Capabilities {
         audio: true,
+        multi_video: true,
+        audio_playlist: true,
+        audio_groups: true,
         avc_main31: true,
         ..Default::default()
     };
     let common = caps.common(new_probe);
     assert!(common.audio);
+    assert!(!common.multi_video);
+    assert!(!common.audio_playlist);
+    assert!(!common.audio_groups);
+    assert_eq!(json!(new_probe)["audioGroups"], true);
+    assert_eq!(json!(new_probe)["audioPlaylist"], true);
+    assert_eq!(json!(new_probe)["multiVideo"], true);
     assert!(!common.supports_video(baseline));
     assert!(!common.supports_video(main));
-    let mut caps: Capabilities =
-        serde_json::from_value(json!({"audio": false, "video": false, "avcMain31": true})).unwrap();
-    assert!(caps.supports_video(main));
-    assert!(!caps.supports_video(baseline));
-    assert!(!caps.supports_video(r#"video/mp4; codecs="avc1.4D4028""#));
-    caps.video = true;
-    caps.reduced_motion = true;
-    assert!(!new_probe.common(caps).supports_video(main));
-    assert!(!caps.supports_video(baseline));
-    assert!(!caps.supports_video(main));
 }
 
 #[derive(Deserialize)]
@@ -220,6 +282,26 @@ impl HeldVideo {
 }
 
 impl Playback {
+    /// Called once for a public turn change by the display owner. Pending
+    /// proposals and crossfade tails never receive automatic triggers.
+    pub(super) fn trigger_turn(&mut self, at: u64) -> bool {
+        let Some(program) = &mut self.current else {
+            return false;
+        };
+        if program.stopped
+            || program.interrupted
+            || program.paused
+            || matches!(program.status, StatusCode::Blocked | StatusCode::Stopped)
+        {
+            return false;
+        }
+        if !program.trigger_event(CueEvent::Turn, at.max(program.start)) {
+            return false;
+        }
+        program.seq += 1;
+        true
+    }
+
     pub(super) fn clear(&mut self) {
         self.media_show = None;
         self.current = None;
@@ -236,7 +318,7 @@ impl Playback {
     pub(super) fn binding(&self) -> impl Serialize {
         (self.generation, self.capabilities)
     }
-    pub(super) fn needs_update(&self, receipt: Option<&Receipt>) -> bool {
+    pub(super) fn needs_update(&self, receipt: Option<&Receipt>, background: bool) -> bool {
         let actual = receipt
             .and_then(|r| r.current.as_ref())
             .map(|p| (&p.id, p.seq));
@@ -245,6 +327,12 @@ impl Playback {
             .as_ref()
             .filter(|p| !p.interrupted)
             .map(|p| (&p.id, p.seq));
+        if background {
+            // A hidden receiver can only continue the program it reports.
+            // Deliver changes to it immediately, but don't spin on a new
+            // Show or proposal it cannot prepare until it is visible.
+            return actual.is_some() && actual != wanted;
+        }
         let buffering = receipt
             .and_then(|r| r.pending.as_ref())
             .map(|p| (&p.id, p.seq));
@@ -257,7 +345,7 @@ impl Playback {
         buffering != proposal || actual != wanted
     }
     pub(super) fn can_send_pointer(&self, receipt: Option<&Receipt>) -> bool {
-        self.pending.is_none() && !self.needs_update(receipt)
+        self.pending.is_none() && !self.needs_update(receipt, false)
     }
     pub(super) fn wait(&self) -> Option<Duration> {
         if self.pending.is_some() {
@@ -301,7 +389,7 @@ impl Playback {
     pub(super) fn summary(&self) -> Summary {
         Summary {
             media_show: self.media_show.clone(),
-            playback: self.current.as_ref().map(Program::summary),
+            playback: self.current.as_ref().map(|p| p.summary(self.calibration.delay_ms)),
             pending_playback: self
                 .pending
                 .as_ref()
@@ -381,6 +469,15 @@ impl Playback {
     }
 }
 
+/// All routed copies share the full timeline, including silent slots.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Playlist {
+    duration_ms: u64,
+    repeat: bool,
+    // Private identity for continuation across scenes. Never sent to a TV.
+    signature: Option<[u8; 32]>,
+}
+
 pub(super) struct Plan {
     voices: Vec<Voice>,
     routing: Routing,
@@ -406,16 +503,23 @@ impl Plan {
                 if route.poster {
                     continue;
                 }
-                voices.push(Voice::resolve(state, t, true)?);
+                voices.push(Voice::resolve(state, t.clone(), true)?);
                 if !video.audio {
                     continue;
                 }
             }
-            voices.push(Voice::resolve(state, t, false)?);
+            voices.push(Voice::resolve(
+                state,
+                groups::effective_track(scene, t),
+                false,
+            )?);
         }
         if voices.is_empty() {
             return Ok(None);
         }
+        // Schedule before routing. Muted and separately routed entries still
+        // occupy their slots, even when the group is shuffled.
+        groups::schedule(scene, &mut voices);
         let outputs: Vec<_> = voices.iter().map(|v| (&v.id, &v.stream.revision)).collect();
         let proof = format!(
             "{:x}",
@@ -464,20 +568,8 @@ impl Plan {
             if now.duration_since(s.last_seen) >= LEASE {
                 return Err(format!("Reconnect Screen {} before showing media.", i + 1));
             }
-            for v in self.for_slot(i) {
-                if v.visual && !caps.supports_video(&v.stream.mime) {
-                    return Err(format!(
-                        "Screen {} needs a still poster. Review the first frame or choose another display.",
-                        i + 1
-                    ));
-                }
-                if !v.visual && !caps.audio {
-                    return Err(format!(
-                        "Screen {} cannot play this audio. Choose another sound destination.",
-                        i + 1
-                    ));
-                }
-            }
+            caps.check_voices(&self.for_slot(i))
+                .map_err(|reason| format!("Screen {} {reason}", i + 1))?;
         }
         Ok(())
     }

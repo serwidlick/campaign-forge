@@ -14,29 +14,34 @@ static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
 const OVERFLOW: &str =
     "This text does not fit. Enlarge the frame, shorten the text or use a paged handout.";
 
-fn measure(text: &str, size: f32) -> f32 {
+pub(super) fn measure(text: &str, size: f32) -> f32 {
     let font = FONT.as_scaled(size);
     text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum()
 }
 
-enum Style {
+pub(super) enum Style {
     Body,
+    Label([u8; 3]),
     Pin,
     Territory(f32),
 }
 
-fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Style) {
+pub(super) fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Style) {
     let font = FONT.as_scaled(size);
     let (w, h) = (tile.width() as i32, tile.height() as i32);
     let bytes = tile.data_mut();
     let color = match style {
         Style::Body => [249; 3],
+        Style::Label(rgb) => rgb,
         Style::Pin | Style::Territory(_) => STYLES.caption.color,
     };
     let mut blend = |x: i32, y: i32, alpha: f32, rgb: [u8; 3]| {
         if (0..w).contains(&x) && (0..h).contains(&y) {
             let index = ((y * w + x) as usize) * 4;
-            for (channel, value) in bytes[index..index + 3].iter_mut().zip(rgb) {
+            // Video foregrounds start transparent. Source-over must update
+            // alpha as well as the premultiplied colour channels.
+            let [r, g, b] = rgb;
+            for (channel, value) in bytes[index..index + 4].iter_mut().zip([r, g, b, 255]) {
                 *channel = (*channel as f32 * (1.0 - alpha) + value as f32 * alpha).round() as u8;
             }
         }
@@ -70,7 +75,7 @@ fn line(tile: &mut Pixmap, text: &str, size: f32, mut x: f32, y: f32, style: Sty
                 blend(x, y, alpha, color);
                 // A thin Ubuntu Light stroke otherwise fades to grey when
                 // the screen scales the full-HD frame down to a window.
-                if matches!(style, Style::Pin) {
+                if matches!(style, Style::Pin | Style::Label(_)) {
                     blend(x + 1, y, alpha * 0.8, color);
                 }
             }
@@ -116,14 +121,15 @@ fn wrap(text: &str, size: f32, width: f32, rows: usize) -> Option<Vec<&str>> {
 /// separately so a one-pixel edge rounding change cannot hide a reflow.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Layout {
-    size: f32,
-    lines: Vec<usize>,
+    pub size: f32,
+    pub lines: Vec<usize>,
 }
 
 pub(super) fn draw(
     tile: &mut Pixmap,
     text: &str,
     style: Option<&crate::storage::scenes::FrameStyle>,
+    handout: bool,
 ) -> Result<Layout, String> {
     let (w, h) = (tile.width() as f32, tile.height() as f32);
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
@@ -145,13 +151,25 @@ pub(super) fn draw(
         let align = style.map_or(if lines.len() <= 3 { "center" } else { "left" }, |s| {
             s.align.as_str()
         });
+        // The checked handout title is one paragraph, followed by a blank
+        // line. Preserve the exact same wrapping and capacity as plain text.
+        let heading = if handout {
+            lines.iter().position(|line| line.is_empty()).unwrap_or(0)
+        } else {
+            0
+        };
         for (n, row) in lines.iter().enumerate() {
             let x = match align {
                 "center" => (w - measure(row, size)) / 2.,
                 "right" => w - 18. - measure(row, size),
                 _ => 18.,
             };
-            line(tile, row, size, x, top + n as f32 * step, Style::Body);
+            let style = if n < heading {
+                Style::Label(super::board::accent())
+            } else {
+                Style::Body
+            };
+            line(tile, row, size, x, top + n as f32 * step, style);
         }
         return Ok(Layout {
             size,

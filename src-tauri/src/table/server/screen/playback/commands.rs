@@ -20,8 +20,11 @@ enum Operation {
     Mute,
     Solo,
     Trigger,
+    StopCue,
     Duck,
     Group,
+    GroupSeek,
+    GroupPause,
     FadeIn,
     FadeOut,
 }
@@ -61,6 +64,23 @@ fn same_controller(a: Option<&Controller>, b: Option<&Controller>) -> bool {
     }
 }
 
+struct ControlTime {
+    now: u64,
+    speaker_delay_ms: u64,
+}
+
+impl ControlTime {
+    fn scheduled(&self) -> u64 {
+        self.now + LEAD_MS
+    }
+
+    // A receiver closes removed channels immediately, even when the next cue
+    // is scheduled ahead. Keep a one-shot through both delays and its last sample.
+    fn effect_active(&self, trigger: u64, delay_ms: u64, duration_ms: u64) -> bool {
+        self.now < trigger + self.speaker_delay_ms + delay_ms + duration_ms
+    }
+}
+
 impl Program {
     fn stop_audio(&mut self) {
         self.stopped = true;
@@ -78,7 +98,7 @@ impl Program {
         &mut self,
         control: &Control,
         owner: Option<&Controller>,
-        at: u64,
+        time: ControlTime,
     ) -> Result<(), String> {
         use Operation::*;
         if !same_controller(self.controller.as_ref(), owner)
@@ -91,6 +111,7 @@ impl Program {
             return Err("Retry this interrupted screen first.".into());
         }
         let key = control.track_id.as_deref();
+        let at = time.scheduled();
         let position = self.elapsed(at);
         match control.op {
             Stop => {
@@ -113,6 +134,11 @@ impl Program {
                     self.position = position;
                 }
                 if matches!(control.op, Restart | Seek) {
+                    self.playlist_seek_ms = self.position;
+                    for group in self.audio_groups.values_mut() {
+                        group.clock = groups::GroupClock::default();
+                        group.clock.seek_floor_ms = self.position;
+                    }
                     self.voices.retain(|v| !v.extra);
                     for v in &mut self.voices {
                         v.offset = 0;
@@ -147,12 +173,52 @@ impl Program {
                 self.master = control.level()?;
             }
             Duck => self.duck = control.flag()?,
+            GroupSeek | GroupPause => {
+                let now = self.elapsed(time.now);
+                let group = self.audio_groups.get_mut(key.ok_or(STALE)?).ok_or(STALE)?;
+                if control.op == GroupSeek {
+                    let max = group.playlist.ok_or(STALE)?.duration_ms;
+                    group
+                        .clock
+                        .seek(position, control.value(0., max as f64)? as u64);
+                } else {
+                    if group.mode == GroupMode::Cues {
+                        return Err(STALE.into());
+                    }
+                    let pause = control.flag()?;
+                    // Pause immediately; synchronise resume and seeks on
+                    // the same lead time used to trigger a one-shot.
+                    group.clock.pause(if pause { now } else { position }, pause);
+                }
+            }
             Group => {
                 let kind = key.ok_or(STALE)?;
-                if !self.voices.iter().any(|v| v.track.kind == kind) {
+                if let Some(group) = self.audio_groups.get_mut(kind) {
+                    group.level = control.level()?;
+                } else if self
+                    .voices
+                    .iter()
+                    .any(|v| !v.visual && v.track.group_id.is_none() && v.track.kind == kind)
+                {
+                    self.groups.insert(kind.to_owned(), control.level()?);
+                } else {
                     return Err(STALE.into());
                 }
-                self.groups.insert(kind.to_owned(), control.level()?);
+            }
+            StopCue => {
+                let cue = self
+                    .voices
+                    .iter_mut()
+                    .find(|v| {
+                        !v.extra
+                            && v.track.group_id.is_some()
+                            && v.track.manual
+                            && Some(v.track.id.as_str()) == key
+                    })
+                    .ok_or(STALE)?;
+                cue.trigger = None;
+                self.voices
+                    .retain(|v| !v.extra || Some(v.track.id.as_str()) != key);
             }
             Trigger => {
                 if self.paused
@@ -167,21 +233,20 @@ impl Program {
                 self.voices.retain(|v| {
                     !v.extra
                         || v.trigger.is_some_and(|start| {
-                            at < start + v.stream.duration_ms + v.track.delay_ms
+                            time.effect_active(start, v.track.delay_ms, v.stream.duration_ms)
                         })
                 });
                 let i = self
                     .voices
                     .iter()
-                    .position(|v| {
-                        Some(v.track.id.as_str()) == key
-                            && (v.track.manual || v.track.kind == "effect")
-                    })
+                    .position(|v| Some(v.track.id.as_str()) == key && v.track.manual)
                     .ok_or(STALE)?;
-                if self.voices[i].track.kind == "effect"
-                    && self.voices[i].track.overlap == Some(true)
-                {
-                    if self.voices.iter().filter(|v| v.extra).count() >= 8 {
+                if self.voices[i].track.overlap == Some(true) {
+                    // The receiver rejects the entire deck above 32 channels.
+                    // A video with sound already uses two of those slots.
+                    if self.voices.len() >= 32
+                        || self.voices.iter().filter(|v| v.extra).count() >= 8
+                    {
                         return Err("Wait for an effect to finish.".into());
                     }
                     let mut extra = self.voices[i].clone();
@@ -204,7 +269,7 @@ impl Program {
                 for v in self
                     .voices
                     .iter_mut()
-                    .filter(|v| Some(v.track.id.as_str()) == key)
+                    .filter(|v| !v.visual && Some(v.track.id.as_str()) == key)
                 {
                     found = true;
                     match control.op {
@@ -314,7 +379,7 @@ impl ScreenHub {
             });
         }
         let id = ctl.id.as_deref().ok_or(STALE)?;
-        let snapshot = |d: &Displays| -> Result<Vec<(usize, Program)>, String> {
+        let snapshot = |d: &Displays| -> Result<Vec<(usize, Program, u64)>, String> {
             if d.stopped {
                 return Err(ENDED.into());
             }
@@ -334,7 +399,7 @@ impl ScreenHub {
                 if s.phase != Phase::Connected || seq != Some(p.seq) {
                     return Err(STALE.into());
                 }
-                list.push((i, p.clone()));
+                list.push((i, p.clone(), s.playback.calibration.delay_ms));
             }
             if list.is_empty()
                 || ctl
@@ -348,13 +413,15 @@ impl ScreenHub {
         };
         let mut work = self.change(|d, _| snapshot(d))?;
         if ctl.op != Operation::Stop {
-            for (_, p) in &work {
-                p.validate(state, &self.campaign)?;
-            }
+            Program::validate_group(state, &self.campaign, work.iter().map(|(_, p, _)| p))?;
         }
-        let at = clock() + transition::LEAD_MS;
-        for (_, p) in &mut work {
-            p.adjust(ctl, owner, at)?;
+        let now = clock();
+        for (_, p, delay) in &mut work {
+            let time = ControlTime {
+                now,
+                speaker_delay_ms: *delay,
+            };
+            p.adjust(ctl, owner, time)?;
         }
         self.check_campaign(state)?;
         let _seat = check()?;
@@ -362,7 +429,7 @@ impl ScreenHub {
             if snapshot(d)?.len() != work.len() {
                 return Err(STALE.into());
             }
-            for (i, mut p) in work {
+            for (i, mut p, _) in work {
                 let s = &mut d.slots[i];
                 // A receipt can arrive while validating files. A mixer
                 // adjustment must not roll that receiver back to buffering.
@@ -387,5 +454,80 @@ impl ScreenHub {
             }
             Ok(d.status(&self.epoch, target))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_polls_deliver_controls_between_requests_without_spinning() {
+        let now = Instant::now();
+        let mut tv = Session::new(now);
+        tv.phase = Phase::Connected;
+        tv.token = Some("tv".into());
+        let item = crate::table::server::screen::tests::picture_fixture();
+        tv.present(&item, false, now);
+        tv.frame("tv", Some(tv.revision), now, now).unwrap();
+        tv.playback.current = Some(Program::new("movie", &item, vec![]).unwrap());
+        let mut poll: Poll = serde_json::from_value(json!({
+            "pages":1, "ack":tv.revision, "dimensions":[1280,720],
+            "playback":{"audio":true,"video":true,
+                "current":{"id":"movie","seq":1,"status":"playing"}}
+        }))
+        .unwrap();
+        let delay = |tv: &mut Session, req: &Poll| tv.poll_delay("tv", req, now).unwrap();
+        let interval = Duration::from_millis(850);
+        assert_eq!(delay(&mut tv, &poll), interval);
+        poll.background = true;
+        poll.ack = None;
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        assert_eq!(delay(&mut tv, &poll), interval);
+
+        // There is no outstanding poll to wake when the GM presses Pause.
+        let pause = serde_json::from_value(json!({"op":"pause"})).unwrap();
+        let time = ControlTime {
+            now: 1000,
+            speaker_delay_ms: 0,
+        };
+        tv.playback
+            .current
+            .as_mut()
+            .unwrap()
+            .adjust(&pause, None, time)
+            .unwrap();
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        let receipt = poll.playback.as_mut().unwrap();
+        receipt.current.as_mut().unwrap().seq = 2;
+        assert_eq!(delay(&mut tv, &poll), interval);
+
+        // A hidden receiver cannot start a program it has never painted.
+        tv.playback.current = Some(Program::new("next", &item, vec![]).unwrap());
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+        poll.playback.as_mut().unwrap().current = None;
+        assert_eq!(delay(&mut tv, &poll), interval);
+        poll.background = false;
+        poll.ack = Some(tv.revision);
+        assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
+    }
+
+    #[test]
+    fn effect_expiry_uses_current_time_and_per_speaker_delay() {
+        let timing = |now, speaker_delay_ms| ControlTime {
+            now,
+            speaker_delay_ms,
+        };
+        let start = 10_000;
+        let end = start + 100 + 1_000;
+        let active = |time: ControlTime| time.effect_active(start, 100, 1_000);
+        assert!(active(timing(start - 1, 0)));
+        let near_end = timing(end - 1, 0);
+        assert!(near_end.scheduled() > end);
+        assert!(active(near_end));
+        assert!(!active(timing(end, 0)));
+        assert!(active(timing(end, 800)));
+        assert!(active(timing(end + 799, 800)));
+        assert!(!active(timing(end + 800, 800)));
     }
 }

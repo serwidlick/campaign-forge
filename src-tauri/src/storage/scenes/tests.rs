@@ -98,6 +98,269 @@ fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes()
 }
 
 #[test]
+fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
+    let (_dir, state, root) = setup();
+    let call = |mut input: Value| {
+        input["sceneVersion"] = json!(4);
+        input["audioGroups"] = json!(true);
+        command(&state, input)
+    };
+    let save = |scene: &Value| call(json!({"action":"save","scene":scene}));
+    let mut scene = mixed_draft();
+    let music = Uuid::new_v4().to_string();
+    let atmosphere = Uuid::new_v4().to_string();
+    scene["audioGroups"] = json!([
+        {"id":music,"name":"Road","mode":"playlist","level":0.65,"repeat":true,"shuffle":true},
+        {"id":atmosphere,"name":"Weather","mode":"together"}
+    ]);
+    scene["tracks"][0]["groupId"] = json!(atmosphere);
+    assert!(save(&scene).is_err());
+    scene["version"] = json!(4);
+    for (field, invalid) in [
+        ("groupId", json!(Uuid::new_v4().to_string())),
+        ("groupId", Value::Null),
+        ("cueEvent", json!("unknown")),
+        ("loopGapMs", json!([1000, 2000])), // custom loop points
+    ] {
+        let mut missing = scene.clone();
+        missing["tracks"][0][field] = invalid;
+        assert!(save(&missing).is_err());
+    }
+    let mut movie = scene.clone();
+    movie["tracks"][1]["groupId"] = json!(music);
+    assert!(save(&movie).is_err());
+    scene["tracks"][0]["loopStartMs"] = Value::Null;
+    scene["tracks"][0]["loopEndMs"] = Value::Null;
+    for range in [[0, 2000], [3000, 2000], [1000, 3_600_001]] {
+        scene["tracks"][0]["loopGapMs"] = json!(range);
+        assert!(save(&scene).is_err());
+    }
+    scene["tracks"][0]["loopGapMs"] = json!([2000, 5000]);
+    scene["tracks"][0]["cueEvent"] = json!("turn");
+    for (key, value) in [
+        ("id", json!(atmosphere)),
+        ("level", json!(1.5)),
+        ("mode", json!("invalid")),
+        ("name", json!(" ")),
+    ] {
+        let mut bad = scene.clone();
+        bad["audioGroups"][0][key] = value;
+        assert!(save(&bad).is_err());
+    }
+    let first = save(&scene).unwrap();
+    assert_eq!(first["audioGroups"][1]["level"], 1.);
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let mut entry = layout(path.clone(), None).unwrap().unwrap();
+    entry.header["audioGroups"][1]["weather"] = "showers".into();
+    fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
+    let mut list = call(json!({"action":"list"})).unwrap();
+    assert_eq!(list["audioGroups"], true);
+    let mut changed = list["scenes"][0].take();
+    let legacy = command(
+        &state,
+        json!({"action":"list","sceneVersion":3,"audioPlaylist":true}),
+    )
+    .unwrap();
+    assert_eq!(legacy["scenes"], json!([]));
+    let mut old = changed.clone();
+    old["version"] = json!(3);
+    old.as_object_mut().unwrap().remove("audioGroups");
+    old["tracks"][0].as_object_mut().unwrap().remove("groupId");
+    assert!(
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":3,"scene":old})
+        )
+        .is_err()
+    );
+    changed["audioGroups"].as_array_mut().unwrap().reverse();
+    let mut saved = save(&changed).unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.header["audioGroups"][0]["weather"], "showers");
+    assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
+    assert_eq!(entry.scene.tracks[0].cue_event, Some(CueEvent::Turn));
+    assert_eq!(entry.scene.notes, scene["notes"]);
+    for field in ["groupId", "loopGapMs", "cueEvent"] {
+        saved["tracks"][0].as_object_mut().unwrap().remove(field);
+    }
+    saved["audioGroups"] = json!([]);
+    save(&saved).unwrap();
+    let entry = layout(path, None).unwrap().unwrap();
+    assert!(entry.header.get("audioGroups").is_none());
+    for field in ["groupId", "loopGapMs", "cueEvent"] {
+        assert!(entry.header["tracks"][0].get(field).is_none());
+    }
+}
+
+#[test]
+fn loop_pauses_and_lowering_during_cues_are_track_settings_for_any_recording() {
+    let (_dir, state, root) = setup();
+    let save = |scene: &Value| {
+        command(
+            &state,
+            json!({"action":"save","sceneVersion":4,"audioGroups":true,"scene":scene}),
+        )
+    };
+    let mut scene = mixed_draft();
+    let group = Uuid::new_v4().to_string();
+    scene["version"] = json!(4);
+    scene["audioGroups"] = json!([{"id":group,"name":"Weather","mode":"together"}]);
+    let track = &mut scene["tracks"][0];
+    track["kind"] = json!("music");
+    track["groupId"] = json!(group);
+    track["loopStartMs"] = Value::Null;
+    track["loopEndMs"] = Value::Null;
+    track["loopGapMs"] = json!([2000, 5000]);
+    let mut saved = save(&scene).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
+    // An unset choice is not written and keeps the old rule: music is lowered.
+    assert!(entry.header["tracks"][0].get("lowerDuringCues").is_none());
+    assert!(entry.scene.tracks[0].lowers_during_cues());
+    saved["tracks"][0]["lowerDuringCues"] = json!(false);
+    saved["tracks"][1]["lowerDuringCues"] = json!(true);
+    save(&saved).unwrap();
+    let entry = layout(path, None).unwrap().unwrap();
+    assert_eq!(entry.header["tracks"][0]["lowerDuringCues"], false);
+    assert!(!entry.scene.tracks[0].lowers_during_cues());
+    assert!(entry.scene.tracks[1].lowers_during_cues());
+}
+
+#[test]
+fn audio_playlists_round_trip_without_losing_track_defaults_or_allowing_a_legacy_overwrite() {
+    let (_dir, state, root) = setup();
+    let call = |mut input: Value, capable: bool| {
+        input["sceneVersion"] = json!(3);
+        input["multiVideo"] = json!(true);
+        input["audioPlaylist"] = json!(capable);
+        command(&state, input)
+    };
+    let save = |scene: &Value, capable| call(json!({"action":"save","scene":scene}), capable);
+    let list = |capable| call(json!({"action":"list"}), capable).unwrap();
+    let mut scene = mixed_draft();
+    scene["audioMode"] = json!("shuffle");
+    assert!(save(&scene, true).is_err());
+    scene["audioMode"] = json!("playlist");
+    assert!(save(&scene, false).is_err());
+    let mut saved = save(&scene, true).unwrap();
+    let library = list(true);
+    assert_eq!(library["audioPlaylist"], true);
+    assert_eq!(library["scenes"][0], saved);
+    assert_eq!(list(false)["scenes"], json!([]));
+    let mut dropped = saved.clone();
+    dropped.as_object_mut().unwrap().remove("audioMode");
+    assert!(save(&dropped, false).is_err());
+
+    saved["audioMode"] = json!("repeatPlaylist");
+    let mut repeating = save(&saved, true).unwrap();
+    let transfer = |action: &str, capable| {
+        call(
+            json!({"action":action,"id":repeating["id"],"revision":repeating["revision"]}),
+            capable,
+        )
+    };
+    assert!(transfer("delete", false).is_err());
+    assert_eq!(transfer("delete", true).unwrap(), repeating);
+    assert_eq!(list(false)["trash"], json!([]));
+    assert!(transfer("restore", false).is_err());
+    assert_eq!(transfer("restore", true).unwrap(), repeating);
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.header["audioMode"], "repeatPlaylist");
+    assert_eq!(entry.scene.notes, scene["notes"]);
+    assert_eq!(json!(entry.scene.tracks), scene["tracks"]);
+
+    repeating.as_object_mut().unwrap().remove("audioMode");
+    let mut cleared = save(&repeating, true).unwrap();
+    assert_eq!(list(false)["scenes"][0], cleared);
+    assert!(
+        layout(path, None)
+            .unwrap()
+            .unwrap()
+            .header
+            .get("audioMode")
+            .is_none()
+    );
+    cleared["audioMode"] = json!("together");
+    assert_eq!(save(&cleared, false).unwrap()["audioMode"], "together");
+    let mut older = draft();
+    older["audioMode"] = json!("playlist");
+    assert!(save(&older, true).is_err());
+}
+
+#[test]
+fn multiple_video_layers_preserve_order_and_require_a_capable_editor() {
+    let (_dir, state, _root) = setup();
+    let mut scene = mixed_draft();
+    let mut second = mixed_draft()["tracks"][1].take();
+    second["video"]["rect"] = json!([0.6, 0., 0.4, 0.3]);
+    second["video"]["audio"] = json!(true);
+    scene["tracks"][1]["video"]["hidden"] = json!(true);
+    scene["tracks"].as_array_mut().unwrap().push(second);
+    let call = |mut input: Value, multi: bool| {
+        input["sceneVersion"] = json!(3);
+        input["multiVideo"] = json!(multi);
+        command(&state, input)
+    };
+    let save = |scene: &Value, multi| call(json!({"action":"save","scene":scene}), multi);
+    let list = |multi| call(json!({"action":"list"}), multi).unwrap();
+    assert!(save(&scene, false).is_err());
+    let mut saved = save(&scene, true).unwrap();
+    let library = list(true);
+    assert_eq!(library["multiVideo"], true);
+    assert_eq!(library["scenes"][0]["tracks"], scene["tracks"]);
+    let loaded = read_scene(&state, saved["id"].as_str().unwrap()).unwrap();
+    assert_eq!(loaded.visible_videos().count(), 1);
+    assert_eq!(
+        loaded.visible_videos().next().unwrap().0.id,
+        loaded.tracks[2].id
+    );
+    saved["tracks"][1]["video"]["hidden"] = json!(false);
+    saved["tracks"].as_array_mut().unwrap().swap(1, 2);
+    let reordered = save(&saved, true).unwrap();
+    assert_eq!(list(true)["scenes"][0]["tracks"], saved["tracks"]);
+    assert_eq!(list(false)["scenes"], json!([]));
+
+    let mut truncated = reordered.clone();
+    truncated["tracks"].as_array_mut().unwrap().pop();
+    assert!(save(&truncated, false).is_err());
+    let transfer = |action: &str, multi| {
+        call(
+            json!({"action":action,"id":reordered["id"],"revision":reordered["revision"]}),
+            multi,
+        )
+    };
+    assert!(transfer("delete", false).is_err());
+    assert_eq!(transfer("delete", true).unwrap(), reordered);
+    assert_eq!(list(false)["trash"], json!([]));
+    assert!(transfer("restore", false).is_err());
+    assert_eq!(transfer("restore", true).unwrap(), reordered);
+    assert_eq!(
+        save(&truncated, true).unwrap()["tracks"],
+        truncated["tracks"]
+    );
+    assert_eq!(list(false)["scenes"][0]["tracks"], truncated["tracks"]);
+}
+
+#[test]
+fn every_video_obeys_the_frame_and_shared_mix_limits() {
+    let mut scene: Scene = serde_json::from_value(mixed_draft()).unwrap();
+    let mut video = scene.tracks[1].clone();
+    while scene.tracks.len() < 16 {
+        video.id = Uuid::new_v4().to_string();
+        scene.tracks.push(video.clone());
+    }
+    validate(&scene).unwrap();
+    video.id = Uuid::new_v4().to_string();
+    scene.tracks.push(video);
+    assert!(validate(&scene).is_err());
+    scene.tracks.pop();
+    scene.tracks[15].video.as_mut().unwrap().rect = [0.9, 0., 0.3, 1.];
+    assert!(validate(&scene).is_err());
+}
+
+#[test]
 fn older_scene_editors_cannot_save_downgrade_delete_or_restore_a_mix() {
     let (_dir, state, _root) = setup();
     let scene = mixed_draft();
@@ -169,6 +432,11 @@ fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
     };
     move_scene("delete");
     check();
+    assert!(
+        check_clip_references(&root, clip, Some(cut))
+            .unwrap_err()
+            .contains("Recently deleted")
+    );
     let mut restored = move_scene("restore");
     restored["tracks"].as_array_mut().unwrap().remove(0);
     command(
@@ -249,6 +517,35 @@ fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() 
 }
 
 #[test]
+fn layout_reads_skip_the_media_directory_and_clip_changes_force_a_full_read() {
+    let (_dir, state, root) = setup();
+    let saved = save_scene(&state, &draft()).unwrap();
+    // A full catalog scan would reject this directory before returning a list.
+    fs::write(root.join(RECORDS), "not a directory").unwrap();
+    assert!(command(&state, json!({"action":"list","sceneVersion":3})).is_err());
+    let layouts = command(
+        &state,
+        json!({
+            "action":"list","sceneVersion":3,"layoutsOnly":true
+        }),
+    )
+    .unwrap();
+    assert_eq!(layouts["scenes"], json!([saved]));
+    assert!(layouts.get("media").is_none());
+    assert!(layouts.get("clips").is_none());
+    assert_eq!(layouts["trash"], json!([]));
+    assert_eq!(layouts["records"], json!([]));
+
+    let layout = root.join(SCENES).join("other.md");
+    let audio = root.join(ORIGINALS).join("audio.mp3");
+    for paths in [[layout.clone(), audio.clone()], [audio, layout]] {
+        let changes = state.apply_disk_changes(&paths).unwrap();
+        assert!(changes.scene_files_only);
+        assert!(!changes.scene_layouts_only);
+    }
+}
+
+#[test]
 fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let (_dir, state, root) = setup();
     let before = state.version();
@@ -260,16 +557,19 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
         || Ok(()),
     )
     .unwrap();
-    assert!(local.scene_files_only && local.scenes_changed);
+    assert!(local.scene_files_only && local.scenes_changed && local.scene_layouts_only);
     assert_eq!(state.changes_since(before), local);
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
     let layout = files(&root, SCENES).unwrap().pop().unwrap();
-    assert_eq!(
+    let after_save = state.version();
+    let temporary = root.join(SCENES).join(".scene-write-123.tmp");
+    assert!(
         state
-            .apply_disk_changes(std::slice::from_ref(&layout))
-            .unwrap(),
-        local
+            .apply_disk_changes(&[temporary, layout.clone()])
+            .unwrap()
+            .is_empty()
     );
+    assert_eq!(state.version(), after_save);
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
 
     let saved = state.version();
@@ -295,6 +595,116 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     older.merge(&local);
     assert_eq!(older, media);
     assert!(!DiskChanges::everything().scene_files_only);
+}
+
+#[test]
+fn layout_scan_recovers_a_restore_already_coalesced_by_the_watcher() {
+    let (_dir, state, root) = setup();
+    let saved = save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let original = fs::read(&path).unwrap();
+    let other = save_scene(&state, &draft()).unwrap();
+    let unchanged = find(&root, other["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap()
+        .path;
+
+    // Interleave the watcher and the list at the end of the unlocked scan.
+    // No second watcher event is coming for the restored file.
+    fs::remove_file(&path).unwrap();
+    let first = LayoutScan::read(&state, &root).unwrap();
+    let second = LayoutScan::read(&state, &root).unwrap();
+    assert!(!first.entries.contains_key(&path));
+    fs::write(&path, original).unwrap();
+    assert!(
+        state
+            .apply_disk_changes(std::slice::from_ref(&path))
+            .unwrap()
+            .is_empty()
+    );
+    for scan in [first, second] {
+        let current = scan.finish(&state, &root).unwrap();
+        assert_eq!(json!(current[&path].as_ref().unwrap()), saved);
+        assert_eq!(json!(current[&unchanged].as_ref().unwrap()), other);
+    }
+    assert!(state.apply_disk_changes(&[unchanged]).unwrap().is_empty());
+}
+
+#[test]
+fn restoring_identical_scene_bytes_after_a_list_observed_a_gap_notifies_the_editor() {
+    let (_dir, state, root) = setup();
+    save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let original = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(library(&state)["scenes"], json!([]));
+    fs::write(&path, original).unwrap();
+    assert_eq!(
+        state.apply_disk_changes(&[path]).unwrap(),
+        DiskChanges::scene_layouts()
+    );
+}
+
+#[test]
+fn layout_watcher_checks_the_saved_path_and_forgets_external_changes() {
+    let (_dir, state, root) = setup();
+    let mut scene = save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let watch = || {
+        state
+            .apply_disk_changes(std::slice::from_ref(&path))
+            .unwrap()
+    };
+    let changed = DiskChanges::scene_layouts();
+    let original = fs::read(&path).unwrap();
+    let copy = root.join(SCENES).join("copy.md");
+    fs::copy(&path, &copy).unwrap();
+    assert_eq!(
+        state
+            .apply_disk_changes(&[path.clone(), copy.clone()])
+            .unwrap(),
+        changed
+    );
+    fs::remove_file(copy).unwrap();
+
+    scene["notes"] = "New draft".into();
+    let saved = save_scene(&state, &scene).unwrap();
+    let current = fs::read(&path).unwrap();
+    assert!(watch().is_empty());
+    fs::write(&path, &original).unwrap();
+    assert_eq!(watch(), changed);
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+
+    save_scene(&state, &saved).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(watch(), changed);
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+
+    save_scene(&state, &saved).unwrap();
+    command(
+        &state,
+        json!({"action":"delete","id":saved["id"],"revision":saved["revision"]}),
+    )
+    .unwrap();
+    fs::write(&path, &current).unwrap();
+    assert_eq!(watch(), changed);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_layout_directory_cannot_hide_a_watcher_change() {
+    let (_dir, state, root) = setup();
+    save_scene(&state, &draft()).unwrap();
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let moved = root.join("moved");
+    fs::rename(root.join(SCENES), &moved).unwrap();
+    std::os::unix::fs::symlink(moved, root.join(SCENES)).unwrap();
+    assert_eq!(
+        state.apply_disk_changes(&[path]).unwrap(),
+        DiskChanges::scene_layouts()
+    );
 }
 
 #[test]
@@ -560,6 +970,54 @@ fn deleting_pictures_rechecks_confirmed_scene_revisions() {
     save_scene(&state, &draft()).unwrap(); // An unrelated save should not invalidate confirmation.
     remove(confirmed).unwrap();
     assert!(read_media(&state, id).is_err());
+}
+
+#[test]
+fn picture_deletion_requires_current_confirmation_for_recoverable_scenes() {
+    let (_dir, state, root) = setup();
+    let image = picture(13);
+    let media = approve(&state, &import(&state, &image), true).unwrap();
+    let id = media["id"].as_str().unwrap();
+    let mut scene = draft();
+    scene["items"][1]["kind"] = "image".into();
+    scene["items"][1]["sourceId"] = id.into();
+    let active = save_scene(&state, &scene).unwrap();
+    let deleted = save_scene(&state, &scene).unwrap();
+    let move_scene = |action: &str| {
+        command(
+            &state,
+            json!({"action":action,"sceneVersion":2,"id":deleted["id"],"revision":deleted["revision"]}),
+        )
+        .unwrap()
+    };
+    move_scene("delete");
+    let mut request = json!({
+        "action":"remove", "id":id, "revision":media["revision"],
+        "references":[[active["id"],active["revision"]]]
+    });
+    // An older client is unaware that restoring a scene would leave it broken.
+    assert!(
+        command(&state, request.clone())
+            .unwrap_err()
+            .contains("Recently deleted")
+    );
+    request["trashReferences"] = json!([[deleted["id"], deleted["revision"]]]);
+    let damaged = root.join(trash::TRASH).join("broken.md");
+    fs::write(&damaged, [0xff]).unwrap();
+    assert!(
+        command(&state, request.clone())
+            .unwrap_err()
+            .contains("broken.md")
+    );
+    fs::remove_file(damaged).unwrap();
+    assert_eq!(move_scene("restore"), deleted);
+    assert!(command(&state, request.clone()).is_err());
+    assert_eq!(read_media(&state, id).unwrap(), image);
+    move_scene("delete");
+    command(&state, request).unwrap();
+    assert!(read_media(&state, id).is_err());
+    // The GM can still restore the full layout, including the missing source.
+    assert_eq!(move_scene("restore"), deleted);
 }
 
 #[test]

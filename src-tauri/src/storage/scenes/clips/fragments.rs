@@ -167,8 +167,6 @@ impl Index {
 mod build {
     use super::*;
 
-    const BASELINE: &[u8; 8] = b"avcC\x01\x42\xc0\x28";
-
     // Check each copied sample. The muxer's keyframe flag alone is
     // insufficient, and parameter sets must come from the verified init.
     fn starts_with_idr(mut bytes: &[u8]) -> Option<bool> {
@@ -356,7 +354,8 @@ mod build {
                     match input {
                         Input::Remux(expected) => expected.check_init(&data).ok_or(INVALID)?,
                         Input::Encoded => {
-                            if video && !data.windows(8).any(|w| w == BASELINE) {
+                            let baseline = AvcProfile::Baseline.header();
+                            if video && !data.windows(baseline.len()).any(|w| w == baseline) {
                                 return Err(
                                     "Use an FFmpeg build with the H.264 baseline encoder.".into()
                                 );
@@ -364,13 +363,8 @@ mod build {
                         }
                         #[cfg(test)]
                         Input::Fixture(codec) => {
-                            let avcc = match codec {
-                                "640028" => b"avcC\x01\x64\x00\x28",
-                                "4D401F" => b"avcC\x01\x4d\x40\x1f",
-                                "42C028" => BASELINE,
-                                _ => return Err(INVALID.into()),
-                            };
-                            if video && !data.windows(8).any(|w| w == avcc) {
+                            let avcc = AvcProfile::from_id(codec).ok_or(INVALID)?.header();
+                            if video && !data.windows(avcc.len()).any(|w| w == avcc) {
                                 return Err(INVALID.into());
                             }
                         }
