@@ -54,6 +54,7 @@ export function usePlayOrder({
   }, [reading, campaignId]);
   const local = reading && read?.campaignId === campaignId ? read : undefined;
   const library = editor ?? local?.library;
+  const loading = reading && !!campaignId && !local;
   const data = useQueueData(library);
   const position = shownPosition(
     data.queue,
@@ -84,7 +85,9 @@ export function usePlayOrder({
   }
   return {
     ...data,
-    queue: library ? data.queue : undefined,
+    // Reserve the rail before the off-page library read finishes.
+    queue: library || loading || local?.error ? data.queue : undefined,
+    loading,
     thumbnailVersion: editor?.thumbnailVersion ?? 0,
     position,
     error: local?.error,

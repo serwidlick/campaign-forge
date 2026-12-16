@@ -83,7 +83,12 @@ interface EditorProps extends CanvasProps {
 // Now playing gets the editor's Interact canvas without any authoring
 // callbacks. Its host frame provides moving video and an exact fallback.
 interface MonitorProps extends CanvasProps {
-  monitor: { frame: ReactNode; disabled: boolean; frameOnly: boolean };
+  monitor: {
+    frame: ReactNode;
+    disabled: boolean;
+    frameOnly: boolean;
+    viewOnlyHint?: string;
+  };
   interacting: true;
 }
 
@@ -359,7 +364,7 @@ export function SceneCanvas(props: EditorProps | MonitorProps) {
       <div
         className={
           "relative flex-1 overflow-auto overscroll-contain bg-ink-950 [container-type:size] " +
-          (monitor ? "min-h-40 @max-[46rem]/now:aspect-video" : "min-h-0")
+          (monitor ? "min-h-40" : "min-h-0")
         }
       >
         <div
@@ -690,8 +695,7 @@ export function SceneCanvas(props: EditorProps | MonitorProps) {
         </div>
       </div>
       {(!monitor ||
-        (!monitor.disabled &&
-          visible.some(({ item }) => item.kind === "map" && !item.locked))) && (
+        visible.some(({ item }) => item.kind === "map" && !item.locked)) && (
         <div
           className={
             (compact ? "@max-[56rem]:hidden " : "") +
@@ -707,6 +711,8 @@ export function SceneCanvas(props: EditorProps | MonitorProps) {
                 navigation={navigation}
                 live={!!monitor}
               />
+            ) : monitor?.disabled ? (
+              (monitor.viewOnlyHint ?? "Map view only.")
             ) : monitor ? (
               "Select a map to explore."
             ) : visible.some(({ warning }) => warning) ? (

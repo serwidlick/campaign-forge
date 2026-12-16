@@ -116,12 +116,17 @@ export function ScenePreview({
     />
   );
   return (
-    <div className="flex min-h-48 min-w-0 flex-1 flex-col gap-1.5">
+    // The placeholder and live canvas share a footprint, including room
+    // for the map toolbar when it arrives on a compact display.
+    <div className="relative flex min-h-[13.5rem] min-w-0 flex-1 flex-col gap-1.5 @max-[46rem]/now:aspect-video @max-[46rem]/now:flex-auto @min-[26rem]/now:min-h-[12.5rem]">
       {picture && scene ? (
         <SceneCanvas
           monitor={{
             frame,
             disabled,
+            viewOnlyHint: map.foreign
+              ? "Editing live in Scenes · the map here is view-only."
+              : undefined,
             frameOnly: stale || screen?.liveEligibility === "poster",
           }}
           scene={scene}
@@ -140,7 +145,7 @@ export function ScenePreview({
           {frame}
         </div>
       )}
-      <div className="text-xs text-ink-400 empty:hidden">
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-10 mx-auto w-fit max-w-[calc(100%-1rem)] rounded bg-ink-950/95 px-2 py-1 text-xs text-ink-200 empty:hidden">
         {stale && (
           <p role="status" className="text-amber-200">
             Preview out of date · showing the last confirmed picture
@@ -151,11 +156,6 @@ export function ScenePreview({
             {thumbnail
               ? "Saved preview · live picture unavailable"
               : "Live picture unavailable"}
-          </p>
-        )}
-        {item && map.foreign && (
-          <p className="text-ink-300">
-            Editing live in Scenes · the map here is view-only.
           </p>
         )}
         {map.problem && (

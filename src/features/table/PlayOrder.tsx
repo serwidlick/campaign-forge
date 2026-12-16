@@ -1,4 +1,11 @@
-import { ChevronDown, LoaderCircle, Pencil } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LoaderCircle,
+  Pencil,
+  X,
+} from "lucide-react";
 import { useId, useRef, useState, type MouseEvent } from "react";
 import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
 import { SceneThumbnail } from "@/features/scenes/SceneThumbnail";
@@ -43,10 +50,10 @@ export function CueWarning({ order, cue, disabled }: OrderControls) {
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/40 bg-ink-900 px-3 py-2 text-xs text-amber-200 shadow-lg"
     >
       <p className="min-w-0 flex-1 basis-60">{reason}</p>
-      {available ? (
+      {available && (
         <button
           type="button"
           className={toolButton}
@@ -55,18 +62,22 @@ export function CueWarning({ order, cue, disabled }: OrderControls) {
         >
           Open in Scenes
         </button>
-      ) : (
-        <button type="button" className={toolButton} onClick={cue.dismiss}>
-          Dismiss
-        </button>
       )}
+      <button
+        type="button"
+        className="rounded p-1 hover:bg-ink-700"
+        aria-label="Dismiss"
+        onClick={cue.dismiss}
+      >
+        <X size={14} />
+      </button>
     </div>
   );
 }
 
 export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
   const { queue, position } = order;
-  if (!queue?.length) return null;
+  if (!queue?.length && !order.loading) return null;
   const reason = stuck(order, cue);
   function step(direction: -1 | 1) {
     const previous = direction === -1;
@@ -80,7 +91,7 @@ export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
       <button
         type="button"
         className={
-          "min-w-0 max-w-60 truncate rounded-[7px] border px-2.5 py-[5px] disabled:cursor-not-allowed disabled:text-ink-400 " +
+          "h-[29px] min-w-0 truncate rounded-[7px] border px-1.5 sm:px-2.5 disabled:cursor-not-allowed disabled:text-ink-400 " +
           (previous
             ? "border-transparent text-ink-200 enabled:hover:bg-ink-800"
             : "border-ink-700 enabled:border-ember-400/40 enabled:bg-ember-500/10 enabled:text-ember-200 enabled:hover:bg-ember-500/20")
@@ -92,22 +103,30 @@ export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
           if (entry && once(e)) void cue.show(entry);
         }}
       >
-        {label}
-        {entry && <span className="hidden sm:inline"> · {entry.name}</span>}
+        {previous ? (
+          <ChevronLeft size={16} className="mx-auto min-[24rem]:hidden" />
+        ) : (
+          <ChevronRight size={16} className="mx-auto min-[24rem]:hidden" />
+        )}
+        <span className="hidden min-[24rem]:inline sm:hidden">
+          {previous ? "Previous" : "Next"}
+        </span>
+        <span className="hidden sm:inline">
+          {label}
+          {entry && " · " + entry.name}
+        </span>
       </button>
     );
   }
   return (
-    <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+    <div className="grid min-w-0 max-w-[34rem] flex-1 grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-2">
       {step(-1)}
-      {!reason && (
-        <span
-          className="shrink-0 text-xs tabular-nums text-ink-300 aria-busy:text-ember-300"
-          aria-busy={!!cue.showing}
-        >
-          {position + 1} of {queue.length}
-        </span>
-      )}
+      <span
+        className="min-w-16 text-center text-xs whitespace-nowrap tabular-nums text-ink-300 aria-busy:text-ember-300"
+        aria-busy={!!cue.showing}
+      >
+        {reason || !queue ? "—" : position + 1 + " of " + queue.length}
+      </span>
       {step(1)}
       <span role="status" className="sr-only">
         {cue.showing && "Showing " + cue.showing.name + "…"}
@@ -247,7 +266,7 @@ export function PlayOrderRail(props: OrderControls) {
       aria-label="Play order"
       className="col-span-full flex min-h-0 min-w-0 flex-col gap-2 border-b border-ink-800 bg-ink-900/50 px-3 py-2 @min-[58rem]/now:col-auto @min-[58rem]/now:border-r @min-[58rem]/now:border-b-0 @min-[58rem]/now:py-4"
     >
-      <div className="flex min-w-0 items-center gap-3 @min-[58rem]/now:flex-col @min-[58rem]/now:items-stretch">
+      <div className="flex min-h-9 min-w-0 items-center gap-3 @min-[58rem]/now:flex-col @min-[58rem]/now:items-stretch">
         <h3 className="hidden font-semibold text-ink-100 @min-[58rem]/now:block">
           Queue
         </h3>
@@ -278,20 +297,32 @@ export function PlayOrderRail(props: OrderControls) {
           data={order}
           label="Scene playlist"
           className="w-full min-w-0 shrink-0 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-ink-100"
-          disabled={disabled}
+          disabled={disabled || order.loading || !!order.error}
           onChange={(id) => {
             cue.dismiss();
             order.select(id);
           }}
         />
-        {!queue.length && (
-          <p className="text-xs text-ink-400">
-            {missing
-              ? "Choose another playlist."
-              : active
-                ? "No scenes in this playlist."
-                : "No saved scenes yet."}
+        {order.error ? (
+          <p className="text-xs text-amber-200">
+            Play order unavailable · {order.error}
           </p>
+        ) : order.loading ? (
+          <LoaderCircle
+            aria-label="Loading queue"
+            size={16}
+            className="self-center text-ink-400 motion-safe:animate-spin"
+          />
+        ) : (
+          !queue.length && (
+            <p className="text-xs text-ink-400">
+              {missing
+                ? "Choose another playlist."
+                : active
+                  ? "No scenes in this playlist."
+                  : "No saved scenes yet."}
+            </p>
+          )
         )}
         <div
           ref={list}

@@ -45,10 +45,30 @@ export function EmergencyStop({
 }: Props & { compact?: boolean; outline?: boolean; persistent?: boolean }) {
   const status = useStore(controller.state, (s) => s.status);
   const { screens } = screenAudience(status);
-  if (
-    !status ||
-    !screens.some((s) => s.playback || s.pendingPlayback || soundTestRunning(s))
-  )
+  const canStop =
+    status &&
+    screens.some((s) => s.playback || s.pendingPlayback || soundTestRunning(s));
+  // Keep Blank all in its own position when audio starts or ends.
+  if (compact)
+    return (
+      <button
+        type="button"
+        disabled={!canStop}
+        className="shrink-0 rounded-[7px] bg-red-700 px-3 py-[5px] font-semibold text-white enabled:hover:bg-red-600 disabled:bg-ink-800 disabled:text-ink-400"
+        title={
+          canStop
+            ? "Stop all audio · Ctrl+Shift+M"
+            : "No audio is playing on a screen"
+        }
+        aria-label="Stop all audio"
+        onClick={() => {
+          if (canStop) void controller.stopAudio(status);
+        }}
+      >
+        Stop all
+      </button>
+    );
+  if (!canStop)
     return persistent ? (
       <button
         type="button"
@@ -59,18 +79,6 @@ export function EmergencyStop({
         {stopLabel}
       </button>
     ) : null;
-  if (compact)
-    return (
-      <button
-        type="button"
-        className="shrink-0 rounded-[7px] bg-red-700 px-3 py-[5px] font-semibold text-white hover:bg-red-600"
-        title="Stop all audio · Ctrl+Shift+M"
-        aria-label="Stop all audio"
-        onClick={() => void controller.stopAudio(status)}
-      >
-        Stop all
-      </button>
-    );
   if (outline)
     return (
       <button

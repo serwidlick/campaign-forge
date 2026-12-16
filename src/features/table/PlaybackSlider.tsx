@@ -55,6 +55,11 @@ export function Slider({
     setDraft(undefined);
   }
   const fill = (100 * (shown - min)) / (max - min || 1);
+  const format = (n: number) => (step < 1 ? n.toFixed(2) : n) + unit;
+  // Size the readout for both ends of the range and “Mixed”, with room
+  // for wider glyphs like %. Grid rows already reserve their own column.
+  const width =
+    Math.max(format(min).length, format(max).length, "Mixed".length) + 1;
   return (
     <label
       className={
@@ -90,16 +95,13 @@ export function Slider({
         onPointerCancel={() => setDraft(undefined)}
       />
       <output
+        style={contents ? undefined : { width: width + "ch" }}
         className={
-          look
-            ? "min-w-8 text-right tabular-nums " +
-              (off ? "text-ink-400" : "text-ink-300")
-            : (hideLabel ? "min-w-9" : "min-w-12") + " text-right tabular-nums"
+          "shrink-0 whitespace-nowrap text-right tabular-nums " +
+          (look ? (off ? "text-ink-400" : "text-ink-300") : "")
         }
       >
-        {mixed && local == null
-          ? "Mixed"
-          : (step < 1 ? shown.toFixed(2) : shown) + unit}
+        {mixed && local == null ? "Mixed" : format(shown)}
       </output>
     </label>
   );
