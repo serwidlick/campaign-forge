@@ -5,7 +5,7 @@ use super::super::{
     ffmpeg_progress,
     prepared::MAX_DURATION,
 };
-use super::{MAX_BYTES, Mode, Progress};
+use super::{Mode, Progress};
 use crate::storage::scenes::probe::{mp4_input, probe};
 use std::path::Path;
 use std::process::Stdio;
@@ -125,11 +125,9 @@ pub(super) fn convert(
         cmd.args(["-movflags", "+faststart"]);
         "mp4"
     };
-    // FFmpeg can report success after truncating at -fs or -t. Put both
-    // stops past the acceptance limits, then reject oversize results.
+    // FFmpeg can report success after truncating at -t. Stop just beyond
+    // the duration limit and verify the finished file below.
     let mut child = cmd
-        .arg("-fs")
-        .arg((MAX_BYTES + 1).to_string())
         .arg("-t")
         .arg((MAX_DURATION / 1000 + 1).to_string())
         .args(["-f", extension])
@@ -152,11 +150,6 @@ pub(super) fn convert(
         return Err("FFmpeg could not convert the selected streams. Check free space and FFmpeg support for H.264, AAC and MP3.".into());
     }
     progress(Progress::Saving { percent: 0 })?;
-    if output.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
-        return Err(
-            "The converted clip exceeds 2 GiB. Choose a lower quality or a shorter video.".into(),
-        );
-    }
     let info = probe(output, extension)?;
     if info.duration_ms > MAX_DURATION {
         return Err("Choose a video shorter than four hours.".into());

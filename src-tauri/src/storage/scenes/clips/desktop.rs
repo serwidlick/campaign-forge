@@ -269,6 +269,22 @@ enum Input<'a> {
     Download,
 }
 
+// Check the whole selection before staging the first file. Leave unreadable
+// paths to the normal per-file error handling so the other imports still run.
+pub(crate) fn import_size(
+    state: &AppState,
+    campaign_id: &str,
+    paths: &[String],
+) -> Result<u64, String> {
+    campaign(state, campaign_id)?;
+    Ok(paths
+        .iter()
+        .map(Path::new)
+        .filter(|path| path.is_absolute() && real_path(path, false).unwrap_or(false))
+        .filter_map(|path| fs::metadata(path).ok())
+        .fold(0u64, |total, file| total.saturating_add(file.len())))
+}
+
 pub(crate) fn import(
     state: &AppState,
     campaign_id: &str,

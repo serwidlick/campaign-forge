@@ -2,6 +2,7 @@ import { Files, Link2, Scissors, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { formatBytes } from "@/features/documents/document-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   cancelMediaWork,
@@ -48,15 +49,16 @@ function stage(progress: Progress): Stage {
       return { label: "Connecting to YouTube…", compact: "Connecting" };
     case "downloading": {
       const { bytes, total } = transfer;
-      const mb = (n: number) => (n / 1_000_000).toFixed(1) + " MB";
+      const size = (n: number) =>
+        n >= 1024 ** 3 ? formatBytes(n) : (n / 1_000_000).toFixed(1) + " MB";
       return {
         label: "Downloading…",
         compact: "Downloading",
         value: percent(bytes, total),
         detail:
           "Step 1 of 3 · " +
-          mb(bytes) +
-          (total ? " of " + mb(total) : " received"),
+          size(bytes) +
+          (total ? " of " + size(total) : " received"),
       };
     }
     case "converting": {

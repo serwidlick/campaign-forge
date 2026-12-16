@@ -228,11 +228,17 @@ export async function pickSceneMedia(): Promise<string[]> {
   );
 }
 
+export function sceneImportSize(campaignId: string, paths: string[]) {
+  requireMediaHost();
+  return ipc<number>("scene_import_size", { campaignId, paths });
+}
+
 export interface YouTubeImportRequest {
   url: string;
   mode: "video" | "silent" | "audio";
   quality: 360 | 720 | 1080;
   authorised: true;
+  confirmedDownloadBytes?: number;
 }
 
 // Mirrors storage/scenes/clips/youtube.rs. A zero byte total means the
@@ -283,7 +289,7 @@ export function importSceneMedia(
 ) {
   const local = typeof source === "string";
   return mediaTask<
-    { id: string; duplicate: boolean },
+    { id: string; duplicate: boolean } | { confirmDownload: number },
     number | YouTubeProgress
   >(
     local ? "import_scene_media" : "import_youtube_media",

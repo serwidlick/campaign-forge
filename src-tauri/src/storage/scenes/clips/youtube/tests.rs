@@ -6,6 +6,7 @@ fn request(link: &str) -> Request {
         mode: Mode::Video,
         quality: 720,
         authorised: true,
+        confirmed_download_bytes: None,
     }
 }
 
@@ -63,7 +64,12 @@ fn download_progress_distinguishes_unknown_size_from_a_measured_transfer() {
         let header = format!(r#"{{"title":"Test","total":{total},"muxed":true}}"#);
         let bytes = [packet(header.as_bytes()), packet(b"abcd"), packet(b"")].concat();
         let progress = Mutex::new(Progress::Connecting);
-        receive(bytes.as_slice(), dir.path(), Mode::Video, &progress).unwrap();
+        let mut input = request("https://youtu.be/abC-D_12345");
+        input.confirmed_download_bytes = Some(total);
+        assert!(matches!(
+            receive(bytes.as_slice(), dir.path(), &input, &progress),
+            Ok(Download::Complete(_))
+        ));
         assert_eq!(
             progress.into_inner().unwrap(),
             Progress::Downloading { bytes: 4, total }
@@ -72,9 +78,34 @@ fn download_progress_distinguishes_unknown_size_from_a_measured_transfer() {
 }
 
 #[test]
+fn large_and_unknown_downloads_require_the_current_size_before_writing() {
+    for total in [0, WARN_BYTES, 5 * 1024 * 1024 * 1024] {
+        let dir = tempfile::tempdir().unwrap();
+        let header =
+            packet(format!(r#"{{"title":"Film","total":{total},"muxed":true}}"#).as_bytes());
+        let progress = Mutex::new(Progress::Connecting);
+        let mut input = request("https://youtu.be/abC-D_12345");
+        for previous in [None, Some(total + 1)] {
+            input.confirmed_download_bytes = previous;
+            assert!(matches!(
+                receive(header.as_slice(), dir.path(), &input, &progress),
+                Ok(Download::Confirm(bytes)) if bytes == total
+            ));
+            let unexpected = [header.clone(), packet(b"x")].concat();
+            assert!(receive(unexpected.as_slice(), dir.path(), &input, &progress).is_err());
+            assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        }
+        // Approval allows the stream, but a missing body still fails.
+        input.confirmed_download_bytes = Some(total);
+        assert!(receive(header.as_slice(), dir.path(), &input, &progress).is_err());
+        assert!(dir.path().join("video.bin").exists());
+    }
+}
+
+#[test]
 fn download_watch_uses_bytes_even_if_the_percent_is_unchanged_or_unknown() {
     let start = Instant::now();
-    for total in [0, MAX_BYTES] {
+    for total in [0, WARN_BYTES * 3] {
         let mut watch = DownloadWatch {
             last: Progress::Connecting,
             advanced: start,
@@ -118,14 +149,14 @@ fn reject_broken_packets_and_missing_streams() {
         [first.clone(), packet(b"efgh"), packet(b"")].concat(),
         [first.clone(), packet(b"efgh"), packet(b""), vec![1]].concat(),
         [first, 65537u32.to_be_bytes().to_vec()].concat(),
-        packet(br#"{"title":"Large","total":2147483649}"#),
+        packet(br#"{"title":"Missing body","total":4}"#),
     ] {
         let dir = tempfile::tempdir().unwrap();
         assert!(
             receive(
                 data.as_slice(),
                 dir.path(),
-                Mode::Video,
+                &request("https://youtu.be/abC-D_12345"),
                 &Mutex::new(Progress::Connecting)
             )
             .is_err()

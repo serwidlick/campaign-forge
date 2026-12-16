@@ -78,6 +78,9 @@ if (params.has("media")) {
     board.render(
       <MediaButton open={() => board.render(<ScenesPanel openMedia />)} />,
     );
+  window.mediaSizes = {};
+  const fileName = (path) => path.split(/[\\/]/).pop();
+  const size = (name) => window.mediaSizes[name] ?? 11520;
   const clip = (name) => ({
     id: name.split(".")[0],
     name,
@@ -86,7 +89,7 @@ if (params.has("media")) {
     codec: name.endsWith(".mp4") ? "H.264 + AAC" : "MP3",
     audioTracks: name.endsWith(".mp4") ? 2 : 1,
     durationMs: name === "three-hours.mp4" ? 10_800_000 : 960,
-    size: 11520,
+    size: size(name),
     status: "ready",
   });
   const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
@@ -114,6 +117,8 @@ if (params.has("media")) {
       return;
     }
     if (args.campaignId !== "fixture") throw Error("Wrong campaign");
+    if (command === "scene_import_size")
+      return args.paths.reduce((sum, path) => sum + size(fileName(path)), 0);
     if (command === "prepare_scene_clip") {
       window.preparations.push(args.request);
       const { id, revision, startMs, endMs, audioTrack } = args.request;
@@ -170,10 +175,16 @@ if (params.has("media")) {
     }
     let name;
     if (command === "import_youtube_media") {
-      window.youtubeRequests.push(args.request);
+      window.youtubeRequests.push(structuredClone(args.request));
       name = window.youtubeFile;
+      const total = window.youtubeTotal ?? size(name);
+      if (
+        (total === 0 || total >= 2 * 1024 ** 3) &&
+        args.request.confirmedDownloadBytes !== total
+      )
+        return { confirmDownload: total };
     } else if (command === "import_scene_media") {
-      name = args.path.split(/[\\/]/).pop();
+      name = fileName(args.path);
     } else throw Error(command);
     window.imports.push(name);
     if (name === "three-hours.mp4") {

@@ -82,6 +82,8 @@ pub fn run() {
             table::table_screen,
             table::scene_command,
             #[cfg(desktop)]
+            scene_media::scene_import_size,
+            #[cfg(desktop)]
             scene_media::import_scene_media,
             #[cfg(desktop)]
             scene_media::import_youtube_media,

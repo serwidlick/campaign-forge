@@ -30,7 +30,7 @@ pub(crate) use tests::{test_playback_clip, test_video_clip};
 #[cfg(desktop)]
 mod encode;
 #[cfg(desktop)]
-pub(crate) use desktop::{import, preview, remove};
+pub(crate) use desktop::{import, import_size, preview, remove};
 #[cfg(desktop)]
 pub(crate) use encode::{approve, prepare_selected, remove_cut};
 #[cfg(all(test, desktop))]

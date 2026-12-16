@@ -101,6 +101,8 @@ For loose artwork, choose **Scenes → Media → Import files**. A remote GM can
 
 On the computer holding the campaign, open **Scenes → Media**. Choose **Import files** or drop files anywhere on Media. You can mix pictures, MP3 audio, uncompressed integer PCM WAV audio and H.264 MP4 video with optional AAC sound. The library checks each file and explains any unsupported formats. **Cancel import** stops the current copy and the remaining queue. Completed imports stay in the library.
 
+Audio and video have no fixed file size limit. If the selection totals **2 GiB or more**, Media shows the size and asks before copying any files. Check that the campaign drive has enough space. Pictures still have a 16 MiB limit per file.
+
 While a file imports or a copy is prepared, a strip across the top of Media shows the step, progress and elapsed time. You can keep browsing the list; actions on files wait until the job ends. For a long import or playback copy, choose **Run in background**, close Media or press Escape. Keep the campaign open and continue editing. Select the progress button in the scene library or the campaign sidebar to check progress, cancel or review the result. Media processes one job at a time. Closing the campaign or quitting the app asks you to confirm cancellation. Unfinished work cannot resume after quitting.
 
 Select a clip and press **Play** to listen or watch privately on this computer. Close the dialog or select another file to stop it. **Test sound** uses its own built-in pulses.
@@ -119,7 +121,7 @@ The percentage starts over for each step. **Downloading** shows bytes received, 
 
 This optional importer needs [Node.js](https://nodejs.org/) 22.22.2 or later on 22.x, 24.15 or later on 24.x, or 26+, and FFmpeg with libx264, AAC and libmp3lame. Put both programs on `PATH` or set `CAMPAIGN_FORGE_NODE` and `CAMPAIGN_FORGE_FFMPEG` to the executable paths. Restart Campaign Forge after changing them.
 
-Use a recorded video with compatible MP4 streams, up to four hours and 2 GiB. The importer saves a private MP4 or MP3. You can disconnect the internet after import. [Prepare a playback copy](#prepare-a-playback-copy) to use it in a scene. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
+Use a recorded video with compatible MP4 streams, up to four hours long. If the selected streams total **2 GiB or more** or YouTube doesn’t report the size, Media asks before downloading. Allow space for the temporary download and the private MP4 or MP3. You can disconnect the internet after import. [Prepare a playback copy](#prepare-a-playback-copy) to use it in a scene. If online import is unavailable, use **Import files** with a creator-provided file or [your own export](https://support.google.com/youtube/answer/56100?hl=en-GB).
 
 ### Prepare a playback copy
 
@@ -131,7 +133,9 @@ You can play an original privately as soon as you import it. For screens, Campai
 
 Install FFmpeg with libx264 and AAC support on the campaign computer. Put the folder containing the executable on `PATH`, or set `CAMPAIGN_FORGE_FFMPEG` to its full path, such as `C:\Tools\ffmpeg\bin\ffmpeg.exe`. Restart Campaign Forge after changing the environment. The app runs FFmpeg locally when preparing a copy. TVs don’t need it.
 
-In **Media**, select a recording and choose **Prepare for scenes**. Media shows the current step and elapsed time. Once preparation and file checks finish, you can use the copy immediately. The original file stays private and nothing plays on a TV until you choose **Show**. Leave space for a temporary copy of the original and the [generated files](your-files.md#layout).
+In **Media**, select a recording and choose **Prepare for scenes**. Media asks before starting if the original or the estimated converted copy is **2 GiB or more**. Actual sizes vary. Even a short trim needs room for a temporary copy of the entire original plus the [generated files](your-files.md#layout).
+
+Media shows the current step and elapsed time. Once preparation and file checks finish, you can use the copy immediately. The original file stays private and nothing plays on a TV until you choose **Show**.
 
 - Under **Prepare another copy**, choose **Preview existing copy** if the trim and soundtrack match. This opens the saved copy immediately and leaves its screen access unchanged.
 - To use part of a recording, open **Trim audio** or **Trim & soundtrack**. Enter the start and end in seconds or pause the original and choose **Use playhead** for each point. A cut can run for up to four hours. For MP4, choose **Silent video** or one soundtrack.

@@ -17,7 +17,7 @@ const platform =
   'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
 const modules = {
   // Exercise the production host-only media wrappers with fake native plugins.
-  "@/lib/tauri": `export { canManageMedia, pickSceneMedia, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
+  "@/lib/tauri": `export { canManageMedia, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),

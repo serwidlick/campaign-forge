@@ -25,6 +25,7 @@ import {
   type TakeAction,
 } from "./media-model";
 import {
+  confirmPreparation,
   measurePreview,
   preparePlayback,
   useMediaComplete,
@@ -159,6 +160,15 @@ export function ClipPreparation({
     (cuts.find((c) => c.approved && matches(c)) ?? cuts.find(matches));
 
   function prepare() {
+    if (
+      !confirmPreparation(
+        clip.size,
+        endMs - startMs,
+        video,
+        audioTrack !== null,
+      )
+    )
+      return;
     original.current?.pause();
     void preparePlayback(campaignId, video, {
       id: clip.id,

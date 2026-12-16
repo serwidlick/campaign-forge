@@ -1,15 +1,49 @@
 import { useEffectEvent, useLayoutEffect } from "react";
 import { create } from "zustand";
 
+import { formatBytes } from "@/features/documents/document-model";
 import {
   errorMessage,
   importSceneMedia,
   pickSceneMedia,
   prepareSceneClip,
+  sceneImportSize,
   type ClipPreparationRequest,
   type YouTubeImportRequest,
   type YouTubeProgress,
 } from "@/lib/tauri";
+
+// Match WARN_BYTES in storage/scenes/clips/youtube.rs.
+const largeMedia = 2 * 1024 ** 3;
+
+export function confirmPreparation(
+  bytes: number,
+  durationMs: number,
+  video: boolean,
+  audio: boolean,
+) {
+  // The encoder snapshots the full source even for trims. Its target
+  // bitrates are in kbit/s (encode.rs). Remuxed tracks can differ greatly.
+  const estimate = (durationMs * ((video ? 3000 : 0) + (audio ? 160 : 0))) / 8;
+  if (bytes < largeMedia && estimate < largeMedia) return true;
+  return window.confirm(
+    "Prepare a playback copy?\n\n" +
+      `The campaign drive needs space for a temporary copy of the entire original (${formatBytes(bytes)}) plus the playback copy. ` +
+      (estimate >= largeMedia
+        ? `If converted, the playback copy could be around ${formatBytes(estimate)}. `
+        : "") +
+      "Preparation may take a while. You can keep working and cancel it from Media.",
+  );
+}
+
+function confirmDownload(bytes: number) {
+  return window.confirm(
+    (bytes
+      ? `Download ${formatBytes(bytes)} from YouTube?`
+      : "The YouTube download size is unknown. Continue?") +
+      "\n\nThe download and conversion may take a while. Leave space for both the temporary download and the private campaign file. You can cancel from Media.",
+  );
+}
 
 type Preparation = {
   kind: "prepare";
@@ -294,6 +328,18 @@ export function importMedia(
     if (!files.length || signal.aborted) return;
     if (relinkId && files.length !== 1)
       throw new Error("Choose one file to relink.");
+    if (Array.isArray(input)) {
+      const bytes = await sceneImportSize(campaignId, input);
+      if (signal.aborted) return;
+      if (
+        bytes >= largeMedia &&
+        !window.confirm(
+          `${relinkId ? "Relink" : "Import"} ${files.length === 1 ? "this file" : files.length + " files"} (${formatBytes(bytes)})?\n\n` +
+            "Copying these files into the campaign can take a while. Check the free space on the campaign drive. Preparing playback copies later needs additional space.",
+        )
+      )
+        return;
+    }
     const errors: string[] = [];
     let selected: string | undefined;
     let reused = 0;
@@ -323,13 +369,27 @@ export function importMedia(
             },
       );
       try {
-        const file = await importSceneMedia(
+        let file = await importSceneMedia(
           campaignId,
           source,
           signal,
           report,
           relinkId,
         );
+        if ("confirmDownload" in file) {
+          if (local || signal.aborted || !confirmDownload(file.confirmDownload))
+            return;
+          file = await importSceneMedia(
+            campaignId,
+            { ...source, confirmedDownloadBytes: file.confirmDownload },
+            signal,
+            report,
+          );
+          if ("confirmDownload" in file)
+            throw new Error(
+              "The download size changed. Try importing again to review the new size.",
+            );
+        }
         selected = file.id;
         if (file.duplicate) reused++;
         else added++;

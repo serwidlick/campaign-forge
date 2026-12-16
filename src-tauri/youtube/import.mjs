@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 // Exit codes are the only errors the app reads. Never forward a service
 // response, private URL, stack trace or arbitrary title to the UI as an error.
 const unavailable = 10;
-const tooLarge = 11;
+const tooLong = 11;
 const noFormat = 12;
 const failed = 13;
 const wrongRuntime = 14;
@@ -91,7 +91,7 @@ export async function createClient(fetch = youtubeFetch) {
   return new Ytdl({ fetch });
 }
 
-export function selectStreams(formats, mode, quality, limit = Infinity) {
+export function selectStreams(formats, mode, quality) {
   const mp4 = formats.filter(
     (f) =>
       f.container === "mp4" && !f.isLive && !f.isHLS && !f.isDrm && !f.isOtf,
@@ -105,24 +105,12 @@ export function selectStreams(formats, mode, quality, limit = Infinity) {
         (b.audioBitrate ?? 0) - (a.audioBitrate ?? 0) ||
         (a.height ?? 0) - (b.height ?? 0),
     );
-  // Every selected stream must contain at least one byte. Bound unknown
-  // lengths as they arrive rather than excluding them up front.
-  const minimumBytes = (f) => f.contentLength || 1;
-  if (mode === "audio") {
-    const track = audio.find((f) => minimumBytes(f) <= limit);
-    return track ? [track] : [];
-  }
+  if (mode === "audio") return audio.slice(0, 1);
   const h264 = (f) => Number(f.videoCodec?.startsWith("avc1") ?? false);
   const shortEdge = (f) => Math.min(f.width ?? f.height, f.height);
-  const separate = audio.filter((f) => !f.hasVideo);
+  const separate = audio.find((f) => !f.hasVideo);
   const pictures = mp4
-    .filter(
-      (f) =>
-        f.hasVideo &&
-        shortEdge(f) > 0 &&
-        shortEdge(f) <= quality &&
-        minimumBytes(f) <= limit,
-    )
+    .filter((f) => f.hasVideo && shortEdge(f) > 0 && shortEdge(f) <= quality)
     .sort(
       (a, b) =>
         shortEdge(b) - shortEdge(a) ||
@@ -132,9 +120,7 @@ export function selectStreams(formats, mode, quality, limit = Infinity) {
     );
   for (const video of pictures) {
     if (mode === "silent" || hasSound(video)) return [video];
-    const remaining = limit - minimumBytes(video);
-    const track = separate.find((f) => minimumBytes(f) <= remaining);
-    if (track) return [video, track];
+    if (separate) return [video, separate];
   }
   return [];
 }
@@ -152,13 +138,21 @@ async function packet(output, bytes) {
   if (bytes.length) await write(output, bytes);
 }
 
-export async function download(client, id, mode, quality, limit, output) {
+export async function download(
+  client,
+  id,
+  mode,
+  quality,
+  warnBytes,
+  output,
+  confirmedBytes,
+) {
   if (
     !/^[\w-]{11}$/.test(id) ||
     !["video", "silent", "audio"].includes(mode) ||
     ![360, 720, 1080].includes(quality) ||
-    !Number.isSafeInteger(limit) ||
-    limit < 1
+    !Number.isSafeInteger(warnBytes) ||
+    warnBytes < 1
   )
     return failed;
   const info = await client.getInfo(id);
@@ -171,17 +165,15 @@ export async function download(client, id, mode, quality, limit, output) {
     !(details.lengthSeconds > 0)
   )
     return unavailable;
-  if (details.lengthSeconds > 14400) return tooLarge;
-  const streams = selectStreams(info.formats, mode, quality, limit);
-  if (!streams.length) {
-    // Only suggest a lower quality if the size limit ruled out playable tracks.
-    return selectStreams(info.formats, mode, quality).length
-      ? tooLarge
-      : noFormat;
-  }
-  const total = streams.every((f) => f.contentLength)
-    ? streams.reduce((n, f) => n + f.contentLength, 0)
-    : 0;
+  if (details.lengthSeconds > 14400) return tooLong;
+  const streams = selectStreams(info.formats, mode, quality);
+  if (!streams.length) return noFormat;
+  const lengths = streams.map((f) => Number(f.contentLength ?? 0));
+  if (!lengths.every((n) => Number.isSafeInteger(n) && n >= 0)) return failed;
+  const total = lengths.includes(0)
+    ? 0
+    : lengths.reduce((n, size) => n + size, 0);
+  if (!Number.isSafeInteger(total)) return failed;
   const title = Array.from(details.title).slice(0, 100).join("");
   const muxed = mode === "video" && streams.length === 1;
   const durationMs = Math.round(details.lengthSeconds * 1000);
@@ -189,24 +181,26 @@ export async function download(client, id, mode, quality, limit, output) {
     output,
     Buffer.from(JSON.stringify({ title, total, muxed, durationMs })),
   );
-  let received = 0;
-  for (const format of streams) {
+  // Return metadata only. The host can retry with this exact size after
+  // confirmation. Never open a media stream while waiting for the user.
+  if ((total === 0 || total >= warnBytes) && confirmedBytes !== total) return 0;
+  for (const [index, format] of streams.entries()) {
+    const expected = lengths[index];
     let size = 0;
     for await (const chunk of client.download(info, { format })) {
       size += chunk.length;
-      received += chunk.length;
-      if (received > limit) return tooLarge;
+      if (!Number.isSafeInteger(size) || (expected && size > expected))
+        return failed;
       for (let offset = 0; offset < chunk.length; offset += 65536)
         await packet(output, chunk.subarray(offset, offset + 65536));
     }
-    if (!size || (format.contentLength && size !== format.contentLength))
-      return failed;
+    if (!size || (expected && size !== expected)) return failed;
     await packet(output, Buffer.alloc(0));
   }
   return 0;
 }
 
-async function run([id, mode, quality, limit]) {
+async function run([id, mode, quality, warnBytes, confirmedBytes]) {
   const [major, minor, patch] = process.versions.node.split(".").map(Number);
   if (!(
     major >= 26 ||
@@ -220,8 +214,9 @@ async function run([id, mode, quality, limit]) {
       id,
       mode,
       Number(quality),
-      Number(limit),
+      Number(warnBytes),
       process.stdout,
+      Number(confirmedBytes),
     );
   } catch (err) {
     return [

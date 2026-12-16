@@ -39,6 +39,95 @@ async function libraryMenuHas(page, name) {
   await page.keyboard.press("Escape");
 }
 
+async function sizeWarning(page, trigger, accept) {
+  const [message] = await Promise.all([
+    page.waitForEvent("dialog").then(async (prompt) => {
+      if (accept) await prompt.accept();
+      else await prompt.dismiss();
+      assert.equal(prompt.type(), "confirm");
+      return prompt.message();
+    }),
+    trigger.click(),
+  ]);
+  return message;
+}
+
+async function checkLargeMedia({ page, open, button }) {
+  await open(1280, "media");
+  await fromLibraryMenu(page, "Media · 1");
+  const dialog = page.getByRole("dialog", { name: "Media" });
+  const pick = button("Import files", dialog);
+  const prepare = button("Prepare for scenes", dialog);
+  const imports = () => page.evaluate(() => window.imports);
+
+  // Two individually smaller files reach the warning threshold together.
+  await page.evaluate(() => {
+    window.mediaSizes = {
+      "a.mp4": 1024 ** 3,
+      "b.mp4": 1024 ** 3,
+      "large.mp4": 5 * 1024 ** 3,
+    };
+    window.pickedFiles.push("a.mp4", "b.mp4");
+  });
+  assert.match(await sizeWarning(page, pick, false), /2\.00 GiB/);
+  assert.deepEqual(await imports(), []);
+  await page.evaluate(() => window.pickedFiles.push("a.mp4"));
+  await pick.click();
+  await dialog.getByLabel("Preview a.mp4").waitFor();
+  await prepare.click();
+  await button("Preview copy", dialog).waitFor();
+
+  await page.evaluate(() => window.pickedFiles.push("C:\\media\\large.mp4"));
+  await sizeWarning(page, pick, true);
+  await dialog.getByLabel("Preview large.mp4").waitFor();
+  assert.deepEqual(await imports(), ["a.mp4", "large.mp4"]);
+  assert.match(await sizeWarning(page, prepare, false), /5\.00 GiB/);
+  assert.deepEqual(
+    await page.evaluate(() => window.preparations.map((r) => r.id)),
+    ["a"],
+  );
+  await sizeWarning(page, prepare, true);
+  await button("Preview copy", dialog).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => window.preparations.map((r) => r.id)),
+    ["a", "large"],
+  );
+
+  for (const total of [5 * 1024 ** 3, 0]) {
+    const file = total ? "known.mp4" : "unknown.mp4";
+    await button("Import from YouTube", dialog).click();
+    await dialog.getByLabel("YouTube URL").fill("https://youtu.be/AAAAAAAAAAA");
+    await dialog
+      .getByRole("checkbox", { name: /permission for automated access/ })
+      .check();
+    await page.evaluate(
+      ({ file, total }) => {
+        window.youtubeFile = file;
+        window.youtubeTotal = total;
+      },
+      { file, total },
+    );
+    const submit = button("Import", dialog);
+    const before = await imports();
+    const message = await sizeWarning(page, submit, false);
+    assert.match(message, total ? /5\.00 GiB/ : /unknown/i);
+    assert.deepEqual(await imports(), before);
+    await sizeWarning(page, submit, true);
+    await dialog.getByLabel("Preview " + file).waitFor();
+    assert.deepEqual(await imports(), [...before, file]);
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.youtubeRequests.slice(-3).map((r) => r.confirmedDownloadBytes),
+      ),
+      [undefined, undefined, total],
+    );
+  }
+  await button("Close", dialog).click();
+  console.log(
+    "Large batches, preparation and large or unknown YouTube downloads wait for consent",
+  );
+}
+
 async function checkYouTubeImport({ page, open, button }) {
   await open(390, "media");
   await button("Library").click();
@@ -533,8 +622,16 @@ async function checkBackgroundMedia({ page, open, button }) {
   assert.equal(await endTime.inputValue(), "10800");
   await dialog.getByLabel("Soundtrack").selectOption("1");
   assert.equal(await dialog.getByLabel("Use fast preparation").count(), 0);
-  await button("Prepare for scenes", dialog).click();
-  await dialog.getByText("Checking original…").waitFor();
+  const prepareLongClip = async () => {
+    const message = await sizeWarning(
+      page,
+      button("Prepare for scenes", dialog),
+      true,
+    );
+    assert.match(message, /If converted,.*GiB/);
+    await dialog.getByText("Checking original…").waitFor();
+  };
+  await prepareLongClip();
   assert.ok(
     await page.evaluate(() => !("allowRemux" in window.preparations[0])),
   );
@@ -552,8 +649,7 @@ async function checkBackgroundMedia({ page, open, button }) {
   assert.equal(await dialog.getByLabel("Start in seconds").inputValue(), "900");
   assert.equal(await dialog.getByLabel("Soundtrack").inputValue(), "1");
   await dialog.getByLabel("Soundtrack").selectOption("-1");
-  await button("Prepare for scenes", dialog).click();
-  await dialog.getByText("Checking original…").waitFor();
+  await prepareLongClip();
   await checkPreparationStage(page, dialog, 10, "Encoding video…");
   await checkPreparationStage(page, dialog, 97, "Creating poster…");
   await checkPreparationStage(page, dialog, 98, "Verifying original…");
@@ -1211,6 +1307,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Import picture").waitFor();
   assert.equal(await button("Import files").count(), 0);
   assert.equal(await button("Import from YouTube").count(), 0);
+  await checkLargeMedia({ page, open, button });
   await checkYouTubeImport({ page, open, button });
   await checkMediaRefresh({ page, open, button });
   await checkMediaEligibility({ page, open, button });

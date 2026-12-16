@@ -12,12 +12,12 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
+const WARN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+// Large downloads can exceed an hour. Still stop stalled transfers promptly.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(12 * 3600);
 const DOWNLOAD_IDLE: Duration = Duration::from_secs(120);
 const ADDRESS: &str = "Paste an HTTPS link to a single YouTube video.";
 const TOOL: &str = "Install a supported Node.js version (22.22.2+, 24.15+ or 26+) on the campaign computer. Put node on PATH or set CAMPAIGN_FORGE_NODE to its full path.";
-const LIMIT: &str = "Choose a shorter video or a lower quality. The limit is 4 hours and 2 GiB.";
 const FAILED: &str = "YouTube import failed. Check your connection or import a local file instead.";
 const DISK: &str = "Could not save the temporary media. Check available disk space.";
 
@@ -62,12 +62,13 @@ impl DownloadWatch {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Request {
     url: String,
     mode: Mode,
     quality: u16,
     authorised: bool,
+    confirmed_download_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -139,20 +140,25 @@ struct Header {
     muxed: bool,
 }
 
+enum Download {
+    Confirm(u64),
+    Complete(Header),
+}
+
 fn size(input: &mut impl Read) -> Result<usize, String> {
     let mut bytes = [0; 4];
     input.read_exact(&mut bytes).map_err(|_| FAILED)?;
     Ok(u32::from_be_bytes(bytes) as usize)
 }
 
-// Both the packet length and the aggregate are bounded independently of
-// the estimates reported by the service. Truncated packets never reach FFmpeg.
+// A metadata-only response must end before any stream data. For a confirmed
+// transfer, bound each packet and enforce the declared total when known.
 fn receive(
     input: impl Read,
     dir: &Path,
-    mode: Mode,
+    request: &Request,
     progress: &Mutex<Progress>,
-) -> Result<Header, String> {
+) -> Result<Download, String> {
     let mut input = BufReader::with_capacity(128 * 1024, input);
     let mut buffer = vec![0; 65536];
     let len = size(&mut input)?;
@@ -161,8 +167,13 @@ fn receive(
     }
     input.read_exact(&mut buffer[..len]).map_err(|_| FAILED)?;
     let header: Header = serde_json::from_slice(&buffer[..len]).map_err(|_| FAILED)?;
-    if header.total > MAX_BYTES {
-        return Err(LIMIT.into());
+    if (header.total == 0 || header.total >= WARN_BYTES)
+        && request.confirmed_download_bytes != Some(header.total)
+    {
+        if input.read(&mut buffer[..1]).map_err(|_| FAILED)? != 0 {
+            return Err(FAILED.into());
+        }
+        return Ok(Download::Confirm(header.total));
     }
     let report = |bytes| -> Result<(), String> {
         *progress.lock().map_err(|_| FAILED)? = Progress::Downloading {
@@ -172,13 +183,13 @@ fn receive(
         Ok(())
     };
     report(0)?;
-    let files: &[&str] = match mode {
+    let files: &[&str] = match request.mode {
         Mode::Audio => &["audio.bin"],
         Mode::Silent => &["video.bin"],
         Mode::Video if header.muxed => &["video.bin"],
         Mode::Video => &["video.bin", "audio.bin"],
     };
-    let mut total = 0;
+    let mut total = 0u64;
     for file in files {
         let file = File::create_new(dir.join(file)).map_err(|_| DISK)?;
         let mut output = BufWriter::with_capacity(512 * 1024, file);
@@ -188,9 +199,9 @@ fn receive(
             if n == 0 {
                 break;
             }
-            total += n as u64;
-            if total > MAX_BYTES {
-                return Err(LIMIT.into());
+            total = total.checked_add(n as u64).ok_or(FAILED)?;
+            if header.total != 0 && total > header.total {
+                return Err(FAILED.into());
             }
             let bytes = buffer.get_mut(..n).ok_or(FAILED)?;
             input.read_exact(bytes).map_err(|_| FAILED)?;
@@ -207,7 +218,7 @@ fn receive(
     {
         return Err(FAILED.into());
     }
-    Ok(header)
+    Ok(Download::Complete(header))
 }
 
 fn download(
@@ -216,7 +227,7 @@ fn download(
     dir: &Path,
     request: &Request,
     progress: &mut impl FnMut(Progress) -> Result<(), String>,
-) -> Result<Header, String> {
+) -> Result<Download, String> {
     if !helper.is_absolute() || !helper.is_file() {
         return Err(
             "The desktop YouTube importer is missing. Rebuild or reinstall Campaign Forge.".into(),
@@ -234,13 +245,16 @@ fn download(
     if let Some(system) = std::env::var_os("SystemRoot") {
         cmd.env("SystemRoot", system);
     }
-    let mut child = cmd
-        .arg("--")
+    cmd.arg("--")
         .arg(helper.file_name().ok_or(FAILED)?)
         .arg(id)
         .arg(mode)
         .arg(request.quality.to_string())
-        .arg(MAX_BYTES.to_string())
+        .arg(WARN_BYTES.to_string());
+    if let Some(bytes) = request.confirmed_download_bytes {
+        cmd.arg(bytes.to_string());
+    }
+    let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -252,7 +266,7 @@ fn download(
         advanced: Instant::now(),
     };
     std::thread::scope(|scope| {
-        let reader = scope.spawn(|| receive(pipe, dir, request.mode, &transfer));
+        let reader = scope.spawn(|| receive(pipe, dir, request, &transfer));
         let status = wait_for_child(&mut child, DOWNLOAD_TIMEOUT, || {
             let update = *transfer.lock().map_err(|_| FAILED)?;
             progress(update)?;
@@ -262,7 +276,7 @@ fn download(
         match status.code() {
             Some(0) => received,
             Some(10) => Err("Choose a publicly accessible, recorded YouTube video.".into()),
-            Some(11) => Err(LIMIT.into()),
+            Some(11) => Err("Choose a recorded video up to four hours long.".into()),
             Some(12) => {
                 Err("No compatible MP4 stream. Try another quality or import a local file.".into())
             }
@@ -309,7 +323,10 @@ pub(crate) fn import(
         .tempdir()
         .map_err(|_| DISK)?;
     let inputs = tempfile::tempdir_in(temp.path()).map_err(|_| DISK)?;
-    let header = download(helper, &id, inputs.path(), &request, &mut check)?;
+    let header = match download(helper, &id, inputs.path(), &request, &mut check)? {
+        Download::Confirm(bytes) => return Ok(serde_json::json!({"confirmDownload": bytes})),
+        Download::Complete(header) => header,
+    };
     let output = temp.path().join(filename(&header.title, &id, request.mode));
     convert::convert(
         inputs.path(),

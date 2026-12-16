@@ -14,6 +14,19 @@ struct MediaJob {
 }
 
 #[tauri::command]
+pub(crate) async fn scene_import_size(
+    app: AppHandle,
+    campaign_id: String,
+    paths: Vec<String>,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        clips::import_size(&app.state::<AppState>(), &campaign_id, &paths)
+    })
+    .await
+    .map_err(|_| "Could not check the size of the selected files.".to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn import_scene_media(
     app: AppHandle,
     campaign_id: String,

@@ -83,7 +83,10 @@ export function YouTubeImport({
             </label>
           )}
         </div>
-        <p>Import downloads a private copy from YouTube for review.</p>
+        <p>
+          Import saves a private copy. You’ll be asked before downloading 2 GiB
+          or more, or if YouTube can’t report the size.
+        </p>
         <label className="flex items-start gap-2 text-ink-200">
           <input
             type="checkbox"
