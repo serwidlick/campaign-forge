@@ -524,10 +524,44 @@ export type TableMark =
   | { kind: "ink"; path: [number, number][] }
   | { kind: "timer"; seconds: number };
 
+/** Private scene definition. Only the host builds the smaller public effect. */
+export interface VisualCue {
+  id: string;
+  name: string;
+  kind: "title" | "focus" | "edge";
+  color: string;
+  durationMs: number;
+  text?: string;
+  placement?: "top" | "middle" | "bottom";
+  center?: [number, number];
+  radius?: number;
+  icon?: "bell" | "alert" | "star";
+  trackId?: string | null;
+  cueEvent?: "show" | "turn" | null;
+}
+
+export type VisualCommand = {
+  epoch: string;
+  requestId: string;
+  presentationId: string;
+  acceptByMs: number;
+  visualTargets: {
+    target: number;
+    revision: number;
+    pairingRevision: number;
+    seq: number;
+  }[];
+} & (
+  | { action: "triggerVisual"; cueId: string; visualOnly?: boolean }
+  | { action: "clearVisual" }
+);
+
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
+  | VisualCommand
   | {
       action: "playback";
+      presentationId?: string;
       epoch: string;
       revision: number;
       playback: PlaybackControl;
@@ -557,6 +591,22 @@ export type ScreenRequest = { target?: number } & (
 );
 
 export interface ScreenSummary {
+  /** One committed Show, including the TVs without their own soundtrack. */
+  presentationId?: string;
+  visualCuesV1?: boolean;
+  visualBusy?: boolean;
+  visualSeq?: number;
+  visualCues?: (VisualCue & { speaker?: boolean; unavailableSound?: string })[];
+  visualCue?: {
+    id: string;
+    requestId: string;
+    remainingMs: number;
+    painted: boolean;
+  };
+  visualResult?: {
+    requestId: string;
+    state: "pending" | "painted" | "missed" | "cleared";
+  };
   mediaShow?: string;
   playback?: Playback;
   pendingPlayback?: {
@@ -624,6 +674,7 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  nowMs?: number;
   groupRevision?: number;
   epoch: string;
   phrase: string | null;

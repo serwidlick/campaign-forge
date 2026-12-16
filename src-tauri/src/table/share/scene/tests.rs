@@ -47,6 +47,7 @@ fn layout(items: Vec<SceneItem>) -> Scene {
         name: "Secret scene".into(),
         still: false,
         tracks: vec![],
+        visual_cues: vec![],
         audio_mode: None,
         audio_groups: vec![],
         master: None,

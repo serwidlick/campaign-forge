@@ -522,6 +522,7 @@ function Output({
               ) : (
                 frame.data && (
                   <PreviewFrames
+                    live={!!liveEdit}
                     scene={scene}
                     library={library}
                     data={frame.data}

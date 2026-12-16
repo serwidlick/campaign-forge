@@ -3,6 +3,7 @@ import type { ScreenRequest, ScreenSource, ScreenStatus } from "@/lib/types";
 import { createLiveCopies } from "./screen-copies";
 import { createLiveEditing } from "./screen-live";
 import { createPlaybackControls } from "./screen-playback";
+import { createVisualControls, sampleHostClock } from "./screen-visuals";
 import {
   CommandTimeout,
   createScreenSession,
@@ -54,9 +55,10 @@ type Intent =
 /** One controller per GM workspace. A user action supersedes older reads.
  * Blank can also interrupt a save, preview or presentation already in flight. */
 export function createScreenController(
-  send: (input: ScreenRequest) => Promise<ScreenStatus>,
+  request: (input: ScreenRequest) => Promise<ScreenStatus>,
   flush: () => Promise<boolean>,
 ) {
+  const { send, deadline } = sampleHostClock(request);
   const session = createScreenSession(send, invalidate, (status) =>
     run(status, { action: "open" }),
   );
@@ -268,6 +270,7 @@ export function createScreenController(
     preserve,
     blank,
     ...createPlaybackControls(session),
+    visual: createVisualControls(session, deadline),
     invalidate,
     dismissPreview,
     disconnected,

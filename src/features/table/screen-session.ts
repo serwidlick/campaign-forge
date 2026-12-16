@@ -24,7 +24,16 @@ type Preview = NonNullable<ScreenStatus["preview"]> & {
 };
 export type Command = Exclude<
   ScreenRequest,
-  { action: "status" | "cancelShow" | "pointer" | "playback" | "stopAudio" }
+  {
+    action:
+      | "status"
+      | "cancelShow"
+      | "pointer"
+      | "playback"
+      | "stopAudio"
+      | "triggerVisual"
+      | "clearVisual";
+  }
 >;
 
 export type LiveTool =

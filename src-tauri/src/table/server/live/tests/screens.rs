@@ -66,6 +66,8 @@ pub(super) async fn pair_display(
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let html = response.text().await.unwrap();
         assert!(html.contains("function createSoundTest("));
+        assert!(html.contains("function createVisualCues("));
+        assert!(!html.contains("./screen-cues.js"));
         assert!(!html.contains("./screen-sound.js"));
         assert!(html.contains("function fadeGain("));
         assert!(!html.contains("./playback-gain.js"));

@@ -16,6 +16,7 @@ import {
 } from "./use-playback";
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
 import { useShowCue } from "./use-show-cue";
+import { VisualCueControls } from "./VisualCueControls";
 
 function SceneChoice({
   live,
@@ -70,6 +71,9 @@ export function NowPlayingDialog({
     close,
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
+  // Changing the playing scene can take the GM from a mixer to a still.
+  // Show the picture and its controls instead of an empty channel picker.
+  if (view === "channels" && cue.silent) setView("scene");
   const back = useRef<HTMLButtonElement>(null);
   const channelsLink = useRef<HTMLButtonElement>(null);
   const moved = useRef(false);
@@ -103,7 +107,7 @@ export function NowPlayingDialog({
   const still = shown.length
     ? {
         sceneId: cue.sceneId!,
-        name: saved?.name ?? shown[0]!.title ?? "Scene",
+        name: shown[0]!.title ?? saved?.name ?? "Scene",
         // A live copy on a screen is not the saved picture.
         revision: shown.some((s) => s.variant) ? undefined : saved?.revision,
       }
@@ -224,6 +228,11 @@ export function NowPlayingDialog({
             aria-label="Cues and screens"
             className="flex min-w-0 flex-col gap-3.5 border-t border-ink-800 bg-ink-900 p-4 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto @min-[46rem]/now:border-l @min-[46rem]/now:border-t-0"
           >
+            <VisualCueControls
+              key={status.epoch}
+              live={live}
+              switching={!!cue.showing}
+            />
             <CueList live={live} />
             <div
               className={
@@ -232,7 +241,7 @@ export function NowPlayingDialog({
               }
             >
               <ScreenList playback={playback} />
-              {view === "scene" && target && (
+              {view === "scene" && playing && (
                 <button
                   ref={channelsLink}
                   type="button"
@@ -273,7 +282,9 @@ export function NowPlaying({
   if (!persistent && (!status || (!open && !screens.length))) return null;
   const presenting =
     playing.length > 0 ||
-    screens.some((s) => s.sceneId && s.display === "showing");
+    screens.some(
+      (s) => (s.sceneId || s.visualCues?.length) && s.display === "showing",
+    );
   const idle = !presenting && !hasSpeakers && !pending && !failed;
   const indicator = !status
     ? "Host a table to play scenes on screens"

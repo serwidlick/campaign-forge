@@ -204,6 +204,20 @@ If the copy has sound, turn on **Include soundtrack**. Choose the audio icon bes
 3. In the private preview, check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
 4. Check the playback status for each TV as well as picture confirmation. While the next scene buffers, open **Now playing** and choose **Cancel switch** if needed. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
 
+### Prepare and use visual cues
+
+Open **Scene → Visual cues → Add cue**. Choose **Title** for one or two lines of player text, **Focus** to ring a spot on the canvas, or **Edge** to show a coloured border with a symbol. Give the button a GM name. Only **Player text** appears in a title. Use **Place on canvas** or the position sliders to set a focus ring. Moving the map clears the ring.
+
+Choose a colour and a duration of 1–30 seconds. **Try here** is silent and stays on your canvas, including in **Preview**. Each scene can hold 12 cues. **Copy from…** reuses a visual from another saved scene with a fresh ID and no sound or automatic trigger. Leave **Edit live** before changing cue definitions. Save to keep them, then use **Preview** and **Show** to update a presentation. Saving a draft alone leaves the current buttons unchanged.
+
+In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it, press again to restart it or choose another to replace it. **Clear visual** removes the effect and leaves the map, soundtrack, pointer and timer alone. **Blank all** clears the displays. A TV that needs an update can still show the underlying scene. Select a supported TV to send it a visual separately.
+
+For a bell with sound, add a manual sound cue that plays once with zero delay in **Audio**, then choose it under **Play sound with this cue**. Only the selected TVs already routed to play that sound can play it. **Play visual only** is available when the sound cannot play. Untick **Include linked sounds** to run the visuals silently. The **Sounds** buttons and **Alt+1–9** continue to trigger just the audio.
+
+For automatic visuals, choose **On Show** or **Public turn change** under **Trigger**. Each trigger accepts one visual. Turn changes need a single visible turn order. The visual starts after the TV confirms the new picture. Hidden turns, reconnection and label edits do not trigger it. A manual visual takes priority. Use a manual trigger to pair a visual with sound.
+
+Adding a visual upgrades the scene to version 5. Removing the last cue keeps that version. Update older GM apps before editing or restoring those scenes.
+
 ### Control live sound and video
 
 Choose **Now playing** in Scenes, the world bible or the screen controls. The top bar says which screens are playing and has **Blank all** and **Stop all**. Below the scene’s name is a preview of what the players see, then a volume and transport for each audio group, **Pause scene** and **Live volume**. Each group also says what is playing: the current playlist track, the ambience sounds that are on, or **All muted**. These apply to every screen playing that scene. If your screens are playing different scenes, choose one first. If another GM splits or replaces the group, choose again; Now playing never moves your controls to another scene. The GM can work on a different scene in the editor while this one plays.
@@ -224,7 +238,7 @@ If a playlist or linked beat changes while the preview loads, Now playing cancel
 
 If a screen holds the last unsaved copy, check the screen names before choosing **Show anyway**. Changing the playing group cancels that choice. If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
 
-On the right, **Cues** lists the scene’s manual cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank**, speaker delay and **Cancel switch**.
+On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank**, speaker delay and **Cancel switch**.
 
 Choose **All channels** under the screens for everything else. It replaces the scene view until you choose **Back to scene**; cues and screens stay beside it. Use **Adjust** to change one screen’s mix on its own, then **Restart**, **Stop audio** or **Resume audio**, **Lower music**, **Take over** and **Seek** where they apply. Each group lists its channels with **Mute**, **Solo** and level; choose **⋯** on a channel for pan and fades. Choose a playlist track from the list beside the playlist’s name.
 
@@ -234,7 +248,7 @@ For an older scene whose mix has not been grouped yet, Now playing shows each ch
 
 You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Under **All channels**, choose one screen in **Adjust** to change a track, or play a cue, routed only there. Expand **Group levels** to adjust several tracks of the same kind together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
 
-Use the named buttons to trigger manual cues. With **Now playing** open, in either view, press **Alt+1** through **Alt+9** for the first nine in **Cues**. They play on every screen showing the scene. **Lower music** lowers the music for speech. Use **Solo** to hear a single channel.
+Use the named buttons to trigger manual cues. With **Now playing** open, in either view, press **Alt+1** through **Alt+9** for the first nine in **Sounds**. They play on the scene’s routed speakers. **Lower music** lowers the music for speech. Use **Solo** to hear a single channel.
 
 **Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
 

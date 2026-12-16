@@ -56,11 +56,13 @@ export function useShowCue(live: SceneTarget) {
   // Only the host's new playback ID can take over the mixer, and only if
   // the GM hasn't explicitly chosen a different group in the meantime.
   const following =
-    shown?.playback &&
+    (shown?.playback || shown?.presentationId) &&
     live.playback.scenes.find(
       (o) =>
-        o.playback.id === shown.playback &&
-        o.playback.sceneId === shown.sceneId &&
+        (shown.playback
+          ? o.playback?.id === shown.playback
+          : o.presentationId === shown.presentationId) &&
+        (o.playback?.sceneId ?? o.sceneId) === shown.sceneId &&
         sameTargets(o.targets, shown.targets),
     );
   if (shown && shown.from !== live.chosen) {
@@ -73,8 +75,9 @@ export function useShowCue(live: SceneTarget) {
   const { target } = live;
   const anchor: CueAudience | undefined = target
     ? {
-        playback: target.playback.id,
-        sceneId: target.playback.sceneId,
+        playback: target.playback?.id,
+        presentationId: target.presentationId,
+        sceneId: target.playback?.sceneId ?? target.sceneId,
         targets: target.targets,
       }
     : shown && !shown.playback && stillPlaying(status, shown)
@@ -90,6 +93,7 @@ export function useShowCue(live: SceneTarget) {
     offline,
     anchor?.sceneId,
     anchor?.playback,
+    anchor?.presentationId,
     anchor?.targets,
   ]);
   useLayoutEffect(() => {
@@ -145,7 +149,7 @@ export function useShowCue(live: SceneTarget) {
     sceneId: anchor?.sceneId,
     targets: anchor?.targets,
     /** The scene on those screens has no media, so nothing to mix. */
-    silent: !!anchor && !target,
+    silent: !!anchor && !target?.playback,
     showing,
     refused,
     dismiss: () => setRefused(undefined),

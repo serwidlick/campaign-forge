@@ -25,6 +25,11 @@ impl Picture {
 
 impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
+        let new_show = !updating
+            && self
+                .item
+                .as_ref()
+                .is_none_or(|old| old.occurrence != item.occurrence);
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
@@ -43,6 +48,9 @@ impl Session {
             self.last_delivery = Some((now, 0));
         }
         self.item = Some(item.clone());
+        if new_show {
+            self.queue_visual(scenes::CueEvent::Show);
+        }
         self.render_due = Some(now + LEASE);
     }
 

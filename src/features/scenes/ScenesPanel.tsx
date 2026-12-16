@@ -75,6 +75,7 @@ import { choice, field } from "./scene-style";
 import { SceneScreens } from "./screen-context";
 import { useScenes } from "./use-scenes";
 import { useSceneMap } from "./use-scene-map";
+import { useVisualCues } from "./use-visual-cues";
 
 type Modal =
   | "variant"
@@ -180,10 +181,11 @@ export function ScenesPanel({
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
+  const visual = useVisualCues(editor, broadcasting);
   const properties = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (properties.current) properties.current.scrollTop = 0;
-  }, [selected]);
+  }, [selected, visual.editing]);
   const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
   const trackEditing = mediaEnabled && !broadcasting && !offline;
   const videos = videoTracks(scene);
@@ -220,12 +222,16 @@ export function ScenesPanel({
     !editor.saved;
 
   function changeWorkspace(sound: boolean) {
+    // On a compact screen Scene also expands the canvas from Inspector.
+    // Keep focus placement and private trials active across that transition.
+    if (sound) visual.close();
     editor.endBurst();
     setMixing(sound);
     setTab("Scene");
   }
 
   function resetView() {
+    visual.close();
     setZoom(1);
     clearGroup();
     setInteracting(false);
@@ -306,6 +312,7 @@ export function ScenesPanel({
   );
 
   function changeMode(next: boolean) {
+    visual.close();
     clearGroup();
     navigation.select();
     if (next && !maps.some((item) => item.id === selected))
@@ -334,6 +341,7 @@ export function ScenesPanel({
       return;
     }
     void checkSource(result.item, () => {
+      visual.close();
       patch({ items: result.items });
       setInteracting(false);
       setSelected(result.item.id);
@@ -412,6 +420,7 @@ export function ScenesPanel({
     }
     setModal(undefined);
     if (track.video) {
+      visual.close();
       setSelected(track.id);
       setInteracting(false);
       setMixing(false);
@@ -809,7 +818,9 @@ export function ScenesPanel({
                     marks={
                       controller && broadcasting ? (
                         <MarkSurface controller={controller} />
-                      ) : null
+                      ) : (
+                        visual.canvas
+                      )
                     }
                     notes={notesToggle}
                     group={group}
@@ -819,11 +830,15 @@ export function ScenesPanel({
                     zoom={zoom}
                     compact={compact}
                     selected={selected}
-                    select={setSelected}
+                    select={(id) => {
+                      visual.close();
+                      setSelected(id);
+                    }}
                     update={update}
                     add={() => pick()}
                     swap={pick}
                     editingText={(item) => {
+                      visual.close();
                       setSelected(item.id);
                       setTab("Inspector");
                       requestAnimationFrame(() => {
@@ -872,6 +887,7 @@ export function ScenesPanel({
                   sources={sources}
                   selected={selected}
                   select={(id) => {
+                    visual.close();
                     if (videos.some((track) => track.id === id))
                       setInteracting(false);
                     setSelected(id);
@@ -901,7 +917,9 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {!mediaEnabled &&
+                  {visual.inspector}
+                  {!visual.editing &&
+                    !mediaEnabled &&
                     !broadcasting &&
                     (library.sceneVersion ?? 1) >= 3 && (
                       <div className="mx-3.5 space-y-1 text-xs">
@@ -914,40 +932,42 @@ export function ScenesPanel({
                         <SaveMix editor={editor} open={(s) => void open(s)} />
                       </div>
                     )}
-                  <Inspector
-                    canvas={scene.canvas}
-                    offline={offline || pending || editor.loading}
-                    live={broadcasting}
-                    separateDetails={library.mapAnnotationsV1 === true}
-                    checkingMap={checkingMap}
-                    cancelCheck={cancelCheck}
-                    camera={(item) =>
-                      (library.sceneVersion ?? 1) >= 2 && !offline ? (
-                        <CameraBookmarks
-                          key={item.id + item.sourceId}
-                          editor={editor}
-                          item={item}
-                          live={broadcasting}
-                          update={update}
-                        />
-                      ) : null
-                    }
-                    modern={(library.sceneVersion ?? 1) >= 2}
-                    items={scene.items}
-                    navigation={navigation}
-                    interacting={explore}
-                    selected={selected}
-                    hasVideo={!!selectedVideo}
-                    select={setSelected}
-                    sources={sources}
-                    update={update}
-                    replace={pick}
-                    invalid={editor.setInvalid}
-                    inputRef={textInput}
-                    endBurst={editor.endBurst}
-                    arrange={(items) => patch({ items })}
-                  />
-                  {mediaEnabled && selectedVideo && (
+                  {!visual.editing && (
+                    <Inspector
+                      canvas={scene.canvas}
+                      offline={offline || pending || editor.loading}
+                      live={broadcasting}
+                      separateDetails={library.mapAnnotationsV1 === true}
+                      checkingMap={checkingMap}
+                      cancelCheck={cancelCheck}
+                      camera={(item) =>
+                        (library.sceneVersion ?? 1) >= 2 && !offline ? (
+                          <CameraBookmarks
+                            key={item.id + item.sourceId}
+                            editor={editor}
+                            item={item}
+                            live={broadcasting}
+                            update={update}
+                          />
+                        ) : null
+                      }
+                      modern={(library.sceneVersion ?? 1) >= 2}
+                      items={scene.items}
+                      navigation={navigation}
+                      interacting={explore}
+                      selected={selected}
+                      hasVideo={!!selectedVideo}
+                      select={setSelected}
+                      sources={sources}
+                      update={update}
+                      replace={pick}
+                      invalid={editor.setInvalid}
+                      inputRef={textInput}
+                      endBurst={editor.endBurst}
+                      arrange={(items) => patch({ items })}
+                    />
+                  )}
+                  {!visual.editing && mediaEnabled && selectedVideo && (
                     <TrackInspector
                       key={selectedVideo.id}
                       editor={editor}

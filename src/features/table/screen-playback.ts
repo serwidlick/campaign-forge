@@ -37,6 +37,15 @@ export function createPlaybackControls({
           epoch: seen.epoch,
           revision: screen.revision,
           target: group ? 0 : screen.target,
+          // A TV can leave a shared picture without restarting its media.
+          // Bind a single speaker as well as a complete presentation.
+          ...(screen.presentationId &&
+            (!group ||
+              group.every(
+                (s) => s.presentationId === screen.presentationId,
+              )) && {
+              presentationId: screen.presentationId,
+            }),
           playback: {
             id: screen.playback?.id,
             seq: screen.playback?.seq,

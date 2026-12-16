@@ -293,6 +293,125 @@ impl Program {
     }
 }
 
+impl Playback {
+    // Consult the effective (group-adjusted), routed track, never the
+    // library draft. Absence of this voice means this TV is silent for it.
+    pub(in super::super) fn linked_speaker(&self, id: &str) -> Result<bool, &'static str> {
+        let Some(p) = &self.current else {
+            return Ok(false);
+        };
+        let Some(v) = p.voices.iter().find(|v| !v.extra && v.track.id == id) else {
+            return Ok(false);
+        };
+        if !v.track.manual
+            || v.track.video.is_some()
+            || v.track.cue_event.is_some()
+            || v.track.delay_ms != 0
+        {
+            return Err("Choose a manual sound with no delay or automatic trigger.");
+        }
+        // A legacy manual voice can loop indefinitely and has no Stop cue
+        // control. Grouped cues already disable looping in effective_track.
+        if v.track.r#loop {
+            return Err("Turn off looping or move the sound into a Cues group.");
+        }
+        if p.paused
+            || p.stopped
+            || p.interrupted
+            || matches!(
+                p.status,
+                StatusCode::Paused
+                    | StatusCode::Stopped
+                    | StatusCode::Interrupted
+                    | StatusCode::Blocked
+                    | StatusCode::Failed
+            )
+        {
+            return Err("Resume playback on the selected speakers first.");
+        }
+        Ok(true)
+    }
+}
+
+/// A linked cue validates files off-lock, then applies the normal mixer
+/// operation to copies. No voices change until all speakers have accepted.
+pub(in super::super) struct LinkedSound {
+    track_id: String,
+    speakers: Vec<(usize, Program)>,
+}
+
+impl LinkedSound {
+    pub(in super::super) fn snapshot(
+        d: &Displays,
+        slots: &[usize],
+        track_id: &str,
+    ) -> Result<Self, String> {
+        let mut speakers = Vec::new();
+        for &i in slots {
+            let playback = &d.slots[i].playback;
+            if playback.linked_speaker(track_id)? {
+                speakers.push((i, playback.current.clone().ok_or(STALE)?));
+            }
+        }
+        if speakers.is_empty() {
+            return Err(
+                "The linked sound is not routed to these screens. Play visual only.".into(),
+            );
+        }
+        Ok(Self {
+            track_id: track_id.to_owned(),
+            speakers,
+        })
+    }
+
+    pub(in super::super) fn validate(
+        &self,
+        state: &AppState,
+        campaign: &(String, String),
+    ) -> Result<(), String> {
+        Program::validate_group(state, campaign, self.speakers.iter().map(|(_, p)| p))
+    }
+
+    pub(in super::super) fn commit(
+        mut self,
+        d: &mut Displays,
+        owner: Option<&Controller>,
+        now: u64,
+    ) -> Result<(), String> {
+        let ctl = Control {
+            op: Operation::Trigger,
+            track_id: Some(self.track_id.clone()),
+            id: None,
+            seq: None,
+            sequences: None,
+            value: None,
+            delay_ms: None,
+            muted: None,
+        };
+        for (i, p) in &mut self.speakers {
+            let playback = &d.slots[*i].playback;
+            let live = playback.current.as_ref().ok_or(STALE)?;
+            if p.id != live.id || p.seq != live.seq || !playback.linked_speaker(&self.track_id)? {
+                return Err(STALE.into());
+            }
+            p.status = live.status;
+            p.issued = live.issued;
+            p.adjust(
+                &ctl,
+                owner,
+                ControlTime {
+                    now,
+                    speaker_delay_ms: playback.calibration.delay_ms,
+                },
+            )?;
+        }
+        for (i, p) in self.speakers {
+            d.slots[i].playback.current = Some(p);
+        }
+        Ok(())
+    }
+}
+
 impl ScreenHub {
     pub(in super::super) fn control_playback(
         &self,
@@ -379,6 +498,9 @@ impl ScreenHub {
             });
         }
         let id = ctl.id.as_deref().ok_or(STALE)?;
+        if target == 0 && cmd.presentation_id.is_some() && ctl.sequences.is_none() {
+            return Err(STALE.into());
+        }
         let snapshot = |d: &Displays| -> Result<Vec<(usize, Program, u64)>, String> {
             if d.stopped {
                 return Err(ENDED.into());
@@ -388,14 +510,21 @@ impl ScreenHub {
                 if target != 0 && i + 1 != target {
                     continue;
                 }
+                // A one-TV edit splits picture audiences without restarting
+                // the media program. Scope Now playing to that presentation.
+                // The independent mixer can still address the full program.
+                if let Some(occurrence) = &cmd.presentation_id
+                    && s.item.as_ref().is_none_or(|p| &p.occurrence != occurrence)
+                {
+                    continue;
+                }
                 let Some(p) = s.playback.current.as_ref().filter(|p| p.id == id) else {
                     continue;
                 };
-                let seq = ctl
-                    .sequences
-                    .as_ref()
-                    .and_then(|m| m.get(&(i + 1)).copied())
-                    .or(ctl.seq);
+                let seq = match &ctl.sequences {
+                    Some(m) => m.get(&(i + 1)).copied(),
+                    None => ctl.seq,
+                };
                 if s.phase != Phase::Connected || seq != Some(p.seq) {
                     return Err(STALE.into());
                 }

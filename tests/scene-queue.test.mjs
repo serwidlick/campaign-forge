@@ -141,6 +141,27 @@ test("a silent TV follows the same repeated cue as the TV playing the soundtrack
   assert.equal(position([1, 2]), 0);
 });
 
+test("a still keeps its queue position across redraw and buffering but not a separate Show", () => {
+  const { status, position } = fixture();
+  const [left, right] = status.screens;
+  for (const screen of status.screens) {
+    delete screen.playback;
+    screen.presentationId = "both";
+  }
+  recordShownCue(queue[2], [1, 2], status);
+  left.revision = 18;
+  assert.equal(position([1, 2]), 2);
+  left.pendingPlayback = { id: "next" };
+  recordShownCue(queue[0], [1], status);
+  assert.equal(position([1]), 2);
+  delete left.pendingPlayback;
+  assert.equal(position([1]), 2);
+  right.presentationId = "separate";
+  assert.equal(position([2]), 0);
+  assert.equal(position([1, 2]), 0);
+  assert.equal(position([1]), 2);
+});
+
 test("cue positions belong to the same playlist, host, pairing and playing group", () => {
   const { status, position } = fixture();
   recordShownCue(queue[2], [1, 2], status);

@@ -245,6 +245,10 @@ export async function presentCue(
         sceneId: scene.id,
         targets,
         playback: recipient && presentedMediaId(recipient),
+        ...(recipient?.presentationId &&
+          !recipient.pendingPlayback && {
+            presentationId: recipient.presentationId,
+          }),
       },
     };
   } catch (err) {

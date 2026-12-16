@@ -19,8 +19,54 @@ export function matchesTargets(screens: ScreenSummary[], targets: number[]) {
 export type CueAudience = {
   sceneId: string;
   playback?: string;
+  presentationId?: string;
   targets: number[];
 };
+
+/** Group by the Show, never by a mutable library document. Older hosts
+ * stamp only media presentations, leaving their stills to pictureOnly. */
+export function presentationChoices(screens: ScreenSummary[], epoch?: string) {
+  const pictures = new Map<string, ScreenSummary[]>();
+  for (const s of screens) {
+    const media = s.playback?.id ?? s.mediaShow;
+    const key =
+      s.presentationId ??
+      (media && JSON.stringify([media, s.playback?.sceneId ?? s.sceneId]));
+    if (!key) continue;
+    const group = pictures.get(key);
+    if (group) group.push(s);
+    else pictures.set(key, [s]);
+  }
+  return Array.from(pictures, ([id, picture]) => {
+    const group = picture.filter((s) => s.playback);
+    const playback = group[0]?.playback;
+    const first = picture[0]!;
+    const name = playback?.name || first.title || "Untitled scene";
+    const targets = picture.map((s) => s.target);
+    return {
+      key: JSON.stringify([
+        epoch,
+        id,
+        picture.map((s) => [s.target, s.pairingRevision, s.playback?.id]),
+      ]),
+      label:
+        name +
+        (targets.length > 1 ? " · Screens " : " · Screen ") +
+        targets.join(", "),
+      group,
+      picture,
+      playback,
+      targets,
+      presentationId: first.presentationId,
+      sceneId: playback?.sceneId ?? first.sceneId ?? "",
+    };
+  }).filter(
+    (s) =>
+      s.playback ||
+      (s.presentationId &&
+        s.picture.some((t) => t.sceneId != null || t.visualCues?.length)),
+  );
+}
 
 // The host stamps a coordinated presentation even on a TV with no local
 // channels. A separate showing of the same scene has a different stamp.
@@ -44,6 +90,15 @@ export function stillPlaying(
 ) {
   const { screens } = screenAudience(status);
   const { playback, sceneId, targets } = audience;
+  if (audience.presentationId)
+    return matchesTargets(
+      screens.filter(
+        (s) =>
+          s.presentationId === audience.presentationId &&
+          s.display === "showing",
+      ),
+      targets,
+    );
   return playback
     ? sameTargets(pictureTargets(screens, playback, sceneId), targets)
     : matchesTargets(

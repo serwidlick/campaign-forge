@@ -2,6 +2,7 @@ use super::*;
 mod encounter_save;
 mod fog;
 mod performance;
+mod visuals;
 use base64::prelude::*;
 use uuid::Uuid;
 

@@ -1,6 +1,7 @@
 #[cfg(desktop)]
 #[path = "tests/clips.rs"]
 mod clip_imports;
+mod visual;
 use super::*;
 use base64::prelude::*;
 use std::io::Cursor;

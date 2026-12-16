@@ -21,7 +21,7 @@ export type EditorRequest = CuePlace | { sceneId: string };
 type Shown = CuePlace & {
   epoch: string;
   pairingRevision?: number;
-  playbackId?: string;
+  occurrenceId?: string;
 };
 
 interface QueueState {
@@ -72,7 +72,8 @@ function matchingReceipt(
     (receipt) =>
       receipt.epoch === epoch &&
       receipt.pairingRevision === screen.pairingRevision &&
-      receipt.playbackId === committedMediaId(screen),
+      receipt.occurrenceId ===
+        (committedMediaId(screen) ?? screen.presentationId),
   );
 }
 
@@ -95,7 +96,9 @@ export function recordShownCue(
         ...cuePlace(entry),
         epoch: next.epoch,
         pairingRevision: screen.pairingRevision,
-        playbackId: presentedMediaId(screen),
+        // A still has no media program. Its Show ID survives a redraw,
+        // but changes when another GM presents the same document again.
+        occurrenceId: presentedMediaId(screen) ?? screen.presentationId,
       };
       shown[screen.target] = previous ? [receipt, previous] : [receipt];
     }

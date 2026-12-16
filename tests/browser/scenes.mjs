@@ -9,6 +9,7 @@ import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
+import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const platform =
@@ -824,6 +825,7 @@ try {
   console.log(
     "Touch can blank the live target with a 370px-high inspector viewport",
   );
+  await checkSceneVisuals({ page, open, button, canvas });
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);
