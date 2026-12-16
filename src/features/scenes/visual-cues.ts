@@ -1,5 +1,6 @@
 import { defaultToolColor } from "@/features/table/live-pointer";
 import type { VisualCue } from "@/lib/types";
+import { cloneAppearance, hasArtwork, recipeProblem } from "./effects/recipes";
 import { trackStart } from "./audio/audition-plan";
 import { itemId, sourceById, type Scene, type Sources } from "./model";
 import { changePreset, visualPreset, visualSettings } from "./visual-presets";
@@ -8,7 +9,11 @@ export const maxVisualCues = 12;
 
 // The live buttons normally show only the GM label. Keep generated names
 // distinct after a removal or repeated copy without renaming existing cues.
-function nextName(existing: VisualCue[], source?: string, keepName = false) {
+export function nextName(
+  existing: VisualCue[],
+  source?: string,
+  keepName = false,
+) {
   const taken = new Set(existing.map((cue) => cue.name.trim().toLowerCase()));
   const base = source?.trim();
   if (keepName && source && base && !taken.has(base.toLowerCase()))
@@ -45,6 +50,16 @@ export function highlightLayers(scene: Scene) {
 export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
   const preset = visualPreset(cue.kind);
   if (!preset) return "Update the GM app to use this visual.";
+  const problem = recipeProblem(cue);
+  if (problem) return problem;
+  if (
+    hasArtwork(cue) &&
+    sources &&
+    !sourceById(sources.image, cue.sourceId)?.available
+  )
+    return "This artwork is unavailable. Choose an approved transparent PNG.";
+  if (Array.from(cue.name).length > 160)
+    return "Use up to 160 characters for the GM name.";
   if (!cue.name.trim()) return "Give this cue a GM name.";
   if (/\p{Cc}/u.test(cue.name))
     return "Remove control characters from the GM name.";
@@ -128,7 +143,7 @@ export function copyVisualCue(
         )
       : [];
   return {
-    ...cue,
+    ...cloneAppearance(cue),
     ...(importingHighlight &&
       (maps.length === 1
         ? { layerId: maps[0]!.id }

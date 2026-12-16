@@ -29,7 +29,11 @@ When a [library read](../src/features/scenes/library/use-scene-library.ts) has e
 
 ### Visual cues and sound effects
 
-The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a preset, a control or a built-in sound.
+The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a variation, renderer, control or built-in sound.
+
+The [GM gallery](../src/features/scenes/effects/EffectBrowser.tsx) combines those built-ins with copies from saved scenes and an on-demand [campaign library](../src-tauri/src/storage/scenes/effects.rs). The library lives under `scenes/effects/`. Each Markdown definition has a stable ID and revision. Shared favourites live in `favourites.md`. Effect-only changes refresh the gallery independently of layouts and media. The host publishes imports by renaming a complete staged folder into `packs/<batch-id>/`. A verified interrupted batch can finish when the campaign reopens. Incomplete or changed files stay in the staging folder for review.
+
+A scene stores a snapshot of each cue. The live host resolves the reviewed snapshot, never a library pointer. Only the [public projection](../src-tauri/src/table/share/scene/visual.rs) reaches a display. Each atmosphere is one occurrence with a common start and one optional linked voice. Monitors negotiate recipe support independently and never acknowledge TV paint. Approved transparent artwork travels separately as a bounded, revalidated PNG tied to the occurrence.
 
 ### Taking a scene live
 

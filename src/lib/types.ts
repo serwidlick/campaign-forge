@@ -116,6 +116,7 @@ export interface SaveElementInput {
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
   scenesChanged?: boolean;
+  effectsChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
   /** Layout or library record changes with no picture or clip changes. */
@@ -534,11 +535,28 @@ export type TableMark =
   | { kind: "ink"; path: [number, number][] }
   | { kind: "timer"; seconds: number };
 
+export type ParticleSettings = {
+  renderer: "particles";
+  shape: "flake" | "glow" | "leaf";
+  motion: "fall" | "rise" | "drift";
+  density: number;
+  size: number;
+  speed: number;
+  drift: number;
+};
+export type EffectDrawing = (
+  | ParticleSettings
+  | { renderer: "mist" | "vignette" | "artwork"; opacity: number }
+) & { color?: string };
+export type EffectLayer = EffectDrawing & { id: string; hidden?: boolean };
+export type EffectRecipe = { version: 1 | 2 | 3; layers: EffectLayer[] };
+
 /** Private scene definition. Only the host builds the smaller public effect. */
 export interface VisualCue {
   id: string;
   name: string;
   kind: VisualKind;
+  recipe?: EffectRecipe;
   /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
   strength?: number;
   /** Thunder only. Reduced motion always suppresses the flash. */
@@ -631,6 +649,8 @@ export interface ScreenSummary {
   weatherSeq?: number;
   /** Highest weather preset version understood by a layered display. */
   weatherVersion?: number;
+  recipeLevel?: number;
+  weatherFailure?: { id: string; requestId: string };
   weatherCue?: {
     id: string;
     requestId: string;
@@ -641,6 +661,7 @@ export interface ScreenSummary {
   weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
   weatherResult?: ScreenSummary["visualResult"];
   visualCues?: (VisualCue & {
+    recipeLevel?: number;
     speaker?: boolean;
     unavailableSound?: string;
     unavailableVisual?: string;

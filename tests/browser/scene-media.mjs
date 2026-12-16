@@ -908,7 +908,8 @@ async function checkBuiltInSounds({ page, button, open }) {
     .first()
     .click();
   await button("Add cue").click();
-  await page.getByLabel("Visual type").selectOption("thunder");
+  await button("Thunder · Built-in").click();
+  await button("Add to scene").click();
   const link = page.getByLabel("Play sound with this cue");
   // Reuse a manual sound. An existing loop is a separate track.
   await link.selectOption({ label: "1 · Thunder" });

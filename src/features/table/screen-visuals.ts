@@ -116,11 +116,24 @@ export function visualIssue(
     if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
+    const recipe = cue.recipeLevel ?? cue.recipe?.version;
+    if (cue.kind === "atmosphere") {
+      if (
+        channel !== "weather" ||
+        !screen.visualCuesV2 ||
+        screen.weatherCues == null ||
+        !recipe ||
+        recipe > latestVisualVersion - 8 ||
+        recipe > (screen.recipeLevel ?? 0)
+      )
+        return `Update Screen ${screen.target} for this atmosphere or choose a compatible display.`;
+    }
     const version = visualCueVersion(cue);
     if (
       version > latestVisualVersion ||
       (!screen.visualCuesV2 && version > 5) ||
       (isWeather(cue.kind) &&
+        cue.kind !== "atmosphere" &&
         version > (screen.weatherVersion ?? weatherSettingsVersion))
     )
       return `Update Screen ${screen.target} for this effect.`;

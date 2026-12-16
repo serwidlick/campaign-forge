@@ -165,6 +165,15 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
 
 #[tokio::test]
 async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
+    check_weather_voices(false).await;
+}
+
+#[tokio::test]
+async fn losing_a_painted_recipe_releases_only_its_own_voice() {
+    check_weather_voices(true).await;
+}
+
+async fn check_weather_voices(with_recipe: bool) {
     let table = plain_table().await;
     let host = &table.served;
     let state = table.app.state::<AppState>();
@@ -191,10 +200,24 @@ async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
     let rain = effect("rain");
     let waves = effect("waves");
     scene["visualCues"] = json!([rain, waves]);
+    let mut ash = effect("atmosphere");
+    if with_recipe {
+        let data: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/effect-recipes.json"
+        )))
+        .unwrap();
+        scene["version"] = json!(10);
+        ash["recipe"] = data["valid"][1].clone();
+        scene["visualCues"]
+            .as_array_mut()
+            .unwrap()
+            .push(ash.clone());
+    }
     let tv = connect(&table, 1).await;
     let poll = |current: Value, pending: Value, ack: Value| {
         let input = json!({"pages":1,"dimensions":[1280,720],"ack":ack,"pointerSeq":999,
-            "visualSeq":0,"visualV2":true,"weatherSeq":0,"weatherLayers":[],"weatherVersion":8,
+            "visualSeq":0,"visualV2":true,"weatherSeq":0,"weatherLayers":[],"weatherVersion":8,"recipeLevel":if with_recipe {2}else{0},
             "playback":{"audio":true,"video":true,"audioGroups":true,"visualAudio":true,
                 "current":current,"pending":pending}});
         let table = &table;
@@ -202,7 +225,7 @@ async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
         async move { read(request(&table.http, &table.origin, "poll", tv, input).await).await }
     };
     poll(Value::Null, Value::Null, Value::Null).await;
-    let editor = json!({"target":1,"sceneVersion":8,"audioGroups":true,"visualCuesV1":true,
+    let editor = json!({"target":1,"sceneVersion":scene["version"],"recipeLevel":if with_recipe {2}else{0},"audioGroups":true,"visualCuesV1":true,
         "visualCuesV2":true,"visualCuesV3":true,"visualCuesV4":true});
     let mut show = editor.clone();
     show["action"] = json!("preview");
@@ -241,6 +264,64 @@ async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
     let kept = command(host, weather(&paused, &rain, "triggerVisual", false))
         .await
         .unwrap();
+    if with_recipe {
+        let accepted = command(host, weather(&kept, &ash, "triggerVisual", false))
+            .await
+            .unwrap();
+        let packet = poll(report(program, "paused"), Value::Null, ack.clone()).await;
+        let mix = &packet["playback"]["current"];
+        let voices = mix["tracks"].as_array().unwrap();
+        assert_eq!(voices.len(), 4);
+        let layers = packet["visual"]["weather"]["layers"].as_array().unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[1]["cue"]["kind"], "atmosphere");
+        let address = json!({"epoch":accepted["epoch"],"target":1,"pairingRevision":accepted["pairingRevision"]});
+        let watch = async |level: u8| {
+            let mut input = address.clone();
+            input["recipeLevel"] = json!(level);
+            let reply = screen::watch_screen(
+                host.app.clone(),
+                host.screen.clone(),
+                None,
+                serde_json::from_value(input).unwrap(),
+            )
+            .await
+            .unwrap();
+            reply["output"]["visual"]["weather"]["layers"].clone()
+        };
+        assert_eq!(watch(0).await, json!([layers[0]]));
+        assert_eq!(watch(2).await, json!(layers));
+        let start = layers[1]["startMs"].as_u64().unwrap();
+        let now = packet["visual"]["nowMs"].as_u64().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(
+            start.saturating_sub(now) + 30,
+        ))
+        .await;
+        let mut receipt = json!({"pages":1,"dimensions":[1280,720],"ack":ack,"pointerSeq":999,
+            "visualSeq":0,"visualV2":true,"weatherSeq":accepted["weatherSeq"],
+            "weatherLayers":[layers[0]["seq"],layers[1]["seq"]],"recipeLevel":2,"weatherVersion":8,
+            "playback":{"audio":true,"video":true,"audioGroups":true,"visualAudio":true,
+                "current":report(mix,"paused")}});
+        let _ = read(request(&table.http, &table.origin, "poll", &tv, receipt.clone()).await).await;
+        let mut status = editor.clone();
+        status["action"] = json!("status");
+        let painted = command(host, status.clone()).await.unwrap();
+        assert_eq!(painted["weatherCues"][1]["painted"], true);
+        receipt["weatherFailed"] = layers[1]["seq"].clone();
+        let failed = read(request(&table.http, &table.origin, "poll", &tv, receipt).await).await;
+        let surviving = &failed["playback"]["current"];
+        assert_eq!(surviving["paused"], true);
+        assert_eq!(surviving["tracks"].as_array().unwrap().len(), 3);
+        for (i, voice) in voices.iter().enumerate().take(3) {
+            assert_eq!(surviving["tracks"][i]["id"], voice["id"]);
+        }
+        let result = command(host, status).await.unwrap();
+        assert_eq!(result["weatherFailure"]["id"], ash["id"]);
+        assert_eq!(result["weatherCues"][0]["id"], rain["id"]);
+        assert_eq!(watch(2).await, json!([layers[0]]));
+        table.close().await;
+        return;
+    }
     let timed = command(host, weather(&kept, &waves, "triggerVisual", true))
         .await
         .unwrap();

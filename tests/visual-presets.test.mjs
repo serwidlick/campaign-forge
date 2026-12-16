@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { screenEffects } from "../src-tauri/web/screen-effects.js";
+import fixtures from "./effect-recipes.json" with { type: "json" };
 import { loadModule } from "./load-module.mjs";
 
-const [presets, cues, screens] = await loadModule([
+const [presets, cues, screens, recipes] = await loadModule([
   "/src/features/scenes/visual-presets.ts",
   "/src/features/scenes/visual-cues.ts",
   "/src/features/table/screen-visuals.ts",
+  "/src/features/scenes/effects/recipes.ts",
 ]);
 
 test("every editor preset has a matching display effect and weather options", () => {
@@ -24,6 +26,7 @@ test("every editor preset has a matching display effect and weather options", ()
     // Only the host can resolve artwork and map features. Model its public
     // output here and exercise real permission checks in the Rust tests.
     let effect = cue;
+    if (kind === "atmosphere") effect = recipes.localAtmosphere(cue);
     if (family === "highlight")
       effect = { ...cue, kind: "focus", center: [0.5, 0.5] };
     if (family === "card") effect = { ...cue, data: "iVBORw0KGgoAAAANSUhEUg" };
@@ -44,6 +47,41 @@ test("every editor preset has a matching display effect and weather options", ()
   }
   assert.deepEqual(new Set(screenEffects.kinds), publicKinds);
   assert.deepEqual(new Set(screenEffects.weatherKinds), weatherKinds);
+});
+
+test("the editor and receiver accept only their own projection of validated recipes", () => {
+  const cue = presets.changePreset(cues.newVisualCue(), "atmosphere");
+  const project = (recipe) => ({
+    ...cue,
+    recipe: {
+      version: recipe.version,
+      layers: recipe.layers
+        .filter((l) => !l.hidden)
+        .map(({ id, hidden, ...settings }) => settings),
+    },
+  });
+  assert.equal(screenEffects.prepare({ ...cue, recipe: undefined }), undefined);
+  for (const recipe of fixtures.valid) {
+    const privateCue = {
+      ...cue,
+      recipe,
+      sourceId: recipe.version === 3 ? "picture" : undefined,
+    };
+    assert.equal(cues.cueProblem(privateCue), undefined);
+    assert.equal(screenEffects.prepare(privateCue), undefined);
+    const effect = project(recipe);
+    if (recipe.version === 3) effect.artworkSeq = 5;
+    assert.equal(typeof screenEffects.prepare(effect), "function");
+    assert.equal(presets.visualCueVersion(privateCue), 8 + recipe.version);
+  }
+  for (const recipe of fixtures.invalid) {
+    assert.ok(cues.cueProblem({ ...cue, recipe }), JSON.stringify(recipe));
+    assert.equal(
+      screenEffects.prepare(project(recipe)),
+      undefined,
+      JSON.stringify(recipe),
+    );
+  }
 });
 
 test("shared controls start inside their ranges and the display accepts both bounds", () => {

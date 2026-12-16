@@ -3,8 +3,9 @@ import { useState } from "react";
 import { VisualCueIcon } from "@/features/scenes/VisualCueIcon";
 import {
   defaultWeatherStrength,
+  effectSlot,
   isWeather,
-  visualPreset,
+  replacing,
 } from "@/features/scenes/visual-presets";
 import { useVisualDelivery } from "./use-visual-delivery";
 import type { ScreenSummary } from "@/lib/types";
@@ -172,12 +173,26 @@ function CueRow({
   const fallback = !issue && withSound && visualSound(selected, cue.id);
   const sound = !issue && !!cue.trackId && withSound && !fallback;
   const trigger = { cueId: cue.id, visualOnly: !!cue.trackId && !sound };
+  const replacements = new Set(
+    selected
+      .map((screen) => {
+        const active = canKeep
+          ? activeWeather(screen)
+          : screen.visualCue
+            ? [screen.visualCue]
+            : [];
+        return replacing(
+          cue,
+          screen.visualCues?.filter((c) => active.some((a) => a.id === c.id)) ??
+            [],
+        );
+      })
+      .filter(Boolean),
+  );
   const detail =
-    canKeep &&
-    visualPreset(cue.kind)?.label +
-      " · " +
-      (cue.strength ?? defaultWeatherStrength) +
-      "%";
+    effectSlot(cue.kind) +
+    (canKeep ? " · " + (cue.strength ?? defaultWeatherStrength) + "%" : "") +
+    (replacements.size ? " · Replaces " + [...replacements].join(", ") : "");
 
   // Older TVs can keep weather and play the same timed cue in the
   // foreground simultaneously. Their two stop commands are independent.
@@ -380,6 +395,17 @@ function VisualPanel({
   const stopAll = "Stop all weather on " + destination(selected);
   return (
     <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
+      {selected.map(
+        (s) =>
+          s.weatherFailure && (
+            <p key={s.target} role="status" className="text-xs text-amber-200">
+              Screen {s.target} couldn’t display{" "}
+              {cues.find((c) => c.id === s.weatherFailure?.id)?.name ??
+                "the atmosphere"}
+              . Check the display before trying again.
+            </p>
+          ),
+      )}
       <div className="flex items-center gap-2">
         <button
           type="button"

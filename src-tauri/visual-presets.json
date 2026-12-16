@@ -15,8 +15,90 @@
       "max": 100,
       "default": 50
     },
-    "weatherSettingsVersion": 7
+    "weatherSettingsVersion": 7,
+    "recipe": {
+      "levels": 3,
+      "maxLayers": 3,
+      "maxBytes": 4096,
+      "drift": { "min": -100, "max": 100, "default": 0 },
+      "shapes": ["flake", "glow", "leaf"],
+      "motions": ["fall", "rise", "drift"]
+    }
   },
+  "variations": [
+    {
+      "id": "snowfall",
+      "name": "Snowfall",
+      "tags": ["winter", "snow", "cold"],
+      "data": {
+        "kind": "atmosphere",
+        "color": "#e7f6ff",
+        "strength": 60,
+        "recipe": {
+          "version": 1,
+          "layers": [
+            {
+              "renderer": "particles",
+              "shape": "flake",
+              "motion": "fall",
+              "density": 65,
+              "size": 40,
+              "speed": 35,
+              "drift": 14
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "embers",
+      "name": "Embers",
+      "tags": ["fire", "sparks", "ash"],
+      "data": {
+        "kind": "atmosphere",
+        "color": "#ffac4a",
+        "strength": 75,
+        "recipe": {
+          "version": 1,
+          "layers": [
+            {
+              "renderer": "particles",
+              "shape": "glow",
+              "motion": "rise",
+              "density": 42,
+              "size": 30,
+              "speed": 48,
+              "drift": -12
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "autumn-leaves",
+      "name": "Autumn leaves",
+      "tags": ["forest", "leaves", "wind"],
+      "data": {
+        "kind": "atmosphere",
+        "color": "#e99845",
+        "strength": 80,
+        "recipe": {
+          "version": 1,
+          "layers": [
+            {
+              "renderer": "particles",
+              "shape": "leaf",
+              "motion": "drift",
+              "density": 32,
+              "size": 63,
+              "speed": 52,
+              "drift": 55
+            }
+          ]
+        }
+      }
+    }
+  ],
   "families": {
     "focus": {
       "focus": {
@@ -73,6 +155,11 @@
         "label": "Waves",
         "version": 8,
         "color": "#8fc4d6"
+      },
+      "atmosphere": {
+        "label": "Atmosphere",
+        "version": 9,
+        "color": "#e7f6ff"
       }
     }
   }

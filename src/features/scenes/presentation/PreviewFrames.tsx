@@ -6,7 +6,7 @@ import { canManageMedia, sceneCutUrl } from "@/lib/tauri";
 import { trackCut } from "../media-model";
 import { TrialSound } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
-import { isWeather } from "../visual-presets";
+import { isWeather, effectSlot, replacing } from "../visual-presets";
 import { visibleVideos, type Library, type Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
@@ -114,6 +114,7 @@ export function PreviewFrames({
     weather,
     toggle,
     stopWeather,
+    art,
     visual,
   } = usePreviewTrials(scene, live);
   const campaignId = useCampaignStore((s) => s.campaign?.id);
@@ -136,7 +137,7 @@ export function PreviewFrames({
         const due = now() + 1;
         if (visual.endMs !== undefined && visual.endMs <= due) trial.stop();
         for (const layer of visual.weather.layers)
-          if (layer.endMs <= due) stopWeather(layer.cue);
+          if (layer.endMs <= due) stopWeather(layer.seq);
       },
       Math.max(1, Math.ceil(first - now())),
     );
@@ -243,37 +244,48 @@ export function PreviewFrames({
                 />
               ),
           )}
+          {art && <p role="status">{art.problem ?? "Checking artwork…"}</p>}
           {trial.problem && (
             <p role="alert" className="text-xs text-amber-300">
               {trial.problem}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            {scene.visualCues.map((cue) => (
-              <button
-                type="button"
-                key={cue.id}
-                disabled={live}
-                aria-pressed={
-                  isWeather(cue.kind)
-                    ? weather.includes(cue)
-                    : trial.playingCue === cue
-                }
-                onClick={() => toggle(cue)}
-                className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
-              >
-                {cue.name}
-                {cue.cueEvent === "show"
-                  ? " · On Show"
-                  : cue.cueEvent === "turn"
-                    ? " · Public turn"
-                    : ""}{" "}
-                ·{" "}
-                {weather.includes(cue) || trial.playingCue === cue
-                  ? "Stop"
-                  : "Try here"}
-              </button>
-            ))}
+            {scene.visualCues.map((cue) => {
+              const previous = replacing(
+                cue,
+                trial.playingCue ? [...weather, trial.playingCue] : weather,
+              );
+              return (
+                <button
+                  type="button"
+                  key={cue.id}
+                  disabled={live}
+                  aria-pressed={
+                    isWeather(cue.kind)
+                      ? weather.includes(cue)
+                      : trial.playingCue === cue
+                  }
+                  onClick={() => toggle(cue)}
+                  className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
+                >
+                  {cue.name}
+                  {cue.cueEvent === "show"
+                    ? " · On Show"
+                    : cue.cueEvent === "turn"
+                      ? " · Public turn"
+                      : ""}{" "}
+                  ·{" "}
+                  {weather.includes(cue) || trial.playingCue === cue
+                    ? "Stop"
+                    : "Try here"}
+                  <span className="block text-[11px] text-ink-300">
+                    {effectSlot(cue.kind)}
+                    {previous && " · Replaces " + previous}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}

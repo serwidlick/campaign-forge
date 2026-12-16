@@ -1,0 +1,387 @@
+{
+  "valid": [
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 2,
+      "layers": [
+        {
+          "id": "67818655-594c-4d2a-b572-25b1162052cb",
+          "renderer": "mist",
+          "opacity": 32,
+          "color": "#78bc90"
+        },
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "d98a38e7-0a68-4637-a0a1-538d62046b31",
+          "renderer": "vignette",
+          "opacity": 60,
+          "color": "#061b30"
+        }
+      ]
+    },
+    {
+      "version": 3,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "67818655-594c-4d2a-b572-25b1162052cb",
+          "renderer": "mist",
+          "opacity": 32,
+          "color": "#78bc90",
+          "hidden": true
+        },
+        {
+          "id": "d98a38e7-0a68-4637-a0a1-538d62046b31",
+          "renderer": "artwork",
+          "opacity": 50
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "version": 1,
+      "layers": []
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15,
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "67818655-594c-4d2a-b572-25b1162052cb",
+          "renderer": "mist",
+          "opacity": 32,
+          "color": "#78bc90"
+        }
+      ]
+    },
+    {
+      "version": 2,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        },
+        {
+          "id": "67818655-594c-4d2a-b572-25b1162052cb",
+          "renderer": "mist",
+          "opacity": 32,
+          "color": "#78bc90"
+        }
+      ]
+    },
+    {
+      "version": 2,
+      "layers": [
+        {
+          "id": "67818655-594c-4d2a-b572-25b1162052cb",
+          "renderer": "mist",
+          "opacity": 32,
+          "color": "#78bc90"
+        },
+        {
+          "id": "d98a38e7-0a68-4637-a0a1-538d62046b31",
+          "renderer": "artwork",
+          "opacity": 50
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 0,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 101,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 0,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 1.5,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -101
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": 101
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "https://example.invalid",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "float",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "svg",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15,
+          "code": "<svg/>"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15,
+          "recipe": {}
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15,
+          "color": "#gg1122"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "layers": [
+        {
+          "id": "bb5d1a68-a35d-4461-b31d-57cd0835cd6b",
+          "renderer": "particles",
+          "shape": "glow",
+          "motion": "rise",
+          "density": 60,
+          "speed": 25,
+          "size": 35,
+          "drift": -15,
+          "src": "../secret.png"
+        }
+      ]
+    }
+  ]
+}

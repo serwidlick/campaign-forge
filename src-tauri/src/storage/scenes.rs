@@ -3,6 +3,9 @@
 //! frontmatter. Screen assignments and live frames stay in the table host.
 
 pub(crate) mod clips;
+mod effects;
+#[cfg(desktop)]
+pub(crate) use effects::file_dialog as effect_pack_dialog;
 mod media;
 mod mix;
 pub(crate) use mix::{AudioGroup, AudioMode, CueEvent, GroupMode, Track};
@@ -46,7 +49,7 @@ const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
 const MAX_DOCUMENT: usize = 1024 * 1024;
-pub(crate) const LATEST_SCENE_VERSION: u32 = 8;
+pub(crate) const LATEST_SCENE_VERSION: u32 = 11;
 const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,12 +96,16 @@ pub(crate) struct EditorSupport {
     visual_cues_v2: bool,
     visual_cues_v3: bool,
     visual_cues_v4: bool,
+    effect_library: bool,
+    recipe_level: u8,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
         let supported = match (self.audio_groups, self.visual_cues_v1) {
-            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 && self.visual_cues_v4 => 8,
+            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 && self.visual_cues_v4 => {
+                (8 + u32::from(self.recipe_level)).min(LATEST_SCENE_VERSION)
+            }
             (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
             (true, true) if self.visual_cues_v2 => 6,
             (true, true) => 5,
@@ -210,6 +217,9 @@ pub struct View {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Action {
+    Effects {
+        request: effects::Request,
+    },
     List {
         #[serde(default, rename = "layoutsOnly")]
         layouts_only: bool,
@@ -364,11 +374,18 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
 }
 
 pub(super) fn is_import_temp(root: &Path, path: &Path) -> bool {
+    if effects::staging(root, path) {
+        return true;
+    }
     path.parent().is_some_and(|p| p == root.join(ORIGINALS))
         && path
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.starts_with(".scene-import-") && s.ends_with(".tmp"))
+}
+
+pub(super) fn recover_effects(root: &Path) {
+    effects::recover(root);
 }
 
 pub(super) fn file_changes(open: &mut OpenCampaign, path: &Path) -> Option<DiskChanges> {
@@ -389,7 +406,8 @@ pub(super) fn file_changes(open: &mut OpenCampaign, path: &Path) -> Option<DiskC
     {
         return Some(DiskChanges::default());
     }
-    if path.parent() == Some(layouts.as_path())
+    let effect_path = path.starts_with(layouts.join("effects"));
+    if (path.parent() == Some(layouts.as_path()) || effect_path)
         && let Some(revision) = open.seen.get(path)
     {
         if matches!(real_path(&layouts, true), Ok(true))
@@ -400,6 +418,9 @@ pub(super) fn file_changes(open: &mut OpenCampaign, path: &Path) -> Option<DiskC
         // A deletion, unreadable file or external edit ends the match. A
         // later restore of the original bytes is itself a change.
         open.seen.remove(path);
+    }
+    if effect_path {
+        return Some(DiskChanges::effects());
     }
     if path.starts_with(layouts) {
         return Some(DiskChanges::scene_layouts());
@@ -623,7 +644,18 @@ fn parse_layout(
     check_size(data, MAX_DOCUMENT)?;
     text.map_err(error)?;
     let (header, notes) = parsed?;
-    let mut scene: Scene = yaml::from_value(header.clone()).map_err(error)?;
+    let mut editable = header.clone();
+    if let Some(cues) = editable
+        .get_mut("visualCues")
+        .and_then(yaml::Value::as_sequence_mut)
+    {
+        for cue in cues {
+            if let Some(recipe) = cue.get_mut("recipe") {
+                visual::recipe::strip_extensions(recipe)?;
+            }
+        }
+    }
+    let mut scene: Scene = yaml::from_value(editable).map_err(error)?;
     scene.notes = notes.to_owned();
     scene.revision = Some(digest(data));
     check_id(&scene.id)?;
@@ -877,7 +909,8 @@ fn list(
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
         "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
-        "visualCuesV3":version >= 7, "visualCuesV4":version >= 8
+        "visualCuesV3":version >= 7, "visualCuesV4":version >= 8,
+        "recipeLevel":version.saturating_sub(8), "effectLibrary":editor.effect_library
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".
@@ -933,6 +966,9 @@ pub fn command_with_guard<G>(
         return Err("The open campaign changed.".into());
     }
     let editor = EditorSupport::deserialize(&input).map_err(error)?;
+    if input["action"] == "effects" && input["campaignId"] != campaign.id {
+        return Err("The open campaign changed.".into());
+    }
     let version = editor.version();
     let action: Action = serde_json::from_value(input).map_err(error)?;
     if (version < 2 && matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. }))
@@ -962,11 +998,25 @@ pub fn command_with_guard<G>(
         _ => None,
     };
     let _seat = authorise()?;
+    let effect_query = match &action {
+        Action::Effects { request } => effects::query(root, editor, local, request)?,
+        _ => None,
+    };
     let mut guard = state.lock().map_err(error)?;
     let open = guard
         .as_mut()
         .filter(|open| open.root == root && open.meta.id == campaign.id)
         .ok_or("The open campaign changed.")?;
+    if let Action::Effects { request } = action {
+        if let Some(output) = effect_query {
+            return Ok((output, DiskChanges::default()));
+        }
+        let output = effects::commit(open, editor, local, request)?;
+        let changes = DiskChanges::effects();
+        drop(guard);
+        state.bump_with(changes.clone());
+        return Ok((output, changes));
+    }
     // Return the same hint to the local window that remote GMs receive
     // through the change log. Layout saves cannot invalidate other artwork.
     let changes = match &action {
@@ -1004,7 +1054,7 @@ pub fn command_with_guard<G>(
             references::check_picture_references(root, &id, references, trash_references)?;
             media::remove(root, &id, &revision)?
         }
-        Action::List { .. } | Action::Inspect { .. } => unreachable!(),
+        Action::List { .. } | Action::Inspect { .. } | Action::Effects { .. } => unreachable!(),
     };
     drop(guard);
     state.bump_with(changes.clone());

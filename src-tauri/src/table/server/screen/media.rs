@@ -412,11 +412,18 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             return Err(ENDED.into());
         }
         let action = input["action"].as_str().unwrap_or("").to_owned();
+        if action == "effects" && input["campaignId"] != campaign.id {
+            return Err(ENDED.into());
+        }
         let id = input["id"].as_str().unwrap_or("").to_owned();
         let editor = scenes::EditorSupport::deserialize(&input).map_err(|e| e.to_string())?;
         let revoke = action == "remove" || (action == "approve" && input["approved"] == false);
         // Only the GM editor receives individual layers. A TV can only
         // retrieve its own revalidated, flattened presentation.
+        #[cfg(desktop)]
+        if matches!(action.as_str(), "openEffectPack" | "exportEffectPack") && owner.is_none() {
+            return scenes::effect_pack_dialog(&app, &state, input);
+        }
         let output = if action == "saveBeatIds" {
             if editor.version() < 2 {
                 return Err("Update the GM app to link session beats.".into());

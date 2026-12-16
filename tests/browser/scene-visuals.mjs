@@ -43,7 +43,10 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     .first()
     .click();
   await button("Add cue").click();
-  await page.getByLabel("Visual type").selectOption("title");
+  await button("Title · Built-in").click();
+  assert.ok(await button("Add to scene").isDisabled());
+  await panel.getByLabel("Player text").fill("First light");
+  await button("Add to scene").click();
   await page.getByLabel("GM name").fill("Enter West Light");
   const duration = page.getByLabel("Duration in seconds");
   const durationBox = await duration.boundingBox();
@@ -166,10 +169,10 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     .getByText(/^Visual cues/)
     .first()
     .click();
-  await button("Copy from scene").click();
-  await page
-    .getByLabel("Copy visual from saved scene")
-    .selectOption("ferry/harbour");
+  await button("Add cue").click();
+  await button("From scenes").click();
+  await button("Arrival · Last ferry").click();
+  await button("Add to scene").click();
   assert.equal(await page.getByLabel("GM name").inputValue(), "Arrival");
   assert.equal(
     await page.getByRole("combobox", { name: "Trigger" }).inputValue(),
@@ -179,6 +182,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await button("Move cue up").click();
   await button("Done").click();
   await button("Add cue").click();
+  await button("Focus · Built-in").click();
+  await button("Add to scene").click();
   await button("Place on canvas").click();
   const box = await canvas.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -206,7 +211,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     .first()
     .click();
   await button("Add cue").click();
-  await page.getByLabel("Visual type").selectOption("thunder");
+  await button("Thunder · Built-in").click();
+  await button("Add to scene").click();
   const sound = page.getByLabel("Play sound with this cue");
   const trigger = page.getByRole("combobox", { name: "Trigger" });
   await sound.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -281,6 +287,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     .first()
     .tap();
   await button("Add cue").tap();
+  await button("Focus · Built-in").tap();
+  await button("Add to scene").tap();
   await button("Place on canvas").tap();
   await page.getByRole("tab", { name: "Scene", exact: true }).tap();
   const phone = await canvas.boundingBox();
@@ -480,12 +488,15 @@ async function checkRichVisuals({
   triggers,
 }) {
   await open(1320, "visuals&liveMap&details&picture");
-  const type = page.getByLabel("Visual type");
   const choose = (name) => page.getByRole("combobox", { name, exact: true });
   const card = (node) => node.locator("[data-visual-trial] img").first();
   const add = async (kind) => {
     await button("Add cue").click();
-    await type.selectOption(kind);
+    await panel.locator('[data-effect-tile="built-in/' + kind + '"]').click();
+    if (["rain", "mist", "thunder", "waves"].includes(kind)) {
+      await panel.getByLabel("Cue duration in seconds").fill("15");
+      await button("Add to scene", panel).click();
+    }
   };
   await page
     .getByText(/^Visual cues/)
@@ -495,6 +506,7 @@ async function checkRichVisuals({
   assert.ok(await button("Try here").isDisabled());
   await choose("Picture").selectOption("pic");
   await choose("Card position").selectOption("right");
+  await button("Add to scene", panel).click();
   await button("Try here").click();
   await card(canvas).waitFor();
   const box = await canvas.boundingBox();
@@ -527,6 +539,9 @@ async function checkRichVisuals({
   await button("Done").click();
   await add("portrait");
   await choose("Portrait").selectOption("npc");
+  // Keep the card visible while four shaders initialise on software GPUs.
+  await panel.getByLabel("Cue duration in seconds").fill("15");
+  await button("Add to scene", panel).click();
   assert.equal(
     await choose("Trigger").count(),
     0,
@@ -556,6 +571,7 @@ async function checkRichVisuals({
   await page.evaluate(() => window.continueLookup());
   await choose("Map detail").selectOption("harbour");
   assert.deepEqual(await radius.boundingBox(), radiusBox);
+  await button("Add to scene", panel).click();
   await button("Try here").click();
   await canvas.locator('[data-visual-trial="focus"] > span').waitFor();
   assert.equal(

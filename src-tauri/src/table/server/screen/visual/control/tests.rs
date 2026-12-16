@@ -215,9 +215,150 @@ fn displays_require_a_known_preset_and_the_selected_options() {
 fn weather_editor(version: u32) -> scenes::EditorSupport {
     serde_json::from_value(json!({
         "sceneVersion":version,"audioGroups":true,"visualCuesV1":true,
-        "visualCuesV2":true,"visualCuesV3":version >= 7,"visualCuesV4":version >= 8
+        "visualCuesV2":true,"visualCuesV3":version >= 7,"visualCuesV4":version >= 8,
+        "recipeLevel":version.saturating_sub(8)
     }))
     .unwrap()
+}
+
+fn recipe_displays() -> Displays {
+    let mut d = layered_displays();
+    let data: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/effect-recipes.json"
+    )))
+    .unwrap();
+    for screen in &mut d.slots[..2] {
+        let mut item = picture_fixture();
+        let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+        picture.scene = screen
+            .item
+            .as_ref()
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .scene
+            .clone();
+        picture.scene.version = 10;
+        for (id, i) in [("ash", 0), ("forest", 1)] {
+            picture.scene.visual_cues.push(
+                serde_json::from_value(json!({
+                    "id":id,"name":"Secret","kind":"atmosphere","color":"#ffab44",
+                    "durationMs":2500,"recipe":data["valid"][i]
+                }))
+                .unwrap(),
+            );
+        }
+        screen.item = Some(item);
+        screen.visual.weather.configure(
+            true,
+            &Poll {
+                recipe_level: 2,
+                ..layered_poll(Some(7))
+            },
+        );
+    }
+    d
+}
+
+#[test]
+fn atmosphere_requires_editor_layered_request_and_each_display() {
+    let mut d = recipe_displays();
+    let mut trigger = layer_command(&d, &[1, 2], "forest");
+    trigger.editor = weather_editor(9);
+    assert!(dispatch(&mut d, &trigger).is_err());
+    trigger.editor = weather_editor(10);
+    trigger.visual.weather = false;
+    assert!(dispatch(&mut d, &trigger).is_err());
+    trigger.visual.weather = true;
+    d.slots[1]
+        .visual
+        .weather
+        .configure(true, &layered_poll(Some(99)));
+    assert!(dispatch(&mut d, &trigger).unwrap_err().contains("Screen 2"));
+    d.slots[1].visual.weather.configure(
+        true,
+        &Poll {
+            recipe_level: 3,
+            weather_seq: Some(0),
+            ..Default::default()
+        },
+    );
+    assert!(dispatch(&mut d, &trigger).unwrap_err().contains("Screen 2"));
+    assert!(!d.slots[0].visual.weather.running());
+    d.slots[1].visual.weather.configure(
+        true,
+        &Poll {
+            recipe_level: 2,
+            ..layered_poll(None)
+        },
+    );
+    dispatch(&mut d, &trigger).unwrap();
+    let rain = layer_command(&d, &[1, 2], "rain");
+    dispatch(&mut d, &rain).unwrap();
+    for s in &mut d.slots[..2] {
+        let live = s.visual.wire(None);
+        assert_eq!(live["weather"]["layers"].as_array().unwrap().len(), 2);
+        assert!(!live.to_string().contains("Secret"));
+        let old = s.visual.monitor(1, true);
+        assert_eq!(old["weather"]["layers"].as_array().unwrap().len(), 1);
+        assert_eq!(old["weather"]["layers"][0]["cue"]["kind"], "rain");
+        let mut status = s.visual_summary();
+        assert!(!json!(status).to_string().contains("density"));
+        status.retain_legacy_buttons(9);
+        assert!(!status.visual_cues.iter().any(|c| c.cue.id == "forest"));
+        assert!(status.weather_seq.is_none());
+        s.visual.weather.configure(
+            true,
+            &Poll {
+                recipe_level: 1,
+                ..layered_poll(Some(8))
+            },
+        );
+        assert!(!s.visual.weather.contains("forest"));
+        assert!(s.visual.weather.contains("rain"));
+    }
+}
+
+#[test]
+fn late_failure_after_paint_retires_only_the_matching_display_layer() {
+    let mut d = recipe_displays();
+    for id in ["ash", "rain"] {
+        let mut cmd = layer_command(&d, &[1, 2], id);
+        cmd.editor = weather_editor(10);
+        dispatch(&mut d, &cmd).unwrap();
+    }
+    let s = &mut d.slots[0];
+    let mut receipt = Poll {
+        visual_v2: true,
+        visual_seq: Some(0),
+        weather_seq: Some(2),
+        weather_layers: Some(vec![1, 2]),
+        recipe_level: 2,
+        ack: s.ack,
+        ..Default::default()
+    };
+    s.visual.weather.observe(&receipt, playback::clock() + 200);
+    assert!(!s.visual.weather.waiting());
+    receipt.weather_failed = Some(1);
+    receipt.ack = Some(s.revision + 1);
+    s.observe_visual(&receipt);
+    assert!(s.visual.weather.contains("ash"));
+    receipt.ack = s.ack;
+    s.observe_visual(&receipt);
+    s.observe_visual(&receipt);
+    assert_eq!(s.visual.weather.seq, 3);
+    assert!(!s.visual.weather.contains("ash") && s.visual.weather.contains("rain"));
+    assert_eq!(json!(s.visual_summary())["weatherFailure"]["id"], "ash");
+    assert!(d.slots[1].visual.weather.contains("ash"));
+    let mut again = layer_command(&d, &[1], "ash");
+    again.editor = weather_editor(10);
+    dispatch(&mut d, &again).unwrap();
+    receipt.weather_seq = Some(4);
+    d.slots[0].observe_visual(&receipt);
+    assert!(d.slots[0].visual.weather.contains("ash"));
+    assert!(d.slots[0].visual.weather.failure.is_none());
 }
 
 #[test]
@@ -336,13 +477,13 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     });
     assert!(lost.visual.active.is_none());
     let s = &mut d.slots[0];
-    let before = s.visual.monitor();
+    let before = s.visual.monitor(3, true);
     assert_eq!(before["weather"]["layers"].as_array().unwrap().len(), 2);
     // The final full-resolution repaint can have exactly the same camera.
     for _ in 0..2 {
         s.present(&next, true, Instant::now());
         assert_eq!(s.public_frame()["keepVisuals"], true);
-        let after = s.visual.monitor();
+        let after = s.visual.monitor(3, true);
         for key in ["seq", "startMs", "endMs", "cue", "weather"] {
             assert_eq!(after[key], before[key], "{key}");
         }
@@ -354,7 +495,7 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     s.visual.expire(before["endMs"].as_u64().unwrap() + 100);
     assert!(s.visual.active.is_none());
     assert_eq!(
-        s.visual.monitor()["weather"]["layers"]
+        s.visual.monitor(3, true)["weather"]["layers"]
             .as_array()
             .unwrap()
             .len(),
@@ -378,15 +519,15 @@ fn offscreen_highlights_keep_their_deadline_without_exposing_old_coordinates() {
         true,
         Some(ring(0.5)),
     );
-    let before = visual.monitor();
+    let before = visual.monitor(3, true);
     let mut geometry = share::scene::Geometry::default();
     visual.move_camera(&geometry);
-    let hidden = visual.monitor();
+    let hidden = visual.monitor(3, true);
     assert_eq!(hidden["hiddenFocus"], true);
     assert!(hidden.get("cue").is_none());
     geometry.highlights.insert(cue.id, ring(0.75));
     visual.move_camera(&geometry);
-    let after = visual.monitor();
+    let after = visual.monitor(3, true);
     assert_eq!(after["cue"]["center"], json!([0.75, 0.5]));
     for key in ["seq", "startMs", "endMs"] {
         assert_eq!(after[key], before[key]);
@@ -585,4 +726,54 @@ fn automatic_effect_waits_for_paint_and_cannot_replay_on_retry() {
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Missed);
     s.observe_visual(&poll);
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Missed);
+}
+
+#[test]
+fn status_for_eight_screens_carries_button_information_only() {
+    let mut d = recipe_displays();
+    let mut item = picture_fixture();
+    let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
+    scene.version = 10;
+    let original = d.slots[0]
+        .item
+        .as_ref()
+        .unwrap()
+        .picture
+        .as_ref()
+        .unwrap()
+        .scene
+        .visual_cues
+        .last()
+        .unwrap();
+    scene.visual_cues = (0..12)
+        .map(|i| {
+            let mut cue = original.clone();
+            cue.id = Uuid::new_v4().to_string();
+            cue.name = format!("Haunted forest {i}");
+            cue
+        })
+        .collect();
+    let now = Instant::now();
+    let mut buttons = vec![];
+    for s in d.slots.iter_mut().take(8) {
+        s.present(&item, false, now);
+        s.visual.weather.configure(
+            true,
+            &Poll {
+                recipe_level: 2,
+                ..layered_poll(Some(8))
+            },
+        );
+        let summary = json!(s.visual_summary());
+        assert_eq!(summary["visualCues"].as_array().unwrap().len(), 12);
+        for button in summary["visualCues"].as_array().unwrap() {
+            assert_eq!(button["recipeLevel"], 2);
+            assert!(button.get("recipe").is_none() && button.get("sourceId").is_none());
+        }
+        buttons.push(summary);
+    }
+    assert_eq!(buttons.len(), 8);
+    let size = serde_json::to_vec(&buttons).unwrap().len();
+    println!("8 screens × 12 recipe buttons: {size} bytes of visual status");
+    assert!(size < 32 * 1024);
 }

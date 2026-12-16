@@ -116,6 +116,9 @@ function television(media = false, reduced = false, send, audio) {
           style = {};
           naturalWidth = 1600;
           naturalHeight = 900;
+          cloneNode() {
+            return Object.assign(new window.Image(), { src: this.src });
+          }
           animate(frames, options) {
             const entry = { frames, options, cancelled: false };
             fades.push(entry);
@@ -916,7 +919,28 @@ function weatherLayer(seq, kind, strength, startMs = 5000, endMs) {
     seq,
     startMs,
     endMs,
-    cue: { kind, durationMs: 1000, color: "#aaccee", strength },
+    cue: {
+      kind,
+      durationMs: 1000,
+      color: "#aaccee",
+      strength,
+      ...(kind === "atmosphere" && {
+        recipe: {
+          version: 1,
+          layers: [
+            {
+              renderer: "particles",
+              shape: "flake",
+              motion: "fall",
+              density: 55,
+              size: 30,
+              speed: 20,
+              drift: 12,
+            },
+          ],
+        },
+      }),
+    },
   };
 }
 
@@ -966,6 +990,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   const body = tv.calls.at(-1).body;
   assert.equal(body.visualV2, true);
   assert.equal(body.weatherVersion, 8);
+  assert.equal(body.recipeLevel, 3);
   assert.equal(body.playback.visualAudio, true);
   assert.equal(body.visualSeq, seq);
   assert.equal(body.visualPainted, seq);
@@ -978,6 +1003,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   const request = {
     ...body,
     weatherLayers: screenEffects.weatherKinds.map((_, i) => seq - i),
+    weatherFailed: seq,
     ack: seq,
     pointerSeq: seq,
     dimensions: [32768, 32768],
@@ -1459,6 +1485,110 @@ test("repeated snapshots and independent weather changes cannot retrigger a thun
   await tv.receive(first);
   assert.ok(!tv.visual.children.includes(bolt));
   assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [2]);
+});
+
+test("an invalid recipe fails its own sequence without suppressing rain or painting later", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 5000 } });
+  const rain = weatherLayer(1, "rain"),
+    bad = weatherLayer(2, "atmosphere");
+  bad.cue.recipe.layers[0].shape = "unknown";
+  const message = layeredWeather(2, [rain, bad]);
+  await tv.receive(message);
+  await tv.receive(message);
+  assert.equal(tv.calls.at(-1).body.weatherFailed, 2);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1]);
+  const next = layeredWeather(3, [rain, weatherLayer(3, "atmosphere")]);
+  await tv.receive(next);
+  await tv.receive(next);
+  assert.equal(tv.calls.at(-1).body.weatherFailed, undefined);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 3]);
+});
+
+function artworkLayer(seq) {
+  const layer = weatherLayer(seq, "atmosphere");
+  layer.cue.recipe.version = 3;
+  layer.cue.recipe.layers.push({ renderer: "artwork", opacity: 40 });
+  layer.cue.artworkSeq = seq;
+  return layer;
+}
+
+test("a held artwork composition waits for all layers and two frames, reading the rendition once", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 5000 } });
+  const packet = layeredWeather(1, [artworkLayer(1)]);
+  await tv.receive(packet);
+  const reads = () => tv.calls.filter((c) => c.body.artworkSeq);
+  const polls = () => tv.calls.filter((c) => c.url.endsWith("/poll"));
+  assert.deepEqual(reads()[0].body, {
+    artworkSeq: 1,
+    frame: picture.frame,
+    revision: picture.revision,
+  });
+  const pending = Promise.withResolvers();
+  tv.decode.work = pending.promise;
+  await reads()[0].respond(
+    new Response(Buffer.from(card.data, "base64"), {
+      headers: { "Content-Type": "image/png" },
+    }),
+  );
+  await polls().at(-1).respond(packet);
+  assert.equal(reads().length, 1);
+  assert.deepEqual(polls().at(-1).body.weatherLayers, []);
+  assert.ok(
+    !tv.visual.children.some((el) => el["data-effect"] === "atmosphere"),
+  );
+  pending.resolve();
+  await setImmediate();
+  assert.equal(tv.visual.children[0]["data-effect"], "atmosphere");
+  tv.tick();
+  await polls().at(-1).respond(packet);
+  assert.deepEqual(polls().at(-1).body.weatherLayers, []);
+  tv.tick();
+  await polls().at(-1).respond(packet);
+  assert.deepEqual(polls().at(-1).body.weatherLayers, [1]);
+  await polls().at(-1).respond(layeredWeather(2, []));
+  assert.ok(tv.revoked.includes("blob:2"));
+  assert.equal(reads().length, 1);
+});
+
+test("Blank, replacement and expiry cancel artwork preparation and discard late bytes", async () => {
+  for (const mode of ["blank", "replace", "expire", "unavailable"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 5000 } });
+    const packet = layeredWeather(1, [artworkLayer(1)]);
+    await tv.receive(packet);
+    const read = tv.calls.find((c) => c.body.artworkSeq);
+    const poll = () => tv.calls.filter((c) => c.url.endsWith("/poll")).at(-1);
+    if (mode === "blank") await poll().respond({ state: "blank", revision: 5 });
+    if (mode === "replace")
+      await poll().respond(layeredWeather(2, [weatherLayer(2, "rain")]));
+    if (mode === "expire") tv.tick(5001);
+    if (mode === "unavailable") {
+      await read.respond(new Response(null, { status: 409 }));
+      await poll().respond(packet);
+      assert.equal(poll().body.weatherFailed, 1);
+      assert.equal(tv.picture.hidden, false);
+    } else {
+      assert.ok(read.signal.aborted, mode);
+      await read.respond(
+        new Response(Buffer.from(card.data, "base64"), {
+          headers: { "Content-Type": "image/png" },
+        }),
+      );
+    }
+    tv.paint();
+    assert.ok(
+      !tv.visual.children.some((el) => el["data-effect"] === "atmosphere"),
+      mode,
+    );
+    if (mode === "replace")
+      assert.equal(tv.visual.children[0]["data-effect"], "rain");
+    tv.stop();
+  }
 });
 
 test("private weather strength changes preserve the animation, default to 50 and reject invalid levels", () => {

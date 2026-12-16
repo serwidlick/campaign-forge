@@ -91,10 +91,27 @@ pub(super) fn thumbnail(
 /// Card pixels never include the original file, metadata or transparent RGB.
 /// Bound both axes, including for a 1-pixel-wide portrait.
 pub(super) fn card(source: &Pixmap) -> Result<Vec<u8>, String> {
+    rendition(source, false)
+}
+
+pub(super) fn artwork(source: &Pixmap) -> Result<Vec<u8>, String> {
+    if !source.pixels().iter().any(|p| p.alpha() < 255)
+        || !source.pixels().iter().any(|p| p.alpha() > 0)
+    {
+        return Err("Choose a transparent PNG with visible artwork.".into());
+    }
+    rendition(source, true)
+}
+
+fn rendition(source: &Pixmap, transparent: bool) -> Result<Vec<u8>, String> {
     let scale = (512. / source.width().max(source.height()) as f32).min(1.);
     let size = |n| ((n as f32 * scale).round() as u32).max(1);
     let (w, h) = (size(source.width()), size(source.height()));
-    let mut image = matte(w, h)?;
+    let mut image = if transparent {
+        Pixmap::new(w, h).ok_or(INVALID_SIZE)?
+    } else {
+        matte(w, h)?
+    };
     image.draw_pixmap(
         0,
         0,
@@ -109,7 +126,11 @@ pub(super) fn card(source: &Pixmap) -> Result<Vec<u8>, String> {
         ),
         None,
     );
-    encode(image)
+    if transparent {
+        encode_overlay(image)
+    } else {
+        encode(image)
+    }
 }
 
 /// A video background is approved for standalone viewing. Only the same

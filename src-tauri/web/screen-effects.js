@@ -1,5 +1,6 @@
 import visualCatalogue from "../visual-presets.json" with { type: "json" };
 import { warmWeather, weatherDrawings } from "./screen-weather.js";
+import { drawAtmosphere, validRecipe } from "./screen-recipes.js";
 
 const { settings: visualSettings, families: visualFamilies } = visualCatalogue;
 
@@ -59,6 +60,20 @@ const visualEffects = {
   },
   image: cardEffect,
   portrait: cardEffect,
+  atmosphere: {
+    valid: (cue) => {
+      if (!validRecipe(cue.recipe, visualSettings)) return false;
+      const hasArt = cue.recipe.layers.some(
+        (layer) => layer.renderer === "artwork",
+      );
+      if (!hasArt)
+        return cue.data === undefined && cue.artworkSeq === undefined;
+      return cue.data === undefined
+        ? Number.isSafeInteger(cue.artworkSeq) && cue.artworkSeq > 0
+        : cue.artworkSeq === undefined &&
+            (cue.data instanceof Uint8Array || typeof cue.data === "string");
+    },
+  },
   ...Object.fromEntries(
     Object.entries(weatherDrawings).map(([kind, draw]) => [kind, { draw }]),
   ),
@@ -85,6 +100,7 @@ function prepareVisualEffect(cue) {
   const effect = visualEffects[cue.kind];
   const weather = visualFamilies.weather[cue.kind];
   if (
+    (cue.kind !== "atmosphere" && cue.recipe !== undefined) ||
     (cue.flash !== undefined &&
       (!weather?.flash || typeof cue.flash !== "boolean")) ||
     (cue.strength !== undefined &&
@@ -93,6 +109,41 @@ function prepareVisualEffect(cue) {
   )
     return;
   return (container, reducedMotion, receipt) => {
+    if (cue.kind === "atmosphere") {
+      const draw = (image) =>
+        drawAtmosphere(
+          container,
+          cue,
+          reducedMotion,
+          receipt,
+          visualSettings,
+          image,
+        );
+      if (cue.data !== undefined)
+        return decodeVisualCard(container, cue, draw, receipt);
+      if (cue.artworkSeq === undefined) return draw();
+      let remove;
+      const pending = new container.ownerDocument.defaultView.AbortController();
+      void (async () => {
+        try {
+          const bytes = await receipt.artwork(cue.artworkSeq, pending.signal);
+          if (!pending.signal.aborted && receipt.current()) {
+            remove = decodeVisualCard(
+              container,
+              { data: bytes },
+              draw,
+              receipt,
+            );
+          }
+        } catch {
+          if (!pending.signal.aborted && receipt?.current()) receipt.failed?.();
+        }
+      })();
+      return () => {
+        pending.abort();
+        remove?.();
+      };
+    }
     function mount(image) {
       const remove = mountVisual(container, cue, effect.draw, {
         reducedMotion,
@@ -112,7 +163,8 @@ function prepareVisualEffect(cue) {
 const effectKinds = Object.freeze(Object.keys(visualEffects));
 export const screenEffects = Object.freeze({
   kinds: effectKinds,
-  weatherKinds: Object.freeze(Object.keys(weatherDrawings)),
+  weatherKinds: Object.freeze([...Object.keys(weatherDrawings), "atmosphere"]),
+  recipeLevel: visualSettings.recipe.levels,
   weatherVersion: Math.max(
     visualSettings.weatherSettingsVersion,
     ...Object.keys(weatherDrawings).map(
@@ -307,6 +359,8 @@ function mountVisual(
     containerType: "size",
   });
   layer.setAttribute("data-effect", cue.kind);
+  if (Object.hasOwn(weatherDrawings, cue.kind))
+    layer.setAttribute("data-weather-drawing", "true");
   const effect = doc.createElement("span");
   const { setStrength, setCenter, measure, animate, dispose } =
     draw(effect, cue, { layer, image }) ?? {};
@@ -354,9 +408,16 @@ function decodeVisualCard(container, cue, mount, receipt) {
     url = undefined;
     remove?.();
   }
+  function failed() {
+    clear();
+    if (receipt?.current()) receipt.failed?.();
+  }
   try {
     const blob = visualPng(cue.data);
-    if (!blob) return clear;
+    if (!blob) {
+      failed();
+      return clear;
+    }
     const image = new view.Image();
     image.alt = "";
     image.draggable = false;
@@ -368,10 +429,10 @@ function decodeVisualCard(container, cue, mount, receipt) {
         if (!url || (receipt && !receipt.current())) return clear();
         remove = mount(image);
       })
-      .catch(clear);
+      .catch(failed);
   } catch {
     // A damaged image cannot interrupt the base picture or earn a receipt.
-    clear();
+    failed();
   }
   return clear;
 }

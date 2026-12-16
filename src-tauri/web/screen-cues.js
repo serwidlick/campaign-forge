@@ -12,12 +12,21 @@ export function renderVisualCue(container, cue, reducedMotion, receipt) {
 // Each slot has its own sequence, start, clear and paint receipt. Consume a
 // sequence even when the picture cannot be painted, so a stale poll after
 // a disconnect or redraw cannot bring back the old effect.
-function createVisualSlot(window, container, pictureReady, weather, observer) {
+function createVisualSlot(
+  window,
+  container,
+  pictureReady,
+  weather,
+  observer,
+  artwork,
+) {
   const { performance, document } = window;
   let seq = 0,
+    failed,
     active;
 
   function clear() {
+    failed = undefined;
     if (!active) return;
     window.clearTimeout(active.start);
     window.clearTimeout(active.expiry);
@@ -30,7 +39,7 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
   // Apply withdrawals immediately but wait for the new picture before
   // starting anything new or moving a projected highlight.
   function retain(state) {
-    if (!active) return false;
+    if (!active) return failed !== undefined && failed === state?.seq;
     const hidden = active.kind === "focus" && state?.hiddenFocus === true;
     if (
       state?.seq !== seq ||
@@ -87,6 +96,17 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     if (!confirmed) return;
     const hidden = !weather && !cue && state.hiddenFocus === true;
     const mount = screenEffects.prepare(cue);
+    const atmosphere = cue?.kind === "atmosphere";
+    if (
+      atmosphere &&
+      (!mount ||
+        !weather ||
+        (cue.artworkSeq !== undefined && cue.artworkSeq !== seq) ||
+        (!observer && cue.data !== undefined))
+    ) {
+      failed = seq;
+      return;
+    }
     const sustained = weather && endMs === undefined;
     if (
       (!mount && !hidden) ||
@@ -121,12 +141,25 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
       if (active !== run || run.remove) return;
       if (expired()) return clear();
       if (run.hidden) return;
-      run.remove = run.mount(container, undefined, {
-        weather,
-        elapsed: () => Math.max(0, now() - startMs),
-        current: () => active === run && !expired(),
-        drawn,
-      });
+      function failure() {
+        if (active !== run || !atmosphere) return;
+        clear();
+        failed = seq;
+      }
+      try {
+        const remove = run.mount(container, undefined, {
+          weather,
+          artwork,
+          elapsed: () => Math.max(0, now() - startMs),
+          current: () => active === run && !expired(),
+          drawn,
+          failed: failure,
+        });
+        if (active === run) run.remove = remove;
+        else remove?.();
+      } catch {
+        failure();
+      }
     }
     function drawn() {
       // Two frames allow the browser to paint before we report the sequence.
@@ -175,6 +208,9 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     get seq() {
       return seq;
     },
+    get failed() {
+      return failed;
+    },
     get painted() {
       if (
         active &&
@@ -212,7 +248,13 @@ function weatherSnapshot(state) {
   return layers;
 }
 
-function createWeatherSlots(window, container, pictureReady, observer) {
+function createWeatherSlots(
+  window,
+  container,
+  pictureReady,
+  observer,
+  artwork,
+) {
   const slots = new Map();
   let seq = 0,
     legacy = false;
@@ -247,7 +289,14 @@ function createWeatherSlots(window, container, pictureReady, observer) {
         if (layer.seq > seq)
           slots.set(
             layer.seq,
-            createVisualSlot(window, container, pictureReady, true, observer),
+            createVisualSlot(
+              window,
+              container,
+              pictureReady,
+              true,
+              observer,
+              artwork,
+            ),
           );
         slots.get(layer.seq)?.receive(layer, hostNow, offset, confirmed);
       }
@@ -256,11 +305,14 @@ function createWeatherSlots(window, container, pictureReady, observer) {
     },
     report() {
       const painted = [];
+      let weatherFailed;
       for (const slot of slots.values()) {
         const id = slot.painted;
         if (id !== undefined) painted.push(id);
+        if (slot.failed !== undefined) weatherFailed = slot.failed;
       }
       return {
+        weatherFailed,
         weatherSeq: seq,
         weatherPainted: legacy ? painted[0] : undefined,
         weatherLayers: legacy ? [] : painted,
@@ -274,12 +326,19 @@ export function createVisualCues(
   container,
   pictureReady,
   observer = false,
+  artwork,
 ) {
   // Some older TV WebViews can paint the base image but cannot place
   // canvas-relative effects. Keep those TVs eligible for ordinary Shows.
   const supported = window.CSS?.supports?.("width", "1cqmin") === true;
   const timed = createVisualSlot(window, container, pictureReady, false);
-  const weather = createWeatherSlots(window, container, pictureReady, observer);
+  const weather = createWeatherSlots(
+    window,
+    container,
+    pictureReady,
+    observer,
+    artwork,
+  );
   let offset = -Infinity,
     recentBest = -Infinity,
     windowStart,
@@ -340,6 +399,7 @@ export function createVisualCues(
         visualPainted: timed.painted,
         visualV2: true,
         weatherVersion: screenEffects.weatherVersion,
+        recipeLevel: screenEffects.recipeLevel,
         ...weather.report(),
       };
     },

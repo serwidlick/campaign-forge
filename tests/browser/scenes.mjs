@@ -13,6 +13,7 @@ import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
+import { checkEffectLibrary } from "./effect-library.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const { browser, page, button, canvas, open, box, modules, errors } =
@@ -792,6 +793,7 @@ try {
     "Touch can blank the live target with a 370px-high inspector viewport",
   );
   await checkSceneVisuals({ page, open, button, canvas });
+  await checkEffectLibrary({ page, open, button });
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);

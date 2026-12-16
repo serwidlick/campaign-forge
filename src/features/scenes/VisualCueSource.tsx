@@ -87,7 +87,8 @@ export function HighlightSource({
 }
 
 export function CardSource({ cue, sources, change }: Settings) {
-  const picture = cue.kind === "image";
+  const artwork = cue.kind === "atmosphere";
+  const picture = cue.kind === "image" || artwork;
   const available = sources[picture ? "image" : "portrait"].filter(
     (s) => s.available,
   );
@@ -95,7 +96,7 @@ export function CardSource({ cue, sources, change }: Settings) {
   return (
     <>
       <label className="block space-y-1">
-        <span>{picture ? "Picture" : "Portrait"}</span>
+        <span>{artwork ? "Artwork" : picture ? "Picture" : "Portrait"}</span>
         <select
           className={field}
           disabled={!available.length}
@@ -119,23 +120,29 @@ export function CardSource({ cue, sources, change }: Settings) {
             : "Choose a portrait on a page shared with everyone."}
         </p>
       )}
-      <label className="block space-y-1">
-        <span>Card position</span>
-        <select
-          className={field}
-          value={cue.placement}
-          onChange={(e) =>
-            change({
-              ...cue,
-              placement: e.target.value as VisualCue["placement"],
-            })
-          }
-        >
-          <option value="left">Left</option>
-          <option value="middle">Centre</option>
-          <option value="right">Right</option>
-        </select>
-      </label>
+      {artwork ? (
+        <p className="text-xs text-ink-400">
+          Choose an approved transparent PNG. Artwork stays in this campaign.
+        </p>
+      ) : (
+        <label className="block space-y-1">
+          <span>Card position</span>
+          <select
+            className={field}
+            value={cue.placement}
+            onChange={(e) =>
+              change({
+                ...cue,
+                placement: e.target.value as VisualCue["placement"],
+              })
+            }
+          >
+            <option value="left">Left</option>
+            <option value="middle">Centre</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+      )}
     </>
   );
 }

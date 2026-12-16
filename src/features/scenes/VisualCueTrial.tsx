@@ -14,7 +14,7 @@ import { linkableSounds } from "./visual-cues";
 
 type Point = [number, number];
 
-function Effect({
+export function Effect({
   cue,
   guide = false,
   strength,

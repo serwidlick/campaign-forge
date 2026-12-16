@@ -8,12 +8,7 @@ import type { Library } from "./model";
 import { choice, field } from "./scene-style";
 import { Seconds } from "./track-controls";
 import { linkableSounds } from "./visual-cues";
-import {
-  changePreset,
-  visualPresets,
-  visualPreset,
-  visualSettings,
-} from "./visual-presets";
+import { visualPreset, visualSettings } from "./visual-presets";
 import { VisualCueFields, type VisualFieldProps } from "./VisualCueFields";
 
 type CueAudio = {
@@ -31,12 +26,14 @@ function Trigger(props: TriggerProps) {
       (other) => other.id !== cue.id && other.cueEvent === when,
     );
   const turns = supportsTurnCue(scene);
-  const manualOnly = visualPreset(cue.kind)?.usesSource;
+  const manualOnly = visualPreset(cue.kind)?.usesSource || !!cue.recipe;
   return (
     <>
       {manualOnly ? (
         <p className="text-ink-400">
-          Manual trigger · Checks sharing each time you play.
+          {cue.recipe
+            ? "Atmospheres use a manual trigger."
+            : "Manual trigger · Checks sharing each time you play."}
         </p>
       ) : (
         <label className="block space-y-1">
@@ -142,7 +139,7 @@ function SoundLink({
         ) : limit ? (
           <p className="text-amber-300">{limit}</p>
         ) : cue.trackId ? (
-          visualPreset(cue.kind)?.usesSource ? (
+          visualPreset(cue.kind)?.usesSource || cue.recipe ? (
             "Plays once and stops with the visual."
           ) : (
             "Choose Visual only to enable automatic triggers."
@@ -160,9 +157,15 @@ function SoundLink({
 export function VisualCueSettings({
   builtInSounds,
   addSound,
+  browse,
+  canSave,
   ...props
-}: VisualFieldProps & CueAudio) {
-  const { cue, change, finish, scene, version } = props;
+}: VisualFieldProps &
+  CueAudio & {
+    browse: (intent?: "layers" | "save") => void;
+    canSave: boolean;
+  }) {
+  const { cue, change, finish, scene } = props;
   return (
     <div className="min-w-0 space-y-2.5 text-ink-300">
       <label className="block space-y-1">
@@ -175,25 +178,40 @@ export function VisualCueSettings({
           onBlur={finish}
         />
       </label>
-      <label className="block space-y-1">
-        <span>Visual type</span>
-        <select
-          className={field}
-          value={cue.kind}
-          onChange={(e) =>
-            change(changePreset(cue, e.target.value as VisualCue["kind"]))
-          }
-        >
-          {visualPresets.map(
-            (p) =>
-              p.version <= version && (
-                <option key={p.kind} value={p.kind}>
-                  {p.label}
-                </option>
-              ),
-          )}
-        </select>
-      </label>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate">
+            {visualPreset(cue.kind)?.label}
+            {cue.recipe
+              ? " · " +
+                cue.recipe.layers.length +
+                (cue.recipe.layers.length === 1 ? " layer" : " layers")
+              : ""}
+          </span>
+          <button
+            className={choice + " min-h-8 bg-ink-800"}
+            onClick={() => browse()}
+          >
+            Change effect
+          </button>
+        </div>
+        {cue.recipe && (
+          <button
+            className={choice + " w-full bg-ink-800"}
+            onClick={() => browse("layers")}
+          >
+            Edit layers
+          </button>
+        )}
+        {canSave && (
+          <button
+            className={choice + " w-full text-ember-300"}
+            onClick={() => browse("save")}
+          >
+            Save to My effects
+          </button>
+        )}
+      </div>
       <VisualCueFields {...props} />
       <InspectorSection
         label="Colour"

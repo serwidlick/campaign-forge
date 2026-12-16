@@ -154,16 +154,10 @@ export async function checkMonitorTools({ page, open, button }) {
 
 async function checkMapTimer({ page, open, button }) {
   await open(1280, "watch&liveMap&details&count=2");
-  await button("Now playing").click();
-  const panel = page.getByRole("dialog", { name: "Now playing" });
-  const bar = panel.getByLabel("Live table tools");
-  const timer = panel
-    .frameLocator('iframe[title="Preview of Screen 1"]')
-    .locator("#countdown");
-  await button("Timer", bar).click();
-  await button("30 sec", panel).click();
-  await timer.waitFor();
-  const deadline = await page.evaluate(() => {
+  // Install the hold before the first watch. An already running poll can
+  // otherwise return revision 9 without keepVisuals and start decoding
+  // before the test has released that revision.
+  await page.evaluate(() => {
     // Hold the monitor behind the controller receipt, then pause decoding.
     const watch = window.watchScreen;
     window.watchScreen = async (...args) => {
@@ -181,8 +175,19 @@ async function checkMapTimer({ page, open, button }) {
         await new Promise((resolve) => (window.finishPaint = resolve));
       return read(...args);
     };
-    return window.controller.state.getState().activeTool.tool.until;
   });
+  await button("Now playing").click();
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const bar = panel.getByLabel("Live table tools");
+  const timer = panel
+    .frameLocator('iframe[title="Preview of Screen 1"]')
+    .locator("#countdown");
+  await button("Timer", bar).click();
+  await button("30 sec", panel).click();
+  await timer.waitFor();
+  const deadline = await page.evaluate(
+    () => window.controller.state.getState().activeTool.tool.until,
+  );
   await button("Zoom in", panel).click();
   const countdownVisible = () =>
     timer.evaluate(
@@ -191,6 +196,12 @@ async function checkMapTimer({ page, open, button }) {
         window.frameElement.checkVisibility({ visibilityProperty: true }),
     );
   await page.waitForFunction(() => !!window.finishWatch);
+  assert.equal(
+    await panel.locator("[data-screen-monitor]").getAttribute("data-revision"),
+    "8",
+    "The monitor is still on the confirmed frame while the watch is held",
+  );
+  assert.equal(await page.evaluate(() => !!window.finishPaint), false);
   assert.ok(
     await countdownVisible(),
     "Timer remains visible before the watch arrives",
