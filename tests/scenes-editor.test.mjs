@@ -1124,16 +1124,19 @@ test("saved scene actions have visible labels and deletion still requires confir
   await mount(t, () => {
     panel = ScenesPanel({ initial });
   });
-  const action = (label) =>
-    find(
-      panel,
-      (props) =>
-        props.onClick && Children.toArray(props.children).includes(label),
+  // Duplicate and Delete live in the top bar's Scene options menu, each
+  // item an icon beside its visible label.
+  const labelled = (label) => (props) =>
+    props.onClick &&
+    Children.toArray(props.children).some(
+      (child) => typeof child === "string" && child.trim() === label,
     );
-  assert.ok(action("Duplicate scene"));
-  await act(() => action("Delete scene").props.onClick());
+  const options = () =>
+    find(panel, (props) => props.editor && "options" in props).props.options;
+  assert.ok(find(options(), labelled("Duplicate scene")));
+  await act(() => find(options(), labelled("Delete scene")).props.onClick());
   assert.ok(find(panel, (props) => props.title === "Delete scene?"));
-  await act(() => action("Stay").props.onClick());
+  await act(() => find(panel, labelled("Stay")).props.onClick());
   assert.equal(
     find(panel, (props) => props.editor).props.editor.scene,
     initial,

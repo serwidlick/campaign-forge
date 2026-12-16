@@ -29,9 +29,8 @@ import { auditionScene, singleScreenRoute } from "./playback-routing";
 import { Audition } from "./MediaPreview";
 import { PreviewFrames } from "./presentation/PreviewFrames";
 import {
-  BlankButtons,
   DestinationControls,
-  PreviewButton,
+  PreviewControl,
 } from "./presentation/DestinationControls";
 import {
   CompactLiveStatus,
@@ -299,13 +298,6 @@ function Output({
     const id = requestAnimationFrame(() => previewStagedCue(cuePreview));
     return () => cancelAnimationFrame(id);
   }, [cuePreview]);
-  const blank = status && (
-    <BlankButtons
-      selected={single?.target}
-      count={screens.length}
-      blank={(target) => void controller.blank(status, target)}
-    />
-  );
   // Dismiss only this notification. Preview and Show still guard the live copy.
   const warningKey =
     stale && status
@@ -324,26 +316,25 @@ function Output({
         )
           actionTrigger.current ??= target;
       }}
-      className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-700 bg-ink-900 text-xs text-ink-200"
+      className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-800 bg-ink-950 text-xs text-ink-200"
     >
       {compact && liveEdit && (
         <CompactLiveStatus
           label={label}
           sending={sending}
           stop={controller.stopLive}
-        >
-          {blank}
-        </CompactLiveStatus>
+        />
       )}
       <div
         className={
           (compact && liveEdit ? "@max-[56rem]:hidden " : "") +
-          "overflow-auto px-3"
+          "overflow-auto px-4 @max-[28rem]:px-2"
         }
       >
         {/* Reserve the same destination and action rows through pairing,
-          selection and retries so the canvas above keeps its dimensions. */}
-        <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
+          selection and retries so the canvas above keeps its dimensions.
+          Blank lives in the safety group at the top, in every mode. */}
+        <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
           {liveEdit ? (
             <LiveStatus
               ref={liveStatus}
@@ -360,23 +351,16 @@ function Output({
           )}
           <div
             className={
-              "flex min-h-8.5 min-w-0 flex-wrap content-center items-center justify-end gap-1 @max-[20rem]:gap-x-0 " +
+              "flex min-h-8.5 min-w-0 flex-wrap content-center items-center justify-end gap-2 py-1 @min-[56rem]:min-h-[50px] @max-[20rem]:gap-x-0 " +
               (liveEdit
                 ? "@min-[48rem]:flex-nowrap"
-                : pageSource
-                  ? "@min-[56rem]:min-w-[36rem]"
-                  : "@min-[56rem]:min-w-[27rem]")
+                : "@min-[56rem]:min-w-[19rem]")
             }
           >
-            <div className="flex min-h-8.5 w-full items-center justify-end gap-1 @min-[48rem]:contents">
+            <div className="flex min-h-8.5 w-full items-center justify-end gap-2 @min-[48rem]:contents">
               {uncertain && (
-                <span
-                  role="alert"
-                  className={
-                    screens.length && !liveEdit ? "sr-only" : "text-amber-200"
-                  }
-                >
-                  Cannot confirm the screen status. Retrying…
+                <span role="alert" className="text-amber-200">
+                  Cannot confirm the screens · Retrying…
                 </span>
               )}
               {!uncertain && !connected && (
@@ -398,14 +382,6 @@ function Output({
                   </span>
                 </span>
               )}
-              {!liveEdit && pageSource && connected && (
-                <PreviewButton
-                  pages
-                  busy={preparing === "pages"}
-                  disabled={disabled}
-                  review={review}
-                />
-              )}
               {liveEdit ? (
                 <LiveActions
                   controller={controller}
@@ -424,22 +400,26 @@ function Output({
                 />
               ) : null}
             </div>
-            {blank}
             {liveEdit ? (
               <Button
                 size="sm"
                 variant="ghost"
-                className="ml-1 min-w-42 justify-center text-red-200 ring-1 ring-red-400/50 ring-inset"
+                className="h-8 min-w-30 justify-center rounded-[7px] text-[13px] text-red-200 ring-1 ring-red-400/50 ring-inset"
                 onClick={() => controller.stopLive()}
               >
                 <Square size={13} /> Stop live
               </Button>
             ) : (
-              <PreviewButton
+              <PreviewControl
                 ref={previewButton}
                 destination={canSend ? label : undefined}
                 busy={preparing === "preview"}
                 disabled={previewDisabled}
+                pages={
+                  pageSource && connected
+                    ? { busy: preparing === "pages", disabled }
+                    : undefined
+                }
                 review={review}
               />
             )}

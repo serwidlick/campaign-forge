@@ -1,12 +1,4 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  Maximize,
-  PanelBottom,
-  PanelRight,
-  Play,
-  Square,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Play } from "lucide-react";
 import { memo, useState } from "react";
 import { sceneTurn, type TurnAction } from "@/features/encounters/scene-turn";
 import { errorMessage } from "@/lib/tauri";
@@ -24,10 +16,10 @@ import { choice } from "./scene-style";
 import { turnGrid } from "./turn-board";
 
 const layouts = [
-  ["side", "Side panel", PanelRight],
-  ["strip", "Bottom strip", PanelBottom],
-  ["card", "Card", Square],
-  ["full", "Full frame", Maximize],
+  ["side", "Side panel"],
+  ["strip", "Bottom strip"],
+  ["card", "Card"],
+  ["full", "Full frame"],
 ] as const;
 
 const EncounterControls = memo(function EncounterControls({
@@ -155,7 +147,6 @@ export function ReadingControls({
   reader,
   offline,
   live,
-  change,
 }: {
   item: SceneItem;
   canvas: Scene["canvas"];
@@ -163,7 +154,6 @@ export function ReadingControls({
   reader: ReturnType<typeof createLayerReader>;
   offline: boolean;
   live: boolean;
-  change: (patch: Partial<SceneItem>) => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign?.id);
   const turns = item.kind === "initiative";
@@ -176,9 +166,6 @@ export function ReadingControls({
   const page = layer && "text" in layer ? layer : undefined;
   const size = frameSize(canvas, item.rect);
   const grid = page?.board && turnGrid(page.board, size.width, size.height);
-  const preset = layouts.find(([key]) =>
-    frames[key].every((n, i) => n === item.rect[i]),
-  );
   return (
     <>
       {turns && source?.available && !item.hidden && (
@@ -203,36 +190,46 @@ export function ReadingControls({
           </p>
         </InspectorSection>
       )}
-      <InspectorSection
-        label="Layout"
-        value={preset?.[1] ?? "Custom"}
-        initiallyOpen
-      >
-        <div className="grid grid-cols-2 gap-1">
-          {layouts.map(([key, label, Icon]) => (
-            <button
-              type="button"
-              key={key}
-              className={
-                choice +
-                " justify-start gap-1! px-1! text-[11px]! whitespace-nowrap"
-              }
-              aria-pressed={key === preset?.[0]}
-              onClick={() => {
-                if (key !== preset?.[0]) change({ rect: [...frames[key]] });
-              }}
-            >
-              <Icon size={14} className="shrink-0" />
-              {label}
-            </button>
-          ))}
-        </div>
-        {grid && grid.size < 24 && (
-          <p className="text-amber-300">
-            Small on TV. Enlarge the frame or shorten display names.
-          </p>
-        )}
-      </InspectorSection>
+      {grid && grid.size < 24 && (
+        <p className="text-amber-300">
+          Small on TV. Enlarge the frame or shorten display names.
+        </p>
+      )}
     </>
+  );
+}
+
+/** The frame presets: a selected item's first choice after its source. */
+export function LayoutChoice({
+  item,
+  change,
+}: {
+  item: SceneItem;
+  change: (patch: Partial<SceneItem>) => void;
+}) {
+  const preset = layouts.find(([key]) =>
+    frames[key].every((n, i) => n === item.rect[i]),
+  );
+  return (
+    <div
+      role="group"
+      aria-label="Layout"
+      className="grid grid-cols-2 gap-1.5 text-[13px]"
+    >
+      {layouts.map(([key, label]) => (
+        <button
+          type="button"
+          key={key}
+          className="min-w-0 truncate rounded-[7px] border border-ink-700 px-1 py-1.5 text-ink-200 hover:bg-ink-800 aria-pressed:border-ember-400 aria-pressed:text-ember-300"
+          aria-pressed={key === preset?.[0]}
+          title={label}
+          onClick={() => {
+            if (key !== preset?.[0]) change({ rect: [...frames[key]] });
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }

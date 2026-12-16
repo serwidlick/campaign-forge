@@ -14,11 +14,34 @@ const currentCopy = (dialog) =>
   dialog.locator("[data-copy][aria-current]").getAttribute("data-copy");
 const manageCopy = (dialog, id) =>
   card(dialog, id).getByRole("button", { name: "Manage copy" }).click();
+// Media, Pictures and Refresh scenes sit in the scene list's overflow menu.
+export async function fromLibraryMenu(page, name) {
+  await page
+    .getByRole("button", { name: "Collections, media and more" })
+    .click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+// Inspector sections other than the main choice start folded.
+export async function unfold(page, label) {
+  const summary = page
+    .locator("summary")
+    .filter({ hasText: new RegExp("^" + label) })
+    .first();
+  if (!(await summary.evaluate((node) => node.parentElement.open)))
+    await summary.click();
+}
+async function libraryMenuHas(page, name) {
+  await page
+    .getByRole("button", { name: "Collections, media and more" })
+    .click();
+  await page.getByRole("menuitem", { name, exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+}
 
 async function checkYouTubeImport({ page, open, button }) {
   await open(390, "media");
   await button("Library").click();
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const dialog = page.getByRole("dialog", { name: "Media" });
   const youtube = button("Import from YouTube", dialog);
   const url = dialog.getByLabel("YouTube URL");
@@ -203,7 +226,7 @@ async function checkWholeVideo({ page, open, button }) {
   const prepare = button("Prepare for scenes", dialog);
   const another = dialog.getByText("Prepare another copy", { exact: true });
   const existing = button("Preview existing copy", dialog);
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   await page.evaluate(() => {
     window.pickedFiles.push("full.mp4");
     window.holdPreparation = true;
@@ -278,7 +301,7 @@ async function checkWholeVideo({ page, open, button }) {
 async function checkMediaRefresh({ page, open, button }) {
   await open(1280, "media");
   const dialog = page.getByRole("dialog", { name: "Media" });
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   await page.evaluate(() => {
     window.pickedFiles.push("river.mp3");
     window.holdPreparation = true;
@@ -435,8 +458,8 @@ async function checkMediaRefresh({ page, open, button }) {
     const river = window.clips.find((clip) => clip.id === "river");
     river.cuts.find((cut) => cut.id === id).status = "settingsChanged";
   }, pinned);
-  await button("Refresh scenes").click();
-  await button("Media · 2").click();
+  await fromLibraryMenu(page, "Refresh scenes");
+  await fromLibraryMenu(page, "Media · 2");
   await selectFile(dialog, "river");
   await pinnedCard.getByText(/saved settings no longer match/).waitFor();
   assert.equal(await button("Enable for scenes", pinnedCard).count(), 0);
@@ -444,7 +467,7 @@ async function checkMediaRefresh({ page, open, button }) {
 
   // A background job finishing during scene navigation must not invalidate
   // the destination read or consume a discard without opening the new scene.
-  await button("Media · 2").click();
+  await fromLibraryMenu(page, "Media · 2");
   await page.evaluate(() => window.pickedFiles.push("three-hours.mp4"));
   await button("Import files", dialog).click();
   await button("Run in background", dialog).click();
@@ -477,7 +500,7 @@ async function checkMediaRefresh({ page, open, button }) {
 
 async function checkBackgroundMedia({ page, open, button }) {
   await open(1280, "media");
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const dialog = page.getByRole("dialog", { name: "Media" });
   const title = page.getByLabel("Scene name · GM only");
   await page.evaluate(() => window.pickedFiles.push("three-hours.mp4"));
@@ -571,7 +594,7 @@ async function checkBackgroundMedia({ page, open, button }) {
   // Leave Scenes entirely. The campaign status must reopen the same job,
   // including its YouTube stage, even though the original form is gone.
   await open(1280, "media");
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   await button("Import from YouTube", dialog).click();
   await dialog.getByLabel("YouTube URL").fill("https://youtu.be/AAAAAAAAAAA");
   await dialog
@@ -722,6 +745,7 @@ async function checkAudioWorkspace({ page, button }) {
   await button("GM notes · private").click();
   assert.equal(await library.count(), 0);
   await caption.fill("Road at dusk");
+  await unfold(page, "Position and size");
   const width = page.getByLabel("Width %", { exact: true });
   await width.fill("200");
   await button("Undo").click();
@@ -844,7 +868,7 @@ async function checkAudioWorkspace({ page, button }) {
 
 async function checkMediaEligibility({ page, open, button }) {
   await open(1280, "media");
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const dialog = page.getByRole("dialog", { name: "Media" });
   await page.evaluate(() => window.pickedFiles.push("dawn.mp4", "rain.mp3"));
   await button("Import files", dialog).click();
@@ -924,7 +948,7 @@ async function checkMediaReferences({ page, open, button }) {
     });
     window.dispatchEvent(new Event("focus"));
   });
-  await button("Media · 3").click();
+  await fromLibraryMenu(page, "Media · 3");
   const dialog = page.getByRole("dialog", { name: "Media" });
   // The list is alphabetical: damaged.mp3, lost.mp3, Picture.
   assert.equal(await selectedFile(dialog), "damaged");
@@ -988,7 +1012,7 @@ async function checkMediaReferences({ page, open, button }) {
 
 async function checkMediaFilterDeletion({ page, open, button }) {
   await open(1280, "media");
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const media = page.getByRole("dialog", { name: "Media" });
   const kinds = media.getByRole("group", { name: "Kind" });
   await page.evaluate(() => window.pickedFiles.push("rain.mp3", "clouds.mp4"));
@@ -1064,7 +1088,7 @@ async function checkMediaList({ page, open, button }) {
     );
     window.dispatchEvent(new Event("focus"));
   });
-  await button("Media · 6").click();
+  await fromLibraryMenu(page, "Media · 6");
   const dialog = page.getByRole("dialog", { name: "Media" });
   const kinds = dialog.getByRole("group", { name: "Kind" });
   const ids = () =>
@@ -1182,7 +1206,7 @@ async function checkMediaList({ page, open, button }) {
 export async function checkSceneMedia({ page, open, button }) {
   await open(1280);
   assert.equal(await page.getByRole("tab", { name: "Audio" }).count(), 0);
-  await button("Pictures · 0").click();
+  await fromLibraryMenu(page, "Pictures · 0");
   await button("Import picture").waitFor();
   assert.equal(await button("Import files").count(), 0);
   assert.equal(await button("Import from YouTube").count(), 0);
@@ -1210,7 +1234,7 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.ok(await audioTab.isEnabled());
 
   await open(1280, "media");
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const dialog = page.getByRole("dialog", { name: "Media" });
   const pick = async (files, name = "Import files") => {
     await page.evaluate((paths) => window.pickedFiles.push(...paths), files);
@@ -1340,7 +1364,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await dialog.getByText(/^3 items · /).waitFor();
   assert.equal(await row(dialog, "town").count(), 0);
   await button("Close", dialog).click();
-  await button("Media · 3").waitFor();
+  await libraryMenuHas(page, "Media · 3");
   await button("Add item").click();
   await button("Image", page.getByRole("dialog")).click();
   await button("Import or review pictures").click();
@@ -1352,7 +1376,7 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await page.locator("audio,video").count(), 0);
   await button("Close").click();
   await button("Close").click();
-  await button("Media · 3").click();
+  await fromLibraryMenu(page, "Media · 3");
   await selectFile(dialog, "river");
   await button("Prepare for scenes", dialog).click();
   await button("Preview copy", dialog).waitFor();
@@ -1493,12 +1517,12 @@ export async function checkSceneMedia({ page, open, button }) {
   assert.equal(await trackLevel.inputValue(), "80");
   await page.evaluate(() => window.controller.poll());
   await page.getByRole("tab", { name: "Scene", exact: true }).click();
-  await page.getByText("Scene actions", { exact: true }).click();
-  await button("Duplicate scene").click();
+  await button("Scene options").click();
+  await page.getByRole("menuitem", { name: "Duplicate scene" }).click();
   await page.waitForFunction(() =>
     window.lastSavedScene?.name.endsWith("(copy)"),
   );
-  await button("Media · 3").click();
+  await fromLibraryMenu(page, "Media · 3");
   await selectFile(dialog, "river");
   // The file's details and its copy card both name every using scene.
   await dialog
@@ -1742,6 +1766,7 @@ async function checkVideoLayers({
   );
   await button("Undo").click();
   assert.equal(await ending.inputValue(), "loop");
+  await unfold(page, "Position and size");
   await inspector
     .locator("summary")
     .filter({ hasText: /^Playback/ })
@@ -2063,7 +2088,7 @@ async function checkNowPlaying({ page, open, button }) {
     { action: "stopAudio", target: 0, epoch: "test" },
   );
   await button("Close", panel).click();
-  await button("Media · 1").click();
+  await fromLibraryMenu(page, "Media · 1");
   const media = page.getByRole("dialog", { name: "Media" });
   await button("Stop all audio", media).click();
   assert.equal(
@@ -2154,6 +2179,7 @@ async function checkNowPlaying({ page, open, button }) {
 
   await button("Run session").click();
   const run = page.getByRole("region", { name: "Run session" });
+  const safety = page.getByRole("group", { name: "Screen safety" });
   await run.waitFor();
   assert.equal(await run.getByRole("slider").count(), 0);
   assert.equal(await button("Lower music", run).count(), 0);
@@ -2178,7 +2204,7 @@ async function checkNowPlaying({ page, open, button }) {
     const { state, select } = window.controller;
     void select(state.getState().status, 2);
   });
-  assert.ok(await button("Stop all audio", run).isEnabled());
+  assert.ok(await button("Stop all audio", safety).isEnabled());
   await button("Now playing").click();
   await panel.getByText("Switching screens…").waitFor();
   assert.equal(await live.count(), 0);
@@ -2249,7 +2275,7 @@ async function checkNowPlaying({ page, open, button }) {
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await button("Close", panel).click();
   assert.ok(await run.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await button("Stop all audio", run).click();
+  await button("Stop all audio", safety).click();
   assert.equal(
     await page.evaluate(
       () => window.actions.filter((a) => a.action === "stopAudio").length,

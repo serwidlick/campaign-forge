@@ -76,11 +76,7 @@ export function PictureControls({
           if (fit !== item.fit) reframe(fit, zoom);
         }}
       />
-      <InspectorSection
-        label="Picture focus"
-        initiallyOpen
-        value={zoom.toFixed(1) + "×"}
-      >
+      <InspectorSection label="Picture focus" value={zoom.toFixed(1) + "×"}>
         <LayerZoom
           zoom={zoom}
           change={(next) => reframe(item.fit, next)}

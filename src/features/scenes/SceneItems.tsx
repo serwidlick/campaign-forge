@@ -7,6 +7,7 @@ import {
   AlignStartVertical,
   ArrowDown,
   ArrowUp,
+  MoreHorizontal,
   Replace,
   Trash2,
   type LucideIcon,
@@ -14,14 +15,13 @@ import {
 import { useLayoutEffect, useState, type Ref, type ReactNode } from "react";
 import { FrameAppearance, ImageFit, LayerBackground } from "./FrameAppearance";
 import { PictureControls } from "./PictureControls";
-import { ReadingControls } from "./ReadingControls";
+import { LayoutChoice, ReadingControls } from "./ReadingControls";
+import { MenuItem, SceneMenu } from "./SceneMenu";
 import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
 import { SceneIssues } from "./SceneIssues";
 import { MapVisibility } from "./MapVisibility";
 import { GmMapControls } from "./GmMapView";
-
-import { Button } from "@/components/Button";
 
 import {
   describe,
@@ -80,8 +80,7 @@ export function Position({
   useLayoutEffect(() => () => invalid?.(false), [invalid]);
   return (
     <InspectorSection
-      label="Position & size"
-      initiallyOpen
+      label="Position and size"
       notice={typing?.error ? "Check value" : undefined}
       value={`${Math.round(rect[2] * 100)} × ${Math.round(rect[3] * 100)}%`}
     >
@@ -225,6 +224,7 @@ export function Inspector({
   navigation,
   interacting,
   selected,
+  hasVideo,
   sources,
   select,
   update,
@@ -249,6 +249,8 @@ export function Inspector({
   navigation: MapNavigation;
   interacting: boolean;
   selected?: string;
+  /** A video layer is selected: its own inspector follows. */
+  hasVideo: boolean;
   sources: Sources;
   select: (id?: string) => void;
   update: (item: SceneItem, merge?: boolean | string) => void;
@@ -263,7 +265,7 @@ export function Inspector({
   }
 
   return (
-    <div className="px-3 py-1.5 text-xs">
+    <div className="space-y-3 px-3.5 pb-4 text-xs">
       <SceneIssues
         items={items}
         reader={navigation.reader}
@@ -275,85 +277,97 @@ export function Inspector({
           if (layer === item) select();
         }}
       />
+      {!item && !hasVideo && items.length > 0 && (
+        <p className="border-t border-ink-800 pt-3 text-ink-400">
+          Select a layer to edit it.
+        </p>
+      )}
       {item && info && (
-        <div>
-          <InspectorSection
-            key={item.id}
-            label={
-              item.sourceId
-                ? labels[item.kind] + " · " + info.label
-                : labels[item.kind]
-            }
-            initiallyOpen
-            tools={
-              <>
-                <button
-                  className={icon}
-                  title="Bring forward"
-                  aria-label="Bring forward"
-                  disabled={item.locked || index === items.length - 1}
-                  onClick={() => arrange(moveLayer(items, index, 1))}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  className={icon}
-                  title="Send backward"
-                  aria-label="Send backward"
-                  disabled={item.locked || !index}
-                  onClick={() => arrange(moveLayer(items, index, -1))}
-                >
-                  <ArrowDown size={14} />
-                </button>
-                <button
-                  className={icon + " hover:text-red-300"}
-                  title="Remove item"
-                  aria-label="Remove item"
-                  disabled={item.locked}
-                  onClick={() => {
-                    arrange(items.filter((i) => i !== item));
-                    select();
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </>
-            }
-          >
-            <fieldset
-              disabled={item.locked}
-              className="min-w-0 space-y-1.5 disabled:opacity-60"
+        <div key={item.id} className="space-y-3 border-t border-ink-800 pt-3">
+          <div className="flex min-h-6 items-center gap-2 text-[13px]">
+            <h3
+              className="min-w-0 flex-1 truncate"
+              title={item.sourceId ? info.label : undefined}
             >
+              <span className="font-semibold text-ink-100">
+                {labels[item.kind]}
+              </span>
+              {item.sourceId && (
+                <span className="text-ink-300"> · {info.label}</span>
+              )}
+            </h3>
+            <SceneMenu
+              label="Layer options"
+              className={icon + " p-1"}
+              trigger={<MoreHorizontal size={17} aria-hidden />}
+            >
+              <MenuItem
+                disabled={item.locked || index === items.length - 1}
+                onClick={() => arrange(moveLayer(items, index, 1))}
+              >
+                <ArrowUp size={14} aria-hidden /> Bring forward
+              </MenuItem>
+              <MenuItem
+                disabled={item.locked || !index}
+                onClick={() => arrange(moveLayer(items, index, -1))}
+              >
+                <ArrowDown size={14} aria-hidden /> Send backward
+              </MenuItem>
               {item.kind === "text" && (
-                <Caption
-                  key={"caption-" + item.id}
-                  item={item}
-                  endBurst={endBurst}
-                  inputRef={inputRef}
-                  change={(text) => change({ text }, "text-" + item.id)}
-                />
+                <MenuItem disabled={item.locked} onClick={() => replace(item)}>
+                  <Replace size={14} aria-hidden /> Swap item
+                </MenuItem>
               )}
-              {info.warning && (
-                <p className="text-amber-300">
-                  {info.warning}
-                  {info.warning === "Private" &&
-                    (item.kind === "image"
-                      ? " · Review in Pictures"
-                      : " · Share with everyone first")}
-                </p>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full justify-center border border-ink-700"
+              <MenuItem
+                className="text-red-300"
+                disabled={item.locked}
+                onClick={() => {
+                  arrange(items.filter((i) => i !== item));
+                  select();
+                }}
+              >
+                <Trash2 size={14} aria-hidden /> Remove item
+              </MenuItem>
+            </SceneMenu>
+          </div>
+          {/* The main choice first: the source, then its frame. */}
+          <fieldset
+            disabled={item.locked}
+            className="min-w-0 space-y-2 disabled:opacity-60"
+          >
+            {info.warning && (
+              <p className="text-amber-300">
+                {info.warning}
+                {info.warning === "Private" &&
+                  (item.kind === "image"
+                    ? " · Review in Pictures"
+                    : " · Share with everyone first")}
+              </p>
+            )}
+            {item.kind === "text" ? (
+              <Caption
+                key={"caption-" + item.id}
+                item={item}
+                endBurst={endBurst}
+                inputRef={inputRef}
+                change={(text) => change({ text }, "text-" + item.id)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="w-full truncate rounded-[7px] border border-ink-700 px-2 py-[7px] text-[13px] text-ink-100 hover:bg-ink-800"
                 onClick={() => replace(item)}
               >
-                <Replace size={14} />
                 {placeholderAction(item) ??
-                  (info.warning ? "Relink" : "Swap item")}
-              </Button>
-            </fieldset>
-          </InspectorSection>
+                  (info.warning
+                    ? "Relink"
+                    : "Choose " + labels[item.kind].toLowerCase())}
+              </button>
+            )}
+            {!interacting && !item.frameLocked && (
+              <LayoutChoice item={item} change={change} />
+            )}
+          </fieldset>
           {navigation.gmView && <GmMapControls view={navigation.gmView} />}
           <fieldset
             className="min-w-0 disabled:opacity-60"
@@ -370,37 +384,15 @@ export function Inspector({
                 reader={navigation.reader}
                 offline={offline}
                 live={live}
-                change={change}
               />
             )}
-            {(item.kind === "image" || item.kind === "portrait") && (
-              <PictureControls
-                item={item}
-                source={info.source}
-                reader={navigation.reader}
-                canvas={canvas}
-                endBurst={endBurst}
-                change={change}
-              />
-            )}
-            {modern && <FrameAppearance item={item} change={change} />}
             <LayerBackground
               transparent={item.transparent}
               onChange={(transparent) => change({ transparent })}
             />
+            {modern && <FrameAppearance item={item} change={change} />}
             {item.kind === "map" && (
               <>
-                <ImageFit
-                  value={item.fit}
-                  onChange={(fit) => change({ fit })}
-                />
-                <MapControls
-                  item={item}
-                  modern={modern}
-                  interacting={interacting}
-                  endBurst={endBurst}
-                  change={change}
-                />
                 <MapVisibility
                   key={"marks-" + item.id + item.sourceId}
                   value={item.annotations}
@@ -415,9 +407,30 @@ export function Inspector({
                   cancelCheck={cancelCheck}
                   hidden={navigation.hiddenMarks}
                 />
+                <ImageFit
+                  value={item.fit}
+                  onChange={(fit) => change({ fit })}
+                />
+                <MapControls
+                  item={item}
+                  modern={modern}
+                  interacting={interacting}
+                  endBurst={endBurst}
+                  change={change}
+                />
                 {camera?.(item)}
                 {interacting && <MapLocations navigation={navigation} />}
               </>
+            )}
+            {(item.kind === "image" || item.kind === "portrait") && (
+              <PictureControls
+                item={item}
+                source={info.source}
+                reader={navigation.reader}
+                canvas={canvas}
+                endBurst={endBurst}
+                change={change}
+              />
             )}
             {!interacting && !item.frameLocked && (
               <Position

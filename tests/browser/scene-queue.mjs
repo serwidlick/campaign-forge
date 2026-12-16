@@ -4,6 +4,8 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   const queue = page.getByRole("group", { name: "Scene queue" });
   const dialog = page.getByRole("dialog");
   const destination = page.getByRole("combobox", { name: "Present to" });
+  // Wide enough for the bottom bar's destination buttons, not the list.
+  const screens = page.getByRole("group", { name: "Destination" });
   const previewFerry = button("Preview cue 2 · Last ferry", queue);
   const commands = () =>
     page.evaluate(() =>
@@ -15,7 +17,7 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   await button("Run session").click();
   const before = await canvas.boundingBox();
   await page.evaluate(() => (window.delaySwitch = true));
-  await destination.selectOption("2");
+  await button("Screen 2", screens).click();
   await page.waitForFunction(() => !!window.finishSwitch);
   assert.ok(await previewFerry.isDisabled());
   assert.ok(await button(/Next · Last ferry/).isDisabled());
@@ -44,7 +46,7 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   await button("New ferry clue", canvas).waitFor();
   assert.equal((await commands()).length, 2);
   await button("Undo").click();
-  await destination.selectOption("1");
+  await button("Screen 1", screens).click();
   await button("Preview for Screen 1").waitFor();
   await button("Edit live").click();
   await button("Stop live").waitFor();

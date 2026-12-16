@@ -1,4 +1,5 @@
-import { VolumeX } from "lucide-react";
+import { ChevronDown, VolumeX } from "lucide-react";
+import { MenuItem, SceneMenu } from "./SceneMenu";
 import { useContext } from "react";
 import { useStore } from "zustand";
 import { SceneScreens } from "./screen-context";
@@ -17,26 +18,47 @@ export function EmergencyBlank({ outline = false }: { outline?: boolean }) {
 }
 
 const outlined =
-  "inline-flex h-[30px] shrink-0 items-center whitespace-nowrap rounded-[7px] border border-red-800/80 px-[11px] text-red-300 hover:bg-red-500/10";
+  "inline-flex h-[30px] shrink-0 items-center whitespace-nowrap rounded-[7px] border border-red-800/80 px-[11px] text-red-300 hover:bg-red-500/10 @max-[28rem]:px-2";
+// A phone-width header keeps the button but shows its icon alone.
+const stopLabel = (
+  <>
+    <VolumeX size={15} aria-hidden className="hidden @max-[28rem]:block" />
+    <span className="@max-[28rem]:sr-only">Stop all audio</span>
+  </>
+);
 
 type Props = Pick<
   NonNullable<React.ContextType<typeof SceneScreens>>,
   "controller"
 >;
 
-/** `compact` is the filled "Stop all" of Now playing, with the same name. */
+/**
+ * `compact` is the filled "Stop all" of Now playing, with the same name.
+ * `persistent` keeps the outlined button in place, disabled, while nothing
+ * plays: the Scenes safety bar never moves.
+ */
 export function EmergencyStop({
   controller,
   compact = false,
   outline = false,
-}: Props & { compact?: boolean; outline?: boolean }) {
+  persistent = false,
+}: Props & { compact?: boolean; outline?: boolean; persistent?: boolean }) {
   const status = useStore(controller.state, (s) => s.status);
   const { screens } = screenAudience(status);
   if (
     !status ||
     !screens.some((s) => s.playback || s.pendingPlayback || soundTestRunning(s))
   )
-    return null;
+    return persistent ? (
+      <button
+        type="button"
+        disabled
+        className={outlined + " cursor-not-allowed opacity-50"}
+        title="No audio is playing on a screen"
+      >
+        {stopLabel}
+      </button>
+    ) : null;
   if (compact)
     return (
       <button
@@ -57,7 +79,7 @@ export function EmergencyStop({
         title="Stop all audio · Ctrl+Shift+M"
         onClick={() => void controller.stopAudio(status)}
       >
-        Stop all audio
+        {stopLabel}
       </button>
     );
   return (
@@ -73,6 +95,80 @@ export function EmergencyStop({
       <VolumeX size={14} className="hidden sm:block" />
       <span>Stop all audio</span>
     </Button>
+  );
+}
+
+/**
+ * The Scenes safety bar's Blank: one press blanks the selected destination,
+ * the arrow lists every screen. The list opens with focus on itself, never on
+ * a blank action.
+ */
+export function BlankControl({ controller }: Props) {
+  const status = useStore(controller.state, (s) => s.status);
+  const { screens, targets } = screenAudience(status);
+  const single = status?.target ? targets[0] : undefined;
+  const none = !status || !screens.length;
+  const edge = none ? "border-ink-700" : "border-red-800/80";
+  return (
+    <div
+      className={
+        "flex h-[30px] shrink-0 items-stretch rounded-[7px] border " +
+        edge +
+        (none ? " text-ink-500" : " text-red-300")
+      }
+    >
+      <button
+        type="button"
+        className="rounded-l-[6px] pr-1.5 pl-[10px] enabled:hover:bg-red-500/10 disabled:cursor-not-allowed"
+        aria-label={single ? "Blank Screen " + single.target : "Blank all"}
+        title={
+          none
+            ? "No screens connected"
+            : single
+              ? "Blank Screen " + single.target
+              : "Blank every screen"
+        }
+        disabled={none}
+        onClick={() => {
+          if (status) void controller.blank(status, single?.target ?? 0);
+        }}
+      >
+        Blank
+      </button>
+      <SceneMenu
+        label="Blank a screen"
+        safe
+        disabled={none}
+        title={none ? "No screens connected" : "Choose a screen to blank"}
+        className={
+          "flex items-center rounded-r-[6px] border-l pr-2 pl-1 enabled:hover:bg-red-500/10 disabled:cursor-not-allowed " +
+          edge
+        }
+        trigger={<ChevronDown size={12} aria-hidden />}
+      >
+        {screens.map((screen) => (
+          <MenuItem
+            key={screen.target}
+            className="text-red-300"
+            onClick={() => {
+              if (status) void controller.blank(status, screen.target);
+            }}
+          >
+            Blank Screen {screen.target}
+          </MenuItem>
+        ))}
+        {screens.length > 1 && (
+          <MenuItem
+            className="text-red-300"
+            onClick={() => {
+              if (status) void controller.blank(status, 0);
+            }}
+          >
+            Blank all
+          </MenuItem>
+        )}
+      </SceneMenu>
+    </div>
   );
 }
 

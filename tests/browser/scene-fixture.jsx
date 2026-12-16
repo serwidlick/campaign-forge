@@ -346,11 +346,14 @@ useCampaignStore.setState({
     ...(window.encounterFile ? [structuredClone(window.encounterFile)] : []),
   ],
 });
-const initial = params.has("template")
-  ? split
-  : params.has("drag")
-    ? ferry
-    : road;
+// Review screenshots of the editor with no scene open.
+const initial = params.has("noScene")
+  ? undefined
+  : params.has("template")
+    ? split
+    : params.has("drag")
+      ? ferry
+      : road;
 const frame = () => ({ data: pixels, wholeBody: false, proof: "reviewed" });
 // A landscape scene for review screenshots of the Now playing preview.
 const landscape = () => {
@@ -551,13 +554,13 @@ let seats = Array.from(
   revision: 8,
   phase: "connected",
   display: "showing",
-  title: initial.name,
-  sceneId: initial.id,
+  title: (initial ?? road).name,
+  sceneId: (initial ?? road).id,
   dimensions: [1920, 1080],
   liveEligibility: "ready",
   variant: null,
 }));
-let current = initial;
+let current = initial ?? road;
 if (params.has("mix")) {
   const effect = {
     id: "creak",
@@ -870,10 +873,8 @@ async function mount() {
         {params.has("closed") ? (
           <ClosedScenes />
         ) : (
-          <>
-            {params.has("mix") && <NowPlaying controller={controller} />}
-            <ScenesPanel initial={initial} />
-          </>
+          // Scenes carries Now playing in its own safety group.
+          <ScenesPanel initial={initial} />
         )}
       </SceneScreens.Provider>,
     );

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createStore } from "zustand/vanilla";
 import { loadModule } from "./load-module.mjs";
 
-const [{ SceneScreens }, { SceneOutput }, { BlankButtons, PreviewButton }] =
+const [{ SceneScreens }, { SceneOutput }, { PreviewControl }] =
   await loadModule([
     "/src/features/scenes/screen-context.ts",
     "/src/features/scenes/SceneOutput.tsx",
@@ -67,7 +67,8 @@ test("live status keeps a focus target, separate sending and motion labels, and 
   assert.match(sending, /Live · Screen 1 · Sending…/);
   assert.match(sending, /Sending changes…/);
   assert.match(sending, /Pointer on/);
-  assert.equal(sending.match(/Blank Screen 1/g).length, 2);
+  // Blank stays in the top bar's safety group, never in this dock.
+  assert.doesNotMatch(sending, /Blank Screen 1/);
   assert.equal(sending.match(/Stop live/g).length, 2);
   assert.doesNotMatch(sending, /Preview for Screen|Edit live|Confirmed/);
   assert.match(
@@ -77,30 +78,28 @@ test("live status keeps a focus target, separate sending and motion labels, and 
   assert.match(dock({ liveEdit }), /Confirmed/);
 });
 
-test("blank buttons and preview triggers preserve the intended destination and mode", () => {
-  for (const [count, selected, expected] of [
-    [0, undefined, []],
-    [1, 4, [4]],
-    [2, 4, [4, 0]],
-    [2, undefined, [0]],
-  ]) {
-    const calls = [];
-    const buttons = BlankButtons({
-      count,
-      selected,
-      blank: (id) => calls.push(id),
-    });
-    for (const button of buttons ?? []) button.props.onClick();
-    assert.deepEqual(calls, expected);
-  }
-  const calls = [];
-  const review = (trigger, pages) => calls.push([trigger, pages]);
-  PreviewButton({ review }).props.onClick({ currentTarget: "frame" });
-  PreviewButton({ review, pages: true }).props.onClick({
-    currentTarget: "pages",
+test("preview names its destination and offers pages only when they can be shown", () => {
+  const review = () => {};
+  const render = (props) =>
+    renderToStaticMarkup(
+      createElement(PreviewControl, {
+        disabled: false,
+        busy: false,
+        review,
+        ...props,
+      }),
+    );
+  const single = render({ destination: "Screen 1" });
+  assert.match(single, /aria-label="Preview for Screen 1"/);
+  assert.match(single, /aria-label="More ways to preview"/);
+  // Without a page source the item stays visible, disabled, with a reason.
+  assert.match(single, /disabled=""[^>]*>Preview as pages/);
+  assert.match(single, /For one handout or text layer/);
+  const pages = render({
+    destination: "Screen 1",
+    pages: { busy: false, disabled: false },
   });
-  assert.deepEqual(calls, [
-    ["frame", false],
-    ["pages", true],
-  ]);
+  assert.doesNotMatch(pages, /disabled=""[^>]*>Preview as pages/);
+  assert.doesNotMatch(pages, /For one handout or text layer/);
+  assert.match(render({}), /aria-label="Private preview"/);
 });

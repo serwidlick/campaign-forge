@@ -300,53 +300,83 @@ export function NowPlayingDialog({
 export function NowPlaying({
   controller,
   openScenes,
+  persistent = false,
 }: {
   controller: Controller;
   /** Opens Scenes through its guards; resolves false if one refuses. */
   openScenes?: () => Promise<boolean>;
+  /**
+   * The Scenes safety bar's outlined button. It stays in place while nothing
+   * plays, and is disabled only without a screen status.
+   */
+  persistent?: boolean;
 }) {
   const playback = usePlayback(controller);
   const [open, setOpen] = useState(false);
   const { status, pending, failed, playing, hasSpeakers, setError } = playback;
-  if (
-    !status ||
-    (!playing.length && !hasSpeakers && !pending && !failed && !open)
-  )
-    return null;
-  const indicator = failed
-    ? "Check playback"
-    : pending
-      ? "Buffering…"
-      : "Live mix and speaker settings";
+  const idle = !playing.length && !hasSpeakers && !pending && !failed;
+  if (!persistent && (!status || (idle && !open))) return null;
+  const indicator = !status
+    ? "Host a table to play scenes on screens"
+    : failed
+      ? "Check playback"
+      : pending
+        ? "Buffering…"
+        : idle
+          ? "Nothing is playing on a screen"
+          : "Live mix and speaker settings";
+  const icon = failed ? (
+    <TriangleAlert size={14} className="text-amber-300" />
+  ) : pending ? (
+    <LoaderCircle
+      size={14}
+      className="text-amber-300 motion-safe:animate-spin"
+    />
+  ) : (
+    <AudioLines
+      size={14}
+      className={playing.length ? "text-emerald-300" : ""}
+    />
+  );
+  const show = () => {
+    setError("");
+    setOpen(true);
+  };
   return (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        title={indicator}
-        aria-description={indicator}
-        className="shrink-0"
-        aria-haspopup="dialog"
-        onClick={() => {
-          setError("");
-          setOpen(true);
-        }}
-      >
-        {failed ? (
-          <TriangleAlert size={14} className="text-amber-300" />
-        ) : pending ? (
-          <LoaderCircle
-            size={14}
-            className="text-amber-300 motion-safe:animate-spin"
-          />
-        ) : (
-          <AudioLines
-            size={14}
-            className={playing.length ? "text-emerald-300" : ""}
-          />
-        )}
-        Now playing
-      </Button>
+      {persistent ? (
+        <button
+          type="button"
+          title={indicator}
+          aria-description={indicator}
+          aria-haspopup="dialog"
+          disabled={!status}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-3 whitespace-nowrap text-ink-200 enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-500 @max-[28rem]:px-2"
+          onClick={show}
+        >
+          {/* Idle shows the name alone; a state shows its icon. A
+            phone-width header shows the icon alone. */}
+          {status && !idle ? (
+            icon
+          ) : (
+            <AudioLines size={15} className="hidden @max-[28rem]:block" />
+          )}
+          <span className="@max-[28rem]:sr-only">Now playing</span>
+        </button>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          title={indicator}
+          aria-description={indicator}
+          className="shrink-0"
+          aria-haspopup="dialog"
+          onClick={show}
+        >
+          {icon}
+          Now playing
+        </Button>
+      )}
       {open && (
         <NowPlayingDialog
           playback={playback}

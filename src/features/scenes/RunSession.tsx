@@ -11,7 +11,6 @@ import {
 import { useContext, useState } from "react";
 import { useRevealRow } from "./use-reveal-row";
 import { Button } from "@/components/Button";
-import { EmergencyStop } from "./EmergencyBlank";
 import { SceneScreens } from "./screen-context";
 import { field, icon, title } from "./scene-style";
 import type { DisplayRow } from "./display-status";
@@ -102,7 +101,6 @@ export function RunBar({ run, edit, rows }: Props) {
         {connection?.hosting && !connection.offline && (
           <div className="flex h-7 min-w-0 items-center border-ink-700 @min-[56rem]:w-1/2 @min-[56rem]:max-w-2xl @min-[56rem]:border-l @min-[56rem]:pl-2">
             <SelectedDisplays rows={rows} />
-            <EmergencyStop controller={connection.controller} />
           </div>
         )}
       </div>
@@ -265,7 +263,11 @@ export function RunQueue({
                 onClick={() => void stage(n)}
               >
                 {entry.scene && (
-                  <SceneThumbnail scene={entry.scene} revision={revision} />
+                  <SceneThumbnail
+                    scene={entry.scene}
+                    revision={revision}
+                    size="hidden h-9 w-14 @min-[70rem]/scenes:flex"
+                  />
                 )}
                 <span className="min-w-0">
                   <span className="block truncate font-medium">

@@ -7,46 +7,94 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   });
   const summary = (hasText) => inspector.locator("summary").filter({ hasText });
   const background = summary(/^Background/);
-  const position = summary(/^Position & size/);
+  const position = summary(/^Position and size/);
   const transparent = button("Transparent", inspector);
   const width = inspector.getByLabel("Width %", { exact: true });
-  await transparent.waitFor();
-  await width.waitFor();
+  await background.waitFor();
   const layout = await canvas.boundingBox();
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({ path: "src-tauri/target/scene-inspector.png" });
 
-  await background.click();
+  // A selected map leads with its main choice: the source, then the frame.
+  const choose = inspector.getByRole("button", {
+    name: "Choose map",
+    exact: true,
+  });
+  const presets = inspector.getByRole("group", { name: "Layout" });
+  assert.ok(await choose.isVisible());
+  assert.deepEqual(await presets.getByRole("button").allInnerTexts(), [
+    "Side panel",
+    "Bottom strip",
+    "Card",
+    "Full frame",
+  ]);
+  assert.equal(
+    await button("Full frame", presets).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.ok(
+    (await choose.boundingBox()).y < (await presets.boundingBox()).y &&
+      (await presets.boundingBox()).y < (await background.boundingBox()).y,
+    "Choose map, then the layouts, then the folded sections",
+  );
+  // Every other section starts folded and shows its current value.
+  const folded = {
+    Background: "Solid",
+    "Frame style": "No border",
+    "Shared map details": "All",
+    "Image fit": "Fit",
+    "Map controls": "1.0×",
+    "Position and size": "100 × 100%",
+  };
+  for (const [label, value] of Object.entries(folded)) {
+    const section = summary(new RegExp("^" + label));
+    assert.equal(
+      await section.evaluate((node) => node.parentElement.open),
+      false,
+      label + " should start folded",
+    );
+    assert.match(await section.innerText(), new RegExp(value));
+  }
   assert.ok(!(await transparent.isVisible()));
-  assert.ok(await width.isVisible());
-  assert.deepEqual(await canvas.boundingBox(), layout);
-  await position.press("Space");
   assert.ok(!(await width.isVisible()));
-  await background.press("Enter");
-  assert.equal(await transparent.getAttribute("aria-pressed"), "false");
-  assert.ok(!(await width.isVisible()), "Sections should fold independently");
-  assert.deepEqual(await canvas.boundingBox(), layout);
-  assert.ok(await button("Save scene").isDisabled());
-  assert.ok(await button("Undo").isDisabled());
-  assert.match(await position.innerText(), /100 × 100%/);
-  await summary(/^Map controls/).click();
-  await summary(/^Shared map details/).click();
-  await summary(/^GM map view/).click();
   assert.equal(
     await inspector.getByRole("slider", { name: /Zoom/ }).count(),
     0,
   );
+
+  // Opening one section leaves the others and the canvas alone.
+  await background.click();
+  assert.ok(await transparent.isVisible());
+  assert.ok(!(await width.isVisible()));
+  assert.deepEqual(await canvas.boundingBox(), layout);
+  assert.equal(await transparent.getAttribute("aria-pressed"), "false");
+  await position.press("Space");
+  assert.ok(await width.isVisible());
+  await background.press("Enter");
+  assert.ok(!(await transparent.isVisible()));
+  assert.ok(await width.isVisible(), "Sections should fold independently");
+  assert.deepEqual(await canvas.boundingBox(), layout);
+  assert.ok(await button("Save scene").isDisabled());
+  assert.ok(await button("Undo").isDisabled());
+  await position.click();
+  assert.match(await position.innerText(), /100 × 100%/);
+  await summary(/^Map controls/).click();
+  assert.ok(await inspector.getByRole("slider", { name: /Zoom/ }).isVisible());
+  await summary(/^Map controls/).click();
+  await summary(/^GM map view/).click();
   assert.deepEqual(await canvas.boundingBox(), layout);
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({
       path: "src-tauri/target/scene-inspector-folded.png",
     });
 
+  await background.click();
   await transparent.click();
   await background.click();
   await position.click();
   await width.fill("70");
   await position.click();
+  assert.match(await position.innerText(), /70 × 100%/);
   await background.click();
   assert.equal(await transparent.getAttribute("aria-pressed"), "true");
   await position.click();
@@ -65,7 +113,7 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   assert.ok(await button("Save scene").isEnabled());
 
   await open(897, "liveMap&fog");
-  await transparent.waitFor();
+  await background.waitFor();
   await summary(/^Frame style/).click();
   await summary(/^Image fit/).click();
   await summary(/^Camera bookmarks/).click();
@@ -79,18 +127,23 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
     });
   await button("Lock The coast", inspector).click();
   await background.click();
-  await background.click();
   assert.ok(await transparent.isDisabled());
   await button("Grey fog", inspector).click();
   await canvas.getByText("GM only · Grey fog").waitFor();
-  await summary(/^Scene actions/).click();
-  await button("Duplicate scene", inspector).waitFor();
-  await button("Delete scene", inspector).waitFor();
+  // Duplicate and Delete moved to the scene options in the top bar.
+  await button("Scene options").click();
+  const options = page.getByRole("menu", { name: "Scene options" });
+  await options.getByRole("menuitem", { name: "Duplicate scene" }).waitFor();
+  await options.getByRole("menuitem", { name: "Delete scene" }).waitFor();
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "hidden" });
 
+  // A caption is a text layer's main choice: always open, focused by a
+  // double-click on the canvas.
   await open(1280);
-  await summary(/^Text/).click();
   const caption = page.getByLabel("Visible text");
-  assert.equal(await caption.isVisible(), false);
+  assert.ok(await caption.isVisible());
+  await button("Save scene").focus();
   await button("Old road", canvas).dblclick();
   await caption.waitFor();
   await page.waitForFunction(
@@ -115,6 +168,7 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   assert.ok(await mapInView(), "The initial layer should be visible");
   const stage = await canvas.boundingBox();
   const stack = await layers.boundingBox();
+  await position.click();
   await button("Align bottom", inspector).focus();
   assert.deepEqual(await layers.boundingBox(), stack);
   await button("Hidden 13", layers).click();
@@ -122,7 +176,10 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   await canvasMap.focus();
   assert.ok(await mapInView(), "Selecting on the canvas reveals the row");
   assert.ok(await canvasMap.evaluate((el) => document.activeElement === el));
-  for (let n = 0; n < 6; n++) await button("Bring forward", inspector).click();
+  for (let n = 0; n < 6; n++) {
+    await button("Layer options", inspector).click();
+    await page.getByRole("menuitem", { name: "Bring forward" }).click();
+  }
   assert.ok(await mapInView(), "The selected layer follows a reorder");
   assert.deepEqual(await canvas.boundingBox(), stage);
   console.log("A full layer stack follows selection without moving the canvas");

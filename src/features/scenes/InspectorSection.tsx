@@ -23,7 +23,7 @@ export function InspectorSection({
       <details open={initiallyOpen} aria-label={label} className="min-w-0">
         <summary
           className={
-            "flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs font-medium text-ink-200 hover:text-ember-300 focus-visible:outline-2 focus-visible:outline-ember-400 [&::-webkit-details-marker]:hidden" +
+            "flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-sm text-[13px] text-ink-200 hover:text-ember-300 focus-visible:outline-2 focus-visible:outline-ember-400 [&::-webkit-details-marker]:hidden" +
             (tools ? " pr-24" : "")
           }
         >
@@ -32,14 +32,15 @@ export function InspectorSection({
             aria-hidden
             className="shrink-0 text-ink-400 [details[open]>summary>&]:rotate-90"
           />
-          <span className="min-w-0 truncate" title={label}>
+          <span className="min-w-0 shrink-0 truncate" title={label}>
             {label}
           </span>
+          {/* Folded, a section shows its current value: open only what you need. */}
           {notice ? (
-            <span className="ml-auto text-[11px] text-amber-300">{notice}</span>
+            <span className="ml-auto text-xs text-amber-300">{notice}</span>
           ) : value ? (
             <span
-              className="ml-auto truncate text-[11px] font-normal tabular-nums text-ink-400 [details[open]>summary>&]:hidden"
+              className="ml-auto min-w-0 truncate text-xs tabular-nums text-ink-300 [details[open]>summary>&]:hidden"
               title={value}
             >
               {value}

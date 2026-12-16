@@ -9,9 +9,12 @@ import type { Scene } from "./model";
 export function SceneThumbnail({
   scene,
   revision,
+  size = "flex h-9 w-14",
 }: {
   scene: Scene;
   revision: number;
+  /** Display, height and width classes. */
+  size?: string;
 }) {
   const wrapper = useRef<HTMLSpanElement>(null);
   const { controller, offline } = useContext(SceneScreens) ?? {};
@@ -70,7 +73,10 @@ export function SceneThumbnail({
     <span
       ref={wrapper}
       aria-hidden
-      className="flex h-9 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink-950 text-ink-500 ring-1 ring-ink-700"
+      className={
+        size +
+        " shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink-950 text-ink-500 ring-1 ring-ink-700"
+      }
     >
       {!offline && result?.key === key ? (
         <img

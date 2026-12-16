@@ -1,5 +1,5 @@
 import { LoaderCircle, MousePointer2, Radio } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { Button } from "@/components/Button";
 import type { createScreenController } from "@/features/table/screen-controller";
 import { liveRestriction } from "@/features/table/screen-status";
@@ -36,6 +36,7 @@ export function EditLiveButton({
     <Button
       size="sm"
       variant="ghost"
+      className="h-8 rounded-[7px] px-3 text-[13px] font-normal"
       disabled={disabled}
       aria-busy={opening}
       title={
@@ -45,11 +46,9 @@ export function EditLiveButton({
       }
       onClick={(event) => edit(event.currentTarget)}
     >
-      {opening ? (
+      {opening && (
         <LoaderCircle size={14} className="motion-safe:animate-spin" />
-      ) : (
-        <Radio size={14} />
-      )}{" "}
+      )}
       Edit live
     </Button>
   );
@@ -60,16 +59,14 @@ type Status = { label: string; sending: boolean };
 export function CompactLiveStatus({
   label,
   sending,
-  children,
   stop,
-}: Status & { children: ReactNode; stop: () => void }) {
+}: Status & { stop: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-1 p-1 @min-[56rem]:hidden">
       <span className="font-semibold text-red-200">
         Live · {label}
         {sending ? " · Sending…" : ""}
       </span>
-      {children}
       <Button size="sm" variant="ghost" onClick={() => stop()}>
         Stop live
       </Button>
@@ -88,7 +85,7 @@ export function LiveStatus({
       ref={ref}
       tabIndex={-1}
       role="status"
-      className="flex min-h-14 min-w-0 flex-wrap content-center items-center gap-x-3 gap-y-1"
+      className="flex min-h-9 min-w-0 flex-wrap content-center @min-[56rem]:min-h-[50px] items-center gap-x-3 gap-y-1"
     >
       <span className="flex shrink-0 items-center gap-2 font-semibold text-red-200">
         <Radio size={16} /> Live on {label}

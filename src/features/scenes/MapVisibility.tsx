@@ -30,7 +30,6 @@ export function MapVisibility({
     <>
       <InspectorSection
         label={separateDetails ? "Shared map details" : "Map details"}
-        initiallyOpen
         value={
           enabled.length === 0
             ? "None"

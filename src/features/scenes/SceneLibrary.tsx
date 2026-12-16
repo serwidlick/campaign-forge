@@ -1,10 +1,8 @@
 import {
-  ArrowDown,
-  ArrowUp,
   Columns2,
+  Files,
   Image,
-  Layers,
-  ListMusic,
+  MoreHorizontal,
   Star,
   FolderOpen,
   PanelRight,
@@ -33,7 +31,8 @@ import {
   type Sources,
   type Template,
 } from "./model";
-import { choice, field, icon, title } from "./scene-style";
+import { choice, field, icon } from "./scene-style";
+import { MenuItem, SceneMenu } from "./SceneMenu";
 import { onScreens, type DisplayRow } from "./display-status";
 import {
   instantiate,
@@ -262,33 +261,39 @@ const SceneSummary = memo(function SceneSummary({
   );
   const visible =
     s.items.filter((i) => !i.hidden).length + visibleVideos(s).length;
+  const contents =
+    visible +
+    " visible" +
+    (s.tracks?.length
+      ? " · " + s.tracks.length + (s.tracks.length === 1 ? " track" : " tracks")
+      : "");
   return (
     <>
-      <SceneThumbnail scene={s} revision={revision} />
-      <span className="min-w-0">
-        <span title={s.name} className="block truncate font-medium">
-          {s.name}
-        </span>
-        <span className="mt-1 flex items-center gap-1 text-[11px] text-ink-300">
-          {issue && (
-            <TriangleAlert
-              size={12}
-              aria-label="Check references"
-              className="text-amber-300"
-            />
-          )}
-          {onScreen ? (
-            <span className="text-green-300">{onScreen}</span>
-          ) : (
-            visible +
-            " visible" +
-            (s.tracks?.length
-              ? " · " +
-                s.tracks.length +
-                (s.tracks.length === 1 ? " track" : " tracks")
-              : "")
-          )}
-        </span>
+      {/* The narrow list keeps whole names; wider ones add the picture. */}
+      <SceneThumbnail
+        scene={s}
+        revision={revision}
+        size="hidden h-[22px] w-10 @min-[70rem]/scenes:flex"
+      />
+      <span className="min-w-0 flex-1" title={s.name + " · " + contents}>
+        <span className="block truncate">{s.name}</span>
+        {/* Only a state worth seeing earns a second line. */}
+        {(onScreen || issue) && (
+          <span className="mt-0.5 flex items-center gap-1 text-[11px] font-normal text-ink-300">
+            {issue && (
+              <TriangleAlert
+                size={12}
+                aria-label="Check references"
+                className="shrink-0 text-amber-300"
+              />
+            )}
+            {onScreen ? (
+              <span className="truncate text-green-300">{onScreen}</span>
+            ) : (
+              <span className="truncate">{contents}</span>
+            )}
+          </span>
+        )}
       </span>
     </>
   );
@@ -324,9 +329,7 @@ export function SceneLibrary({
   const {
     scene,
     library: { scenes, warnings, media, clips },
-    index,
     loaded,
-    saved,
   } = editor;
   const [filter, setFilter] = useState("");
   const modern = (editor.library.sceneVersion ?? 1) >= 2;
@@ -353,97 +356,75 @@ export function SceneLibrary({
     [kind, query, sources, sourcesOpen],
   );
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="space-y-3 p-3">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Layers className="text-ember-400" size={17} />
-          Scenes
+    <div className="flex h-full min-h-0 flex-col text-[13px]">
+      <header className="space-y-2 p-3 pb-1.5">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={14}
+              aria-hidden
+              className="absolute top-1/2 left-2 -translate-y-1/2 text-ink-400"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-[30px] w-full min-w-0 rounded-[7px] border border-ink-700 bg-transparent pr-2 pl-[26px] text-[13px] text-ink-100 placeholder:text-ink-400 focus:border-ember-400 focus:outline-none"
+              type="search"
+              aria-label="Search scenes"
+              placeholder="Scenes"
+            />
+          </div>
           <button
             type="button"
-            className={icon + " ml-auto"}
-            onClick={() => void editor.refresh()}
-            aria-label="Refresh scenes"
-            title="Refresh scenes"
+            aria-label="New scene"
+            title="New scene"
+            className="flex size-[30px] shrink-0 items-center justify-center rounded-[7px] bg-ember-500 text-ink-900 hover:bg-ember-400"
+            onClick={create}
           >
-            <RefreshCw size={14} />
+            <Plus size={14} aria-hidden />
           </button>
-        </h2>
-        <Button className="w-full justify-center" size="sm" onClick={create}>
-          <Plus size={14} />
-          New scene
-        </Button>
-        <Button
-          className="hidden w-full justify-center border border-ink-700 @min-[56rem]:inline-flex"
-          size="sm"
-          variant="ghost"
-          onClick={run}
-        >
-          <ListMusic size={14} /> Run session
-        </Button>
-        <div className="relative">
-          <Search
-            size={14}
-            className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-400"
-          />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className={field + " pl-7"}
-            type="search"
-            aria-label="Search scenes"
-            placeholder="Search scenes"
-          />
         </div>
         {modern && (
-          <div className="flex items-center gap-1">
-            <select
-              className={field}
-              aria-label="Filter collections"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option value="">All scenes</option>
-              <option value="stars">Favourites</option>
-              {groups
-                .filter((g) => !g.data.favourites)
-                .map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-            </select>
-            <button
-              type="button"
-              className={icon}
-              title="Collections, templates and recently deleted"
-              aria-label="Organise scenes"
-              onClick={organise}
-            >
-              <FolderOpen size={17} />
-            </button>
-          </div>
+          <select
+            className="h-7 w-full min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-1.5 text-xs text-ink-200 focus:border-ember-400"
+            aria-label="Filter collections"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">All scenes</option>
+            <option value="stars">Favourites</option>
+            {groups
+              .filter((g) => !g.data.favourites)
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
         )}
       </header>
-      <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2 pb-3">
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-auto px-3 pb-3">
         {warnings?.map((warning, i) => (
-          <p key={i} className="mb-1 break-words px-1 text-xs text-amber-300">
+          <p key={i} className="mb-1 px-1 text-xs break-words text-amber-300">
             {warning}
           </p>
         ))}
         {!matches.length && (
-          <p className="px-1 text-xs text-ink-400">
+          <p className="px-1 py-1 text-xs text-ink-400">
             {!loaded
               ? "Loading scenes…"
               : search
                 ? "No matching scenes."
-                : "Saved scenes appear here in play order."}
+                : scenes.length
+                  ? "No scenes in this collection."
+                  : "No saved scenes yet. Choose + to prepare one."}
           </p>
         )}
         {matches.map((s) => (
-          <div key={s.id} className="flex items-center gap-1">
+          <div key={s.id} className="group/row relative flex items-center">
             <button
               type="button"
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-2 text-left text-xs text-ink-200 hover:bg-ink-800 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-[7px] py-1.5 pr-7 pl-1.5 text-left text-ink-200 hover:bg-ink-800 aria-pressed:bg-ember-500/15 aria-pressed:font-semibold aria-pressed:text-ember-300"
               aria-pressed={scene.id === s.id}
               onClick={() => open(s)}
             >
@@ -463,10 +444,13 @@ export function SceneLibrary({
                 onClick={() =>
                   void editor.saveRecord(toggleMember(favourites, s.id))
                 }
-                className={icon + " aria-pressed:text-ember-300"}
+                className={
+                  icon +
+                  " absolute right-0.5 p-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100"
+                }
               >
                 <Star
-                  size={14}
+                  size={13}
                   fill={starred.has(s.id) ? "currentColor" : "none"}
                 />
               </button>
@@ -476,9 +460,9 @@ export function SceneLibrary({
       </div>
       <details
         onToggle={(event) => setSourcesOpen(event.currentTarget.open)}
-        className="max-h-[45%] shrink-0 space-y-2 overflow-auto border-t border-ink-800 p-3 text-xs text-ink-300"
+        className="max-h-[45%] shrink-0 space-y-2 overflow-auto border-t border-ink-800 px-3 py-2 text-xs text-ink-300"
       >
-        <summary className="cursor-pointer font-medium">
+        <summary className="cursor-pointer py-0.5 font-medium hover:text-ink-100">
           Campaign sources
         </summary>
         <select
@@ -533,49 +517,50 @@ export function SceneLibrary({
           </button>
         ))}
       </details>
-      <div className="shrink-0 space-y-2 border-t border-ink-800 p-3">
-        {index >= 0 && (
-          <div className="flex items-center gap-1">
-            <span className={title + " flex-1"}>Play order · {index + 1}</span>
-            <button
-              className={icon}
-              disabled={!saved || index === 0}
-              aria-label="Move scene earlier"
-              title={
-                saved ? "Move scene earlier" : "Save first to change play order"
-              }
-              onClick={() => editor.reorder(-1)}
-            >
-              <ArrowUp size={15} />
-            </button>
-            <button
-              className={icon}
-              disabled={!saved || index === scenes.length - 1}
-              aria-label="Move scene later"
-              title={
-                saved ? "Move scene later" : "Save first to change play order"
-              }
-              onClick={() => editor.reorder(1)}
-            >
-              <ArrowDown size={15} />
-            </button>
-          </div>
-        )}
-        {canManageMedia() ? (
-          <MediaButton
-            count={media.length + (clips?.length ?? 0)}
-            open={pictures}
-          />
-        ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-full justify-center border border-ink-700"
-            onClick={pictures}
+      <div className="shrink-0 border-t border-ink-800 px-3 pt-2.5 pb-3">
+        {/* Import and preparation progress stays in sight. */}
+        <div className="-mt-2 mb-2 empty:hidden">
+          <MediaButton open={pictures} />
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="hidden h-[30px] shrink-0 items-center rounded-[7px] border border-ink-700 px-3 text-ink-100 hover:bg-ink-800 @min-[56rem]:inline-flex"
+            onClick={run}
           >
-            <Image size={14} /> Pictures · {media.length}
-          </Button>
-        )}
+            Run session
+          </button>
+          <SceneMenu
+            label="Collections, media and more"
+            align="start"
+            className={icon + " ml-auto p-1"}
+            trigger={<MoreHorizontal size={17} aria-hidden />}
+          >
+            <MenuItem onClick={pictures}>
+              {canManageMedia() ? (
+                <>
+                  <Files size={14} aria-hidden /> Media ·{" "}
+                  {media.length + (clips?.length ?? 0)}
+                </>
+              ) : (
+                <>
+                  <Image size={14} aria-hidden /> Pictures · {media.length}
+                </>
+              )}
+            </MenuItem>
+            {modern && (
+              <MenuItem
+                onClick={organise}
+                title="Collections, templates and recently deleted"
+              >
+                <FolderOpen size={14} aria-hidden /> Organise scenes
+              </MenuItem>
+            )}
+            <MenuItem onClick={() => void editor.refresh()}>
+              <RefreshCw size={14} aria-hidden /> Refresh scenes
+            </MenuItem>
+          </SceneMenu>
+        </div>
       </div>
     </div>
   );
