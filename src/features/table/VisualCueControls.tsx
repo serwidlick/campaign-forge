@@ -1,4 +1,4 @@
-import { CloudOff, LoaderCircle, Square, Volume2 } from "lucide-react";
+import { CloudOff, LoaderCircle, Square, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
 import { VisualCueIcon } from "@/features/scenes/VisualCueIcon";
 import {
@@ -231,18 +231,22 @@ function CueRow({
             {issue && (
               <span className="block text-xs text-amber-200">{issue}</span>
             )}
-            {fallback && (
-              <span className="block text-xs text-amber-200">
-                Play visual only · {fallback}
-              </span>
-            )}
           </span>
-          {sound && (
-            <Volume2
-              aria-label="With sound"
-              size={14}
-              className="shrink-0 text-ink-300"
-            />
+          {cue.trackId && (
+            <span className="w-3.5 shrink-0">
+              {sound ? (
+                <Volume2
+                  aria-label="With sound"
+                  size={14}
+                  className="text-ink-300"
+                />
+              ) : fallback ? (
+                <>
+                  <VolumeX size={14} className="text-amber-200" />
+                  <span className="sr-only">Play visual only · {fallback}</span>
+                </>
+              ) : null}
+            </span>
           )}
           {!timed && (
             <span

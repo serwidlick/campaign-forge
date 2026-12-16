@@ -43,6 +43,7 @@ async function recordClip() {
 export async function checkNowPlayingPreview({ open, page, button }) {
   const shots = process.env.CF_NOW_PLAYING_SHOTS;
   const panel = page.getByRole("dialog", { name: "Now playing" });
+  await checkDelayedLayout(page, panel, button);
   const layer = panel.locator('img[data-source="live"]');
   const movies = panel.locator("video");
   const waitForOverlay = (previous) =>
@@ -128,6 +129,11 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     return window.refreshPicture();
   });
   await panel.getByText(/Preview out of date/).waitFor();
+  assert.deepEqual(
+    await movies.first().boundingBox(),
+    small,
+    "A stale preview keeps the video dimensions",
+  );
   assert.ok(
     await page.evaluate(() => window.previewMovies.every((v) => v.isConnected)),
   );
@@ -136,6 +142,7 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     return window.refreshPicture();
   });
   await panel.getByText(/Preview out of date/).waitFor({ state: "detached" });
+  assert.deepEqual(await movies.first().boundingBox(), small);
   await button("Close", panel).click();
   await page.waitForFunction(() =>
     window.previewMovies.every((v) => !v.isConnected && v.paused),
@@ -162,6 +169,64 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   );
   await checkPlayingLayers({ open, page, button, panel, shots });
   await checkRemoteMapDrag({ open, page, button, panel });
+}
+
+// When opening outside Scenes, the queue and the map can both arrive
+// after the mixer. Neither should move a control under the GM's pointer.
+async function checkDelayedLayout(page, panel, button) {
+  const layout = () =>
+    Promise.all([
+      panel.boundingBox(),
+      button("Blank all", panel).boundingBox(),
+      button("Expand preview", panel).boundingBox(),
+      panel.getByRole("group", { name: "Scene volumes" }).boundingBox(),
+    ]);
+  for (const width of [1280, 850, 360]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto("http://127.0.0.1/?media&mix&audioGroups&liveMap&closed");
+    await button("Now playing").waitFor();
+    await page.evaluate(async () => {
+      await window.setPlaying("road");
+      const project = window.project;
+      window.project = async (input) => {
+        if (input.action === "list")
+          await new Promise((resolve) => {
+            window.finishList = resolve;
+          });
+        return project(input);
+      };
+      const read = window.controller.readPicture;
+      window.controller.readPicture = async (...args) => {
+        await new Promise((resolve) => {
+          window.finishRead = resolve;
+        });
+        return read(...args);
+      };
+    });
+    await button("Now playing").click();
+    await page.waitForFunction(
+      () => !!window.finishList && !!window.finishRead,
+    );
+    const initial = await layout();
+    await page.evaluate(() => window.finishList());
+    await button("Show next · Last ferry", panel).waitFor();
+    assert.deepEqual(await layout(), initial, "Loading the queue at " + width);
+    await page.evaluate(() => window.finishRead());
+    await button("Zoom in", panel).waitFor();
+    assert.deepEqual(await layout(), initial, "Loading a map at " + width);
+    await page.evaluate(async () => {
+      for (const id of [1, 2])
+        window.changeVisualSeat(id, { playback: undefined });
+      await window.controller.poll();
+    });
+    await panel.getByText("This scene has no audio or video to mix.").waitFor();
+    assert.ok(await button("Stop all audio", panel).isDisabled());
+    assert.deepEqual(await panel.boundingBox(), initial[0]);
+    assert.deepEqual(
+      await button("Blank all", panel).boundingBox(),
+      initial[1],
+    );
+  }
 }
 
 async function checkRemoteMapDrag({ open, page, button, panel }) {

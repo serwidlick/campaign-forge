@@ -120,6 +120,11 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.equal((await triggers()).at(-1).visualOnly, true);
   await panel.getByLabel("Include linked sounds").check();
   await panel.getByLabel("Visual destination").selectOption("2");
+  assert.deepEqual(
+    await cueLayout(panel, [button(/Play visual only/, panel)]),
+    idle,
+    "An unavailable linked sound does not grow the cue",
+  );
   await button(/Play visual only/, panel).click();
   const silent = (await triggers()).at(-1);
   assert.equal(silent.visualOnly, true);

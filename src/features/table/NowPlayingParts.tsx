@@ -348,21 +348,21 @@ export function CueList({ live }: { live: SceneTarget }) {
             <div
               key={t.id}
               className={
-                "flex min-h-10 min-w-0 items-center rounded-[9px] border bg-ink-850 " +
+                "relative flex min-h-10 min-w-0 items-center rounded-[9px] border bg-ink-850 " +
                 (active ? "border-ember-400" : "border-ink-600")
               }
             >
               <button
                 type="button"
                 disabled={disabled}
-                className="flex min-h-10 min-w-0 flex-1 items-center justify-between gap-1.5 self-stretch rounded-[9px] px-3 text-left hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex min-h-10 min-w-0 flex-1 items-center self-stretch rounded-[9px] pr-10 pl-3 text-left hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => send({ op: "trigger", trackId: t.id })}
               >
                 <span className="min-w-0 truncate" title={label}>
                   {label}
                 </span>
                 {!active && i < 9 && (
-                  <kbd className="shrink-0 font-sans text-xs tabular-nums text-ink-300">
+                  <kbd className="absolute right-0 w-10 text-center font-sans text-xs tabular-nums text-ink-300">
                     <span className="sr-only">Alt+</span>
                     {i + 1}
                   </kbd>
@@ -371,12 +371,12 @@ export function CueList({ live }: { live: SceneTarget }) {
               {active && (
                 <button
                   type="button"
-                  className="mr-[7px] inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ember-300 hover:bg-ink-800"
+                  className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-lg text-ember-300 hover:bg-ember-500/15"
                   aria-label={"Stop " + label}
                   title="Stop"
                   onClick={() => send({ op: "stopCue", trackId: t.id })}
                 >
-                  <Square size={14} />
+                  <Square size={12} fill="currentColor" />
                 </button>
               )}
             </div>
@@ -434,8 +434,14 @@ function ScreenRow({
   return (
     <li className="grid grid-cols-[8px_minmax(0,1fr)_20px_4rem_2rem_22px] items-center gap-x-2">
       <span aria-hidden className={"size-2 rounded-full " + tones[tone]} />
-      <span className="col-span-1 truncate whitespace-nowrap" title={text}>
-        {name} <span className="text-xs text-ink-300">· {text}</span>
+      <span
+        className="flex min-w-0 items-baseline gap-1 whitespace-nowrap"
+        title={name + " · " + text}
+      >
+        <span className="shrink-0">{name}</span>
+        <span className="truncate text-xs text-ink-300 @max-[19rem]/now:sr-only">
+          · {text}
+        </span>
       </span>
       {mix ? (
         <fieldset className="contents" disabled={blocked || sending}>
@@ -484,15 +490,32 @@ function ScreenRow({
       ))}
       {more && status && (
         <div className="col-start-2 col-end-[-1] mt-1 grid grid-cols-subgrid items-center gap-y-1 text-xs">
-          <button
-            type="button"
-            className={screenAction}
-            aria-label={"Blank " + name}
-            onClick={() => void controller.blank(status, s.target)}
-          >
-            <MonitorOff size={14} />
-            Blank
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              className={screenAction}
+              aria-label={"Blank " + name}
+              title={"Blank " + name}
+              onClick={() => void controller.blank(status, s.target)}
+            >
+              <MonitorOff size={14} />
+              <span className="@max-[21rem]/now:hidden">Blank</span>
+            </button>
+            {s.pendingPlayback && (
+              <button
+                type="button"
+                className={rowIcon + " text-amber-200"}
+                aria-label={"Cancel switch on " + name}
+                title={"Cancel switch to " + s.pendingPlayback.name}
+                disabled={blocked || sending}
+                onClick={() =>
+                  toScreen({ op: "cancel", id: s.pendingPlayback!.id })
+                }
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
           {mix && (
             <fieldset
               className="contents whitespace-nowrap text-ink-300 [&_output]:justify-self-start"
@@ -512,19 +535,6 @@ function ScreenRow({
                 commit={(delayMs) => toScreen({ op: "calibrate", delayMs })}
               />
             </fieldset>
-          )}
-          {s.pendingPlayback && (
-            <button
-              type="button"
-              className={screenAction + " col-span-full"}
-              disabled={blocked || sending}
-              onClick={() =>
-                toScreen({ op: "cancel", id: s.pendingPlayback!.id })
-              }
-            >
-              <X size={14} />
-              Cancel switch
-            </button>
           )}
         </div>
       )}

@@ -234,7 +234,7 @@ For surf, choose a manual **Waves** visual. Under **Play sound with this cue**, 
 
 When you trigger a timed visual or choose **Keep on**, its linked sound plays once. It stops when the recording finishes, the timer ends, or you stop or replace the effect, whichever comes first. With an updated display, a linked sound can play while the scene mix stays paused. Older displays require you to resume the mix first. **Stop all audio** still silences them. To keep a continuous bed of surf under changing visuals, put a looping copy in **Ambience**.
 
-Only selected TVs routed to play the sound can play it. **Play visual only** is available when sound cannot play. Untick **Include linked sounds** to run visuals silently. The **Sounds** buttons and **Alt+1–9** trigger audio independently.
+Only selected TVs routed to play the sound can play it. An amber muted speaker means the cue will play the visual alone. Hover over the cue to see why. Untick **Include linked sounds** to run visuals silently. The **Sounds** buttons and **Alt+1–9** trigger audio independently.
 
 For automatic visuals, choose **On Show** or **Public turn change** under **Trigger**. Each trigger accepts one visual. Turn changes need a single visible turn order. The visual starts after the TV confirms the new picture. Hidden turns, reconnection and label edits do not trigger it. A manual visual takes priority. Use a manual trigger to pair a visual with sound.
 
@@ -266,9 +266,9 @@ If a playlist or linked beat changes while the preview loads, Now playing cancel
 
 If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
 
-On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank**, speaker delay and **Cancel switch**.
+On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank** and speaker delay. While the next scene is buffering, the × beside **Blank** cancels the switch.
 
-Choose **All channels** under the screens for everything else. It replaces the scene view until you choose **Back to scene**; cues and screens stay beside it. Use **Adjust** to change one screen’s mix on its own, then **Restart**, **Stop audio** or **Resume audio**, **Lower music**, **Take over** and **Seek** where they apply. Each group lists its channels with **Mute**, **Solo** and level; choose **⋯** on a channel for pan and fades. Choose a playlist track from the list beside the playlist’s name.
+Choose **All channels** below the screens to open the full mixer. It replaces the scene view until you choose **Back to scene**. Cues and screens stay in place. Use **Adjust** to change one screen’s mix on its own, then **Restart**, **Stop audio** or **Resume audio**, **Lower music**, **Take over** and **Seek** where they apply. Each group lists its channels with **Mute**, **Solo** and level. A dashed amber outline means the screens disagree on that setting. Choose **⋯** on a channel for pan and fades. Choose a playlist track from the list beside the playlist’s name.
 
 With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays. To keep live levels, choose **Save mix as defaults** in the Audio tab, select the groups or channels, then save the scene.
 

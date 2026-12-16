@@ -2244,10 +2244,17 @@ async function checkNowPlaying({ page, open, button }) {
   await selection.selectOption({ label: "All screens" });
   const rainMute = button("Mute", rain);
   assert.equal(await rainMute.getAttribute("aria-pressed"), "mixed");
+  const rainLevel = rain.getByRole("slider", { name: "Level" });
+  const mixedLevel = await rainLevel.boundingBox();
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await checkControl("Mute", "mute", "rain", true, rain);
   assert.equal((await command()).target, 0);
   assert.equal(await rainMute.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    await rainLevel.boundingBox(),
+    mixedLevel,
+    "Resolving mixed mute keeps the track in place",
+  );
   await toScene();
   await weather.getByText("All muted").waitFor();
   await openChannels();
@@ -2419,8 +2426,15 @@ async function checkNowPlaying({ page, open, button }) {
     0,
     "No soundtrack is routed to both displays",
   );
+  const takeover = button("Take over playback", channels);
+  const transport = await takeover.boundingBox();
   await button("Stop all audio", panel).click();
   await button("Resume audio", channels).waitFor();
+  assert.deepEqual(
+    await takeover.boundingBox(),
+    transport,
+    "Stop and Resume audio share a slot",
+  );
   await toScene();
   const volumeTrack = async () => {
     const { x, width } = await live.boundingBox();
@@ -2561,8 +2575,14 @@ async function checkNowPlaying({ page, open, button }) {
     status.screens[0].playback.seq--;
     state.setState({ status });
   });
+  const sliderBeforeError = await live.boundingBox();
   await live.press("ArrowRight");
   await panel.getByRole("alert").filter({ hasText: "Stale command" }).waitFor();
+  assert.deepEqual(
+    await live.boundingBox(),
+    sliderBeforeError,
+    "Playback errors leave controls in place",
+  );
   await button("Stop all audio", panel).click({ trial: true });
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -2659,14 +2679,25 @@ async function checkNowPlayingLayout({ page, open, button }) {
   await more.click();
   assert.equal(await delay.count(), 0);
   // All channels replaces the scene view; cues and screens stay.
+  const beforeChannels = await more.boundingBox();
   await button("All channels", panel).click();
   await channels.waitFor();
+  assert.deepEqual(await more.boundingBox(), beforeChannels);
   assert.ok(await focused("Back to scene"));
   assert.equal(await panel.getByRole("img").count(), 0);
   assert.equal(await music.count(), 0, "No second group volume");
   assert.ok(await button("Take over playback", channels).isVisible());
   await button("Pan and fades for Music · Inn theme", channels).click();
-  await channels.getByRole("slider", { name: "Fade in" }).waitFor();
+  const fade = channels.getByRole("slider", { name: "Fade in" });
+  await fade.waitFor();
+  const beforeFade = await fade.boundingBox();
+  await fade.press("End");
+  assert.equal(await fade.inputValue(), "60000");
+  assert.deepEqual(
+    await fade.boundingBox(),
+    beforeFade,
+    "A five-digit delay fits the existing readout",
+  );
   await button("Back to scene", panel).press("Alt+1");
   await toGroup("trigger", "creak");
   await button("Back to scene", panel).click();
@@ -2820,6 +2851,7 @@ async function checkPlayOrder({ page, open, button }) {
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   await button("Show previous · Hill road", panel).waitFor();
   const next = button("Show next · Map and guide", panel);
+  const nextBox = await next.boundingBox();
   assert.equal(
     await next.getAttribute("title"),
     "Show Map and guide on Screen 1 and 2",
@@ -2834,6 +2866,11 @@ async function checkPlayOrder({ page, open, button }) {
   // The dialog stays open and follows the scene it showed.
   await current("3. Map and guide");
   await panel.getByText("3 of 3", { exact: true }).waitFor();
+  assert.deepEqual(
+    await button("Show next", panel).boundingBox(),
+    nextBox,
+    "Next stays put at the end of the queue",
+  );
   await panel.getByRole("heading", { name: "Map and guide" }).waitFor();
   const shown = await sent();
   assert.deepEqual(
@@ -2894,6 +2931,11 @@ async function checkPlayOrder({ page, open, button }) {
   });
   await current("1. Hill road");
   await panel.getByText("1 of 3", { exact: true }).waitFor();
+  assert.deepEqual(
+    await button("Show next · Last ferry", panel).boundingBox(),
+    nextBox,
+    "Queue names do not set button widths",
+  );
   assert.equal(await shows(), 3);
   if (shots) await page.screenshot({ path: shots + "/after-next.png" });
   // The screens playing the scene change before the show: nothing shown.
@@ -3081,11 +3123,17 @@ async function checkLiveMap({ page, open, button }) {
   });
   await button("Now playing").click();
   await map.waitFor();
+  const beforeRefusal = await map.boundingBox();
   await drag(-80);
   await panel
     .getByRole("alert")
     .getByText(/First frame only/)
     .waitFor();
+  assert.deepEqual(
+    await map.boundingBox(),
+    beforeRefusal,
+    "Map refusals keep the canvas in place",
+  );
   assert.deepEqual(await sent(live), [], "A refusal sends nothing");
   if (shots) await page.screenshot({ path: shots + "/map-refused.png" });
   await button("Close", panel).click();
