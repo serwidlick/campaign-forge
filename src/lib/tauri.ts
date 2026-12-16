@@ -184,10 +184,11 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 7,
+  sceneVersion: 8,
   visualCuesV1: true,
   visualCuesV2: true,
   visualCuesV3: true,
+  visualCuesV4: true,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,

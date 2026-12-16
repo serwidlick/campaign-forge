@@ -88,7 +88,7 @@ impl Program {
         // A manual movie keeps its trigger on both channels so restoring
         // sound later rejoins the running film at the correct point.
         for v in self.voices.iter_mut().filter(|v| v.track.video.is_none()) {
-            v.trigger = None;
+            v.clear_trigger();
         }
         self.seq += 1;
         self.status = StatusCode::Buffering;
@@ -99,6 +99,7 @@ impl Program {
         control: &Control,
         owner: Option<&Controller>,
         time: ControlTime,
+        link: Option<visual::SoundLink>,
     ) -> Result<(), String> {
         use Operation::*;
         if !same_controller(self.controller.as_ref(), owner)
@@ -142,14 +143,16 @@ impl Program {
                     self.voices.retain(|v| !v.extra);
                     for v in &mut self.voices {
                         v.offset = 0;
-                        v.trigger = None;
+                        v.clear_trigger();
                     }
                 } else if self.paused {
                     // Keep absolute trigger clocks aligned with the frozen
                     // transport, including overlapping and delayed cues.
                     let held = at.saturating_sub(self.start);
                     for voice in &mut self.voices {
-                        if let Some(t) = &mut voice.trigger {
+                        if voice.visual_link.is_none()
+                            && let Some(t) = &mut voice.trigger
+                        {
                             *t = t.saturating_add(held);
                         }
                     }
@@ -216,12 +219,12 @@ impl Program {
                             && Some(v.track.id.as_str()) == key
                     })
                     .ok_or(STALE)?;
-                cue.trigger = None;
+                cue.clear_trigger();
                 self.voices
                     .retain(|v| !v.extra || Some(v.track.id.as_str()) != key);
             }
             Trigger => {
-                if self.paused
+                if (self.paused && link.is_none())
                     || (self.stopped
                         && !self
                             .voices
@@ -232,6 +235,7 @@ impl Program {
                 }
                 self.voices.retain(|v| {
                     !v.extra
+                        || (self.paused && v.visual_link.is_none())
                         || v.trigger.is_some_and(|start| {
                             time.effect_active(start, v.track.delay_ms, v.stream.duration_ms)
                         })
@@ -253,6 +257,7 @@ impl Program {
                     extra.extra = true;
                     extra.id = Uuid::new_v4().to_string();
                     extra.trigger = Some(at);
+                    extra.visual_link = link;
                     extra.track.r#loop = false;
                     self.voices.push(extra);
                     self.check_size()?;
@@ -260,6 +265,7 @@ impl Program {
                     for v in &mut self.voices {
                         if Some(v.track.id.as_str()) == key {
                             v.trigger = Some(at);
+                            v.visual_link = link;
                         }
                     }
                 }
@@ -294,6 +300,25 @@ impl Program {
 }
 
 impl Playback {
+    pub(in super::super) fn release_visual_sounds(&mut self, state: &visual::State) -> bool {
+        let Some(program) = &mut self.current else {
+            return false;
+        };
+        let mut changed = false;
+        program.voices.retain_mut(|v| {
+            if v.visual_link.is_some_and(|link| !link.active(state)) {
+                changed = true;
+                v.clear_trigger();
+                return !v.extra;
+            }
+            true
+        });
+        if changed {
+            program.seq += 1;
+        }
+        changed
+    }
+
     // Consult the effective (group-adjusted), routed track, never the
     // library draft. Absence of this voice means this TV is silent for it.
     pub(in super::super) fn linked_speaker(&self, id: &str) -> Result<bool, &'static str> {
@@ -315,13 +340,18 @@ impl Playback {
         if v.track.r#loop {
             return Err("Turn off looping or move the sound into a Cues group.");
         }
-        if p.paused
-            || p.stopped
+        // Linked sounds follow the visual clock and never resume a paused mix.
+        // An explicit Stop all audio still silences everything.
+        if p.paused && !self.capabilities.is_some_and(|caps| caps.visual_audio) {
+            return Err(
+                "Resume the mix or update this display to play linked sounds while paused.",
+            );
+        }
+        if p.stopped
             || p.interrupted
             || matches!(
                 p.status,
-                StatusCode::Paused
-                    | StatusCode::Stopped
+                StatusCode::Stopped
                     | StatusCode::Interrupted
                     | StatusCode::Blocked
                     | StatusCode::Failed
@@ -377,6 +407,8 @@ impl LinkedSound {
         d: &mut Displays,
         owner: Option<&Controller>,
         now: u64,
+        weather: bool,
+        end_ms: Option<u64>,
     ) -> Result<(), String> {
         let ctl = Control {
             op: Operation::Trigger,
@@ -403,6 +435,7 @@ impl LinkedSound {
                     now,
                     speaker_delay_ms: playback.calibration.delay_ms,
                 },
+                Some(d.slots[*i].visual.next_sound(weather, end_ms)),
             )?;
         }
         for (i, p) in self.speakers {
@@ -550,7 +583,7 @@ impl ScreenHub {
                 now,
                 speaker_delay_ms: *delay,
             };
-            p.adjust(ctl, owner, time)?;
+            p.adjust(ctl, owner, time, None)?;
         }
         self.check_campaign(state)?;
         let _seat = check()?;
@@ -624,7 +657,7 @@ mod tests {
             .current
             .as_mut()
             .unwrap()
-            .adjust(&pause, None, time)
+            .adjust(&pause, None, time, None)
             .unwrap();
         assert_eq!(delay(&mut tv, &poll), Duration::ZERO);
         let receipt = poll.playback.as_mut().unwrap();

@@ -227,8 +227,12 @@ impl Displays {
             return Err("The visual request expired.".into());
         }
         let at = if let Some(sound) = sound {
-            sound.commit(self, owner, now)?;
-            now + playback::LEAD_MS
+            let start = now + playback::LEAD_MS;
+            let cue = plan.cue.as_ref().ok_or(STALE)?;
+            let end = (!request.weather || request.weather_timed)
+                .then(|| start + u64::from(cue.duration_ms));
+            sound.commit(self, owner, now, request.weather, end)?;
+            start
         } else {
             // Small coalescing window for a common start on silent displays.
             now + 75
@@ -242,31 +246,33 @@ impl Displays {
         };
         for i in plan.slots {
             let s = &mut self.slots[i];
-            if request.weather {
-                if let Some(cue) = &plan.cue {
-                    s.visual
-                        .weather
-                        .start(cue.clone(), at, request.request_id.clone(), mode);
+            s.update_visual(|s| {
+                if request.weather {
+                    if let Some(cue) = &plan.cue {
+                        s.visual
+                            .weather
+                            .start(cue.clone(), at, request.request_id.clone(), mode);
+                    } else {
+                        s.visual
+                            .weather
+                            .stop(request.cue_id.as_deref(), request.request_id.clone());
+                    }
+                } else if let Some(cue) = &plan.cue {
+                    s.visual.start(
+                        cue.clone(),
+                        request.request_id.clone(),
+                        at,
+                        true,
+                        plan.projected.clone(),
+                    );
                 } else {
-                    s.visual
-                        .weather
-                        .stop(request.cue_id.as_deref(), request.request_id.clone());
+                    s.visual.stop();
+                    s.visual.last = Some(ResultSummary {
+                        request_id: request.request_id.clone(),
+                        state: Outcome::Cleared,
+                    });
                 }
-            } else if let Some(cue) = &plan.cue {
-                s.visual.start(
-                    cue.clone(),
-                    request.request_id.clone(),
-                    at,
-                    true,
-                    plan.projected.clone(),
-                );
-            } else {
-                s.visual.stop();
-                s.visual.last = Some(ResultSummary {
-                    request_id: request.request_id.clone(),
-                    state: Outcome::Cleared,
-                });
-            }
+            });
             s.changed.send_replace(());
         }
         self.visual_requests.record(&request.request_id, now);
@@ -289,10 +295,7 @@ impl ScreenHub {
                     return Ok(None);
                 };
                 let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
-                    Some(id)
-                        if !cmd.visual.visual_only
-                            && (!cmd.visual.weather || cmd.visual.weather_timed) =>
-                    {
+                    Some(id) if !cmd.visual.visual_only => {
                         Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
                     }
                     _ => None,

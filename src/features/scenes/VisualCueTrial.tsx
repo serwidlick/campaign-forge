@@ -7,7 +7,10 @@ import {
 } from "react";
 import type { VisualCue } from "@/lib/types";
 import { renderVisualCue } from "../../../src-tauri/web/screen-cues.js";
+import type { Library, Scene } from "./model";
+import { useAudition } from "./use-audition";
 import type { TrialEffect } from "./use-visual-trial";
+import { linkableSounds } from "./visual-cues";
 
 type Point = [number, number];
 
@@ -40,8 +43,33 @@ function Effect({
   );
 }
 
-/** A local trial uses the same fit and reduced motion as the display. It
- * never issues a screen command, plays audio or mutates the draft. */
+/** Mount once per trial, outside the per-display frames. The local player
+ * is disposed with this occurrence, including on replacement or expiry. */
+export function TrialSound({
+  scene,
+  library,
+  cue,
+}: {
+  scene: Scene;
+  library: Library;
+  cue: VisualCue;
+}) {
+  const audio = useAudition(scene, library);
+  const play = useEffectEvent(() => {
+    const track = linkableSounds(scene).find((t) => t.id === cue.trackId);
+    if (track) audio.start(track, "layer");
+  });
+  useLayoutEffect(() => {
+    play();
+  }, [cue]);
+  return audio.error ? (
+    <p role="alert" className="text-xs text-amber-300">
+      {audio.error}
+    </p>
+  ) : null;
+}
+
+/** A local trial uses the same fit and reduced motion as the display. */
 export function VisualCueTrial({
   cue,
   strength,

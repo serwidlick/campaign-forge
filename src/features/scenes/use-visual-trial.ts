@@ -19,15 +19,12 @@ type Trial = {
   problem?: string;
 };
 
-// Private settings do not affect the image. Strength updates the mounted
-// renderer directly. All other changes, including future options, end the trial.
+// Labels and trigger rules do not affect the current playback. Strength
+// updates in place. Changing the linked sound ends the trial until Try here.
 function sameWeatherTrial(started: VisualCue, selected: VisualCue) {
   if (started === selected) return true;
-  const { name, trackId, cueEvent, strength } = selected;
-  return sameVisualCue(
-    { ...started, name, trackId, cueEvent, strength },
-    selected,
-  );
+  const { name, cueEvent, strength } = selected;
+  return sameVisualCue({ ...started, name, cueEvent, strength }, selected);
 }
 
 // Project once for every display size in the preview. An old response must
@@ -82,6 +79,7 @@ export function useVisualTrial(scene: Scene, selected?: VisualCue | null) {
     start,
     stop: () => setTrial(undefined),
     active: !!trial && !trial.problem,
+    playingCue: trial?.effect ? trial.cue : undefined,
     effect: trial?.effect ?? null,
     strength: adjustingWeather
       ? (selected.strength ?? defaultWeatherStrength)
@@ -109,7 +107,8 @@ export function usePreviewTrials(scene: Scene, live = false) {
   function toggle(cue: VisualCue) {
     if (live) return;
     if (!isWeather(cue.kind)) {
-      void foreground.start({ ...cue });
+      if (foreground.playingCue?.id === cue.id) foreground.stop();
+      else void foreground.start(cue);
       return;
     }
     setPlaying((current) => {

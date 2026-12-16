@@ -110,6 +110,12 @@ const effectKinds = Object.freeze(Object.keys(visualEffects));
 export const screenEffects = Object.freeze({
   kinds: effectKinds,
   weatherKinds: Object.freeze(Object.keys(weatherDrawings)),
+  weatherVersion: Math.max(
+    visualSettings.weatherSettingsVersion,
+    ...Object.keys(weatherDrawings).map(
+      (kind) => visualFamilies.weather[kind].version,
+    ),
+  ),
   durationMs: visualSettings.durationMs,
   prepare: prepareVisualEffect,
 });

@@ -11,7 +11,7 @@ export type VisualKind = {
 export const visualSettings = catalogue.settings;
 export const defaultWeatherStrength = visualSettings.strength.default;
 export const weatherSettingsVersion = visualSettings.weatherSettingsVersion;
-export const latestVisualVersion = 7;
+export const latestVisualVersion = 8;
 
 // Each factory owns its mutable values. Omit strength for legacy weather
 // so opening a scene doesn't upgrade it or change display compatibility.
@@ -89,9 +89,8 @@ export function editorVisualVersion(library: Library) {
   const version = library.sceneVersion ?? 1;
   if (!library.visualCuesV1 || version < 5) return 0;
   if (!library.visualCuesV2 || version < 6) return 5;
-  return library.visualCuesV3 && version >= weatherSettingsVersion
-    ? weatherSettingsVersion
-    : 6;
+  if (!library.visualCuesV3 || version < weatherSettingsVersion) return 6;
+  return library.visualCuesV4 && version >= 8 ? 8 : weatherSettingsVersion;
 }
 
 // Start with the shared settings only. A preset switch must never carry

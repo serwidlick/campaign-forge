@@ -46,6 +46,7 @@ const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
 const MAX_DOCUMENT: usize = 1024 * 1024;
+pub(crate) const LATEST_SCENE_VERSION: u32 = 8;
 const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,11 +92,13 @@ pub(crate) struct EditorSupport {
     visual_cues_v1: bool,
     visual_cues_v2: bool,
     visual_cues_v3: bool,
+    visual_cues_v4: bool,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
         let supported = match (self.audio_groups, self.visual_cues_v1) {
+            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 && self.visual_cues_v4 => 8,
             (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
             (true, true) if self.visual_cues_v2 => 6,
             (true, true) => 5,
@@ -286,7 +289,7 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=7).contains(&scene.version) {
+    if !(1..=LATEST_SCENE_VERSION).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     mix::validate_tracks(scene)?;
@@ -874,7 +877,7 @@ fn list(
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
         "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
-        "visualCuesV3":version >= 7
+        "visualCuesV3":version >= 7, "visualCuesV4":version >= 8
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".

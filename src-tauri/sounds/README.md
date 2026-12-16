@@ -1,6 +1,6 @@
-# Built-in ambience
+# Built-in sounds
 
-These original loops were synthesised offline for Campaign Forge. They use no recordings, third-party samples or remote assets.
+These sounds were synthesised offline for Campaign Forge. Each can play once, loop or accompany a visual cue. They use no recordings, third-party samples or remote assets.
 
 | File          | Duration | Sound design                                                                     |
 | ------------- | -------: | -------------------------------------------------------------------------------- |

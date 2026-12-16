@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Music2, Plus, Repeat, Search } from "lucide-react";
+import { Film, FolderOpen, Music2, Plus, Search } from "lucide-react";
 import {
   useLayoutEffect,
   useMemo,
@@ -17,12 +17,11 @@ import {
   replaceTake,
   type Take,
 } from "./media-model";
-import { ambienceGroup, newAudioTrack } from "./audio/groups";
+import { newAudioTrack } from "./audio/groups";
 import type { AudioTrackTarget } from "./audio/track-order";
 import type { RenderMedia } from "./MediaLibrary";
 import {
   clipById,
-  maxTracks,
   searchByName,
   type AudioGroup,
   type Library,
@@ -71,27 +70,23 @@ function RecordingList({
   media,
   replace,
   adding,
-  soundHint,
-  recordingHint,
   disabled,
 }: {
   recordings: ReturnType<typeof useRecordings>;
-  choose: (take: Take, builtIn: boolean) => void;
+  choose: (take: Take) => void;
   media: (id: string) => void;
   replace?: SceneTrack;
   // In the mix sidebar a recording is added straight away, or dragged into place.
   adding?: boolean;
-  soundHint?: string;
-  recordingHint?: string;
   disabled?: boolean;
 }) {
   function row(take: Take, builtIn: boolean) {
     const label = builtIn
-      ? "Loop · " + clock(take.clip.durationMs)
+      ? clock(take.clip.durationMs)
       : (!video && take.cut.video ? "Video sound · " : "") +
         cutLabel(take.cut, take.clip.durationMs);
     const action = adding ? "Add " + take.clip.name : take.clip.name;
-    const Icon = builtIn ? Repeat : take.cut.video ? Film : Music2;
+    const Icon = take.cut.video ? Film : Music2;
     return (
       <button
         key={takeKey(take)}
@@ -103,7 +98,7 @@ function RecordingList({
         title={
           action + " · " + label + (adding ? " · Click or drag to add" : "")
         }
-        onClick={() => choose(take, builtIn)}
+        onClick={() => choose(take)}
       >
         <Icon
           size={16}
@@ -137,22 +132,12 @@ function RecordingList({
           <h3 className="px-3 pt-2 font-semibold text-ink-100">
             Built-in sounds
           </h3>
-          {soundHint && (
-            <p className="truncate px-3 text-xs text-ink-300" title={soundHint}>
-              {soundHint}
-            </p>
-          )}
           {sounds.map((take) => row(take, true))}
         </section>
       )}
       {hasSounds && !!takes.length && (
         <div className="px-3 pt-2">
           <h3 className="font-semibold text-ink-100">Campaign recordings</h3>
-          {recordingHint && (
-            <p className="truncate text-xs text-ink-300" title={recordingHint}>
-              {recordingHint}
-            </p>
-          )}
         </div>
       )}
       {takes.map((take) => row(take, false))}
@@ -206,7 +191,7 @@ export function AvailableTracks({
   library: Library;
   playlist: boolean;
   groups: AudioGroup[];
-  // Clicked campaign recordings go into the bottom group.
+  // Clicks use the bottom group. An explicit drop chooses its own destination.
   target?: AudioGroup;
   disabled: boolean;
   full: boolean;
@@ -218,14 +203,6 @@ export function AvailableTracks({
   media: (initialClip?: string) => void;
 }) {
   const recordings = useRecordings(library, false);
-  const ambience = ambienceGroup(groups);
-  const soundHint = ambience
-    ? "Loops in " + ambience.name
-    : groups.length >= maxTracks
-      ? "Drag into an existing group"
-      : groups.length
-        ? "Creates a looping Ambience group"
-        : "Loops on Show";
   const hint = target
     ? "Adds to " + target.name
     : playlist
@@ -249,18 +226,15 @@ export function AvailableTracks({
       <RecordingList
         recordings={recordings}
         adding
-        soundHint={full ? undefined : soundHint}
-        recordingHint={full ? undefined : hint}
         disabled={full}
         media={(id) => actions.current.media(id)}
-        choose={(take, builtIn) => {
+        choose={(take) => {
           const { choose, target } = actions.current;
-          if (builtIn) choose(newTrack(take, "ambience"));
-          else choose(newAudioTrack(take, target), { groupId: target?.id });
+          choose(newAudioTrack(take, target), { groupId: target?.id });
         }}
       />
     ),
-    [recordings, full, soundHint, hint],
+    [recordings, full],
   );
   return (
     <section
@@ -291,11 +265,9 @@ export function AvailableTracks({
             Track limit reached. Remove a track or video to add another.
           </p>
         ) : (
-          !recordings.hasSounds && (
-            <p className="truncate text-ink-300" title={hint}>
-              {hint}
-            </p>
-          )
+          <p className="truncate text-ink-300" title={hint}>
+            {hint}
+          </p>
         )}
       </fieldset>
       <fieldset

@@ -7,6 +7,25 @@ mod control;
 mod weather;
 pub(super) use control::{Recent, Request};
 
+// Track IDs can be retriggered independently. Bind the mixer voice to one
+// occurrence on this display, including the original sequence of a layer.
+#[derive(Clone, Copy)]
+pub(super) struct SoundLink {
+    weather: bool,
+    seq: u64,
+    pub(super) end_ms: Option<u64>,
+}
+
+impl SoundLink {
+    pub(super) fn active(self, state: &State) -> bool {
+        if self.weather {
+            state.weather.has_sequence(self.seq)
+        } else {
+            state.active.is_some() && state.seq == self.seq
+        }
+    }
+}
+
 struct Active {
     cue: VisualCue,
     // A single immutable public projection is shared by the entire audience.
@@ -79,6 +98,8 @@ pub(super) struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     weather_seq: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    weather_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     weather_cue: Option<ActiveSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     weather_cues: Option<Vec<ActiveSummary>>,
@@ -103,6 +124,9 @@ impl Summary {
                 .version()
                 .is_some_and(|required| required <= version.max(5))
         });
+        if version >= 7 {
+            return;
+        }
         // A single Stop button must never accidentally clear several layers.
         if self
             .weather_cues
@@ -117,11 +141,25 @@ impl Summary {
 }
 
 impl State {
+    pub(super) fn next_sound(&self, weather: bool, end_ms: Option<u64>) -> SoundLink {
+        SoundLink {
+            weather,
+            seq: if weather { self.weather.seq } else { self.seq } + 1,
+            end_ms,
+        }
+    }
+
+    fn playing(&self) -> (Option<u64>, u64) {
+        (self.active.as_ref().map(|_| self.seq), self.weather.seq)
+    }
+
     fn supports(&self, cue: &VisualCue) -> bool {
         match cue.version() {
             Some(5) => self.supported,
             Some(6) => self.enhanced,
-            Some(7) => self.weather.layered,
+            Some(version) if cue.weather() => {
+                self.weather.layered && version <= self.weather.version
+            }
             _ => false,
         }
     }
@@ -262,6 +300,16 @@ impl VisualCheck {
 }
 
 impl Session {
+    // Expiry, replacement, revocation and picture changes all end a link.
+    // Ordinary polls and receipts need no scan of the audio channels.
+    pub(super) fn update_visual(&mut self, update: impl FnOnce(&mut Self)) {
+        let before = self.visual.playing();
+        update(self);
+        if self.visual.playing() != before && self.playback.release_visual_sounds(&self.visual) {
+            self.changed.send_replace(());
+        }
+    }
+
     pub(super) fn revoke_card(&mut self, kind: &str, id: &str) {
         if let Some(item) = &mut self.item
             && let Some(pic) = &item.picture
@@ -278,7 +326,7 @@ impl Session {
             .as_ref()
             .is_some_and(|a| a.cue.kind == kind && a.cue.source_id.as_deref() == Some(id))
         {
-            self.visual.stop();
+            self.update_visual(|s| s.visual.stop());
             self.changed.send_replace(());
         }
     }
@@ -341,6 +389,7 @@ impl Session {
             visual_cues_v1: current.supported,
             visual_cues_v2: current.enhanced,
             weather_seq: current.weather.supported.then_some(current.weather.seq),
+            weather_version: current.weather.layered.then_some(current.weather.version),
             weather_cue: current.weather.summary(now),
             weather_cues: current.weather.layers(now),
             weather_result: current.weather.last.clone(),
@@ -373,6 +422,10 @@ impl Session {
     }
 
     pub(super) fn observe_visual(&mut self, req: &Poll) {
+        self.update_visual(|s| s.apply_visual_report(req));
+    }
+
+    fn apply_visual_report(&mut self, req: &Poll) {
         self.visual.supported = req.visual_seq.is_some();
         self.visual.enhanced = self.visual.supported && req.visual_v2;
         self.visual.weather.configure(self.visual.enhanced, req);
@@ -469,6 +522,14 @@ impl Session {
         let clear_only = (visual_changed || weather_changed)
             && (!visual_changed || self.visual.active.is_none())
             && (!weather_changed || !self.visual.weather.running());
+        // When clearing also stopped a voice, send the revised mix in the
+        // same frame. A redraw or pending Show can still take the fast clear.
+        if clear_only
+            && !self.visual_busy()
+            && self.playback.needs_update(req.playback.as_ref(), false)
+        {
+            return None;
+        }
         if !clear_only
             && (self.visual_busy()
                 || now >= self.next_check?

@@ -252,6 +252,7 @@ export function createVisualCues(window, container, pictureReady) {
         visualSeq: timed.seq,
         visualPainted: timed.painted,
         visualV2: true,
+        weatherVersion: screenEffects.weatherVersion,
         ...weather.report(),
       };
     },

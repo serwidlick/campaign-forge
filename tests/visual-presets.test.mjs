@@ -106,12 +106,18 @@ test("unknown presets are unavailable at every boundary, including on a modern d
 
 test("the editor requires both the scene format and matching host capabilities", () => {
   const host = {
-    sceneVersion: 7,
+    sceneVersion: 8,
     visualCuesV1: true,
     visualCuesV2: true,
     visualCuesV3: true,
+    visualCuesV4: true,
   };
-  assert.equal(presets.editorVisualVersion(host), 7);
+  assert.equal(presets.editorVisualVersion(host), 8);
+  assert.equal(presets.editorVisualVersion({ ...host, sceneVersion: 7 }), 7);
+  assert.equal(
+    presets.editorVisualVersion({ ...host, visualCuesV4: false }),
+    7,
+  );
   assert.equal(presets.editorVisualVersion({ ...host, sceneVersion: 6 }), 6);
   assert.equal(
     presets.editorVisualVersion({ ...host, visualCuesV3: false }),
@@ -125,4 +131,33 @@ test("the editor requires both the scene format and matching host capabilities",
     presets.editorVisualVersion({ ...host, visualCuesV1: false }),
     0,
   );
+});
+
+test("waves require every selected display to support their drawing", () => {
+  const waves = presets.changePreset(cues.newVisualCue(), "waves");
+  const rain = presets.changePreset(cues.newVisualCue(), "rain");
+  const legacy = {
+    target: 1,
+    visualCuesV1: true,
+    visualCuesV2: true,
+    visualCues: [waves, rain],
+    weatherCues: [],
+    weatherSeq: 0,
+  };
+  const modern = {
+    ...legacy,
+    target: 2,
+    weatherVersion: screenEffects.weatherVersion,
+  };
+  for (const channel of ["visual", "weather"]) {
+    assert.equal(screens.visualIssue([modern], waves.id, channel), undefined);
+    assert.match(
+      screens.visualIssue([modern, legacy], waves.id, channel),
+      /Update Screen 1/,
+    );
+    assert.equal(
+      screens.visualIssue([modern, legacy], rain.id, channel),
+      undefined,
+    );
+  }
 });

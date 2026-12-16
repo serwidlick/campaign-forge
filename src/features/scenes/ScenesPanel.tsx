@@ -181,13 +181,13 @@ export function ScenesPanel({
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
-  const visual = useVisualCues(editor, broadcasting, sources);
+  const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
+  const trackEditing = mediaEnabled && !broadcasting && !offline;
+  const visual = useVisualCues(editor, broadcasting, sources, trackEditing);
   const properties = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (properties.current) properties.current.scrollTop = 0;
   }, [selected, visual.editing]);
-  const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
-  const trackEditing = mediaEnabled && !broadcasting && !offline;
   const videos = videoTracks(scene);
   const selectedVideo = videos.find((t) => t.id === selected);
   const canAddTrack = trackEditing && (scene.tracks?.length ?? 0) < maxTracks;
@@ -403,13 +403,7 @@ export function ScenesPanel({
       let change: Partial<Scene>;
       if (!track.video && mix.audioGroups?.length) {
         change = addToGroup(mix, track, place?.groupId);
-        if (!change.tracks) {
-          if (!place && track.kind === "ambience")
-            editor.setError(
-              "The group limit is reached. Drag the sound into a group or change one to Together.",
-            );
-          return;
-        }
+        if (!change.tracks) return;
       } else change = appendTrack(mix, track);
       // A dragged recording lands where it was dropped, in one undo step.
       if (place?.anchorId)

@@ -11,12 +11,14 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { VisualCue } from "@/lib/types";
 import { VisualCueList } from "./VisualCueList";
-import type { Sources } from "./model";
+import { addCueTrack } from "./audio/groups";
+import type { Take } from "./media-model";
+import type { Scene, Sources } from "./model";
 import { choice, icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 import { copyVisualCue, cueProblem, maxVisualCues } from "./visual-cues";
 import { VisualCueSettings } from "./VisualCueSettings";
-import { PlaceFocus, VisualCueTrial } from "./VisualCueTrial";
+import { PlaceFocus, TrialSound, VisualCueTrial } from "./VisualCueTrial";
 import { useVisualTrial } from "./use-visual-trial";
 import { useVisualFeatures } from "./use-visual-features";
 import { editorVisualVersion, visualPreset } from "./visual-presets";
@@ -30,6 +32,7 @@ export function useVisualCues(
   editor: ReturnType<typeof useScenes>,
   broadcasting: boolean,
   sources: Sources,
+  trackEditing: boolean,
 ) {
   const { scene, library, patch, endBurst } = editor;
   const cues = scene.visualCues ?? [];
@@ -54,7 +57,11 @@ export function useVisualCues(
   function close() {
     if (selection) select(undefined);
   }
-  function change(next: VisualCue, merge?: string) {
+  function change(
+    next: VisualCue,
+    merge?: string,
+    audio?: Pick<Scene, "tracks" | "audioGroups" | "audioMode">,
+  ) {
     if (!cue || cue.id !== next.id) return;
     select({
       id: cue.id,
@@ -62,7 +69,19 @@ export function useVisualCues(
     });
     const visualCues = [...cues];
     visualCues[index] = next;
-    patch({ visualCues }, merge && "visual-" + cue.id + "-" + merge);
+    patch({ ...audio, visualCues }, merge && "visual-" + cue.id + "-" + merge);
+  }
+  function addSound(take: Take) {
+    if (
+      !cue ||
+      cue.cueEvent ||
+      !trackEditing ||
+      editor.pending ||
+      editor.loading
+    )
+      return;
+    const added = addCueTrack(scene, take);
+    if (added) change({ ...cue, trackId: added.id }, undefined, added.patch);
   }
   function insert(next: VisualCue) {
     if (full) return;
@@ -143,6 +162,11 @@ export function useVisualCues(
             <Button
               size="sm"
               className="flex-1 justify-center"
+              title={
+                cue.trackId && trackEditing
+                  ? "Try the effect and linked sound on this device"
+                  : undefined
+              }
               disabled={!ready}
               onClick={() => {
                 select({ id: cue.id });
@@ -157,6 +181,13 @@ export function useVisualCues(
               Done
             </Button>
           </div>
+          {trackEditing && trial.playingCue?.trackId && (
+            <TrialSound
+              cue={trial.playingCue}
+              scene={scene}
+              library={library}
+            />
+          )}
           {trial.problem && (
             <p role="alert" className="text-amber-300">
               {trial.problem}
@@ -169,6 +200,8 @@ export function useVisualCues(
           )}
           <VisualCueSettings
             scene={scene}
+            builtInSounds={trackEditing ? library.builtInSounds : undefined}
+            addSound={addSound}
             version={version}
             features={details.features}
             problem={details.loading ? undefined : problem}

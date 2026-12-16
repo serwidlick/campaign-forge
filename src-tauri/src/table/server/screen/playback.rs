@@ -45,6 +45,8 @@ struct Capabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     audio_groups: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    visual_audio: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_high40: bool,
@@ -62,6 +64,7 @@ impl Capabilities {
             multi_video: self.multi_video && other.multi_video,
             audio_playlist: self.audio_playlist && other.audio_playlist,
             audio_groups: self.audio_groups && other.audio_groups,
+            visual_audio: self.visual_audio && other.visual_audio,
             avc_main31: self.avc_main31 && other.avc_main31,
             avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,

@@ -483,13 +483,15 @@ async function mediaUnderWeather(pages, action, weather) {
   }
 }
 
-export async function checkLinkedVisuals(pages, scene, client) {
-  const { gm, send, receipt, status } = client;
+export async function checkLinkedVisuals(pages, scene, client, recording) {
+  const { gm, send, receipt, status, control } = client;
   const [speaker, silent] = pages;
   const action = visualControls(client);
   const sound = {
     ...scene.tracks[0],
-    name: "Bell sound",
+    name: recording.name,
+    clipId: recording.id,
+    cutId: recording.cuts[0].id,
     kind: "effect",
     video: null,
     id: randomUUID(),
@@ -507,16 +509,17 @@ export async function checkLinkedVisuals(pages, scene, client) {
   const weather = weatherCues();
   const thunder = weather.find((cue) => cue.kind === "thunder");
   thunder.trackId = sound.id;
+  const waves = { ...thunder, id: randomUUID(), name: "Surf", kind: "waves" };
   const saved = await gm("scene_command", {
     action: "save",
     scene: {
       ...scene,
-      version: 7,
+      version: 8,
       id: "",
       revision: null,
       name: "Signal",
       tracks: [...scene.tracks, sound],
-      visualCues: [bell, ...weather],
+      visualCues: [bell, ...weather, waves],
     },
   });
   const payload = { scene: saved, routing: { audioTarget: 1 } };
@@ -550,13 +553,20 @@ export async function checkLinkedVisuals(pages, scene, client) {
     (await status(0)).screens.map((s) => s.playback.seq),
     before,
   );
+  const hasSounds = (expected) =>
+    [...window.sounds].filter(
+      (el) => el.src && !el.paused && el.currentTime > 0.2,
+    ).length === expected;
   const { dispatch } = await action(bell.id);
   const retry = await dispatch();
   assert.deepEqual(
     retry.screens.map((s) => s.playback.seq),
     [before[0] + 1, before[1]],
   );
+  await speaker.waitForFunction(hasSounds, 2);
+  assert.ok(await silent.evaluate(hasSounds, 0));
   await action();
+  await speaker.waitForFunction(hasSounds, 1);
   for (const page of pages) {
     await page.locator("#visual > span").waitFor({ state: "detached" });
     assert.ok(
@@ -567,27 +577,51 @@ export async function checkLinkedVisuals(pages, scene, client) {
       ),
     );
   }
-  const hasSounds = (expected) =>
-    [...window.sounds].filter(
-      (el) => el.src && !el.paused && el.currentTime > 0.2,
-    ).length === expected;
+  // Held weather starts the same one-shot, which ends on explicit Stop.
+  await action(waves.id, [1, 2], { weather: true });
   await speaker.waitForFunction(hasSounds, 2);
   assert.ok(await silent.evaluate(hasSounds, 0));
-  // Timed thunder may play its sound once. Keeping it on must stay silent.
-  await action(thunder.id, [1, 2], { weather: true });
-  assert.deepEqual(
-    (await status(0)).screens.map((s) => s.playback.seq),
-    [before[0] + 1, before[1]],
-  );
+  for (const page of pages) {
+    assert.equal(await page.locator("#visual svg").count(), 3);
+    const moving = await page
+      .locator("#visual svg")
+      .first()
+      .evaluate((swell) => swell.getAnimations().length > 0);
+    assert.equal(
+      moving,
+      await page.evaluate(
+        () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    );
+  }
+  await action(undefined, [1, 2], { weather: true, stop: waves.id });
+  await speaker.waitForFunction(hasSounds, 1);
+  // The timed layer ends the 31-second recording after 1.8 seconds.
+  const previous = (await status(0)).screens.map((s) => s.playback.seq);
   const strike = await action(thunder.id, [1, 2], {
     weather: true,
     weatherTimed: true,
   });
   assert.deepEqual(
     (await strike.dispatch()).screens.map((s) => s.playback.seq),
-    [before[0] + 2, before[1]],
+    [previous[0] + 1, previous[1]],
   );
+  await speaker.waitForFunction(hasSounds, 2);
+  await speaker.waitForFunction(hasSounds, 1, { timeout: 3500 });
+  await speaker.locator("#visual > span").waitFor({ state: "detached" });
   assert.ok(await silent.evaluate(hasSounds, 0));
+  await control("pause");
+  await speaker.waitForFunction(hasSounds, 0);
+  await action(waves.id, [1, 2], { weather: true });
+  await speaker.waitForFunction(hasSounds, 1);
+  assert.ok(await speaker.evaluate(() => window.signalMovie.paused));
+  assert.ok(await silent.evaluate(hasSounds, 0));
+  await action(waves.id, [1, 2], { weather: true, visualOnly: true });
+  await speaker.waitForFunction(hasSounds, 0);
+  assert.ok(await speaker.evaluate(() => window.signalMovie.paused));
+  console.log(
+    "Foreground clear, Waves stop, layer replacement and timed thunder end only the linked sound on the routed TV, including with a paused mix.",
+  );
   await send("blank", 0);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
 }

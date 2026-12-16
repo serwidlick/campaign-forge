@@ -105,7 +105,7 @@ test("same still twice, silent TVs and a live pan use the confirmed picture audi
   );
 });
 
-test("sustained weather is silent, separately ordered, and clears only the selected display", async () => {
+test("visual-only weather is separately ordered and clears only the selected display", async () => {
   const screens = [seat(1), seat(2)].map((screen) => ({
     ...screen,
     visualCuesV2: true,
@@ -118,12 +118,18 @@ test("sustained weather is silent, separately ordered, and clears only the selec
   const { controller, sent } = host(screens);
   await controller.poll();
   const keep = (group, id = "rain") =>
-    controller.visual("table", group, "start", { cueId: id }, "weather");
+    controller.visual(
+      "table",
+      group,
+      "start",
+      { cueId: id, visualOnly: true },
+      "weather",
+    );
   const stop = (group) =>
     controller.visual("table", group, "stop", undefined, "weather");
   await keep(screens);
   assert.equal(sent[0].weather, true);
-  assert.equal(sent[0].visualOnly, true, "Keep never plays linked audio");
+  assert.equal(sent[0].visualOnly, true);
   assert.deepEqual(
     sent[0].visualTargets.map(({ seq }) => seq),
     [7, 7],
@@ -213,7 +219,7 @@ test("layered weather can stop one cue or the whole stack without touching the f
   assert.equal(sent.length, 2);
 });
 
-test("timed thunder respects linked speakers and Keep on always remains silent", async () => {
+test("timed thunder and Keep on both respect linked speakers and visual-only playback", async () => {
   const screens = [weatherSeat(1), weatherSeat(2)];
   const { controller, sent } = host(screens);
   await controller.poll();
@@ -239,16 +245,23 @@ test("timed thunder respects linked speakers and Keep on always remains silent",
     "weather",
   );
   assert.equal(sent[1].visualOnly, true);
+  const hold = { cueId: "storm" };
+  await assert.rejects(
+    controller.visual("table", [screens[1]], "storm-4", hold, "weather"),
+    /No linked speaker/,
+  );
+  await controller.visual("table", screens, "storm-5", hold, "weather");
+  assert.ok(!sent[2].visualOnly);
+  assert.ok(!sent[2].weatherTimed);
   await controller.visual(
     "table",
     [screens[1]],
-    "storm-4",
-    { cueId: "storm" },
+    "storm-6",
+    { ...hold, visualOnly: true },
     "weather",
   );
-  assert.equal(sent[2].visualOnly, true);
-  assert.ok(!sent[2].weatherTimed);
-  assert.equal(sent.length, 3);
+  assert.equal(sent[3].visualOnly, true);
+  assert.equal(sent.length, 4);
 });
 
 test("mixed displays never drop a layer, while a legacy screen can still play ordinary rain", async () => {

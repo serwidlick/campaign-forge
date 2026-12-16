@@ -102,7 +102,12 @@ export function visualIssue(
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
     const version = visualCueVersion(cue);
-    if (version > latestVisualVersion || (!screen.visualCuesV2 && version > 5))
+    if (
+      version > latestVisualVersion ||
+      (!screen.visualCuesV2 && version > 5) ||
+      (isWeather(cue.kind) &&
+        version > (screen.weatherVersion ?? weatherSettingsVersion))
+    )
       return `Update Screen ${screen.target} for this effect.`;
     if (
       isWeather(cue.kind) &&
@@ -166,13 +171,12 @@ export function createVisualControls(
         (!weather || !layeredWeather(screens))
       )
         throw new Error("Select screens that support layered weather.");
-      const keep = weather && !trigger?.weatherTimed;
       const sequence = weather ? "weatherSeq" : "visualSeq";
       if (trigger) {
         const reason =
           visualBlock(screens) ||
           visualIssue(screens, trigger.cueId, channel) ||
-          (!keep && !trigger.visualOnly && visualSound(screens, trigger.cueId));
+          (!trigger.visualOnly && visualSound(screens, trigger.cueId));
         if (reason) throw new Error(reason);
       }
       const visualTargets = screens.map((s) => {
@@ -212,7 +216,6 @@ export function createVisualControls(
           ? {
               action: "triggerVisual",
               ...trigger,
-              ...(keep && { visualOnly: true }),
             }
           : {
               action: "clearVisual",

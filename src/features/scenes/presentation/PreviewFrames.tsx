@@ -1,6 +1,7 @@
 import type { ScreenSummary } from "@/lib/types";
+import { canManageMedia } from "@/lib/tauri";
 import { MediaPreview } from "../MediaPreview";
-import { VisualCueTrial } from "../VisualCueTrial";
+import { TrialSound, VisualCueTrial } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
 import { isWeather } from "../visual-presets";
 import type { Library, Scene } from "../model";
@@ -105,8 +106,30 @@ export function PreviewFrames({
       {!!scene.visualCues?.length && (
         <section aria-label="Preview visual cues" className="mt-3 space-y-2">
           <p className="text-xs text-ink-300">
-            Visual cues · Try here is private and silent
+            Visual cues · Try here is private
+            {canManageMedia() &&
+              scene.visualCues.some((cue) => cue.trackId) &&
+              " · Includes linked sounds on this device"}
           </p>
+          {trial.playingCue?.trackId && (
+            <TrialSound
+              key={trial.playingCue.id}
+              cue={trial.playingCue}
+              scene={scene}
+              library={library}
+            />
+          )}
+          {weather.map(
+            (cue) =>
+              cue.trackId && (
+                <TrialSound
+                  key={cue.id}
+                  cue={cue}
+                  scene={scene}
+                  library={library}
+                />
+              ),
+          )}
           {trial.problem && (
             <p role="alert" className="text-xs text-amber-300">
               {trial.problem}
@@ -119,7 +142,9 @@ export function PreviewFrames({
                 key={cue.id}
                 disabled={live}
                 aria-pressed={
-                  isWeather(cue.kind) ? weather.includes(cue) : undefined
+                  isWeather(cue.kind)
+                    ? weather.includes(cue)
+                    : trial.playingCue === cue
                 }
                 onClick={() => toggle(cue)}
                 className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
@@ -130,7 +155,10 @@ export function PreviewFrames({
                   : cue.cueEvent === "turn"
                     ? " · Public turn"
                     : ""}{" "}
-                · {weather.includes(cue) ? "Stop" : "Try here"}
+                ·{" "}
+                {weather.includes(cue) || trial.playingCue === cue
+                  ? "Stop"
+                  : "Try here"}
               </button>
             ))}
           </div>

@@ -618,6 +618,8 @@ export interface ScreenSummary {
   visualBusy?: boolean;
   visualSeq?: number;
   weatherSeq?: number;
+  /** Highest weather preset version understood by a layered display. */
+  weatherVersion?: number;
   weatherCue?: {
     id: string;
     requestId: string;
@@ -659,6 +661,7 @@ export interface ScreenSummary {
     multiVideo?: boolean;
     audioPlaylist?: boolean;
     audioGroups?: boolean;
+    visualAudio?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };

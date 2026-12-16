@@ -21,13 +21,17 @@ export function trackPosition(program, track, now) {
   // stays on the group clock, including any authored delay for this clip.
   const speakerDelay = track.video ? 0 : (program.delayMs ?? 0);
   const manual = track.manual && track.triggerMs == null;
-  const clock = program.paused ? program.startMs : now;
+  // Visuals keep running on host time even when the music is paused. Apply
+  // their deadline locally so the last note never waits for another poll.
+  const transportPaused = program.paused && !track.visualLinked;
+  const clock = transportPaused ? program.startMs : now;
+  const visualEnded = track.visualEndMs != null && now >= track.visualEndMs;
   // An independent group has its own origin on the scene timeline. Whole
   // scene pauses therefore freeze it, while jumping between songs leaves
   // the other groups, video and already triggered cues untouched.
   const sceneMs = program.positionMs + Math.max(0, clock - program.startMs);
   const groupMs = sceneMs - (track.groupFromMs ?? 0);
-  const paused = program.paused || track.groupPaused;
+  const paused = transportPaused || track.groupPaused;
   // Before a scheduled start, prime the selected position. Moving
   // backwards here can fetch the tail of the previous entry.
   const elapsed = manual
@@ -63,7 +67,7 @@ export function trackPosition(program, track, now) {
   // Loop, end actions and fades belong to the shared selection. Only the
   // decoder's seek position is limited to the samples in this track.
   const position = at;
-  const finished = !manual && at >= track.durationMs;
+  const finished = visualEnded || (!manual && at >= track.durationMs);
   const video = track.video;
   if (video && (manual || (finished && video.end === "poster")))
     at = video.posterMs;
@@ -74,6 +78,7 @@ export function trackPosition(program, track, now) {
     : track.durationMs - 20;
   at = Math.min(at, Math.max(0, limit));
   const waiting =
+    !visualEnded &&
     !manual &&
     !paused &&
     (beforeSeek ||
@@ -675,6 +680,7 @@ export function createPlayback(window, post) {
         multiVideo: true,
         audioPlaylist: true,
         audioGroups: true,
+        visualAudio: true,
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),
@@ -746,8 +752,15 @@ export function createPlayback(window, post) {
         ) {
           close(tail);
           tail = current;
+          // The host crossfades ordinary audio only. The previous picture's
+          // linked sounds and their ducking end at the cut.
+          tail.previous = undefined;
+          const tracks = tail.program.tracks.filter(
+            (track) => !track.visualLinked,
+          );
+          tail.program = { ...tail.program, tracks };
           for (const [id, channel] of tail.channels) {
-            if (channel.video) {
+            if (channel.video || !tracks.some((t) => t.id === id)) {
               channel.close();
               tail.channels.delete(id);
             }
