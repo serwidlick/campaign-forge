@@ -924,6 +924,17 @@ function layeredWeather(seq, layers, packet = visualPacket(1, 5000)) {
   return { ...packet, visual: { ...packet.visual, weather: { seq, layers } } };
 }
 
+function cameraFrame(revision, visual) {
+  return {
+    ...picture,
+    revision,
+    frame: "map-" + revision,
+    keepVisuals: true,
+    visual,
+    nowMs: visual.nowMs,
+  };
+}
+
 test("older WebViews can still present pictures when canvas-relative cues are unavailable", async () => {
   for (const CSS of [undefined, { supports: () => false }]) {
     const tv = television(true, false, undefined, { CSS });
@@ -1698,7 +1709,136 @@ test("sustained weather cannot hold arbitrary effects, restart after stop or out
   assert.equal(tv.visual.children.length, 0);
 });
 
-test("redraw holds only the picture, and Blank, hiding or a disconnect remove visuals without replay", async () => {
+test("camera cuts keep a title, held mist and timed thunder on their original clocks", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const title = { ...focus, kind: "title", placement: "top", text: "Dawn" };
+  const mist = weatherLayer(1, "mist");
+  const bolt = weatherLayer(2, "thunder", 60, 5000, 6000);
+  const packet = layeredWeather(
+    2,
+    [mist, bolt],
+    visualPacket(1, 5000, 5250, title),
+  );
+  await tv.receive(packet);
+  const [lightning, fog] = tv.visual.children;
+  const flash = lightning.children[1].animation;
+  tv.advance(100);
+  await tv.calls
+    .at(-1)
+    .respond(cameraFrame(5, { ...packet.visual, nowMs: 5100 }));
+  tv.advance(150);
+  const caption = tv.visual.children[2];
+  assert.equal(caption.children[0].textContent, "Dawn");
+  await tv.calls.at(-1).respond(png);
+  await tv.receive({ valid: true });
+  const poll = tv.calls.at(-1).body;
+  assert.equal(poll.ack, 5);
+  assert.equal(poll.visualPainted, 1);
+  assert.deepEqual(poll.weatherLayers, [1, 2]);
+  assert.equal(tv.visual.children[0], lightning);
+  assert.equal(lightning.children[1].animation, flash);
+  assert.equal(tv.visual.children[1], fog);
+  assert.equal(tv.visual.children[2], caption);
+  tv.advance(750);
+  assert.deepEqual(tv.visual.children, [fog, caption]);
+  tv.advance(250);
+  assert.deepEqual(tv.visual.children, [fog]);
+  await tv.calls.at(-1).respond(
+    cameraFrame(6, {
+      seq: 1,
+      nowMs: 6250,
+      weather: { seq: 3, layers: [] },
+    }),
+  );
+  assert.equal(tv.visual.children.length, 0, "stop takes effect before decode");
+});
+
+test("a map highlight follows the confirmed picture, hides offscreen and returns without a new pulse", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const first = visualPacket(1, 5000);
+  await tv.receive(first);
+  const [layer] = tv.visual.children;
+  const ring = layer.children[0];
+  const pulse = ring.animation;
+  const next = {
+    ...first.visual,
+    nowMs: 5064,
+    cue: { ...focus, center: [0.5, 0.5] },
+  };
+  tv.advance(64);
+  await tv.calls.at(-1).respond(png, 200, cameraFrame(5, next));
+  assert.equal(ring.style.left, "25%", "no move until confirmation");
+  await tv.receive({ valid: true });
+  assert.equal(ring.style.left, "50%");
+  assert.equal(ring.style.top, "50%");
+  tv.advance(64);
+  await tv.pictureFrame(
+    cameraFrame(6, {
+      ...next,
+      nowMs: 5128,
+      cue: undefined,
+      hiddenFocus: true,
+    }),
+  );
+  assert.equal(ring.style.visibility, "hidden");
+  tv.advance(372);
+  await tv.pictureFrame(cameraFrame(7, { ...first.visual, nowMs: 5500 }));
+  assert.equal(tv.visual.children[0], layer);
+  assert.equal(ring.style.visibility, "");
+  assert.equal(ring.style.left, "25%");
+  assert.equal(ring.animation, pulse);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+  tv.advance(500);
+  assert.equal(tv.visual.children.length, 0);
+});
+
+test("camera approval retains a decoding portrait without resending artwork or defeating revocation", async () => {
+  const tv = television(true, true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const pending = Promise.withResolvers();
+  tv.decode.work = pending.promise;
+  const signal = visualPacket(1, 5000, 5000, card);
+  await tv.receive(signal);
+  tv.decode.work = Promise.resolve();
+  const renewal = { ...signal.visual, cue: { kind: "portrait" } };
+  await tv.pictureFrame(cameraFrame(5, renewal));
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  pending.resolve();
+  await setImmediate();
+  const [portrait] = tv.visual.children;
+  assert.equal(portrait.children[0].children[0].src, "blob:2");
+  await tv.pictureFrame(cameraFrame(6, renewal));
+  assert.equal(tv.visual.children[0], portrait);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+  await tv.calls.at(-1).respond(cameraFrame(7, { ...renewal, cue: undefined }));
+  assert.equal(tv.visual.children.length, 0);
+  assert.ok(tv.revoked.includes("blob:2"));
+});
+
+test("camera frames wait for approval to start a new cue and discard it if confirmation arrives too late", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  for (const seq of [1, 2]) {
+    const start = 5000 + seq * 1000;
+    await tv.calls
+      .at(-1)
+      .respond(png, 200, cameraFrame(4 + seq, visualPacket(seq, start).visual));
+    assert.equal(tv.visual.children.length, 0);
+    if (seq === 2) tv.advance(1000);
+    await tv.receive({ valid: true });
+    assert.equal(tv.visual.children.length, seq === 1 ? 1 : 0);
+    if (seq === 1) tv.advance(1000);
+  }
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+});
+
+test("ordinary redraw holds only the picture, and Blank, hiding or a disconnect remove visuals without replay", async () => {
   for (const reason of ["redraw", "hidden", "offline", "blank", "replace"]) {
     const tv = television(true);
     await tv.pair();
@@ -1736,6 +1876,12 @@ test("redraw holds only the picture, and Blank, hiding or a disconnect remove vi
     await tv.receive({ ...first, revision: 6 });
     assert.equal(tv.visual.children.length, 0, reason);
     assert.equal(tv.picture.hidden, false);
+    await tv.pictureFrame(cameraFrame(7, first.visual));
+    assert.equal(
+      tv.visual.children.length,
+      0,
+      "camera cannot revive " + reason,
+    );
   }
 });
 
@@ -2408,6 +2554,114 @@ test("legacy pings overlap, reject untrusted colours and clear on Hide, replacem
   assert.equal(tv.pings.children.length, 0);
 });
 
+function timerSample(seq, seconds, remainingMs) {
+  return {
+    seq,
+    sampleId: "timer-" + seq,
+    point: [0.5, 0],
+    mark: { kind: "timer", seconds },
+    remainingMs,
+  };
+}
+
+test("a TV keeps the same countdown across camera paints without renewing its lease", async () => {
+  const tv = television(true);
+  await tv.pair();
+  const pointer = timerSample(1, 90, 1500);
+  await tv.pictureFrame({ ...picture, pointer });
+  assert.equal(tv.countdown.textContent, "1∶30");
+  // Detect even a clear/repaint in one task. The timer stays on screen
+  // throughout download, confirmation, and the later full-size repaint.
+  const hidden = [];
+  Object.defineProperty(tv.countdown, "hidden", {
+    set: (value) => hidden.push(value),
+    get: () => hidden.at(-1) ?? false,
+  });
+  tv.advance(350);
+  const camera = cameraFrame(5, { seq: 0, nowMs: 5350 });
+  await tv.calls.at(-1).respond({ ...camera, pointer });
+  await tv.calls.at(-1).respond(png);
+  tv.advance(200);
+  await tv.calls.at(-1).respond({ valid: true });
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.pointerSeq, 1);
+  await tv.pictureFrame({ ...camera, revision: 6, frame: "settled", pointer });
+  assert.ok(!hidden.includes(true));
+  tv.advance(951);
+  assert.equal(tv.countdown.hidden, true, "original heartbeat expired");
+  await tv.pictureFrame({ ...camera, revision: 7, frame: "late", pointer });
+  assert.equal(tv.countdown.hidden, true, "a replay cannot revive it");
+});
+
+test("a camera carries fresh timer heartbeats and removes withdrawn samples before paint", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, pointer: timerSample(1, 10, 600) });
+  tv.advance(500);
+  const next = {
+    ...cameraFrame(5, { seq: 0, nowMs: 5500 }),
+    pointer: timerSample(2, 9, 1400),
+  };
+  await tv.calls.at(-1).respond(png, 200, next);
+  tv.advance(350);
+  assert.equal(tv.countdown.textContent, "0∶09");
+  await tv.calls.at(-1).respond({ valid: true });
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.pointerSeq, 2);
+  await tv.calls.at(-1).respond({
+    ...cameraFrame(6, { seq: 0, nowMs: 5850 }),
+    pointer: { point: null, seq: 3 },
+  });
+  assert.equal(tv.countdown.hidden, true);
+});
+
+test("a monitor keeps a timer through skipped camera frames, then respects expiry and Blank", async () => {
+  const tv = television(true);
+  tv.stop();
+  const display = observeDisplay(tv.window, {
+    now: () => 5000 + tv.window.performance.now(),
+    read: async () => new Uint8Array([1]),
+    status() {},
+  });
+  const camera = (revision, pointer) => ({
+    ...cameraFrame(revision, {
+      seq: 0,
+      nowMs: 5000 + tv.window.performance.now(),
+    }),
+    pointer,
+  });
+  display.update({
+    ...picture,
+    nowMs: 5000,
+    pointer: timerSample(1, 30, 1700),
+  });
+  await setImmediate();
+  tv.advance(300);
+  const pending = Promise.withResolvers();
+  tv.decode.work = pending.promise;
+  display.update(camera(5, timerSample(1, 30, 1400)));
+  await setImmediate();
+  assert.equal(tv.countdown.textContent, "0∶30");
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(300);
+  const next = camera(6, timerSample(1, 30, 800));
+  display.update(next);
+  await setImmediate();
+  assert.equal(tv.countdown.hidden, false);
+  tv.advance(300);
+  pending.resolve();
+  await setImmediate();
+  assert.equal(tv.countdown.hidden, false);
+  tv.advance(501);
+  assert.equal(tv.countdown.hidden, true, "a shorter lease takes priority");
+  display.update(camera(7, timerSample(2, 29, 1500)));
+  await setImmediate();
+  assert.equal(tv.countdown.textContent, "0∶29");
+  display.update({ state: "blank", revision: 8 });
+  assert.equal(tv.countdown.hidden, true);
+  display.dispose();
+});
+
 test("pings, bounded ink and timers expire with the public picture", async () => {
   const tv = television(true);
   await tv.pair();
@@ -2631,6 +2885,71 @@ test("observer motion cuts directly if the preceding revision never finished dec
   tv.paint();
   assert.equal(tv.picture.children[0].src, "blob:3");
   assert.deepEqual(tv.draws, []);
+  display.dispose();
+});
+
+test("a monitor keeps the same portrait and weather through skipped camera frames", async () => {
+  const tv = television(true);
+  tv.stop();
+  const cards = [];
+  const display = observeDisplay(tv.window, {
+    status: () => {},
+    read: async (request, _, revision) => {
+      if (request.visualSeq) {
+        cards.push(revision);
+        return Uint8Array.from(Buffer.from(card.data, "base64")).buffer;
+      }
+      return new Uint8Array([1]).buffer;
+    },
+  });
+  const cue = { ...card, data: undefined, visualSeq: 1 };
+  const { visual } = withWeather(visualPacket(1, 5000, 5000, cue), 1, "mist");
+  display.update({ ...picture, nowMs: 5000, visual });
+  await setImmediate();
+  const [fog, portrait] = tv.visual.children;
+  assert.equal(portrait["data-effect"], "portrait");
+  const delayed = Promise.withResolvers();
+  tv.decode.work = delayed.promise;
+  display.update(cameraFrame(5, visual));
+  await setImmediate();
+  assert.equal(tv.visual.children[0], fog);
+  assert.equal(tv.visual.children[1], portrait);
+  tv.advance(300);
+  tv.decode.work = Promise.resolve();
+  display.update(cameraFrame(6, { ...visual, nowMs: 5300 }));
+  await setImmediate();
+  delayed.resolve();
+  await setImmediate();
+  assert.deepEqual(cards, [4]);
+  assert.equal(tv.picture.children[0].src, "blob:4");
+  assert.equal(tv.visual.children[0], fog);
+  assert.equal(tv.visual.children[1], portrait);
+  tv.advance(700);
+  assert.deepEqual(tv.visual.children, [fog]);
+  display.update({ state: "blank", revision: 7 });
+  assert.equal(tv.visual.children.length, 0);
+  display.dispose();
+});
+
+test("a monitor joining an offscreen highlight first draws it at the approved position for the remaining time", async () => {
+  const tv = television(true);
+  tv.stop();
+  const display = observeDisplay(tv.window, {
+    status: () => {},
+    read: async () => new Uint8Array([1]).buffer,
+  });
+  const { visual } = visualPacket(1, 5000);
+  display.update(
+    cameraFrame(5, { ...visual, cue: undefined, hiddenFocus: true }),
+  );
+  await setImmediate();
+  assert.equal(tv.visual.children.length, 0);
+  tv.advance(750);
+  display.update(cameraFrame(6, { ...visual, nowMs: 5750 }));
+  await setImmediate();
+  assert.equal(tv.visual.children[0].children[0].style.left, "25%");
+  tv.advance(250);
+  assert.equal(tv.visual.children.length, 0);
   display.dispose();
 });
 

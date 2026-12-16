@@ -482,7 +482,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
     };
-    let waiting = hub.confirm_update(sent, None);
+    let waiting = hub.confirm_update(sent, None, None);
     tokio::pin!(waiting);
     assert!(futures_util::poll!(&mut waiting).is_pending());
 

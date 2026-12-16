@@ -11,6 +11,8 @@ type Rect = [u32; 4];
 pub(crate) struct Geometry {
     content: [u8; 32],
     layers: Vec<Layer>,
+    // Host-only index. Receivers get only the active ring's public geometry.
+    pub(crate) highlights: super::HashMap<String, super::Arc<Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -26,6 +26,54 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     active = undefined;
   }
 
+  // A camera frame carries a fresh approval for the same occurrence.
+  // Apply withdrawals immediately but wait for the new picture before
+  // starting anything new or moving a projected highlight.
+  function retain(state) {
+    if (!active) return false;
+    const hidden = active.kind === "focus" && state?.hiddenFocus === true;
+    if (
+      state?.seq !== seq ||
+      (!hidden && state.cue?.kind !== active.kind) ||
+      state.startMs !== active.startMs ||
+      state.endMs !== active.originalEnd
+    ) {
+      clear();
+      return false;
+    }
+    // The host discloses no position for a feature outside the approved
+    // map view. Its occurrence and deadline are still live.
+    if (hidden && !active.hidden) {
+      active.hidden = true;
+      active.remove?.setCenter();
+      if (active.frame != null) window.cancelAnimationFrame(active.frame);
+    }
+    return true;
+  }
+
+  function project(state) {
+    const run = active;
+    if (
+      run?.kind !== "focus" ||
+      state?.seq !== seq ||
+      state.hiddenFocus === true
+    )
+      return;
+    const { cue } = state;
+    const mount = cue?.kind === "focus" && screenEffects.prepare(cue);
+    if (!mount) return clear();
+    const hidden = run.hidden;
+    run.hidden = false;
+    if (run.remove) {
+      run.remove.setCenter(cue.center);
+      if (hidden && !run.painted) run.drawn();
+    } else {
+      // A viewer can first join while a highlight is outside the viewport.
+      run.mount = mount;
+      run.schedule(run.offset);
+    }
+  }
+
   function receive(state, hostNow, offset, confirmed) {
     if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
     const { startMs, endMs, cue } = state;
@@ -36,10 +84,12 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     }
     clear();
     seq = state.seq;
-    const mount = confirmed && screenEffects.prepare(cue);
+    if (!confirmed) return;
+    const hidden = !weather && !cue && state.hiddenFocus === true;
+    const mount = screenEffects.prepare(cue);
     const sustained = weather && endMs === undefined;
     if (
-      !mount ||
+      (!mount && !hidden) ||
       !Number.isSafeInteger(startMs) ||
       startMs < 0 ||
       startMs - hostNow > 1000 ||
@@ -54,7 +104,13 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     // A monitor can join weather already confirmed by the TV. Only the
     // receiver is subject to the five-second first-paint requirement.
     const run = {
+      kind: hidden ? "focus" : cue.kind,
+      hidden,
+      startMs,
+      originalEnd: endMs,
       endMs: sustained ? (observer ? Infinity : startMs + 5000) : endMs,
+      mount,
+      drawn,
       schedule,
     };
     active = run;
@@ -64,7 +120,8 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
     function draw() {
       if (active !== run || run.remove) return;
       if (expired()) return clear();
-      run.remove = mount(container, undefined, {
+      if (run.hidden) return;
+      run.remove = run.mount(container, undefined, {
         weather,
         elapsed: () => Math.max(0, now() - startMs),
         current: () => active === run && !expired(),
@@ -108,6 +165,8 @@ function createVisualSlot(window, container, pictureReady, weather, observer) {
 
   return {
     receive,
+    retain,
+    project,
     clear,
     reset() {
       clear();
@@ -161,8 +220,18 @@ function createWeatherSlots(window, container, pictureReady, observer) {
     for (const slot of slots.values()) slot.clear();
     slots.clear();
   }
+  function retain(layers) {
+    for (const [id, slot] of slots) {
+      if (!slot.retain(layers.find((l) => l.seq === id))) slots.delete(id);
+    }
+    return slots.size > 0;
+  }
   return {
     clear,
+    retain(state) {
+      const current = Number.isSafeInteger(state?.seq) && state.seq >= seq;
+      return retain(current ? weatherSnapshot(state) : []);
+    },
     reset() {
       clear();
       seq = 0;
@@ -171,12 +240,7 @@ function createWeatherSlots(window, container, pictureReady, observer) {
     receive(state, hostNow, offset, confirmed) {
       if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
       const layers = weatherSnapshot(state);
-      for (const [id, slot] of slots) {
-        if (!layers.some((l) => l.seq === id)) {
-          slot.clear();
-          slots.delete(id);
-        }
-      }
+      retain(layers);
       for (const layer of layers) {
         // Retained layers only take clock corrections. After a local clear
         // even a newer snapshot must never re-create an older occurrence.
@@ -244,6 +308,11 @@ export function createVisualCues(
   return {
     clear,
     clearForeground: timed.clear,
+    project: timed.project,
+    retain(state) {
+      const foreground = timed.retain(state);
+      return weather.retain(state?.weather) || foreground;
+    },
     reset() {
       timed.reset();
       weather.reset();

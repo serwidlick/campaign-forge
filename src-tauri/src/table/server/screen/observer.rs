@@ -34,6 +34,7 @@ pub(super) struct Output {
     assets: Option<AssetCheck>,
     source_revision: u64,
     advanced_at: u64,
+    keep_visuals: bool,
     // Last successful TV validation. Observation can reuse this for
     // metadata while the receiver's own permission check is current.
     pub(super) checked_version: Option<u64>,
@@ -48,13 +49,15 @@ impl Default for Output {
             assets: None,
             source_revision: 0,
             advanced_at: 0,
+            keep_visuals: false,
             checked_version: None,
         }
     }
 }
 
 impl Output {
-    pub(super) fn advance(&mut self) {
+    pub(super) fn advance(&mut self, keep_visuals: bool) {
+        self.keep_visuals = keep_visuals;
         self.advanced_at = playback::clock();
         self.source_changed();
     }
@@ -118,7 +121,12 @@ impl Session {
         match &self.item {
             None => json!({"state":"blank","revision":revision}),
             Some(item) if item.picture.is_some() => {
-                json!({"state":"present","revision":revision,"frame":self.frame_key})
+                let mut frame =
+                    json!({"state":"present","revision":revision,"frame":self.frame_key});
+                if self.output.keep_visuals && self.visual.supported {
+                    frame["keepVisuals"] = json!(true);
+                }
+                frame
             }
             Some(item) => json!({
                 "state":"present", "revision":revision, "title":item.title,

@@ -23,10 +23,37 @@ type Activation = {
   seen: ScreenStatus;
   origin?: Scene;
   link?: ToolLink;
+  rotated?: ToolLink;
   resume?: { point?: [number, number] | null };
   expires: number;
   renewing?: boolean;
 };
+
+// A Now playing map can move on all screens while its timer addresses one.
+// Only a redraw that covers the entire original tool audience can renew it.
+function followsRedraw(entry: Activation, destination?: number) {
+  if (entry.source === "edit") return destination === undefined;
+  return (
+    entry.tool.kind === "timer" &&
+    destination !== undefined &&
+    (destination === 0 || destination === entry.seen.target)
+  );
+}
+
+// Now playing changes only the camera, unless the GM follows a map link.
+function sameMaps(before: Scene, after: Scene) {
+  return (
+    before.items.length === after.items.length &&
+    before.items.every((item, i) => {
+      const next = after.items[i]!;
+      return (
+        item.id === next.id &&
+        item.kind === next.kind &&
+        item.sourceId === next.sourceId
+      );
+    })
+  );
+}
 
 function sameShow(a: ScreenStatus, b: ScreenStatus) {
   return (
@@ -99,11 +126,49 @@ export function createLiveTools({ state, send }: ScreenSession) {
     state.setState({ activeTool: undefined });
   }
 
+  // Keep the grant private to the activation that requested the move. Stop,
+  // expiry or a changed audience can win while the host waits for paint.
+  function timerForUpdate(before: Scene, after: Scene, destination?: number) {
+    const entry = current;
+    if (
+      !entry?.seen.markOwnership ||
+      entry.tool.kind !== "timer" ||
+      !entry.link ||
+      Math.min(entry.tool.until, entry.expires) <= performance.now() ||
+      !followsRedraw(entry, destination) ||
+      !before.items.some((item) => item.kind === "map") ||
+      !sameMaps(before, after)
+    )
+      return;
+    const { target = 1, proof } = entry.link;
+    return {
+      request: { target, proof },
+      receive(reply: ScreenStatus, proof: string) {
+        const seen = commandStatus(reply, target);
+        if (!seen) return;
+        const link = {
+          epoch: seen.epoch,
+          target,
+          revision: seen.revision,
+          proof,
+        };
+        entry.rotated = link;
+        return () => {
+          if (entry.rotated === link) {
+            entry.rotated = undefined;
+            release(link);
+          }
+        };
+      },
+    };
+  }
+
   function fail(entry: Activation, err: unknown) {
     if (entry !== current) return;
-    // A sample can cross this editor's own new picture on its way to
-    // the TV. The update reply either rebinds it or stops the edit.
-    if (entry.source === "edit" && state.getState().busy === "updateLive")
+    // A sample can cross our own redraw on its way to the TV. Wait for
+    // the update reply to rebind the tool or stop the edit.
+    const { busy, liveEdit } = state.getState();
+    if (busy === "updateLive" && followsRedraw(entry, liveEdit?.destination))
       return;
     stopTool();
     state.setState({
@@ -127,15 +192,15 @@ export function createLiveTools({ state, send }: ScreenSession) {
       });
       return;
     }
-    if (!entry.link) return;
     if (entry.tool.kind === "timer") {
       const seconds = Math.ceil((entry.tool.until - now) / 1000);
       if (seconds <= 0) return stopTool();
       const { activeTool } = state.getState();
       if (activeTool && seconds !== activeTool.seconds)
         state.setState({ activeTool: { ...activeTool, seconds } });
-      pointer.move([0.5, 0], { kind: "timer", seconds });
+      if (entry.link) pointer.move([0.5, 0], { kind: "timer", seconds });
     } else if (
+      entry.link &&
       entry.seen.markOwnership &&
       !entry.renewing &&
       entry.expires - now < 1600
@@ -168,6 +233,8 @@ export function createLiveTools({ state, send }: ScreenSession) {
       if (acquiring) await acquiring;
       if (releasing) await releasing;
       if (current !== entry) return;
+      if (entry.tool.kind === "timer" && entry.tool.until <= performance.now())
+        return stopTool();
       const { epoch, revision, target } = entry.seen;
       const reply = await send({
         action: "beginTool",
@@ -274,6 +341,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
       !seen ||
       uncertain ||
       seen.display !== "showing" ||
+      (entry.seen.markOwnership && !seen.markOwnership) ||
       liveRestriction(seen) ||
       (editing && (!liveEdit || liveEdit.origin !== entry.origin)) ||
       !sameShow(entry.seen, seen) ||
@@ -282,9 +350,13 @@ export function createLiveTools({ state, send }: ScreenSession) {
       return stopTool();
     if (!sameRevision(entry.seen, seen)) {
       if (
-        !editing ||
         !liveEdit ||
-        previous.liveEdit?.proof === liveEdit.proof ||
+        previous.busy !== "updateLive" ||
+        previous.liveEdit?.origin !== liveEdit.origin ||
+        previous.liveEdit.proof === liveEdit.proof ||
+        !followsRedraw(entry, liveEdit.destination) ||
+        (!editing &&
+          !sameMaps(previous.liveEdit.confirmed, liveEdit.confirmed)) ||
         (entry.tool.kind !== "pointer" && entry.tool.kind !== "timer")
       )
         return stopTool();
@@ -294,6 +366,18 @@ export function createLiveTools({ state, send }: ScreenSession) {
           (!entry.link && !entry.resume)
         )
           return stopTool();
+        if (entry.rotated) {
+          const link = entry.rotated;
+          if (link.epoch !== seen.epoch || link.revision !== seen.revision)
+            return stopTool();
+          entry.rotated = undefined;
+          entry.seen = seen;
+          entry.link = link;
+          pointer.cancel();
+          pointer.bind(link, true, toolColor, true);
+          tick();
+          return;
+        }
         // The host retired the old grant with this picture. A second paint
         // can arrive before the first renewal. Keep only the latest approved
         // revision, the original expiry and the last stationary cursor.
@@ -322,6 +406,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
   });
 
   return {
+    timerForUpdate,
     toolFeedback,
     point(...args: Parameters<typeof pointer.move>) {
       if (current?.resume && current.tool.kind === "pointer")

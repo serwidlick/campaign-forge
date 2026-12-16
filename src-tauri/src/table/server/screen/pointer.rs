@@ -40,12 +40,32 @@ pub(super) enum Sample {
 #[derive(Clone)]
 struct Grant {
     activation: Option<String>, // Older senders only have an Edit live proof.
-    binding: String,
+    // During a camera paint the old timer can still be displayed, but
+    // neither picture accepts input until the new binding is confirmed.
+    binding: Option<String>,
     group_revision: Option<u64>,
     dimensions: Option<[u32; 2]>,
     tool: Tool,
     last_sample: u64,
     expires: Instant,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct CameraTimer {
+    target: usize,
+    proof: String,
+}
+
+impl CameraTimer {
+    // A group pan can include a private timer on just one TV. Never widen
+    // the timer audience or take a subset of a group grant.
+    fn audience<'a>(&self, moving: &'a [usize]) -> Option<&'a [usize]> {
+        if self.target == 0 {
+            return Some(moving);
+        }
+        let i = moving.iter().find(|&&i| i + 1 == self.target)?;
+        Some(std::slice::from_ref(i))
+    }
 }
 
 /// Only pass a literal RGB colour to the display, never a CSS expression.
@@ -182,6 +202,18 @@ impl Pointer {
 }
 
 impl Displays {
+    pub(super) fn restore_timer(&mut self, kept: Vec<(usize, Pointer)>) {
+        let revision = self.group_revision();
+        for (i, mut pointer) in kept {
+            if let Some(grant) = &mut pointer.grant
+                && grant.group_revision.is_some()
+            {
+                grant.group_revision = Some(revision);
+            }
+            self.slots[i].pointer = pointer;
+        }
+    }
+
     fn tool_targets(&self, slots: &[usize], tool: Tool) -> Result<(), String> {
         let mut show = None;
         for &i in slots {
@@ -230,7 +262,7 @@ impl Displays {
             let s = &mut self.slots[i];
             s.pointer.grant = Some(Grant {
                 activation: Some(id.clone()),
-                binding: binding.clone(),
+                binding: Some(binding.clone()),
                 group_revision,
                 dimensions: s.dimensions,
                 tool,
@@ -251,7 +283,7 @@ impl Displays {
                 || (grant.tool != Tool::Pointer && !s.table_marks)
                 || s.background
                 || s.playback.switching()
-                || s.ack != Some(s.revision)
+                || (grant.binding.is_some() && s.ack != Some(s.revision))
         };
         let group = self
             .slots
@@ -278,6 +310,77 @@ impl Displays {
 }
 
 impl ScreenHub {
+    // Keep only this GM's exact timer on a camera-only revision. The
+    // original sample and ownership deadlines continue through the paint.
+    pub(super) fn carry_timer(
+        &self,
+        displays: &Displays,
+        moving: &[usize],
+        owner: Option<&Controller>,
+        cmd: &Command,
+        item: &Presentation,
+    ) -> Option<Vec<(usize, Pointer)>> {
+        let timer = cmd.timer.as_ref()?;
+        if cmd.target != Some(0) && (timer.target == 0 || displays.splits_show(*moving.first()?)) {
+            return None;
+        }
+        let slots = timer.audience(moving)?;
+        let (old, binding) = self
+            .confirmed_picture(displays, slots, timer.target, owner)
+            .ok()?;
+        if !old.camera_only(item.picture.as_deref()?) {
+            return None;
+        }
+        let mut kept = Vec::with_capacity(slots.len());
+        for &i in slots {
+            let mut pointer = displays.slots[i].pointer.clone();
+            let grant = pointer.grant.as_mut()?;
+            if grant.tool != Tool::Timer
+                || grant.activation.as_ref() != Some(&timer.proof)
+                || grant.binding.as_ref() != Some(&binding)
+            {
+                return None;
+            }
+            grant.binding = None;
+            kept.push((i, pointer));
+        }
+        Some(kept)
+    }
+
+    // Called after every moving TV has painted. A competing Show, release,
+    // expired grant or lost group must never result in a new activation.
+    pub(super) fn confirm_timer(
+        &self,
+        displays: &mut Displays,
+        moving: &[usize],
+        owner: Option<&Controller>,
+        timer: &CameraTimer,
+    ) -> Option<String> {
+        let slots = timer.audience(moving)?;
+        if !slots.iter().all(|&i| {
+            displays.slots[i]
+                .pointer
+                .grant
+                .as_ref()
+                .is_some_and(|grant| {
+                    grant.binding.is_none() && grant.activation.as_ref() == Some(&timer.proof)
+                })
+        }) {
+            return None;
+        }
+        let (_, binding) = self
+            .confirmed_picture(displays, slots, timer.target, owner)
+            .ok()?;
+        let proof = Uuid::new_v4().to_string();
+        for &i in slots {
+            let grant = displays.slots[i].pointer.grant.as_mut()?;
+            grant.binding = Some(binding.clone());
+            grant.activation = Some(proof.clone());
+            grant.last_sample = 0;
+        }
+        Some(proof)
+    }
+
     pub(super) fn update_pointer(
         &self,
         state: &AppState,
@@ -347,7 +450,9 @@ impl ScreenHub {
                 let grant = displays.slots[i].pointer.grant.as_ref();
                 if let Some(sample) = &cmd.sample {
                     let grant = grant.ok_or(STALE)?;
-                    if grant.binding != binding || grant.activation.as_deref() != Some(proof) {
+                    if grant.binding.as_ref() != Some(&binding)
+                        || grant.activation.as_deref() != Some(proof)
+                    {
                         return Err(STALE.into());
                     }
                     if let Sample::Send { seq, id } = sample
@@ -359,8 +464,9 @@ impl ScreenHub {
                         return Err(STALE.into());
                     }
                 } else if proof != binding
-                    || grant
-                        .is_some_and(|grant| grant.activation.is_some() || grant.binding != binding)
+                    || grant.is_some_and(|grant| {
+                        grant.activation.is_some() || grant.binding.as_ref() != Some(&binding)
+                    })
                 {
                     // An older Edit client may only update its own live proof.
                     return Err(STALE.into());
@@ -387,7 +493,7 @@ impl ScreenHub {
                     None => {
                         s.pointer.grant = cmd.point.map(|_| Grant {
                             activation: None,
-                            binding: binding.clone(),
+                            binding: Some(binding.clone()),
                             group_revision,
                             dimensions: s.dimensions,
                             tool,
@@ -445,7 +551,11 @@ impl Session {
         pointer.seq += 1;
         pointer.sample_id = sample_id;
         pointer.point = point;
-        pointer.expires = point.map(|_| now + LIFETIME);
+        let lifetime = match &mark {
+            Some(Mark::Timer { seconds }) => LIFETIME.min(Duration::from_secs(u64::from(*seconds))),
+            _ => LIFETIME,
+        };
+        pointer.expires = point.map(|_| now + lifetime);
         pointer.color = point.and(color);
         pointer.mark = mark;
         if let (Some(Mark::Ping {}), Some(point), Some(expires)) =
@@ -506,5 +616,107 @@ impl Session {
         reply["state"] = json!("pointer");
         reply["revision"] = json!(self.revision);
         Some(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::server::screen::tests::picture_fixture;
+
+    #[test]
+    fn camera_timer_keeps_the_original_group_and_expiry_until_the_last_paint() {
+        let now = Instant::now();
+        let hub = ScreenHub {
+            epoch: "host".into(),
+            campaign: Default::default(),
+            source_edits: Mutex::new(()),
+            displays: Mutex::new(Displays::new(now)),
+        };
+        let map = |x: f64| {
+            let mut item = picture_fixture();
+            let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+            picture.scene.items.push(
+                serde_json::from_value(json!({
+                    "id":"layer","kind":"map","sourceId":"coast","fit":"contain",
+                    "rect":[0,0,1,1],"view":{"center":[x,0.5],"zoom":2}
+                }))
+                .unwrap(),
+            );
+            item
+        };
+        let mut displays = Displays::new(now);
+        let both = &[0, 1];
+        for s in &mut displays.slots[..2] {
+            s.phase = Phase::Connected;
+            s.present(&map(0.5), false, now);
+            s.dimensions = Some([1280, 720]);
+            s.table_marks = true;
+            s.ack = Some(s.revision);
+        }
+        let grant = serde_json::from_value(json!({"action":"beginTool","target":0,"tool":"timer"}))
+            .unwrap();
+        let (_, binding) = hub.confirmed_picture(&displays, both, 0, None).unwrap();
+        let proof = displays.begin_tool(both, &grant, binding, now).unwrap();
+        for s in &mut displays.slots[..2] {
+            s.apply_mark(
+                Some([0.5, 0.]),
+                Some(Mark::Timer { seconds: 30 }),
+                None,
+                Some("sample".into()),
+                now,
+            );
+        }
+        let next = map(0.6);
+        let update = |target, proof: &str| {
+            serde_json::from_value(json!({
+                "action":"updateLive","target":0,"timer":{"target":target,"proof":proof}
+            }))
+            .unwrap()
+        };
+        for invalid in [update(1, &proof), update(0, "stale")] {
+            assert!(
+                hub.carry_timer(&displays, both, None, &invalid, &next)
+                    .is_none()
+            );
+        }
+        let cmd = update(0, &proof);
+        let timer = cmd.timer.as_ref().unwrap();
+        let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
+        for s in &mut displays.slots[..2] {
+            s.present(&next, true, now);
+        }
+        displays.restore_timer(kept);
+        let later = now + Duration::from_millis(750);
+        displays.slots[0].ack = Some(displays.slots[0].revision);
+        displays.expire_tools(later);
+        assert!(
+            hub.confirm_timer(&mut displays, both, None, timer)
+                .is_none()
+        );
+        for s in &displays.slots[..2] {
+            let sample = s.pointer.json_at(later);
+            assert_eq!(sample["sampleId"], "sample");
+            assert_eq!(sample["remainingMs"], 1250);
+            assert!(s.pointer.grant.as_ref().unwrap().binding.is_none());
+        }
+        displays.slots[1].ack = Some(displays.slots[1].revision);
+        let fresh = hub.confirm_timer(&mut displays, both, None, timer).unwrap();
+        assert_ne!(fresh, proof);
+        assert!(
+            hub.confirm_timer(&mut displays, both, None, timer)
+                .is_none()
+        );
+        let (_, binding) = hub.confirmed_picture(&displays, both, 0, None).unwrap();
+        for s in &displays.slots[..2] {
+            let grant = s.pointer.grant.as_ref().unwrap();
+            assert_eq!(grant.activation.as_ref(), Some(&fresh));
+            assert_eq!(grant.binding.as_ref(), Some(&binding));
+            assert_eq!(grant.expires, now + LIFETIME);
+        }
+        displays.expire_tools(now + LIFETIME);
+        for s in &displays.slots[..2] {
+            assert!(s.pointer.grant.is_none() && s.pointer.mark.is_none());
+        }
     }
 }

@@ -881,7 +881,10 @@ async fn segment<R: tauri::Runtime>(
 fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
     if let Some(bytes) = png {
         let data = frame.to_string();
+        // A camera frame can now carry a title. Fetch exposes header
+        // bytes as Latin-1, so send Unicode text in the UTF-8 JSON body.
         if data.len() <= 1024
+            && data.is_ascii()
             && let Ok(value) = HeaderValue::from_str(&data)
         {
             let mut response = png_response(bytes);
@@ -890,4 +893,12 @@ fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
         }
     }
     private(frame)
+}
+
+#[test]
+fn camera_frames_with_unicode_cues_use_the_json_body() {
+    let frame = json!({"keepVisuals":true,"visual":{"cue":{"text":"Été à l’aube"}}});
+    let response = poll_response(frame, Some(Bytes::new()));
+    assert!(!response.headers().contains_key("x-screen-frame"));
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
 }

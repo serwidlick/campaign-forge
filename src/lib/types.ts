@@ -610,7 +610,14 @@ export type ScreenRequest = { target?: number } & (
           mark?: TableMark;
           color?: string;
         }
-      | { action: "updateLive"; scene: Scene; proof: string; moving?: boolean }
+      | {
+          action: "updateLive";
+          scene: Scene;
+          proof: string;
+          moving?: boolean;
+          /** A timer can address just one TV while the map moves on all. */
+          timer?: { target: number; proof: string };
+        }
     ))
 );
 

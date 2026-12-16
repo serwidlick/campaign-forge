@@ -25,7 +25,7 @@ import { field } from "./scene-style";
 
 type Controller = ReturnType<typeof createScreenController>;
 const toolButton =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded text-xs font-medium text-ink-200 hover:bg-ink-700 focus-visible:outline-ember-400 aria-pressed:bg-ember-500/20 aria-pressed:text-ember-300";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded text-xs font-medium text-ink-200 enabled:hover:bg-ink-700 disabled:opacity-40 focus-visible:outline-ember-400 aria-pressed:bg-ember-500/20 aria-pressed:text-ember-300";
 
 // Use the top layer so the footer's scroll area cannot clip either menu.
 function ToolMenu({
@@ -209,11 +209,13 @@ export function LiveTools({
   label,
   marks = true,
   monitorTarget,
+  disableDrawing = false,
 }: {
   controller: Controller;
   label: string;
   marks?: boolean;
   monitorTarget?: number;
+  disableDrawing?: boolean;
 }) {
   const source = monitorTarget === undefined ? "edit" : "monitor";
   const active = useStore(controller.state, (s) =>
@@ -278,6 +280,7 @@ export function LiveTools({
           className={toolButton + " w-8 @min-[65rem]:w-20"}
           aria-pressed={tool?.kind === "pointer"}
           aria-label="Show pointer"
+          disabled={disableDrawing}
           title={"Show your pointer over the scene on " + label}
           onClick={() =>
             choose(tool?.kind === "pointer" ? undefined : { kind: "pointer" })
@@ -304,6 +307,7 @@ export function LiveTools({
                   key={kind}
                   type="button"
                   aria-label={active ? stop : label}
+                  disabled={disableDrawing}
                   aria-pressed={active}
                   title={
                     active

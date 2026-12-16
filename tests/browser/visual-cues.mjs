@@ -489,6 +489,130 @@ async function mediaUnderWeather(pages, action, weather) {
   }
 }
 
+// A single-screen timer must remain visible throughout a group redraw.
+// Checking only after updateLive would miss a gap while the GM renews it.
+async function watchMapTimer(page, displays) {
+  const tools = page.getByLabel("Live table tools");
+  await tools.getByRole("button", { name: "Timer", exact: true }).click();
+  await page.getByRole("button", { name: "30 sec" }).click();
+  const timers = displays.map((display) => display.locator("#countdown"));
+  await Promise.all(
+    timers.map(async (timer, index) => {
+      const expected = index !== 1; // Screen 1, Screen 2, preview of Screen 1.
+      await timer.waitFor({ state: expected ? "visible" : "hidden" });
+      await timer.evaluate((node, expected) => {
+        let frames = 0,
+          missed = 0,
+          request;
+        const visible = (element) =>
+          element.checkVisibility({ visibilityProperty: true });
+        const sample = () => {
+          frames++;
+          const showing =
+            visible(node) &&
+            (!window.frameElement || visible(window.frameElement));
+          if (showing !== expected || (expected && !node.textContent)) missed++;
+          request = requestAnimationFrame(sample);
+        };
+        request = requestAnimationFrame(sample);
+        window.finishMapTimer = () => {
+          cancelAnimationFrame(request);
+          return { frames, missed };
+        };
+      }, expected);
+    }),
+  );
+  return async () => {
+    for (const [i, timer] of timers.entries()) {
+      const { frames, missed } = await timer.evaluate(() =>
+        window.finishMapTimer(),
+      );
+      const name = ["Screen 1", "Screen 2", "GM preview"][i];
+      assert.ok(frames > 0, `Expected sampled frames on ${name}`);
+      assert.equal(
+        missed,
+        0,
+        `Incorrect timer visibility on ${name} during drag or zoom`,
+      );
+    }
+    await tools.getByRole("button", { name: "Stop timer" }).click();
+    await Promise.all(
+      timers.map((timer) => timer.waitFor({ state: "hidden" })),
+    );
+  };
+}
+
+// Keep the actual layers and decoders. Replaying the same cue after the
+// camera moves would look correct in a screenshot but restart its effects.
+async function checkCuesWhileMoving(pages, monitor, action, bell) {
+  const { page, frame } = monitor;
+  await monitor.open();
+  const displays = [...pages, frame];
+  const stopTimer = await watchMapTimer(page, displays);
+  const { current } = await action(bell.id, [1, 2], { visualOnly: true });
+  const layers = await Promise.all(
+    displays.flatMap((display) =>
+      ["waves", "edge"].map((kind) =>
+        display.locator(`#visual [data-effect="${kind}"]`).elementHandle(),
+      ),
+    ),
+  );
+  const counts = await onScreens(pages, () => {
+    const count = window.sounds.size;
+    const voices = [...window.sounds].filter((el) => el.src && !el.paused);
+    const start = voices.map((el) => el.currentTime);
+    window.sameSounds = () =>
+      window.sounds.size === count &&
+      voices.every((el, i) => !el.paused && el.currentTime > start[i]);
+    return voices.length;
+  });
+  assert.deepEqual(counts, [2, 0]);
+  const after = await monitor.moveMap(pages);
+  await stopTimer();
+  for (const [index, before] of current.entries()) {
+    const screen = after[index];
+    assert.equal(screen.presentationId, before.presentationId);
+    assert.equal(screen.visualSeq, before.visualSeq);
+    assert.equal(screen.weatherSeq, before.weatherSeq);
+    assert.equal(screen.playback.seq, before.playback.seq);
+    assert.equal(screen.visualCue?.requestId, before.visualCue.requestId);
+    assert.ok(screen.visualCue.painted);
+    assert.ok(screen.visualCue.remainingMs < before.visualCue.remainingMs);
+    assert.deepEqual(screen.weatherCues, before.weatherCues);
+  }
+  for (const layer of layers)
+    assert.ok(
+      await layer.isVisible(),
+      "Original layer still visible after camera move",
+    );
+  assert.deepEqual(
+    await onScreens(pages, () => window.sameSounds()),
+    [true, true],
+    "Only the original linked sound and soundtrack kept advancing",
+  );
+  await page
+    .getByRole("button", { name: "Clear visual on Screen 1 and 2" })
+    .click();
+  for (const display of displays) {
+    await display
+      .locator('#visual [data-effect="edge"]')
+      .waitFor({ state: "detached" });
+    assert.equal(
+      await display.locator('#visual [data-effect="waves"]').count(),
+      1,
+    );
+  }
+  await page
+    .getByRole("button", { name: "Turn off Surf on Screen 1 and 2" })
+    .click();
+  for (const display of displays)
+    await display.locator("#visual > span").waitFor({ state: "detached" });
+  await page.close();
+  console.log(
+    "Now playing kept the timed bell, held waves, linked sound and Screen 1 countdown through a drag and zoom.",
+  );
+}
+
 export async function checkLinkedVisuals(pages, scene, client, recording) {
   const { gm, send, receipt, status, control } = client;
   const [speaker, silent] = pages;
@@ -613,8 +737,9 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
       ),
     );
   }
-  await action(undefined, [1, 2], { weather: true, stop: waves.id });
+  await checkCuesWhileMoving(pages, client.monitor, action, bell);
   await speaker.waitForFunction(hasSounds, 1);
+  assert.ok(await silent.evaluate(hasSounds, 0));
   // The timed layer ends the 31-second recording after 1.8 seconds.
   const previous = (await status(0)).screens.map((s) => s.playback.seq);
   const strike = await action(thunder.id, [1, 2], {

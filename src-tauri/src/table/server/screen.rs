@@ -97,6 +97,7 @@ pub struct Command {
     color: Option<pointer::Color>,
     mark: Option<pointer::Mark>,
     tool: Option<pointer::Tool>,
+    timer: Option<pointer::CameraTimer>,
     sample: Option<pointer::Sample>,
     page: Option<u32>,
 }
@@ -385,8 +386,16 @@ impl Session {
     }
 
     fn advance(&mut self) {
-        self.output.advance();
-        self.update_visual(|s| s.visual.advance_picture());
+        self.advance_frame(None);
+    }
+
+    fn advance_frame(&mut self, camera: Option<&share::scene::Geometry>) {
+        self.output.advance(camera.is_some());
+        if let Some(geometry) = camera {
+            self.visual.move_camera(geometry);
+        } else {
+            self.update_visual(|s| s.visual.advance_picture());
+        }
         self.revision += 1;
         self.revealing = false;
         self.source_confirmed = false;
@@ -410,10 +419,10 @@ impl Session {
 
     fn clear(&mut self) {
         self.playback.clear();
-        self.clear_picture();
+        self.reset_picture(None);
     }
 
-    fn clear_picture(&mut self) {
+    fn reset_picture(&mut self, camera: Option<&share::scene::Geometry>) {
         // Cancelling an uncommitted Show only advances the command
         // revision. A real clear or replacement also stops the sound.
         self.sound_test.reset();
@@ -423,7 +432,7 @@ impl Session {
         self.render_due = None;
         self.page = 1;
         self.pages = 1;
-        self.advance();
+        self.advance_frame(camera);
     }
 
     fn retire(&mut self, reason: &'static str) {
@@ -939,6 +948,11 @@ impl ScreenHub {
                 return Ok(displays.status(&self.epoch, target));
             }
             let mut item = item;
+            let timer = if updating && cmd.timer.is_some() {
+                self.carry_timer(displays, &slots, owner.as_ref(), &cmd, &item)
+            } else {
+                None
+            };
             for i in slots {
                 if !updating {
                     displays.slots[i].playback.clear();
@@ -956,6 +970,9 @@ impl ScreenHub {
                 displays.slots[i].present(&item, updating, now);
                 displays.slots[i].fade = fade;
             }
+            if let Some(timer) = timer {
+                displays.restore_timer(timer);
+            }
             Ok(displays.status(&self.epoch, target))
         })
     }
@@ -969,6 +986,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
 ) -> Result<Status, String> {
     let received = Instant::now();
     let update = matches!(cmd.action, Action::UpdateLive);
+    let timer = cmd.timer.clone();
     let worker = hub.clone();
     let caller = owner.clone();
     let runtime = app.clone();
@@ -980,7 +998,9 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     if !update {
         return Ok(status);
     }
-    let confirmed = hub.confirm_update(status, owner.as_ref()).await?;
+    let confirmed = hub
+        .confirm_update(status, owner.as_ref(), timer.as_ref())
+        .await?;
     // A remote GM may have been revoked while awaiting the TV receipts.
     // Recheck before returning any new private status or continuation proof.
     if let Some(owner) = owner {
