@@ -67,51 +67,71 @@ function weatherTint(color, alpha) {
 }
 
 function visualWaves(element, { color }) {
-  // Three sheets of water wash up from the bottom edge one after another
-  // and drain back. Each has a foam line along its uneven front.
+  // Three sloshes, from the left, the right and the left again. Each is a fan
+  // of white water heaved in from the edge, with drops flying off its strands.
   Object.assign(element.style, {
     position: "absolute",
     overflow: "hidden",
   });
   const doc = element.ownerDocument;
   const ns = "http://www.w3.org/2000/svg";
-  const sheets = [
-    [
-      0,
-      88,
-      "M0 9C14 1 30 0 41 7C46 10 49 10 54 6C70 -1 88 0 97 8C101 11 105 10 110 7C125 0 146 1 160 8",
-    ],
-    [
-      26,
-      104,
-      "M0 5C10 0 22 1 30 7C34 10 38 9 43 5C60 -1 74 2 82 8C87 11 91 9 96 6C112 0 124 1 133 7C140 11 150 8 160 4",
-    ],
-    [
-      54,
-      120,
-      "M0 8C18 0 36 2 47 8C52 11 57 8 63 5C82 0 96 1 106 8C111 11 116 9 121 6C134 0 150 2 160 8",
-    ],
-  ].map(([top, alpha, front]) => {
+  // Repeatable scatter, so every display draws the same slosh.
+  const scatter = (n) => {
+    const x = Math.sin(n * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const sloshes = [0, 1, 2].map((slosh) => {
+    const right = slosh === 1;
+    const at = (x, y) => `${(right ? 160 - x : x).toFixed(1)} ${y.toFixed(1)}`;
+    // A strand leaves the edge, curves over and ends in a point.
+    const strands = (count, width, reach, salt) =>
+      Array.from({ length: count }, (_, i) => {
+        const n = slosh * 500 + salt + i * 4;
+        const lean = (i + scatter(n)) / count;
+        const far = reach * (0.45 + 0.55 * scatter(n + 1));
+        const wide = width * (0.4 + scatter(n + 2));
+        const foot = 92 - 46 * lean;
+        const x = far * (1 - 0.35 * lean);
+        const y = foot + 14 - far * (0.1 + 0.75 * lean);
+        const bend = foot - far * (0.25 + 0.6 * lean);
+        return (
+          `M${at(-8, foot - wide)}Q${at(x * 0.55, bend - wide)} ${at(x, y)}` +
+          `Q${at(x * 0.5, bend + wide)} ${at(-8, foot + wide)}Z`
+        );
+      }).join("");
+    const drops = Array.from({ length: 110 }, (_, i) => {
+      const n = slosh * 500 + 300 + i * 4;
+      const far = 25 + 75 * scatter(n);
+      const lean = scatter(n + 1);
+      const r = 0.25 + 1.1 * scatter(n + 2) ** 4;
+      const x = far * (1.05 - 0.4 * lean);
+      const y = 90 - 40 * lean - far * (0.05 + 0.6 * lean);
+      return (
+        `M${at(x - r, y)}a${r} ${r} 0 1 0 ${right ? -2 * r : 2 * r} 0` +
+        `a${r} ${r} 0 1 0 ${right ? 2 * r : -2 * r} 0`
+      );
+    }).join("");
     const sheet = doc.createElementNS(ns, "svg");
-    sheet.setAttribute("viewBox", "0 0 160 90");
-    sheet.setAttribute("preserveAspectRatio", "none");
+    sheet.setAttribute("viewBox", "0 0 160 100");
+    sheet.setAttribute(
+      "preserveAspectRatio",
+      right ? "xMaxYMax meet" : "xMinYMax meet",
+    );
     Object.assign(sheet.style, {
       position: "absolute",
-      top: top + "%",
-      left: "0",
+      inset: "0",
       width: "100%",
       height: "100%",
+      transformOrigin: right ? "100% 75%" : "0% 75%",
     });
-    for (const [d, fill, stroke, weight] of [
-      [front + "V90H0Z", weatherTint(color, alpha), "none", 0],
-      [front, "none", "#f4fbff66", 3.4],
-      [front, "none", "#f4fbffe6", 1.3],
+    for (const [d, fill] of [
+      [strands(12, 8, 66, 0), weatherTint(color, 70)],
+      [strands(15, 4, 76, 100), "#f4fbff8c"],
+      [drops, "#f4fbffcc"],
     ]) {
       const water = doc.createElementNS(ns, "path");
       water.setAttribute("d", d);
       water.setAttribute("fill", fill);
-      water.setAttribute("stroke", stroke);
-      water.setAttribute("stroke-width", String(weight));
       sheet.append(water);
     }
     element.append(sheet);
@@ -119,21 +139,33 @@ function visualWaves(element, { color }) {
   });
   return {
     setStrength(strength) {
-      element.style.inset = `${64 - strength * 0.54}% 0 0`;
+      element.style.inset = `${50 - strength * 0.5}% 0 0`;
     },
     animate() {
-      sheets.forEach((sheet, i) => {
-        const start = i * 0.12;
-        const away = "translateY(100%)";
+      sloshes.forEach((sheet, i) => {
+        const start = [0, 0.325, 0.684][i];
+        const small = "scale(0.1)";
+        const spent = "translateY(38%) scale(1.3)";
         sheet.animate(
           [
-            { offset: 0, transform: away },
-            { offset: start, transform: away, easing: "ease-out" },
-            { offset: start + 0.21, transform: "none", easing: "ease-in" },
-            { offset: start + 0.7, transform: away },
-            { offset: 1, transform: away },
+            { offset: 0, transform: small, opacity: 0 },
+            { offset: start + 0.001, transform: small, opacity: 0 },
+            {
+              offset: start + 0.012,
+              transform: "scale(0.3)",
+              opacity: 1,
+              easing: "ease-out",
+            },
+            {
+              offset: start + 0.09,
+              transform: "scale(1)",
+              opacity: 0.9,
+              easing: "ease-in",
+            },
+            { offset: start + 0.21, transform: spent, opacity: 0 },
+            { offset: 1, transform: spent, opacity: 0 },
           ],
-          { duration: 8000, iterations: Infinity },
+          { duration: 11400, iterations: Infinity },
         );
       });
     },

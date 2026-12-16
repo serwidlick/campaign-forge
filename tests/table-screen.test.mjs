@@ -1361,7 +1361,7 @@ test("rain, rolling mist and thunder animate unless the display prefers reduced 
   }
 });
 
-test("waves wash up and back, respect reduced motion and leave other weather in place", async () => {
+test("waves slosh in from both sides in turn, respect reduced motion and leave other weather in place", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
     await tv.pair();
@@ -1378,28 +1378,25 @@ test("waves wash up and back, respect reduced motion and leave other weather in 
     await tv.receive(snapshot);
     await tv.receive(snapshot);
     assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3, 4]);
-    const [wash, ...others] = tv.visual.children;
+    const [wave, ...others] = tv.visual.children;
     assert.equal(others.length, 4);
-    const [surface] = wash.children;
-    const height = parseFloat(surface.style.inset);
-    assert.ok(height > 0 && height < 50);
-    const sheets = surface.children;
-    assert.equal(sheets.length, 3);
-    const tops = sheets.map((sheet) => parseFloat(sheet.style.top));
-    assert.ok(tops.every((top) => top >= 0 && top < 100));
-    assert.equal(new Set(tops).size, sheets.length);
-    const arrivals = sheets.map((sheet) => {
-      assert.ok(sheet.children[0].fill.startsWith(waves.cue.color));
-      assert.equal(!!sheet.animated, !reduced);
+    const [surface] = wave.children;
+    const sloshes = surface.children;
+    assert.equal(sloshes.length, 3);
+    const sides = sloshes.map((slosh) => slosh.style.transformOrigin);
+    assert.deepEqual(sides, ["0% 75%", "100% 75%", "0% 75%"]);
+    const starts = sloshes.map((slosh) => {
+      assert.ok(slosh.children[0].fill.startsWith(waves.cue.color));
+      assert.equal(!!slosh.animated, !reduced);
       if (reduced) return;
-      const { keyframes, options } = sheet.animation;
+      const { keyframes, options } = slosh.animation;
       assert.equal(options.iterations, Infinity);
-      // Each sheet starts and ends below the picture, so the loop is hidden.
-      assert.equal(keyframes[0].transform, "translateY(100%)");
-      assert.equal(keyframes.at(-1).transform, "translateY(100%)");
-      return keyframes.find((k) => k.transform === "none").offset;
+      // Every slosh is hidden at both ends, so the loop does not show.
+      assert.equal(keyframes[0].opacity, 0);
+      assert.equal(keyframes.at(-1).opacity, 0);
+      return keyframes.find((k) => k.opacity === 1).offset;
     });
-    if (!reduced) assert.equal(new Set(arrivals).size, sheets.length);
+    if (!reduced) assert.equal(new Set(starts).size, sloshes.length);
     tv.advance(1000);
     assert.deepEqual(tv.visual.children, others);
   }

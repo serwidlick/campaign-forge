@@ -724,7 +724,7 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
   assert.ok(await silent.evaluate(hasSounds, 0));
   for (const page of pages) {
     // The current receiver uses WebGL for waves, with three animated SVG
-    // swells on devices without a working WebGL context.
+    // sloshes of water on devices without a working WebGL context.
     const water = page.locator("#visual canvas");
     let moving;
     if (await water.count()) {
@@ -735,11 +735,11 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
       });
       moving = (await water.getAttribute("data-moving")) === "true";
     } else {
-      const swells = page.locator("#visual svg");
-      assert.equal(await swells.count(), 3);
-      moving = await swells
+      const sloshes = page.locator("#visual svg");
+      assert.equal(await sloshes.count(), 3);
+      moving = await sloshes
         .first()
-        .evaluate((swell) => swell.getAnimations().length > 0);
+        .evaluate((slosh) => slosh.getAnimations().length > 0);
     }
     assert.equal(
       moving,

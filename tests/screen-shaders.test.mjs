@@ -186,11 +186,11 @@ test("a lost context keeps the current strength and the motion preference", () =
     const surface = tv.surface();
     assert.ok(isCss(surface));
     const top = () => Math.round(parseFloat(surface.style.inset));
-    assert.equal(top(), 10);
+    assert.equal(top(), 0);
     assert.ok(surface.children.every((c) => !!c.animated === !reduced));
     assert.equal(tv.frames.size, 0);
     stop.setStrength(50);
-    assert.equal(top(), 37);
+    assert.equal(top(), 25);
     stop();
     assert.equal(tv.container.children.length, 0);
   }
@@ -210,6 +210,19 @@ test("a slow display draws fewer pixels, then falls back if that is not enough",
   for (let i = 0; i < 25; ++i) tv.frame((now += 80));
   assert.ok(canvas.width < width);
   for (let i = 0; i < 100; ++i) tv.frame((now += 80));
+  assert.ok(isCss(tv.surface()));
+});
+
+test("a display that stalls on every frame still gets a lighter picture", () => {
+  const tv = display();
+  renderVisualCue(tv.container, cue, false);
+  let now = 1000;
+  tv.frame(now);
+  const [canvas] = tv.canvases;
+  const { width } = canvas;
+  for (let i = 0; i < 4; ++i) tv.frame((now += 700));
+  assert.ok(canvas.width < width);
+  for (let i = 0; i < 12; ++i) tv.frame((now += 700));
   assert.ok(isCss(tv.surface()));
 });
 
