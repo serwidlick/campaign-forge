@@ -107,14 +107,14 @@ export function SceneLayers({
 
   return (
     <div className="shrink-0 px-3.5 pt-3.5 text-[13px]">
-      <div className="flex min-h-6 items-center gap-2 pb-1.5">
+      <div className="flex h-7 items-center gap-2 pb-1.5">
         <h3 className="text-[11px] font-normal tracking-[0.06em] text-ink-300 uppercase">
           Layers
         </h3>
         {group.length > 1 && (
           <button
             type="button"
-            className={choice + " ml-auto py-0.5"}
+            className={choice + " ml-auto h-5 py-0!"}
             onClick={() => select()}
           >
             Clear group
@@ -204,7 +204,9 @@ export function SceneLayers({
               </button>
               <button
                 type="button"
-                className={icon + " p-1"}
+                className={
+                  icon + " h-7 px-0! " + (live && change ? "w-16" : "w-11")
+                }
                 aria-label={(hidden ? reveal : "Hide") + " " + name}
                 title={
                   readOnly ??

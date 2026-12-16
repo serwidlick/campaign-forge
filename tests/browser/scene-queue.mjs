@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 export async function checkSceneQueue({ page, open, button, canvas }) {
+  await checkBrowserLayout({ page, open, button });
   const queue = page.getByRole("group", { name: "Scene queue" });
   const dialog = page.getByRole("dialog");
   const destination = page.getByRole("combobox", { name: "Present to" });
@@ -208,4 +209,86 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   console.log(
     "Private queue previews follow the current draft and original destination, with explicit Show",
   );
+}
+
+async function checkBrowserLayout({ page, open, button }) {
+  const queue = page.getByRole("group", { name: "Scene queue" });
+  const layout = (...nodes) =>
+    Promise.all(nodes.map((node) => node.boundingBox()));
+  for (const width of [897, 1280]) {
+    await open(width, "media");
+    const sources = page.getByText("Campaign sources");
+    await sources.click();
+    const search = page.getByLabel("Search campaign sources");
+    await button("The coast").waitFor();
+    const start = await search.boundingBox();
+    await search.fill("nothing matches");
+    assert.deepEqual(
+      await search.boundingBox(),
+      start,
+      "Filtering sources at " + width,
+    );
+    await sources.click();
+    const library = () =>
+      layout(
+        button(/^Hill road/),
+        button(/^Last ferry/),
+        button("Favourite Last ferry"),
+      );
+    const before = await library();
+    await page.evaluate(async () => {
+      for (const target of [1, 2])
+        window.changeVisualSeat(target, {
+          sceneId: "ferry",
+          title: "Last ferry",
+        });
+      await window.controller.poll();
+    });
+    await button(/^Last ferry.*Screen 1/).waitFor();
+    assert.deepEqual(
+      await library(),
+      before,
+      "Library screen indicators at " + width,
+    );
+
+    await button("Queue").click();
+    const cue = button(/^2\. Last ferry/, queue);
+    const cues = () =>
+      layout(
+        queue,
+        button(/^1\. Hill road/, queue),
+        cue,
+        button(/^Preview cue 2/, queue),
+      );
+    const initial = await cues();
+    await cue.click();
+    await cue.getByText("Editing privately").waitFor();
+    assert.deepEqual(
+      await cues(),
+      initial,
+      "Changing the active cue at " + width,
+    );
+    await page.evaluate(async () => {
+      window.changeVisualSeat(1, {
+        display: "sending",
+        title: "Hill road",
+        lastPaint: {
+          sceneId: "ferry",
+          title: "Last ferry",
+          revision: 3,
+          variant: false,
+        },
+      });
+      await window.controller.poll();
+    });
+    await page
+      .getByRole("region", { name: "Queue" })
+      .getByText("Sending Hill road")
+      .waitFor();
+    assert.deepEqual(
+      await cues(),
+      initial,
+      "A pending screen update at " + width,
+    );
+  }
 }

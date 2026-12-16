@@ -837,8 +837,27 @@ async function checkBuiltInSounds({ page, button, open }) {
   await library.getByText("Adds to Cues", { exact: true }).waitFor();
   await button(/^Add Rain · 0:30$/, sounds).click();
   await button("Rain", cues).waitFor();
-  await button("Audition track · Rain · this device", cues).click();
-  await button("Stop audition · this device", mixer).click();
+  // Even with only manual cues, the toolbar can stop a track audition.
+  const listen = button("Audition track · Rain · this device", cues);
+  const stop = button("Stop audition · this device", mixer);
+  const auditionLayout = () =>
+    Promise.all([
+      mixer.getByLabel("Scene volume", { exact: true }).boundingBox(),
+      mixer.getByLabel("Crossfade in seconds").boundingBox(),
+      button("Rain", cues).boundingBox(),
+    ]);
+  for (const width of [320, 390, 897, 1280]) {
+    await page.setViewportSize({ width, height: 820 });
+    await listen.scrollIntoViewIfNeeded();
+    const idle = await auditionLayout();
+    assert.ok(idle.every(Boolean));
+    await listen.click();
+    await stop.waitFor();
+    assert.deepEqual(await auditionLayout(), idle, "Audition at " + width);
+    await stop.click();
+    await listen.waitFor();
+    assert.deepEqual(await auditionLayout(), idle, "Stop audition at " + width);
+  }
   await button("Undo").click();
   assert.ok(await save.isDisabled());
 

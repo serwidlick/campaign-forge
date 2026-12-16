@@ -168,7 +168,8 @@ export function ScenesPanel({
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
-  const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
+  const mediaHost = canManageMedia();
+  const mediaEnabled = mediaHost && (library.sceneVersion ?? 1) >= 3;
   const trackEditing = mediaEnabled && !broadcasting && !offline;
   const visual = useVisualCues(editor, broadcasting, sources, trackEditing);
   const properties = useRef<HTMLDivElement>(null);
@@ -188,6 +189,11 @@ export function ScenesPanel({
   const [mixing, setMixing] = useState(false);
   const [trackSettings, setTrackSettings] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [dismissedConflict, setDismissedConflict] = useState<string>();
+  const conflict = editor.conflict
+    ? JSON.stringify([scene.id, scene.revision, editor.current?.revision])
+    : undefined;
+  const showConflict = conflict && dismissedConflict !== conflict;
   const audio = mediaEnabled && mixing && !broadcasting;
   const compact = !audio && tab === "Inspector";
   const maps = scene.items.filter(
@@ -363,19 +369,23 @@ export function ScenesPanel({
     }
   }
 
-  const workspace = mediaEnabled
-    ? {
-        audio,
-        panelId,
-        change: changeWorkspace,
-        disabled: pending || editor.loading || moving,
-        audioUnavailable: broadcasting
-          ? "Use Now playing for live sound. Stop live editing to change the saved mix."
-          : editor.invalid
-            ? "Correct the layer dimensions before switching to Audio."
-            : undefined,
-      }
-    : undefined;
+  // Keep the host's workspace tabs in place during the first library read.
+  const workspace =
+    mediaEnabled || (mediaHost && !editor.loaded)
+      ? {
+          audio,
+          panelId,
+          change: changeWorkspace,
+          disabled: pending || editor.loading || moving,
+          audioUnavailable: !mediaEnabled
+            ? "Audio needs the scene library."
+            : broadcasting
+              ? "Use Now playing for live sound. Stop live editing to change the saved mix."
+              : editor.invalid
+                ? "Correct the layer dimensions before switching to Audio."
+                : undefined,
+        }
+      : undefined;
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
   function chooseTrack(track: SceneTrack, place?: AudioTrackTarget) {
     if (!trackEditing || pending || editor.loading) return;
@@ -522,9 +532,9 @@ export function ScenesPanel({
       <SceneHeader
         editor={editor}
         live={broadcasting}
-        compact={compact}
         workspace={workspace}
         canSave={canSave}
+        resolveConflict={() => setDismissedConflict(undefined)}
         options={options}
       />
       <div className="flex flex-wrap items-center justify-center gap-1 border-b border-ink-800 py-1 @max-[23rem]:gap-0 @max-[23rem]:[&_button]:px-1 @min-[56rem]:hidden">
@@ -568,49 +578,52 @@ export function ScenesPanel({
           Inspector
         </button>
       </div>
-      {offline && (
-        <div
-          role="status"
-          className="bg-amber-500/10 px-3 py-1 text-xs text-amber-200"
-        >
-          Host offline · Keep this draft open. Saving and preview will return
-          after reconnection.
-        </div>
-      )}
-      {editor.error && (
-        <SceneAlert
-          message={editor.error}
-          dismiss={() => editor.setError("")}
-        />
-      )}
-      {editor.conflict && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
-        >
-          <span className="flex-1">
-            {!editor.current
-              ? "This scene is missing. Your draft is still here."
-              : editor.liveOrigin
-                ? "The screen copy differs from the saved scene. Save as a new scene to keep both."
-                : "The saved scene has changed. Your draft is still here."}
-          </span>
-          {editor.current && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void open(editor.current!)}
-            >
-              Reload
-            </Button>
-          )}
-          <Button
-            size="sm"
-            disabled={offline || editor.invalid}
-            onClick={() => void editor.copy()}
-          >
-            Save as new scene
-          </Button>
+      {(editor.error || showConflict) && (
+        <div className="relative z-20 h-0 shrink-0">
+          <div className="absolute inset-x-2 top-2 mx-auto flex max-h-[35dvh] w-fit max-w-[min(28rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain">
+            {editor.error && (
+              <SceneAlert
+                inline
+                message={editor.error}
+                dismiss={() => editor.setError("")}
+              />
+            )}
+            {showConflict && (
+              <SceneAlert
+                inline
+                tone="warning"
+                dismissLabel="Dismiss conflict notice"
+                dismiss={() => setDismissedConflict(conflict)}
+                message={
+                  <>
+                    {!editor.current
+                      ? "This scene is missing. Your draft is still here."
+                      : editor.liveOrigin
+                        ? "The screen copy differs from the saved scene. Save as a new scene to keep both."
+                        : "The saved scene has changed. Your draft is still here."}
+                    <span className="mt-2 flex flex-wrap items-center gap-2">
+                      {editor.current && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void open(editor.current!)}
+                        >
+                          Reload
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={offline || editor.invalid}
+                        onClick={() => void editor.copy()}
+                      >
+                        Save as new scene
+                      </Button>
+                    </span>
+                  </>
+                }
+              />
+            )}
+          </div>
         </div>
       )}
       <div
@@ -695,62 +708,64 @@ export function ScenesPanel({
                 <div
                   className={
                     (compact ? "@max-[56rem]:hidden " : "") +
-                    "flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+                    "flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5"
                   }
                 >
-                  <button
-                    type="button"
-                    aria-label="Add item"
-                    title="Add an item to the scene"
-                    className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-[11px] text-[13px] text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-500"
-                    disabled={full && !canAddVideo}
-                    onClick={() => pick()}
-                  >
-                    <Plus size={13} aria-hidden />
-                    Add
-                  </button>
-                  {scene.items.some((item) => item.kind === "map") && (
-                    <div
-                      role="group"
-                      aria-label="Canvas mode"
-                      className="flex shrink-0 items-center rounded-lg border border-ink-700 p-[3px] text-[13px]"
+                  <div className="flex min-h-[34px] items-center gap-2.5 @max-[32rem]:w-full">
+                    <button
+                      type="button"
+                      aria-label="Add item"
+                      title="Add an item to the scene"
+                      className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-[11px] text-[13px] text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-500"
+                      disabled={full && !canAddVideo}
+                      onClick={() => pick()}
                     >
-                      <button
-                        type="button"
-                        className={mode}
-                        aria-pressed={!explore}
-                        title="Move and resize scene layers"
-                        onClick={() => changeMode(false)}
+                      <Plus size={13} aria-hidden />
+                      Add
+                    </button>
+                    <button
+                      className={choice + " @min-[56rem]:hidden"}
+                      aria-label="New from template"
+                      title="Start with a template"
+                      onClick={() => setModal("create")}
+                    >
+                      <LayoutTemplate size={14} />
+                      <span className="hidden @min-[40rem]:inline">
+                        New from template
+                      </span>
+                    </button>
+                    {scene.items.some((item) => item.kind === "map") && (
+                      <div
+                        role="group"
+                        aria-label="Canvas mode"
+                        className="flex shrink-0 items-center rounded-lg border border-ink-700 p-[3px] text-[13px] @max-[32rem]:ml-auto"
                       >
-                        Arrange
-                      </button>
-                      <button
-                        type="button"
-                        className={mode}
-                        aria-pressed={explore}
-                        title={
-                          maps.length
-                            ? "Pan, zoom and follow map links"
-                            : "Add or unlock a visible map to interact"
-                        }
-                        disabled={!maps.length}
-                        onClick={() => changeMode(true)}
-                      >
-                        Interact
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    className={choice + " @min-[56rem]:hidden"}
-                    aria-label="New from template"
-                    title="Start with a template"
-                    onClick={() => setModal("create")}
-                  >
-                    <LayoutTemplate size={14} />
-                    <span className="hidden @min-[36rem]:inline">
-                      New from template
-                    </span>
-                  </button>
+                        <button
+                          type="button"
+                          className={mode}
+                          aria-pressed={!explore}
+                          title="Move and resize scene layers"
+                          onClick={() => changeMode(false)}
+                        >
+                          Arrange
+                        </button>
+                        <button
+                          type="button"
+                          className={mode}
+                          aria-pressed={explore}
+                          title={
+                            maps.length
+                              ? "Pan, zoom and follow map links"
+                              : "Add or unlock a visible map to interact"
+                          }
+                          disabled={!maps.length}
+                          onClick={() => changeMode(true)}
+                        >
+                          Interact
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <WorkspaceTools
                     zoom={zoom}
                     setZoom={setZoom}

@@ -98,40 +98,45 @@ export function AuditionButton({
 }: {
   preview: ReturnType<typeof useAudition>;
 }) {
-  const { playing, error, hasMix, missing, start, stop } = preview;
-  if (!hasMix && !error) return null;
+  const { playing, hasMix, missing, start, stop } = preview;
   return (
-    <>
-      {hasMix && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="justify-center border border-ink-700 aria-pressed:border-ember-400/60 aria-pressed:text-ember-300"
-          disabled={!playing && missing}
-          aria-pressed={!!playing}
-          title={
-            missing
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 w-48 shrink-0 justify-center border border-ink-700 aria-pressed:border-ember-400/60 aria-pressed:text-ember-300 @max-[40rem]/mixer:w-8 @max-[40rem]/mixer:px-0"
+      disabled={!playing && (!hasMix || missing)}
+      aria-pressed={!!playing}
+      title={
+        !preview.available
+          ? "Reconnect to audition on this device"
+          : !hasMix
+            ? "The mix needs a track that starts on Show"
+            : missing
               ? "Check the missing playback copies in Media"
               : playing
                 ? "Stop the private preview"
-                : "Listen to tracks set to start on Show"
-          }
-          onClick={() => (playing ? stop() : start())}
-        >
-          {playing ? <Square size={12} /> : <Headphones size={13} />}
-          {playing ? "Stop audition" : "Audition mix"} · this device
-        </Button>
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-amber-200">
-          {error}
-        </p>
-      )}
-    </>
+                : "Listen on this device to tracks set to start on Show"
+      }
+      onClick={() => (playing ? stop() : start())}
+    >
+      {playing ? <Square size={12} /> : <Headphones size={13} />}
+      <span className="@max-[40rem]/mixer:sr-only">
+        {playing ? "Stop audition" : "Audition mix"} · this device
+      </span>
+    </Button>
   );
 }
 
 export function Audition({ scene, library }: Props) {
   const preview = useAudition(scene, library);
-  return <AuditionButton preview={preview} />;
+  return (
+    <>
+      {preview.hasMix && <AuditionButton preview={preview} />}
+      {preview.error && (
+        <p role="alert" className="text-xs text-amber-200">
+          {preview.error}
+        </p>
+      )}
+    </>
+  );
 }

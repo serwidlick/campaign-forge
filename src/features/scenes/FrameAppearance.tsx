@@ -59,15 +59,14 @@ export function FrameAppearance({
           {control("placement", "Text placement")}
         </>
       )}
-      {item.style && (
-        <button
-          type="button"
-          onClick={() => change({ style: null })}
-          className="text-ember-300"
-        >
-          Reset style
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => change({ style: null })}
+        disabled={!item.style}
+        className="text-ember-300 disabled:text-ink-500"
+      >
+        Reset style
+      </button>
       <p className="text-ink-400">Save as a template to reuse this style.</p>
     </InspectorSection>
   );

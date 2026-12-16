@@ -26,6 +26,7 @@ import { field } from "./scene-style";
 type Controller = ReturnType<typeof createScreenController>;
 const toolButton =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded text-xs font-medium text-ink-200 enabled:hover:bg-ink-700 disabled:opacity-40 focus-visible:outline-ember-400 aria-pressed:bg-ember-500/20 aria-pressed:text-ember-300";
+const timerWidth = "w-21 @max-[24rem]/scenes:w-13";
 
 // Use the top layer so the footer's scroll area cannot clip either menu.
 function ToolMenu({
@@ -192,11 +193,12 @@ function Countdown({ start }: { start: (seconds: number) => void }) {
           />
         </label>
       </div>
-      {!valid && (
-        <p role="alert" className="text-xs text-amber-300">
-          Choose 1 second to 60 minutes. Seconds go up to 59.
-        </p>
-      )}
+      <p
+        role={valid ? undefined : "alert"}
+        className={valid ? "text-xs text-ink-300" : "text-xs text-amber-300"}
+      >
+        Choose 1 second to 60 minutes. Seconds go up to 59.
+      </p>
       <Button type="submit" className="w-full justify-center" disabled={!valid}>
         Start timer
       </Button>
@@ -327,7 +329,7 @@ export function LiveTools({
             {tool?.kind === "timer" ? (
               <button
                 type="button"
-                className={toolButton + " w-21 tabular-nums"}
+                className={toolButton + " tabular-nums " + timerWidth}
                 aria-label="Stop timer"
                 title="Stop timer"
                 aria-pressed="true"
@@ -340,10 +342,11 @@ export function LiveTools({
             ) : (
               <ToolMenu
                 label="Timer"
-                className="w-21"
+                className={timerWidth}
                 trigger={
                   <>
-                    <Timer size={15} /> Timer
+                    <Timer size={15} />{" "}
+                    <span className="@max-[24rem]/scenes:sr-only">Timer</span>
                   </>
                 }
               >
@@ -360,7 +363,7 @@ export function LiveTools({
           </>
         )}
       </div>
-      {error && (
+      {source === "monitor" && error && (
         <span role="alert" className="max-w-56 text-xs text-amber-300">
           {error}
         </span>

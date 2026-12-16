@@ -80,7 +80,7 @@ export function PreviewControl({
           if (ref) ref.current = node;
         }}
         className={
-          "flex min-w-24 items-center justify-center gap-1.5 rounded-l-[7px] pr-2 pl-3.5 disabled:cursor-not-allowed " +
+          "relative flex w-24 items-center justify-center rounded-l-[7px] disabled:cursor-not-allowed @max-[26rem]:w-20 @max-[26rem]:pl-1.5 " +
           tone +
           (primary ? "" : " border-r-0")
         }
@@ -98,9 +98,9 @@ export function PreviewControl({
       >
         {busy && (
           <LoaderCircle
-            size={14}
+            size={12}
             aria-hidden
-            className="motion-safe:animate-spin"
+            className="absolute left-1 motion-safe:animate-spin"
           />
         )}
         Preview

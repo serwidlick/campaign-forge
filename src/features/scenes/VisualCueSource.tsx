@@ -59,18 +59,19 @@ export function HighlightSource({
           })}
         </select>
       </label>
-      {features && (
+      {maps.length > 0 && (
         <label className="block space-y-1">
           <span>Map detail</span>
           <select
             className={field}
+            disabled={!features}
             value={current?.id ?? ""}
             onChange={(e) => change({ ...cue, featureId: e.target.value })}
           >
             <option value="" disabled>
               {cue.featureId ? "Detail unavailable" : "Choose a detail…"}
             </option>
-            {features.map(({ id, kind, label }) => (
+            {features?.map(({ id, kind, label }) => (
               <option key={id} value={id}>
                 {detailLabels[kind]} · {label}
               </option>

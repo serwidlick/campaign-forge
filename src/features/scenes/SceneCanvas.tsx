@@ -324,7 +324,7 @@ export function SceneCanvas(editor: EditorProps) {
         }
       >
         {notes}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right leading-[14px]">
           {activeMap ? (
             <SceneMapControls
               item={activeMap}
