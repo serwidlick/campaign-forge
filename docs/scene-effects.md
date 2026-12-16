@@ -21,7 +21,7 @@ A **cue** is a saved instruction with a GM name, timing, colour and optional sou
 Weather is drawn by WebGL shaders in [screen-shaders.js](../src-tauri/web/screen-shaders.js). Each effect lists its passes, the moment shown for reduced motion and the most pixels it may draw.
 
 - **Rain** is falling streaks, distant curtains and small drops on the glass. A heavy drop darts down and leaves a few beads behind. Avoid a solid tail, which looks like a blob on a string.
-- **Waves** is rough sea at the viewer's feet. A swell rolls towards the viewer, slops up against the lower part of the screen after 1.4 seconds and runs back down, every 5.5 seconds. Spray flies up and leaves drops on the glass. Keep the top of the picture clear, even at full strength, so the scene stays in view. Its size follows one over the distance, so it seems to speed up as it arrives.
+- **Waves** is rough sea slapping the picture from the sides. Three sloshes in each 11.4-second cycle are heaved in from alternate edges: a sheet of water under a mass of broken white spray. Each crests after about a second, hangs, tears into drops and falls, and leaves some on the glass. Keep it foamy and heavy. A drawn wave shape, a foam pattern, a full-screen wash, smoke-like puffs and shiny clear water all looked wrong. The scene must stay in view.
 - **Mist** is three depths of fog that drift at different speeds and curl as they move.
 - **Thunder** gathers cloud along the top and strikes every 4.1 seconds, starting at once so it meets a linked sound. The scene may brighten once per strike. Never add a flicker: fast flashes can cause seizures. Reduced motion and **Screen flash** off both remove the flash.
 

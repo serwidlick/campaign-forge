@@ -1350,7 +1350,7 @@ test("rain, rolling mist and thunder animate unless the display prefers reduced 
   }
 });
 
-test("a swell hits the lower screen and drains, respects reduced motion and leaves other weather in place", async () => {
+test("waves slosh in from both sides in turn, respect reduced motion and leave other weather in place", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
     await tv.pair();
@@ -1370,38 +1370,22 @@ test("a swell hits the lower screen and drains, respects reduced motion and leav
     const [wave, ...others] = tv.visual.children;
     assert.equal(others.length, 4);
     const [surface] = wave.children;
-    // The water stays low, so the scene above it is always in view.
-    const top = parseFloat(surface.style.inset);
-    assert.ok(top > 35 && top < 88);
-    const sheets = surface.children;
-    assert.equal(sheets.length, 3);
-    // Only the swell itself shows when the display prefers reduced motion.
-    assert.deepEqual(
-      sheets.map((sheet) => sheet.style.opacity),
-      ["1", "0", "0"],
-    );
-    for (const sheet of sheets) {
-      assert.ok(
-        sheet.children.some((path) => path.fill.startsWith(waves.cue.color)),
-      );
-      assert.equal(!!sheet.animated, !reduced);
-      if (reduced) continue;
-      const { keyframes, options } = sheet.animation;
+    const sloshes = surface.children;
+    assert.equal(sloshes.length, 3);
+    const sides = sloshes.map((slosh) => slosh.style.transformOrigin);
+    assert.deepEqual(sides, ["0% 75%", "100% 75%", "0% 75%"]);
+    const starts = sloshes.map((slosh) => {
+      assert.ok(slosh.children[0].fill.startsWith(waves.cue.color));
+      assert.equal(!!slosh.animated, !reduced);
+      if (reduced) return;
+      const { keyframes, options } = slosh.animation;
       assert.equal(options.iterations, Infinity);
-      // Every part is hidden at both ends, so the loop does not show.
+      // Every slosh is hidden at both ends, so the loop does not show.
       assert.equal(keyframes[0].opacity, 0);
       assert.equal(keyframes.at(-1).opacity, 0);
-    }
-    if (!reduced) {
-      const sizes = sheets[0].animation.keyframes.map((k) =>
-        parseFloat(k.transform.slice(6)),
-      );
-      assert.ok(sizes[0] < 0.2);
-      assert.deepEqual(
-        sizes,
-        sizes.toSorted((a, b) => a - b),
-      );
-    }
+      return keyframes.find((k) => k.opacity === 1).offset;
+    });
+    if (!reduced) assert.equal(new Set(starts).size, sloshes.length);
     tv.advance(1000);
     assert.deepEqual(tv.visual.children, others);
   }

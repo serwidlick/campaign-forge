@@ -201,279 +201,275 @@ void main() {
   fragment: waterBead,
 };
 
-// Rough sea at the viewer's feet. A swell rolls in out of the picture, slops
-// up against the lower part of the screen and throws spray on the glass. The
-// scene above it stays in view.
-const surge = `
-const float PERIOD = 5.5;
-// Seconds from the start of a swell until it meets the screen.
-const float HIT = 1.4;
-float turn() { return mod(floor(time / PERIOD), 512.); }
-float since() { return mod(time, PERIOD); }
-// Where the swell comes from. It hits hardest straight in front of that.
-vec2 source() { return vec2(aspect * (.28 + .44 * hash(turn() + 4.2)), .17); }
-// How high up the glass the water slops. No two swells are the same size.
-float splashed(float x) {
-  float s = turn();
-  float near = (x - source().x) / .55;
-  return mix(.12, .4, strength) * mix(.75, 1.15, hash(s + 1.7))
-    * (.62 + .5 * exp(-near * near))
-    + (.4 + strength) * (.13 * noise(x * 3.7 + s * 7.) + .05 * noise(x * 9.7 - s));
+// Rough sea slapping the picture from the sides. Each slosh is heaved in from
+// the left or right edge as a sheet of water under a mass of white spray. It
+// hangs, tears into drops, and leaves some on the glass.
+const slosh = `
+const float PERIOD = 11.4;
+const float SLOSHES = 3.;
+// The gaps are uneven, as they are at sea. The first slosh comes at once.
+float began(float k) { return k < .5 ? 0. : k < 1.5 ? 3.7 : 7.8; }
+// Seconds since slosh k erupted, or -1 before its first. turn numbers them.
+float since(float k, out float turn) {
+  float t = time - began(k);
+  turn = k + SLOSHES * mod(floor(t / PERIOD), 100.);
+  return t < 0. ? -1. : mod(t, PERIOD);
+}
+float side(float turn) { return mod(turn, 2.) < .5 ? -1. : 1.; }
+float force(float turn) {
+  return mix(.72, 1.15, hash(turn + 1.7)) * mix(.55, 1.3, strength);
+}
+vec2 origin(float turn) {
+  return vec2(side(turn) < 0. ? -.07 : aspect + .07,
+    mix(.06, .42, hash(turn + 8.8)));
+}
+// Mostly sideways, and a little upwards.
+float climb(float turn) { return mix(.3, .72, hash(turn + 6.1)); }
+vec2 heading(float turn) {
+  return vec2(-side(turn) * cos(climb(turn)), sin(climb(turn)));
+}
+// How far water thrown at speed 1 has travelled, and how far it has dropped.
+float carried(float age) { return (1. - exp(-2.1 * age)) / 1.25; }
+float dropped(float age) { return .42 * age * age; }
+// Big water looks slow, so its flight runs at this share of full speed.
+const float HEFT = .6;
+// The water leaves a wide mouth, so its strands fan out only gently.
+const float MOUTH = .42;
+// Where a drop is after age seconds. z is its distance: 1 where it starts and
+// near 0 as it passes the viewer, so it spreads outwards and grows.
+vec3 flight(float turn, float age, float lean, float speed, float rate) {
+  vec2 way = heading(turn);
+  vec2 thrown = way * speed + vec2(-way.y, way.x) * tan(lean) * (speed + MOUTH);
+  vec2 from = origin(turn);
+  vec2 at = from + thrown * carried(age) - vec2(0, dropped(age));
+  float far = max(.04, 1. - rate * age);
+  return vec3(from + (at - from) / far, far);
 }
 `;
 
-const surgeWall = {
+// The water itself. Each point is traced back to the angle and speed it was
+// thrown at, so the pattern stretches and tears as the water flies.
+const sloshSheet = {
   count: () => 1,
   vertex: fullPicture,
   fragment: `
-// Distance to the nearest wall between bubbles.
-float walls(vec2 p) {
-  vec2 i = floor(p), f = p - i;
-  float a = 8., b = 8.;
-  for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) {
-    vec2 g = vec2(x, y);
-    float h = hash2(i + g);
-    vec2 r = g + vec2(h, fract(h * 57.3)) * .9 - f;
-    float d = dot(r, r);
-    if (d < a) { b = a; a = d; } else if (d < b) b = d;
-  }
-  return sqrt(b) - sqrt(a);
+// How deep the water is at p, and the smoother surface that catches light.
+float depth(vec2 p, float t, float s, out float froth, out float surface) {
+  froth = surface = 0.;
+  vec2 from = origin(s);
+  float far = 1. - .26 * min(t, 2.);
+  vec2 thrown = ((p - from) * far + vec2(0, dropped(t))) / (carried(t) * force(s));
+  vec2 way = heading(s);
+  float ahead = dot(thrown, way), across = dot(thrown, vec2(-way.y, way.x));
+  float lean = atan(across, max(.02, ahead + MOUTH));
+  float speed = ahead;
+  if (speed > 1.35 || abs(lean) > .9) return -1.;
+  // Fingers reach further than the water between them.
+  float fingers = noise2(vec2(lean * 4.7 + s * 7., s)) * .5
+    + noise2(vec2(lean * 12. - s * 3., s + 4.)) * .32
+    + noise2(vec2(lean * 31. + s, s + 9.)) * .18;
+  float reach = (.16 + 1.15 * fingers) * smoothstep(.82, .3, abs(lean + .08));
+  // Strands run the way the water flies, wandering as they go.
+  float wander = noise2(vec2(lean * 3. + s, speed * 2.4 + s)) - .5;
+  vec2 q = vec2(lean * 10. + wander * 2.6 + s * 5., speed * 3.1);
+  float bend = noise2(q * 1.3 + 30.) - .5;
+  float strands = noise2(q + vec2(bend * 1.3, 0)) * .42
+    + noise2(vec2(q.x * 2.1 + bend * 1.8, q.y * 2.1) + 9.) * .34
+    + noise2(vec2(q.x * 4.7 + bend * 2.4, q.y * 4.1) + 17.) * .24;
+  float torn = smoothstep(.1, 1.1, t);
+  // Finer lumps take over as it tears, so it ends as drops, not blobs.
+  vec2 grain = vec2(across, ahead * .55 + wander * .1);
+  float soft = noise2(grain * 19. + s);
+  float fine = noise2(mat2(.8, .6, -.6, .8) * grain * 47.) * .6
+    + noise2(mat2(.6, .8, -.8, .6) * grain * 97. + s) * .4;
+  float lumps = soft * .5 + fine * .5;
+  float tip = smoothstep(.34, .0, reach - speed);
+  froth = strands * .5 + lumps * .5 + .2 * tip * (1. - torn);
+  float water = min((reach - speed) * 2.4, .85)
+    + (strands - .5) * mix(1.1, 3., torn) + (soft - .5) * mix(.25, 1.2, torn)
+    - torn * mix(.3, 1.2, smoothstep(0., .5, speed)) - max(0., t - .85) * 1.3;
+  surface = water + (fine - .5) * mix(.12, .4, torn);
+  return water + (fine - .5) * mix(.3, 2.5, torn * torn);
 }
-void over(inout vec4 under, vec3 tone, float a) {
-  a = clamp(a, 0., 1.);
-  under = vec4(tone * a, a) + under * (1. - a);
-}
-// Foam torn into strands. cover runs from bare water to solid white.
-float torn(vec2 q, float cover, out float lit) {
-  lit = 0.;
-  if (cover < .02) return 0.;
-  float tear = noise2(q * 1.3 + 40.) * .6 + noise2(q * 3.1) * .4;
-  float lace = min(walls(q), walls(q * 2.3 + 9.) * 1.2 + .04)
-    + smoothstep(.35, .8, tear) * .4 - .06;
-  float fine = noise2(q * 7.) * .6 + noise2(q * 15.) * .4;
-  lit = clamp(.6 + (cover - lace) * .45 + (fine - .5) * .6, 0., 1.);
-  return smoothstep(cover + .03, cover - .17, lace + (fine - .5) * .2)
-    * smoothstep(.02, .16, cover);
-}
-
-// The wave on its way in. Dividing by its distance makes it loom.
-vec4 wall(vec2 p, float t, vec3 white) {
-  vec4 c = vec4(0);
-  float s = turn();
-  float away = t < HIT ? 1. + 6. * (1. - t / HIT) : 1. / (1. + 1.6 * (t - HIT));
-  vec2 w = (p - source()) * away;
-  float end = smoothstep(7., .3, abs(w.x));
-  float crest = mix(.07, .25, strength) * mix(.45, 1., end)
-    + (noise(w.x * 1.7 + s * 5.) - .5) * .13
-    + (noise(w.x * 5.3 - s + t) - .5) * .05
-    + (noise2(vec2(w.x * 17., t * 5.)) - .5) * .02;
-  float foot = -.22 + (noise(w.x * 2.3 + t) - .5) * .04;
-  float seen = smoothstep(0., .22, t / HIT);
-  float soft = pixel * away * 1.5;
-  float u = (w.y - foot) / (crest - foot);
-
-  // The sea it draws back from the foot, fading out towards the viewer.
-  if (w.y < foot + .06) {
-    float depth = .5 / max(.02, (source().y - p.y));
-    float ripple = noise2(vec2(w.x * 3., depth * 9. + t * 5.));
-    over(c, mix(color * .3, color * .8, ripple),
-      seen * .7 * smoothstep(HIT + .1, HIT - .3, t));
-  }
-  if (w.y < crest + soft && w.y > foot - .06) {
-    float on = smoothstep(crest + soft, crest - soft, w.y)
-      * smoothstep(foot - .06, foot + .03, w.y);
-    // Water is dragged up the face, so everything on it streams upwards.
-    vec2 q = vec2(w.x + .1 * sin(w.y * 4. + s), w.y * .42 - t * .75);
-    float ribs = noise2(q * vec2(9., 3.)) * .6 + noise2(q * vec2(23., 7.)) * .4;
-    float next = noise2(q * vec2(9., 3.) + vec2(.35, .1)) * .6
-      + noise2(q * vec2(23., 7.) + vec2(.35, .1)) * .4;
-    // Dark and hollow below, glowing where the light comes through the lip.
-    vec3 tone = mix(color * vec3(.07, .15, .2), color * vec3(.32, .56, .62),
-      smoothstep(.05, .7, u));
-    tone = mix(tone, mix(color, vec3(.75, 1., .95), .35),
-      smoothstep(.55, .95, u) * .75);
-    tone *= .78 + .5 * ribs;
-    tone += white * pow(clamp((ribs - next) * 2.2 + .25, 0., 1.), 3.) * .55;
-    over(c, tone, on * seen * .97);
-    // The lip topples forward in tongues of foam, and the foot boils.
-    float lip = .04 + .1 * noise(w.x * 3.7 + s * 3. + t * .8)
-      + .04 * noise(w.x * 11. - t * 2.);
-    float cover = smoothstep(lip * 1.5, 0., crest - w.y) * 1.25
-      + smoothstep(.12, 0., w.y - foot) * .95
-      + .34 * noise2(q * vec2(4., 2.4) + 7.) * smoothstep(0., .5, u);
-    float lit;
-    float foam = torn(q * vec2(13., 16.) + s, cover, lit);
-    over(c, mix(color * .55, white, lit), foam * on * seen);
-  }
-  // Spray blows back off the crest.
-  float above = w.y - crest;
-  if (above > -.03 && above < .4) {
-    float mist = exp(-max(above, 0.) * 13.)
-      * (noise2(w * 4. + vec2(0., -t * 3.)) * .7 + noise2(w * 11. - t * 2.) * .5);
-    over(c, white, mist * seen * .62);
-    // Clots of water are flung up ahead of it.
-    float clot = noise2(vec2(w.x * 19. + s, w.y * 15. - t * 5.)) * .65
-      + noise2(vec2(w.x * 51., w.y * 39. - t * 11.)) * .35;
-    over(c, white, smoothstep(.56, .64, clot - max(above, 0.) * 2.6) * seen * .9);
-  }
-  return c;
-}
-
-// The water that slops up the glass, hangs for a moment and runs back down.
-vec4 slop(vec2 p, float t, vec3 white) {
-  vec4 c = vec4(0);
-  float s = turn();
-  // It shoots up in tongues. Some hang on longer than others.
-  float uneven = noise(p.x * 3.3 + s * 3.) * .45 + noise(p.x * 9.1 - s) * .35
-    + noise(p.x * 23. + s) * .2;
-  float fall = max(0., t - .16 - .5 * uneven);
-  float level = splashed(p.x) * (1. - .55 * exp(-t * mix(6., 14., uneven)))
-    - .07 * fall - .06 * fall * fall;
-  // The sea keeps rocking against the glass after the blow.
-  level += (.02 * sin(t * 3.3 + p.x * 3.1 + s) + .012 * sin(t * 5.1 - p.x * 7.3))
-    * exp(-t * .45) * smoothstep(0., .5, t);
-  if (p.y - level > .6) return c;
-  // The top breaks into clots and droplets while it is still flying.
-  float wild = exp(-t * 2.6);
-  vec2 fly = vec2(p.x, p.y - .55 * t + .5 * t * t);
-  float broken = noise2(fly * vec2(19., 13.) + s) * .45
-    + noise2(fly * vec2(41., 31.) - s) * .33 + noise2(fly * 87.) * .22 - .5;
-  float d = level - p.y + broken * mix(.03, .42, wild);
-  float wet = smoothstep(-.004, .01, d);
-
-  // A puff of fine spray goes up ahead of the water.
-  float puff = exp(-max(p.y - level, 0.) * 6.) * exp(-t * 2.2)
-    * smoothstep(0., .12, t);
-  if (puff > .01) {
-    // Turn each layer, or the grain lines up into squares.
-    vec2 turned = mat2(.8, .6, -.6, .8) * fly;
-    float mist = noise2(fly * 5. + s) * .5 + noise2(turned * 12. - s) * .3
-      + noise2(mat2(.6, .8, -.8, .6) * fly * 29.) * .2;
-    over(c, white, puff * smoothstep(.28, .8, mist) * mix(.6, 1., strength));
-  }
-  if (wet <= 0.) return c;
-
-  // It tumbles at first, then slides down and is drawn out into streaks.
-  float drawn = smoothstep(.15, 1.3, t);
-  vec2 q = vec2(p.x + (noise2(p * vec2(5., 3.) + s) - .5) * .05,
-    p.y - .12 * exp(-t * 5.) + .07 * t + .05 * t * t);
-  vec2 f = q * vec2(1., mix(1., .38, drawn));
-
-  // Clear water shows as a tint, with a bright and a dark side to each fold.
-  float fold = noise2(f * 13. + s) * .6 + noise2(f * 31.) * .4;
-  float side = noise2(f * 13. + s + vec2(.25, .2)) * .6
-    + noise2(f * 31. + vec2(.3, .25)) * .4;
-  float bend = (fold - side) * 2.6;
-  float deep = smoothstep(0., .22, d);
-  over(c, mix(color * vec3(.14, .3, .37), color * vec3(.62, .85, .9),
-    clamp(.42 + bend, 0., 1.)),
-    wet * mix(.35, .8, deep) * mix(1., .42, smoothstep(.3, 2.4, t)));
-  over(c, white, wet * smoothstep(.45, 1., bend) * .45);
-
-  // Foam is solid where the water breaks, then tears open and is left in
-  // strands that slide down with it.
-  float cover = 1.25 * exp(-t * 2.4) * mix(1., .55, deep)
-    + .62 * exp(-max(d, 0.) * 13.) * exp(-t * .55)
-    + .42 * exp(-t * .5) * (noise2(f * 4.7 + s * 2.) - .22);
-  // Leave it in patches, or the strands show as an even net.
-  float patch1 = noise2(f * 6.1 + 50.) * .6 + noise2(f * 14. + s) * .4;
-  cover *= mix(1., 1.9 * smoothstep(.3, .68, patch1), drawn);
-  vec2 kink = vec2(noise2(f * 17.) - .5, noise2(f * 17. + 70.) - .5);
-  float lit;
-  float foam = torn(f * 18. + kink * .55 + s, cover, lit);
-  over(c, mix(color * .55, white, lit), foam * wet * mix(.7, .96, lit));
-  over(c, white, wet * exp(-abs(d - .008) * 130.) * .35
-    * smoothstep(.4, 1., t) * noise(p.x * 23. + s));
-  return c;
-}
-
 void main() {
-  float t = since();
-  vec3 white = mix(color, vec3(1), .92);
   vec4 c = vec4(0);
-  if (local.y < .85 && t < HIT + .16) {
-    c = wall(local, t, white);
-    // The swell is spent once its water is on the glass.
-    c *= smoothstep(HIT + .16, HIT + .06, t);
-  }
-  if (t > HIT) {
-    vec4 hit = slop(local, t - HIT, white);
-    c = hit + c * (1. - hit.a);
+  vec3 white = mix(color, vec3(1), .94);
+  for (int k = 0; k < 3; k++) {
+    float s;
+    float t = since(float(k), s) * HEFT;
+    if (t <= .02 || t > 1.7) continue;
+    float f, top, up, skip;
+    float h = depth(local, t, s, f, top);
+    if (h <= -.05) continue;
+    float e = max(pixel * 1.6, .0022);
+    depth(local + vec2(0, e), t, s, skip, up);
+    float slope = (up - top) / e;
+    vec3 n = normalize(vec3(0, -slope * .022 * smoothstep(1.5, .1, h), 1));
+    float body = smoothstep(0., .4, h);
+    float thick = smoothstep(0., .9, h);
+    // Clear water: dark where it turns away, bright where it faces the sky.
+    float sky = clamp(.42 + n.y * .62, 0., 1.);
+    float glint = pow(max(dot(n, normalize(vec3(-.35, .62, .7))), 0.), 22.);
+    float rim = 1. - n.z;
+    vec3 water = mix(color * vec3(.12, .24, .3), color * vec3(.72, .92, .98), sky * sky);
+    // Broken water is full of air, and speckled rather than smooth.
+    vec2 far = local - vec2(0, .3 * t);
+    float speck = noise2(far * 120. + s) * .55
+      + noise2(mat2(.8, .6, -.6, .8) * far * 230.) * .45;
+    float air = smoothstep(.3, .8, f + (speck - .5) * .5);
+    vec3 tint = mix(water, mix(color * vec3(.5, .66, .74), white, smoothstep(.1, .8, sky)), air);
+    tint = mix(tint, white, glint * .25);
+    float a = body * clamp(mix(.1, .34, thick) + rim * .3 + air * .6, 0., .9);
+    a *= smoothstep(1.7, .8, t);
+    c = vec4(tint * a, a) + c * (1. - a);
   }
   gl_FragColor = c;
 }`,
 };
 
-// Water thrown up off the swell as it hits.
-const surgeSpray = {
-  count: (strength) => 160 + strength * 4.5,
+// The white water thrown up with the sheet. It wears away into specks, so it
+// ends as fine spray and not as smoke.
+const sloshSpray = {
+  count: (strength) => 400 + strength * 3.2,
   vertex: `
 void main() {
-  float i = vertex.z + 9000.;
-  float s = turn();
-  float seed = hash2(vec2(i, s));
-  float big = hash2(vec2(i + 5., s));
-  float clock = since() - HIT - .22 * hash2(vec2(i + 23., s));
-  float last = .45 + .75 * hash2(vec2(i + 17., s));
-  if (clock <= 0. || clock > last) { hide(); return; }
-  // Most of it comes from where the swell hits hardest.
-  float x = mix(hash2(vec2(i + 3., s)) * aspect,
-    source().x + (seed - .5) * .9, step(.35, big));
-  vec2 speed = vec2((seed - .5) * 1.1 + (x - source().x) * .4,
-    mix(.5, 1.75, hash2(vec2(i + 29., s))) * (.55 + .6 * strength));
-  vec2 at = vec2(x, splashed(x) * .55) + speed * clock
-    - vec2(0, 1.15 * clock * clock);
-  float size = max(mix(.0015, .0078, big * big * big * big) * (1. + clock), pixel);
-  vec2 along = normalize(speed - vec2(0, 2.3 * clock));
-  float smear = 1.1 + 2.6 * length(speed - vec2(0, 2.3 * clock));
+  float i = vertex.z + 100.;
+  float turn;
+  float t = since(mod(i, SLOSHES), turn) * HEFT;
+  float plume = floor(i / 36.) * SLOSHES + mod(i, SLOSHES);
+  float a = hash2(vec2(i, turn)), b = hash2(vec2(i + 11., turn));
+  float c = hash2(vec2(i + 23., turn)), d = hash2(vec2(i + 37., turn));
+  float p1 = hash2(vec2(plume + 3., turn + 50.)), p2 = hash2(vec2(plume + 9., turn + 90.));
+  // The push lasts a while, and its front goes furthest.
+  float late = .34 * a * a;
+  float age = t - late;
+  // Clumps thrown wide of the rest do not linger.
+  float last = (.7 + .75 * d) * mix(1., .55, smoothstep(.22, .5, abs(p1 - .5)));
+  if (t < 0. || age <= 0. || age > last) { hide(); return; }
+  float lean = (p1 - .5) * .85 + (b - .5) * .42;
+  float speed = force(turn) * mix(.45, 1.12, p2) * mix(.12, 1., sqrt(c)) * (1. - late);
+  vec3 at = flight(turn, age, lean, speed, .26);
+  vec2 gone = at.xy - flight(turn, age - .02, lean, speed, .26).xy;
+  vec2 along = normalize(gone + vec2(0, 1e-5));
+  float size = mix(.018, .05, d * d) * mix(1.15, .7, c) * (1. + 1.7 * age) / at.z;
   local = vertex.xy;
-  look = vec4(smoothstep(last, last * .5, clock), 0, 0, 0);
-  place(at + along * local.y * size * smear
-    + vec2(along.y, -along.x) * local.x * size);
+  // Thick plumes are white and thin ones start out worn, so the water shows
+  // through. The far tips are the most broken. Each is in shade
+  // below and behind, where the light does not reach.
+  float thick = hash2(vec2(plume + 17., turn + 30.));
+  float shade = clamp(.5 + lean * -side(turn) * .55 + (c - .5) * .5 + (d - .5) * .3, 0., 1.);
+  float worn = mix(.45 * (1. - thick) + .25 * c * c, 1., age / last);
+  look = vec4(smoothstep(0., .05, age), b * 60., worn, shade);
+  place(at.xy + along * local.y * size * 1.45 + vec2(along.y, -along.x) * local.x * size);
 }`,
   fragment: `
 void main() {
-  // Round at the front and drawn out to a point behind.
-  float r = length(vec2(local.x * (1.5 - local.y * .6), local.y));
-  float body = smoothstep(1., .5, r);
-  float light = smoothstep(.95, .2, length(local - vec2(-.2, .15)));
-  float a = body * mix(.4, .95, light) * look.x;
-  gl_FragColor = vec4(mix(color * .5, vec3(.97, .99, 1.), light) * a, a);
+  float r = length(local);
+  if (r > 1.) discard;
+  vec2 q = local * vec2(1.5, 1.) + look.y;
+  float big = noise2(q * 1.9) * .6 + noise2(mat2(.8, .6, -.6, .8) * q * 4.3) * .4;
+  float worn = look.z * look.z;
+  float left = (1. - r) * 1.1 + (big - .5) - mix(.12, .8, look.z);
+  float rough = mix(.8, 1.6, worn);
+  if (left + rough * .5 <= 0.) discard;
+  float grain = noise2(mat2(.6, .8, -.8, .6) * q * 12.) * .45
+    + noise2(mat2(.8, .6, -.6, .8) * q * 29.) * .35 + noise2(mat2(.28, .96, -.96, .28) * q * 53.) * .2;
+  left += (grain - .5) * rough;
+  float a = smoothstep(0., mix(.5, .62, worn), left) * look.x * smoothstep(1., .75, r)
+    * .9 * (1. - worn * look.z);
+  float lit = clamp(look.w * .75 + .24 + (big - .5) * .8 + (grain - .5) * .5, 0., 1.);
+  gl_FragColor = vec4(mix(color * vec3(.4, .52, .6), vec3(.97, .985, 1.), lit) * a, a);
 }`,
 };
 
-// Spray that lands on the glass. The heavy drops run back down.
-const surgeBeads = {
-  count: (strength) => 45 + strength * 2.2,
+// Drops torn off the sheet. Strands of them leave together.
+const sloshDrops = {
+  count: (strength) => 3600 + strength * 50,
+  vertex: `
+void main() {
+  float i = vertex.z;
+  float turn;
+  float t = since(mod(i, SLOSHES), turn) * HEFT;
+  float strand = floor(i / 60.) * SLOSHES + mod(i, SLOSHES);
+  float a = hash2(vec2(i, turn)), b = hash2(vec2(i * .37 + 11., turn));
+  float c = hash2(vec2(i * .61 + 23., turn)), d = hash2(vec2(i * .83 + 37., turn));
+  float s1 = hash2(vec2(strand + 3., turn + 50.)), s2 = hash2(vec2(strand + 9., turn + 90.));
+  float age = t - .3 * s1 * s1 - .08 * a;
+  float last = .7 + .95 * b;
+  if (t < 0. || age <= 0. || age > last) { hide(); return; }
+  float lean = (s2 - .5) * 1.05 + (b - .5) * mix(.08, .45, c * c);
+  float speed = force(turn) * mix(1.15, .7, s1) * mix(.3, 1.3, c);
+  // Most keep their distance. A few come straight at the glass.
+  float rate = mix(0., 1.2, d * d);
+  vec3 at = flight(turn, age, lean, speed, rate);
+  if (at.z < .09) { hide(); return; }
+  vec2 gone = at.xy - flight(turn, age - .014, lean, speed, rate).xy;
+  float size = mix(.0008, .0052, pow(a, 7.)) / at.z;
+  float seen = max(size, pixel * .8);
+  vec2 along = normalize(gone + vec2(0, 1e-5));
+  float blur = smoothstep(.6, .15, at.z);
+  float smear = 1. + min(length(gone) * .6 / seen, mix(2.4, .45, blur));
+  look = vec4(smoothstep(last, last * .55, age) * mix(.95, .55, blur)
+    * min(1., size / seen + .25), blur, b * 40., 0);
+  local = vertex.xy;
+  place(at.xy + along * local.y * seen * smear + vec2(along.y, -along.x) * local.x * seen);
+}`,
+  fragment: `
+void main() {
+  // Drops close to the eye are uneven and out of focus.
+  float around = atan(local.y, local.x);
+  float r = length(local) * (1.12 + look.y * .12 * sin(around * 3. + look.z)
+    + look.y * .08 * sin(around * 5. - look.z));
+  float body = smoothstep(1., mix(.6, .15, look.y), r);
+  // Clear in the middle, with a lit rim and a glint.
+  float rim = smoothstep(.35, .95, r) * (.55 - .45 * local.y);
+  float glint = smoothstep(.5, .1, length(local - vec2(-.25, .35)));
+  float lit = clamp(.5 + rim * .4 + glint * .5, 0., 1.);
+  float a = body * look.x * mix(.45, 1., lit);
+  gl_FragColor = vec4(mix(color * vec3(.42, .56, .62), vec3(.95, .98, 1.), lit) * a, a);
+}`,
+};
+
+// Water left on the glass. It gathers pace, runs down in one smooth slide and
+// thins away before the next slosh.
+const sloshRuns = {
+  count: (strength) => 90 + strength * 2.4,
   vertex: `
 void main() {
   float i = vertex.z + 5000.;
-  float s = turn();
+  float s;
+  float t = since(mod(i, SLOSHES), s);
   float seed = hash2(vec2(i, s));
   float big = hash2(vec2(i + 71., s));
+  float way = 6.283 * hash2(vec2(i + 13., s));
   float far = hash2(vec2(i + 37., s));
-  vec2 at = vec2(hash2(vec2(i + 13., s)) * aspect, 0.);
-  float high = splashed(at.x);
-  at.y = high * .5 + far * far * (.35 + .6 * strength);
-  // Below the top of the water they only show once it has drained away.
-  float clock = since() - HIT - .12 - .5 * at.y - .25 * seed
-    - 1.2 * smoothstep(high + .02, high - .06, at.y);
-  float end = PERIOD - .2 - 1.6 * hash(i + s);
-  float shown = smoothstep(0., .04, clock) * smoothstep(end, end - .8, since());
-  if (clock <= 0. || shown <= 0.) { hide(); return; }
-  float open = exp(-clock * 13.);
-  float size = mix(.0032, .019, big * big * big) * (1. + open * .8);
-  float slide = step(.7, big) * max(0., clock - .3 - 1.4 * seed) * 1.3;
-  float fall = (floor(slide) + smoothstep(.45, .95, fract(slide)))
-    * (.07 + .09 * hash(i + s)) + slide * .008;
-  at.y -= fall;
-  at.x += .012 * (noise(at.y * 23. + seed * 40.) - .5) * smoothstep(0., .05, fall);
-  look = vec4(shown * .95, fall / size, seed * 40., open);
+  vec2 at = origin(s) + heading(s) * force(s) * .6
+    + vec2(cos(way) * 1.1, sin(way) * .75) * far * force(s);
+  float clock = t - .55 - .8 * far - .25 * seed;
+  float last = 1.7 + 1.5 * seed;
+  if (t < 0. || clock <= 0. || clock > last) { hide(); return; }
+  // Heavier drops run faster. None of them stop or change course.
+  float pace = mix(.03, .2, big * big);
+  at.y -= pace * (clock - (1. - exp(-1.6 * clock)) / 1.6);
+  float speed = pace * (1. - exp(-1.6 * clock));
+  float size = mix(.002, .0105, big * big * big) * (1. - .45 * clock / last);
+  look = vec4(smoothstep(0., .12, clock) * smoothstep(last, last * .45, clock),
+    speed * 5., 0, 0);
   local = vertex.xy;
-  if (local.y > 0.) local.y *= 1.5 + min(look.y, TAIL);
-  place(at + local * size);
+  place(at + local * size * vec2(1., 1.1 + speed * 3.5));
 }`,
-  fragment: waterBead,
+  fragment: `
+void main() {
+  // Round below and drawn out above as it runs.
+  vec2 q = local;
+  q.x *= 1. + look.y * .55 * smoothstep(-.3, 1., q.y);
+  float r = length(q);
+  float body = smoothstep(1., .35, r);
+  float lit = clamp(.45 - q.y * .45, 0., 1.) * smoothstep(.1, .8, r)
+    + smoothstep(.5, .0, length(q - vec2(-.2, .25))) * .55;
+  float a = body * look.x * (.2 + .65 * clamp(lit, 0., 1.));
+  gl_FragColor = vec4(mix(color * .55, vec3(.95, .98, 1.), clamp(lit, 0., 1.)) * a, a);
+}`,
 };
 
 // Fog in three drifting depths. Each is folded by slower noise, so it curls
@@ -631,9 +627,9 @@ const weatherEffects = {
     pixels: 2_100_000,
   },
   waves: {
-    passes: [surgeWall, surgeSpray, surgeBeads],
-    common: surge,
-    still: 1.75,
+    passes: [sloshSheet, sloshSpray, sloshDrops, sloshRuns],
+    common: slosh,
+    still: 0.95,
     pixels: 1_100_000,
   },
   mist: {

@@ -186,11 +186,11 @@ test("a lost context keeps the current strength and the motion preference", () =
     const surface = tv.surface();
     assert.ok(isCss(surface));
     const top = () => Math.round(parseFloat(surface.style.inset));
-    assert.equal(top(), 38);
+    assert.equal(top(), 0);
     assert.ok(surface.children.every((c) => !!c.animated === !reduced));
     assert.equal(tv.frames.size, 0);
     stop.setStrength(50);
-    assert.equal(top(), 63);
+    assert.equal(top(), 25);
     stop();
     assert.equal(tv.container.children.length, 0);
   }

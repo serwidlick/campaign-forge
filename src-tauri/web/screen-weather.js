@@ -67,61 +67,71 @@ function weatherTint(color, alpha) {
 }
 
 function visualWaves(element, { color }) {
-  // A swell grows out of the distance across the lower part of the screen.
-  // It turns to whitewater as it hits, then slides down the glass as a film.
+  // Three sloshes, from the left, the right and the left again. Each is a fan
+  // of white water heaved in from the edge, with drops flying off its strands.
   Object.assign(element.style, {
     position: "absolute",
     overflow: "hidden",
   });
   const doc = element.ownerDocument;
   const ns = "http://www.w3.org/2000/svg";
-  // An uneven line across a drawing 1120 units wide, as a list of points.
-  const line = (y, size) =>
-    Array.from({ length: 449 }, (_, i) => {
-      const roll = Math.sin(i * 0.13) + 0.5 * Math.sin(i * 0.31 + y);
-      return `${i * 2.5} ${(y + size * (roll + 0.25 * Math.sin(i * 1.1))).toFixed(1)}`;
-    });
-  const edge = (y, size) => "M" + line(y, size).join("L");
-  const below = (y, size) => edge(y, size) + "V90H0Z";
-  const white = "#f4fbff";
-  const [swell, foam, film] = [
-    [
-      [below(9, 2.5), "#0d2f3e"],
-      [below(9, 2.5), weatherTint(color, 110)],
-      [below(48, 5), "#06202c99"],
-      [edge(9, 2.5) + "L" + line(24, 3).reverse().join("L") + "Z", white],
-      [below(81, 2.5), white],
-    ],
-    [
-      [below(3, 1.5), white],
-      [below(30, 8), weatherTint(color, 50)],
-      [below(58, 9), weatherTint(color, 50)],
-    ],
-    [
-      [below(5, 2), weatherTint(color, 130)],
-      [below(24, 5), weatherTint(color, 50)],
-      [edge(5, 2), "none", white + "b3", 0.8],
-    ],
-  ].map((paths, i) => {
+  // Repeatable scatter, so every display draws the same slosh.
+  const scatter = (n) => {
+    const x = Math.sin(n * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const sloshes = [0, 1, 2].map((slosh) => {
+    const right = slosh === 1;
+    const at = (x, y) => `${(right ? 160 - x : x).toFixed(1)} ${y.toFixed(1)}`;
+    // A strand leaves the edge, curves over and ends in a point.
+    const strands = (count, width, reach, salt) =>
+      Array.from({ length: count }, (_, i) => {
+        const n = slosh * 500 + salt + i * 4;
+        const lean = (i + scatter(n)) / count;
+        const far = reach * (0.45 + 0.55 * scatter(n + 1));
+        const wide = width * (0.4 + scatter(n + 2));
+        const foot = 92 - 46 * lean;
+        const x = far * (1 - 0.35 * lean);
+        const y = foot + 14 - far * (0.1 + 0.75 * lean);
+        const bend = foot - far * (0.25 + 0.6 * lean);
+        return (
+          `M${at(-8, foot - wide)}Q${at(x * 0.55, bend - wide)} ${at(x, y)}` +
+          `Q${at(x * 0.5, bend + wide)} ${at(-8, foot + wide)}Z`
+        );
+      }).join("");
+    const drops = Array.from({ length: 110 }, (_, i) => {
+      const n = slosh * 500 + 300 + i * 4;
+      const far = 25 + 75 * scatter(n);
+      const lean = scatter(n + 1);
+      const r = 0.25 + 1.1 * scatter(n + 2) ** 4;
+      const x = far * (1.05 - 0.4 * lean);
+      const y = 90 - 40 * lean - far * (0.05 + 0.6 * lean);
+      return (
+        `M${at(x - r, y)}a${r} ${r} 0 1 0 ${right ? -2 * r : 2 * r} 0` +
+        `a${r} ${r} 0 1 0 ${right ? 2 * r : -2 * r} 0`
+      );
+    }).join("");
     const sheet = doc.createElementNS(ns, "svg");
-    sheet.setAttribute("viewBox", "0 0 1120 90");
-    sheet.setAttribute("preserveAspectRatio", "none");
+    sheet.setAttribute("viewBox", "0 0 160 100");
+    sheet.setAttribute(
+      "preserveAspectRatio",
+      right ? "xMaxYMax meet" : "xMinYMax meet",
+    );
     Object.assign(sheet.style, {
       position: "absolute",
-      top: "0",
-      // Wide enough to reach both sides while it is still far away.
-      left: "-350%",
-      width: "800%",
+      inset: "0",
+      width: "100%",
       height: "100%",
-      transformOrigin: "50% 60%",
-      opacity: i ? "0" : "1",
+      transformOrigin: right ? "100% 75%" : "0% 75%",
     });
-    for (const [d, fill, stroke = "none", weight = 0] of paths) {
+    for (const [d, fill] of [
+      [strands(12, 8, 66, 0), weatherTint(color, 70)],
+      [strands(15, 4, 76, 100), "#f4fbff8c"],
+      [drops, "#f4fbffcc"],
+    ]) {
       const water = doc.createElementNS(ns, "path");
       water.setAttribute("d", d);
       water.setAttribute("fill", fill);
-      water.setAttribute("stroke", stroke);
-      water.setAttribute("stroke-width", String(weight));
       sheet.append(water);
     }
     element.append(sheet);
@@ -129,52 +139,35 @@ function visualWaves(element, { color }) {
   });
   return {
     setStrength(strength) {
-      element.style.inset = `${88 - strength * 0.5}% 0 0`;
+      element.style.inset = `${50 - strength * 0.5}% 0 0`;
     },
     animate() {
-      const hit = 0.25;
-      const loop = { duration: 5500, iterations: Infinity };
-      swell.animate(
-        [
-          // Dividing by the distance makes it loom.
-          ...[0, 0.25, 0.5, 0.7, 0.85, 0.95, 1].map((way) => ({
-            offset: hit * way,
-            transform: `scale(${(1 / (1 + 6.5 * (1 - way))).toFixed(3)})`,
-            opacity: way ? 1 : 0,
-          })),
-          { offset: hit + 0.02, transform: "scale(1.6)", opacity: 1 },
-          { offset: hit + 0.021, transform: "scale(1.6)", opacity: 0 },
-          { offset: 1, transform: "scale(1.6)", opacity: 0 },
-        ],
-        loop,
-      );
-      foam.animate(
-        [
-          { offset: 0, opacity: 0 },
-          { offset: hit, opacity: 0 },
-          { offset: hit + 0.02, opacity: 1 },
-          { offset: hit + 0.05, opacity: 1, easing: "ease-out" },
-          { offset: hit + 0.18, opacity: 0 },
-          { offset: 1, opacity: 0 },
-        ],
-        loop,
-      );
-      film.animate(
-        [
-          { offset: 0, transform: "none", opacity: 0 },
-          { offset: hit + 0.02, transform: "none", opacity: 0 },
-          { offset: hit + 0.021, transform: "none", opacity: 1 },
-          {
-            offset: hit + 0.08,
-            transform: "none",
-            opacity: 1,
-            easing: "ease-in",
-          },
-          { offset: 0.8, transform: "translateY(100%)", opacity: 1 },
-          { offset: 1, transform: "translateY(100%)", opacity: 0 },
-        ],
-        loop,
-      );
+      sloshes.forEach((sheet, i) => {
+        const start = [0, 0.325, 0.684][i];
+        const small = "scale(0.1)";
+        const spent = "translateY(38%) scale(1.3)";
+        sheet.animate(
+          [
+            { offset: 0, transform: small, opacity: 0 },
+            { offset: start + 0.001, transform: small, opacity: 0 },
+            {
+              offset: start + 0.012,
+              transform: "scale(0.3)",
+              opacity: 1,
+              easing: "ease-out",
+            },
+            {
+              offset: start + 0.09,
+              transform: "scale(1)",
+              opacity: 0.9,
+              easing: "ease-in",
+            },
+            { offset: start + 0.21, transform: spent, opacity: 0 },
+            { offset: 1, transform: spent, opacity: 0 },
+          ],
+          { duration: 11400, iterations: Infinity },
+        );
+      });
     },
   };
 }

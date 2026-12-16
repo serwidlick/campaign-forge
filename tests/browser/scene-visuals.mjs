@@ -602,7 +602,7 @@ async function checkRichVisuals({
     await layer.waitFor();
     if (kind === "rain" || kind === "waves") await checkMotion(layer);
     if (kind === "waves") {
-      // Browsers without WebGL draw a swell, foam and a film of water instead.
+      // Browsers without WebGL draw three simple sloshes of water instead.
       const drawn = layer.locator("canvas, svg");
       assert.ok([1, 3].includes(await drawn.count()));
       assert.ok((await drawn.first().boundingBox()).height > 0);
