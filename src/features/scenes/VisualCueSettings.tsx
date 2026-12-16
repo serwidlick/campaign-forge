@@ -58,15 +58,17 @@ function Trigger(props: TriggerProps) {
               On Show{taken("show") && " · used"}
             </option>
             <option disabled={!turns || taken("turn")} value="turn">
-              Public turn change{taken("turn") && " · used"}
+              Public turn change
+              {!turns
+                ? " · needs one visible turn order"
+                : taken("turn")
+                  ? " · used"
+                  : ""}
             </option>
           </select>
         </label>
       )}
-      {!manualOnly && !turns && !cue.trackId && (
-        <p className="text-ink-400">Turn cues need one visible turn order.</p>
-      )}
-      {!cue.cueEvent && <SoundLink {...props} />}
+      <SoundLink {...props} />
     </>
   );
 }
@@ -89,6 +91,7 @@ function SoundLink({
   const missing =
     cue.trackId && !sounds.some((track) => track.id === cue.trackId);
   function selectSound(id: string) {
+    if (cue.cueEvent) return;
     if (id.startsWith("add:")) {
       const take = available.find(({ cut }) => "add:" + cut.id === id);
       if (take && !limit) addSound(take);
@@ -102,7 +105,8 @@ function SoundLink({
           className={field}
           value={cue.trackId ?? ""}
           disabled={
-            !sounds.length && !cue.trackId && (!available.length || !!limit)
+            !!cue.cueEvent ||
+            (!sounds.length && !cue.trackId && (!available.length || !!limit))
           }
           onChange={(e) => selectSound(e.target.value)}
         >
@@ -128,35 +132,36 @@ function SoundLink({
           )}
         </select>
       </label>
-      {limit && <p className="text-amber-300">{limit}</p>}
-      {missing ? (
-        <p className="text-amber-300">
-          Choose a manual sound that plays once with no delay, or switch to
-          Visual only.
-        </p>
-      ) : cue.trackId ? (
-        <p className="text-ink-400">
-          Plays once and stops with the visual.
-          {!visualPreset(cue.kind)?.usesSource &&
-            " Remove the sound to use an automatic trigger."}
-        </p>
-      ) : (
-        <p className="text-ink-400">
-          {available.length && !limit
-            ? "Choose a track or add a built-in sound to Audio."
-            : "Link a manual sound that plays once with no delay."}
-        </p>
-      )}
+      <div className="min-h-8 text-ink-400">
+        {cue.cueEvent ? (
+          "Choose Manual to link a sound."
+        ) : missing ? (
+          <p className="text-amber-300">
+            Choose another manual sound or switch to Visual only.
+          </p>
+        ) : limit ? (
+          <p className="text-amber-300">{limit}</p>
+        ) : cue.trackId ? (
+          visualPreset(cue.kind)?.usesSource ? (
+            "Plays once and stops with the visual."
+          ) : (
+            "Choose Visual only to enable automatic triggers."
+          )
+        ) : available.length ? (
+          "Choose a track or add a built-in sound to Audio."
+        ) : (
+          "Link a manual sound that plays once with no delay."
+        )}
+      </div>
     </>
   );
 }
 
 export function VisualCueSettings({
-  problem,
   builtInSounds,
   addSound,
   ...props
-}: VisualFieldProps & CueAudio & { problem?: string }) {
+}: VisualFieldProps & CueAudio) {
   const { cue, change, finish, scene, version } = props;
   return (
     <div className="min-w-0 space-y-2.5 text-ink-300">
@@ -190,11 +195,6 @@ export function VisualCueSettings({
         </select>
       </label>
       <VisualCueFields {...props} />
-      {problem && (
-        <p role="status" className="text-amber-300">
-          {problem}
-        </p>
-      )}
       <InspectorSection
         label="Colour"
         tools={

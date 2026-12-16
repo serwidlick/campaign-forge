@@ -312,7 +312,7 @@ Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** a
 
 On the desktop campaign computer, use **Scene** for visual layers and video framing and **Audio** for the [soundtrack](#build-a-soundtrack). Switching tabs keeps the same draft, undo history and screen selection. **Save scene** saves both the picture and the mix.
 
-The editor keeps the same layout as you work.
+If the saved scene changes while you’re editing, choose **Reload** to open the saved version or **Save as new scene** to keep your draft separately. If you dismiss the warning, choose **Resolve** in the top bar to see those options again.
 
 - **Top bar:** the scene name, **Scene** and **Audio**, the save status, undo, redo, **Save scene** and **⋯ Scene options** (save variant, duplicate, move in the library, **Open next** and delete). On the right, **Now playing**, **Stop all audio** and **Blank** stay in the same order while you prepare and while you edit live. The arrow beside **Blank** lists each screen and **Blank all**. Opening it with the keyboard focuses the list, not an item, so a second Enter clears nothing.
 - **Library** and **Queue** share the left sidebar. Use **Library** to find or create scenes, manage folders and favourites, or open media from **⋯**. Use **Queue** to set up a playlist and read GM notes. Switching the sidebar leaves the canvas and edits in place.
@@ -335,7 +335,7 @@ Select a layer and choose its **Background** in the inspector. **Solid** gives t
 The editor opens privately. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
 
 1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
-2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
+2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. The dot turns amber while edits are sending and green after confirmation. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
 3. Choose **Stop live** to keep the last picture and sound on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display and its sound. A **Live only** version lasts while it is on screen. Save a copy to keep it.
 4. To show the cellar on both displays, open it in **Library**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
 

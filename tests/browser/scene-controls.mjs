@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 export async function checkSceneControls({ page, open, button, canvas }) {
   await checkSafetyBar({ page, open, button });
+  await checkOutputBar({ page, open, button, canvas });
   const tools = page.getByLabel("Live table tools");
   const footer = page.getByRole("region", { name: "On screen" });
   const pointer = button("Show pointer");
@@ -20,33 +21,54 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   ];
   const geometry = () =>
     Promise.all(controls.map((node) => node.boundingBox()));
-  for (const width of [390, 895, 897, 1280]) {
+  for (const width of [320, 390, 895, 897, 1280]) {
     await open(
       width,
       "liveMap&details" + (width === 1280 ? "&count=1" : ""),
       770,
     );
+    const privateBar = await footer.boundingBox();
     await button("Edit live").click();
     await tools.waitFor();
     const before = await geometry();
+    assert.deepEqual(before[1], privateBar, "Live footer at " + width);
     assert.ok(before.every(Boolean));
     assert.ok(
       before[5].y + before[5].height <= before[0].y,
       "Blank should stay above the canvas at " + width,
     );
-    if (width >= 895) {
-      for (const rect of before.slice(2, 5))
-        assert.ok(
-          Math.abs(
-            rect.y + rect.height / 2 - before[2].y - before[2].height / 2,
-          ) < 1,
-          "Live controls should stay on one line at " + width,
-        );
-    }
+    for (const rect of before.slice(2, 5))
+      assert.ok(
+        Math.abs(
+          rect.y + rect.height / 2 - before[2].y - before[2].height / 2,
+        ) < 1,
+        "Live controls should stay on one line at " + width,
+      );
+    // A failed tool can leave a long message while the GM keeps editing.
+    await page.evaluate(() => {
+      window.controller.state.setState({
+        toolError: {
+          source: "edit",
+          message: "The tool lost contact with the screen. Select it again.",
+        },
+      });
+    });
+    await footer.getByText(/The tool lost contact/).waitFor();
+    assert.deepEqual(await geometry(), before, "Tool failure at " + width);
+    await button("Dismiss", footer).click();
+    assert.deepEqual(await geometry(), before);
     await button("Timer", tools).click();
     const menu = page.getByRole("dialog", { name: "Timer" });
     await menu.waitFor();
     const panel = await menu.boundingBox();
+    await menu.getByLabel("Seconds").fill("60");
+    assert.ok(await button("Start timer", menu).isDisabled());
+    assert.deepEqual(
+      await menu.boundingBox(),
+      panel,
+      "Timer validation at " + width,
+    );
+    await menu.getByLabel("Seconds").fill("00");
     assert.ok(
       panel.x >= 0 &&
         panel.x + panel.width <= width &&
@@ -186,6 +208,68 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   console.log(
     "Only the saved scene rerenders its thumbnail. Source changes and reconnects clear old images in the library and queue",
   );
+}
+
+async function checkOutputBar({ page, open, button, canvas }) {
+  const footer = page.getByRole("region", { name: "On screen" });
+  const edit = button("Edit live", footer);
+  const preview = button("Preview for Screen 1", footer);
+  const layout = () =>
+    Promise.all(
+      [canvas, footer, preview, button("Add screen", footer)].map((node) =>
+        node.boundingBox(),
+      ),
+    );
+  for (const width of [320, 897]) {
+    await open(width, "liveMap&count=2");
+    const initial = await layout();
+    assert.ok(initial.every(Boolean));
+    const editBox = await edit.boundingBox();
+    await page.evaluate(() => {
+      const { state } = window.controller;
+      const status = structuredClone(state.getState().status);
+      status.screens[0].liveEligibility = "wholeBody";
+      status.screens[1].display = "blank";
+      state.setState({ status });
+    });
+    await footer.getByText(/A handout uses its whole body/).waitFor();
+    assert.deepEqual(await layout(), initial, "Screen status at " + width);
+    await page.evaluate(() => window.controller.poll());
+    await edit.waitFor();
+    await page.evaluate(() =>
+      window.controller.state.setState({ uncertain: true }),
+    );
+    await footer.getByRole("status").filter({ hasText: "Retrying" }).waitFor();
+    assert.ok(await edit.isDisabled());
+    assert.deepEqual(await edit.boundingBox(), editBox);
+    assert.deepEqual(
+      await layout(),
+      initial,
+      "Waiting for screens at " + width,
+    );
+    await page.evaluate(() => window.controller.poll());
+    await page.evaluate(() => (window.holdPreview = true));
+    await preview.click();
+    await page.waitForFunction(() => !!window.finishPreview);
+    assert.deepEqual(
+      await layout(),
+      initial,
+      "Waiting for preview at " + width,
+    );
+    await page.evaluate(() => window.finishPreview());
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => (window.delayEntry = true));
+    await edit.click();
+    await page.waitForFunction(() => !!window.dropFirst);
+    assert.deepEqual(
+      await edit.boundingBox(),
+      editBox,
+      "Opening live at " + width,
+    );
+    assert.deepEqual(await layout(), initial);
+    await page.evaluate(() => window.dropFirst());
+  }
 }
 
 // The safety group keeps Now playing, Stop all audio and Blank in one

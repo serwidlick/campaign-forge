@@ -32,12 +32,19 @@ export function InspectorSection({
             aria-hidden
             className="shrink-0 text-ink-400 [details[open]>summary>&]:rotate-90"
           />
-          <span className="min-w-0 shrink-0 truncate" title={label}>
+          <span
+            className={
+              notice ? "min-w-0 truncate" : "min-w-0 shrink-0 truncate"
+            }
+            title={label}
+          >
             {label}
           </span>
           {/* Folded, a section shows its current value: open only what you need. */}
           {notice ? (
-            <span className="ml-auto text-xs text-amber-300">{notice}</span>
+            <span className="ml-auto whitespace-nowrap text-xs text-amber-300">
+              {notice}
+            </span>
           ) : value ? (
             <span
               className="ml-auto min-w-0 truncate text-xs tabular-nums text-ink-300 [details[open]>summary>&]:hidden"

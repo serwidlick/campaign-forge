@@ -209,20 +209,25 @@ export function ScreenTargets({
                         void controller.select(status, s.target);
                     }}
                   >
-                    Screen {s.target}
-                    {paged(s) && (
-                      <span className="text-[11px] text-ink-300 tabular-nums">
-                        <span className="sr-only">Page </span>
-                        {s.page}/{s.pages}
-                      </span>
-                    )}
-                    {/* Idle needs no mark; showing and trouble do. */}
-                    {(uncertain || s.failed || s.display === "showing") && (
-                      <span
-                        aria-hidden
-                        className={"size-1.5 shrink-0 rounded-full " + dot(s)}
-                      />
-                    )}
+                    {/* Keep the same footprint when a TV is paged or blanked. */}
+                    <span className="flex flex-col items-center leading-[14px] tabular-nums">
+                      Screen {s.target}
+                      {paged(s) && (
+                        <span className="text-[11px] text-ink-300">
+                          <span className="sr-only">Page </span>
+                          {s.page}/{s.pages}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      aria-hidden
+                      className={
+                        "size-1.5 shrink-0 rounded-full " +
+                        (uncertain || s.failed || s.display === "showing"
+                          ? dot(s)
+                          : "invisible")
+                      }
+                    />
                   </button>
                 );
               return (

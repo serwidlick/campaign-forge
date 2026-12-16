@@ -7,6 +7,7 @@ import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneQueue } from "./scene-queue.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
+import { checkEditorLayout } from "./scene-layout.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
@@ -200,6 +201,7 @@ try {
   console.log(
     "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
   );
+  await checkEditorLayout({ page, open, button, canvas });
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneQueue({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
@@ -794,8 +796,13 @@ try {
   assert.deepEqual(errors, []);
   await checkMaps(browser);
 } catch (e) {
-  console.error((await page.locator("body").innerText()).slice(-1200));
-  await page.screenshot({ path: "src-tauri/target/fixture-failure.png" });
+  // Preserve the failing assertion even if the page is mid-navigation.
+  try {
+    console.error((await page.locator("body").innerText()).slice(-1200));
+    await page.screenshot({ path: "src-tauri/target/fixture-failure.png" });
+  } catch (captureError) {
+    console.error("Could not capture the scene fixture", captureError);
+  }
   throw e;
 } finally {
   await browser.close();
