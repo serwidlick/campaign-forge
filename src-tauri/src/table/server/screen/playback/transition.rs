@@ -333,6 +333,7 @@ impl Displays {
             slot.playback.generation += 1;
             slot.playback.media_show = Some(p.program.id.clone());
             slot.present(&p.item, false, now);
+            slot.playback.first_revision = slot.revision;
         }
     }
 }

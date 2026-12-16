@@ -21,7 +21,7 @@ import type {
 import { cueActive, sharedGroups, trackMute } from "./playback-mix";
 import { Slider } from "./PlaybackSlider";
 import { playlistQueue } from "./playlist-queue";
-import { pendingCue } from "./screen-status";
+import { displayLabel, pendingCue } from "./screen-status";
 import type { PlaybackSession } from "./use-playback";
 import type { SceneTarget } from "./use-scene-target";
 
@@ -404,9 +404,10 @@ function screenState(s: ScreenSummary): [keyof typeof tones, string] {
   if (p?.status === "buffering") return ["waiting", "Buffering"];
   if (p?.stopped && p.hasAudio !== false) return ["idle", "Audio stopped"];
   if (p) return p.paused ? ["idle", "Paused"] : ["playing", "Playing"];
-  if (s.display === "showing" && s.presentationId)
-    return ["playing", "Showing"];
-  return ["idle", "Idle"];
+  if (s.display === "showing") return ["playing", "Showing"];
+  if (s.display === "clearing" || s.display === "expired")
+    return ["error", displayLabel(s)];
+  return [s.display === "sending" ? "waiting" : "idle", displayLabel(s)];
 }
 
 function ScreenRow({
@@ -435,7 +436,10 @@ function ScreenRow({
     <li className="grid grid-cols-[8px_minmax(0,1fr)_20px_4rem_2rem_22px] items-center gap-x-2">
       <span aria-hidden className={"size-2 rounded-full " + tones[tone]} />
       <span
-        className="flex min-w-0 items-baseline gap-1 whitespace-nowrap"
+        className={
+          "flex min-w-0 items-baseline gap-1 whitespace-nowrap" +
+          (mix ? "" : " col-span-4")
+        }
         title={name + " · " + text}
       >
         <span className="shrink-0">{name}</span>
@@ -443,7 +447,7 @@ function ScreenRow({
           · {text}
         </span>
       </span>
-      {mix ? (
+      {mix && (
         <fieldset className="contents" disabled={blocked || sending}>
           <button
             type="button"
@@ -467,8 +471,6 @@ function ScreenRow({
             commit={(v) => toScreen({ op: "calibrate", value: v / 100 })}
           />
         </fieldset>
-      ) : (
-        <span className="col-span-3" />
       )}
       <button
         type="button"

@@ -13,7 +13,32 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
         ["preview", "show", "updateLive"].includes(c.action),
       ),
     );
-  await open(897, "media", 720);
+  await open(1280, "media");
+  await page.evaluate(() => {
+    window.previewFrame = {
+      title: "A letter",
+      text: "A private rehearsal. ".repeat(180),
+      wholeBody: false,
+      proof: "approved",
+    };
+  });
+  await button("More ways to preview").click();
+  await page.getByRole("menuitem", { name: "Preview as pages" }).click();
+  await dialog.getByRole("article", { name: "Public text" }).waitFor();
+  await dialog.getByText("Preview page layout").click();
+  const layout = dialog.frameLocator('iframe[title="Private page layout"]');
+  await layout.getByText(/^1 \/ [2-9]/).waitFor();
+  await button("Next page", dialog).click();
+  await layout.getByText(/^2 \/ [2-9]/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions.filter((c) => c.action === "page" || c.action === "show"),
+    ),
+    [],
+  );
+  await button("Previous page", dialog).click();
+  await layout.getByText(/^1 \/ [2-9]/).waitFor();
+  await open(897, "media&visuals&cueLibrary", 720);
   const before = await canvas.boundingBox();
   const sidebar = button("Queue");
   await sidebar.press("Enter");
@@ -31,6 +56,18 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   await button("Show on Screen 2", dialog).waitFor();
   assert.equal((await commands()).length, 1);
   assert.equal((await commands())[0].scene.id, "ferry");
+  const rehearsal = dialog.frameLocator('iframe[title^="Public frame"]');
+  await rehearsal.locator("#picture img").waitFor();
+  await button(/Arrival.*Try here/, dialog).click();
+  await rehearsal.locator('#visual [data-effect="edge"]').waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions.filter(
+        (c) => c.action === "triggerVisual" || c.action === "pointer",
+      ),
+    ),
+    [],
+  );
   await button("Back to scene", dialog).click();
   await button("The ferry", canvas).waitFor();
   assert.match(

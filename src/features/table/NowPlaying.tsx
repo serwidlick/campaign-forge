@@ -11,6 +11,7 @@ import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
+import type { ScreenSummary } from "@/lib/types";
 import { ChannelsView } from "./ChannelsView";
 import { CueList, SceneMix, ScreenList, toolButton } from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
@@ -26,12 +27,18 @@ import { useSceneTarget, type SceneTarget } from "./use-scene-target";
 import { useShowCue } from "./use-show-cue";
 import { VisualCueControls } from "./VisualCueControls";
 
+function displayKey(epoch: string, screen: ScreenSummary) {
+  return JSON.stringify([epoch, screen.target, screen.pairingRevision]);
+}
+
 function SceneChoice({
   live,
   disabled,
+  view,
 }: {
   live: SceneTarget;
   disabled: boolean;
+  view: (screen: ScreenSummary) => void;
 }) {
   const { scenes } = live.playback;
   return (
@@ -41,7 +48,11 @@ function SceneChoice({
         className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm text-ink-100"
         value={live.target?.key ?? ""}
         disabled={disabled}
-        onChange={(e) => live.choose(e.target.value)}
+        onChange={(e) => {
+          const choice = scenes.find((o) => o.key === e.target.value);
+          live.choose(e.target.value);
+          if (choice?.picture[0]) view(choice.picture[0]);
+        }}
       >
         {!live.target && (
           <option disabled value="">
@@ -80,9 +91,17 @@ export function NowPlayingDialog({
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
   const [large, setLarge] = useState(false);
+  const [watched, watch] = useState(() => {
+    const first =
+      playback.screens.find((s) => cue.targets?.includes(s.target)) ??
+      playback.screens[0];
+    return first && playback.status
+      ? displayKey(playback.status.epoch, first)
+      : "";
+  });
   // Changing the playing scene can take the GM from a mixer to a still.
   // Show the picture and its controls instead of an empty channel picker.
-  if (view === "channels" && cue.silent) setView("scene");
+  if (view === "channels" && !live.target?.playback) setView("scene");
   const back = useRef<HTMLButtonElement>(null);
   const channelsLink = useRef<HTMLButtonElement>(null);
   const moved = useRef(false);
@@ -107,23 +126,11 @@ export function NowPlayingDialog({
   };
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
-  // A scene without audio or video has no playback. Show it all the same,
-  // using the name and live picture its screens report.
-  const shown = cue.silent
-    ? (status.screens ?? []).filter((s) => cue.targets!.includes(s.target))
-    : [];
-  const saved = order.playingScene;
-  const still = shown.length
-    ? {
-        sceneId: cue.sceneId!,
-        name: shown[0]!.title ?? saved?.name ?? "Scene",
-        // A live copy on a screen is not the saved picture.
-        revision: shown.some((s) => s.variant) ? undefined : saved?.revision,
-      }
-    : undefined;
-  const current = playing ?? still;
-  const expanded = large && view === "scene" && !!current;
-  const onScreens = current && cue.targets;
+  const viewed = playback.screens.find(
+    (s) => displayKey(status.epoch, s) === watched,
+  );
+  const expanded = large && view === "scene" && !!viewed;
+  const onScreens = cue.targets;
   const destination = onScreens && "On " + screenNames(onScreens);
   // Each column contains its own positioned content (including sr-only labels).
   // When stacked, both panes grow with their content and scroll together.
@@ -144,6 +151,7 @@ export function NowPlayingDialog({
       }
       headerClassName="min-h-[46px] gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-x-3 sm:px-4"
       close={close}
+      onDismiss={expanded ? () => setLarge(false) : close}
       // Alt+1 to 9 anywhere in the dialog, in either view: the cues listed
       // on the right, for every screen playing the scene.
       onKeyDown={(event) => {
@@ -220,7 +228,11 @@ export function NowPlayingDialog({
             }
           >
             {choosing && (
-              <SceneChoice live={live} disabled={controls.disabled} />
+              <SceneChoice
+                live={live}
+                disabled={controls.disabled}
+                view={(screen) => watch(displayKey(status.epoch, screen))}
+              />
             )}
             {view === "channels" ? (
               <ChannelsView
@@ -229,51 +241,84 @@ export function NowPlayingDialog({
                 back={() => show("scene")}
                 backRef={back}
               />
-            ) : current ? (
+            ) : playback.screens.length ? (
               <>
-                <div className="flex items-center gap-1">
-                  <h3
-                    className="min-w-0 truncate font-serif text-lg font-bold leading-tight text-ink-100"
-                    title={current.name}
+                <div className="@container/monitor flex min-h-8 min-w-0 items-center gap-1.5">
+                  <select
+                    aria-label="Viewing screen"
+                    value={viewed ? watched : ""}
+                    className="max-w-[60%] shrink-0 rounded-md border border-ink-700 bg-ink-900 px-1 py-1.5 text-xs text-ink-100"
+                    onChange={(e) => watch(e.target.value)}
                   >
-                    {current.name}
+                    {!viewed && (
+                      <option value="" disabled>
+                        Choose a screen
+                      </option>
+                    )}
+                    {playback.screens.map((s) => {
+                      const key = displayKey(status.epoch, s);
+                      return (
+                        <option key={key} value={key}>
+                          Viewing Screen {s.target}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <h3 className="min-w-0 truncate font-serif text-base font-bold leading-tight text-ink-100">
+                    {viewed &&
+                      (viewed.title ??
+                        viewed.playback?.name ??
+                        (viewed.display === "blank" ? "Blank" : ""))}
                   </h3>
-                  {order.openPlaying && (
-                    <button
-                      type="button"
-                      aria-label="Open in Scenes"
-                      title="Open the saved scene in Scenes"
-                      className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-                      disabled={!!cue.showing}
-                      onClick={order.openPlaying}
-                    >
-                      <Pencil size={14} aria-hidden />
-                    </button>
-                  )}
+                  {order.openPlaying &&
+                    viewed &&
+                    cue.targets?.includes(viewed.target) && (
+                      <button
+                        type="button"
+                        aria-label="Open in Scenes"
+                        title="Open the saved scene in Scenes"
+                        className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
+                        disabled={!!cue.showing}
+                        onClick={order.openPlaying}
+                      >
+                        <Pencil size={14} aria-hidden />
+                      </button>
+                    )}
                   <button
                     type="button"
                     className={toolButton + " ml-auto text-xs"}
                     aria-expanded={expanded}
+                    disabled={!viewed}
                     title={
                       expanded ? "Restore preview (Esc)" : "Expand preview"
                     }
                     onClick={() => setLarge(!expanded)}
                   >
                     {expanded ? <Shrink size={14} /> : <Expand size={14} />}
-                    {expanded ? "Restore preview" : "Expand preview"}
+                    <span className="@max-[23rem]/monitor:sr-only">
+                      {expanded ? "Restore preview" : "Expand preview"}
+                    </span>
                   </button>
                 </div>
-                <ScenePreview
-                  key={target?.key ?? current.sceneId}
-                  controller={controller}
-                  sceneId={current.sceneId}
-                  revision={current.revision}
-                  name={current.name}
-                  targets={cue.targets}
-                />
+                {viewed ? (
+                  <ScenePreview
+                    key={watched}
+                    controller={controller}
+                    status={status}
+                    screen={viewed}
+                    targets={cue.targets}
+                  />
+                ) : (
+                  <p role="status">
+                    The screen connection changed. Choose a screen to resume
+                    viewing.
+                  </p>
+                )}
                 {playing ? (
                   <SceneMix live={live} compact={expanded} />
                 ) : (
+                  viewed?.sceneId &&
+                  !viewed.playback &&
                   !expanded && (
                     <p className="text-xs text-ink-400">
                       This scene has no audio or video to mix.

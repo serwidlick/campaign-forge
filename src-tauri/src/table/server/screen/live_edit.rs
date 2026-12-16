@@ -32,7 +32,7 @@ impl Session {
                 .is_none_or(|old| old.occurrence != item.occurrence);
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
-        let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
+        let previous = updating.then(|| (self.motion_to(item), self.pointer.redraw()));
         let confirmed = updating && self.source_confirmed;
         // A redraw changes the picture only. A new Show or Blank clears
         // playback explicitly, independently of picture revisions.
@@ -79,6 +79,7 @@ impl ScreenHub {
         target: usize,
     ) -> Result<Status, String> {
         let editing = matches!(cmd.action, Action::EditLive);
+        let marking = matches!(cmd.action, Action::BeginTool);
         let version = state.version();
         let (snapshot, proof) = self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
@@ -86,7 +87,7 @@ impl ScreenHub {
             if !cmd.editor.can_open(&picture.scene) {
                 return Err("Update the GM app to open this scene.".into());
             }
-            if editing {
+            if editing || marking {
                 match picture.live_eligibility() {
                     LiveEligibility::Ready => {}
                     LiveEligibility::WholeBody => {
@@ -108,12 +109,12 @@ impl ScreenHub {
             Ok((item.clone(), proof))
         })?;
         let include_frame = matches!(cmd.action, Action::ReadLive) && cmd.include_frame;
-        let check_sources = editing || include_frame;
+        let check_sources = editing || marking || include_frame;
         let valid = !check_sources || snapshot.verify_sources(state).is_ok();
         // Now playing needs the exact painted PNG, including its transparent
         // overlay for video. Encode once outside both locks. Recovery and
         // live editing keep their lightweight responses.
-        let (frame, presenter) = if include_frame {
+        let frame = if include_frame {
             if !valid {
                 // A preview read must never interrupt a redraw on the TVs.
                 return Err(STALE.into());
@@ -130,25 +131,39 @@ impl ScreenHub {
                         .clone()
                 }),
             };
-            (Some(frame), snapshot.owner.as_ref())
+            Some(frame)
         } else {
-            (None, None)
+            None
         };
         self.check_campaign(state)?;
+        let presenter = if marking || include_frame {
+            snapshot.owner.as_ref()
+        } else {
+            None
+        };
         let _seat = Controller::authorise_presentation(state, &self.campaign, owner, presenter)?;
-        self.change(|displays, _| {
+        self.change(|displays, now| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, current) = self.confirmed_picture(displays, &slots, target, owner)?;
             if proof != current || (check_sources && state.version() != version) {
                 return Err(STALE.into());
             }
             if !valid {
+                if marking {
+                    return Err(STALE.into());
+                }
                 for i in slots {
                     displays.slots[i].fail();
                 }
                 return Err("A source changed. Preview the scene again before showing it.".into());
             }
             let mut status = displays.status(&self.epoch, target);
+            if marking {
+                // A tool permission can only submit marks. Never return the
+                // private scene or the proof accepted by updateLive.
+                status.tool_proof = Some(displays.begin_tool(&slots, cmd, proof, now)?);
+                return Ok(status);
+            }
             status.live = Some(picture.scene.clone());
             status.live_frame = frame;
             // Recovery includes whole-body handouts but never authorises a send.
@@ -177,7 +192,7 @@ impl ScreenHub {
         Ok(picture)
     }
 
-    fn confirmed_picture<'a>(
+    pub(super) fn confirmed_picture<'a>(
         &self,
         displays: &'a Displays,
         slots: &[usize],

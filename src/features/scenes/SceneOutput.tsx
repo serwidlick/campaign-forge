@@ -1,3 +1,4 @@
+import { LiveTools } from "./LiveTools";
 import { Play, Settings2, Square } from "lucide-react";
 import {
   useContext,
@@ -33,6 +34,7 @@ import {
 } from "./playback-routing";
 import { Audition } from "./MediaPreview";
 import { PreviewFrames } from "./presentation/PreviewFrames";
+import { PreviewPages } from "./presentation/PreviewPages";
 import {
   DestinationControls,
   PreviewControl,
@@ -40,7 +42,6 @@ import {
 import {
   CompactLiveStatus,
   EditLiveButton,
-  LiveActions,
   LiveStatus,
 } from "./presentation/LiveStatus";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
@@ -395,11 +396,10 @@ function Output({
                 </span>
               )}
               {liveEdit ? (
-                <LiveActions
+                <LiveTools
                   controller={controller}
                   label={label}
-                  marks={status?.tableMarks}
-                  pointer={liveEdit.pointer}
+                  marks={!!status?.tableMarks}
                 />
               ) : canSend ? (
                 <EditLiveButton
@@ -505,20 +505,7 @@ function Output({
           <div className="flex flex-wrap items-start gap-4">
             <div className="min-w-0 flex-[3_1_30rem] space-y-3">
               {pages ? (
-                <article
-                  aria-label={
-                    pages.source.message ? "Public text" : "Public handout"
-                  }
-                  tabIndex={0}
-                  className="max-h-[55dvh] overflow-auto rounded-lg bg-ink-950 p-5 break-words text-ink-100"
-                >
-                  {!pages.source.message && (
-                    <h3 className="mb-3 font-serif text-2xl">{pages.title}</h3>
-                  )}
-                  <p className="whitespace-pre-wrap text-base leading-relaxed">
-                    {pages.text}
-                  </p>
-                </article>
+                <PreviewPages pages={pages} targets={targets} />
               ) : (
                 frame.data && (
                   <PreviewFrames
@@ -526,6 +513,7 @@ function Output({
                     scene={scene}
                     library={library}
                     data={frame.data}
+                    fade={fade}
                     poster={routing?.poster}
                     targets={approved ? targets : undefined}
                   />

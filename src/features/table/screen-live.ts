@@ -1,8 +1,8 @@
 import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type { ScreenStatus } from "@/lib/types";
-import { createLivePointer } from "./live-pointer";
-import { watchdog, type LiveTool, type ScreenSession } from "./screen-session";
+import { createLiveTools } from "./screen-tools";
+import { watchdog, type ScreenSession } from "./screen-session";
 import {
   commandStatus,
   hasLiveCopy,
@@ -35,48 +35,7 @@ export function createLiveEditing(
   let cancelEntry: (() => void) | undefined;
   let queued: { scene: Scene; moving: boolean } | null = null;
 
-  const pointer = createLivePointer(send);
-  state.subscribe(({ liveEdit, status, toolColor }, previous) => {
-    if (liveEdit === previous.liveEdit && toolColor === previous.toolColor)
-      return;
-    if (
-      previous.liveEdit?.tool !== liveEdit?.tool ||
-      previous.liveEdit?.pointer !== liveEdit?.pointer
-    )
-      pointer.move(null);
-    const addressed = status && commandStatus(status, liveEdit?.destination);
-    pointer.bind(
-      liveEdit && addressed
-        ? {
-            epoch: addressed.epoch,
-            target: addressed.target,
-            revision: addressed.revision,
-            proof: liveEdit.proof,
-          }
-        : null,
-      !!(liveEdit?.pointer || liveEdit?.tool),
-      toolColor,
-    );
-  });
-
-  function setToolColor(color: string) {
-    if (/^#[0-9a-f]{6}$/i.test(color) && color !== state.getState().toolColor)
-      state.setState({ toolColor: color });
-  }
-
-  function togglePointer() {
-    const { liveEdit } = state.getState();
-    if (liveEdit)
-      state.setState({
-        liveEdit: { ...liveEdit, pointer: !liveEdit.pointer, tool: undefined },
-      });
-  }
-
-  function setTool(tool?: LiveTool) {
-    const { liveEdit, status } = state.getState();
-    if (!liveEdit || (tool && !status?.tableMarks)) return;
-    state.setState({ liveEdit: { ...liveEdit, tool, pointer: false } });
-  }
+  const tools = createLiveTools(session);
 
   // The GM must explicitly enter live editing on a confirmed screen. Merely
   // opening the same scene from the library never grants a live link.
@@ -178,7 +137,6 @@ export function createLiveEditing(
           origin: reply.live,
           confirmed: reply.live,
           proof: reply.liveProof,
-          pointer: false,
         },
         error: null,
         preview: null,
@@ -274,7 +232,6 @@ export function createLiveEditing(
       if (ticket !== session.generation) return;
       const latest = queued;
       queued = null;
-      const active = state.getState().liveEdit;
       state.setState({
         busy: null,
         ...screenSnapshot(state.getState(), selectedStatus),
@@ -283,8 +240,6 @@ export function createLiveEditing(
           origin,
           confirmed: outgoing,
           proof: liveProof,
-          pointer: !!active?.pointer,
-          tool: next.tableMarks ? active?.tool : undefined,
         },
       });
       if (latest) void updateLive(origin, latest.scene, latest.moving);
@@ -313,10 +268,7 @@ export function createLiveEditing(
     controls: {
       startLive,
       stopLive,
-      togglePointer,
-      setTool,
-      setToolColor,
-      point: pointer.move,
+      ...tools,
       updateLive,
     },
   };

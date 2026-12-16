@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
 
+export async function checkMotion(layer) {
+  const { moving, reduced } = await layer.evaluate((node) => {
+    const water = node.querySelector("canvas");
+    return {
+      moving: water
+        ? water.dataset.moving === "true"
+        : node
+            .getAnimations({ subtree: true })
+            .some((a) => a.playState === "running"),
+      reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    };
+  });
+  assert.equal(moving, !reduced);
+}
+
 // Use the panel as the origin. On a phone, tapping a lower row can scroll
 // the dialog, but must never resize the trigger or move another row.
 async function cueLayout(panel, triggers) {
@@ -36,7 +51,11 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await button("Done").click();
   await button("Preview for Screen 1").click();
   await button(/Enter West Light.*Try here/, panel).click();
-  await panel.getByText("West Light", { exact: true }).waitFor();
+  await panel
+    .frameLocator('iframe[title^="Public frame"]')
+    .first()
+    .getByText("West Light", { exact: true })
+    .waitFor();
   assert.equal((await triggers()).length, 0, "Trials stay private");
   await button("Back to scene", panel).click();
   await button("Now playing").click();
@@ -538,6 +557,7 @@ async function checkRichVisuals({
     await button("Try here").click();
     const layer = canvas.locator('[data-visual-trial="' + kind + '"] > span');
     await layer.waitFor();
+    if (kind === "rain" || kind === "waves") await checkMotion(layer);
     if (kind === "waves") {
       // Browsers without WebGL draw three simple sheets of water instead.
       const drawn = layer.locator("canvas, svg");
@@ -579,17 +599,23 @@ async function checkRichVisuals({
   );
   assert.doesNotMatch(JSON.stringify(saved.visualCues), /iVBOR|Harbour/);
   await button("Preview for Screen 1").click();
+  const preview = panel.frameLocator('iframe[title^="Public frame"]').first();
+  const displayedCard = preview.locator("#visual img");
   await button(/Cue 2.*Try here/, panel).click();
-  await card(panel).waitFor();
+  await displayedCard.waitFor();
   for (const n of [4, 5, 6, 7])
     await button(new RegExp("Cue " + n + ".*Try here"), panel).click();
   for (const kind of weather)
-    await panel.locator('[data-visual-trial="' + kind + '"] > span').waitFor();
-  await card(panel).waitFor();
+    await preview.locator('#visual [data-effect="' + kind + '"]').waitFor();
+  await checkMotion(preview.locator('#visual [data-effect="rain"]'));
+  await displayedCard.waitFor();
   await button(/Cue 5.*Stop/, panel).click();
-  assert.equal(await panel.locator('[data-visual-trial="mist"]').count(), 0);
   assert.equal(
-    await panel.locator('[data-visual-trial="rain"] > span').count(),
+    await preview.locator('#visual [data-effect="mist"]').count(),
+    0,
+  );
+  assert.equal(
+    await preview.locator('#visual [data-effect="rain"]').count(),
     1,
   );
   assert.equal((await triggers()).length, 0, "Rich trials remain private");

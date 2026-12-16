@@ -250,7 +250,25 @@ impl State {
         }
     }
 
+    pub(super) fn output_key(&self) -> (u64, bool, u64) {
+        (self.seq, self.active.is_some(), self.weather.seq)
+    }
+
+    pub(super) fn card_asset(&self, seq: u64) -> Option<Arc<Value>> {
+        let active = self.active.as_ref()?;
+        (self.seq == seq && active.cue.card() && playback::clock() < active.end)
+            .then(|| active.projected.clone())?
+    }
+
+    pub(super) fn monitor(&self) -> Value {
+        self.project(None, true)
+    }
+
     fn wire(&self, received: Option<u64>) -> Value {
+        self.project(received, false)
+    }
+
+    fn project(&self, received: Option<u64>, separate_card: bool) -> Value {
         let now = playback::clock();
         let mut packet = json!({"seq":self.seq,"nowMs":now});
         if self.weather.supported {
@@ -264,7 +282,16 @@ impl State {
             let cue = &active.cue;
             if let Some(projected) = &active.projected {
                 // Acknowledged cards need only the clock on subsequent polls.
-                packet["cue"] = if cue.card() && received == Some(self.seq) {
+                packet["cue"] = if cue.card() && separate_card {
+                    let mut fields = serde_json::Map::new();
+                    for (key, value) in projected.as_object().into_iter().flatten() {
+                        if key != "data" {
+                            fields.insert(key.clone(), value.clone());
+                        }
+                    }
+                    fields.insert("visualSeq".into(), json!(self.seq));
+                    Value::Object(fields)
+                } else if cue.card() && received == Some(self.seq) {
                     json!({"kind":cue.kind})
                 } else {
                     projected.as_ref().clone()
@@ -287,6 +314,10 @@ pub(super) struct VisualCheck {
 }
 
 impl VisualCheck {
+    pub(super) fn matches(&self, state: &State) -> bool {
+        self.seq == state.seq
+    }
+
     pub(super) fn valid(&self, state: &AppState, item: &Presentation) -> bool {
         let Some(cue) = &self.card else { return true };
         let Some(picture) = &item.picture else {

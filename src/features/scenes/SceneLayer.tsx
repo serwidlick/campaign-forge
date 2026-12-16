@@ -21,8 +21,6 @@ interface Frame {
   appearance?: SceneItem["style"];
   selectedMark?: string;
   interactive?: boolean;
-  /** Keep the confirmed screen image in place while the canvas loads. */
-  monitor?: boolean;
   gmArtwork?: GmMapView["artwork"];
 }
 
@@ -32,7 +30,6 @@ function PictureLayer({
   picture,
   item,
   gmArtwork,
-  monitor,
   ...frame
 }: Frame & {
   picture: Extract<Layer, { src: string }>;
@@ -45,7 +42,6 @@ function PictureLayer({
     width: (view.width / width) * 100 + "%",
     height: (view.height / height) * 100 + "%",
   };
-  const [loaded, setLoaded] = useState<string>();
   const [failed, setFailed] = useState<string>();
   if (failed === picture.src)
     return (
@@ -65,10 +61,6 @@ function PictureLayer({
         draggable={false}
         className="absolute left-0 top-0 max-w-none has-[+[data-original]]:invisible"
         src={picture.src}
-        data-layer-pending={
-          monitor && loaded !== picture.src ? true : undefined
-        }
-        onLoad={monitor ? () => setLoaded(picture.src) : undefined}
         onError={() => setFailed(picture.src)}
         style={style}
       />

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { observeDisplay } from "../src-tauri/web/screen-observer.js";
 import { startScreen } from "../src-tauri/web/screen.js";
 import { renderVisualCue } from "../src-tauri/web/screen-cues.js";
 import { screenEffects } from "../src-tauri/web/screen-effects.js";
@@ -2487,4 +2488,193 @@ test("fades apply only to the approved new picture and cannot outlive Blank, red
     assert.equal(tv.fades.length, 0);
     assert.equal(tv.picture.hidden, false);
   }
+});
+test("a late GM joins ongoing weather without reviving a missed strike or voting on TV delivery", async () => {
+  const tv = television(true);
+  tv.stop();
+  const statuses = [],
+    reads = [];
+  const display = observeDisplay(tv.window, {
+    now: () => 605000 + tv.window.performance.now(),
+    read: async (request) => {
+      reads.push(request);
+      return new Uint8Array([1]).buffer;
+    },
+    status: (state, bounds) => statuses.push([state, bounds]),
+  });
+  const data = {
+    ...picture,
+    nowMs: 605000,
+    visual: layeredWeather(
+      1,
+      [weatherLayer(1, "mist", 50)],
+      visualPacket(2, 605000, 6000),
+    ).visual,
+  };
+  display.update(data);
+  await setImmediate();
+  assert.deepEqual(statuses.at(-1), [
+    "ready",
+    { left: 0, top: 0, width: 1280, height: 720 },
+  ]);
+  assert.equal(tv.visual.children.length, 1);
+  const weather = tv.visual.children[0];
+  assert.equal(weather["data-effect"], "mist");
+  assert.ok(weather.children[0].animated);
+  tv.advance(100);
+  const point = [0.1, 0.2];
+  const first = {
+    seq: 1,
+    point,
+    sampleId: "first",
+    mark: { kind: "ping" },
+    remainingMs: 2000,
+  };
+  display.update(data, first);
+  const ring = tv.pings.children[0];
+  assert.ok(ring);
+  tv.advance(100);
+  const confirmed = { ...data, nowMs: 605200, pointer: { ...first, seq: 6 } };
+  display.update(confirmed);
+  assert.equal(tv.pings.children[0], ring);
+  const second = { ...first, sampleId: "second", seq: 2 };
+  display.update(confirmed, { ...second, pings: [first, second] });
+  assert.equal(tv.pings.children.length, 2);
+  assert.equal(tv.pings.children[0], ring);
+  assert.equal(tv.visual.children[0], weather);
+  assert.deepEqual(reads, [{ frame: picture.frame }]);
+  assert.equal(tv.calls.length, 0);
+  tv.advance(1950);
+  assert.equal(tv.pings.children.length, 1);
+  display.update({ ...message, revision: 5 });
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.pings.children.length, 0);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.text.textContent, message.text);
+  display.update({ state: "blank", revision: 6 });
+  assert.equal(tv.text.textContent, "");
+  assert.equal(statuses.at(-1)[0], "blank");
+  display.dispose();
+});
+
+test("consecutive unsupported videos each request their approved poster and stay unavailable", async () => {
+  const tv = television(true);
+  tv.stop();
+  const posters = [],
+    statuses = [];
+  const display = observeDisplay(tv.window, {
+    read: async (request, _, revision) => {
+      if (request.poster) posters.push(revision);
+      return new Uint8Array([1]).buffer;
+    },
+    status: (state, _, output) => statuses.push([output.revision, state]),
+  });
+  for (const revision of [4, 5]) {
+    display.update({
+      ...picture,
+      revision,
+      playback: {
+        nowMs: 5000,
+        current: {
+          id: "video-" + revision,
+          seq: 1,
+          startMs: 5000,
+          positionMs: 0,
+          tracks: [
+            {
+              id: "clip",
+              kind: "video",
+              video: { rect: [0, 0, 1, 1] },
+              mime: "video/unsupported",
+              times: [0],
+              durationMs: 5000,
+            },
+          ],
+        },
+      },
+    });
+    await setImmediate();
+    assert.deepEqual(statuses.at(-1), [revision, "unavailable"]);
+    assert.equal(tv.picture.children.length, 2);
+    assert.equal(tv.picture.children[1].style.background, "transparent");
+  }
+  assert.deepEqual(posters, [4, 5]);
+  assert.ok(!statuses.some(([, state]) => state === "ready"));
+  display.dispose();
+});
+
+test("observer motion cuts directly if the preceding revision never finished decoding", async () => {
+  const tv = television(true);
+  tv.stop();
+  const display = observeDisplay(tv.window, {
+    status: () => {},
+    read: async () => new Uint8Array([1]).buffer,
+  });
+  display.update(picture);
+  await setImmediate();
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  const delayed = Promise.withResolvers();
+  tv.decode.work = delayed.promise;
+  display.update(moving);
+  await setImmediate();
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  tv.decode.work = Promise.resolve();
+  display.update({
+    ...picture,
+    revision: 6,
+    motion: { previous: 5, from: to, to: from },
+  });
+  assert.equal(tv.picture.hidden, true);
+  await setImmediate();
+  delayed.resolve();
+  await setImmediate();
+  tv.paint();
+  assert.equal(tv.picture.children[0].src, "blob:3");
+  assert.deepEqual(tv.draws, []);
+  display.dispose();
+});
+
+test("an observer rejects late artwork and decoded cards after replacement or Blank", async () => {
+  const tv = television(true);
+  tv.stop();
+  const pending = Promise.withResolvers();
+  let signal;
+  const display = observeDisplay(tv.window, {
+    status: () => {},
+    read: async (request, abort) => {
+      if (request.visualSeq === 2) {
+        signal = abort;
+        return pending.promise;
+      }
+      return new Uint8Array([1]).buffer;
+    },
+  });
+  const card = {
+    kind: "image",
+    durationMs: 1000,
+    color: "#ffffff",
+    placement: "left",
+    visualSeq: 2,
+  };
+  display.update({
+    ...picture,
+    nowMs: 5000,
+    visual: visualPacket(2, 5000, 5000, card).visual,
+  });
+  await setImmediate();
+  assert.equal(signal.aborted, false);
+  const replacement = Promise.withResolvers();
+  tv.decode.work = replacement.promise;
+  display.update({ ...picture, frame: "new", revision: 5 });
+  await setImmediate();
+  assert.equal(signal.aborted, true);
+  assert.equal(tv.picture.hidden, true);
+  display.update({ state: "blank", revision: 6 });
+  pending.resolve(new ArrayBuffer(8));
+  replacement.resolve();
+  await setImmediate();
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.visual.children.length, 0);
+  assert.deepEqual(tv.revoked, ["blob:1", "blob:2"]);
+  display.dispose();
 });

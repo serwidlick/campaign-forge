@@ -8,10 +8,10 @@ const { PreviewFrames } = await loadModule(
   "/src/features/scenes/presentation/PreviewFrames.tsx",
 );
 
-function frames(targets) {
+function frames(targets, canvas = [1080, 1920]) {
   return renderToStaticMarkup(
     createElement(PreviewFrames, {
-      scene: { canvas: [1080, 1920] },
+      scene: { canvas },
       library: { scenes: [], media: [] },
       data: "frame",
       targets,
@@ -38,10 +38,14 @@ test("only exact aspect matches share a preview and each receiver keeps its dime
 });
 
 test("private previews use the canvas and single-screen previews name the destination", () => {
+  assert.match(frames(undefined, [16, 9]), /width:1920px;height:1080px/);
+  assert.match(frames(undefined, [9, 16]), /width:1080px;height:1920px/);
   const local = frames();
-  assert.match(local, /alt="Public frame at 1080\/1920"/);
-  assert.doesNotMatch(local, /Screen |<figcaption/);
+  assert.match(local, /aria-label="Public frame at 1080\/1920"/);
+  assert.doesNotMatch(local, /Screen |<figcaption|Connect this screen|<form/);
+  assert.match(local, /iframe/);
+  assert.match(local, /id=&quot;picture&quot;/);
   const single = frames([{ target: 3, dimensions: [3840, 2160] }]);
-  assert.match(single, /alt="Public frame for Screen 3 \(3840×2160\)"/);
+  assert.match(single, /aria-label="Public frame for Screen 3 \(3840×2160\)"/);
   assert.doesNotMatch(single, /<figcaption/);
 });

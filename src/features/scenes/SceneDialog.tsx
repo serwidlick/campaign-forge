@@ -17,6 +17,7 @@ export function SceneDialog({
   flush = false,
   lead,
   onKeyDown,
+  onDismiss,
   tall = false,
   surface = "bg-ink-950",
   titleClassName,
@@ -35,6 +36,8 @@ export function SceneDialog({
   lead?: ReactNode;
   /** Sees every key inside the dialog before it stops at the dialog. */
   onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
+  /** Native dialog cancellation (including mobile Back). */
+  onDismiss?: () => void;
   /** Up to the window's height less a margin, instead of 90%. */
   tall?: boolean;
   /** The flush layout's background. */
@@ -71,7 +74,7 @@ export function SceneDialog({
       }}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        (onDismiss ?? close)();
       }}
       className={
         "m-auto overscroll-contain rounded-xl border border-ink-700 text-ink-200 shadow-xl backdrop:bg-black/60 " +

@@ -1,7 +1,7 @@
 // Real pointer, keyboard and focus checks against a synthetic campaign.
 // Intercept every request in process. No table, vault or listening port.
 import assert from "node:assert/strict";
-import { launchBrowser, mount } from "./harness.mjs";
+import { launchScenes } from "./scene-harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneQueue } from "./scene-queue.mjs";
@@ -10,61 +10,12 @@ import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
+import { checkMonitorTools } from "./monitor-tools.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
-const platform =
-  'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
-const modules = {
-  // Exercise the production host-only media wrappers with fake native plugins.
-  "@/lib/tauri": `export { canManageMedia, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
-   export const table={}, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
-   readAsset:async path=>window.readAsset(path),
-   readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
-   saveElement:async input=>window.saveEncounter(input),
-   onFilesChanged:async callback=>{
-     const listener=event=>callback(event.detail);
-     window.addEventListener("fixture-change",listener);
-     return ()=>window.removeEventListener("fixture-change",listener);
-   }};`,
-  "@/lib/platform": platform,
-  "./platform": platform,
-  "@tauri-apps/api/core": `export class Channel {}
-    export class Resource {}
-    export const invoke=(...args)=>window.mediaCommand(...args),
-      convertFileSrc=(...args)=>window.mediaUrl(...args);`,
-  "@tauri-apps/plugin-dialog":
-    "export const open=async()=>window.pickedFiles.splice(0);",
-  "@tauri-apps/api/webview": `export const getCurrentWebview=()=>({
-    onDragDropEvent:async listener=>{
-      window.dropMedia=listener;
-      return ()=>{ if(window.dropMedia===listener) delete window.dropMedia; };
-    }
-  });`,
-};
-const browser = await launchBrowser();
-const page = await browser.newPage({ hasTouch: true });
-page.setDefaultTimeout(4000);
-const errors = [];
-page.on("pageerror", (e) => {
-  console.error(e);
-  errors.push(e.message);
-});
-await mount(page, "tests/browser/scene-fixture.jsx", modules);
-const button = (name, area = page) =>
-  area
-    .getByRole("button", { name, exact: typeof name === "string" })
-    .filter({ visible: true })
-    .first();
-const canvas = page.locator("[data-scene-canvas]");
-const box = async (node) => await node.boundingBox();
-async function open(width, query = "", height = 820) {
-  await page.setViewportSize({ width, height });
-  await page.goto("http://127.0.0.1/?" + query);
-  await canvas.waitFor();
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(120);
-}
+const { browser, page, button, canvas, open, box, modules, errors } =
+  await launchScenes();
 try {
   if (process.env.CF_SCENE_INPUT) {
     const { measure } = await import("./scene-input.mjs");
@@ -256,6 +207,7 @@ try {
   await checkSceneItems({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
+  await checkMonitorTools({ page, open, button });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();
@@ -579,10 +531,20 @@ try {
     .waitFor({ state: "hidden" });
   await button("Ping", tools).click();
   const surface = page.getByLabel("Ping screen");
-  const ping = page.locator(".scene-ping");
+  const ping = page
+    .frameLocator('iframe[title="Live marks"]')
+    .locator("#pings > span");
   await surface.click({ position: { x: 65, y: 50 } });
   await surface.click({ position: { x: 165, y: 75 } });
+  await ping.nth(1).waitFor();
   assert.equal(await ping.count(), 2);
+  assert.deepEqual(
+    await ping.first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.position, style.pointerEvents];
+    }),
+    ["absolute", "none"],
+  );
   assert.equal(
     await ping.first().evaluate((el) => getComputedStyle(el).color),
     "rgb(34, 211, 238)",

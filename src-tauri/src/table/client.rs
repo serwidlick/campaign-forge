@@ -386,6 +386,29 @@ impl Session {
         Self::download(self.get(&format!("/api/gm/assets/{path}"))).await
     }
 
+    pub async fn watch_asset(&self, input: &Value) -> Result<Vec<u8>, String> {
+        let mut response = self
+            .http
+            .post(format!("{}/api/gm/screen-asset", self.base))
+            .bearer_auth(&self.token)
+            .json(input)
+            .send()
+            .await
+            .map_err(connection_error)?;
+        if !response.status().is_success() {
+            return Err(describe(response).await);
+        }
+        // The largest permitted resource is the host's 10 MiB PNG.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(connection_error)? {
+            if bytes.len() + chunk.len() > 10 * 1024 * 1024 {
+                return Err("The display asset is too large.".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
     pub async fn gm_preview_asset(
         &self,
         path: &str,

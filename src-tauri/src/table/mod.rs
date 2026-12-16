@@ -504,6 +504,34 @@ pub async fn table_screen(
     server::screen::control(app, hub, None, input).await
 }
 
+#[tauri::command]
+pub async fn table_watch_screen(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: server::screen::Watch,
+) -> CommandResult<Value> {
+    let hub = hosting(&table)?.as_ref().unwrap().screen.clone();
+    server::screen::watch_screen(app, hub, None, input).await
+}
+
+#[tauri::command]
+pub async fn table_watch_asset(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    input: Value,
+    remote: bool,
+) -> CommandResult<tauri::ipc::Response> {
+    let bytes = if remote {
+        session(&table)?.watch_asset(&input).await?
+    } else {
+        let hub = hosting(&table)?.as_ref().unwrap().screen.clone();
+        server::screen::read_asset(app, hub, None, input)
+            .await?
+            .to_vec()
+    };
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// Private scene preparation is also available with no table running.
 #[tauri::command]
 pub async fn scene_command(

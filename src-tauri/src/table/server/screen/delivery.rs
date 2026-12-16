@@ -16,6 +16,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
+            "import { createDisplay } from \"./screen-display.js\";",
+            include_str!("../../../../web/screen-display.js"),
+        )
+        .replace(
             "import { createVisualCues } from \"./screen-cues.js\";",
             include_str!("../../../../web/screen-cues.js"),
         )
@@ -44,7 +48,7 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-sound.js"),
         )
         .replace(
-            "import { createPlayback } from \"./screen-playback.js\";",
+            "import { createPlayback, fitViewport } from \"./screen-playback.js\";",
             include_str!("../../../../web/screen-playback.js"),
         )
         .replace(
@@ -70,6 +74,7 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
         .route("/api/screen/frame", post(frame::<R>))
         .route("/api/screen/segment", post(segment::<R>))
         .route("/api/screen/media", post(media_segment::<R>))
+        .route("/api/gm/screen-asset", post(observer::remote_asset::<R>))
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -331,8 +336,8 @@ impl Session {
                 self.ack = req.ack;
                 self.playback.held_video = None;
                 self.source_confirmed = self.item.is_some();
-                self.motion = None;
-                self.fade = false;
+                // A second observer can still be decoding the new picture.
+                // Suppress retransmission to this receiver independently.
                 self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
                 let picture = self.item.as_ref().and_then(|item| item.picture.as_ref());
                 self.last_paint = Some(LastPaint {
@@ -384,29 +389,18 @@ impl Session {
                 json!({"state": "closed", "revision": revision, "reason": "The GM disconnected this screen."})
             }
             Phase::Connected => {
-                if let Some(item) = &self.item {
+                if self.item.is_some() {
                     // Never send the result of a read that raced a new Show.
                     if verified != Some(revision) {
                         return Err(STALE.into());
                     }
                     // Aborted and resized tabs can leave an older read in flight.
                     self.lease = self.lease.max(Some(started + LEASE));
-                    if item.picture.is_some() {
-                        json!({"state":"present","revision":revision,"frame":self.frame_key})
-                    } else {
-                        json!({
-                            "state": "present",
-                            "revision": revision,
-                            "title": item.title,
-                            "text": item.text,
-                            "page": self.page,
-                            "message": item.source.is_none()
-                        })
-                    }
+                    self.public_frame()
                 } else if let Some(sound) = self.sound_test.issue(revision) {
                     json!({"state": "blank", "revision": revision, "soundTest": true, "soundRevision": sound})
                 } else {
-                    json!({"state": "blank", "revision": revision})
+                    self.public_frame()
                 }
             }
             _ => return Err(ENDED.into()),
@@ -585,6 +579,7 @@ impl ScreenHub {
                     if approval.is_err() {
                         s.fail();
                     } else {
+                        s.output.checked_version = Some(version);
                         s.next_check = Some(checking + POLL);
                     }
                 }
@@ -616,18 +611,7 @@ impl ScreenHub {
                             .and_then(|item| item.picture.as_ref())
                             .map(|picture| picture.png.clone());
                     }
-                    if req.fades && s.fade && req.ack != Some(s.revision) {
-                        frame["fade"] = json!(true);
-                    }
-                    if let Some(motion) = &s.motion
-                        && req.motion
-                        && req.ack == Some(motion.previous)
-                    {
-                        frame["motion"] = json!(motion);
-                    }
-                    if req.pointer_seq.is_some() {
-                        frame["pointer"] = s.pointer.json();
-                    }
+                    s.attach_overlays(&mut frame, Some(req));
                 }
                 Ok((frame, png))
             });

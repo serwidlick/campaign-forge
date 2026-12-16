@@ -598,9 +598,13 @@ export type ScreenRequest = { target?: number } & (
       | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
       | { action: "editLive" }
+      | { action: "beginTool"; tool: TableMark["kind"] | "pointer" }
       | { action: "readLive"; includeFrame?: boolean }
       | {
           action: "pointer";
+          sample?:
+            | { op: "send"; id: string; seq: number }
+            | { op: "renew" | "release" };
           point: [number, number] | null;
           proof: string;
           mark?: TableMark;
@@ -712,6 +716,8 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  /** This host can supply its public display without pairing another TV. */
+  watchScreen?: boolean;
   nowMs?: number;
   groupRevision?: number;
   epoch: string;
@@ -734,6 +740,9 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
   liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
+  /** Host arbitrates short-lived live tools separately from layout editing. */
+  markOwnership?: boolean;
+  toolProof?: string;
   cancelledRevision?: number;
 }
 

@@ -434,6 +434,7 @@ async fn scene_call(
     who.require_gm()?;
     match call.command.as_str() {
         "table_screen" => screen::remote(s, &headers, who, call.args).await,
+        "table_watch_screen" => screen::remote_watch(s, &headers, who, call.args).await,
         "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
         _ => Err(ApiError(

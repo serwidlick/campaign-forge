@@ -61,7 +61,34 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
         assert!(payload.get(private).is_none());
     }
     let seq = card["visual"]["seq"].as_u64().unwrap();
+    let status = command(host, json!({"action":"status"})).await.unwrap();
+    let address =
+        json!({"epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
+    let watch = screen::watch_screen(
+        host.app.clone(),
+        host.screen.clone(),
+        None,
+        serde_json::from_value(address.clone()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let effect = &watch["output"]["visual"];
+    assert_eq!(effect["cue"]["visualSeq"], seq);
+    assert!(effect["cue"].get("data").is_none());
+    assert_eq!(effect["startMs"], card["visual"]["startMs"]);
+    assert_eq!(effect["endMs"], card["visual"]["endMs"]);
+    let asset = || {
+        let mut input = address.clone();
+        input["visualSeq"] = json!(seq);
+        input["revision"] = revision.clone();
+        screen::read_asset(host.app.clone(), host.screen.clone(), None, input)
+    };
+    assert_eq!(
+        BASE64_STANDARD.encode(asset().await.unwrap()),
+        payload["data"]
+    );
     gm(json!({"action":"approve","id":image["id"],"approved":false,"revision":approved["revision"]})).await.unwrap();
+    assert!(asset().await.is_err());
     let clear = poll(revision.clone(), seq).await;
     assert_eq!(clear["state"], "visual");
     assert!(clear["visual"].get("cue").is_none());
@@ -113,6 +140,20 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
     let effect = poll(pending["revision"].clone(), 0).await;
     assert_eq!(effect["state"], "visual");
     assert_eq!(effect["visual"]["cue"]["radius"], 0.2);
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    let watch = screen::watch_screen(
+        s.app.clone(),
+        s.screen.clone(),
+        None,
+        serde_json::from_value(
+            json!({"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]}),
+        )
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(watch["output"]["visual"]["cue"], effect["visual"]["cue"]);
+    assert_eq!(watch["output"]["visual"]["seq"], effect["visual"]["seq"]);
     assert!(!effect.to_string().contains("GM-only guide"));
     let link = command(
         s,

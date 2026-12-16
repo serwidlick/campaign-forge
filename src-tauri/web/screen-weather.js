@@ -51,9 +51,9 @@ function withCanvas(fallback) {
         strength = percent;
         drawing.setStrength(percent);
       },
-      animate() {
+      animate(elapsed) {
         moving = true;
-        drawing.animate();
+        drawing.animate(elapsed);
       },
       dispose: () => drawing.dispose?.(),
     };

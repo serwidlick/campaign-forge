@@ -690,7 +690,7 @@ export function createWeatherCanvas(
 
   function redraw() {
     if (!moving) draw(still);
-    else if (start !== undefined) draw((previous - start) / 1000);
+    else if (previous !== undefined) draw((previous - start) / 1000);
   }
 
   function resize() {
@@ -761,7 +761,8 @@ export function createWeatherCanvas(
       strength = value;
       redraw();
     },
-    animate() {
+    animate(elapsed = 0) {
+      if (elapsed > 0) start = view.performance.now() - elapsed;
       moving = true;
       canvas.dataset.moving = "true";
     },

@@ -1,108 +1,171 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { visibleVideos, type Scene } from "@/features/scenes/model";
-import { sceneCommand } from "@/lib/tauri";
-import type { ScreenStatus, ScreenSummary } from "@/lib/types";
+import {
+  observeScreen,
+  type WatchedScreen,
+  type WatchReply,
+} from "@/lib/screen-watch";
+import { table } from "@/lib/tauri";
+import type { ScreenSummary } from "@/lib/types";
+import type { DisplayReader } from "./PlayerDisplay";
 import type { Controller } from "./use-playback";
 
-export type LivePicture = {
-  scene: Scene;
-  src: string;
-  poster?: string;
-};
-
 const png = (data: string) => "data:image/png;base64," + data;
+interface Observation {
+  address: WatchedScreen;
+  reply: WatchReply;
+  now: () => number;
+}
 
-async function readFrame(
-  controller: Controller,
-  status: ScreenStatus,
+/** The React tree is keyed by the paired display, never by its Show. An
+ * ordinary status reply can stop a stale image before the next watch arrives. */
+export function useScreenOutput(
+  epoch: string,
   screen: ScreenSummary,
-  sceneId: string,
+  enabled: boolean,
 ) {
-  const { scene, frame } = await controller.readPicture(status, screen);
-  if (scene.id !== sceneId) return;
-  // Older hosts return only the layout. They can render a still, but
-  // rendering a moving scene gives us only its transparent foreground.
-  if (!frame && visibleVideos(scene).length) return;
-  const { data } =
-    frame ??
-    (await sceneCommand<{ data: string }>({ action: "render", scene }));
-  if (!data) return;
-  const src = png(data);
-  // Keep the last frame visible until its replacement can be painted.
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  return { scene, src, poster: frame?.poster && png(frame.poster) };
+  const { target, pairingRevision } = screen;
+  const [observation, setObservation] = useState<Observation | null>();
+  const address = useMemo(
+    () =>
+      enabled && pairingRevision !== undefined
+        ? { epoch, target, pairingRevision }
+        : undefined,
+    [enabled, epoch, target, pairingRevision],
+  );
+  useEffect(() => {
+    if (!address) return;
+    const watch = observeScreen(address, table.watchScreen, (reply) => {
+      setObservation(reply ? { address, reply, now: watch.now } : null);
+    });
+    return watch.dispose;
+  }, [address]);
+  const read: DisplayReader = useCallback(
+    (request, signal, revision) => {
+      if (!address)
+        return Promise.reject(new Error("The display is disconnected."));
+      return table.watchAsset({ ...address, revision, ...request }, signal);
+    },
+    [address],
+  );
+  // Re-enabling the same TV after a disconnect still starts a fresh watch.
+  const snapshot =
+    observation?.address === address ? observation?.reply : undefined;
+  const current =
+    address &&
+    snapshot &&
+    (snapshot.output.revision >= screen.revision ||
+      (screen.display !== "blank" &&
+        !!screen.presentationId &&
+        screen.presentationId === snapshot.presentationId));
+  const blocked =
+    screen.display === "clearing" ||
+    screen.display === "expired" ||
+    screen.display === "offline" ||
+    screen.display === "background";
+  const reply = !blocked && current ? snapshot : undefined;
+  return {
+    reply,
+    read,
+    now: observation?.now,
+    disconnected: observation === null,
+    stale: !!reply && reply.output.revision < screen.revision,
+  };
 }
 
-function paintKey(status: ScreenStatus | null, screen?: ScreenSummary) {
-  return screen?.phase === "connected" && screen.display === "showing"
-    ? JSON.stringify([
-        status?.epoch,
-        screen.target,
-        screen.pairingRevision,
-        screen.presentationId,
-        screen.revision,
-      ])
-    : "";
+interface Layout {
+  key: string;
+  scene: Scene;
+  still?: WatchReply["output"];
 }
 
-/** The dialog is keyed by presentation. Follow one representative TV, so
- * an acknowledgement from another TV never reloads this picture. */
+/** The hit layer uses only the approved live layout, even when the open
+ * editor has an unrelated draft. Read no artwork from a modern host here.
+ * Older hosts can return a complete approved still in this same read. */
 export function useLivePicture(
   controller: Controller,
-  status: ScreenStatus | null,
-  screen: ScreenSummary | undefined,
-  sceneId: string,
-  paused: boolean,
+  screen: ScreenSummary,
+  modern: boolean,
+  reply: WatchReply | undefined,
+  offline: boolean,
 ) {
-  const target = screen?.target;
-  const key = paintKey(status, screen);
-  const [picture, setPicture] = useState<LivePicture & { key: string }>();
+  const { target, sceneId, revision, presentationId } = screen;
+  const eligible =
+    !offline &&
+    !!sceneId &&
+    screen.display === "showing" &&
+    screen.liveEligibility !== undefined &&
+    (!modern ||
+      (reply?.confirmed &&
+        !reply.refreshing &&
+        reply.output.revision === revision &&
+        reply.sceneId === sceneId &&
+        reply.presentationId === presentationId));
+  const key = eligible
+    ? JSON.stringify([
+        target,
+        sceneId,
+        presentationId,
+        revision,
+        reply?.sourceRevision,
+      ])
+    : "";
+  const [layout, setLayout] = useState<Layout>();
   const [failed, setFailed] = useState("");
-  const loaded = picture?.key;
   useEffect(() => {
-    if (!key || paused || key === loaded) return;
+    if (!key) return;
     let active = true;
-    let attempts = 0;
-    let timer = window.setTimeout(read, 0);
-    async function read() {
-      const { status, busy, uncertain } = controller.state.getState();
-      const screen = status?.screens?.find((s) => s.target === target);
-      if (!active || !status || !screen || paintKey(status, screen) !== key)
+    let retries = 0;
+    let timer = window.setTimeout(load, 0);
+    async function load() {
+      const { status, uncertain } = controller.state.getState();
+      const seat = status?.screens?.find((s) => s.target === target);
+      if (
+        !active ||
+        !status ||
+        !seat ||
+        seat.revision !== revision ||
+        seat.presentationId !== presentationId ||
+        uncertain
+      )
         return;
-      if (busy || uncertain || document.hidden) {
-        timer = window.setTimeout(read, 350);
-        return;
-      }
       try {
-        const next = await readFrame(controller, status, screen, sceneId);
-        if (!active) return;
-        if (next) {
-          setPicture({ ...next, key });
-          setFailed("");
+        const { scene, frame } = modern
+          ? { scene: await controller.live(status, seat), frame: undefined }
+          : await controller.readPicture(status, seat);
+        if (!active || scene.id !== sceneId) return;
+        if (
+          !modern &&
+          (!frame?.data || (visibleVideos(scene).length && !frame.poster))
+        ) {
+          setFailed(key);
           return;
         }
+        setLayout({
+          key,
+          scene,
+          still: frame && {
+            state: "present",
+            revision,
+            frame: "legacy-" + revision,
+            still: png(frame.data),
+            ...(frame.poster && { poster: png(frame.poster) }),
+          },
+        });
+        setFailed("");
       } catch {
-        // A host may still be finishing a redraw. Retry only this paint.
         if (!active) return;
-        if (++attempts < 3) {
-          timer = window.setTimeout(read, 500 * attempts);
-          if (loaded) return;
-        }
+        if (++retries < 3) timer = window.setTimeout(load, 350 * retries);
+        else setFailed(key);
       }
-      setFailed(key);
     }
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [controller, key, loaded, paused, target, sceneId]);
-  const visible = key || screen?.display === "sending";
-  const unavailable = !!key && failed === key;
+  }, [controller, key, modern, presentationId, revision, target, sceneId]);
   return {
-    picture: visible ? picture : undefined,
-    fallback: unavailable && !picture,
-    stale: unavailable && !!picture,
+    layout: layout?.key === key ? layout : undefined,
+    failed: !!key && failed === key,
   };
 }

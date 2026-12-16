@@ -9,6 +9,7 @@ mod displays;
 mod fog;
 mod live_edit;
 mod media;
+mod observer;
 mod playback;
 mod pointer;
 mod renewal;
@@ -20,6 +21,8 @@ pub(super) use delivery::routes;
 use media::Picture;
 pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
+pub(super) use observer::remote_watch;
+pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
 use pointer::Pointer;
 pub(super) use source_save::remote_save;
 pub(in crate::table) use source_save::{save_scene_source, source_save_candidate};
@@ -52,6 +55,7 @@ enum Action {
     EditLive,
     ReadLive,
     UpdateLive,
+    BeginTool,
     Pointer,
     CancelShow,
     Page,
@@ -92,6 +96,8 @@ pub struct Command {
     point: Option<[f64; 2]>,
     color: Option<pointer::Color>,
     mark: Option<pointer::Mark>,
+    tool: Option<pointer::Tool>,
+    sample: Option<pointer::Sample>,
     page: Option<u32>,
 }
 
@@ -108,6 +114,7 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    watch_screen: bool,
     now_ms: u64,
     group_revision: u64,
     epoch: String,
@@ -124,6 +131,9 @@ pub struct Status {
     live_frame: Option<LiveFrame>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live_proof: Option<String>,
+    mark_ownership: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_proof: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_revision: Option<u64>,
 }
@@ -284,6 +294,7 @@ struct Motion {
 }
 
 struct Session {
+    output: observer::Output,
     visual: visual::State,
     playback: playback::Playback,
     sound_test: sound_test::SoundTest,
@@ -331,6 +342,7 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            output: Default::default(),
             visual: Default::default(),
             playback: Default::default(),
             sound_test: Default::default(),
@@ -373,6 +385,7 @@ impl Session {
     }
 
     fn advance(&mut self) {
+        self.output.advance();
         self.update_visual(|s| s.visual.advance_picture());
         self.revision += 1;
         self.revealing = false;
@@ -610,6 +623,7 @@ impl ScreenHub {
             displays.stopped = true;
             for s in &mut displays.slots {
                 s.retire(CLOSED_MESSAGE);
+                s.publish();
             }
         }
     }
@@ -636,7 +650,17 @@ impl ScreenHub {
             screen.expire(now);
         }
         displays.expire_pending(now);
-        f(&mut displays, now)
+        displays.expire_tools(now);
+        let result = f(&mut displays, now);
+        // A Show, capability change or split can invalidate other members
+        // of a tool group. Clear those marks before publishing any output.
+        displays.expire_tools(now);
+        // Publish once, after the command and any automatic expiry or
+        // receiver-triggered change have committed under the same lock.
+        for screen in &mut displays.slots {
+            screen.publish();
+        }
+        result
     }
 
     fn command(
@@ -664,7 +688,10 @@ impl ScreenHub {
                 .map(|o| o.authorise(state, &self.campaign))
                 .transpose()
         };
-        if matches!(cmd.action, Action::ReadLive | Action::EditLive) {
+        if matches!(
+            cmd.action,
+            Action::ReadLive | Action::EditLive | Action::BeginTool
+        ) {
             return self.open_live(state, owner.as_ref(), &cmd, target);
         }
         if matches!(cmd.action, Action::Playback | Action::StopAudio) {
@@ -674,8 +701,7 @@ impl ScreenHub {
             return self.control_visual(state, owner.as_ref(), &cmd, target);
         }
         if matches!(cmd.action, Action::Pointer) {
-            let _seat = check_seat()?;
-            return self.update_pointer(&cmd, target, owner.as_ref());
+            return self.update_pointer(state, &cmd, target, owner.as_ref());
         }
         let updating = matches!(cmd.action, Action::UpdateLive);
         if !updating
