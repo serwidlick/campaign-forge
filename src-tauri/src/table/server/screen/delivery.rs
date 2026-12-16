@@ -20,6 +20,22 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-cues.js"),
         )
         .replace(
+            "import { screenEffects } from \"./screen-effects.js\";",
+            include_str!("../../../../web/screen-effects.js"),
+        )
+        .replace(
+            r#"import visualCatalogue from "../visual-presets.json" with { type: "json" };"#,
+            concat!(
+                "const visualCatalogue = ",
+                include_str!("../../../../visual-presets.json"),
+                ";"
+            ),
+        )
+        .replace(
+            "import { weatherDrawings } from \"./screen-weather.js\";",
+            include_str!("../../../../web/screen-weather.js"),
+        )
+        .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",
             include_str!("../../../../web/screen-sound.js"),
         )
@@ -160,6 +176,8 @@ pub(super) struct Poll {
     pub(super) visual_v2: bool,
     pub(super) weather_seq: Option<u64>,
     pub(super) weather_painted: Option<u64>,
+    /// Present on receivers with independent per-kind weather layers.
+    pub(super) weather_layers: Option<Vec<u64>>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,

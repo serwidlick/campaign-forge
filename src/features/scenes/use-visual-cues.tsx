@@ -19,6 +19,7 @@ import { VisualCueSettings } from "./VisualCueSettings";
 import { PlaceFocus, VisualCueTrial } from "./VisualCueTrial";
 import { useVisualTrial } from "./use-visual-trial";
 import { useVisualFeatures } from "./use-visual-features";
+import { editorVisualVersion, visualPreset } from "./visual-presets";
 
 type Selection = {
   id: string;
@@ -33,14 +34,14 @@ export function useVisualCues(
   const { scene, library, patch, endBurst } = editor;
   const cues = scene.visualCues ?? [];
   const [selection, select] = useState<Selection>();
-  const enabled =
-    !broadcasting && !!library.visualCuesV1 && (library.sceneVersion ?? 1) >= 5;
-  const rich = !!library.visualCuesV2 && (library.sceneVersion ?? 1) >= 6;
+  const version = editorVisualVersion(library);
+  const enabled = !broadcasting && version > 0;
   const index = enabled ? cues.findIndex(({ id }) => id === selection?.id) : -1;
   const cue = cues[index];
   if (selection && !cue) select(undefined);
   const full = cues.length >= maxVisualCues;
-  const placing = !!selection?.placing && cue?.kind === "focus";
+  const placing =
+    !!selection?.placing && !!cue && visualPreset(cue.kind)?.family === "focus";
   const details = useVisualFeatures(scene, sources, cue, editor.artVersion);
   const problem = details.problem ?? (cue && cueProblem(cue, scene, sources));
   const ready = !details.loading && !problem;
@@ -55,7 +56,10 @@ export function useVisualCues(
   }
   function change(next: VisualCue, merge?: string) {
     if (!cue || cue.id !== next.id) return;
-    select({ id: cue.id, placing: placing && next.kind === "focus" });
+    select({
+      id: cue.id,
+      placing: placing && visualPreset(next.kind)?.family === "focus",
+    });
     const visualCues = [...cues];
     visualCues[index] = next;
     patch({ visualCues }, merge && "visual-" + cue.id + "-" + merge);
@@ -79,7 +83,11 @@ export function useVisualCues(
     (placing ? (
       <PlaceFocus cue={cue} onPlace={(center) => change({ ...cue, center })} />
     ) : (
-      <VisualCueTrial cue={trial.effect} onFinish={trial.stop} />
+      <VisualCueTrial
+        cue={trial.effect}
+        strength={trial.strength}
+        onFinish={trial.stop}
+      />
     ));
   const inspector = enabled && (
     <div className="mx-3.5 min-w-0 border-t border-ink-800 py-1.5 text-xs">
@@ -161,7 +169,7 @@ export function useVisualCues(
           )}
           <VisualCueSettings
             scene={scene}
-            rich={rich}
+            version={version}
             features={details.features}
             problem={details.loading ? undefined : problem}
             sources={sources}

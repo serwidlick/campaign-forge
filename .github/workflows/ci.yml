@@ -69,7 +69,8 @@ jobs:
               2e7ae5121cb7d70c8f47c6e820be75d88503751d|\
               636ebdc061b8552a49923c9e54db1e823f3df4b1|\
               7a3b75dc2c786a24e9d422375476257b1490aaa4|\
-              b0200e08cc0ac62a7acc59645b850fd7a924fae6)
+              b0200e08cc0ac62a7acc59645b850fd7a924fae6|\
+              8131ba023cc8f0dd40e046e8ba57b9e9a00080e5)
                 format='%s%n%n%w(100,0,0)%b'
                 ;;
             esac

@@ -16,6 +16,7 @@ const {
 const {
   enableAudioGroups,
   addToGroup,
+  ambienceGroup,
   moveToGroup,
   moveGroupTrack,
   copyAudioGroup,
@@ -325,6 +326,43 @@ test("Track settings alone decide how any recording starts and pauses", () => {
   };
   const mix = auditionMix({ ...grouped, tracks: [spaced] });
   assert.deepEqual(mix.tracks[0].loopGapMs, [2000, 4000]);
+});
+
+test("built-in loops reuse Together, create it in one edit or respect a drop destination", () => {
+  const music = newAudioGroup("playlist");
+  const cues = newAudioGroup("cues");
+  const original = { ...scene, version: 4, audioGroups: [music, cues] };
+  const rain = {
+    id: "rain",
+    kind: "ambience",
+    manual: false,
+    loop: true,
+    level: 0.8,
+  };
+  const mix = { ...original, ...addToGroup(original, rain) };
+  const group = ambienceGroup(mix.audioGroups);
+  assert.equal(group.mode, "together");
+  assert.equal(group.name, "Ambience");
+  assert.equal(mix.tracks[0].groupId, group.id);
+  assert.ok(auditionMix(mix).tracks[0].loop);
+  const renamed = { ...original, audioGroups: [{ ...cues, name: "Ambience" }] };
+  assert.equal(addToGroup(renamed, rain).audioGroups[1].name, "Ambience (2)");
+  const storm = { ...rain, id: "thunder" };
+  const extra = newAudioGroup("together", "Storm");
+  const expanded = { ...mix, audioGroups: [music, group, extra, cues] };
+  const add = addToGroup(expanded, storm);
+  assert.equal(add.audioGroups, undefined);
+  assert.equal(add.tracks[1].groupId, extra.id);
+  const drop = { ...expanded, ...addToGroup(expanded, storm, cues.id) };
+  assert.equal(drop.tracks[1].groupId, cues.id);
+  assert.equal(auditionMix(drop, storm.id).tracks[0].loop, false);
+  assert.equal(trackStart(drop, drop.tracks[1]), "manual");
+  assert.deepEqual(addToGroup(original, storm, "missing"), {});
+  const full = {
+    ...original,
+    audioGroups: Array.from({ length: 16 }, () => newAudioGroup("cues")),
+  };
+  assert.deepEqual(addToGroup(full, rain), {});
 });
 
 test("an ungrouped scene is shown grouped with stable IDs until the mix changes", () => {

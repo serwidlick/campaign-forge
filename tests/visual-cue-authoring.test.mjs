@@ -4,10 +4,11 @@ import { act, Children } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
-const [model, cues, records] = await loadModule([
+const [model, cues, records, presets] = await loadModule([
   "/src/features/scenes/model.ts",
   "/src/features/scenes/visual-cues.ts",
   "/src/features/scenes/records.ts",
+  "/src/features/scenes/visual-presets.ts",
 ]);
 const original = {
   ...model.newScene(),
@@ -17,7 +18,7 @@ const original = {
 };
 const ring = cues.newVisualCue();
 const title = {
-  ...cues.changePreset(cues.newVisualCue([ring]), "title"),
+  ...presets.changePreset(cues.newVisualCue([ring]), "title"),
   name: "GM shortcut",
   text: "The lighthouse",
 };
@@ -43,7 +44,7 @@ test("visual cues opt in to v5 on first edit, undo and redo, then stay v5 when r
 
 test("rich presets require v6, reset incompatible choices and retain manual sounds", () => {
   for (const kind of ["image", "portrait", "highlight", "rain", "mist"]) {
-    const cue = cues.changePreset({ ...title, cueEvent: "show" }, kind);
+    const cue = presets.changePreset({ ...title, cueEvent: "show" }, kind);
     const withCue = model.edit(model.openDraft(original), {
       visualCues: [ring, cue],
     });
@@ -55,22 +56,166 @@ test("rich presets require v6, reset incompatible choices and retain manual soun
     assert.equal(cue.cueEvent, manual ? undefined : "show");
     assert.equal(!!cues.cueProblem(cue), manual);
     assert.equal(
-      cues.changePreset({ ...ring, trackId: "bell" }, kind).trackId,
+      presets.changePreset({ ...ring, trackId: "bell" }, kind).trackId,
       "bell",
     );
     assert.equal(
-      cues.changePreset({ ...cue, sourceId: "picture" }, "edge").sourceId,
+      presets.changePreset({ ...cue, sourceId: "picture" }, "edge").sourceId,
       undefined,
     );
   }
+});
+
+test("weather strength and thunder opt into v7, survive copies and clear on preset switches", () => {
+  const legacy = presets.changePreset(ring, "mist");
+  assert.equal(legacy.strength, undefined);
+  assert.equal(presets.defaultWeatherStrength, 50);
+  const draft = model.edit(model.openDraft(original), { visualCues: [legacy] });
+  assert.equal(draft.scene.version, 6);
+  for (const kind of ["rain", "mist", "thunder"]) {
+    const cue = presets.changePreset({ ...ring, trackId: "sound" }, kind);
+    assert.equal(presets.isWeather(kind), true);
+    assert.equal(cue.trackId, "sound");
+    assert.equal(presets.visualCueVersion(cue), kind === "thunder" ? 7 : 6);
+    for (const strength of [0, 12.5, -1, 101, NaN])
+      assert.ok(cues.cueProblem({ ...cue, strength }));
+    for (const strength of [1, 50, 100]) {
+      const next = { ...cue, strength };
+      assert.equal(cues.cueProblem(next), undefined);
+      const change = model.edit(draft, { visualCues: [next] });
+      assert.equal(change.scene.version, 7);
+      assert.equal(model.undo(change).scene, draft.scene);
+      assert.equal(
+        model.duplicate(change.scene, 12).visualCues[0].strength,
+        strength,
+      );
+      assert.equal(cues.copyVisualCue(next).strength, strength);
+      assert.equal(cues.copyVisualCue(next, "import").strength, strength);
+      assert.equal(presets.changePreset(next, "focus").strength, undefined);
+      const changed = model.edit(change, {
+        visualCues: [{ ...next, strength: 42 }],
+      });
+      assert.equal(model.sameLayout(change.scene, changed.scene), false);
+      assert.equal(model.samePicture(change.scene, changed.scene), true);
+    }
+  }
+  assert.ok(cues.cueProblem({ ...ring, strength: 50 }));
+  assert.ok(cues.cueProblem({ ...legacy, flash: true }));
+  const bolt = { ...presets.changePreset(ring, "thunder"), flash: false };
+  assert.equal(cues.copyVisualCue(bolt).flash, false);
+  assert.equal(presets.changePreset(bolt, "mist").flash, undefined);
+  const thunder = model.edit(draft, { visualCues: [bolt] });
+  const flash = model.edit(thunder, { visualCues: [{ ...bolt, flash: true }] });
+  assert.equal(model.sameLayout(thunder.scene, flash.scene), false);
+  assert.equal(model.undo(flash).scene.visualCues[0].flash, false);
+});
+
+test("the strength slider updates a trial without retriggering its animation", async (t) => {
+  const { useVisualTrial } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const cue = presets.changePreset(ring, "thunder");
+  const scene = { ...original, version: 7, visualCues: [cue] };
+  let trial;
+  const render = await mount(t, ({ draft = scene }) => {
+    trial = useVisualTrial(draft, draft.visualCues[0]);
+  });
+  await act(() => trial.start(cue));
+  assert.equal(trial.strength, 50);
+  const apply = (patch) =>
+    render({ draft: { ...scene, visualCues: [{ ...cue, ...patch }] } });
+  for (const strength of [25, 100, 61]) {
+    await apply({ strength });
+    assert.equal(trial.effect, cue);
+    assert.equal(trial.strength, strength);
+  }
+  await apply({ kind: "rain" });
+  assert.equal(trial.effect, null);
+});
+
+test("weather trials ignore private cue edits but stop when the visual or its timing changes", async (t) => {
+  const { useVisualTrial } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const cue = presets.changePreset(ring, "thunder");
+  const scene = { ...original, version: 7, visualCues: [cue] };
+  let trial;
+  const render = await mount(t, ({ draft = scene }) => {
+    trial = useVisualTrial(draft, draft.visualCues[0]);
+  });
+  const apply = (patch) =>
+    render({ draft: { ...scene, visualCues: [{ ...cue, ...patch }] } });
+  await act(() => trial.start(cue));
+  for (const patch of [
+    { name: "Storm above the harbour" },
+    { trackId: "sound" },
+    { cueEvent: "show" },
+    { name: "Storm", strength: 75, cueEvent: "turn" },
+  ]) {
+    await apply(patch);
+    assert.equal(trial.effect, cue);
+    assert.equal(
+      trial.strength,
+      patch.strength ?? presets.defaultWeatherStrength,
+    );
+  }
+  for (const patch of [
+    { id: model.itemId() },
+    { color: "#abcdef" },
+    { durationMs: cue.durationMs + 1000 },
+    { flash: false },
+    { futureVisualSetting: true },
+  ]) {
+    await render({});
+    await act(() => trial.start(cue));
+    assert.equal(trial.effect, cue);
+    await apply(patch);
+    assert.equal(trial.effect, null);
+  }
+});
+
+test("Preview can combine weather with a foreground and stop or replace just one layer", async (t) => {
+  const { usePreviewTrials } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const rain = presets.changePreset(ring, "rain");
+  const mist = presets.changePreset(cues.newVisualCue(), "mist");
+  const thunder = presets.changePreset(cues.newVisualCue(), "thunder");
+  const heavy = { ...cues.copyVisualCue(rain), strength: 100 };
+  const scene = {
+    ...original,
+    version: 7,
+    visualCues: [rain, mist, thunder, heavy, title],
+  };
+  let trials;
+  const render = await mount(t, ({ live = false }) => {
+    trials = usePreviewTrials(scene, live);
+  });
+  const toggle = (cue) => act(() => trials.toggle(cue));
+  for (const cue of [rain, title, mist, thunder]) await toggle(cue);
+  assert.deepEqual(trials.weather, [thunder, mist, rain]);
+  assert.equal(trials.foreground.effect.id, title.id);
+  await toggle(heavy);
+  await act(() => trials.stopWeather(rain));
+  assert.deepEqual(trials.weather, [heavy, thunder, mist]);
+  await toggle(mist);
+  await act(() => trials.stopWeather(thunder));
+  assert.deepEqual(trials.weather, [heavy]);
+  assert.equal(trials.foreground.effect.id, title.id);
+  await render({ live: true });
+  assert.deepEqual(trials.weather, []);
+  assert.equal(trials.foreground.effect, null);
 });
 
 test("card approvals and media deletion checks include cue-only pictures", async () => {
   const { changesPreview } = await loadModule(
     "/src/features/scenes/use-scene-preview.ts",
   );
-  const image = { ...cues.changePreset(ring, "image"), sourceId: "pic" };
-  const portrait = { ...cues.changePreset(title, "portrait"), sourceId: "npc" };
+  const image = { ...presets.changePreset(ring, "image"), sourceId: "pic" };
+  const portrait = {
+    ...presets.changePreset(title, "portrait"),
+    sourceId: "npc",
+  };
   const scene = { ...original, version: 6, visualCues: [image, portrait] };
   const media = { id: "pic", approved: true, revision: "a" };
   const revision = (item) =>
@@ -93,7 +238,7 @@ test("card approvals and media deletion checks include cue-only pictures", async
 test("a highlight is bound to one visible layer, source and stable feature through copies", () => {
   const layer = model.newItem("map", "island");
   const cue = {
-    ...cues.changePreset(ring, "highlight"),
+    ...presets.changePreset(ring, "highlight"),
     sourceId: "island",
     layerId: layer.id,
     featureId: "main-pier",
@@ -174,7 +319,7 @@ test("variants recreate cue ids and links to independent sounds while templates 
 });
 
 test("switching to a title never copies GM text and duplicating a trigger leaves automation on the original", () => {
-  const next = cues.changePreset({ ...ring, name: "Secret" }, "title");
+  const next = presets.changePreset({ ...ring, name: "Secret" }, "title");
   assert.equal(next.text, "");
   assert.equal(next.center, undefined);
   assert.ok(cues.cueProblem(next));
@@ -186,7 +331,7 @@ test("switching to a title never copies GM text and duplicating a trigger leaves
   assert.equal(copy.cueEvent, undefined);
   assert.notEqual(copy.id, title.id);
   assert.equal(copy.text, title.text);
-  assert.equal(cues.changePreset(copy, "edge").text, undefined);
+  assert.equal(presets.changePreset(copy, "edge").text, undefined);
 });
 
 test("copy from scene reuses only the visual and private name with a fresh id", () => {

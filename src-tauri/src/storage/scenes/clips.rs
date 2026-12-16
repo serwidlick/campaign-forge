@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 mod avc;
 pub(crate) use avc::AvcProfile;
+mod builtin;
+pub(super) use builtin::built_in_sounds;
 #[cfg(desktop)]
 mod desktop;
 #[cfg(desktop)]

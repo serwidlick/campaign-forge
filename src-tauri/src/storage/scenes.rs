@@ -20,6 +20,7 @@ mod tests;
 mod trash;
 mod visual;
 pub use visual::VisualCue;
+pub(crate) use visual::VisualFamily;
 pub(crate) use visual::reference_id as valid_visual_reference;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,11 +90,13 @@ pub(crate) struct EditorSupport {
     audio_groups: bool,
     visual_cues_v1: bool,
     visual_cues_v2: bool,
+    visual_cues_v3: bool,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
         let supported = match (self.audio_groups, self.visual_cues_v1) {
+            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
             (true, true) if self.visual_cues_v2 => 6,
             (true, true) => 5,
             (true, false) => 4,
@@ -283,7 +286,7 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=6).contains(&scene.version) {
+    if !(1..=7).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     mix::validate_tracks(scene)?;
@@ -716,7 +719,7 @@ fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Res
         }
         preserve_unknown(&mut header, &old.header);
         mix::preserve_tracks(&mut header, &old.header, &scene, &old.scene);
-        visual::preserve_cues(&mut header, &old.header, &scene, &old.scene);
+        visual::preserve_cues(&mut header, &old.header, &scene, &old.scene)?;
         for (index, item) in scene.items.iter().enumerate() {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];
@@ -870,7 +873,8 @@ fn list(
     let mut result = json!({
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
-        "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6
+        "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
+        "visualCuesV3":version >= 7
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".
@@ -881,6 +885,7 @@ fn list(
         result["media"] = json!(media);
         if clip_host.is_some() {
             result["clips"] = json!(clips);
+            result["builtInSounds"] = json!(clips::built_in_sounds());
         }
         if !media_warnings.is_empty() {
             result["mediaWarnings"] = json!(media_warnings);

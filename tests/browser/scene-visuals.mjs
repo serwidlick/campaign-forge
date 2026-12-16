@@ -290,6 +290,34 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   console.log(
     "Now playing can hold silent rain while independently showing and clearing timed cues",
   );
+  for (const width of [1320, 390]) {
+    await open(width, "visuals&weather&layered");
+    await button("Now playing").click();
+    if (width === 390) await button(/Visuals · 4/, panel).tap();
+    await button("Keep Rainfall on", panel).click();
+    await button("Keep Sea fog on", panel).click();
+    await button("Lightning", panel).click();
+    const strike = (await triggers()).at(-1);
+    assert.ok(strike.weather && strike.weatherTimed);
+    await button("Watch the cliff", panel).click();
+    for (const name of ["Rainfall", "Sea fog", "Lightning"]) {
+      await button("Stop " + name + " on Screen 1 and 2", panel).waitFor();
+    }
+    assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+    await button("Stop Sea fog on Screen 1 and 2", panel).click();
+    const clear = (await triggers()).at(-1);
+    assert.equal(clear.action, "clearVisual");
+    assert.equal(clear.cueId, "mist");
+    assert.equal(clear.weather, true);
+    await button("Stop all weather on Screen 1 and 2", panel).click();
+    const stopAll = (await triggers()).at(-1);
+    assert.equal(stopAll.action, "clearVisual");
+    assert.equal(stopAll.cueId, undefined);
+    await button("Clear visual on Screen 1 and 2", panel).click();
+  }
+  console.log(
+    "Desktop and mobile layer weather and independently stop fog, all weather or the foreground",
+  );
 }
 
 async function checkRichVisuals({
@@ -387,18 +415,43 @@ async function checkRichVisuals({
   assert.equal(await choose("Map detail").inputValue(), "");
   assert.ok(await button("Try here").isDisabled());
   await button("Done").click();
-  for (const kind of ["rain", "mist"]) {
+  for (const kind of ["rain", "mist", "thunder"]) {
     await add(kind);
     if (kind === "rain") await choose("Trigger").selectOption("show");
+    const flash = page.getByRole("checkbox", { name: "Screen flash" });
+    if (kind === "thunder") {
+      assert.ok(await flash.isChecked());
+      await flash.uncheck();
+    } else {
+      assert.equal(await flash.count(), 0);
+    }
+    const strength = page.getByRole("slider", {
+      name: "Strength",
+      exact: true,
+    });
+    assert.equal(await strength.inputValue(), "50");
+    await button("Light").click();
+    assert.equal(await strength.inputValue(), "25");
     await button("Try here").click();
-    await canvas.locator('[data-visual-trial="' + kind + '"] > span').waitFor();
+    const layer = canvas.locator('[data-visual-trial="' + kind + '"] > span');
+    await layer.waitFor();
+    assert.equal(await layer.locator("[data-weather-flash]").count(), 0);
+    const original = await layer.elementHandle();
+    await strength.press("ArrowRight");
+    assert.equal(await strength.inputValue(), "26");
+    await button("Heavy").click();
+    assert.equal(await strength.inputValue(), "100");
+    assert.ok(
+      await original.evaluate((el) => el.isConnected),
+      "Adjusting strength must not restart a trial",
+    );
     await button("Done").click();
   }
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 6);
-  const [picture, portrait, highlight, rain, mist] = saved.visualCues;
+  assert.equal(saved.version, 7);
+  const [picture, portrait, highlight, rain, mist, thunder] = saved.visualCues;
   assert.equal(picture.placement, "right");
   assert.equal(picture.sourceId, "pic");
   assert.equal(portrait.sourceId, "npc");
@@ -407,10 +460,27 @@ async function checkRichVisuals({
   assert.equal(highlight.sourceId, saved.items[0].sourceId);
   assert.equal(rain.cueEvent, "show");
   assert.equal(mist.kind, "mist");
+  assert.equal(thunder.kind, "thunder");
+  assert.equal(thunder.flash, false);
+  assert.deepEqual(
+    [rain.strength, mist.strength, thunder.strength],
+    [100, 100, 100],
+  );
   assert.doesNotMatch(JSON.stringify(saved.visualCues), /iVBOR|Harbour/);
   await button("Preview for Screen 1").click();
   await button(/Cue 2.*Try here/, panel).click();
   await card(panel).waitFor();
+  for (const n of [4, 5, 6])
+    await button(new RegExp("Cue " + n + ".*Try here"), panel).click();
+  for (const kind of ["rain", "mist", "thunder"])
+    await panel.locator('[data-visual-trial="' + kind + '"] > span').waitFor();
+  await card(panel).waitFor();
+  await button(/Cue 5.*Stop/, panel).click();
+  assert.equal(await panel.locator('[data-visual-trial="mist"]').count(), 0);
+  assert.equal(
+    await panel.locator('[data-visual-trial="rain"] > span').count(),
+    1,
+  );
   assert.equal((await triggers()).length, 0, "Rich trials remain private");
   await button("Back to scene", panel).click();
   console.log(

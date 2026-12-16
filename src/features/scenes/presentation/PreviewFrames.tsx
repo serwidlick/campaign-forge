@@ -1,7 +1,8 @@
 import type { ScreenSummary } from "@/lib/types";
 import { MediaPreview } from "../MediaPreview";
 import { VisualCueTrial } from "../VisualCueTrial";
-import { useVisualTrial } from "../use-visual-trial";
+import { usePreviewTrials } from "../use-visual-trial";
+import { isWeather } from "../visual-presets";
 import type { Library, Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
@@ -41,7 +42,12 @@ export function PreviewFrames({
   targets?: ScreenSummary[];
   live?: boolean;
 }) {
-  const trial = useVisualTrial(scene, live ? null : undefined);
+  const {
+    foreground: trial,
+    weather,
+    toggle,
+    stopWeather,
+  } = usePreviewTrials(scene, live);
   const aspect = scene.canvas[0] / scene.canvas[1];
   const src = "data:image/png;base64," + data;
   const captions = targets && targets.length > 1;
@@ -76,6 +82,14 @@ export function PreviewFrames({
                       : "Public frame at " + ratio
                 }
               />
+              {!live &&
+                weather.map((cue) => (
+                  <VisualCueTrial
+                    key={cue.kind}
+                    cue={cue}
+                    onFinish={() => stopWeather(cue)}
+                  />
+                ))}
               {!live && trial.effect && (
                 <VisualCueTrial cue={trial.effect} onFinish={trial.stop} />
               )}
@@ -104,8 +118,11 @@ export function PreviewFrames({
                 type="button"
                 key={cue.id}
                 disabled={live}
-                onClick={() => void trial.start({ ...cue })}
-                className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 disabled:opacity-50"
+                aria-pressed={
+                  isWeather(cue.kind) ? weather.includes(cue) : undefined
+                }
+                onClick={() => toggle(cue)}
+                className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
               >
                 {cue.name}
                 {cue.cueEvent === "show"
@@ -113,7 +130,7 @@ export function PreviewFrames({
                   : cue.cueEvent === "turn"
                     ? " · Public turn"
                     : ""}{" "}
-                · Try here
+                · {weather.includes(cue) ? "Stop" : "Try here"}
               </button>
             ))}
           </div>

@@ -93,6 +93,27 @@ if (params.has("media")) {
     status: "ready",
   });
   const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
+  if (params.has("sounds")) {
+    window.builtInSounds = ["Rain", "Waves", "Thunder"].map((name) => ({
+      ...clip(name),
+      codec: "AAC",
+      extension: "mp4",
+      durationMs: 30000,
+      cuts: [
+        {
+          id: name + "-loop",
+          revision: "built-in",
+          startMs: 0,
+          endMs: 30000,
+          video: false,
+          audioTrack: 0,
+          approved: true,
+          status: "ready",
+          size: 11520,
+        },
+      ],
+    }));
+  }
   window.pickedFiles = [];
   window.imports = [];
   window.preparations = [];
@@ -431,9 +452,10 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("visuals") ? 6 : params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals") ? 7 : params.has("media") ? 4 : 2,
       visualCuesV1: params.has("visuals"),
       visualCuesV2: params.has("visuals"),
+      visualCuesV3: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
@@ -441,6 +463,7 @@ window.project = async (input) => {
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
       clips: window.clips,
+      builtInSounds: window.builtInSounds,
       records,
       trash: [],
     });
@@ -604,6 +627,7 @@ let seats = Array.from(
     visualCuesV2: true,
     visualSeq: 0,
     weatherSeq: 7,
+    ...(params.has("layered") && { weatherCues: [] }),
     presentationId: "first",
     visualCues: [
       {
@@ -630,6 +654,26 @@ let seats = Array.from(
               color: "#bfe3ff",
               durationMs: 4000,
             },
+            ...(params.has("layered")
+              ? [
+                  {
+                    id: "mist",
+                    name: "Sea fog",
+                    kind: "mist",
+                    color: "#eeeedd",
+                    durationMs: 4000,
+                    strength: 35,
+                  },
+                  {
+                    id: "thunder",
+                    name: "Lightning",
+                    kind: "thunder",
+                    color: "#ddeeff",
+                    durationMs: 4000,
+                    strength: 70,
+                  },
+                ]
+              : []),
           ]
         : []),
     ],
@@ -835,17 +879,35 @@ const controller = (window.controller = createScreenController(
         if (!selected) return s;
         if (selected.seq !== s[seq] || s.presentationId !== cmd.presentationId)
           throw Error("Stale visual");
-        const cue = s.visualCues.find((c) => c.id === cmd.cueId);
+        const cue =
+          cmd.action === "triggerVisual" &&
+          s.visualCues.find((c) => c.id === cmd.cueId);
         const waiting = params.has("lateVisual") && s.target === 2;
+        const active = cue
+          ? {
+              id: cue.id,
+              requestId: cmd.requestId,
+              painted: !waiting,
+              ...((!cmd.weather || cmd.weatherTimed) && {
+                remainingMs: cue.durationMs,
+              }),
+            }
+          : undefined;
+        const layers =
+          cmd.weather && s.weatherCues
+            ? s.weatherCues.filter((layer) =>
+                cue
+                  ? s.visualCues.find((entry) => entry.id === layer.id).kind !==
+                    cue.kind
+                  : cmd.cueId && layer.id !== cmd.cueId,
+              )
+            : undefined;
+        if (active) layers?.push(active);
         return {
           ...s,
           [seq]: s[seq] + 1,
-          [channel + "Cue"]: cue && {
-            id: cue.id,
-            requestId: cmd.requestId,
-            painted: !waiting,
-            remainingMs: cue.durationMs,
-          },
+          [channel + "Cue"]: layers ? layers.at(-1) : active,
+          ...(layers && { weatherCues: layers }),
           [channel + "Result"]: {
             requestId: cmd.requestId,
             state: cue ? (waiting ? "pending" : "painted") : "cleared",

@@ -6,6 +6,7 @@ import { projectionRetryDelay } from "./editor-layers";
 import { anyDetails } from "./map-details";
 import { sourceById, type Scene, type Sources } from "./model";
 import { highlightLayers } from "./visual-cues";
+import { visualPreset } from "./visual-presets";
 
 export type VisualFeature = {
   id: string;
@@ -23,7 +24,7 @@ export function useVisualFeatures(
 ) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const layer =
-    cue?.kind === "highlight"
+    cue && visualPreset(cue.kind)?.family === "highlight"
       ? highlightLayers(scene).find(
           (i) => i.id === cue.layerId && i.sourceId === cue.sourceId,
         )

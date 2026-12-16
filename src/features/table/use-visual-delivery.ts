@@ -4,7 +4,11 @@ import { errorMessage } from "@/lib/tauri";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
 import { samePaint } from "./screen-status";
-import type { VisualChannel } from "./screen-visuals";
+import {
+  activeWeather,
+  type VisualAction,
+  type VisualChannel,
+} from "./screen-visuals";
 import type { SceneTarget } from "./use-scene-target";
 
 type Request = {
@@ -50,6 +54,14 @@ function progress(
       if (tv[sequence] === before[sequence]) {
         awaitingSequence = true;
         return true;
+      }
+      // Another layer can take over the most recent weather receipt while
+      // this one is still painting. Follow the original occurrence only.
+      if (channel === "weather" && !request.clear) {
+        const layer = tv.weatherCues?.find(
+          (cue) => cue.requestId === request.id,
+        );
+        if (layer) return !layer.painted;
       }
       const result = channel === "weather" ? tv.weatherResult : tv.visualResult;
       if (result?.requestId === request.id) {
@@ -108,11 +120,7 @@ function useVisualRequest(live: SceneTarget, channel: VisualChannel) {
     return () => window.clearTimeout(timer);
   }, [id, checking]);
 
-  async function send(
-    group: ScreenSummary[],
-    cueId?: string,
-    visualOnly?: boolean,
-  ) {
+  async function send(group: ScreenSummary[], action?: VisualAction) {
     if (flight.current || !status) return;
     flight.current = true;
     setSending(true);
@@ -123,16 +131,10 @@ function useVisualRequest(live: SceneTarget, channel: VisualChannel) {
       targets: group.map((s) => s.target),
       waiting: group,
       missing: [],
-      clear: !cueId,
+      clear: !action || "stopCueId" in action,
     });
     try {
-      await controller.visual(
-        status.epoch,
-        group,
-        id,
-        cueId ? { cueId, visualOnly } : undefined,
-        channel,
-      );
+      await controller.visual(status.epoch, group, id, action, channel);
     } catch (e) {
       setRequest(undefined);
       setError(errorMessage(e));
@@ -174,7 +176,7 @@ export function useVisualDelivery(live: SceneTarget) {
   const visual = useVisualRequest(live, "visual");
   const weather = useVisualRequest(live, "weather");
   const watching = live.target?.picture.some(
-    (s) => s.visualCues?.length || s.visualCue || s.weatherCue,
+    (s) => s.visualCues?.length || s.visualCue || activeWeather(s).length,
   );
   const interval =
     visual.checking || weather.checking ? 140 : watching ? 400 : 0;

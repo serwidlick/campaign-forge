@@ -1,5 +1,5 @@
 //! Run the actual screen page against a temporary campaign with two
-//! independent display sessions. FFmpeg generates the entire test source.
+//! independent display sessions. Use a generated movie and the bundled audio.
 use super::*;
 use crate::storage::scenes::{self, clips};
 use std::io::Write;
@@ -104,7 +104,13 @@ async fn browser_media_walkthrough() {
         .unwrap();
     let seat = table.seat("Fixture GM").await;
     table.pair(&seat.token, "Fixture GM", true);
+    let library = scenes::command(
+        &table.app.state::<AppState>(),
+        json!({"action":"list","sceneVersion":3}),
+    )
+    .unwrap();
     let fixture = json!({
+        "builtInSounds":library["builtInSounds"],
         "scene":scene,"origin":table.origin,"token":seat.token,"code":table.served.code,
         "encounter":{
             "id":encounter.meta.id,"name":encounter.meta.name,"tags":encounter.meta.tags,

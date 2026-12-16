@@ -4,7 +4,7 @@ import type { VisualCue } from "@/lib/types";
 import { InspectorSection } from "./InspectorSection";
 import type { Scene, Sources } from "./model";
 import { choice, field } from "./scene-style";
-import { visualCueIcons } from "./visual-cue-icons";
+import { VisualCueIcon } from "./VisualCueIcon";
 import {
   copyVisualCue,
   cueProblem,
@@ -31,7 +31,7 @@ function NewCue({
   );
   const count = scene.visualCues?.length ?? 0;
   if (count >= maxVisualCues)
-    return <p className="text-ink-400">12 cue limit reached.</p>;
+    return <p className="text-ink-400">{maxVisualCues} cue limit reached.</p>;
   return (
     <>
       <div className="flex gap-1">
@@ -117,7 +117,6 @@ export function VisualCueList({
     >
       <div className="max-h-40 overflow-auto">
         {cues.map((item, i) => {
-          const Icon = visualCueIcons[item.kind];
           const problem = problems[i];
           return (
             <button
@@ -126,7 +125,7 @@ export function VisualCueList({
               title={problem ?? item.name}
               className={choice + " w-full justify-start!"}
             >
-              <Icon size={14} color={item.color} className="shrink-0" />
+              <VisualCueIcon cue={item} size={14} />
               <span className="truncate">{item.name || "Unnamed cue"}</span>
               <span className="ml-auto shrink-0 text-ink-400">
                 {problem ? "Check" : item.durationMs / 1000 + " s"}

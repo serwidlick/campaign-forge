@@ -4,6 +4,8 @@
 
 The [GM walkthrough](../playing-at-the-table.md#prepare-and-use-visual-cues) covers authoring, private trials, supported triggers, sustained weather and Now playing. The two-browser walkthroughs run on loopback. Physical Wi-Fi and Android TV measurements remain outstanding.
 
+The [developer guide](../scene-effects.md) covers how to extend the shared preset catalogue, settings, rendering and built-in audio.
+
 Give the GM a row of prepared visual effects in **Now playing**. One press shows something briefly over the current picture. It clears itself, the scene stays in place and the soundtrack keeps playing. A GM can do this while preparing a different scene, running an encounter or using a remote GM browser.
 
 ## At the table
@@ -109,11 +111,13 @@ The automatic triggers below are implemented. Each waits for the matching TV to 
 
 #### Cards, map highlights and weather
 
-The five additional presets use scene version 6 and require `visualCuesV2` on the GM editor. Each TV advertises support independently. An older TV can still show the base picture and any supported effects. A mixed group cannot start a cue that would miss one of its screens.
+Cards, map highlights and original rain and mist use scene version 6 and require `visualCuesV2` on the GM editor. Thunder and explicit weather strength require version 7 and `visualCuesV3`. Each TV advertises support independently. An older TV can still show the base picture and any supported effects. A mixed group cannot start a cue that would miss one of its screens.
 
 - **Image and portrait cards** use the [public scene projection](../../src-tauri/src/table/share/scene/visual.rs). Store a source ID and position. Bind the source approvals to Preview and Show separately from the base picture. Recheck the active card at trigger and delivery. Only addressed displays receive the bounded PNG. Revoking an import clears its card while leaving unrelated layers and sound alone.
 - **Map highlights** store the layer, map and feature IDs. Resolve a visible anchor using the shared public map and current camera at each manual trigger. A hidden, fogged, missing, obscured or ambiguous feature produces no highlight. The TV receives only the public ring. Moving a map clears the previous ring. **Reveal live** remains a separate authorised picture change in Layers.
-- **Rain and mist** can play for a fixed duration or stay on behind the timed visual. **Keep on** and **Stop weather** use a separate sequence and paint receipt for each TV. Sustained weather starts silently, ends on picture change or loss, and never replaces a timed cue. Both modes respect reduced motion. No automatic trigger starts sustained weather.
+- **Rain, rolling fog and thunder** have independent strength settings from 1% to 100%, defaulting to 50%. They can run together behind a foreground cue in Preview and on updated TVs. A second cue of the same kind replaces that layer. Timed weather can use a linked sound. **Keep on** starts a silent layer. **Stop** and **Stop all weather** leave the foreground alone. All weather clears on picture change or loss and respects reduced motion.
+- **Thunder** lights the fitted scene once per strike. The flash follows the cue strength and can be disabled separately. Reduced motion shows a static bolt without a flash.
+- Each TV reports a weather sequence and the painted layer sequences. The host sends a bounded snapshot with a start time and optional end time per layer. A retained layer keeps its existing animation when another starts, expires or stops. Older GM apps and displays keep the single-layer controls.
 
 ## Release checks
 

@@ -4,12 +4,30 @@ import type {
   ScreenSummary,
   VisualCommand,
 } from "@/lib/types";
-import { visualCueVersion } from "@/features/scenes/model";
+import {
+  isWeather,
+  latestVisualVersion,
+  visualCueVersion,
+  weatherSettingsVersion,
+} from "@/features/scenes/visual-presets";
 import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
 type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
 export type VisualChannel = "visual" | "weather";
+export type VisualAction =
+  | { cueId: string; visualOnly?: boolean; weatherTimed?: boolean }
+  | { stopCueId: string };
+
+export function activeWeather(screen: ScreenSummary) {
+  return screen.weatherCues ?? (screen.weatherCue ? [screen.weatherCue] : []);
+}
+
+/** New screens advertise an empty list even before the first effect.
+ * Older ones have one sustained slot and use the foreground for timers. */
+export function layeredWeather(screens: ScreenSummary[]) {
+  return screens.length > 0 && screens.every((s) => s.weatherCues != null);
+}
 
 /** Keep the host clock outside React state. Even identical poll replies
  * refresh the sample, without making every still scene render again. */
@@ -83,11 +101,18 @@ export function visualIssue(
     if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
-    if (!screen.visualCuesV2 && visualCueVersion(cue.kind) > 5)
+    const version = visualCueVersion(cue);
+    if (version > latestVisualVersion || (!screen.visualCuesV2 && version > 5))
       return `Update Screen ${screen.target} for this effect.`;
+    if (
+      isWeather(cue.kind) &&
+      screen.weatherCues == null &&
+      (version >= weatherSettingsVersion ||
+        screens.some((s) => s.weatherCues != null))
+    )
+      return `Update Screen ${screen.target} for layered weather or select a single screen.`;
     if (channel === "weather") {
-      if (cue.kind !== "rain" && cue.kind !== "mist")
-        return "Only rain and mist can stay on.";
+      if (!isWeather(cue.kind)) return "Only weather effects can stay on.";
       if (screen.weatherSeq == null)
         return `Update Screen ${screen.target} to keep weather on.`;
     }
@@ -114,11 +139,13 @@ export function createVisualControls(
     epoch: string,
     screens: ScreenSummary[],
     requestId: string,
-    trigger?: { cueId: string; visualOnly?: boolean },
+    action?: VisualAction,
     channel: VisualChannel = "visual",
   ) {
     const { status, uncertain } = state.getState();
     const presentationId = screens[0]?.presentationId;
+    const trigger = action && "cueId" in action ? action : undefined;
+    const stop = action && "stopCueId" in action ? action.stopCueId : undefined;
     const timer = watchdog(
       "Visual delivery unconfirmed. Check the screens before trying again.",
       4500,
@@ -134,14 +161,18 @@ export function createVisualControls(
           "Check the playing scene and select its screens again.",
         );
       const weather = channel === "weather";
+      if (
+        (trigger?.weatherTimed || stop !== undefined) &&
+        (!weather || !layeredWeather(screens))
+      )
+        throw new Error("Select screens that support layered weather.");
+      const keep = weather && !trigger?.weatherTimed;
       const sequence = weather ? "weatherSeq" : "visualSeq";
       if (trigger) {
         const reason =
           visualBlock(screens) ||
           visualIssue(screens, trigger.cueId, channel) ||
-          (!weather &&
-            !trigger.visualOnly &&
-            visualSound(screens, trigger.cueId));
+          (!keep && !trigger.visualOnly && visualSound(screens, trigger.cueId));
         if (reason) throw new Error(reason);
       }
       const visualTargets = screens.map((s) => {
@@ -152,6 +183,10 @@ export function createVisualControls(
           !samePaint(current, s) ||
           s.presentationId !== presentationId ||
           current.presentationId !== presentationId ||
+          (weather &&
+            (s.weatherCues == null) !== (current.weatherCues == null)) ||
+          (stop !== undefined &&
+            !current.weatherCues?.some((c) => c.id === stop)) ||
           s.pairingRevision == null ||
           seq == null ||
           current[sequence] !== seq
@@ -177,9 +212,12 @@ export function createVisualControls(
           ? {
               action: "triggerVisual",
               ...trigger,
-              ...(weather && { visualOnly: true }),
+              ...(keep && { visualOnly: true }),
             }
-          : { action: "clearVisual" }),
+          : {
+              action: "clearVisual",
+              ...(stop !== undefined && { cueId: stop }),
+            }),
       };
       await timer.wait(send(command));
     } finally {

@@ -44,7 +44,7 @@ fn command(d: &Displays, targets: &[usize]) -> Command {
 
 fn dispatch(d: &mut Displays, cmd: &Command) -> Result<(), String> {
     if let Some(plan) = d.visual_plan("host", cmd)? {
-        d.commit_visual(plan, &cmd.visual, None, None)?;
+        d.commit_visual(plan, cmd, None, None)?;
     }
     Ok(())
 }
@@ -87,7 +87,7 @@ fn sustained_weather_and_timed_visuals_have_independent_receipts_and_stops() {
             weather_painted: Some(1),
             ..Default::default()
         },
-        u64::MAX,
+        playback::clock() + 100,
     );
     assert!(!s.visual.weather.waiting());
     assert!(!s.visual.painted());
@@ -141,6 +141,206 @@ fn weather_requires_support_from_every_recipient() {
     });
     assert!(d.slots[0].visual.active.is_none());
     assert!(d.slots[1].visual.active.is_some());
+}
+
+fn layered_displays() -> Displays {
+    let mut d = confirmed(Instant::now());
+    let mut item = picture_fixture();
+    let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
+    scene.version = 7;
+    scene.visual_cues = vec![title()];
+    for (id, kind, strength) in [
+        ("rain", "rain", 25),
+        ("storm", "rain", 100),
+        ("mist", "mist", 75),
+        ("thunder", "thunder", 60),
+    ] {
+        let mut cue = title();
+        cue.id = id.into();
+        cue.kind = kind.into();
+        cue.strength = Some(strength);
+        cue.text = None;
+        cue.placement = None;
+        scene.visual_cues.push(cue);
+    }
+    for screen in &mut d.slots[..2] {
+        screen.item = Some(item.clone());
+        screen.visual.enhanced = true;
+        screen.visual.weather.supported = true;
+        screen.visual.weather.layered = true;
+    }
+    d
+}
+
+fn layer_command(d: &Displays, targets: &[usize], id: &str) -> Command {
+    let mut cmd = command(d, targets);
+    cmd.editor = weather_editor(7);
+    cmd.visual.weather = true;
+    cmd.visual.cue_id = Some(id.into());
+    for target in &mut cmd.visual.visual_targets {
+        target.seq = d.slots[target.target - 1].visual.weather.seq;
+    }
+    cmd
+}
+
+#[test]
+fn displays_require_a_known_preset_and_the_selected_options() {
+    let mut d = layered_displays();
+    let display = &mut d.slots[0].visual;
+    let mut cue = title();
+    cue.text = None;
+    cue.placement = None;
+    cue.kind = "unknown".into();
+    assert!(!display.supports(&cue));
+    cue.kind = "rain".into();
+    cue.strength = Some(35);
+    assert!(display.supports(&cue));
+    display.weather.layered = false;
+    assert!(!display.supports(&cue));
+    cue.strength = None;
+    assert!(display.supports(&cue));
+    cue.kind = "thunder".into();
+    assert!(!display.supports(&cue));
+}
+
+fn weather_editor(version: u32) -> scenes::EditorSupport {
+    serde_json::from_value(json!({
+        "sceneVersion":version,"audioGroups":true,"visualCuesV1":true,
+        "visualCuesV2":true,"visualCuesV3":version >= 7
+    }))
+    .unwrap()
+}
+
+#[test]
+fn legacy_gm_keeps_one_stop_control_and_cannot_clear_a_newer_stack() {
+    let mut d = layered_displays();
+    let mut item = picture_fixture();
+    let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
+    scene.version = 6;
+    for kind in ["rain", "mist"] {
+        let mut cue = title();
+        cue.kind = kind.into();
+        cue.id = kind.into();
+        cue.text = None;
+        cue.placement = None;
+        scene.visual_cues.push(cue);
+    }
+    d.slots[0].item = Some(item);
+    for id in ["rain", "mist"] {
+        let mut cmd = layer_command(&d, &[1], id);
+        cmd.editor = weather_editor(6);
+        dispatch(&mut d, &cmd).unwrap();
+    }
+    let mut status = d.status("host", 1).current.visual;
+    status.retain_legacy_buttons(6);
+    assert_eq!(status.weather_cue.unwrap().id, "mist");
+    assert_eq!(status.weather_seq, Some(2));
+    let mut stop = layer_command(&d, &[1], "mist");
+    stop.editor = weather_editor(6);
+    stop.visual.cue_id = None;
+    stop.action = Action::ClearVisual;
+    dispatch(&mut d, &stop).unwrap();
+    assert!(!d.slots[0].visual.weather.running());
+    for id in ["rain", "mist"] {
+        let cmd = layer_command(&d, &[1], id);
+        dispatch(&mut d, &cmd).unwrap();
+    }
+    let mut stale = layer_command(&d, &[1], "rain");
+    stale.editor = weather_editor(6);
+    stale.visual.cue_id = None;
+    stale.action = Action::ClearVisual;
+    assert!(dispatch(&mut d, &stale).is_err());
+    assert!(d.slots[0].visual.weather.multiple());
+}
+
+#[test]
+fn weather_keeps_unrelated_layers_and_receipts_when_replaced_or_stopped() {
+    let mut d = layered_displays();
+    let both = &[1, 2];
+    let title = command(&d, both);
+    dispatch(&mut d, &title).unwrap();
+    for id in ["rain", "mist", "thunder"] {
+        let cmd = layer_command(&d, both, id);
+        dispatch(&mut d, &cmd).unwrap();
+        dispatch(&mut d, &cmd).unwrap();
+    }
+    let old = d.slots[0].visual.wire(None);
+    assert_eq!(old["cue"]["kind"], "title");
+    assert_eq!(old["weather"]["seq"], 3);
+    assert_eq!(old["weather"]["layers"][0]["cue"]["strength"], 25);
+    assert!(!old["weather"].to_string().contains("Secret notes"));
+    let now = playback::clock() + 200;
+    d.slots[0].visual.weather.observe(
+        &Poll {
+            weather_seq: Some(3),
+            weather_layers: Some(vec![2, 3]),
+            ..Default::default()
+        },
+        now,
+    );
+    let mut stale_stop = layer_command(&d, both, "rain");
+    stale_stop.action = Action::ClearVisual;
+    let change = layer_command(&d, &[1], "storm");
+    dispatch(&mut d, &change).unwrap();
+    assert!(dispatch(&mut d, &stale_stop).is_err());
+    let mut stop = layer_command(&d, &[1], "thunder");
+    stop.action = Action::ClearVisual;
+    dispatch(&mut d, &stop).unwrap();
+    let first = &mut d.slots[0].visual;
+    let packet = first.wire(None);
+    let layers = packet["weather"]["layers"].as_array().unwrap();
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[0], old["weather"]["layers"][1]);
+    assert_eq!(layers[1]["cue"]["strength"], 100);
+    assert_eq!(first.seq, 1);
+    first.expire(now + 5000);
+    let remaining = first.weather.layers(now + 5000).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert!(remaining[0].painted);
+    assert_eq!(remaining[0].id, "mist");
+    first.advance_picture();
+    assert!(!first.weather.running());
+    assert_eq!(d.slots[1].visual.wire(None)["weather"], old["weather"]);
+}
+
+#[test]
+fn timed_weather_expires_independently_and_incompatible_group_starts_nothing() {
+    let mut d = layered_displays();
+    let rain = layer_command(&d, &[1], "rain");
+    dispatch(&mut d, &rain).unwrap();
+    let mut strike = layer_command(&d, &[1, 2], "thunder");
+    strike.visual.weather_timed = true;
+    d.slots[1].visual.weather.layered = false;
+    assert!(dispatch(&mut d, &strike).is_err());
+    assert_eq!(d.slots[0].visual.weather.seq, 1);
+    assert_eq!(d.slots[1].visual.weather.seq, 0);
+    d.slots[1].visual.weather.layered = true;
+    dispatch(&mut d, &strike).unwrap();
+    let screen = &mut d.slots[0];
+    let weather = &mut screen.visual.weather;
+    let now = playback::clock() + 250;
+    weather.observe(
+        &Poll {
+            weather_seq: Some(2),
+            weather_layers: Some(vec![1, 2]),
+            ..Default::default()
+        },
+        now,
+    );
+    let layers = weather.layers(now).unwrap();
+    assert!(layers[0].remaining_ms.is_none());
+    assert!(layers[1].remaining_ms.is_some());
+    weather.expire(now + 1000);
+    assert!(!weather.contains("thunder") && weather.contains("rain"));
+    assert_eq!(weather.last.as_ref().unwrap().state, Outcome::Painted);
+    assert_eq!(screen.visual.seq, 0);
+    screen.observe_visual(&Poll {
+        visual_seq: Some(0),
+        visual_v2: true,
+        weather_seq: Some(3),
+        ..Default::default()
+    });
+    assert!(!screen.visual.weather.running());
 }
 
 #[test]

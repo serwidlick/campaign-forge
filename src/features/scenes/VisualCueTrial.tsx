@@ -11,12 +11,25 @@ import type { TrialEffect } from "./use-visual-trial";
 
 type Point = [number, number];
 
-function Effect({ cue, guide = false }: { cue: TrialEffect; guide?: boolean }) {
+function Effect({
+  cue,
+  guide = false,
+  strength,
+}: {
+  cue: TrialEffect;
+  guide?: boolean;
+  strength?: number;
+}) {
   const layer = useRef<HTMLDivElement>(null);
-  useLayoutEffect(
-    () => renderVisualCue(layer.current!, cue, guide || undefined),
-    [cue, guide],
-  );
+  const effect = useRef<ReturnType<typeof renderVisualCue>>(null);
+  useLayoutEffect(() => {
+    const stop = renderVisualCue(layer.current!, cue, guide || undefined);
+    effect.current = stop;
+    return stop;
+  }, [cue, guide]);
+  useLayoutEffect(() => {
+    if (strength !== undefined) effect.current?.setStrength?.(strength);
+  }, [strength]);
   return (
     <div
       ref={layer}
@@ -31,9 +44,11 @@ function Effect({ cue, guide = false }: { cue: TrialEffect; guide?: boolean }) {
  * never issues a screen command, plays audio or mutates the draft. */
 export function VisualCueTrial({
   cue,
+  strength,
   onFinish,
 }: {
   cue: TrialEffect | null;
+  strength?: number;
   onFinish: () => void;
 }) {
   const finish = useEffectEvent(onFinish);
@@ -42,7 +57,7 @@ export function VisualCueTrial({
     const id = window.setTimeout(() => finish(), cue.durationMs);
     return () => window.clearTimeout(id);
   }, [cue]);
-  return cue && <Effect cue={cue} />;
+  return cue && <Effect cue={cue} strength={strength} />;
 }
 
 function center(event: PointerEvent<HTMLDivElement>): Point {

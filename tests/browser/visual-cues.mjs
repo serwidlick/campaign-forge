@@ -7,7 +7,7 @@ function visualControls({ status, send }) {
   async function action(
     cueId,
     targets = [1, 2],
-    { visualOnly = false, weather = false } = {},
+    { visualOnly = false, weather = false, weatherTimed = false, stop } = {},
   ) {
     const seen = await status(0);
     const selected = seen.screens.filter((s) => targets.includes(s.target));
@@ -18,7 +18,8 @@ function visualControls({ status, send }) {
       acceptByMs: seen.nowMs + 3000,
       visualOnly,
       weather,
-      cueId,
+      weatherTimed,
+      cueId: cueId ?? stop,
       visualTargets: selected.map(
         ({ target, revision, pairingRevision, visualSeq, weatherSeq }) => ({
           target,
@@ -40,7 +41,9 @@ function visualControls({ status, send }) {
         if (
           current.length === targets.length &&
           current.every((s) => {
-            const cue = weather ? s.weatherCue : s.visualCue;
+            const cue = weather
+              ? s.weatherCues?.find((w) => w.id === cueId)
+              : s.visualCue;
             return cue?.requestId === request.requestId && cue.painted;
           })
         )
@@ -76,17 +79,68 @@ async function checkSustainedWeather([left, right], action, weather, title) {
     );
     assert.equal(await page.locator("#visual").textContent(), title.text);
   }
-  // Stop the weather on one TV and the title on the other.
+  // Keep a title above two simultaneously moving backdrops.
+  await action(weather[1].id, [1, 2], hold);
+  for (const page of [left, right]) {
+    assert.ok(
+      await page.evaluate(() => {
+        const root = document.querySelector("#visual");
+        const fog = [...root.children].find(
+          (layer) => layer !== window.heldRain && !layer.textContent,
+        );
+        window.heldFog = fog;
+        const animations = fog.getAnimations({ subtree: true });
+        const reduced = window.matchMedia(
+          "(prefers-reduced-motion: reduce)",
+        ).matches;
+        return (
+          root.children.length === 3 &&
+          window.heldRain.isConnected &&
+          root.lastChild.textContent &&
+          (reduced ? !animations.length : animations.length >= 2)
+        );
+      }),
+    );
+  }
+  await action(weather[2].id, [1, 2], { ...hold, weatherTimed: true });
+  for (const page of [left, right]) {
+    assert.equal(await page.locator("#visual > span").count(), 4);
+    assert.equal(
+      await page.locator("#visual [data-weather-flash]").count(),
+      page === left ? 1 : 0,
+      "Only the display with motion enabled should flash",
+    );
+    assert.equal(await page.locator("#visual").textContent(), title.text);
+  }
+  await Promise.all(
+    [left, right].map((page) =>
+      page.waitForFunction(
+        () =>
+          document.querySelector("#visual").children.length === 3 &&
+          window.heldRain.isConnected &&
+          window.heldFog.isConnected,
+      ),
+    ),
+  );
+  // Stop only rain on one TV and the title on the other.
+  await action(undefined, [1], { ...hold, stop: weather[0].id });
+  await left.waitForFunction(
+    () => !window.heldRain.isConnected && window.heldFog.isConnected,
+  );
   await action(undefined, [1], hold);
   await action(undefined, [2]);
-  await left.waitForFunction(() => !window.heldRain.isConnected);
+  await left.waitForFunction(() => !window.heldFog.isConnected);
   await right.waitForFunction(
     () => !document.querySelector("#visual").textContent,
   );
   assert.equal(await left.locator("#visual").textContent(), title.text);
   assert.ok(await right.evaluate(() => window.heldRain.isConnected));
   await action(weather[1].id, [2], hold);
-  assert.ok(await right.evaluate(() => !window.heldRain.isConnected));
+  assert.ok(
+    await right.evaluate(
+      () => window.heldRain.isConnected && !window.heldFog.isConnected,
+    ),
+  );
   await action(undefined, [2], hold);
   await action(undefined, [1]);
   for (const page of [left, right])
@@ -94,12 +148,13 @@ async function checkSustainedWeather([left, right], action, weather, title) {
 }
 
 function weatherCues() {
-  return ["rain", "mist"].map((kind) => ({
+  return ["rain", "mist", "thunder"].map((kind) => ({
     kind,
     id: randomUUID(),
     name: kind,
     color: "#9ac5df",
-    durationMs: 12000,
+    durationMs: kind === "thunder" ? 1800 : 12000,
+    ...(kind !== "rain" && { strength: kind === "mist" ? 80 : 30 }),
   }));
 }
 
@@ -121,8 +176,10 @@ async function measureWeather(pages, action, weather) {
     };
     frame = requestAnimationFrame(tick);
     const root = document.querySelector("#visual");
-    const observer = new MutationObserver(() => {
-      if (root.firstChild)
+    const observer = new MutationObserver((records) => {
+      // A replacement can remove one layer before inserting its successor.
+      // Only the insertion is a paint of the newly requested effect.
+      if (records.some((record) => record.addedNodes.length))
         requestAnimationFrame(() =>
           paints.push(performance.timeOrigin + performance.now()),
         );
@@ -135,9 +192,13 @@ async function measureWeather(pages, action, weather) {
     };
   });
   const starts = [];
+  const timed = { weather: true, weatherTimed: true, visualOnly: true };
   for (let i = 0; i < 30; ++i) {
     const cue = weather[i % weather.length];
-    starts.push((await action(cue.id)).sentAt);
+    const { sentAt, current } = await action(cue.id, [1, 2], timed);
+    starts.push(sentAt);
+    for (const screen of current)
+      assert.equal(screen.weatherCues.length, Math.min(i + 1, weather.length));
     if (i < weather.length) {
       const effects = await onScreens(pages, () => {
         const effect = document.querySelector("#visual > span > span");
@@ -155,6 +216,9 @@ async function measureWeather(pages, action, weather) {
     }
   }
   const screens = await onScreens(pages, () => window.finishWeather());
+  await action(undefined, [1, 2], { weather: true });
+  for (const page of pages)
+    await page.waitForFunction(() => !document.querySelector("#visual > span"));
   for (const screen of screens)
     assert.equal(screen.paints.length, starts.length);
   const delays = screens.flatMap(({ paints }) =>
@@ -233,7 +297,7 @@ export async function checkVisualCues(left, right, scene, client) {
     placement: "right",
   };
   const visualCues = [ring, title, ...weather, card];
-  const layout = { ...scene, version: 6, visualCues };
+  const layout = { ...scene, version: 7, visualCues };
   async function show(target) {
     const approved = await send("preview", target, { scene: layout });
     await send(
@@ -253,7 +317,16 @@ export async function checkVisualCues(left, right, scene, client) {
     one.visualCues.map((c) => c.name),
     visualCues.map((c) => c.name),
   );
-  // A previous GM client cannot render icons for the version 6 effects.
+  // Older GM clients cannot render icons for the newer effects.
+  const classic = await gm("table_screen", {
+    action: "status",
+    target: 1,
+    visualCuesV3: false,
+  });
+  assert.deepEqual(
+    classic.visualCues.map((c) => c.id),
+    [ring.id, title.id, weather[0].id, card.id],
+  );
   const legacy = await gm("table_screen", {
     action: "status",
     target: 1,
@@ -332,10 +405,10 @@ export async function checkVisualCues(left, right, scene, client) {
     }),
     "Only a decoded card on the right of the fitted frame earns a receipt",
   );
-  await measureWeather(screens, action, weather);
   await action();
   for (const page of screens)
     await page.locator("#visual > span").waitFor({ state: "detached" });
+  await measureWeather(screens, action, weather);
   await checkSustainedWeather(screens, action, weather, title);
   assert.deepEqual(await pictures(), before);
   assert.deepEqual(
@@ -432,11 +505,13 @@ export async function checkLinkedVisuals(pages, scene, client) {
     trackId: sound.id,
   };
   const weather = weatherCues();
+  const thunder = weather.find((cue) => cue.kind === "thunder");
+  thunder.trackId = sound.id;
   const saved = await gm("scene_command", {
     action: "save",
     scene: {
       ...scene,
-      version: 6,
+      version: 7,
       id: "",
       revision: null,
       name: "Signal",
@@ -497,6 +572,21 @@ export async function checkLinkedVisuals(pages, scene, client) {
       (el) => el.src && !el.paused && el.currentTime > 0.2,
     ).length === expected;
   await speaker.waitForFunction(hasSounds, 2);
+  assert.ok(await silent.evaluate(hasSounds, 0));
+  // Timed thunder may play its sound once. Keeping it on must stay silent.
+  await action(thunder.id, [1, 2], { weather: true });
+  assert.deepEqual(
+    (await status(0)).screens.map((s) => s.playback.seq),
+    [before[0] + 1, before[1]],
+  );
+  const strike = await action(thunder.id, [1, 2], {
+    weather: true,
+    weatherTimed: true,
+  });
+  assert.deepEqual(
+    (await strike.dispatch()).screens.map((s) => s.playback.seq),
+    [before[0] + 2, before[1]],
+  );
   assert.ok(await silent.evaluate(hasSounds, 0));
   await send("blank", 0);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);

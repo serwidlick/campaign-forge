@@ -2,14 +2,9 @@ import { defaultToolColor } from "@/features/table/live-pointer";
 import type { VisualCue } from "@/lib/types";
 import { trackStart } from "./audio/audition-plan";
 import { itemId, sourceById, type Scene, type Sources } from "./model";
+import { changePreset, visualPreset, visualSettings } from "./visual-presets";
 
 export const maxVisualCues = 12;
-
-// These presets must be resolved against the current public projection
-// before every trial or delivery. They can only be triggered manually.
-export function usesVisualSource(kind: VisualCue["kind"]) {
-  return kind === "image" || kind === "portrait" || kind === "highlight";
-}
 
 // The live buttons normally show only the GM label. Keep generated names
 // distinct after a removal or repeated copy without renaming existing cues.
@@ -35,36 +30,10 @@ export function newVisualCue(existing: VisualCue[] = []): VisualCue {
       id: itemId(),
       name: nextName(existing),
       color: defaultToolColor,
-      durationMs: 4000,
+      durationMs: visualSettings.durationMs.default,
     },
     "focus",
   );
-}
-
-// Switching presets drops the previous public content. In particular a
-// title always starts empty, independent of the private button label.
-export function changePreset(
-  cue: Omit<VisualCue, "kind">,
-  kind: VisualCue["kind"],
-): VisualCue {
-  const { id, name, color, durationMs, trackId, cueEvent } = cue;
-  const common = { id, name, color, durationMs, trackId, cueEvent };
-  switch (kind) {
-    case "title":
-      return { ...common, kind, text: "", placement: "bottom" };
-    case "focus":
-      return { ...common, kind, center: [0.5, 0.5], radius: 0.12 };
-    case "edge":
-      return { ...common, kind, icon: "bell" };
-    case "image":
-    case "portrait":
-      return { ...common, kind, cueEvent: undefined, placement: "middle" };
-    case "highlight":
-      return { ...common, kind, cueEvent: undefined, radius: 0.12 };
-    case "rain":
-    case "mist":
-      return { ...common, kind };
-  }
 }
 
 export function highlightLayers(scene: Scene) {
@@ -74,10 +43,26 @@ export function highlightLayers(scene: Scene) {
 }
 
 export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
+  const preset = visualPreset(cue.kind);
+  if (!preset) return "Update the GM app to use this visual.";
   if (!cue.name.trim()) return "Give this cue a GM name.";
   if (/\p{Cc}/u.test(cue.name))
     return "Remove control characters from the GM name.";
-  if (cue.kind === "title") {
+  if (
+    cue.flash !== undefined &&
+    (!preset.flash || typeof cue.flash !== "boolean")
+  )
+    return "Check the screen flash setting for this visual.";
+  const { min, max } = visualSettings.strength;
+  if (
+    cue.strength !== undefined &&
+    (preset.family !== "weather" ||
+      !Number.isInteger(cue.strength) ||
+      cue.strength < min ||
+      cue.strength > max)
+  )
+    return `Only weather cues support strength. Choose ${min}–${max}%.`;
+  if (preset.family === "title") {
     const text = cue.text ?? "";
     if (!text.trim()) return "Enter the title players will see.";
     if (
@@ -95,7 +80,7 @@ export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
     if (sources && !sourceById(sources[cue.kind], cue.sourceId)?.available)
       return "This card is unavailable. Choose a new source.";
   }
-  if (cue.kind === "highlight") {
+  if (preset.family === "highlight") {
     if (!cue.layerId || !cue.sourceId) return "Choose a visible map layer.";
     if (
       (scene &&
@@ -132,18 +117,19 @@ export function copyVisualCue(
   destination?: Scene,
 ): VisualCue {
   const useSource = mode === "duplicate";
+  const importingHighlight =
+    !useSource && visualPreset(cue.kind)?.family === "highlight";
   // Layer IDs belong to one scene. Only keep a feature link when exactly
   // one visible layer in the destination shows the same map.
   const maps =
-    !useSource && destination && cue.kind === "highlight"
+    importingHighlight && destination
       ? highlightLayers(destination).filter(
           (item) => item.sourceId === cue.sourceId,
         )
       : [];
   return {
     ...cue,
-    ...(!useSource &&
-      cue.kind === "highlight" &&
+    ...(importingHighlight &&
       (maps.length === 1
         ? { layerId: maps[0]!.id }
         : { layerId: undefined, sourceId: undefined, featureId: undefined })),

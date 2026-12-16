@@ -539,6 +539,7 @@ test("layout refreshes reuse media until an asset event, including a change mid-
     });
   const scans = [];
   let clips = [{ id: "music", revision: "first" }];
+  const builtInSounds = [{ id: "rain", revision: "bundled" }];
   let media = [{ id: "sun", revision: "first", approved: true }];
   let concurrentClipChange = false;
   await mount(
@@ -561,6 +562,7 @@ test("layout refreshes reuse media until an asset event, including a change mid-
           return {
             ...result,
             clips,
+            builtInSounds,
             media,
             mediaWarnings: ["asset"],
             warnings: ["layout", "asset"],
@@ -576,6 +578,8 @@ test("layout refreshes reuse media until an asset event, including a change mid-
   await act(() => changes(true));
   assert.deepEqual(scans, ["full", "layouts", "layouts"]);
   assert.equal(editor.library.clips, initial.clips);
+  assert.deepEqual(editor.library.builtInSounds, builtInSounds);
+  assert.equal(editor.library.builtInSounds, initial.builtInSounds);
   assert.equal(editor.library.media, initial.media);
   assert.deepEqual(editor.library.warnings, ["layout", "asset"]);
   concurrentClipChange = true;

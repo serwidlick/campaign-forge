@@ -821,6 +821,80 @@ async function checkEmptyAudioLayout({ page, open, button }) {
   await page.getByRole("dialog", { name: "Media" }).waitFor();
 }
 
+async function checkBuiltInSounds({ page, button, open }) {
+  await open(1280, "media&sounds");
+  await page.getByRole("tab", { name: "Audio", exact: true }).click();
+  const mixer = page.getByRole("tabpanel", { name: "Audio" });
+  const library = mixer.getByRole("region", { name: "Available tracks" });
+  const sounds = library.getByRole("region", { name: "Built-in sounds" });
+  const search = library.getByLabel("Find a recording");
+  const ambience = mixer.getByRole("region", { name: "Ambience group" });
+  const cues = mixer.getByRole("region", { name: "Cues group" });
+  const save = button("Save scene");
+  assert.equal(await sounds.getByRole("button").count(), 3);
+  await search.fill("rai");
+  assert.equal(await sounds.getByRole("button").count(), 1);
+  await button(/^Add Rain · Loop/, sounds).click();
+  await button("Rain", ambience).waitFor();
+  await button("Audition track · Rain · this device", ambience).click();
+  await button("Stop audition · this device", mixer).click();
+  await button("Undo").click();
+  assert.ok(await save.isDisabled());
+
+  await search.clear();
+  await button(/^Add Rain · Loop/, sounds).click();
+  await mixer.getByRole("tab", { name: "Track settings" }).click();
+  const inspector = mixer.getByLabel("Track inspector");
+  assert.ok(
+    await inspector
+      .getByRole("checkbox", { name: "Loop", exact: true })
+      .isChecked(),
+  );
+  await button("Replace", inspector).click();
+  const replace = page.getByRole("dialog", { name: "Replace playback copy" });
+  await button(/^Waves/, replace).click();
+  await button("Waves", ambience).waitFor();
+  await mixer.getByRole("tab", { name: "Add tracks" }).click();
+  await button(/^Add Thunder · Loop/, sounds).dragTo(
+    cues.getByLabel("Group name"),
+  );
+  await button("Thunder", cues).waitFor();
+  await save.click();
+  await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 2);
+  const saved = await page.evaluate(() => window.lastSavedScene);
+  const group = (track) =>
+    saved.audioGroups.find((g) => g.id === track.groupId).mode;
+  assert.deepEqual(
+    saved.tracks.map((t) => [t.cutId, t.loop, group(t)]),
+    [
+      ["Waves-loop", true, "together"],
+      ["Thunder-loop", false, "cues"],
+    ],
+  );
+  assert.deepEqual(
+    await page.evaluate(() => [
+      window.imports.length,
+      window.preparations.length,
+    ]),
+    [0, 0],
+  );
+  await page.setViewportSize({ width: 390, height: 820 });
+  assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
+  await button("Add item").click();
+  await button("Video", page.getByRole("dialog")).click();
+  const video = page.getByRole("dialog", { name: "Add video layer" });
+  await video.getByText("Prepare a video in Media to use it here.").waitFor();
+  await button("Open Media", video).click();
+  const media = page.getByRole("dialog", { name: "Media" });
+  await media.waitFor();
+  assert.equal(await media.getByText(/^(Rain|Waves|Thunder)$/).count(), 0);
+  console.log(
+    "Built-in sounds support search, private playback, replacement and group drops without imports",
+  );
+}
+
 async function checkAudioWorkspace({ page, button }) {
   const scene = page.getByRole("tab", { name: "Scene", exact: true });
   const audio = page.getByRole("tab", { name: "Audio", exact: true });
@@ -1317,6 +1391,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkWholeVideo({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
   await checkEmptyAudioLayout({ page, open, button });
+  await checkBuiltInSounds({ page, open, button });
 
   // Live drawing and pointer tools require the canvas. Entering live
   // from the mixer must restore Scene and keep it active until Stop live.
