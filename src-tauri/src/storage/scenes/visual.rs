@@ -1,6 +1,9 @@
 //! Private, ordered cue definitions. Only an explicitly projected effect
 //! belongs on a receiver. Delivery state is never part of a scene.
 use super::*;
+mod presets;
+pub(crate) use presets::VisualFamily;
+use presets::{CATALOGUE, Preset};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,46 +41,51 @@ pub struct VisualCue {
 }
 
 impl VisualCue {
-    pub(crate) fn weather(&self) -> bool {
-        matches!(self.kind.as_str(), "rain" | "mist" | "thunder")
+    pub(crate) fn family(&self) -> Option<VisualFamily> {
+        CATALOGUE.presets.get(&self.kind).map(|p| p.family)
     }
 
-    pub(crate) fn version(&self) -> u32 {
-        match self.kind.as_str() {
-            "thunder" => 7,
-            _ if self.strength.is_some() => 7,
-            "title" | "focus" | "edge" => 5,
-            _ => 6,
-        }
+    pub(crate) fn version(&self) -> Option<u32> {
+        CATALOGUE
+            .presets
+            .get(&self.kind)
+            .map(|p| p.required_version(self))
+    }
+
+    pub(crate) fn weather(&self) -> bool {
+        self.family() == Some(VisualFamily::Weather)
     }
 
     pub(crate) fn card(&self) -> bool {
-        matches!(self.kind.as_str(), "image" | "portrait")
+        self.family() == Some(VisualFamily::Card)
     }
 
-    fn valid_effect(&self) -> bool {
-        let title = self.kind == "title";
-        let focus = self.kind == "focus";
-        let highlight = self.kind == "highlight";
-        let edge = self.kind == "edge";
-        let card = self.card();
+    pub(crate) fn uses_source(&self) -> bool {
+        self.family().is_some_and(VisualFamily::uses_source)
+    }
+
+    fn valid_effect(&self, preset: &Preset) -> bool {
+        use VisualFamily::*;
+        let family = preset.family;
         // No stale player text, IDs or geometry can survive a preset switch.
-        if self.text.is_some() != title
-            || (self.flash.is_some() && self.kind != "thunder")
-            || self.placement.is_some() != (title || card)
-            || self.center.is_some() != focus
-            || self.radius.is_some() != (focus || highlight)
-            || self.icon.is_some() != edge
-            || self.source_id.is_some() != (card || highlight)
-            || self.layer_id.is_some() != highlight
-            || self.feature_id.is_some() != highlight
-            || self.radius.is_some_and(|r| !(0.03..=0.5).contains(&r))
-            || ((card || highlight) && self.cue_event.is_some())
+        if self.text.is_some() != (family == Title)
+            || (self.flash.is_some() && !preset.flash)
+            || self.placement.is_some() != matches!(family, Title | Card)
+            || self.center.is_some() != (family == Focus)
+            || self.radius.is_some() != matches!(family, Focus | Highlight)
+            || self.icon.is_some() != (family == Edge)
+            || self.source_id.is_some() != family.uses_source()
+            || self.layer_id.is_some() != (family == Highlight)
+            || self.feature_id.is_some() != (family == Highlight)
+            || self
+                .radius
+                .is_some_and(|r| !CATALOGUE.settings.radius.contains(r))
+            || (family.uses_source() && self.cue_event.is_some())
         {
             return false;
         }
-        match self.kind.as_str() {
-            "title" => {
+        match family {
+            Title => {
                 matches!(self.placement.as_deref(), Some("top" | "middle" | "bottom"))
                     && self.text.as_ref().is_some_and(|s| {
                         !s.trim().is_empty()
@@ -89,15 +97,14 @@ impl VisualCue {
                             })
                     })
             }
-            "focus" => self
+            Focus => self
                 .center
                 .is_some_and(|p| p.iter().all(|x| (0.0..=1.).contains(x))),
-            "edge" => matches!(self.icon.as_deref(), Some("bell" | "alert" | "star")),
-            "image" | "portrait" => {
+            Edge => matches!(self.icon.as_deref(), Some("bell" | "alert" | "star")),
+            Card => {
                 matches!(self.placement.as_deref(), Some("left" | "middle" | "right"))
             }
-            "highlight" => true,
-            _ => self.weather(),
+            Highlight | Weather => true,
         }
     }
 }
@@ -131,7 +138,7 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         if !ids.insert(&cue.id) {
             return Err("Each visual cue needs a unique ID.".into());
         }
-        if !(1000..=30000).contains(&cue.duration_ms)
+        if !CATALOGUE.settings.duration_ms.contains(cue.duration_ms)
             || cue.color.len() != 7
             || !cue
                 .color
@@ -140,19 +147,20 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         {
             return Err("Use a six-digit hex colour and a visual duration of 1–30 seconds.".into());
         }
-        if scene.version < cue.version() {
-            return Err(format!(
-                "This visual cue needs scene version {}.",
-                cue.version()
-            ));
+        let preset = CATALOGUE
+            .presets
+            .get(&cue.kind)
+            .ok_or("Unknown visual preset.")?;
+        let version = preset.required_version(cue);
+        if scene.version < version {
+            return Err(format!("This visual cue needs scene version {version}."));
         }
-        if cue
-            .strength
-            .is_some_and(|n| !cue.weather() || !(1..=100).contains(&n))
-        {
+        if cue.strength.is_some_and(|n| {
+            preset.family != VisualFamily::Weather || !CATALOGUE.settings.strength.contains(n)
+        }) {
             return Err("Only weather cues support strength. Choose 1–100%.".into());
         }
-        if !cue.valid_effect() {
+        if !cue.valid_effect(preset) {
             return Err(
                 "Check visual cue settings. Cards and map highlights must be triggered manually."
                     .into(),
@@ -198,37 +206,114 @@ pub(super) fn preserve_cues(
     old: &yaml::Value,
     scene: &Scene,
     previous: &Scene,
-) {
+) -> Result<(), String> {
     if scene.visual_cues.is_empty() {
         if let Some(map) = header.as_mapping_mut() {
             map.remove("visualCues");
         }
-        return;
+        return Ok(());
     }
     for (i, cue) in scene.visual_cues.iter().enumerate() {
-        if let Some(j) = previous
+        if let Some((j, prior)) = previous
             .visual_cues
             .iter()
-            .position(|other| other.id == cue.id)
+            .enumerate()
+            .find(|(_, other)| other.id == cue.id)
         {
-            preserve_unknown_except(
-                &mut header["visualCues"][i],
-                &old["visualCues"][j],
-                &[
-                    "text",
-                    "placement",
-                    "center",
-                    "radius",
-                    "strength",
-                    "flash",
-                    "icon",
-                    "sourceId",
-                    "layerId",
-                    "featureId",
-                    "trackId",
-                    "cueEvent",
-                ],
+            let current = &mut header["visualCues"][i];
+            let original = &old["visualCues"][j];
+            if cue == prior {
+                preserve_unknown(current, original);
+                continue;
+            }
+            // A field emitted by the previous typed cue was understood, so
+            // its deliberate removal must win. Preserve only extensions.
+            let known = yaml::to_value(prior).map_err(error)?;
+            let fields: Vec<_> = known
+                .as_mapping()
+                .ok_or("Invalid visual cue.")?
+                .keys()
+                .filter_map(yaml::Value::as_str)
+                .collect();
+            preserve_unknown_except(current, original, &fields);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn all_presets_enforce_their_field_and_version_contracts() {
+    use crate::table::share::scene::visual::simple_visual;
+    use VisualFamily::*;
+
+    let mut scene: Scene = serde_json::from_value(json!({
+        "name":"Test", "version":7, "canvas":[16,9], "order":1, "items":[]
+    }))
+    .unwrap();
+    let cue = |kind: &str| -> VisualCue {
+        serde_json::from_value(json!({
+            "id":Uuid::new_v4().to_string(), "name":"Private cue",
+            "kind":kind, "durationMs":3000, "color":"#abcdef"
+        }))
+        .unwrap()
+    };
+    scene.visual_cues.push(cue("unknown"));
+    assert!(validate_cues(&scene).is_err());
+    assert!(simple_visual(&scene.visual_cues[0]).is_none());
+
+    for (kind, preset) in CATALOGUE.presets.iter() {
+        assert!((5..=7).contains(&preset.version), "{kind}");
+        assert!(!preset.flash || preset.family == Weather, "{kind}");
+        let mut item = cue(kind);
+        match preset.family {
+            Focus => {
+                item.center = Some([0.4, 0.5]);
+                item.radius = Some(0.1);
+            }
+            Title => {
+                item.text = Some("Beacon".into());
+                item.placement = Some("bottom".into());
+            }
+            Edge => item.icon = Some("bell".into()),
+            Card => {
+                item.source_id = Some(Uuid::new_v4().to_string());
+                item.placement = Some("middle".into());
+            }
+            Highlight => {
+                item.source_id = Some("map".into());
+                item.layer_id = Some(Uuid::new_v4().to_string());
+                item.feature_id = Some("pin".into());
+                item.radius = Some(0.1);
+            }
+            Weather => {}
+        }
+        let manual = matches!(preset.family, Card | Highlight);
+        assert_eq!(simple_visual(&item).is_none(), manual, "{kind}");
+        scene.visual_cues[0] = item;
+        scene.version = preset.version - 1;
+        assert!(validate_cues(&scene).is_err(), "{kind}");
+        scene.version = preset.version;
+        assert!(validate_cues(&scene).is_ok(), "{kind}");
+        scene.visual_cues[0].cue_event = Some(CueEvent::Show);
+        assert_eq!(validate_cues(&scene).is_err(), manual, "{kind}");
+        scene.visual_cues[0].cue_event = None;
+        scene.version = 7;
+        scene.visual_cues[0].strength = Some(42);
+        assert_eq!(
+            validate_cues(&scene).is_ok(),
+            preset.family == Weather,
+            "{kind}"
+        );
+        if preset.family == Weather {
+            assert_eq!(
+                simple_visual(&scene.visual_cues[0]),
+                Some(json!({
+                    "kind":kind,"durationMs":3000,"color":"#abcdef","strength":42
+                }))
             );
         }
+        scene.visual_cues[0].strength = None;
+        scene.visual_cues[0].flash = Some(false);
+        assert_eq!(validate_cues(&scene).is_ok(), preset.flash, "{kind}");
     }
 }

@@ -4,8 +4,12 @@ import type {
   ScreenSummary,
   VisualCommand,
 } from "@/lib/types";
-import { visualCueVersion } from "@/features/scenes/model";
-import { isWeather } from "@/features/scenes/visual-cues";
+import {
+  isWeather,
+  latestVisualVersion,
+  visualCueVersion,
+  weatherSettingsVersion,
+} from "@/features/scenes/visual-presets";
 import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
@@ -97,18 +101,18 @@ export function visualIssue(
     if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
-    const version = visualCueVersion(cue.kind, cue.strength);
-    if (!screen.visualCuesV2 && version > 5)
+    const version = visualCueVersion(cue);
+    if (version > latestVisualVersion || (!screen.visualCuesV2 && version > 5))
       return `Update Screen ${screen.target} for this effect.`;
     if (
       isWeather(cue.kind) &&
       screen.weatherCues == null &&
-      (version >= 7 || screens.some((s) => s.weatherCues != null))
+      (version >= weatherSettingsVersion ||
+        screens.some((s) => s.weatherCues != null))
     )
       return `Update Screen ${screen.target} for layered weather or select a single screen.`;
     if (channel === "weather") {
-      if (!isWeather(cue.kind))
-        return "Only rain, mist and thunder can stay on.";
+      if (!isWeather(cue.kind)) return "Only weather effects can stay on.";
       if (screen.weatherSeq == null)
         return `Update Screen ${screen.target} to keep weather on.`;
     }

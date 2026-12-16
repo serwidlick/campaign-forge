@@ -1,11 +1,11 @@
-import { Sparkles, Square, Volume2 } from "lucide-react";
+import { Square, Volume2 } from "lucide-react";
 import { useState } from "react";
-import { visualCueIcons } from "@/features/scenes/visual-cue-icons";
+import { VisualCueIcon } from "@/features/scenes/VisualCueIcon";
 import {
   defaultWeatherStrength,
   isWeather,
-  weatherLabels,
-} from "@/features/scenes/visual-cues";
+  visualPreset,
+} from "@/features/scenes/visual-presets";
 import { useVisualDelivery } from "./use-visual-delivery";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
@@ -90,7 +90,6 @@ function ActiveCue({
   const clear = foreground ? "Clear visual" : layer ? "Stop" : "Stop weather";
   const label = destination(group);
   const action = (layer ? "Stop " + name : clear) + " on " + label;
-  const Icon = definition && visualCueIcons[definition.kind];
   return (
     <div
       className={
@@ -98,14 +97,7 @@ function ActiveCue({
         (compact ? "" : "col-span-full")
       }
     >
-      {layer && Icon && (
-        <Icon
-          size={16}
-          aria-hidden
-          color={definition.color}
-          className="shrink-0"
-        />
-      )}
+      {layer && definition && <VisualCueIcon cue={definition} />}
       <div className="min-w-0 flex-1">
         <p className="truncate text-ink-100" title={name}>
           {name}
@@ -207,7 +199,7 @@ function VisualPanel({
       !hasWeather
         ? "One visual at a time per screen"
         : layered
-          ? "Combine rain, fog and thunder. Keep on runs each effect silently until stopped."
+          ? "Combine different weather effects. Keep on runs each silently until stopped."
           : "Keep on adds silent weather behind timed cues.",
     );
   return (
@@ -300,7 +292,6 @@ function VisualPanel({
             </label>
           )}
           {cues.map((cue) => {
-            const Icon = visualCueIcons[cue.kind] ?? Sparkles;
             const kind = cue.kind;
             const canKeep = isWeather(kind);
             const timedLayer = canKeep && layered;
@@ -330,7 +321,7 @@ function VisualPanel({
               );
             const detail =
               canKeep &&
-              weatherLabels[kind] +
+              visualPreset(kind)?.label +
                 " · " +
                 (cue.strength ?? defaultWeatherStrength) +
                 "%";
@@ -353,12 +344,7 @@ function VisualPanel({
                     (current ? "border-ember-400" : "border-ink-600")
                   }
                 >
-                  <Icon
-                    aria-hidden
-                    size={16}
-                    className="shrink-0"
-                    color={cue.color}
-                  />
+                  <VisualCueIcon cue={cue} />
                   <span className="min-w-0 grow">
                     <span className="block break-words">{cue.name}</span>
                     {detail && (

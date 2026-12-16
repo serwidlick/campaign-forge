@@ -97,11 +97,12 @@ async function colour(page) {
 }
 
 async function checkBuiltInSounds(pages, show) {
-  const clips = input.builtInSounds;
-  assert.deepEqual(
-    clips.map((clip) => clip.name),
-    ["Rain", "Waves", "Thunder"],
-  );
+  // Keep this scenario independent of the size and ordering of the library.
+  const clips = ["Rain", "Waves", "Thunder"].map((name) => {
+    const clip = input.builtInSounds.find((sound) => sound.name === name);
+    assert.ok(clip, `Missing built-in sound: ${name}`);
+    return clip;
+  });
   const mix = await gm("scene_command", {
     action: "save",
     scene: {

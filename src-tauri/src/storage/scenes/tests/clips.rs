@@ -8,22 +8,21 @@ fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media(
     let campaign = state.current_campaign().unwrap().id;
     let catalog = command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
     let sounds = catalog["builtInSounds"].as_array().unwrap();
-    assert_eq!(sounds.len(), 3);
     assert_eq!(catalog["clips"], json!([]));
     let mut scene = draft();
     scene["version"] = json!(3);
     let mut tracks = Vec::new();
-    for (clip, (name, duration)) in
-        sounds
-            .iter()
-            .zip([("Rain", 29056), ("Waves", 31104), ("Thunder", 34048)])
-    {
+    // Exercise every bundled asset. Only the three original loops belong to
+    // this particular saved mix, regardless of catalog order or future size.
+    let mut storm = BTreeMap::from([("Rain", 29_056), ("Waves", 31_104), ("Thunder", 34_048)]);
+    for clip in sounds {
+        let name = clip["name"].as_str().unwrap();
+        let duration = clip["durationMs"].as_u64().unwrap();
         let id = clip["id"].as_str().unwrap();
         let cut = &clip["cuts"][0];
         let cut_id = cut["id"].as_str().unwrap();
         let rev = cut["revision"].as_str().unwrap();
-        assert_eq!(clip["name"], name);
-        assert_eq!(clip["durationMs"], duration);
+        assert!(duration > 0);
         assert_eq!(cut["endMs"], duration);
         assert_eq!(cut["approved"], true);
         assert_eq!(cut["video"], false);
@@ -39,22 +38,40 @@ fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media(
         let audio = stream.segment(&state, 1).unwrap();
         assert_eq!(&init[4..8], b"ftyp");
         assert_eq!(&audio[4..8], b"moof");
+        let boundary = init.len();
         let bytes = [init, audio].concat();
         assert_eq!(digest(&bytes), rev);
-        assert_eq!(preview.read(0, preview.size - 1).unwrap(), bytes);
-        assert_eq!(preview.read(680, 820).unwrap(), bytes[680..=820]);
+        assert_eq!(preview.size, bytes.len() as u64);
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let chunk = preview.read(offset as u64, preview.size - 1).unwrap();
+            assert!(!chunk.is_empty());
+            assert_eq!(chunk, bytes[offset..offset + chunk.len()]);
+            offset += chunk.len();
+        }
+        assert_eq!(
+            preview
+                .read(boundary as u64 - 8, boundary as u64 + 7)
+                .unwrap(),
+            bytes[boundary - 8..boundary + 8]
+        );
         assert!(stream.segment(&state, 2).is_err());
         assert!(clips::resolve(&state, id, cut_id, true).is_err());
         assert!(clips::resolve(&state, id, id, false).is_err());
         assert!(clips::preview(&state, &key.replace(rev, "old")).is_err());
         assert!(clips::preview(&state, &key.replace(".audio", ".video")).is_err());
         assert!(clips::preview(&state, &key.replace(&campaign, "other")).is_err());
+        let Some(expected) = storm.remove(name) else {
+            continue;
+        };
+        assert_eq!(duration, expected, "{name}");
         tracks.push(json!({
             "id":Uuid::new_v4().to_string(), "clipId":id, "cutId":cut_id, "name":name,
             "kind":"ambience","loop":true,"manual":false,"muted":false,
             "level":0.8,"pan":0,"fadeInMs":0,"fadeOutMs":0,"delayMs":0
         }));
     }
+    assert!(storm.is_empty(), "Missing built-in loops: {storm:?}");
     scene["tracks"] = json!(tracks);
     let saved = command(
         &state,

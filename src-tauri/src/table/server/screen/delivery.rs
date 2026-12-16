@@ -20,6 +20,22 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-cues.js"),
         )
         .replace(
+            "import { screenEffects } from \"./screen-effects.js\";",
+            include_str!("../../../../web/screen-effects.js"),
+        )
+        .replace(
+            r#"import visualCatalogue from "../visual-presets.json" with { type: "json" };"#,
+            concat!(
+                "const visualCatalogue = ",
+                include_str!("../../../../visual-presets.json"),
+                ";"
+            ),
+        )
+        .replace(
+            "import { weatherDrawings } from \"./screen-weather.js\";",
+            include_str!("../../../../web/screen-weather.js"),
+        )
+        .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",
             include_str!("../../../../web/screen-sound.js"),
         )

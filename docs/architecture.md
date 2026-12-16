@@ -27,6 +27,10 @@ The [cue list](../src/features/scenes/cue-list.ts) resolves playlist entries and
 
 When a [library read](../src/features/scenes/library/use-scene-library.ts) has established a media catalog, a layout-only save can reuse it. A clip edit can leave thumbnails unchanged while still requiring a full catalog scan. Keep the two change hints separate. A missing hint, focus change, manual refresh or reconnect triggers a full read. A layout refresh racing a media update must include the media update.
 
+### Visual cues and sound effects
+
+The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a preset, a control or a built-in sound.
+
 ### Taking a scene live
 
 The GM selects one or more displays. The host prepares the public scene from its sources, checks the intended audience and associated media, then sends the approved result to receivers. A request to show a scene and a receiver confirming that it painted the scene are separate events. A spare screen only protects a live copy once it has confirmed the picture. Preserve that distinction through navigation, reconnect and replacement.

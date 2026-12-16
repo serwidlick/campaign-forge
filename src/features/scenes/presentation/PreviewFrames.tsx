@@ -2,7 +2,7 @@ import type { ScreenSummary } from "@/lib/types";
 import { MediaPreview } from "../MediaPreview";
 import { VisualCueTrial } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
-import { isWeather } from "../visual-cues";
+import { isWeather } from "../visual-presets";
 import type { Library, Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions

@@ -1,4 +1,5 @@
 import { createIdLookup } from "./library/by-id";
+import { sameVisualCue, visualCueVersion } from "./visual-presets";
 import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
@@ -758,30 +759,7 @@ export function samePicture(a: Scene, b: Scene) {
 function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
   return (
     a === b ||
-    (a.length === b.length &&
-      a.every((cue, i) => {
-        const other = b[i]!;
-        return (
-          cue.id === other.id &&
-          cue.name === other.name &&
-          cue.kind === other.kind &&
-          cue.color === other.color &&
-          cue.durationMs === other.durationMs &&
-          cue.text === other.text &&
-          cue.placement === other.placement &&
-          cue.icon === other.icon &&
-          cue.radius === other.radius &&
-          cue.strength === other.strength &&
-          cue.flash === other.flash &&
-          (cue.sourceId ?? null) === (other.sourceId ?? null) &&
-          (cue.layerId ?? null) === (other.layerId ?? null) &&
-          (cue.featureId ?? null) === (other.featureId ?? null) &&
-          cue.center?.[0] === other.center?.[0] &&
-          cue.center?.[1] === other.center?.[1] &&
-          (cue.trackId ?? null) === (other.trackId ?? null) &&
-          (cue.cueEvent ?? null) === (other.cueEvent ?? null)
-        );
-      }))
+    (a.length === b.length && a.every((cue, i) => sameVisualCue(cue, b[i]!)))
   );
 }
 
@@ -828,18 +806,9 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
-export function visualCueVersion(kind: VisualCue["kind"], strength?: number) {
-  if (kind === "thunder" || strength !== undefined) return 7;
-  return kind === "focus" || kind === "edge" || kind === "title" ? 5 : 6;
-}
-
 function requiredVersion(patch: Partial<Scene>) {
   if (patch.visualCues?.length)
-    return Math.max(
-      ...patch.visualCues.map((cue) =>
-        visualCueVersion(cue.kind, cue.strength),
-      ),
-    );
+    return Math.max(...patch.visualCues.map(visualCueVersion));
   if (patch.audioGroups?.length) return 4;
   if (
     patch.tracks ||

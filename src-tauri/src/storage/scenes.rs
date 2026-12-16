@@ -20,6 +20,7 @@ mod tests;
 mod trash;
 mod visual;
 pub use visual::VisualCue;
+pub(crate) use visual::VisualFamily;
 pub(crate) use visual::reference_id as valid_visual_reference;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -718,7 +719,7 @@ fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Res
         }
         preserve_unknown(&mut header, &old.header);
         mix::preserve_tracks(&mut header, &old.header, &scene, &old.scene);
-        visual::preserve_cues(&mut header, &old.header, &scene, &old.scene);
+        visual::preserve_cues(&mut header, &old.header, &scene, &old.scene)?;
         for (index, item) in scene.items.iter().enumerate() {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];

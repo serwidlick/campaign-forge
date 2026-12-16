@@ -7,8 +7,9 @@ import type { Scene } from "./model";
 import {
   defaultWeatherStrength,
   isWeather,
-  usesVisualSource,
-} from "./visual-cues";
+  sameVisualCue,
+  visualPreset,
+} from "./visual-presets";
 
 export type TrialEffect = VisualCue | PublicVisualEffect;
 type Trial = {
@@ -17,6 +18,17 @@ type Trial = {
   effect?: TrialEffect;
   problem?: string;
 };
+
+// Private settings do not affect the image. Strength updates the mounted
+// renderer directly. All other changes, including future options, end the trial.
+function sameWeatherTrial(started: VisualCue, selected: VisualCue) {
+  if (started === selected) return true;
+  const { name, trackId, cueEvent, strength } = selected;
+  return sameVisualCue(
+    { ...started, name, trackId, cueEvent, strength },
+    selected,
+  );
+}
 
 // Project once for every display size in the preview. An old response must
 // not replace another trial, a different draft or a cancelled request.
@@ -29,13 +41,9 @@ export function useVisualTrial(scene: Scene, selected?: VisualCue | null) {
     trial &&
     selected &&
     isWeather(selected.kind) &&
-    trial.cue.kind === selected.kind &&
-    trial.cue.id === selected.id &&
-    trial.cue.color === selected.color &&
-    trial.cue.flash === selected.flash &&
-    trial.cue.durationMs === selected.durationMs &&
     trial.scene.id === scene.id &&
-    trial.scene.items === scene.items;
+    trial.scene.items === scene.items &&
+    sameWeatherTrial(trial.cue, selected);
   if (
     trial &&
     !adjustingWeather &&
@@ -44,7 +52,9 @@ export function useVisualTrial(scene: Scene, selected?: VisualCue | null) {
   )
     setTrial(undefined);
   async function start(cue: VisualCue) {
-    if (!usesVisualSource(cue.kind)) {
+    const preset = visualPreset(cue.kind);
+    if (!preset) return;
+    if (!preset.usesSource) {
       setTrial({ scene, cue, effect: cue });
       return;
     }

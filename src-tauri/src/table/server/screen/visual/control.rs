@@ -186,7 +186,7 @@ impl Displays {
         let picture = self.slots[slots[0]].item.clone().ok_or(STALE)?;
         if let Some(cue) = &cue {
             if request.weather && !cue.weather() {
-                return Err("Choose a rain, mist or thunder cue.".into());
+                return Err("Choose a weather cue.".into());
             }
             for &i in &slots {
                 let screen = &self.slots[i];
@@ -308,7 +308,7 @@ impl ScreenHub {
         };
         let mut projected = None;
         if let (Some(item), Some(cue)) = (&approved, &cue)
-            && (cue.card() || cue.kind == "highlight")
+            && cue.uses_source()
         {
             let _permit = state.scene_renders.try_acquire().map_err(|_| media::BUSY)?;
             let picture = item.picture.as_ref().ok_or(STALE)?;

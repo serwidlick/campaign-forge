@@ -4,6 +4,7 @@
  */
 
 import type { Scene } from "@/features/scenes/model";
+import type { VisualKind } from "@/features/scenes/visual-presets";
 
 export interface CampaignMeta {
   id: string;
@@ -537,16 +538,7 @@ export type TableMark =
 export interface VisualCue {
   id: string;
   name: string;
-  kind:
-    | "title"
-    | "focus"
-    | "edge"
-    | "image"
-    | "portrait"
-    | "highlight"
-    | "rain"
-    | "mist"
-    | "thunder";
+  kind: VisualKind;
   /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
   strength?: number;
   /** Thunder only. Reduced motion always suppresses the flash. */

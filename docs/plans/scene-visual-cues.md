@@ -4,6 +4,8 @@
 
 The [GM walkthrough](../playing-at-the-table.md#prepare-and-use-visual-cues) covers authoring, private trials, supported triggers, sustained weather and Now playing. The two-browser walkthroughs run on loopback. Physical Wi-Fi and Android TV measurements remain outstanding.
 
+The [developer guide](../scene-effects.md) covers how to extend the shared preset catalogue, settings, rendering and built-in audio.
+
 Give the GM a row of prepared visual effects in **Now playing**. One press shows something briefly over the current picture. It clears itself, the scene stays in place and the soundtrack keeps playing. A GM can do this while preparing a different scene, running an encounter or using a remote GM browser.
 
 ## At the table

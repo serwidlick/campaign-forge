@@ -183,6 +183,26 @@ fn layer_command(d: &Displays, targets: &[usize], id: &str) -> Command {
     cmd
 }
 
+#[test]
+fn displays_require_a_known_preset_and_the_selected_options() {
+    let mut d = layered_displays();
+    let display = &mut d.slots[0].visual;
+    let mut cue = title();
+    cue.text = None;
+    cue.placement = None;
+    cue.kind = "unknown".into();
+    assert!(!display.supports(&cue));
+    cue.kind = "rain".into();
+    cue.strength = Some(35);
+    assert!(display.supports(&cue));
+    display.weather.layered = false;
+    assert!(!display.supports(&cue));
+    cue.strength = None;
+    assert!(display.supports(&cue));
+    cue.kind = "thunder".into();
+    assert!(!display.supports(&cue));
+}
+
 fn weather_editor(version: u32) -> scenes::EditorSupport {
     serde_json::from_value(json!({
         "sceneVersion":version,"audioGroups":true,"visualCuesV1":true,

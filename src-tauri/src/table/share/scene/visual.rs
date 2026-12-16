@@ -2,7 +2,7 @@
 //! specific reviewed source. A changed or revoked card leaves the base frame
 //! usable. Map anchors use the same authorised marks as the rendered picture.
 use super::*;
-use scenes::VisualCue;
+use scenes::{VisualCue, VisualFamily};
 use std::collections::BTreeMap;
 
 const CHANGED: &str = "This card has changed or is no longer shared. Preview the scene again.";
@@ -10,17 +10,17 @@ const MISSING: &str = "Choose a visible, shared map detail in this view.";
 
 pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
     let mut effect = json!({"kind":cue.kind,"durationMs":cue.duration_ms,"color":cue.color});
-    match cue.kind.as_str() {
-        "title" => {
+    match cue.family()? {
+        VisualFamily::Title => {
             effect["text"] = json!(cue.text);
             effect["placement"] = json!(cue.placement);
         }
-        "focus" => {
+        VisualFamily::Focus => {
             effect["center"] = json!(cue.center);
             effect["radius"] = json!(cue.radius);
         }
-        "edge" => effect["icon"] = json!(cue.icon),
-        _ if cue.weather() => {
+        VisualFamily::Edge => effect["icon"] = json!(cue.icon),
+        VisualFamily::Weather => {
             if let Some(strength) = cue.strength {
                 effect["strength"] = json!(strength);
             }
@@ -28,7 +28,7 @@ pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
                 effect["flash"] = json!(flash);
             }
         }
-        _ => return None,
+        VisualFamily::Card | VisualFamily::Highlight => return None,
     }
     Some(effect)
 }
@@ -264,7 +264,7 @@ fn project(
     if cue.card() {
         return project_card(state, cue, expected);
     }
-    if cue.kind == "highlight" {
+    if cue.family() == Some(VisualFamily::Highlight) {
         let layer = cue.layer_id.as_deref().ok_or(MISSING)?;
         let key = cue.feature_id.as_deref().ok_or(MISSING)?;
         let feature = features(state, scene, layer, cue.source_id.as_deref())?

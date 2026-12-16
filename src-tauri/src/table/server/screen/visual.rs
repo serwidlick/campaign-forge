@@ -98,8 +98,11 @@ impl Summary {
     // Previous GM clients look up icons by preset name. Never send an
     // unknown button to one, even in the status of a different screen.
     pub(super) fn retain_legacy_buttons(&mut self, version: u32) {
-        self.visual_cues
-            .retain(|c| c.cue.version() <= version.max(5));
+        self.visual_cues.retain(|c| {
+            c.cue
+                .version()
+                .is_some_and(|required| required <= version.max(5))
+        });
         // A single Stop button must never accidentally clear several layers.
         if self
             .weather_cues
@@ -116,9 +119,10 @@ impl Summary {
 impl State {
     fn supports(&self, cue: &VisualCue) -> bool {
         match cue.version() {
-            5 => self.supported,
-            6 => self.enhanced,
-            _ => self.weather.layered,
+            Some(5) => self.supported,
+            Some(6) => self.enhanced,
+            Some(7) => self.weather.layered,
+            _ => false,
         }
     }
 

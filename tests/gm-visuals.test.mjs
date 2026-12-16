@@ -128,7 +128,10 @@ test("sustained weather is silent, separately ordered, and clears only the selec
     sent[0].visualTargets.map(({ seq }) => seq),
     [7, 7],
   );
-  await assert.rejects(keep(screens, "bell"), /Only rain, mist and thunder/);
+  await assert.rejects(
+    keep(screens, "bell"),
+    /Only weather effects can stay on/,
+  );
   await assert.rejects(
     keep([screens[0], { ...screens[1], weatherSeq: undefined }]),
     /Screen 2/,

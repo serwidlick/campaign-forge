@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { startScreen } from "../src-tauri/web/screen.js";
 import { renderVisualCue } from "../src-tauri/web/screen-cues.js";
+import { screenEffects } from "../src-tauri/web/screen-effects.js";
 import { loadModule } from "./load-module.mjs";
 
 const html = readFileSync(
@@ -1246,6 +1247,53 @@ test("malformed cards cannot fetch external artwork, decode oversized rasters or
   }
 });
 
+test("the shared renderer ignores unknown effects and malformed display fields", () => {
+  const { visual } = television(true);
+  for (const invalid of [
+    ...[
+      "__proto__",
+      "constructor",
+      "toString",
+      "highlight",
+      ["focus"],
+      null,
+    ].map((kind) => ({ kind })),
+    ...[null, 0, 999, 30001, 1000.5, "1000"].map((durationMs) => ({
+      durationMs,
+    })),
+    { color: [focus.color] },
+    { strength: 50 },
+    { flash: true },
+    { kind: "rain", flash: false },
+    { kind: "title", placement: "top", text: "a\nb\nc" },
+    { kind: "title", placement: "top", text: "a\tb" },
+  ]) {
+    const stop = renderVisualCue(visual, { ...focus, ...invalid });
+    assert.equal(visual.children.length, 0, JSON.stringify(invalid));
+    stop();
+  }
+  const stop = renderVisualCue(visual, focus);
+  assert.equal(visual.children.length, 1);
+  stop();
+  assert.equal(visual.children.length, 0);
+});
+
+test("removing an effect cancels animations on all its descendants", () => {
+  const { visual } = television(true);
+  const stop = renderVisualCue(visual, weatherLayer(1, "mist").cue);
+  const [layer] = visual.children;
+  const cancelled = [];
+  layer.getAnimations = ({ subtree }) => {
+    assert.equal(subtree, true);
+    return ["bank", "wisps"].map((part) => ({
+      cancel: () => cancelled.push(part),
+    }));
+  };
+  stop();
+  assert.deepEqual(cancelled, ["bank", "wisps"]);
+  assert.equal(visual.children.length, 0);
+});
+
 test("rain, rolling mist and thunder animate unless the display prefers reduced motion", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
@@ -1359,19 +1407,13 @@ test("repeated snapshots and independent weather changes cannot retrigger a thun
 
 test("private weather strength changes preserve the animation, default to 50 and reject invalid levels", () => {
   const { visual } = television(true);
-  for (const kind of ["rain", "mist", "thunder"]) {
+  for (const kind of screenEffects.weatherKinds) {
     const cue = weatherLayer(1, kind).cue;
     const remove = renderVisualCue(visual, cue);
     const [layer] = visual.children;
     const [surface] = layer.children;
     const { animation } = surface;
-    const values = () => [
-      surface.style.backgroundImage,
-      surface.style.backgroundSize,
-      surface.style.inset,
-      surface.style.height,
-      layer.style.opacity,
-    ];
+    const values = () => [{ ...surface.style }, { ...layer.style }];
     const normal = values();
     remove.setStrength(50);
     assert.deepEqual(values(), normal);
@@ -1386,6 +1428,7 @@ test("private weather strength changes preserve the animation, default to 50 and
     assert.equal(layer.children[0], surface);
     assert.equal(surface.animation, animation);
     remove();
+    assert.equal(visual.children.length, 0, kind);
     for (const strength of [0, 101, -1, 25.5, "90", null]) {
       renderVisualCue(visual, { ...cue, strength });
       assert.equal(visual.children.length, 0);
