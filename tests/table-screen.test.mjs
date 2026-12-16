@@ -1361,7 +1361,7 @@ test("rain, rolling mist and thunder animate unless the display prefers reduced 
   }
 });
 
-test("waves splash the screen in bursts, respect reduced motion and leave other weather in place", async () => {
+test("waves wash up and back, respect reduced motion and leave other weather in place", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
     await tv.pair();
@@ -1378,28 +1378,28 @@ test("waves splash the screen in bursts, respect reduced motion and leave other 
     await tv.receive(snapshot);
     await tv.receive(snapshot);
     assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3, 4]);
-    const [splash, ...others] = tv.visual.children;
+    const [wash, ...others] = tv.visual.children;
     assert.equal(others.length, 4);
-    const [surface] = splash.children;
-    // Splats cover the picture. No band of water sits along the bottom.
-    assert.equal(surface.style.inset, "0");
-    const bursts = surface.children;
-    assert.equal(bursts.length, 3);
-    const landings = bursts.map((burst) => {
-      assert.ok(burst.children.length > 1);
-      for (const splat of burst.children) {
-        assert.ok(splat.fill.startsWith(waves.cue.color));
-        assert.doesNotMatch(splat.d, /NaN|undefined/);
-      }
-      assert.equal(!!burst.animated, !reduced);
+    const [surface] = wash.children;
+    const height = parseFloat(surface.style.inset);
+    assert.ok(height > 0 && height < 50);
+    const sheets = surface.children;
+    assert.equal(sheets.length, 3);
+    const tops = sheets.map((sheet) => parseFloat(sheet.style.top));
+    assert.ok(tops.every((top) => top >= 0 && top < 100));
+    assert.equal(new Set(tops).size, sheets.length);
+    const arrivals = sheets.map((sheet) => {
+      assert.ok(sheet.children[0].fill.startsWith(waves.cue.color));
+      assert.equal(!!sheet.animated, !reduced);
       if (reduced) return;
-      const { keyframes, options } = burst.animation;
+      const { keyframes, options } = sheet.animation;
       assert.equal(options.iterations, Infinity);
-      assert.equal(keyframes[0].opacity, 0);
-      assert.equal(keyframes.at(-1).opacity, 0);
-      return keyframes.find((k) => k.opacity === 1).offset;
+      // Each sheet starts and ends below the picture, so the loop is hidden.
+      assert.equal(keyframes[0].transform, "translateY(100%)");
+      assert.equal(keyframes.at(-1).transform, "translateY(100%)");
+      return keyframes.find((k) => k.transform === "none").offset;
     });
-    if (!reduced) assert.equal(new Set(landings).size, bursts.length);
+    if (!reduced) assert.equal(new Set(arrivals).size, sheets.length);
     tv.advance(1000);
     assert.deepEqual(tv.visual.children, others);
   }

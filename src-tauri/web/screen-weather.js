@@ -1,44 +1,45 @@
-import { createWater } from "./screen-water.js";
+import { createWeatherCanvas } from "./screen-shaders.js";
 
 // Each weather effect draws a static layer and exposes an in-place strength
 // update. The shared renderer owns motion preferences, mounting and cleanup.
 export const weatherDrawings = {
-  rain: withWater("rain", visualRain),
-  mist: visualMist,
-  thunder: visualThunder,
-  waves: withWater("waves", visualWaves),
+  rain: withCanvas(visualRain),
+  mist: withCanvas(visualMist),
+  thunder: withCanvas(visualThunder),
+  waves: withCanvas(visualWaves),
 };
 
-// The browser keeps compiled shaders, so building the waves once in advance
-// lets the first real one strike on time. Nothing is shown.
+// The browser keeps compiled shaders, so building the slow ones once in
+// advance lets the first real cue start on time. Nothing is shown.
 export function warmWeather(document) {
-  try {
-    const water = createWater(
-      document.createElement("span"),
-      "waves",
-      "#ffffff",
-      () => {},
-      () => water.dispose(),
-    );
-  } catch {
-    // The cue itself will choose the simpler drawing.
+  for (const kind of ["waves", "thunder", "mist"]) {
+    try {
+      const drawing = createWeatherCanvas(
+        document.createElement("span"),
+        { kind, color: "#ffffff" },
+        () => {},
+        () => drawing.dispose(),
+      );
+    } catch {
+      // The cue itself will choose the simpler drawing.
+    }
   }
 }
 
-// Use the WebGL water where the display can draw it. Otherwise, or if it
+// Use the WebGL drawing where the display can draw it. Otherwise, or if it
 // fails later, the CSS drawing takes over at the current strength.
-function withWater(kind, fallback) {
-  return (element, cue) => {
+function withCanvas(fallback) {
+  return (element, cue, mounted) => {
     let drawing,
       strength,
       moving = false;
     function simplify() {
-      drawing = fallback(element, cue);
+      drawing = fallback(element, cue, mounted);
       if (strength !== undefined) drawing.setStrength(strength);
       if (moving) drawing.animate();
     }
     try {
-      drawing = createWater(element, kind, cue.color, simplify);
+      drawing = createWeatherCanvas(element, cue, simplify);
     } catch {
       // A partly supported WebGL must not stop the cue from appearing.
     }
@@ -66,102 +67,77 @@ function weatherTint(color, alpha) {
 }
 
 function visualWaves(element, { color }) {
-  // Only the water thrown at the screen is drawn, never the wave itself.
-  // Three bursts of splats land one after another, slip down and fade.
-  Object.assign(element.style, { position: "absolute", inset: "0" });
+  // Three sheets of water wash up from the bottom edge one after another
+  // and drain back. Each has a foam line along its uneven front.
+  Object.assign(element.style, {
+    position: "absolute",
+    overflow: "hidden",
+  });
   const doc = element.ownerDocument;
   const ns = "http://www.w3.org/2000/svg";
-  const bursts = [
+  const sheets = [
     [
-      [30, 28, 12],
-      [70, 11, 4],
-      [47, 66, 6],
+      0,
+      88,
+      "M0 9C14 1 30 0 41 7C46 10 49 10 54 6C70 -1 88 0 97 8C101 11 105 10 110 7C125 0 146 1 160 8",
     ],
     [
-      [120, 24, 10],
-      [139, 60, 12],
-      [97, 9, 3],
+      26,
+      104,
+      "M0 5C10 0 22 1 30 7C34 10 38 9 43 5C60 -1 74 2 82 8C87 11 91 9 96 6C112 0 124 1 133 7C140 11 150 8 160 4",
     ],
     [
-      [85, 50, 8],
-      [17, 74, 8],
-      [152, 84, 5],
+      54,
+      120,
+      "M0 8C18 0 36 2 47 8C52 11 57 8 63 5C82 0 96 1 106 8C111 11 116 9 121 6C134 0 150 2 160 8",
     ],
-  ].map((splats) => {
-    const burst = doc.createElementNS(ns, "svg");
-    burst.setAttribute("viewBox", "0 0 160 90");
-    burst.setAttribute("preserveAspectRatio", "xMidYMid slice");
-    Object.assign(burst.style, {
+  ].map(([top, alpha, front]) => {
+    const sheet = doc.createElementNS(ns, "svg");
+    sheet.setAttribute("viewBox", "0 0 160 90");
+    sheet.setAttribute("preserveAspectRatio", "none");
+    Object.assign(sheet.style, {
       position: "absolute",
-      inset: "0",
+      top: top + "%",
+      left: "0",
       width: "100%",
       height: "100%",
     });
-    for (const splat of splats) {
+    for (const [d, fill, stroke, weight] of [
+      [front + "V90H0Z", weatherTint(color, alpha), "none", 0],
+      [front, "none", "#f4fbff66", 3.4],
+      [front, "none", "#f4fbffe6", 1.3],
+    ]) {
       const water = doc.createElementNS(ns, "path");
-      water.setAttribute("d", splatPath(...splat));
-      water.setAttribute("fill", weatherTint(color, 92));
-      water.setAttribute("stroke", "#f4fbffcc");
-      water.setAttribute("stroke-width", "0.35");
-      burst.append(water);
+      water.setAttribute("d", d);
+      water.setAttribute("fill", fill);
+      water.setAttribute("stroke", stroke);
+      water.setAttribute("stroke-width", String(weight));
+      sheet.append(water);
     }
-    element.append(burst);
-    return burst;
+    element.append(sheet);
+    return sheet;
   });
   return {
     setStrength(strength) {
-      element.style.opacity = String(0.3 + strength * 0.007);
+      element.style.inset = `${64 - strength * 0.54}% 0 0`;
     },
     animate() {
-      bursts.forEach((burst, i) => {
-        const land = 0.01 + i * 0.025;
-        burst.animate(
+      sheets.forEach((sheet, i) => {
+        const start = i * 0.12;
+        const away = "translateY(100%)";
+        sheet.animate(
           [
-            { offset: 0, opacity: 0, transform: "scale(0.94)" },
-            { offset: land, opacity: 0, transform: "scale(0.94)" },
-            { offset: land + 0.015, opacity: 1, transform: "none" },
-            { offset: 0.3, opacity: 0.8, transform: "translateY(1%)" },
-            { offset: 0.75, opacity: 0, transform: "translateY(9%)" },
-            { offset: 1, opacity: 0, transform: "translateY(9%)" },
+            { offset: 0, transform: away },
+            { offset: start, transform: away, easing: "ease-out" },
+            { offset: start + 0.21, transform: "none", easing: "ease-in" },
+            { offset: start + 0.7, transform: away },
+            { offset: 1, transform: away },
           ],
-          { duration: 6600, iterations: Infinity },
+          { duration: 8000, iterations: Infinity },
         );
       });
     },
   };
-}
-
-// A rounded pool with uneven fingers, and a few loose drops around it.
-function splatPath(x, y, radius) {
-  const vary = (n) =>
-    Math.abs(Math.sin((n + 1) * 12.9898 + x * 3.1) * 43.7) % 1;
-  const at = (turn, reach) =>
-    [x + Math.cos(turn) * reach, y + Math.sin(turn) * reach].map((n) =>
-      n.toFixed(2),
-    );
-  const count = 18;
-  const rim = Array.from({ length: count }, (_, i) =>
-    at(
-      ((i + vary(i) * 0.4) / count) * 2 * Math.PI,
-      radius * (0.62 + 1.1 * vary(i + 40) ** 4),
-    ),
-  );
-  const middle = (i) =>
-    [0, 1].map(
-      (n) => (Number(rim[i][n]) + Number(rim[(i + 1) % count][n])) / 2,
-    );
-  let path = "M" + middle(count - 1);
-  for (let i = 0; i < count; ++i) path += "Q" + rim[i] + " " + middle(i);
-  path += "Z";
-  for (let i = 0; i < 7; ++i) {
-    const size = radius * (0.04 + 0.08 * vary(i + 60));
-    const [left, top] = at(
-      vary(i + 80) * 2 * Math.PI,
-      radius * (1.5 + vary(i)),
-    );
-    path += `M${left} ${top}a${size} ${size} 0 1 0 ${size * 2} 0a${size} ${size} 0 1 0 ${-size * 2} 0`;
-  }
-  return path;
 }
 
 function visualRain(element, { color }) {
