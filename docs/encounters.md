@@ -34,6 +34,19 @@ Everything saves as you go, so closing the app mid-fight loses nothing: reopen t
 
 If you press **Next turn** or **Back** several times quickly, the editor counts every click. A TV catching up can skip intermediate turns and their sound cues while the scene’s music and video keep playing.
 
+## Battle map
+
+An encounter can be played on a grid. Under **Battle map** in the encounter panel, pick one of your [Map](maps.md) elements. The map needs an image and a [grid](maps.md#grid); the list marks maps that have no grid yet, and **Open map** takes you there to set one.
+
+- Every combatant appears as a chip under the board. Drag a chip onto a square, or click it to place the token near the middle of the map.
+- Drag a token to move it. It snaps to the square you drop it on and cannot leave the image.
+- A token shows the combatant's portrait, or its initial. Characters have a blue ring, creatures and other pages a red one, one-offs a grey one. A gold ring marks whose turn it is; combatants tied on initiative share the turn. Tokens of combatants that are down are faded.
+- The cross on a placed chip takes that token off the map without removing the combatant.
+
+Positions save with the encounter, in each combatant's `pos` (column and row). Choosing a different map takes every token off the board, because squares on one map mean nothing on another.
+
+For now the board is the GM's view only: players and TVs do not see it yet.
+
 ## What players see
 
 An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.

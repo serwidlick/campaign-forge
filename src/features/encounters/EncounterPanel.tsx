@@ -17,6 +17,7 @@ import {
 import { useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/Button";
+import { BattleSection } from "@/features/battle/BattleSection";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
@@ -35,11 +36,13 @@ import {
   moveCombatant,
   nextTurn,
   patchCombatant,
+  placeToken,
   prevTurn,
   readEncounter,
   removeCombatant,
   resetEncounter,
   searchPeople,
+  setBattleMap,
   shownOnScreen,
   sortByInitiative,
   startEncounter,
@@ -68,7 +71,9 @@ export function EncounterPanel({ element }: { element: Element }) {
   } = useElementDraft(
     element.id,
     () => readEncounter(element),
-    (encounter) => ({ ...encounter }),
+    // An encounter that never had a battle map keeps a file without one.
+    ({ battle, ...encounter }) =>
+      battle || "battle" in element ? { ...encounter, battle } : encounter,
   );
 
   // ---- Adding combatants ---------------------------------------------------
@@ -226,6 +231,16 @@ export function EncounterPanel({ element }: { element: Element }) {
           </Button>
         )}
       </div>
+
+      <BattleSection
+        data={data}
+        elements={elements}
+        onMap={(map) => update((d) => setBattleMap(d, map), "immediate")}
+        onPlace={(id, cell) =>
+          update((d) => placeToken(d, id, cell), "immediate")
+        }
+        onOpen={(id, pane) => void navigate(id, { pane })}
+      />
 
       {/* ---- Add combatants ---------------------------------------------- */}
       <div className="relative mt-4">
