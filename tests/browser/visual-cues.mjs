@@ -202,9 +202,15 @@ async function measureWeather(pages, action, weather) {
     if (i < weather.length) {
       const effects = await onScreens(pages, () => {
         const effect = document.querySelector("#visual > span > span");
+        // Water draws its own frames. Without WebGL it is a CSS animation.
+        const water = effect.querySelector("canvas");
         return {
-          visible: window.getComputedStyle(effect).backgroundImage !== "none",
-          animated: effect.getAnimations().length > 0,
+          visible:
+            water?.width > 0 ||
+            window.getComputedStyle(effect).backgroundImage !== "none",
+          animated: water
+            ? water.dataset.moving === "true"
+            : effect.getAnimations().length > 0,
           reduced: window.matchMedia("(prefers-reduced-motion: reduce)")
             .matches,
         };

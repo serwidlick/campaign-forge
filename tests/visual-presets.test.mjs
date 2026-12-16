@@ -87,6 +87,19 @@ test("preset defaults are independent and new settings participate in change det
   assert.equal(presets.changePreset(extended, "rain").futureOption, undefined);
 });
 
+test("water starts in a water colour without replacing one the GM chose", () => {
+  const amber = cues.newVisualCue();
+  const rain = presets.changePreset(amber, "rain");
+  const waves = presets.changePreset(rain, "waves");
+  assert.notEqual(rain.color, amber.color);
+  assert.equal(waves.color, presets.visualPreset("waves").color);
+  assert.equal(presets.changePreset(waves, "focus").color, amber.color);
+  const blood = { ...rain, color: "#ff6467" };
+  assert.equal(presets.changePreset(blood, "waves").color, "#ff6467");
+  for (const { color, kind } of presets.visualPresets)
+    assert.match(color, /^#[0-9a-f]{6}$/, kind);
+});
+
 test("unknown presets are unavailable at every boundary, including on a modern display", () => {
   for (const kind of ["new-kind", "__proto__", "constructor"]) {
     const cue = { ...cues.newVisualCue(), kind };

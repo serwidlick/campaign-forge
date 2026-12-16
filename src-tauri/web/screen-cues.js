@@ -207,7 +207,8 @@ export function createVisualCues(window, container, pictureReady) {
   const weather = createWeatherSlots(window, container, pictureReady);
   let offset = -Infinity,
     recentBest = -Infinity,
-    windowStart;
+    windowStart,
+    warmed = false;
 
   // A long poll can wait seconds before the host samples its clock. Keep
   // the least delayed sample across adjacent windows so one slow reply on
@@ -240,6 +241,11 @@ export function createVisualCues(window, container, pictureReady) {
     receive(state, receivedAt, confirmed) {
       if (!supported) return;
       if (!confirmed) clear();
+      else if (!warmed) {
+        // Wait for the first picture, which matters more than later effects.
+        warmed = true;
+        screenEffects.warm(window.document);
+      }
       if (!state) return;
       if (!Number.isSafeInteger(state.nowMs) || state.nowMs < 0) return clear();
       observeClock(state.nowMs, receivedAt);

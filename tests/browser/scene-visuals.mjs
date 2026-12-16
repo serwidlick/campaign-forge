@@ -533,7 +533,12 @@ async function checkRichVisuals({
     await button("Try here").click();
     const layer = canvas.locator('[data-visual-trial="' + kind + '"] > span');
     await layer.waitFor();
-    if (kind === "waves") assert.equal(await layer.locator("svg").count(), 3);
+    if (kind === "waves") {
+      // Browsers without WebGL draw three bursts of simple splats instead.
+      const drawn = layer.locator("canvas, svg");
+      assert.ok([1, 3].includes(await drawn.count()));
+      assert.ok((await drawn.first().boundingBox()).height > 0);
+    }
     assert.equal(await layer.locator("[data-weather-flash]").count(), 0);
     const original = await layer.elementHandle();
     await strength.press("ArrowRight");

@@ -1,5 +1,6 @@
 import catalogue from "../../../src-tauri/visual-presets.json";
 import type { VisualCue } from "@/lib/types";
+import { defaultToolColor } from "@/features/table/live-pointer";
 import type { Library } from "./model";
 
 type Families = typeof catalogue.families;
@@ -31,7 +32,7 @@ export const visualPresets = (
 ).flatMap((family) => {
   const entries: Record<
     string,
-    { label: string; version: number; flash?: boolean }
+    { label: string; version: number; flash?: boolean; color?: string }
   > = catalogue.families[family];
   return Object.entries(entries).map(([kind, entry]) => ({
     kind: kind as VisualKind,
@@ -39,10 +40,13 @@ export const visualPresets = (
     label: entry.label,
     version: entry.version,
     flash: entry.flash === true,
+    color: entry.color ?? defaultToolColor,
     usesSource: family === "card" || family === "highlight",
   }));
 });
 const byKind = new Map(visualPresets.map((preset) => [preset.kind, preset]));
+
+const startingColors = new Set(visualPresets.map((preset) => preset.color));
 
 export function visualPreset(kind: VisualKind) {
   return byKind.get(kind);
@@ -105,7 +109,9 @@ export function changePreset(
   return {
     id,
     name,
-    color,
+    // Water in the usual amber looks like mud. Start each preset in its own
+    // colour, but keep one the GM has chosen.
+    color: startingColors.has(color) ? preset.color : color,
     durationMs,
     trackId,
     kind,
