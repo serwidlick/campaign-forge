@@ -55,7 +55,8 @@
     "weather": {
       "rain": {
         "label": "Rain",
-        "version": 6
+        "version": 6,
+        "color": "#a9cfe2"
       },
       "mist": {
         "label": "Mist / fog",
@@ -68,7 +69,8 @@
       },
       "waves": {
         "label": "Waves",
-        "version": 8
+        "version": 8,
+        "color": "#8fc4d6"
       }
     }
   }

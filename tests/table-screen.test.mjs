@@ -1349,7 +1349,7 @@ test("rain, rolling mist and thunder animate unless the display prefers reduced 
   }
 });
 
-test("waves roll in layers, respect reduced motion and leave other weather in place", async () => {
+test("waves splash the screen in bursts, respect reduced motion and leave other weather in place", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
     await tv.pair();
@@ -1366,24 +1366,28 @@ test("waves roll in layers, respect reduced motion and leave other weather in pl
     await tv.receive(snapshot);
     await tv.receive(snapshot);
     assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3, 4]);
-    const [surf, ...others] = tv.visual.children;
+    const [splash, ...others] = tv.visual.children;
     assert.equal(others.length, 4);
-    const [surface] = surf.children;
-    const swells = surface.children;
-    assert.equal(swells.length, 3);
-    for (const swell of swells) {
-      assert.equal(swell.children[1].stroke, waves.cue.color);
-      assert.equal(!!swell.animated, !reduced);
-      if (!reduced) {
-        assert.match(swell.animation.keyframes.at(-1).transform, /-50%/);
-        assert.equal(swell.animation.options.iterations, Infinity);
+    const [surface] = splash.children;
+    // Splats cover the picture. No band of water sits along the bottom.
+    assert.equal(surface.style.inset, "0");
+    const bursts = surface.children;
+    assert.equal(bursts.length, 3);
+    const landings = bursts.map((burst) => {
+      assert.ok(burst.children.length > 1);
+      for (const splat of burst.children) {
+        assert.ok(splat.fill.startsWith(waves.cue.color));
+        assert.doesNotMatch(splat.d, /NaN|undefined/);
       }
-    }
-    if (!reduced)
-      assert.equal(
-        new Set(swells.map((s) => s.animation.options.duration)).size,
-        swells.length,
-      );
+      assert.equal(!!burst.animated, !reduced);
+      if (reduced) return;
+      const { keyframes, options } = burst.animation;
+      assert.equal(options.iterations, Infinity);
+      assert.equal(keyframes[0].opacity, 0);
+      assert.equal(keyframes.at(-1).opacity, 0);
+      return keyframes.find((k) => k.opacity === 1).offset;
+    });
+    if (!reduced) assert.equal(new Set(landings).size, bursts.length);
     tv.advance(1000);
     assert.deepEqual(tv.visual.children, others);
   }

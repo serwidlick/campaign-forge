@@ -4,7 +4,7 @@ A **cue** is a saved instruction with a GM name, timing, colour and optional sou
 
 ## Add a weather preset
 
-1. Add a stable ID under `families.weather` in [visual-presets.json](../src-tauri/visual-presets.json). Give it a label and minimum scene version. Set `flash` to `true` only if the renderer supports an optional screen flash. The editor lists families and presets in file order. Add an icon in [VisualCueIcon.tsx](../src/features/scenes/VisualCueIcon.tsx). TypeScript checks coverage.
+1. Add a stable ID under `families.weather` in [visual-presets.json](../src-tauri/visual-presets.json). Give it a label and minimum scene version. Set `flash` to `true` only if the renderer supports an optional screen flash. Set `color` if the usual amber would look wrong, as it does for water. A colour the GM has chosen is kept. The editor lists families and presets in file order. Add an icon in [VisualCueIcon.tsx](../src/features/scenes/VisualCueIcon.tsx). TypeScript checks coverage.
 2. Decide which displays understand the effect. A new public effect needs a new negotiated capability before release. An older display that supports layered weather may still lack the new drawing code. Update [editor support](../src-tauri/src/storage/scenes.rs), [GM version checks](../src/features/scenes/visual-presets.ts), [screen checks](../src/features/table/screen-visuals.ts), [host support](../src-tauri/src/table/server/screen/visual.rs) and the [receiver report](../src-tauri/web/screen-cues.js) together. Keep existing versions for presets that reuse an existing public representation.
 3. Add the ID and drawing function to `weatherDrawings` in [screen-weather.js](../src-tauri/web/screen-weather.js). Follow `visualMist` for an animated layer. The [renderer](../src-tauri/web/screen-effects.js) updates an active layer in place when its strength changes. The [public weather types](../src-tauri/web/screen-cues.d.ts) derive the IDs from the catalogue.
 4. Draw the static appearance first. Return any hooks the effect needs. The shared renderer mounts the layer, respects reduced motion and cancels its animations on removal. The receiver handles start times, expiry, replacement and paint receipts. Both the TV and **Try here** use this renderer.
@@ -14,6 +14,16 @@ A **cue** is a saved instruction with a GM name, timing, colour and optional sou
 | `setStrength(percent)` | Update the existing nodes on first draw and slider changes. Keep the animation running.                                 |
 | `measure()`            | Read layout after mounting, for example to fit a title.                                                                 |
 | `animate()`            | Start optional motion on the layer or its descendants. Keep any flash inside this hook so reduced motion suppresses it. |
+| `dispose()`            | Release anything that outlives the layer, such as a WebGL context or a frame callback.                                  |
+
+## Change the water effects
+
+Rain and waves are WebGL shaders in [screen-water.js](../src-tauri/web/screen-water.js). Rain is falling streaks, distant curtains and beads that run down the glass. Waves shows only the water a wave throws at the screen, never the wave itself. Splats land together with a burst of spray, then drip, slide and leave running drops. A new one hits every 6.6 seconds. Each effect lists its passes, the moment shown for reduced motion and the most pixels it may draw.
+
+- Work out each drop from its index and the time. There is no simulation state, so two TVs that start together show the same splash.
+- Keep a light and a dark edge on anything small. White rain alone disappears on a parchment map.
+- Shaders compile in the background where the browser supports it. A TV compiles the waves once its first picture is up, so the first one strikes on time. A first **Try here** can start up to a second late. The clock starts with the first drawn frame, so the splash still plays from its beginning.
+- A display that stays under 25 frames a second draws fewer pixels. If WebGL is missing, fails, or is still too slow, `withWater` in [screen-weather.js](../src-tauri/web/screen-weather.js) switches to the CSS drawing at the same strength. Keep both working.
 
 ## Add a control or family
 

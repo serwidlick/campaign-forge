@@ -1,11 +1,63 @@
+import { createWater } from "./screen-water.js";
+
 // Each weather effect draws a static layer and exposes an in-place strength
 // update. The shared renderer owns motion preferences, mounting and cleanup.
 export const weatherDrawings = {
-  rain: visualRain,
+  rain: withWater("rain", visualRain),
   mist: visualMist,
   thunder: visualThunder,
-  waves: visualWaves,
+  waves: withWater("waves", visualWaves),
 };
+
+// The browser keeps compiled shaders, so building the waves once in advance
+// lets the first real one strike on time. Nothing is shown.
+export function warmWeather(document) {
+  try {
+    const water = createWater(
+      document.createElement("span"),
+      "waves",
+      "#ffffff",
+      () => {},
+      () => water.dispose(),
+    );
+  } catch {
+    // The cue itself will choose the simpler drawing.
+  }
+}
+
+// Use the WebGL water where the display can draw it. Otherwise, or if it
+// fails later, the CSS drawing takes over at the current strength.
+function withWater(kind, fallback) {
+  return (element, cue) => {
+    let drawing,
+      strength,
+      moving = false;
+    function simplify() {
+      drawing = fallback(element, cue);
+      if (strength !== undefined) drawing.setStrength(strength);
+      if (moving) drawing.animate();
+    }
+    try {
+      drawing = createWater(element, kind, cue.color, simplify);
+    } catch {
+      // A partly supported WebGL must not stop the cue from appearing.
+    }
+    if (drawing)
+      Object.assign(element.style, { position: "absolute", inset: "0" });
+    else simplify();
+    return {
+      setStrength(percent) {
+        strength = percent;
+        drawing.setStrength(percent);
+      },
+      animate() {
+        moving = true;
+        drawing.animate();
+      },
+      dispose: () => drawing.dispose?.(),
+    };
+  };
+}
 
 // Weather moves pre-painted textures. Only their transforms or opacity
 // change per frame. Old scenes use the original mid-strength values.
@@ -14,75 +66,102 @@ function weatherTint(color, alpha) {
 }
 
 function visualWaves(element, { color }) {
-  // Each swell spans exactly one viewport and ends at its starting height
-  // and tangent. Slide two copies by half their width for a seamless loop.
-  Object.assign(element.style, { position: "absolute", inset: "auto 0 0" });
+  // Only the water thrown at the screen is drawn, never the wave itself.
+  // Three bursts of splats land one after another, slip down and fade.
+  Object.assign(element.style, { position: "absolute", inset: "0" });
   const doc = element.ownerDocument;
   const ns = "http://www.w3.org/2000/svg";
-  const swells = [
+  const bursts = [
     [
-      20,
-      "c 9 0 11 -13 22 -13 s 16 24 30 24 s 15 -17 26 -17 s 13 6 22 6",
-      "#11678580",
-      17800,
+      [30, 28, 12],
+      [70, 11, 4],
+      [47, 66, 6],
     ],
     [
-      41,
-      "c 7 0 11 9 18 9 s 13 -22 25 -22 s 20 24 32 24 s 18 -11 25 -11",
-      weatherTint(color, 74),
-      12300,
+      [120, 24, 10],
+      [139, 60, 12],
+      [97, 9, 3],
     ],
     [
-      62,
-      "c 8 0 9 -15 18 -15 s 10 19 21 19 s 15 -11 24 -11 s 11 15 19 15 s 10 -8 18 -8",
-      "#072e4faa",
-      9200,
+      [85, 50, 8],
+      [17, 74, 8],
+      [152, 84, 5],
     ],
-  ].map(([y, curve, fill, duration]) => {
-    const swell = doc.createElementNS(ns, "svg");
-    swell.setAttribute("viewBox", "0 0 200 100");
-    swell.setAttribute("preserveAspectRatio", "none");
-    Object.assign(swell.style, {
+  ].map((splats) => {
+    const burst = doc.createElementNS(ns, "svg");
+    burst.setAttribute("viewBox", "0 0 160 90");
+    burst.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    Object.assign(burst.style, {
       position: "absolute",
-      inset: "0 auto auto 0",
-      width: "200%",
-      height: "110%",
+      inset: "0",
+      width: "100%",
+      height: "100%",
     });
-    const crest = "M0 " + y + " " + curve + " " + curve;
-    const water = doc.createElementNS(ns, "path");
-    water.setAttribute("d", crest + " V100 H0 Z");
-    water.setAttribute("fill", fill);
-    swell.append(water);
-    const foam = doc.createElementNS(ns, "path");
-    foam.setAttribute("d", crest);
-    foam.setAttribute("fill", "none");
-    foam.setAttribute("stroke", color);
-    foam.setAttribute("vector-effect", "non-scaling-stroke");
-    foam.style.strokeWidth = "max(1px, 0.16cqmin)";
-    swell.append(foam);
-    element.append(swell);
-    return { swell, duration };
+    for (const splat of splats) {
+      const water = doc.createElementNS(ns, "path");
+      water.setAttribute("d", splatPath(...splat));
+      water.setAttribute("fill", weatherTint(color, 92));
+      water.setAttribute("stroke", "#f4fbffcc");
+      water.setAttribute("stroke-width", "0.35");
+      burst.append(water);
+    }
+    element.append(burst);
+    return burst;
   });
   return {
     setStrength(strength) {
-      element.style.height = `${7 + strength * 0.24}%`;
-      element.style.opacity = String(0.4 + strength * 0.006);
+      element.style.opacity = String(0.3 + strength * 0.007);
     },
     animate() {
-      swells.forEach(({ swell, duration }, i) => {
-        swell.animate(
-          [0, -5, 0, 4, 0].map((y, n) => ({
-            transform: `translate(${n * -12.5}%, ${y}%)`,
-          })),
-          {
-            duration,
-            iterations: Infinity,
-            direction: i === 1 ? "reverse" : "normal",
-          },
+      bursts.forEach((burst, i) => {
+        const land = 0.01 + i * 0.025;
+        burst.animate(
+          [
+            { offset: 0, opacity: 0, transform: "scale(0.94)" },
+            { offset: land, opacity: 0, transform: "scale(0.94)" },
+            { offset: land + 0.015, opacity: 1, transform: "none" },
+            { offset: 0.3, opacity: 0.8, transform: "translateY(1%)" },
+            { offset: 0.75, opacity: 0, transform: "translateY(9%)" },
+            { offset: 1, opacity: 0, transform: "translateY(9%)" },
+          ],
+          { duration: 6600, iterations: Infinity },
         );
       });
     },
   };
+}
+
+// A rounded pool with uneven fingers, and a few loose drops around it.
+function splatPath(x, y, radius) {
+  const vary = (n) =>
+    Math.abs(Math.sin((n + 1) * 12.9898 + x * 3.1) * 43.7) % 1;
+  const at = (turn, reach) =>
+    [x + Math.cos(turn) * reach, y + Math.sin(turn) * reach].map((n) =>
+      n.toFixed(2),
+    );
+  const count = 18;
+  const rim = Array.from({ length: count }, (_, i) =>
+    at(
+      ((i + vary(i) * 0.4) / count) * 2 * Math.PI,
+      radius * (0.62 + 1.1 * vary(i + 40) ** 4),
+    ),
+  );
+  const middle = (i) =>
+    [0, 1].map(
+      (n) => (Number(rim[i][n]) + Number(rim[(i + 1) % count][n])) / 2,
+    );
+  let path = "M" + middle(count - 1);
+  for (let i = 0; i < count; ++i) path += "Q" + rim[i] + " " + middle(i);
+  path += "Z";
+  for (let i = 0; i < 7; ++i) {
+    const size = radius * (0.04 + 0.08 * vary(i + 60));
+    const [left, top] = at(
+      vary(i + 80) * 2 * Math.PI,
+      radius * (1.5 + vary(i)),
+    );
+    path += `M${left} ${top}a${size} ${size} 0 1 0 ${size * 2} 0a${size} ${size} 0 1 0 ${-size * 2} 0`;
+  }
+  return path;
 }
 
 function visualRain(element, { color }) {

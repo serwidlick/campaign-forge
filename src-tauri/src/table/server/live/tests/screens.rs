@@ -72,6 +72,8 @@ pub(super) async fn pair_display(
         assert!(!html.contains("./screen-effects.js"));
         assert!(html.contains("const weatherDrawings ="));
         assert!(!html.contains("./screen-weather.js"));
+        assert!(html.contains("function createWater("));
+        assert!(!html.contains("./screen-water.js"));
         assert!(html.contains("const visualCatalogue ="));
         assert!(!html.contains("../visual-presets.json"));
         assert!(!html.contains("./screen-sound.js"));

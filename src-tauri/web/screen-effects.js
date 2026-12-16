@@ -1,5 +1,5 @@
 import visualCatalogue from "../visual-presets.json" with { type: "json" };
-import { weatherDrawings } from "./screen-weather.js";
+import { warmWeather, weatherDrawings } from "./screen-weather.js";
 
 const { settings: visualSettings, families: visualFamilies } = visualCatalogue;
 
@@ -118,6 +118,7 @@ export const screenEffects = Object.freeze({
   ),
   durationMs: visualSettings.durationMs,
   prepare: prepareVisualEffect,
+  warm: warmWeather,
 });
 
 function visualTitle(element, { text, color, placement }) {
@@ -280,7 +281,7 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
     containerType: "size",
   });
   const effect = doc.createElement("span");
-  const { setStrength, measure, animate } =
+  const { setStrength, measure, animate, dispose } =
     draw(effect, cue, { layer, image }) ?? {};
   setStrength?.(cue.strength ?? visualSettings.strength.default);
   layer.append(effect);
@@ -303,6 +304,7 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
   const remove = () => {
     for (const animation of layer.getAnimations?.({ subtree: true }) ?? [])
       animation.cancel();
+    dispose?.();
     layer.remove();
   };
   if (setStrength)
