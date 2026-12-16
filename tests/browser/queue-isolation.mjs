@@ -36,13 +36,6 @@ function queueControls({ page, open, button }) {
         ["preview", "show", "blank", "updateLive"].includes(a.action),
       ),
     );
-  const variants = () =>
-    page.evaluate(() => {
-      const { state } = window.controller;
-      const status = structuredClone(state.getState().status);
-      for (const s of status.screens) s.variant = "live-" + s.target;
-      state.setState({ status });
-    });
 
   return {
     page,
@@ -60,7 +53,6 @@ function queueControls({ page, open, button }) {
     current,
     privateRow,
     sent,
-    variants,
   };
 }
 
@@ -79,7 +71,6 @@ async function checkDestinations({
   current,
   privateRow,
   sent,
-  variants,
 }) {
   // The private draft, confirmed picture and selected destination may all differ.
   await open(1280, query);
@@ -112,23 +103,39 @@ async function checkDestinations({
     "Showing a saved scene to both TVs leaves the private draft, preview and Blank on Screen 1",
   );
 
-  // Replacing an unsaved copy requires approval for the exact scene and TVs.
+  // Each TV has a different live copy. Quick Show only replaces the chosen one.
   await open(1280, query);
-  await page.evaluate(() =>
-    window.setPlaying("road", { 1: "first", 2: "second" }),
-  );
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { variant: "live-1" });
+    window.changeVisualSeat(2, { variant: "live-2" });
+    return window.setPlaying("road", { 1: "first", 2: "second" });
+  });
   await now();
   const choose = panel.getByLabel("Playing scene");
   await choose.selectOption({ label: "Hill road · Screen 1" });
-  await variants();
+  await current("1. Hill road");
+  assert.equal(await panel.getByText(/not saved as a scene/).count(), 0);
   await button("Show next · Last ferry", panel).click();
-  const warning = panel.getByRole("alert");
-  await warning.getByText(/Screen 1 shows an unsaved live copy/).waitFor();
+  await current("2. Last ferry");
+  assert.equal(
+    await page.evaluate(
+      () => window.controller.state.getState().status.screens[1].variant,
+    ),
+    "live-2",
+  );
   await choose.selectOption({ label: "Hill road · Screen 2" });
-  await button("Show anyway", panel).waitFor({ state: "hidden" });
-  await button("Show next · Last ferry", panel).click();
-  await warning.getByText(/Screen 2 shows an unsaved live copy/).waitFor();
-  assert.deepEqual(await sent(), []);
+  await current("1. Hill road");
+  await button(/^3\. Map and guide/, rail).click();
+  await current("3. Map and guide");
+  assert.deepEqual(
+    (await sent()).map((a) => [a.action, a.target]),
+    [
+      ["preview", 1],
+      ["show", 1],
+      ["preview", 2],
+      ["show", 2],
+    ],
+  );
   await close();
 }
 
@@ -145,7 +152,6 @@ async function checkPrivatePlace({
   current,
   privateRow,
   sent,
-  variants,
 }) {
   // Choose a playlist from another page. Repeated scenes have distinct notes.
   await page.goto("http://127.0.0.1/?" + query + "&closed");
@@ -208,7 +214,6 @@ async function checkPrivatePlace({
   await privateRow("1. Hill road");
   await now();
   await current("3. Hill road");
-  await variants();
   await button("Open in Scenes", panel).click();
   await privateRow("3. Hill road");
   await page.getByText(/GM only · Final visit/).waitFor();
@@ -335,7 +340,6 @@ async function checkPlayingOutsidePlaylist({
   now,
   playing,
   privateRow,
-  variants,
   sent,
 }) {
   await open(1280, query);
@@ -347,13 +351,11 @@ async function checkPlayingOutsidePlaylist({
   await name.fill("Ferry draft");
   await now();
   await rail.getByLabel("Scene playlist").selectOption("route");
-  await variants();
   await button("Open in Scenes", panel).click();
   const guard = page.getByRole("dialog", { name: "Unsaved scene" });
   await button("Stay", guard).click();
   assert.equal(await name.inputValue(), "Ferry draft");
   await now();
-  await variants();
   await button("Open in Scenes", panel).click();
   await button("Discard", guard).click();
   await page.waitForFunction(

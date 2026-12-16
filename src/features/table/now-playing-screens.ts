@@ -1,10 +1,5 @@
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import {
-  commandStatus,
-  lastLiveCopies,
-  screenAudience,
-  type ScreenSnapshot,
-} from "./screen-status";
+import { commandStatus, screenAudience } from "./screen-status";
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
@@ -135,15 +130,9 @@ export function destinationFor(status: ScreenStatus, targets: number[]) {
   if (matchesTargets(screens, targets)) return 0;
 }
 
-/**
- * What a Show would replace. Approval covers only these pairings, pictures,
- * playback and last copies. A spare can disappear on a different screen,
- * even while every targeted screen keeps the same revision.
- */
-export function replacementFor(
-  { status, preserved }: Pick<ScreenSnapshot, "status" | "preserved">,
-  targets: number[],
-) {
+/** Pin a Show to the same screens and playback through the host preview.
+ * A live layout's save status has no bearing on a Now playing switch. */
+export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
   if (!status) return;
   const destination = destinationFor(status, targets);
   if (destination === undefined) return;
@@ -151,9 +140,6 @@ export function replacementFor(
   if (!addressed) return;
   const audience = screenAudience(addressed).targets.sort(
     (a, b) => a.target - b.target,
-  );
-  const copies = lastLiveCopies(addressed).filter(
-    (s) => s.variant && !preserved.includes(s.variant),
   );
   const key = JSON.stringify([
     status.epoch,
@@ -166,14 +152,12 @@ export function replacementFor(
       s.dimensions,
       s.display,
       s.sceneId,
-      s.variant,
       s.mediaShow,
       s.playback?.id,
       s.playback?.sceneId,
       s.playback?.revision,
       s.pendingPlayback?.id,
     ]),
-    copies.map((s) => s.variant).sort(),
   ]);
-  return { key, destination, copies, audience };
+  return { key, destination, audience };
 }

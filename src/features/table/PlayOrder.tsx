@@ -35,33 +35,17 @@ function action(entry: QueueEntry, cue: ShowCue) {
  * once the first show finishes. Only a single click (or a key) shows. */
 const once = (event: MouseEvent) => event.detail < 2;
 
-/** A replacement warning belongs to one saved version of one queue item. */
+/** Offer the editor only while the refused cue is still available. */
 export function CueWarning({ order, cue, disabled }: OrderControls) {
   if (!cue.refused) return null;
-  const { entry, reason, confirm } = cue.refused;
+  const { entry, reason } = cue.refused;
   const available = order.queue && cueUnchanged(order.queue, entry);
-  if (confirm && !available) return null;
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
     >
       <p className="min-w-0 flex-1 basis-60">{reason}</p>
-      {confirm && (
-        <>
-          <button
-            type="button"
-            className={toolButton}
-            disabled={disabled}
-            onClick={() => void cue.show(entry, true)}
-          >
-            Show anyway
-          </button>
-          <button type="button" className={toolButton} onClick={cue.dismiss}>
-            Cancel
-          </button>
-        </>
-      )}
       {available ? (
         <button
           type="button"

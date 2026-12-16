@@ -8,7 +8,7 @@ import { mount } from "./react-probe.mjs";
 const { createScreenController } = await loadModule(
   "/src/features/table/screen-controller.ts",
 );
-const { replacementFor } = await loadModule(
+const { showSnapshot } = await loadModule(
   "/src/features/table/now-playing-screens.ts",
 );
 
@@ -415,27 +415,29 @@ test("a delayed live map link cannot overwrite a newer map movement", async (t) 
 test("a disconnected slot or empty selection cannot become a Show destination", () => {
   const { snapshot, screens } = table();
   screens[0].phase = "pairing";
-  const state = { status: snapshot(), preserved: [] };
-  assert.equal(replacementFor(state, []), undefined);
-  assert.equal(replacementFor(state, [1]), undefined);
-  assert.equal(replacementFor(state, [2]).destination, 2);
+  const status = snapshot();
+  assert.equal(showSnapshot(status, []), undefined);
+  assert.equal(showSnapshot(status, [1]), undefined);
+  assert.equal(showSnapshot(status, [2]).destination, 2);
 });
 
-test("Show anyway covers all distinct last copies, tied to playback, pairings and revisions", () => {
+test("Now playing ignores live copy save status when switching scenes", () => {
   const { snapshot, screens } = table();
-  const receipt = (targets = [1, 2], preserved = []) =>
-    replacementFor({ status: snapshot(), preserved }, targets);
+  const group = showSnapshot(snapshot(), [1, 2]);
   screens[0].variant = "one";
   screens[1].variant = "two";
+  assert.equal(showSnapshot(snapshot(), [1, 2]).key, group.key);
+
+  screens[1].variant = "one";
+  const single = showSnapshot(snapshot(), [1]);
+  screens[1].display = "sending";
+  assert.equal(showSnapshot(snapshot(), [1]).key, single.key);
+});
+
+test("a Show stays tied to the selected playback, pairings and revisions", () => {
+  const { snapshot, screens } = table();
+  const receipt = (targets = [1, 2]) => showSnapshot(snapshot(), targets);
   const before = receipt();
-  assert.deepEqual(
-    before.copies.map((s) => s.variant),
-    ["one", "two"],
-  );
-  assert.deepEqual(
-    receipt([1, 2], ["two"]).copies.map((s) => s.variant),
-    ["one"],
-  );
   screens[1].playback.seq++;
   assert.equal(
     receipt([2, 1]).key,
@@ -448,7 +450,6 @@ test("Show anyway covers all distinct last copies, tied to playback, pairings an
     { pairingRevision: 12 },
     { playback: { id: "another" } },
     { mediaShow: "another" },
-    { variant: "replacement" },
     { pendingPlayback: { id: "waiting" } },
   ]) {
     const old = screens[0];
@@ -456,10 +457,4 @@ test("Show anyway covers all distinct last copies, tied to playback, pairings an
     assert.notEqual(receipt().key, before.key);
     screens[0] = old;
   }
-  screens[1].variant = "one";
-  const spare = receipt([1]);
-  assert.equal(spare.copies.length, 0);
-  screens[1].display = "sending";
-  assert.equal(receipt([1]).copies.length, 1);
-  assert.notEqual(receipt([1]).key, spare.key);
 });

@@ -224,9 +224,9 @@ Choose **Now playing** in Scenes, the world bible or the screen controls. The to
 
 The preview shows what the players see now, live changes included. It starts with the library thumbnail of the saved scene and keeps it if the table host cannot read the screens back; without either, the frame shows the scene name.
 
-If the scene has a map, you can move it from the preview and the players' screens follow straight away: drag it, use the mouse wheel or **+** and **−** to zoom, and **Fit** to see it whole. With the preview focused, the arrow keys move it too. Choose a pin, area or route, then its button on the preview, to focus on that place or go into the map it links to; **Back** returns. Only places the players can see are offered, and the host draws every frame the way it draws **Show**, so hidden pins, fog and notes stay private. Nothing changes until you move the map. Moving the map creates an unsaved live copy. **Show next** asks before replacing the last copy. While you are editing live in Scenes, the map here is view-only. Closing Now playing leaves the map where you put it.
+If the scene has a map, you can move it from the preview and the players' screens follow straight away: drag it, use the mouse wheel or **+** and **−** to zoom, and **Fit** to see it whole. With the preview focused, the arrow keys move it too. Choose a pin, area or route, then its button on the preview, to focus on that place or go into the map it links to; **Back** returns. Only places the players can see are offered, and the host draws every frame the way it draws **Show**, so hidden pins, fog and notes stay private. Selecting a map leaves the screens unchanged. Moving it changes the players’ view and leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
 
-**Open in Scenes** opens the saved scene privately, even when it’s outside the selected playlist. To keep the live version, use **Manage screens** and choose **Save as new scene** before replacing the last live copy.
+Switching scenes in **Now playing** replaces the live view without a save prompt. To keep it, choose **Manage screens** → **Save as new scene** before switching. The pencil beside the scene title opens the saved scene privately in **Scenes**, even when it’s outside the selected playlist.
 
 **Now playing** follows the scene on the screens. Use **Scene playlist** to choose a named playlist or the library’s **Play order**. The highlighted row shows the current occurrence. **Up next** previews the next saved cue privately. On small windows, expand **Queue** to see the full list. The pencil beside each available cue opens it privately in the editor, including the GM notes for that visit.
 
@@ -236,7 +236,7 @@ When two TVs share a presentation and only one plays the soundtrack, **Show next
 
 If a playlist or linked beat changes while the preview loads, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and choose **Show** again.
 
-If a screen holds the last unsaved copy, check the screen names before choosing **Show anyway**. Changing the playing group cancels that choice. If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
+If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
 
 On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank**, speaker delay and **Cancel switch**.
 

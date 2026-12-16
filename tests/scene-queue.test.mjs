@@ -24,7 +24,7 @@ const queue = cueList(scenes, {
   },
 });
 
-test("replacement approval follows a moved occurrence but never a changed version", () => {
+test("the editor shortcut follows a moved occurrence but never a changed version", () => {
   const entry = queue[2];
   assert.equal(cueUnchanged([entry, queue[0]], entry), true);
   for (const change of [

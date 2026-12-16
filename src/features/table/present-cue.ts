@@ -12,8 +12,8 @@ import type { ElementSummary, ScreenSource, ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { recordShownCue } from "@/stores/scene-queue-store";
 import {
-  replacementFor,
   screenNames,
+  showSnapshot,
   stillPlaying,
   type CueAudience,
 } from "./now-playing-screens";
@@ -21,7 +21,7 @@ import { presentedMediaId } from "./screen-status";
 import type { ShowScope } from "./screen-session";
 import type { Controller } from "./use-playback";
 
-export type Refusal = { reason: string; confirm?: string };
+export type Refusal = { reason: string };
 
 type Request = {
   controller: Controller;
@@ -29,7 +29,6 @@ type Request = {
   audience: CueAudience;
   /** The dialog is still open on its original campaign and audience. */
   current: () => boolean;
-  approval?: string;
 };
 
 const cueChanged = {
@@ -43,12 +42,10 @@ function screensChanged(name: string): Refusal {
   };
 }
 
-// Resolve a click once, including any consent to replace the last live copy.
-// The returned key identifies exactly the screens and pictures reviewed.
-function planShow({ controller, audience, entry, current, approval }: Request):
+function planShow({ controller, audience, entry, current }: Request):
   | Refusal
   | {
-      replacement: NonNullable<ReturnType<typeof replacementFor>>;
+      snapshot: NonNullable<ReturnType<typeof showSnapshot>>;
       mapEdit?: Scene;
     } {
   const { name } = entry;
@@ -68,13 +65,12 @@ function planShow({ controller, audience, entry, current, approval }: Request):
   if (!current() || !stillPlaying(seen.status, audience))
     return screensChanged(name);
 
-  const replacement = replacementFor(seen, targets);
-  if (!replacement)
+  const snapshot = showSnapshot(seen.status, targets);
+  if (!snapshot)
     return {
       reason: `Scenes shows a scene on one screen or on every screen, and this scene plays on ${screenNames(targets)} only. Open ${name} in Scenes to choose where it goes.`,
     };
-  const { audience: group, copies, key } = replacement;
-  if (approval && approval !== key) return screensChanged(name);
+  const { audience: group } = snapshot;
   if (group.some((s) => s.pendingPlayback))
     return {
       reason: "A screen is still switching scenes. Try again when it is ready.",
@@ -84,20 +80,7 @@ function planShow({ controller, audience, entry, current, approval }: Request):
       reason:
         "A screen can only show text until it reconnects. Reconnect it to show pictures.",
     };
-  if (copies.length && !approval)
-    return {
-      confirm: key,
-      reason:
-        copies
-          .map(
-            (copy) =>
-              `${screenNames([copy.target])} shows an unsaved live copy of “${copy.title}”.`,
-          )
-          .join(" ") +
-        ` Showing ${name} replaces ${copies.length === 1 ? "it" : "them"}.`,
-    };
-
-  return { replacement, mapEdit: seen.liveEdit?.origin };
+  return { snapshot, mapEdit: seen.liveEdit?.origin };
 }
 
 async function previewAndShow(
@@ -145,8 +128,8 @@ export async function presentCue(
 ): Promise<Refusal | { shown: CueAudience }> {
   const plan = planShow(request);
   if ("reason" in plan) return plan;
-  const { controller, entry, audience, current, approval } = request;
-  const { destination, audience: group, key } = plan.replacement;
+  const { controller, entry, audience, current } = request;
+  const { destination, audience: group, key } = plan.snapshot;
   const { name } = entry;
   const { targets } = audience;
   const campaignId = useCampaignStore.getState().campaign?.id;
@@ -157,7 +140,7 @@ export async function presentCue(
       !state.uncertain &&
       !state.liveEdit &&
       stillPlaying(state.status, audience) &&
-      replacementFor(state, targets)?.key === key
+      showSnapshot(state.status, targets)?.key === key
     );
   }
   // Only a map edit started by this dialog may be ended here.
@@ -206,10 +189,6 @@ export async function presentCue(
       return true;
     }
     if (!available()) return cueChanged;
-    if (approval && scene.revision !== entry.scene?.revision)
-      return {
-        reason: `${name} changed. Choose Show again to review the replacement.`,
-      };
     if (!hasSceneOutput(scene))
       return { reason: `${name} has no visible layers or audio to show.` };
     source = { scene };

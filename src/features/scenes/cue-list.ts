@@ -118,7 +118,7 @@ export function cueIndex(queue: QueueEntry[], place: CuePlace) {
   );
 }
 
-/** A replacement decision is valid for only the exact versions reviewed. */
+/** Only offer to open a refused cue if the same saved version is available. */
 export function cueUnchanged(queue: QueueEntry[], entry: QueueEntry) {
   const current = queue[cueIndex(queue, cuePlace(entry))];
   return (

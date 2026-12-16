@@ -1,11 +1,9 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
-import { useStore } from "zustand";
 import type { QueueEntry } from "@/features/scenes/cue-list";
 import { SceneScreens } from "@/features/scenes/screen-context";
 import type { ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
-  replacementFor,
   sameTargets,
   stillPlaying,
   type CueAudience,
@@ -86,7 +84,7 @@ export function useShowCue(live: SceneTarget) {
         ? undefined
         : pictureOnly(status);
 
-  // Cancel an in-flight review even when the user switches away and back
+  // Cancel an in-flight Show even when the user switches away and back
   // before a slow catalog read or save has completed.
   const choice = JSON.stringify([
     campaignId,
@@ -99,20 +97,9 @@ export function useShowCue(live: SceneTarget) {
   useLayoutEffect(() => {
     selection.current++;
   }, [choice]);
-  const preserved = useStore(controller.state, (s) => s.preserved);
-  if (
-    refused?.confirm &&
-    (offline ||
-      live.playback.blocked ||
-      !anchor ||
-      replacementFor({ status, preserved }, anchor.targets)?.key !==
-        refused.confirm)
-  )
-    setRefused(undefined);
 
-  async function show(entry: QueueEntry, replaceCopy = false) {
+  async function show(entry: QueueEntry) {
     if (flight.current || entry.missing || !anchor) return;
-    if (replaceCopy && (!refused?.confirm || refused.entry !== entry)) return;
     flight.current = true;
     setRefused(undefined);
     setShowing(entry);
@@ -129,7 +116,6 @@ export function useShowCue(live: SceneTarget) {
           !offline &&
           ticket === selection.current &&
           campaignId === useCampaignStore.getState().campaign?.id,
-        approval: replaceCopy ? refused?.confirm : undefined,
       });
       if (!open.current) return;
       if ("shown" in result) setShown({ ...result.shown, from: live.chosen });

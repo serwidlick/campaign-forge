@@ -1,4 +1,4 @@
-import { AudioLines, LoaderCircle, TriangleAlert } from "lucide-react";
+import { AudioLines, LoaderCircle, Pencil, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
@@ -189,9 +189,26 @@ export function NowPlayingDialog({
               />
             ) : current ? (
               <>
-                <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
-                  {current.name}
-                </h3>
+                <div className="flex items-center gap-1">
+                  <h3
+                    className="min-w-0 truncate font-serif text-lg font-bold leading-tight text-ink-100"
+                    title={current.name}
+                  >
+                    {current.name}
+                  </h3>
+                  {order.openPlaying && (
+                    <button
+                      type="button"
+                      aria-label="Open in Scenes"
+                      title="Open the saved scene in Scenes"
+                      className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
+                      disabled={!!cue.showing}
+                      onClick={order.openPlaying}
+                    >
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                  )}
+                </div>
                 <ScenePreview
                   key={target?.key ?? current.sceneId}
                   controller={controller}
@@ -199,7 +216,6 @@ export function NowPlayingDialog({
                   revision={current.revision}
                   name={current.name}
                   targets={cue.targets}
-                  openInScenes={order.openPlaying}
                 />
                 {playing ? (
                   <SceneMix live={live} />

@@ -81,21 +81,18 @@ function MapFrame({
   item,
   shown,
   disabled,
-  moved,
 }: {
   map: LiveMap;
   item: SceneItem;
   /** The host's picture already shows this view. */
   shown: boolean;
   disabled: boolean;
-  moved: () => void;
 }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const { navigation, source, scene } = map;
   const font = useLayerFont(campaignId, true);
   const drag = useRef<Drag | null>(null);
   const update = (next: SceneItem) => {
-    moved();
     void map.change(next);
   };
   const wheel = useMapWheel(
@@ -148,10 +145,7 @@ function MapFrame({
     const continuing = g.dragged;
     g.dragged = true;
     g.latest = next;
-    if (!continuing) {
-      moved();
-      map.setMoving(true);
-    }
+    if (!continuing) map.setMoving(true);
     void map.change(next, continuing);
   }
   function up(event: PointerEvent<HTMLButtonElement>, cancel = false) {
@@ -205,7 +199,6 @@ function MapFrame({
       onDoubleClick={() => {
         const mark = navigation.marks.find((m) => m.key === selected);
         if (mark && !disabled) {
-          moved();
           navigation.open(mark);
         }
       }}
@@ -240,18 +233,15 @@ function MapTools({
   map,
   item,
   disabled,
-  moved,
 }: {
   map: LiveMap;
   item: SceneItem;
   disabled: boolean;
-  moved: () => void;
 }) {
   const { navigation } = map;
   const zoom = item.view?.zoom ?? 1;
   const update = (next: SceneItem) => {
     if (next === item) return;
-    moved();
     void map.change(next);
   };
   const { selected, parent } = navigation;
@@ -268,7 +258,6 @@ function MapTools({
           disabled={disabled}
           aria-label={"Back to " + parent}
           onClick={() => {
-            moved();
             navigation.back();
           }}
         >
@@ -282,7 +271,6 @@ function MapTools({
           className={toolButton + " max-w-48"}
           disabled={disabled}
           onClick={() => {
-            moved();
             navigation.open(selected);
           }}
         >
@@ -336,7 +324,6 @@ export function ScenePreview({
   revision,
   name,
   targets,
-  openInScenes,
 }: {
   controller: Controller;
   sceneId: string;
@@ -344,12 +331,9 @@ export function ScenePreview({
   name: string;
   /** The screens playing this scene. */
   targets?: number[];
-  /** Opens the saved scene privately, without starting a live edit. */
-  openInScenes?: () => void;
 }) {
   const offline = !!useContext(SceneScreens)?.offline;
   const status = useStore(controller.state, (s) => s.status);
-  const preserved = useStore(controller.state, (s) => s.preserved);
   const thumbnail = useSavedThumbnail(controller, sceneId, revision);
   const [busy, setBusy] = useState(false);
   const live = useLivePicture(controller, status, targets, busy);
@@ -366,8 +350,6 @@ export function ScenePreview({
   });
   const paused = map.moving || map.starting;
   if (paused !== busy) setBusy(paused);
-  const [hint, setHint] = useState(true);
-  const moved = () => setHint(false);
   const item = map.item;
   const shown =
     sameView(
@@ -377,12 +359,6 @@ export function ScenePreview({
   const disabled = map.foreign || offline || !targets?.length;
   const canvas = map.scene?.canvas ?? picture?.scene.canvas;
   const image = picture?.data ?? thumbnail;
-  const screens = (status?.screens ?? []).filter((s) =>
-    targets?.includes(s.target),
-  );
-  const unsaved = screens.some(
-    (s) => s.variant && !preserved.includes(s.variant),
-  );
   const img = image && (
     <img
       className={
@@ -393,16 +369,6 @@ export function ScenePreview({
       draggable={false}
       src={"data:image/png;base64," + image}
     />
-  );
-  const open = openInScenes && (
-    <button
-      type="button"
-      title="Open the saved scene privately"
-      className="shrink-0 rounded text-ink-200 underline-offset-2 hover:text-ink-100 hover:underline"
-      onClick={openInScenes}
-    >
-      Open in Scenes
-    </button>
   );
   return (
     <div className="flex flex-1 flex-col gap-1.5">
@@ -430,7 +396,6 @@ export function ScenePreview({
                 item={item}
                 shown={shown}
                 disabled={disabled}
-                moved={moved}
               />
             )}
           </div>
@@ -438,18 +403,15 @@ export function ScenePreview({
           (img ?? <span className="px-4 text-center text-ink-400">{name}</span>)
         )}
         {item && !map.foreign && (
-          <MapTools map={map} item={item} disabled={disabled} moved={moved} />
+          <MapTools map={map} item={item} disabled={disabled} />
         )}
       </div>
       {item && map.foreign ? (
-        <p className="flex flex-wrap items-center gap-x-3 text-xs text-ink-300">
-          <span>Editing live in Scenes · the map here is view-only.</span>
-          {open}
+        <p className="text-xs text-ink-300">
+          Editing live in Scenes · the map here is view-only.
         </p>
       ) : (
         item &&
-        hint &&
-        !unsaved &&
         !map.problem && (
           <p className="text-xs text-ink-400">
             Drag to move the map for players
@@ -459,15 +421,6 @@ export function ScenePreview({
       {map.problem && (
         <p role="alert" className="text-xs text-amber-200">
           {map.problem}
-        </p>
-      )}
-      {unsaved && !map.foreign && (
-        <p className="flex flex-wrap items-center gap-x-3 text-xs text-ink-300">
-          <span>
-            Players see {item ? "a moved map" : "a live copy"} · not saved as a
-            scene
-          </span>
-          {open ?? <span>Use Manage screens to save this live copy.</span>}
         </p>
       )}
     </div>
