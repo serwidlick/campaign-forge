@@ -14,6 +14,7 @@ mod pointer;
 mod renewal;
 mod sound_test;
 mod source_save;
+mod visual;
 use delivery::Poll;
 pub(super) use delivery::routes;
 use media::Picture;
@@ -57,12 +58,18 @@ enum Action {
     TestSound,
     Playback,
     StopAudio,
+    TriggerVisual,
+    ClearVisual,
     Blank,
     Disconnect,
 }
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(rename = "presentationId")]
+    presentation_id: Option<String>,
+    #[serde(flatten)]
+    visual: visual::Request,
     #[serde(flatten)]
     editor: scenes::EditorSupport,
     #[serde(default)]
@@ -99,6 +106,7 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    now_ms: u64,
     group_revision: u64,
     epoch: String,
     #[serde(flatten)]
@@ -128,6 +136,8 @@ struct LastPaint {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    #[serde(flatten)]
+    visual: visual::Summary,
     #[serde(flatten)]
     playback: playback::Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,6 +194,30 @@ impl Controller {
         seat.gm && seat.epoch == self.epoch && seat.player_id.as_ref() == Some(&self.player)
     }
 
+    // A GM can act on another GM's presentation. Verify both identities,
+    // then keep the shared seat lock through the display commit. Neither
+    // disk read can run with the other controller's seat guard held.
+    fn authorise_presentation<'a>(
+        state: &AppState,
+        campaign: &(String, String),
+        caller: Option<&'a Self>,
+        presenter: Option<&'a Self>,
+    ) -> Result<Option<SeatGuard<'a>>, String> {
+        if let (Some(_), Some(owner)) = (caller, presenter) {
+            drop(owner.authorise(state, campaign)?);
+        }
+        let seats = caller
+            .or(presenter)
+            .map(|owner| owner.authorise(state, campaign))
+            .transpose()?;
+        if let (Some(_), Some(owner), Some(seats)) = (caller, presenter, &seats)
+            && !seats.get(&owner.token).is_some_and(|s| owner.holds_seat(s))
+        {
+            return Err(STALE.into());
+        }
+        Ok(seats)
+    }
+
     // As in the live command handler, lock the seat before the hub and
     // retain the lock through the transition. Never hold it during disk IO.
     fn authorise(
@@ -217,6 +251,7 @@ impl Controller {
 
 #[derive(Clone)]
 struct Presentation {
+    occurrence: String,
     picture: Option<Arc<Picture>>,
     source: Option<String>,
     fingerprint: String,
@@ -235,6 +270,7 @@ struct Motion {
 }
 
 struct Session {
+    visual: visual::State,
     playback: playback::Playback,
     sound_test: sound_test::SoundTest,
     background: bool,
@@ -281,6 +317,7 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            visual: Default::default(),
             playback: Default::default(),
             sound_test: Default::default(),
             background: false,
@@ -322,6 +359,7 @@ impl Session {
     }
 
     fn advance(&mut self) {
+        self.visual.advance_picture();
         self.revision += 1;
         self.revealing = false;
         self.source_confirmed = false;
@@ -362,6 +400,7 @@ impl Session {
     }
 
     fn retire(&mut self, reason: &'static str) {
+        self.visual.supported = false;
         self.background = false;
         self.playback = Default::default();
         self.sound_test = Default::default();
@@ -381,6 +420,7 @@ impl Session {
     }
 
     fn expire(&mut self, now: Instant) {
+        self.visual.expire(playback::clock());
         self.expire_pointer(now);
         self.sound_test.expire(now, self.ack == Some(self.revision));
         match self.phase {
@@ -431,6 +471,7 @@ impl Session {
         };
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
+            visual: self.visual_summary(),
             sound_test: self.sound_test.state,
             background: self.background,
             playback: self.playback.summary(),
@@ -615,6 +656,9 @@ impl ScreenHub {
         if matches!(cmd.action, Action::Playback | Action::StopAudio) {
             return self.control_playback(state, owner.as_ref(), &cmd, target);
         }
+        if matches!(cmd.action, Action::TriggerVisual | Action::ClearVisual) {
+            return self.control_visual(state, owner.as_ref(), &cmd, target);
+        }
         if matches!(cmd.action, Action::Pointer) {
             let _seat = check_seat()?;
             return self.update_pointer(&cmd, target, owner.as_ref());
@@ -676,6 +720,7 @@ impl ScreenHub {
                 if cmd.scene.as_ref().is_none_or(|scene| {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
+                        || scene.visual_cues != picture.scene.visual_cues
                         || scene.tracks != picture.scene.tracks
                         || scene.audio_groups != picture.scene.audio_groups
                         || scene.audio_mode.unwrap_or_default()
@@ -828,6 +873,7 @@ impl ScreenHub {
                 return Err("Showing the presentation timed out. Preview it again.".into());
             }
             let item = Presentation {
+                occurrence: Uuid::new_v4().to_string(),
                 picture,
                 source: cmd.id.clone(),
                 fingerprint,
@@ -843,9 +889,14 @@ impl ScreenHub {
                 displays.stage_playback(&slots, target, item, plan, now)?;
                 return Ok(displays.status(&self.epoch, target));
             }
+            let mut item = item;
             for i in slots {
                 if !updating {
                     displays.slots[i].playback.clear();
+                } else {
+                    // A shared Edit live may update independent Shows. Keep
+                    // each audience separate even if their pixels now agree.
+                    item.occurrence = displays.live_occurrence(i, target)?;
                 }
                 displays.slots[i].present(&item, updating, now);
                 displays.slots[i].fade = fade;

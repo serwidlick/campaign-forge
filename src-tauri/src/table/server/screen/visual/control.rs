@@ -1,0 +1,252 @@
+//! Authorise and commit an exact picture audience, never a mixer group.
+//! Validate all sources off-lock and repeat the audience check at commit.
+use super::*;
+use std::collections::VecDeque;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    target: usize,
+    pairing_revision: u64,
+    revision: u64,
+    seq: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(in super::super) struct Request {
+    request_id: String,
+    cue_id: Option<String>,
+    visual_targets: Vec<Target>,
+    accept_by_ms: u64,
+    visual_only: bool,
+}
+
+// Only IDs within the acceptance window need retaining. A retransmission
+// after eviction cannot reuse its expected sequence or its deadline.
+#[derive(Default)]
+pub(in super::super) struct Recent(VecDeque<(String, u64)>);
+
+impl Recent {
+    fn record(&mut self, id: &str, now: u64) {
+        while self.0.len() >= 128 || self.0.front().is_some_and(|(_, t)| now >= t + 5000) {
+            self.0.pop_front();
+        }
+        self.0.push_back((id.to_owned(), now));
+    }
+}
+
+struct ActionPlan {
+    slots: Vec<usize>,
+    cue: Option<VisualCue>,
+    picture: Presentation,
+}
+
+impl Displays {
+    // A single-TV pan splits the edited TV out of a joint presentation.
+    // Redrawing or editing the entire group keeps its original identity.
+    pub(in super::super) fn live_occurrence(
+        &self,
+        index: usize,
+        target: usize,
+    ) -> Result<String, String> {
+        let current = &self.slots[index].item.as_ref().ok_or(STALE)?.occurrence;
+        if target != 0
+            && self.slots.iter().enumerate().any(|(i, s)| {
+                i != index && s.item.as_ref().is_some_and(|p| p.occurrence == *current)
+            })
+        {
+            return Ok(Uuid::new_v4().to_string());
+        }
+        Ok(current.clone())
+    }
+
+    fn visual_plan(&self, epoch: &str, cmd: &Command) -> Result<Option<ActionPlan>, String> {
+        let request = &cmd.visual;
+        let now = playback::clock();
+        if self.stopped
+            || cmd.epoch.as_deref() != Some(epoch)
+            || request.request_id.is_empty()
+            || request.request_id.len() > 80
+            || !request.request_id.is_ascii()
+            || !(1..=MAX_SCREENS).contains(&request.visual_targets.len())
+        {
+            return Err(STALE.into());
+        }
+        if self
+            .visual_requests
+            .0
+            .iter()
+            .any(|(id, _)| id == &request.request_id)
+        {
+            return Ok(None);
+        }
+        if !(now..=now + 5000).contains(&request.accept_by_ms) {
+            return Err(
+                "The visual request expired. Check the screens before trying again.".into(),
+            );
+        }
+        let trigger = matches!(cmd.action, Action::TriggerVisual);
+        let occurrence = cmd.presentation_id.as_ref().ok_or(STALE)?;
+        let mut slots = Vec::with_capacity(request.visual_targets.len());
+        let mut shared = None;
+        for target in &request.visual_targets {
+            let i = target.target.checked_sub(1).ok_or(STALE)?;
+            let s = self.slots.get(i).ok_or(STALE)?;
+            let item = s.item.as_ref().ok_or(STALE)?;
+            let picture = item.picture.as_ref().ok_or(STALE)?;
+            if slots.contains(&i)
+                || s.phase != Phase::Connected
+                || s.approved_at != target.pairing_revision
+                || target.revision != s.revision
+                || target.seq != s.visual.seq
+                || &item.occurrence != occurrence
+            {
+                return Err(STALE.into());
+            }
+            let (first, fingerprint) = shared.get_or_insert((picture, &item.fingerprint));
+            if trigger {
+                if !s.visual.supported {
+                    return Err(format!(
+                        "Update Screen {} or choose a supported screen.",
+                        target.target
+                    ));
+                }
+                if s.visual_busy()
+                    || picture.motion_frame
+                    || s.background
+                    || s.ack != Some(s.revision)
+                    || !s.can_redraw()
+                    || first.digest != picture.digest
+                    || *fingerprint != &item.fingerprint
+                    || self.removing.as_ref() == Some(&picture.scene.id)
+                {
+                    return Err("Wait for the selected screens to confirm the same picture.".into());
+                }
+            }
+            slots.push(i);
+        }
+        // A GM can address an individual TV or every member of the Show.
+        // Clear can also address the subset still playing a particular cue.
+        let cue = if trigger {
+            if slots.len() > 1
+                && self.slots.iter().enumerate().any(|(i, s)| {
+                    !slots.contains(&i)
+                        && s.item.as_ref().is_some_and(|p| &p.occurrence == occurrence)
+                })
+            {
+                return Err(STALE.into());
+            }
+            let picture = shared.ok_or(STALE)?.0;
+            Some(
+                picture
+                    .scene
+                    .visual_cues
+                    .iter()
+                    .find(|cue| Some(&cue.id) == request.cue_id.as_ref())
+                    .ok_or("That visual is no longer available.")?
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        let picture = self.slots[slots[0]].item.clone().ok_or(STALE)?;
+        Ok(Some(ActionPlan {
+            slots,
+            cue,
+            picture,
+        }))
+    }
+
+    fn commit_visual(
+        &mut self,
+        plan: ActionPlan,
+        request: &Request,
+        owner: Option<&Controller>,
+        sound: Option<playback::LinkedSound>,
+    ) -> Result<(), String> {
+        let now = playback::clock();
+        if now > request.accept_by_ms {
+            return Err("The visual request expired.".into());
+        }
+        let at = if let Some(sound) = sound {
+            sound.commit(self, owner, now)?;
+            now + playback::LEAD_MS
+        } else {
+            // Small coalescing window for a common start on silent displays.
+            now + 75
+        };
+        for i in plan.slots {
+            let s = &mut self.slots[i];
+            if let Some(cue) = &plan.cue {
+                s.visual
+                    .start(cue.clone(), request.request_id.clone(), at, true);
+            } else {
+                s.visual.stop();
+                s.visual.last = Some(ResultSummary {
+                    request_id: request.request_id.clone(),
+                    state: Outcome::Cleared,
+                });
+            }
+            s.changed.send_replace(());
+        }
+        self.visual_requests.record(&request.request_id, now);
+        Ok(())
+    }
+}
+
+impl ScreenHub {
+    pub(in super::super) fn control_visual(
+        &self,
+        state: &AppState,
+        owner: Option<&Controller>,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Status, String> {
+        let version = state.version();
+        let snapshot = if matches!(cmd.action, Action::TriggerVisual) {
+            self.change(|displays, _| {
+                let Some(plan) = displays.visual_plan(&self.epoch, cmd)? else {
+                    return Ok(None);
+                };
+                let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
+                    Some(id) if !cmd.visual.visual_only => {
+                        Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
+                    }
+                    _ => None,
+                };
+                Ok(Some((plan.picture, sound)))
+            })?
+        } else {
+            None
+        };
+        let (approved, sound) = match snapshot {
+            Some((item, link)) => (Some(item), link),
+            None => (None, None),
+        };
+        if let Some(item) = &approved {
+            item.verify_sources(state)?;
+        }
+        if let Some(link) = &sound {
+            link.validate(state, &self.campaign)?;
+        }
+        self.check_campaign(state)?;
+        let presenter = approved.as_ref().and_then(|item| item.owner.as_ref());
+        let _seats = Controller::authorise_presentation(state, &self.campaign, owner, presenter)?;
+        self.change(|displays, _| {
+            if let Some(plan) = displays.visual_plan(&self.epoch, cmd)? {
+                if plan.cue.is_some() {
+                    let old = approved.as_ref().ok_or(STALE)?;
+                    if version != state.version() || old.fingerprint != plan.picture.fingerprint {
+                        return Err(STALE.into());
+                    }
+                }
+                displays.commit_visual(plan, &cmd.visual, owner, sound)?;
+            }
+            Ok(displays.status(&self.epoch, target))
+        })
+    }
+}

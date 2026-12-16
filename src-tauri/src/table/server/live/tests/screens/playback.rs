@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 mod groups;
 mod playlist;
+mod visuals;
 
 fn save_mix(state: &AppState, id: &str, cut: &str) -> Value {
     let scene = json!({

@@ -1,4 +1,4 @@
-import { MoreHorizontal, Radio, Redo2, Undo2 } from "lucide-react";
+import { MoreHorizontal, Radio, Redo2, Save, Undo2 } from "lucide-react";
 import { useContext, type KeyboardEvent, type ReactNode } from "react";
 import { NowPlaying } from "@/features/table/NowPlaying";
 import { BlankControl, EmergencyStop } from "./EmergencyBlank";
@@ -8,6 +8,15 @@ import { icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 
 type Editor = ReturnType<typeof useScenes>;
+
+function saveStatus(editor: Editor) {
+  if (editor.loading) return "Loading…";
+  if (editor.pending) return "Saving…";
+  if (editor.liveOnly) return "Live only";
+  if (editor.conflict) return "Conflict";
+  if (editor.saved) return "Saved";
+  return editor.dirty ? "Unsaved" : "Private draft";
+}
 
 export interface Workspace {
   audio: boolean;
@@ -20,9 +29,11 @@ export interface Workspace {
 export function WorkspaceTabs({
   workspace,
   mobile = false,
+  obscured = false,
 }: {
   workspace: Workspace;
   mobile?: boolean;
+  obscured?: boolean;
 }) {
   const { audio, change, panelId, disabled, audioUnavailable } = workspace;
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
@@ -63,7 +74,7 @@ export function WorkspaceTabs({
             type="button"
             role="tab"
             key={label}
-            aria-selected={audio === sound}
+            aria-selected={!obscured && audio === sound}
             aria-controls={panelId}
             tabIndex={audio === sound ? 0 : -1}
             disabled={disabled || (sound && !!audioUnavailable)}
@@ -104,7 +115,6 @@ export function SafetyGroup() {
 export function SceneHeader({
   editor,
   live,
-  running,
   compact,
   workspace,
   canSave,
@@ -112,40 +122,37 @@ export function SceneHeader({
 }: {
   editor: Editor;
   live: boolean;
-  running: boolean;
   compact: boolean;
   workspace?: Workspace;
   canSave: boolean;
   /** The scene options menu's items. */
   options: ReactNode;
 }) {
-  const { scene, patch, pending } = editor;
+  const { scene, patch } = editor;
   return (
-    <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:flex-nowrap @max-[28rem]:gap-x-1.5 @max-[28rem]:px-2">
+    <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:gap-x-1 @max-[28rem]:px-2 @min-[23rem]:@max-[28rem]:flex-nowrap @min-[46rem]:flex-nowrap">
       {/* A narrow inspector keeps the safety controls and hides the rest. */}
       <div
         className={
           (compact ? "@max-[56rem]:hidden " : "") +
-          "flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-x-3 gap-y-1.5 @max-[28rem]:flex-nowrap @max-[28rem]:gap-x-1"
+          "flex min-w-0 flex-auto items-center gap-x-3 @max-[28rem]:gap-x-1 @max-[23rem]:basis-full @min-[28rem]:@max-[46rem]:basis-full"
         }
       >
         {live ? (
-          <span className="flex shrink-0 items-center gap-1 rounded bg-red-500/15 px-2 py-0.5 text-xs font-semibold text-red-200">
-            <Radio size={13} aria-hidden /> Live
+          <span className="flex shrink-0 items-center gap-1 rounded bg-red-500/15 px-2 py-0.5 text-xs font-semibold text-red-200 @max-[28rem]:px-1">
+            <Radio size={13} aria-hidden className="@max-[28rem]:hidden" /> Live
           </span>
         ) : (
-          running && (
-            <span className="shrink-0 text-xs font-semibold text-ember-300">
-              Staged
-            </span>
-          )
+          <span className="shrink-0 text-xs text-ink-300 @max-[60rem]:sr-only">
+            Editing privately
+          </span>
         )}
         <input
           aria-label="Scene name · GM only"
           value={scene.name}
           placeholder="Scene name"
           maxLength={160}
-          className="field-sizing-content min-w-24 max-w-[min(22rem,100%)] shrink truncate @max-[28rem]:min-w-0 @max-[28rem]:text-[15px] rounded-md border border-transparent px-1 py-0.5 font-serif text-[17px] font-bold text-ink-100 placeholder:text-ink-500 hover:border-ink-700 focus:border-ember-400 focus:outline-none"
+          className="min-w-0 max-w-[22rem] flex-1 truncate @max-[28rem]:text-[15px] rounded-md border border-transparent px-1 py-0.5 font-serif text-[17px] font-bold text-ink-100 placeholder:text-ink-500 hover:border-ink-700 focus:border-ember-400 focus:outline-none"
           onBlur={editor.endBurst}
           onChange={(event) => patch({ name: event.target.value }, "name")}
         />
@@ -156,19 +163,7 @@ export function SceneHeader({
             role="status"
             className="mr-1 text-xs whitespace-nowrap text-ink-300 @max-[28rem]:sr-only"
           >
-            {editor.loading
-              ? "Loading…"
-              : pending
-                ? "Saving…"
-                : editor.liveOnly
-                  ? "Live only"
-                  : editor.conflict
-                    ? "Conflict"
-                    : editor.saved
-                      ? "Saved"
-                      : editor.dirty
-                        ? "Unsaved"
-                        : "Private draft"}
+            {saveStatus(editor)}
           </span>
           <button
             type="button"
@@ -196,10 +191,15 @@ export function SceneHeader({
               aria-label="Save scene"
               title="Save scene · Ctrl+S"
               disabled={!canSave}
-              className="ml-1 h-[26px] shrink-0 rounded-[7px] bg-ember-500 px-2.5 text-xs font-semibold text-ink-900 hover:bg-ember-400 disabled:cursor-not-allowed disabled:bg-transparent disabled:font-normal disabled:text-ink-500"
+              className="ml-1 h-[26px] shrink-0 rounded-[7px] bg-ember-500 px-2.5 text-xs font-semibold text-ink-900 hover:bg-ember-400 disabled:cursor-not-allowed disabled:bg-transparent disabled:font-normal disabled:text-ink-500 @max-[28rem]:px-1.5"
               onClick={() => void editor.save()}
             >
-              Save<span className="@max-[28rem]:hidden"> scene</span>
+              <Save
+                size={15}
+                aria-hidden
+                className="hidden @max-[28rem]:block"
+              />
+              <span className="@max-[28rem]:hidden">Save scene</span>
             </button>
           )}
           <SceneMenu

@@ -5,7 +5,7 @@ import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
 import { mapLinks } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
-import type { ElementSummary, PagedScreenSource } from "@/lib/types";
+import type { ElementSummary, PagedScreenSource, VisualCue } from "@/lib/types";
 
 export type Rect = [number, number, number, number];
 export type Kind =
@@ -53,6 +53,7 @@ export interface Scene {
   canvas: [number, number];
   items: SceneItem[];
   notes: string;
+  visualCues?: VisualCue[];
   tracks?: SceneTrack[];
   audioGroups?: AudioGroup[];
   audioMode?: "together" | "playlist" | "repeatPlaylist";
@@ -150,6 +151,7 @@ export interface Library {
   multiVideo?: boolean;
   audioPlaylist?: boolean;
   audioGroups?: boolean;
+  visualCuesV1?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -250,6 +252,7 @@ export function newScene(
 
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
+  const trackIds = new Map(scene.tracks?.map((t) => [t.id, itemId()]));
   return {
     ...scene,
     id: "",
@@ -259,6 +262,15 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    ...(scene.visualCues && {
+      visualCues: scene.visualCues.map((cue) => ({
+        ...cue,
+        id: itemId(),
+        ...(cue.trackId && {
+          trackId: trackIds.get(cue.trackId) ?? cue.trackId,
+        }),
+      })),
+    }),
     ...(scene.audioGroups && {
       audioGroups: scene.audioGroups.map((group) => ({
         ...group,
@@ -268,7 +280,7 @@ export function duplicate(scene: Scene, order: number): Scene {
     ...(scene.tracks && {
       tracks: scene.tracks.map((track) => ({
         ...track,
-        id: itemId(),
+        id: trackIds.get(track.id)!,
         ...(track.groupId && { groupId: groupIds.get(track.groupId) }),
       })),
     }),
@@ -492,7 +504,7 @@ export function pagedSource(
   scene: Scene,
   sources: Sources,
 ): PagedScreenSource | undefined {
-  if (scene.tracks?.length) return;
+  if (scene.tracks?.length || scene.visualCues?.length) return;
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
   if (visible.length !== 1 || !item) return;
@@ -539,11 +551,12 @@ export function references(scene: Scene, id: string) {
   );
 }
 
+export function hasSceneMedia(scene: Scene) {
+  return !!scene.tracks?.some((t) => !t.video?.hidden);
+}
+
 export function hasSceneOutput(scene: Scene) {
-  return (
-    scene.items.some((i) => !i.hidden) ||
-    !!scene.tracks?.some((t) => !t.video?.hidden)
-  );
+  return scene.items.some((i) => !i.hidden) || hasSceneMedia(scene);
 }
 
 // The folder watcher reports a library change for every scene write, including
@@ -552,6 +565,7 @@ export function previewRevision(scene: Scene, library: Library) {
   return JSON.stringify([
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
+    scene.visualCues,
     scene.audioMode ?? "together",
     scene.audioGroups,
     scene.crossfadeMs,
@@ -723,6 +737,31 @@ export function samePicture(a: Scene, b: Scene) {
   return index === visible.length;
 }
 
+function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((cue, i) => {
+        const other = b[i]!;
+        return (
+          cue.id === other.id &&
+          cue.name === other.name &&
+          cue.kind === other.kind &&
+          cue.color === other.color &&
+          cue.durationMs === other.durationMs &&
+          cue.text === other.text &&
+          cue.placement === other.placement &&
+          cue.icon === other.icon &&
+          cue.radius === other.radius &&
+          cue.center?.[0] === other.center?.[0] &&
+          cue.center?.[1] === other.center?.[1] &&
+          (cue.trackId ?? null) === (other.trackId ?? null) &&
+          (cue.cueEvent ?? null) === (other.cueEvent ?? null)
+        );
+      }))
+  );
+}
+
 /** Saved layout includes GM-only fields. Rust sends null for absent options. */
 export function sameLayout(a: Scene, b?: Scene) {
   if (!b || !a.id || !a.revision || a.id !== b.id || a.revision !== b.revision)
@@ -735,6 +774,7 @@ export function sameLayout(a: Scene, b?: Scene) {
       a.notes === b.notes &&
       sameCanvas(a, b) &&
       sameMix(a, b) &&
+      sameVisualCues(a.visualCues, b.visualCues) &&
       a.items.length === b.items.length &&
       a.items.every((item, i) => {
         const other = b.items[i]!;
@@ -765,6 +805,25 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
+function requiredVersion(patch: Partial<Scene>) {
+  if (patch.visualCues?.length) return 5;
+  if (patch.audioGroups?.length) return 4;
+  if (
+    patch.tracks ||
+    patch.audioMode != null ||
+    patch.master != null ||
+    patch.crossfadeMs != null
+  )
+    return 3;
+  if (
+    patch.items?.some(
+      (i) => i.frameLocked || i.style || i.kind === "initiative",
+    )
+  )
+    return 2;
+  return 1;
+}
+
 // Coalesce pointer streams. Commits start a new history,
 // so an undo can never reinstate an earlier file revision or a duplicate ID.
 export function edit(
@@ -783,21 +842,7 @@ export function edit(
     scene: {
       ...draft.scene,
       ...patch,
-      version:
-        draft.scene.version >= 4 || patch.audioGroups?.length
-          ? 4
-          : draft.scene.version >= 3 ||
-              patch.tracks ||
-              patch.audioMode != null ||
-              patch.master != null ||
-              patch.crossfadeMs != null
-            ? 3
-            : draft.scene.version === 2 ||
-                patch.items?.some(
-                  (i) => i.frameLocked || i.style || i.kind === "initiative",
-                )
-              ? 2
-              : 1,
+      version: Math.max(draft.scene.version, requiredVersion(patch)),
     },
     past:
       merge && draft.past.length

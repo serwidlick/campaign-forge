@@ -1,0 +1,330 @@
+//! Transient overlays belong to one confirmed picture on a single receiver.
+//! The host owns deadlines. A receipt or an overlay poll never grants a lease.
+use super::*;
+use scenes::{CueEvent, VisualCue};
+
+mod control;
+pub(super) use control::{Recent, Request};
+
+struct Active {
+    cue: VisualCue,
+    start: u64,
+    end: u64,
+    manual: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Outcome {
+    Pending,
+    Painted,
+    Missed,
+    Cleared,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResultSummary {
+    request_id: String,
+    state: Outcome,
+}
+
+// Keep the GM metadata typed. Pointer commands also refresh status. JSON
+// object construction for all 12×8 definitions belongs outside the lock.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CueSummary {
+    #[serde(flatten)]
+    cue: VisualCue,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    speaker: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_sound: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveSummary {
+    id: String,
+    request_id: String,
+    painted: bool,
+    remaining_ms: u64,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) supported: bool,
+    seq: u64,
+    pending: Option<(VisualCue, u64)>,
+    active: Option<Active>,
+    last: Option<ResultSummary>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Summary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presentation_id: Option<String>,
+    visual_seq: u64,
+    visual_cues_v1: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    visual_cues: Vec<CueSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visual_cue: Option<ActiveSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visual_result: Option<ResultSummary>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    visual_busy: bool,
+}
+
+impl State {
+    pub(super) fn manual_active(&self) -> bool {
+        self.active.as_ref().is_some_and(|a| a.manual)
+    }
+
+    fn start(&mut self, cue: VisualCue, request_id: String, start: u64, manual: bool) {
+        self.pending = None;
+        self.seq += 1;
+        self.active = Some(Active {
+            end: start + u64::from(cue.duration_ms),
+            start,
+            cue,
+            manual,
+        });
+        self.last = Some(ResultSummary {
+            request_id,
+            state: Outcome::Pending,
+        });
+    }
+
+    fn stop(&mut self) {
+        self.pending = None;
+        self.seq += 1;
+        self.active = None;
+        if let Some(last) = &mut self.last {
+            last.state = Outcome::Cleared;
+        }
+    }
+
+    pub(super) fn advance_picture(&mut self) {
+        if self.active.is_some() || self.pending.is_some() {
+            self.stop();
+        }
+        self.last = None;
+    }
+
+    pub(super) fn expire(&mut self, now: u64) {
+        if self.active.as_ref().is_some_and(|a| now >= a.end) {
+            self.active = None;
+            if let Some(last) = &mut self.last
+                && last.state == Outcome::Pending
+            {
+                last.state = Outcome::Missed;
+            }
+        }
+    }
+
+    // The current receipt is independent of the picture receipt. Keep the
+    // last outcome after a short cue ends so the GM's next status sees it.
+    fn painted(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|last| last.state == Outcome::Painted)
+    }
+
+    pub(super) fn receipt_wait(&self) -> Duration {
+        if self.active.is_some() && !self.painted() {
+            Duration::from_millis(100)
+        } else {
+            POLL
+        }
+    }
+
+    fn wire(&self) -> Value {
+        let now = playback::clock();
+        let mut packet = json!({"seq":self.seq,"nowMs":now});
+        if let Some(active) = &self.active
+            && now < active.end
+        {
+            packet["startMs"] = json!(active.start);
+            packet["endMs"] = json!(active.end);
+            let cue = &active.cue;
+            // Explicit allow-list. New editor fields must never appear here
+            // accidentally, even on a TV that can also play the linked sound.
+            let mut effect =
+                json!({"kind":cue.kind,"durationMs":cue.duration_ms,"color":cue.color});
+            match cue.kind.as_str() {
+                "title" => {
+                    effect["text"] = json!(cue.text);
+                    effect["placement"] = json!(cue.placement);
+                }
+                "focus" => {
+                    effect["center"] = json!(cue.center);
+                    effect["radius"] = json!(cue.radius);
+                }
+                "edge" => effect["icon"] = json!(cue.icon),
+                _ => return packet,
+            }
+            packet["cue"] = effect;
+        }
+        packet
+    }
+}
+
+impl Session {
+    fn visual_busy(&self) -> bool {
+        self.revealing || self.playback.switching()
+    }
+
+    pub(super) fn visual_summary(&self) -> Summary {
+        let picture = self.item.as_ref().and_then(|i| i.picture.as_ref());
+        let current = &self.visual;
+        let visual_cues = picture
+            .into_iter()
+            .flat_map(|p| &p.scene.visual_cues)
+            .map(|cue| {
+                let speaker = cue
+                    .track_id
+                    .as_ref()
+                    .map_or(Ok(false), |id| self.playback.linked_speaker(id));
+                CueSummary {
+                    cue: cue.clone(),
+                    speaker: speaker.unwrap_or(false),
+                    unavailable_sound: speaker.err(),
+                }
+            })
+            .collect();
+        let visual_cue = current
+            .active
+            .as_ref()
+            .zip(current.last.as_ref())
+            .map(|(a, last)| ActiveSummary {
+                id: a.cue.id.clone(),
+                request_id: last.request_id.clone(),
+                painted: current.painted(),
+                remaining_ms: a
+                    .end
+                    .saturating_sub(playback::clock())
+                    .min(u64::from(a.cue.duration_ms)),
+            });
+        Summary {
+            presentation_id: self
+                .item
+                .as_ref()
+                .filter(|i| i.picture.is_some())
+                .map(|i| i.occurrence.clone()),
+            visual_cues_v1: current.supported,
+            visual_seq: current.seq,
+            visual_cues,
+            visual_cue,
+            visual_result: current.last.clone(),
+            visual_busy: self.visual_busy(),
+        }
+    }
+
+    pub(super) fn queue_visual(&mut self, event: CueEvent) {
+        if self.visual.supported
+            && !self.background
+            && !self.visual.manual_active()
+            && let Some(cue) = self
+                .item
+                .as_ref()
+                .and_then(|item| item.picture.as_ref())
+                .and_then(|p| {
+                    p.scene
+                        .visual_cues
+                        .iter()
+                        .find(|cue| cue.cue_event == Some(event))
+                })
+        {
+            self.visual.pending = Some((cue.clone(), playback::clock() + 5000));
+        }
+    }
+
+    pub(super) fn observe_visual(&mut self, req: &Poll) {
+        self.visual.supported = req.visual_seq.is_some();
+        if req.background || !self.visual.supported || (req.ack.is_none() && self.sent.is_some()) {
+            if self.visual.active.is_some() || self.visual.pending.is_some() {
+                self.visual.stop();
+                self.changed.send_replace(());
+            }
+            return;
+        }
+        if req.ack != Some(self.revision) || self.sent != req.ack || self.phase != Phase::Connected
+        {
+            return;
+        }
+        let now = playback::clock();
+        if let Some((cue, deadline)) = self.visual.pending.take()
+            && now < deadline
+            && !self.visual_busy()
+            && !self.visual.manual_active()
+        {
+            self.visual.start(
+                cue,
+                Uuid::new_v4().to_string(),
+                now + playback::LEAD_MS,
+                false,
+            );
+        }
+        if req.visual_seq == Some(self.visual.seq)
+            && req.visual_painted == req.visual_seq
+            && self
+                .visual
+                .active
+                .as_ref()
+                .is_some_and(|a| now >= a.start && now < a.end)
+            && let Some(last) = &mut self.visual.last
+        {
+            last.state = Outcome::Painted;
+        }
+    }
+
+    fn can_receive_visual(&self, req: &Poll) -> bool {
+        !req.background
+            && req.visual_seq.is_some()
+            && req.ack == Some(self.revision)
+            && self.ack == req.ack
+            && self.phase == Phase::Connected
+            && self.item.as_ref().is_some_and(|i| i.picture.is_some())
+    }
+
+    pub(super) fn visual_changed(&self, req: &Poll) -> bool {
+        self.can_receive_visual(req) && req.visual_seq != Some(self.visual.seq)
+    }
+
+    pub(super) fn visual_reply(&self, token: &str, req: &Poll, now: Instant) -> Option<Value> {
+        if !self.can_receive_visual(req)
+            || self.token.as_deref() != Some(token)
+            || now >= self.lease?
+        {
+            return None;
+        }
+        // A TV needs one more poll after the scheduled paint to return its
+        // receipt. Don't rescan a campaign every 100 ms waiting for that poll.
+        // Let changed pointer and playback sequences through first.
+        if req.visual_seq == Some(self.visual.seq)
+            && (self.visual.active.is_none()
+                || self.visual.painted()
+                || self.pointer_wait(req, now).is_zero())
+        {
+            return None;
+        }
+        // A clear must get through even while waiting for a redraw, a media
+        // switch or the next file check. A new effect must never bypass one.
+        if self.visual.active.is_some()
+            && (self.visual_busy()
+                || now >= self.next_check?
+                || !self.playback.can_send_pointer(req.playback.as_ref()))
+        {
+            return None;
+        }
+        Some(json!({"state":"visual","revision":self.revision,"visual":self.visual.wire()}))
+    }
+
+    pub(super) fn attach_visual(&self, frame: &mut Value, req: &Poll) {
+        if req.visual_seq.is_some() && frame.get("frame").is_some() && !req.background {
+            frame["visual"] = self.visual.wire();
+        }
+    }
+}

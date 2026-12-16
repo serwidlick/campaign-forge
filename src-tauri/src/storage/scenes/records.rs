@@ -120,6 +120,7 @@ impl Record {
                     order: 0.,
                     canvas: *canvas,
                     tracks: vec![],
+                    visual_cues: vec![],
                     audio_mode: None,
                     audio_groups: vec![],
                     master: None,

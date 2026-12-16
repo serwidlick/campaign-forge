@@ -1,5 +1,7 @@
-import type { ScreenSummary } from "@/lib/types";
+import { useState } from "react";
+import type { ScreenSummary, VisualCue } from "@/lib/types";
 import { MediaPreview } from "../MediaPreview";
+import { VisualCueTrial } from "../VisualCueTrial";
 import type { Library, Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
@@ -30,52 +32,88 @@ export function PreviewFrames({
   data,
   poster,
   targets,
+  live,
 }: {
   scene: Scene;
   library: Library;
   data: string;
   poster?: boolean;
   targets?: ScreenSummary[];
+  live?: boolean;
 }) {
+  const [trial, setTrial] = useState<VisualCue | null>(null);
   const aspect = scene.canvas[0] / scene.canvas[1];
   const src = "data:image/png;base64," + data;
   const captions = targets && targets.length > 1;
-  return Array.from(previewGroups(scene.canvas, targets), ([ratio, labels]) => (
-    <figure key={ratio}>
-      <div
-        className="mx-auto flex w-full items-center justify-center overflow-hidden rounded bg-black"
-        style={{
-          aspectRatio: ratio,
-          maxHeight: "55dvh",
-          maxWidth: `calc(55dvh * ${ratio})`,
-        }}
-      >
-        <div
-          className="relative"
-          style={{
-            aspectRatio: aspect,
-            width: `min(100%,calc(${100 * aspect}% / (${ratio})))`,
-          }}
-        >
-          {!poster && <MediaPreview scene={scene} library={library} />}
-          <img
-            className="absolute inset-0 size-full object-contain"
-            src={src}
-            alt={
-              captions
-                ? "Public frame"
-                : labels.length
-                  ? "Public frame for " + labels[0]
-                  : "Public frame at " + ratio
-            }
-          />
-        </div>
-      </div>
-      {captions && (
-        <figcaption className="mt-1 text-center text-xs text-ink-300">
-          {labels.join(", ")}
-        </figcaption>
+  return (
+    <>
+      {Array.from(previewGroups(scene.canvas, targets), ([ratio, labels]) => (
+        <figure key={ratio}>
+          <div
+            className="mx-auto flex w-full items-center justify-center overflow-hidden rounded bg-black"
+            style={{
+              aspectRatio: ratio,
+              maxHeight: "55dvh",
+              maxWidth: `calc(55dvh * ${ratio})`,
+            }}
+          >
+            <div
+              className="relative"
+              style={{
+                aspectRatio: aspect,
+                width: `min(100%,calc(${100 * aspect}% / (${ratio})))`,
+              }}
+            >
+              {!poster && <MediaPreview scene={scene} library={library} />}
+              <img
+                className="absolute inset-0 size-full object-contain"
+                src={src}
+                alt={
+                  captions
+                    ? "Public frame"
+                    : labels.length
+                      ? "Public frame for " + labels[0]
+                      : "Public frame at " + ratio
+                }
+              />
+              {!live && trial && (
+                <VisualCueTrial cue={trial} onFinish={() => setTrial(null)} />
+              )}
+            </div>
+          </div>
+          {captions && (
+            <figcaption className="mt-1 text-center text-xs text-ink-300">
+              {labels.join(", ")}
+            </figcaption>
+          )}
+        </figure>
+      ))}
+      {!!scene.visualCues?.length && (
+        <section aria-label="Preview visual cues" className="mt-3 space-y-2">
+          <p className="text-xs text-ink-300">
+            Visual cues · Try here is private and silent
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {scene.visualCues.map((cue) => (
+              <button
+                type="button"
+                key={cue.id}
+                disabled={live}
+                onClick={() => setTrial({ ...cue })}
+                className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 disabled:opacity-50"
+              >
+                {cue.name}
+                {cue.cueEvent === "show"
+                  ? " · On Show"
+                  : cue.cueEvent === "turn"
+                    ? " · Public turn"
+                    : ""}{" "}
+                · Try here
+              </button>
+            ))}
+          </div>
+        </section>
       )}
-    </figure>
-  ));
+    </>
+  );
 }

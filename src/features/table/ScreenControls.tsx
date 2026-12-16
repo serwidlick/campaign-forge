@@ -254,15 +254,13 @@ export function ScreenControls({
             </div>
             <NowPlaying
               controller={controller}
-              openScenes={
-                embedded
-                  ? undefined
-                  : async () => {
-                      const opened = await onOpenScenes();
-                      if (opened) dialog.current?.close();
-                      return opened;
-                    }
-              }
+              openScenes={async () => {
+                if (!embedded && !(await onOpenScenes())) return false;
+                // When the editor is already mounted the outer dialog
+                // must still release it before a draft prompt can open.
+                dialog.current?.close();
+                return true;
+              }}
             />
             {blank}
             <Button

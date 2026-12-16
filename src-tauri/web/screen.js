@@ -1,3 +1,4 @@
+import { createVisualCues } from "./screen-cues.js";
 import { createSoundTest } from "./screen-sound.js";
 import { createPlayback } from "./screen-playback.js";
 
@@ -15,6 +16,13 @@ export function startScreen(window, send, onView) {
   const display = byId("display");
   const pages = byId("pages");
   const picture = byId("picture");
+  const visual = byId("visual");
+  let leaseUntil = 0;
+  const visuals = createVisualCues(
+    window,
+    visual,
+    () => !picture.hidden && performance.now() < leaseUntil,
+  );
   let visibleUrl = null;
   let pendingUrl = null;
   const requestLimit = 7000;
@@ -38,6 +46,7 @@ export function startScreen(window, send, onView) {
       byId(id).hidden = view !== id;
     }
     if (picture.hidden && visibleUrl) {
+      visuals.clear();
       endRedraw();
       stopTween();
       surface = visibleImage = null;
@@ -50,7 +59,10 @@ export function startScreen(window, send, onView) {
     byId("screenName").textContent =
       view === "idle" ? session.label + " connected" : "";
     if (display.hidden) {
-      if (picture.hidden) window.clearTimeout(lease);
+      if (picture.hidden) {
+        leaseUntil = 0;
+        window.clearTimeout(lease);
+      }
       byId("title").textContent = "";
       byId("text").textContent = "";
       byId("count").textContent = "";
@@ -78,6 +90,7 @@ export function startScreen(window, send, onView) {
 
   function reset(message = "") {
     cancel();
+    visuals.reset();
     sound.reset();
     playback.reset();
     session = null;
@@ -92,6 +105,7 @@ export function startScreen(window, send, onView) {
 
   function interrupted() {
     cancel();
+    visuals.clear();
     sound.interrupt();
     playback.interrupt();
     if (!session) return reset("Could not reach the table. Try again.");
@@ -117,6 +131,8 @@ export function startScreen(window, send, onView) {
   }
 
   async function superseded(response, attempt, started) {
+    // A redraw can briefly hold only the previous approved picture.
+    visuals.clear();
     sound.interrupt();
     const painted =
       visibleImage && !picture.hidden
@@ -190,9 +206,11 @@ export function startScreen(window, send, onView) {
   // A suspended browser can deliver the response before its timeout
   // callback. Check the original request clock again before drawing.
   function expired(started) {
+    const now = performance.now();
     return (
       (document.hidden && !session?.background) ||
-      performance.now() - started >= requestLimit
+      now - started >= requestLimit ||
+      (leaseUntil !== 0 && now >= leaseUntil)
     );
   }
 
@@ -275,10 +293,8 @@ export function startScreen(window, send, onView) {
 
   function renew(started) {
     window.clearTimeout(lease);
-    lease = window.setTimeout(
-      interrupted,
-      started + displayLimit - performance.now(),
-    );
+    leaseUntil = started + displayLimit;
+    lease = window.setTimeout(interrupted, leaseUntil - performance.now());
   }
 
   // The host sends only rectangles from two already approved pictures.
@@ -608,6 +624,28 @@ export function startScreen(window, send, onView) {
     position = null;
   }
 
+  // All overlays use the same fitted picture, excluding letterbox bars.
+  function pictureBounds() {
+    const { naturalWidth: w, naturalHeight: h } = visibleImage;
+    const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
+    return {
+      width: w * scale,
+      height: h * scale,
+      left: (window.innerWidth - w * scale) / 2,
+      top: (window.innerHeight - h * scale) / 2,
+    };
+  }
+
+  function fitOverlay(overlay) {
+    const { width, height, left, top } = pictureBounds();
+    Object.assign(overlay.style, {
+      width: width + "px",
+      height: height + "px",
+      left: left + "px",
+      top: top + "px",
+    });
+  }
+
   function placePointer() {
     if (!position || !visibleImage || picture.hidden) return;
     drawing.hidden = countdown.hidden = pointer.hidden = true;
@@ -623,22 +661,15 @@ export function startScreen(window, send, onView) {
       "smooth",
       !mark && smooth.checked && !reduced?.matches,
     );
-    // The picture uses object-fit: contain, including portrait screens.
-    const { naturalWidth: w, naturalHeight: h } = visibleImage;
-    const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
     if (mark) {
       const overlay = mark.kind === "ping" ? pings : drawing;
-      Object.assign(overlay.style, {
-        width: w * scale + "px",
-        height: h * scale + "px",
-        left: (window.innerWidth - w * scale) / 2 + "px",
-        top: (window.innerHeight - h * scale) / 2 + "px",
-      });
+      fitOverlay(overlay);
       overlay.hidden = false;
       return;
     }
-    const x = window.innerWidth / 2 + (position[0] - 0.5) * w * scale;
-    const y = window.innerHeight / 2 + (position[1] - 0.5) * h * scale;
+    const { width, height, left, top } = pictureBounds();
+    const x = left + position[0] * width;
+    const y = top + position[1] * height;
     // The cursor's tip is at (2, 2) in its 32-unit SVG viewBox.
     pointer.style.transform =
       "translate(" + x + "px," + y + "px) translate(-6.25%,-6.25%)";
@@ -753,6 +784,7 @@ export function startScreen(window, send, onView) {
     const old = visibleUrl;
     playback.paint(image);
     present(image, data.motion);
+    fitOverlay(visual);
     visibleUrl = pendingUrl;
     pendingUrl = null;
     if (old) URL.revokeObjectURL(old);
@@ -855,6 +887,7 @@ export function startScreen(window, send, onView) {
           inlineFrame: size && !background ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size && !background ? pointerSeq : undefined,
+          ...(size ? visuals.report() : {}),
           tableMarks: size ? true : undefined,
           fades: size && supportsFade() ? true : undefined,
           soundTest: sound.report(),
@@ -893,6 +926,18 @@ export function startScreen(window, send, onView) {
         return interrupted();
       }
       const receivedAt = performance.now();
+      const visible =
+        !background && revision === ack && visibleImage && !picture.hidden;
+      if (data.state === "visual") {
+        // A visual-only poll has no playback manifest and grants no lease.
+        if (visible) visuals.receive(data.visual, receivedAt, true);
+        poll();
+        return;
+      }
+      const isPicture =
+        data.state === "present" && typeof data.frame === "string";
+      if (data.state !== "pointer")
+        visuals.receive(data.visual, receivedAt, isPicture && visible);
       // Stop before any replacement picture fetch or paint. A segment
       // download never blocks the next poll or extends this deadline.
       if (!background) sound.sync(data, token, started + displayLimit);
@@ -931,8 +976,6 @@ export function startScreen(window, send, onView) {
         else timeout = window.setTimeout(poll, 500);
         return;
       }
-      const isPicture =
-        data.state === "present" && typeof data.frame === "string";
       // A source check can renew the already painted revision. Listen for
       // the next change immediately, including a GM pointer on this frame.
       if (data.state === "present" && revision === ack) {
@@ -1003,6 +1046,7 @@ export function startScreen(window, send, onView) {
   }
   listen(window, "resize", () => {
     if (!picture.hidden) {
+      fitOverlay(visual);
       placePointer();
       playback.resize();
       // Keep fitting the approved pixels. Report the new aspect ratio

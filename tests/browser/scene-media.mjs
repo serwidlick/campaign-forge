@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkQueueIsolation } from "./queue-isolation.mjs";
 import { checkPrivateMix } from "./scene-audio.mjs";
 
 // Media lists every file in one listbox and every playback copy as a card.
@@ -473,9 +474,9 @@ async function checkMediaRefresh({ page, open, button }) {
   await button("Run in background", dialog).click();
   const title = page.getByLabel("Scene name · GM only");
   await title.fill("Unsaved draft");
-  await button("Run session").click();
+  await button("Queue").click();
   await button("Importing · 20%").waitFor();
-  await button(/Next · Last ferry/).click();
+  await button(/Open next · Last ferry/).click();
   await page.evaluate(() => {
     window.finishList = undefined;
     window.holdList = true;
@@ -1503,7 +1504,7 @@ export async function checkSceneMedia({ page, open, button }) {
       window.controller.state.getState().status.screens[0].playback.revision;
   });
   await button("Apply to draft").click();
-  await page.getByText(/Applied to Prepare/).waitFor();
+  await page.getByText(/Applied to this draft/).waitFor();
   assert.equal(await trackLevel.inputValue(), "35");
   assert.equal(
     await mixer.getByRole("slider", { name: "Scene volume" }).inputValue(),
@@ -1729,6 +1730,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkNowPlaying({ page, open, button });
   await checkNowPlayingLayout({ page, open, button });
   await checkPlayOrder({ page, open, button });
+  await checkQueueIsolation({ page, open, button });
   await checkLiveMap({ page, open, button });
 }
 
@@ -2177,12 +2179,12 @@ async function checkNowPlaying({ page, open, button }) {
     "Stopping audio preserves film controls until explicit sound resume",
   );
 
-  await button("Run session").click();
-  const run = page.getByRole("region", { name: "Run session" });
+  await button("Queue").click();
+  const sidebar = page.getByRole("region", { name: "Queue" });
   const safety = page.getByRole("group", { name: "Screen safety" });
-  await run.waitFor();
-  assert.equal(await run.getByRole("slider").count(), 0);
-  assert.equal(await button("Lower music", run).count(), 0);
+  await sidebar.waitFor();
+  assert.equal(await sidebar.getByRole("slider").count(), 0);
+  assert.equal(await button("Lower music", sidebar).count(), 0);
   assert.equal(
     await page
       .getByRole("button", { name: "Now playing", exact: true })
@@ -2274,7 +2276,9 @@ async function checkNowPlaying({ page, open, button }) {
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await button("Close", panel).click();
-  assert.ok(await run.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  // At phone width the sidebar is opened separately from the canvas.
+  await button("Queue").click();
+  assert.ok(await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await button("Stop all audio", safety).click();
   assert.equal(
     await page.evaluate(
@@ -2282,9 +2286,7 @@ async function checkNowPlaying({ page, open, button }) {
     ),
     2,
   );
-  console.log(
-    "Run session separates the next media cue from the confirmed picture",
-  );
+  console.log("Queue separates the next media cue from the confirmed picture");
 }
 
 // The scene view addresses every screen playing the scene; a screen row
@@ -2443,15 +2445,15 @@ async function checkPlayOrder({ page, open, button }) {
     ),
     "Opening must not focus Previous or Next",
   );
-  assert.deepEqual(await rail.getByRole("button").allInnerTexts(), [
+  assert.deepEqual(await rail.locator("li [data-cue-name]").allTextContents(), [
     "1. Hill road",
     "2. Last ferry",
     "3. Map and guide",
   ]);
   await current("2. Last ferry");
   await panel.getByText("2 of 3", { exact: true }).waitFor();
-  await button("Previous · Hill road", panel).waitFor();
-  const next = button("Next · Map and guide", panel);
+  await button("Show previous · Hill road", panel).waitFor();
+  const next = button("Show next · Map and guide", panel);
   assert.equal(
     await next.getAttribute("title"),
     "Show Map and guide on Screen 1 and 2",
@@ -2486,8 +2488,12 @@ async function checkPlayOrder({ page, open, button }) {
   assert.equal(show.proof, "reviewed", "Show carries the host's proof");
   assert.equal(show.target, 0, "Both screens playing the scene");
   assert.equal(preview.target, 0);
-  // A double click sends one show.
-  await button("Previous · Last ferry", panel).dblclick();
+  // A double click sends one show, even over a live copy.
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { variant: "changed" });
+    return window.controller.poll();
+  });
+  await button("Show previous · Last ferry", panel).dblclick();
   await current("2. Last ferry");
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(await shows(), 2, "A double click shows once");
@@ -2495,8 +2501,8 @@ async function checkPlayOrder({ page, open, button }) {
   await page.evaluate(() => (window.holdPreview = true));
   await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
   await panel.getByRole("status").getByText("Showing Hill road…").waitFor();
-  assert.ok(await button(/^Previous/, panel).isDisabled());
-  assert.ok(await button(/^Next/, panel).isDisabled());
+  assert.ok(await button(/^Show previous/, panel).isDisabled());
+  assert.ok(await button(/^Show next/, panel).isDisabled());
   assert.ok(
     await rail.getByRole("button", { name: /^3\. Map and guide/ }).isDisabled(),
   );
@@ -2512,7 +2518,7 @@ async function checkPlayOrder({ page, open, button }) {
   if (shots) await page.screenshot({ path: shots + "/after-next.png" });
   // The screens playing the scene change before the show: nothing shown.
   await page.evaluate(() => (window.holdPreview = true));
-  await button("Next · Last ferry", panel).click();
+  await button("Show next · Last ferry", panel).click();
   await panel.getByText("Showing Last ferry…").waitFor();
   await page.evaluate(async () => {
     await window.setPlaying("road", { 2: "independent" }, false);
@@ -2521,19 +2527,6 @@ async function checkPlayOrder({ page, open, button }) {
   });
   await refusal.getByText(/changed\. Last ferry was not shown/).waitFor();
   assert.equal(await shows(), 3, "A changed group shows nothing");
-  await playing("road", { 1: "play-road", 2: "play-road" });
-  await panel.getByText("1 of 3", { exact: true }).waitFor();
-  // A live copy the GM has not saved is not replaced without asking.
-  await page.evaluate(() => {
-    const { state } = window.controller;
-    const status = structuredClone(state.getState().status);
-    status.screens[0].variant = "changed";
-    state.setState({ status });
-  });
-  const quiet = (await sent()).length;
-  await button("Next · Last ferry", panel).click();
-  await refusal.getByText(/shows an unsaved live copy/).waitFor();
-  assert.equal((await sent()).length, quiet, "Asking sends nothing");
   if (shots) await page.screenshot({ path: shots + "/refused.png" });
   // Open in Scenes stages the cue privately instead.
   await button("Open in Scenes", refusal).click();
@@ -2541,11 +2534,11 @@ async function checkPlayOrder({ page, open, button }) {
   await queue
     .locator("[aria-current]")
     .filter({ hasText: "2. Last ferry" })
-    .getByText("Staged")
+    .getByText("Editing privately")
     .waitFor();
   assert.equal(await shows(), 3, "Staging never presents");
   console.log(
-    "Now playing shows the play order through Scenes' preview and show, once, refuses changed screens and asks before replacing a live copy",
+    "Now playing replaces live copies in one step and refuses changed screens",
   );
   // An unsaved draft in Scenes stays as it is; the saved scene is shown.
   const name = page.getByLabel("Scene name · GM only");
@@ -2556,7 +2549,7 @@ async function checkPlayOrder({ page, open, button }) {
     .waitFor();
   await playing("road", { 1: "again", 2: "again" });
   await button("Now playing").click();
-  await button("Next · Last ferry", panel).click();
+  await button("Show next · Last ferry", panel).click();
   await current("2. Last ferry");
   assert.equal(await shows(), 4);
   const last = (await sent()).filter((a) => a.action === "show").at(-1);
@@ -2573,10 +2566,10 @@ async function checkPlayOrder({ page, open, button }) {
   await button("Now playing").click();
   assert.equal(await rail.locator("[aria-current]").count(), 0);
   assert.equal(await panel.getByText(/ of 3$/).count(), 0);
-  assert.ok(await button("Next", panel).isDisabled());
-  assert.ok(await button("Previous", panel).isDisabled());
+  assert.ok(await button("Show next", panel).isDisabled());
+  assert.ok(await button("Show previous", panel).isDisabled());
   assert.match(
-    await button("Next", panel).getAttribute("title"),
+    await button("Show next", panel).getAttribute("title"),
     /not in this play order/,
   );
   await button("Close", panel).click();
@@ -2605,11 +2598,14 @@ async function checkPlayOrder({ page, open, button }) {
   await page.getByLabel("Playlist", { exact: true }).selectOption("crossing");
   await playing("ferry");
   await button("Now playing").click();
-  await rail.getByText("Playlist · Crossing").waitFor();
+  assert.equal(
+    await rail.getByLabel("Scene playlist").inputValue(),
+    "crossing",
+  );
   const gone = rail.getByRole("button", { name: /^2\. Missing scene/ });
   assert.ok(await gone.isDisabled());
   await panel.getByText("3 of 3", { exact: true }).waitFor();
-  assert.ok(await button("Previous · Missing scene", panel).isDisabled());
+  assert.ok(await button("Show previous · Missing scene", panel).isDisabled());
   await button("Close", panel).click();
   console.log(
     "Now playing shows the saved scene, keeps an unsaved draft in Scenes and skips missing cues",
@@ -2620,37 +2616,31 @@ async function checkPlayOrder({ page, open, button }) {
   await page.goto("http://127.0.0.1/?media&mix&audioGroups&closed");
   await playing("ferry");
   await button("Now playing").click();
-  await button("Next · Map and guide", panel).click();
+  await button("Show next · Map and guide", panel).click();
   await current("3. Map and guide");
   assert.equal(await shows(), 1);
   assert.equal(await page.evaluate(() => window.scenesOpened), 0);
-  const liveCopy = () =>
-    page.evaluate(() => {
-      const { state } = window.controller;
-      const status = structuredClone(state.getState().status);
-      status.screens[0].variant = "changed";
-      state.setState({ status });
-    });
-  await liveCopy();
-  await page.evaluate(() => (window.refuseScenes = true));
-  await button("Previous · Last ferry", panel).click();
+  // A text-only screen needs a different destination chosen in Scenes.
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { dimensions: null });
+    window.refuseScenes = true;
+    return window.controller.poll();
+  });
+  await button("Show previous · Last ferry", panel).click();
+  await refusal.getByText(/can only show text/).waitFor();
   await button("Open in Scenes", refusal).click();
   await panel.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.scenesOpened), 1);
-  assert.equal(
-    await page.getByRole("region", { name: "Run session" }).count(),
-    0,
-  );
+  assert.equal(await page.getByRole("region", { name: "Queue" }).count(), 0);
   // A refused guard leaves nothing waiting for the next time Scenes opens.
   await page.evaluate(() => (window.refuseScenes = false));
   await button("Now playing").click();
-  await liveCopy();
-  await button("Previous · Last ferry", panel).click();
+  await button("Show previous · Last ferry", panel).click();
   await button("Open in Scenes", refusal).click();
   await queue
     .locator("[aria-current]")
     .filter({ hasText: "2. Last ferry" })
-    .getByText("Staged")
+    .getByText("Editing privately")
     .waitFor();
   assert.equal(await page.evaluate(() => window.scenesOpened), 2);
   assert.equal(await shows(), 1);
@@ -2747,9 +2737,8 @@ async function checkLiveMap({ page, open, button }) {
   const moved = moves.at(-1);
   assert.equal(moved.target, 0);
   assert.ok(moved.scene.items[0].view.center[0] > 0.5, "The map moved");
-  await panel
-    .getByText("Players see a moved map · not saved as a scene")
-    .waitFor();
+  const unsaved = panel.getByText(/not saved as a scene|unsaved live copy/);
+  assert.equal(await unsaved.count(), 0);
   await button("Open in Scenes", panel).waitFor();
   if (shots) await page.screenshot({ path: shots + "/after-pan.png" });
   // Zoom and Fit.
@@ -2793,36 +2782,52 @@ async function checkLiveMap({ page, open, button }) {
   );
   await page.waitForTimeout(400);
   assert.equal((await sent(live)).length, before, "No revert on close");
+  await button(
+    "Blank Screen 1",
+    page.getByRole("group", { name: "Screen safety" }),
+  ).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.controller.state.getState().status.target),
+    1,
+    "Moving the group map keeps the editor on Screen 1",
+  );
   console.log(
     "Now playing moves and follows a map live from its first drag, and releases it on close",
   );
-  // Next after a move asks before replacing the unsaved copy.
+  // Next replaces the moved picture directly, both on reopening and during
+  // this dialog's own map session.
+  const showFerry = async () => {
+    const shows = () => sent(["preview", "show"]);
+    const before = (await shows()).length;
+    assert.equal(await unsaved.count(), 0);
+    await button("Show next · Last ferry", panel).click();
+    await panel.getByText("2 of 3", { exact: true }).waitFor();
+    assert.deepEqual(
+      (await shows()).slice(before).map((a) => [a.action, a.target]),
+      [
+        ["preview", 0],
+        ["show", 0],
+      ],
+    );
+    assert.equal(
+      await page.evaluate(() => window.controller.state.getState().liveEdit),
+      null,
+    );
+  };
   await button("Now playing").click();
-  await panel
-    .getByText("Players see a moved map · not saved as a scene")
-    .waitFor();
-  const shows = () => sent(["preview", "show"]);
-  const quiet = (await shows()).length;
-  await button("Next · Last ferry", panel).click();
-  const ask = panel.getByRole("alert").filter({ hasText: /unsaved live copy/ });
-  await ask
-    .getByText(/Screen 1 shows an unsaved live copy of “Hill road”/)
-    .waitFor();
-  await button("Show anyway", ask).waitFor();
-  await button("Open in Scenes", ask).waitFor();
-  if (shots) await page.screenshot({ path: shots + "/next-confirm.png" });
-  await button("Cancel", ask).click();
-  await ask.waitFor({ state: "detached" });
-  assert.equal((await shows()).length, quiet, "Cancelling sends nothing");
-  await button("Next · Last ferry", panel).click();
-  await button("Show anyway", ask).click();
-  await panel.getByText("2 of 3", { exact: true }).waitFor();
-  assert.deepEqual(
-    (await shows()).slice(quiet).map((a) => a.action),
-    ["preview", "show"],
+  await panel.getByRole("button", { name: "Map · Harbour town" }).waitFor();
+  await showFerry();
+  await button("Show previous · Hill road", panel).click();
+  await map.waitFor();
+  count = await frames();
+  await button("Zoom in the map", panel).click();
+  await settled(count);
+  assert.ok(
+    await page.evaluate(() => !!window.controller.state.getState().liveEdit),
   );
+  await showFerry();
   await button("Close", panel).click();
-  console.log("Next after a moved map asks before replacing it");
+  console.log("Next replaces a moved map without an unsaved-copy prompt");
   // Scenes editing live: the dialog's map is view-only and sends nothing.
   await open(1280, query);
   await page.evaluate(() =>

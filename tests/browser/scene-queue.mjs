@@ -14,13 +14,16 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
       ),
     );
   await open(897, "media", 720);
-  await button("Run session").click();
   const before = await canvas.boundingBox();
+  const sidebar = button("Queue");
+  await sidebar.press("Enter");
+  assert.ok(await sidebar.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await canvas.boundingBox(), before);
   await page.evaluate(() => (window.delaySwitch = true));
   await button("Screen 2", screens).click();
   await page.waitForFunction(() => !!window.finishSwitch);
   assert.ok(await previewFerry.isDisabled());
-  assert.ok(await button(/Next · Last ferry/).isDisabled());
+  assert.ok(await button(/Open next · Last ferry/).isDisabled());
   await page.evaluate(() => window.finishSwitch());
   await button("Preview for Screen 2").waitFor();
   assert.deepEqual(await canvas.boundingBox(), before);
@@ -30,13 +33,24 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   assert.equal((await commands())[0].scene.id, "ferry");
   await button("Back to scene", dialog).click();
   await button("The ferry", canvas).waitFor();
-  assert.match(await button(/^2\. Last ferry/, queue).innerText(), /Staged/);
+  assert.match(
+    await button(/^2\. Last ferry/, queue).innerText(),
+    /Editing privately/,
+  );
   assert.match(await button(/^1\. Hill road/, queue).innerText(), /1, 2/);
   assert.deepEqual(await canvas.boundingBox(), before);
 
   // The private shortcut must neither reload the active draft nor skip a
   // dirty-navigation decision when switching to a different cue.
   await page.getByLabel("Visible text").fill("New ferry clue");
+  await button("Library").click();
+  await button("New ferry clue", canvas).waitFor();
+  await button("Queue").click();
+  assert.equal(
+    await page.getByLabel("Visible text").inputValue(),
+    "New ferry clue",
+  );
+  assert.equal((await commands()).length, 1);
   await previewFerry.click();
   await button("Show on Screen 2", dialog).waitFor();
   assert.equal((await commands()).at(-1).scene.items[0].text, "New ferry clue");
@@ -71,7 +85,10 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   );
 
   await open(390, "media&count=8", 720);
-  await button("Run session").click();
+  await button("Queue").click();
+  assert.ok(
+    await page.evaluate(() => document.body.scrollWidth <= window.innerWidth),
+  );
   await page.evaluate(() => {
     const { state } = window.controller;
     const status = structuredClone(state.getState().status);
@@ -82,6 +99,7 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   assert.match(await destination.getAttribute("title"), /Manage screens/);
   await destination.selectOption("0");
   await button("Preview for all screens").waitFor();
+  assert.equal(await button("Blank all").innerText(), "Blank all");
   await button("Queue").click();
   await previewFerry.click();
   await button("Show on all screens", dialog).waitFor();
@@ -92,9 +110,21 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
     ["preview"],
   );
 
-  // Never reuse a shortcut if the selected display changes during a load.
   await open(1280, "media");
-  await button("Run session").click();
+  const audio = page.getByRole("tab", { name: "Audio" });
+  await audio.click();
+  const mix = page.getByRole("tabpanel", { name: "Audio" });
+  const position = await mix.boundingBox();
+  for (const section of ["Queue", "Library"]) {
+    await button(section).click();
+    assert.equal(await audio.getAttribute("aria-selected"), "true");
+    assert.deepEqual(await mix.boundingBox(), position);
+  }
+  assert.deepEqual(await commands(), []);
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
+
+  // Never reuse a shortcut if the selected display changes during a load.
+  await button("Queue").click();
   await page.evaluate(() => (window.holdList = true));
   await previewFerry.click();
   await page.waitForFunction(() => !!window.finishList);
@@ -103,26 +133,30 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
     await select(state.getState().status, 2);
     window.finishList();
   });
-  await page.getByText(/Cue staged. Check the selected screens/).waitFor();
+  await page
+    .getByText(/Cue opened privately. Check the selected screens/)
+    .waitFor();
   assert.deepEqual(await commands(), []);
   await button("Preview for Screen 2").click();
   await button("Show on Screen 2", dialog).waitFor();
   await page.keyboard.press("Escape");
   await open(1280, "media");
-  await button("Run session").click();
+  await button("Queue").click();
   await page.getByLabel("Visible text").fill("Save before switching");
   await page.evaluate(() => (window.holdList = true));
   await previewFerry.click();
   await button("Save", dialog).click();
   await page.waitForFunction(() => !!window.finishList);
-  assert.ok(await button("Prepare").isDisabled());
+  assert.ok(await button("Library").isDisabled());
   await page.evaluate(() => window.finishList());
   await button("Show on Screen 1", dialog).waitFor();
   assert.equal((await commands())[0].scene.id, "ferry");
   await page.keyboard.press("Escape");
   await open(390, "media&library", 660);
-  await button("Run session").click();
-  for (let i = 0; i < 10; i++) await button(/^Next ·/).click();
+  for (let i = 0; i < 10; i++) {
+    await button("Queue").click();
+    await button(/^Open next ·/).click();
+  }
   await button("Queue").click();
   await button(/^11\. Road stop 7/, queue).waitFor();
   await page.waitForFunction(() => {
@@ -135,6 +169,6 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
     );
   });
   console.log(
-    "Private queue previews follow the staged draft and original destination, with explicit Show",
+    "Private queue previews follow the current draft and original destination, with explicit Show",
   );
 }

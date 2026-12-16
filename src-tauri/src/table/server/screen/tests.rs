@@ -418,6 +418,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     screen.phase = Phase::Connected;
     screen.token = Some("tv".into());
     screen.item = Some(Presentation {
+        occurrence: "message".into(),
         picture: None,
         source: None,
         fingerprint: "one".into(),
@@ -466,6 +467,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
 
 pub(super) fn picture_fixture() -> Presentation {
     Presentation {
+        occurrence: "test".into(),
         picture: Some(Arc::new(Picture {
             active_turn: None,
             motion_frame: false,

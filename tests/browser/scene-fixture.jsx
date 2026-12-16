@@ -231,6 +231,20 @@ if (params.has("limit")) {
     split.items.push({ ...newItem("text"), hidden: true, text: "Hidden " + i });
 }
 const scenes = [road, ferry, split];
+if (params.has("cueLibrary")) {
+  ferry.version = 5;
+  ferry.visualCues = [
+    {
+      id: "harbour",
+      name: "Arrival",
+      kind: "edge",
+      icon: "star",
+      color: "#ffae48",
+      durationMs: 2000,
+      cueEvent: "show",
+    },
+  ];
+}
 if (params.has("library")) {
   for (let i = 0; i < 100; i++)
     scenes.push({ ...road, id: "extra-" + i, name: "Road stop " + i });
@@ -381,7 +395,8 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals") ? 5 : params.has("media") ? 4 : 2,
+      visualCuesV1: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
@@ -541,6 +556,27 @@ let seats = Array.from(
 ).map((target) => ({
   target,
   tableMarks: true,
+  ...(params.has("visuals") && {
+    pairingRevision: target,
+    visualCuesV1: true,
+    visualSeq: 0,
+    presentationId: "first",
+    visualCues: [
+      {
+        id: "cliff",
+        name: "Watch the cliff",
+        ...(params.has("linked") && {
+          trackId: "chime",
+          speaker: target === 1,
+        }),
+        kind: "focus",
+        color: "#ffae48",
+        center: [0.3, 0.4],
+        radius: 0.1,
+        durationMs: 4000,
+      },
+    ],
+  }),
   fades: true,
   ...(params.has("media") && {
     mediaCapabilities: {
@@ -668,6 +704,7 @@ if (params.has("mix")) {
   }
 }
 const snapshot = (target = 1) => ({
+  ...(params.has("visuals") && { nowMs: Math.floor(performance.now()) }),
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
   epoch: "test",
@@ -680,10 +717,49 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (cmd.action === "triggerVisual" || cmd.action === "clearVisual") {
+      seats = seats.map((s) => {
+        const selected = cmd.visualTargets.find((t) => t.target === s.target);
+        if (!selected) return s;
+        if (
+          selected.seq !== s.visualSeq ||
+          s.presentationId !== cmd.presentationId
+        )
+          throw Error("Stale visual");
+        const cue = s.visualCues.find((c) => c.id === cmd.cueId);
+        const waiting = params.has("lateVisual") && s.target === 2;
+        return {
+          ...s,
+          visualSeq: s.visualSeq + 1,
+          visualCue: cue && {
+            id: cue.id,
+            requestId: cmd.requestId,
+            painted: !waiting,
+            remainingMs: cue.durationMs,
+          },
+          visualResult: {
+            requestId: cmd.requestId,
+            state: cue ? (waiting ? "pending" : "painted") : "cleared",
+          },
+        };
+      });
+    }
     if (window.delaySwitch && cmd.action === "status" && cmd.target === 2)
       await new Promise((resolve) => {
         window.finishSwitch = resolve;
       });
+    if (
+      cmd.action === "status" &&
+      window.holdVisualStatus &&
+      seats.some((s) => s.visualCue)
+    ) {
+      await new Promise((resolve) => {
+        window.finishVisualStatus = () => {
+          window.holdVisualStatus = false;
+          resolve();
+        };
+      });
+    }
     if (params.has("mix") && cmd.action === "stopAudio") {
       seats = seats.map((s) =>
         !s.playback
@@ -772,12 +848,19 @@ const controller = (window.controller = createScreenController(
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
       const blank = cmd.action === "blank";
+      const previous = seats;
+      const previousScene = current;
       if (cmd.scene) current = cmd.scene;
       seats = seats.map((s) =>
         cmd.target && cmd.target !== s.target
           ? s
           : {
               ...s,
+              ...(params.has("visuals") && {
+                presentationId: blank ? undefined : "show-" + s.revision,
+                visualCues: blank ? [] : structuredClone(current.visualCues),
+                visualCue: undefined,
+              }),
               // A shown scene takes over the mix of the screens it reaches.
               ...(params.has("mix") &&
                 cmd.action === "show" &&
@@ -801,6 +884,28 @@ const controller = (window.controller = createScreenController(
                   : null,
             },
       );
+      // A coordinated media Show keeps the prior playback until every
+      // recipient is ready, including on a repeat of the same scene.
+      if (cmd.action === "show" && window.bufferShow) {
+        const committed = seats;
+        current = previousScene;
+        seats = previous.map((screen, index) => {
+          const next = committed[index];
+          if (next === screen) return screen;
+          const { id, sceneId, name } = next.playback;
+          next.mediaShow = id;
+          return {
+            ...screen,
+            pendingPlayback: { id, sceneId, name, status: "buffering" },
+          };
+        });
+        window.commitShow = () => {
+          current = cmd.scene;
+          seats = committed;
+          window.bufferShow = false;
+          return controller.poll();
+        };
+      }
     }
     return {
       ...snapshot(cmd.target),
@@ -828,8 +933,16 @@ window.setPlaying = (sceneId, ids = {}, poll = true) => {
   if (poll) return controller.poll();
 };
 window.refreshPicture = () => {
-  seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
+  seats = seats.map((s) => ({
+    ...s,
+    revision: s.revision + 1,
+    visualCue: undefined,
+    visualResult: undefined,
+  }));
   return controller.poll();
+};
+window.changeVisualSeat = (target, patch) => {
+  seats = seats.map((s) => (s.target === target ? { ...s, ...patch } : s));
 };
 window.setScreenSizes = (sizes) => {
   seats = sizes.map((dimensions, i) => ({
@@ -843,19 +956,30 @@ window.setScreenSizes = (sizes) => {
 // guards may refuse.
 window.scenesOpened = 0;
 function ClosedScenes() {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(null);
   return (
     <>
-      <NowPlaying
-        controller={controller}
-        openScenes={async () => {
-          window.scenesOpened++;
-          if (window.refuseScenes) return false;
-          setOpen(true);
-          return true;
-        }}
-      />
-      {open && <ScenesPanel />}
+      <button type="button" onClick={() => setOpen(open ? null : "scenes")}>
+        {open ? "Leave editor" : "Return to editor"}
+      </button>
+      {!open && (
+        <button type="button" onClick={() => setOpen("media")}>
+          Return via Media
+        </button>
+      )}
+      {open ? (
+        <ScenesPanel openMedia={open === "media"} />
+      ) : (
+        <NowPlaying
+          controller={controller}
+          openScenes={async () => {
+            window.scenesOpened++;
+            if (window.refuseScenes) return false;
+            setOpen("scenes");
+            return true;
+          }}
+        />
+      )}
     </>
   );
 }

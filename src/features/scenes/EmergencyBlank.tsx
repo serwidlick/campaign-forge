@@ -133,7 +133,7 @@ export function BlankControl({ controller }: Props) {
           if (status) void controller.blank(status, single?.target ?? 0);
         }}
       >
-        Blank
+        Blank{!none && (single ? " " + single.target : " all")}
       </button>
       <SceneMenu
         label="Blank a screen"

@@ -77,7 +77,8 @@ test("native host and remote GM route the same screen input to the host", async 
   };
   await native.table.screen(live);
   const capabilities = {
-    sceneVersion: 4,
+    sceneVersion: 5,
+    visualCuesV1: true,
     mapAnnotationsV1: true,
     multiVideo: true,
     audioPlaylist: true,
