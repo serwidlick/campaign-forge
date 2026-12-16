@@ -223,6 +223,35 @@ fn rich_visuals_require_editor_support_and_only_keep_current_preset_fields() {
 }
 
 #[test]
+fn waves_round_trip_only_for_editors_with_v8_support() {
+    let (_dir, state, _) = setup();
+    let edit = |mut input: Value, waves: bool| {
+        input["sceneVersion"] = json!(8);
+        input["audioGroups"] = json!(true);
+        input["visualCuesV1"] = json!(true);
+        input["visualCuesV2"] = json!(true);
+        input["visualCuesV3"] = json!(true);
+        input["visualCuesV4"] = json!(waves);
+        command(&state, input)
+    };
+    let mut scene = draft();
+    scene["version"] = json!(8);
+    scene["visualCues"] = json!([{
+        "id":Uuid::new_v4().to_string(), "name":"Surf", "color":"#65b5dd",
+        "kind":"waves", "durationMs":4000, "strength":42
+    }]);
+    let save = json!({"action":"save","scene":scene});
+    assert!(edit(save.clone(), false).is_err());
+    let saved = edit(save, true).unwrap();
+    let old = edit(json!({"action":"list"}), false).unwrap();
+    assert_eq!(old["sceneVersion"], 7);
+    assert_eq!(old["scenes"], json!([]));
+    let list = edit(json!({"action":"list"}), true).unwrap();
+    assert_eq!(list["visualCuesV4"], true);
+    assert_eq!(list["scenes"][0]["visualCues"], saved["visualCues"]);
+}
+
+#[test]
 fn weather_strength_and_thunder_need_v7_and_round_trip_without_private_fields_on_screen() {
     let (_dir, state, _) = setup();
     let edit = |mut input: Value| {

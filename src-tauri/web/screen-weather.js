@@ -4,12 +4,85 @@ export const weatherDrawings = {
   rain: visualRain,
   mist: visualMist,
   thunder: visualThunder,
+  waves: visualWaves,
 };
 
 // Weather moves pre-painted textures. Only their transforms or opacity
 // change per frame. Old scenes use the original mid-strength values.
 function weatherTint(color, alpha) {
   return color + Math.round(alpha).toString(16).padStart(2, "0");
+}
+
+function visualWaves(element, { color }) {
+  // Each swell spans exactly one viewport and ends at its starting height
+  // and tangent. Slide two copies by half their width for a seamless loop.
+  Object.assign(element.style, { position: "absolute", inset: "auto 0 0" });
+  const doc = element.ownerDocument;
+  const ns = "http://www.w3.org/2000/svg";
+  const swells = [
+    [
+      20,
+      "c 9 0 11 -13 22 -13 s 16 24 30 24 s 15 -17 26 -17 s 13 6 22 6",
+      "#11678580",
+      17800,
+    ],
+    [
+      41,
+      "c 7 0 11 9 18 9 s 13 -22 25 -22 s 20 24 32 24 s 18 -11 25 -11",
+      weatherTint(color, 74),
+      12300,
+    ],
+    [
+      62,
+      "c 8 0 9 -15 18 -15 s 10 19 21 19 s 15 -11 24 -11 s 11 15 19 15 s 10 -8 18 -8",
+      "#072e4faa",
+      9200,
+    ],
+  ].map(([y, curve, fill, duration]) => {
+    const swell = doc.createElementNS(ns, "svg");
+    swell.setAttribute("viewBox", "0 0 200 100");
+    swell.setAttribute("preserveAspectRatio", "none");
+    Object.assign(swell.style, {
+      position: "absolute",
+      inset: "0 auto auto 0",
+      width: "200%",
+      height: "110%",
+    });
+    const crest = "M0 " + y + " " + curve + " " + curve;
+    const water = doc.createElementNS(ns, "path");
+    water.setAttribute("d", crest + " V100 H0 Z");
+    water.setAttribute("fill", fill);
+    swell.append(water);
+    const foam = doc.createElementNS(ns, "path");
+    foam.setAttribute("d", crest);
+    foam.setAttribute("fill", "none");
+    foam.setAttribute("stroke", color);
+    foam.setAttribute("vector-effect", "non-scaling-stroke");
+    foam.style.strokeWidth = "max(1px, 0.16cqmin)";
+    swell.append(foam);
+    element.append(swell);
+    return { swell, duration };
+  });
+  return {
+    setStrength(strength) {
+      element.style.height = `${7 + strength * 0.24}%`;
+      element.style.opacity = String(0.4 + strength * 0.006);
+    },
+    animate() {
+      swells.forEach(({ swell, duration }, i) => {
+        swell.animate(
+          [0, -5, 0, 4, 0].map((y, n) => ({
+            transform: `translate(${n * -12.5}%, ${y}%)`,
+          })),
+          {
+            duration,
+            iterations: Infinity,
+            direction: i === 1 ? "reverse" : "normal",
+          },
+        );
+      });
+    },
+  };
 }
 
 function visualRain(element, { color }) {

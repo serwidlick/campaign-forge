@@ -929,6 +929,7 @@ test("older WebViews can still present pictures when canvas-relative cues are un
     await tv.pair();
     assert.equal(tv.calls.at(-1).body.visualSeq, undefined);
     assert.equal(tv.calls.at(-1).body.visualV2, undefined);
+    assert.equal(tv.calls.at(-1).body.weatherVersion, undefined);
     assert.equal(tv.calls.at(-1).body.weatherSeq, undefined);
     assert.equal(tv.calls.at(-1).body.weatherLayers, undefined);
     await tv.pictureFrame(picture);
@@ -952,6 +953,8 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   await tv.receive(signal);
   const body = tv.calls.at(-1).body;
   assert.equal(body.visualV2, true);
+  assert.equal(body.weatherVersion, 8);
+  assert.equal(body.playback.visualAudio, true);
   assert.equal(body.visualSeq, seq);
   assert.equal(body.visualPainted, seq);
   assert.equal(body.weatherSeq, seq);
@@ -962,7 +965,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   const receipt = { id: "a".repeat(36), seq, status: "interrupted" };
   const request = {
     ...body,
-    weatherLayers: [seq - 2, seq - 1, seq],
+    weatherLayers: screenEffects.weatherKinds.map((_, i) => seq - i),
     ack: seq,
     pointerSeq: seq,
     dimensions: [32768, 32768],
@@ -1343,6 +1346,46 @@ test("rain, rolling mist and thunder animate unless the display prefers reduced 
       tv.advance(1000);
       assert.equal(tv.visual.children.length, 0);
     }
+  }
+});
+
+test("waves roll in layers, respect reduced motion and leave other weather in place", async () => {
+  for (const reduced of [true, false]) {
+    const tv = television(true, reduced);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    const layers = ["rain", "mist", "thunder"].map((kind, i) =>
+      weatherLayer(i + 1, kind),
+    );
+    const waves = weatherLayer(4, "waves", 75, 5000, 6000);
+    const snapshot = layeredWeather(
+      4,
+      [...layers, waves],
+      visualPacket(1, 5000, 5000, { ...focus, durationMs: 5000 }),
+    );
+    await tv.receive(snapshot);
+    await tv.receive(snapshot);
+    assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3, 4]);
+    const [surf, ...others] = tv.visual.children;
+    assert.equal(others.length, 4);
+    const [surface] = surf.children;
+    const swells = surface.children;
+    assert.equal(swells.length, 3);
+    for (const swell of swells) {
+      assert.equal(swell.children[1].stroke, waves.cue.color);
+      assert.equal(!!swell.animated, !reduced);
+      if (!reduced) {
+        assert.match(swell.animation.keyframes.at(-1).transform, /-50%/);
+        assert.equal(swell.animation.options.iterations, Infinity);
+      }
+    }
+    if (!reduced)
+      assert.equal(
+        new Set(swells.map((s) => s.animation.options.duration)).size,
+        swells.length,
+      );
+    tv.advance(1000);
+    assert.deepEqual(tv.visual.children, others);
   }
 });
 

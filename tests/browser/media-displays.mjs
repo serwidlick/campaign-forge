@@ -659,7 +659,12 @@ try {
       [...window.movies].every((v) => v.paused && !v.src),
     );
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
-  await checkLinkedVisuals(pages, scene, screenClient(input, 7));
+  await checkLinkedVisuals(
+    pages,
+    scene,
+    { ...screenClient(input, 8), control },
+    input.builtInSounds.find((clip) => clip.name === "Waves"),
+  );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());
   const playlist = await gm("scene_command", {
     action: "save",

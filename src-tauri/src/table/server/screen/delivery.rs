@@ -178,6 +178,8 @@ pub(super) struct Poll {
     pub(super) weather_painted: Option<u64>,
     /// Present on receivers with independent per-kind weather layers.
     pub(super) weather_layers: Option<Vec<u64>>,
+    /// Older layered displays understand weather through scene version 7.
+    pub(super) weather_version: Option<u32>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,

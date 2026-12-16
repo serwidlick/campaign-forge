@@ -1,4 +1,4 @@
-import { ChevronDown, Pencil } from "lucide-react";
+import { ChevronDown, LoaderCircle, Pencil } from "lucide-react";
 import { useId, useRef, useState, type MouseEvent } from "react";
 import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
 import { SceneThumbnail } from "@/features/scenes/SceneThumbnail";
@@ -100,18 +100,18 @@ export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
   return (
     <div className="flex min-w-0 items-center gap-1 sm:gap-2">
       {step(-1)}
-      {cue.showing ? (
-        <span role="status" className="min-w-0 truncate text-xs text-ink-200">
-          Showing {cue.showing.name}…
+      {!reason && (
+        <span
+          className="shrink-0 text-xs tabular-nums text-ink-300 aria-busy:text-ember-300"
+          aria-busy={!!cue.showing}
+        >
+          {position + 1} of {queue.length}
         </span>
-      ) : (
-        !reason && (
-          <span className="shrink-0 text-xs tabular-nums text-ink-300">
-            {position + 1} of {queue.length}
-          </span>
-        )
       )}
       {step(1)}
+      <span role="status" className="sr-only">
+        {cue.showing && "Showing " + cue.showing.name + "…"}
+      </span>
     </div>
   );
 }
@@ -180,6 +180,7 @@ function OrderRow({
       <button
         type="button"
         aria-current={current ? "true" : undefined}
+        aria-busy={sending}
         aria-label={name + " · " + title}
         disabled={unavailable}
         title={title}
@@ -201,8 +202,17 @@ function OrderRow({
           )}
         </span>
         {!entry.missing && (
-          <span className="shrink-0 text-xs font-medium text-ember-300">
-            {sending ? "Showing…" : cue.targets ? "Show" : "Open"}
+          <span className="relative shrink-0 text-xs font-medium text-ember-300">
+            <span className={sending ? "invisible" : undefined}>
+              {cue.targets ? "Show" : "Open"}
+            </span>
+            {sending && (
+              <LoaderCircle
+                size={14}
+                aria-hidden
+                className="absolute inset-0 m-auto motion-safe:animate-spin"
+              />
+            )}
           </span>
         )}
       </button>

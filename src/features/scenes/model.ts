@@ -157,6 +157,7 @@ export interface Library {
   visualCuesV1?: boolean;
   visualCuesV2?: boolean;
   visualCuesV3?: boolean;
+  visualCuesV4?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }

@@ -82,12 +82,6 @@ export function withPendingGroups(
     : change;
 }
 
-/** Clicked built-in loops use the most recently added Together group.
- * Dropping into an explicit group always takes precedence. */
-export function ambienceGroup(groups: AudioGroup[]) {
-  return groups.filter((g) => g.mode === "together").at(-1);
-}
-
 function unusedGroupName(groups: AudioGroup[], base: string) {
   let name = base;
   for (let index = 2; groups.some((g) => g.name === name); index++) {
@@ -103,26 +97,11 @@ function unusedGroupName(groups: AudioGroup[], base: string) {
 export function addToGroup(
   scene: Scene,
   track: SceneTrack,
-  groupId?: string,
+  groupId: string | undefined,
 ): Partial<Scene> {
   const groups = scene.audioGroups ?? [];
   const tracks = scene.tracks ?? [];
   if (!groups.length || track.video || tracks.length >= maxTracks) return {};
-  if (groupId === undefined && track.kind === "ambience") {
-    const target = ambienceGroup(groups);
-    if (!target) {
-      if (groups.length >= maxTracks) return {};
-      const group = newAudioGroup(
-        "together",
-        unusedGroupName(groups, names.together),
-      );
-      return {
-        audioGroups: [...groups, group],
-        tracks: [...tracks, { ...track, groupId: group.id }],
-      };
-    }
-    groupId = target.id;
-  }
   if (!groups.some((group) => group.id === groupId)) return {};
   return { tracks: [...tracks, { ...track, groupId }] };
 }
@@ -137,6 +116,45 @@ const usualKinds = {
 
 export function newAudioTrack(take: Take, group?: AudioGroup) {
   return newTrack(take, group ? usualKinds[group.mode] : "music");
+}
+
+export function cueTrackLimit(scene: Scene) {
+  if ((scene.tracks?.length ?? 0) >= maxTracks)
+    return "Remove a track or video in Audio to add a sound.";
+  const groups = scene.audioGroups ?? [];
+  if (groups.length >= maxTracks && !groups.some((g) => g.mode === "cues"))
+    return "Change a group to Cues in Audio to add a sound.";
+}
+
+/** Add a one-shot from a visual cue without changing how the rest of the
+ * mix plays. The caller saves the track and the link in one undo step. */
+export function addCueTrack(scene: Scene, take: Take) {
+  if (cueTrackLimit(scene)) return;
+  const tracks = scene.tracks ?? [];
+  let groups = scene.audioGroups;
+  if (!groups?.length) {
+    // Don't migrate a legacy soundtrack (including manual loops) as a side
+    // effect of linking a visual. A fresh mix gets the usual starter groups.
+    if (tracks.some((t) => !t.video)) {
+      const track = newTrack(take, "effect");
+      return { id: track.id, patch: { tracks: [...tracks, track] } };
+    }
+    groups = enableAudioGroups(scene).audioGroups ?? [];
+  }
+  let group = groups.find((g) => g.mode === "cues");
+  if (!group) {
+    group = newAudioGroup("cues", unusedGroupName(groups, names.cues));
+    groups = [...groups, group];
+  }
+  const track = newAudioTrack(take, group);
+  return {
+    id: track.id,
+    patch: {
+      audioGroups: groups,
+      audioMode: undefined,
+      tracks: [...tracks, { ...track, groupId: group.id }],
+    },
+  };
 }
 
 /** A clicked recording joins the bottom group, where a new group appears. */

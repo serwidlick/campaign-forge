@@ -133,7 +133,7 @@ test("the strength slider updates a trial without retriggering its animation", a
   assert.equal(trial.effect, null);
 });
 
-test("weather trials ignore private cue edits but stop when the visual or its timing changes", async (t) => {
+test("weather trials keep labels and strength live but stop on sound, visual or timing changes", async (t) => {
   const { useVisualTrial } = await loadModule(
     "/src/features/scenes/use-visual-trial.ts",
   );
@@ -148,7 +148,6 @@ test("weather trials ignore private cue edits but stop when the visual or its ti
   await act(() => trial.start(cue));
   for (const patch of [
     { name: "Storm above the harbour" },
-    { trackId: "sound" },
     { cueEvent: "show" },
     { name: "Storm", strength: 75, cueEvent: "turn" },
   ]) {
@@ -161,6 +160,7 @@ test("weather trials ignore private cue edits but stop when the visual or its ti
   }
   for (const patch of [
     { id: model.itemId() },
+    { trackId: "sound" },
     { color: "#abcdef" },
     { durationMs: cue.durationMs + 1000 },
     { flash: false },

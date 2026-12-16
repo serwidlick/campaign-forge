@@ -452,10 +452,11 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("visuals") ? 7 : params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals") ? 8 : params.has("media") ? 4 : 2,
       visualCuesV1: params.has("visuals"),
       visualCuesV2: params.has("visuals"),
       visualCuesV3: params.has("visuals"),
+      visualCuesV4: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),

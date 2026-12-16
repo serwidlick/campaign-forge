@@ -43,7 +43,7 @@ Scene inspector                       Now playing
   [ Try here ]   [ Done ]
 ```
 
-- **Try here** plays on the GM canvas only. In the first release, disable authoring and local trials during **Edit live**. A GM can still trigger saved effects from Now playing. Moving a cue uses the existing canvas coordinates and one undo step per drag. Outside placement mode the overlay ignores map gestures.
+- **Try here** plays on the GM canvas and auditions a linked sound locally once, even when previewing several display sizes. In the first release, disable authoring and local trials during **Edit live**. A GM can still trigger saved effects from Now playing. Moving a cue uses the existing canvas coordinates and one undo step per drag. Outside placement mode the overlay ignores map gestures.
 - **Save scene** stores definitions. **Preview** lists the prepared effects privately, with **Try here** for each. **Show** makes that version available to the GM. It does not fire a manual cue. Saving a newer draft leaves the current buttons and player text alone until the scene is shown again.
 - Use one explicit **Player text** field. Never fill it from the GM label, notes, linked page or current turn. Show exactly what will appear, including wrapping and clipping, before saving.
 
@@ -55,7 +55,7 @@ Extend the **Playing scene** picker to list each confirmed presentation, includi
 
 Show the destination on the controls. Keep the editor’s own screen selection unchanged. Keep **Blank all** available and preserve **Alt+1–9** for existing sounds.
 
-One click sends a prepared effect. Show **Sending**, then the confirmed screens and remaining time, or identify a missing acknowledgement. A retry of the same request cannot restart it. “Clear sent” confirms host acceptance. The TV acknowledges an effect separately after painting it. A deliberate second click restarts it. A different cue replaces the active visual on the addressed TVs. Clearing affects only that visual, leaving audio, pointer, drawings and timers alone. If TVs show different effects, give each active row its own destination and **Clear** button.
+One click sends a prepared effect. Show **Sending**, then the confirmed screens and remaining time, or identify a missing acknowledgement. A retry of the same request cannot restart it. “Clear sent” confirms host acceptance. The TV acknowledges an effect separately after painting it. A deliberate second click restarts it. A different cue replaces the active visual on the addressed TVs. Clearing ends that visual and its linked sound, leaving other audio, the pointer, drawings and timers alone. Keep the countdown and stop control in the cue row. Show the destination for each separate start when TVs differ. Keep stop controls available when the section is collapsed.
 
 ## First release
 
@@ -97,7 +97,7 @@ Include definitions in draft equality, undo, redo, save conflicts, backup, resto
 
 ### 3. Pair a visual with a sound
 
-Offer **Play sound with this cue**. Link one existing manual audio cue by track ID. Require one play, zero delay, no automatic trigger and no video so both effects can start together. **Include linked sounds** lets a GM explicitly run a visual alone even if a linked action fails during validation. A GM can trigger the combined action once from Visuals. The original sound button and shortcut still play sound alone. Keep volume, speaker routing, mute, ducking and overlap in the [existing mixer](scene-media.md#independent-audio-groups).
+Offer **Play sound with this cue**. Link an existing manual audio cue by track ID or create and link a built-in track in one edit. Require one play, zero delay, no automatic trigger and no video so both effects can start together. **Include linked sounds** lets a GM explicitly run a visual alone even if a linked action fails during validation. A GM can trigger the combined action once from Visuals. The original sound button and shortcut still play sound alone. Clearing, replacing or timing out the visual stops its own sound, including during a mix pause. Keep volume, speaker routing, mute, ducking and overlap in the [existing mixer](scene-media.md#independent-audio-groups).
 
 Have the host validate both parts before scheduling one shared start. Use the existing audio scheduler and send the visual to the picture audience. Only sound the intersection of the selected visual destinations and the track’s approved speakers. If that set is empty, offer **Play visual only**. Make the same offer with a reason if the track is missing, paused, unavailable or already automated. Clear visual leaves a started sound alone. **Blank** stops both on the addressed screens.
 
@@ -111,11 +111,11 @@ The automatic triggers below are implemented. Each waits for the matching TV to 
 
 #### Cards, map highlights and weather
 
-Cards, map highlights and original rain and mist use scene version 6 and require `visualCuesV2` on the GM editor. Thunder and explicit weather strength require version 7 and `visualCuesV3`. Each TV advertises support independently. An older TV can still show the base picture and any supported effects. A mixed group cannot start a cue that would miss one of its screens.
+Cards, map highlights and original rain and mist use scene version 6 and require `visualCuesV2` on the GM editor. Thunder and explicit weather strength require version 7 and `visualCuesV3`. Waves requires version 8, `visualCuesV4` and a display reporting `weatherVersion` 8 or later. Each TV advertises support independently. An older TV can still show the base picture and any supported effects. A mixed group cannot start a cue that would miss one of its screens.
 
 - **Image and portrait cards** use the [public scene projection](../../src-tauri/src/table/share/scene/visual.rs). Store a source ID and position. Bind the source approvals to Preview and Show separately from the base picture. Recheck the active card at trigger and delivery. Only addressed displays receive the bounded PNG. Revoking an import clears its card while leaving unrelated layers and sound alone.
 - **Map highlights** store the layer, map and feature IDs. Resolve a visible anchor using the shared public map and current camera at each manual trigger. A hidden, fogged, missing, obscured or ambiguous feature produces no highlight. The TV receives only the public ring. Moving a map clears the previous ring. **Reveal live** remains a separate authorised picture change in Layers.
-- **Rain, rolling fog and thunder** have independent strength settings from 1% to 100%, defaulting to 50%. They can run together behind a foreground cue in Preview and on updated TVs. A second cue of the same kind replaces that layer. Timed weather can use a linked sound. **Keep on** starts a silent layer. **Stop** and **Stop all weather** leave the foreground alone. All weather clears on picture change or loss and respects reduced motion.
+- **Rain, rolling fog, thunder and waves** have independent strength settings from 1% to 100%, defaulting to 50%. They can run together behind a foreground cue in Preview and on updated TVs. A second cue of the same kind replaces that layer. Timed weather and **Keep on** both play an optional linked sound once. Stopping the layer ends any remaining sound. The **Keep on** button changes to **Off** for that layer. **Off** and **Stop all weather** leave the foreground alone. All weather clears on picture change or loss and respects reduced motion.
 - **Thunder** lights the fitted scene once per strike. The flash follows the cue strength and can be disabled separately. Reduced motion shows a static bolt without a flash.
 - Each TV reports a weather sequence and the painted layer sequences. The host sends a bounded snapshot with a start time and optional end time per layer. A retained layer keeps its existing animation when another starts, expires or stops. Older GM apps and displays keep the single-layer controls.
 

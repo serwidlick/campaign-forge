@@ -147,13 +147,14 @@ fn layered_displays() -> Displays {
     let mut d = confirmed(Instant::now());
     let mut item = picture_fixture();
     let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
-    scene.version = 7;
+    scene.version = 8;
     scene.visual_cues = vec![title()];
     for (id, kind, strength) in [
         ("rain", "rain", 25),
         ("storm", "rain", 100),
         ("mist", "mist", 75),
         ("thunder", "thunder", 60),
+        ("waves", "waves", 85),
     ] {
         let mut cue = title();
         cue.id = id.into();
@@ -166,10 +167,18 @@ fn layered_displays() -> Displays {
     for screen in &mut d.slots[..2] {
         screen.item = Some(item.clone());
         screen.visual.enhanced = true;
-        screen.visual.weather.supported = true;
-        screen.visual.weather.layered = true;
+        screen.visual.weather.configure(true, &layered_poll(None));
     }
     d
+}
+
+fn layered_poll(weather_version: Option<u32>) -> Poll {
+    Poll {
+        weather_seq: Some(0),
+        weather_layers: Some(vec![]),
+        weather_version,
+        ..Default::default()
+    }
 }
 
 fn layer_command(d: &Displays, targets: &[usize], id: &str) -> Command {
@@ -206,9 +215,37 @@ fn displays_require_a_known_preset_and_the_selected_options() {
 fn weather_editor(version: u32) -> scenes::EditorSupport {
     serde_json::from_value(json!({
         "sceneVersion":version,"audioGroups":true,"visualCuesV1":true,
-        "visualCuesV2":true,"visualCuesV3":version >= 7
+        "visualCuesV2":true,"visualCuesV3":version >= 7,"visualCuesV4":version >= 8
     }))
     .unwrap()
+}
+
+#[test]
+fn waves_require_support_across_the_whole_audience() {
+    let mut d = layered_displays();
+    let modern = layered_poll(Some(8));
+    d.slots[0].visual.weather.configure(true, &modern);
+    let mut waves = layer_command(&d, &[1, 2], "waves");
+    waves.editor = weather_editor(8);
+    assert!(dispatch(&mut d, &waves).is_err());
+    assert!(!d.slots[0].visual.weather.running());
+    assert_eq!(d.slots[1].visual_summary().weather_version, Some(7));
+    d.slots[1].visual.weather.configure(true, &modern);
+    dispatch(&mut d, &waves).unwrap();
+    let rain = layer_command(&d, &[1, 2], "rain");
+    dispatch(&mut d, &rain).unwrap();
+    for screen in &d.slots[..2] {
+        let mut status = screen.visual_summary();
+        assert_eq!(status.weather_version, Some(8));
+        assert!(status.visual_cues.iter().any(|c| c.cue.kind == "waves"));
+        status.retain_legacy_buttons(7);
+        assert!(status.visual_cues.iter().all(|c| c.cue.kind != "waves"));
+        assert_eq!(status.weather_cues.unwrap().len(), 2);
+    }
+    let weather = &mut d.slots[0].visual.weather;
+    weather.configure(true, &layered_poll(None));
+    assert!(!weather.contains("waves"));
+    assert!(weather.contains("rain"));
 }
 
 #[test]

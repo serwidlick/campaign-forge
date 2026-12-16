@@ -52,6 +52,7 @@ impl Layer {
 pub(super) struct Weather {
     pub(super) supported: bool,
     pub(super) layered: bool,
+    pub(super) version: u32,
     pub(super) seq: u64,
     pub(super) last: Option<ResultSummary>,
     // Bounded by the validated presets, one per kind or one total on v2 TVs.
@@ -62,11 +63,15 @@ impl Weather {
     pub(super) fn configure(&mut self, enhanced: bool, req: &Poll) {
         let supported = enhanced && req.weather_seq.is_some();
         let layered = supported && req.weather_layers.is_some();
+        let version = req.weather_version.unwrap_or(7);
         if self.layered != layered || !supported {
             self.reset();
+        } else if version < self.version {
+            self.remove_unavailable(|layer| layer.cue.version().is_none_or(|v| v > version));
         }
         self.supported = supported;
         self.layered = layered;
+        self.version = version;
     }
 
     pub(super) fn running(&self) -> bool {
@@ -79,6 +84,10 @@ impl Weather {
 
     pub(super) fn contains(&self, id: &str) -> bool {
         self.active.iter().any(|layer| layer.cue.id == id)
+    }
+
+    pub(super) fn has_sequence(&self, seq: u64) -> bool {
+        self.active.iter().any(|layer| layer.seq == seq)
     }
 
     pub(super) fn start(&mut self, cue: VisualCue, start: u64, id: String, mode: Mode) {
@@ -148,9 +157,13 @@ impl Weather {
     }
 
     pub(super) fn expire(&mut self, now: u64) {
+        self.remove_unavailable(|layer| layer.expired(now));
+    }
+
+    fn remove_unavailable(&mut self, remove: impl Fn(&Layer) -> bool) {
         let before = self.active.len();
         self.active.retain(|layer| {
-            if !layer.expired(now) {
+            if !remove(layer) {
                 return true;
             }
             if !layer.painted

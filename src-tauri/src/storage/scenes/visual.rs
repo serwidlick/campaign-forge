@@ -247,7 +247,7 @@ fn all_presets_enforce_their_field_and_version_contracts() {
     use VisualFamily::*;
 
     let mut scene: Scene = serde_json::from_value(json!({
-        "name":"Test", "version":7, "canvas":[16,9], "order":1, "items":[]
+        "name":"Test", "version":LATEST_SCENE_VERSION, "canvas":[16,9], "order":1, "items":[]
     }))
     .unwrap();
     let cue = |kind: &str| -> VisualCue {
@@ -262,7 +262,10 @@ fn all_presets_enforce_their_field_and_version_contracts() {
     assert!(simple_visual(&scene.visual_cues[0]).is_none());
 
     for (kind, preset) in CATALOGUE.presets.iter() {
-        assert!((5..=7).contains(&preset.version), "{kind}");
+        assert!(
+            (5..=LATEST_SCENE_VERSION).contains(&preset.version),
+            "{kind}"
+        );
         assert!(!preset.flash || preset.family == Weather, "{kind}");
         let mut item = cue(kind);
         match preset.family {
@@ -297,7 +300,7 @@ fn all_presets_enforce_their_field_and_version_contracts() {
         scene.visual_cues[0].cue_event = Some(CueEvent::Show);
         assert_eq!(validate_cues(&scene).is_err(), manual, "{kind}");
         scene.visual_cues[0].cue_event = None;
-        scene.version = 7;
+        scene.version = LATEST_SCENE_VERSION;
         scene.visual_cues[0].strength = Some(42);
         assert_eq!(
             validate_cues(&scene).is_ok(),

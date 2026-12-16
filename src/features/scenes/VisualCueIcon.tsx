@@ -9,6 +9,7 @@ import {
   Sparkles,
   Type,
   UserRound,
+  Waves,
   type LucideIcon,
 } from "lucide-react";
 import type { VisualKind } from "./visual-presets";
@@ -24,6 +25,7 @@ const visualCueIcons = {
   rain: CloudRain,
   mist: CloudFog,
   thunder: CloudLightning,
+  waves: Waves,
 } satisfies Record<VisualKind, LucideIcon>;
 
 export function VisualCueIcon({

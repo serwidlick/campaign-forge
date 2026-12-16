@@ -1,4 +1,4 @@
-import { Square, Volume2 } from "lucide-react";
+import { CloudOff, LoaderCircle, Square, Volume2 } from "lucide-react";
 import { useState } from "react";
 import { VisualCueIcon } from "@/features/scenes/VisualCueIcon";
 import {
@@ -12,7 +12,7 @@ import { screenNames } from "./now-playing-screens";
 import {
   activeWeather,
   layeredWeather,
-  visualBlock,
+  visualAvailability,
   visualIssue,
   visualSound,
   type VisualChannel,
@@ -40,87 +40,264 @@ function activeRows(picture: ScreenSummary[], channel: VisualChannel) {
           ? [screen.visualCue]
           : [];
     for (const cue of entries) {
-      let row = groups.get(cue.requestId);
+      // A legacy weather stop clears a whole slot. Never issue that stop
+      // to a layered TV that may also be showing other effects.
+      const scope =
+        channel === "weather" && screen.weatherCues != null ? "layer" : channel;
+      const key = scope + ":" + cue.requestId;
+      let row = groups.get(key);
       if (!row) {
         row = { cue, group: [], waiting: [] };
-        groups.set(cue.requestId, row);
+        groups.set(key, row);
       }
       row.group.push(screen);
       if (!cue.painted) row.waiting.push(screen);
     }
   }
-  return Array.from(groups.values(), ({ cue, group, waiting }) => {
-    let status =
-      cue.remainingMs != null
-        ? Math.ceil(cue.remainingMs / 1000) + "s"
-        : "Kept on";
-    if (waiting.length)
-      status =
-        waiting.length === group.length
-          ? "Sending…"
-          : "Waiting for " + destination(waiting);
-    return {
-      cue,
-      group,
-      channel,
-      status,
-      partial: waiting.length > 0 && waiting.length < group.length,
-    };
-  });
+  return Array.from(groups, ([key, { cue, group, waiting }]) => ({
+    key,
+    cue,
+    group,
+    channel,
+    pending: !waiting.length
+      ? undefined
+      : waiting.length === group.length
+        ? "Sending…"
+        : "Waiting for " + destination(waiting),
+  }));
 }
 
 type Delivery = ReturnType<typeof useVisualDelivery>;
 type Cues = NonNullable<ScreenSummary["visualCues"]>;
+type ActiveRow = ReturnType<typeof activeRows>[number];
 
+function stopControl(row: ActiveRow, delivery: Delivery, name: string) {
+  const { cue, group, channel } = row;
+  const layer = channel === "weather" && layeredWeather(group);
+  const action =
+    channel === "visual"
+      ? "Clear visual"
+      : cue.remainingMs == null
+        ? "Turn off " + name
+        : "Stop " + name;
+  const label = action + " on " + destination(group);
+  return {
+    disabled: delivery[channel].busy,
+    "aria-label": label,
+    title: label,
+    onClick: () =>
+      void delivery[channel].send(
+        group,
+        layer ? { stopCueId: cue.id } : undefined,
+      ),
+  };
+}
+
+function seconds(ms: number) {
+  return Math.ceil(ms / 1000) + "s";
+}
+
+// Keep a separate stop only for a split audience, a collapsed panel or a
+// missing definition. Split rows sit below their cue and omit its name.
 function ActiveCue({
   row,
   definition,
   delivery,
-  compact,
+  split = false,
 }: {
-  row: ReturnType<typeof activeRows>[number];
+  row: ActiveRow;
   definition?: Cues[number];
   delivery: Delivery;
-  compact: boolean;
+  split?: boolean;
 }) {
-  const { cue, group, channel, status } = row;
-  const foreground = channel === "visual";
-  const layer = !foreground && layeredWeather(group);
-  const name = definition?.name ?? (foreground ? "Visual" : "Weather");
-  const clear = foreground ? "Clear visual" : layer ? "Stop" : "Stop weather";
-  const label = destination(group);
-  const action = (layer ? "Stop " + name : clear) + " on " + label;
+  const { cue, group, channel } = row;
+  const name =
+    definition?.name ?? (channel === "visual" ? "Visual" : "Weather");
   return (
-    <div
-      className={
-        "flex min-h-11 min-w-0 items-center gap-1.5 " +
-        (compact ? "" : "col-span-full")
-      }
-    >
-      {layer && definition && <VisualCueIcon cue={definition} />}
+    <div className="flex min-h-10 w-full min-w-0 items-center gap-2 text-xs">
+      {!split && definition && <VisualCueIcon cue={definition} />}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-ink-100" title={name}>
-          {name}
-        </p>
+        {!split && (
+          <p className="truncate text-ink-100" title={name}>
+            {name}
+          </p>
+        )}
         <p className="text-ink-300 tabular-nums">
-          {compact ? status : label + " · " + status}
+          {destination(group)}
+          {cue.remainingMs != null && " · " + seconds(cue.remainingMs)}
         </p>
       </div>
       <button
         type="button"
-        className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-md border border-ink-600 px-2 py-2 text-ink-100 hover:bg-ink-800 disabled:opacity-50"
-        aria-label={action}
-        title={action}
-        disabled={delivery[channel].busy}
-        onClick={() =>
-          void delivery[channel].send(
-            group,
-            layer ? { stopCueId: cue.id } : undefined,
-          )
+        {...stopControl(row, delivery, name)}
+        className="inline-flex min-h-9 w-16 shrink-0 items-center justify-center gap-1 rounded-md border border-ink-600 text-ink-100 hover:bg-ink-800 disabled:opacity-50"
+      >
+        <Square size={12} />{" "}
+        {channel === "visual"
+          ? "Clear"
+          : cue.remainingMs == null
+            ? "Off"
+            : "Stop"}
+      </button>
+    </div>
+  );
+}
+
+function CueRow({
+  cue,
+  selected,
+  rows,
+  delivery,
+  blocked,
+  withSound,
+}: {
+  cue: Cues[number];
+  selected: ScreenSummary[];
+  rows: ActiveRow[];
+  delivery: Delivery;
+  blocked: boolean;
+  withSound: boolean;
+}) {
+  const canKeep = isWeather(cue.kind);
+  const timedLayer = canKeep && layeredWeather(selected);
+  const { weather, visual } = delivery;
+  const channel = timedLayer ? weather : visual;
+  const issue = visualIssue(
+    selected,
+    cue.id,
+    timedLayer ? "weather" : "visual",
+  );
+  const keepIssue =
+    canKeep && !timedLayer && visualIssue(selected, cue.id, "weather");
+  const fallback = !issue && withSound && visualSound(selected, cue.id);
+  const sound = !issue && !!cue.trackId && withSound && !fallback;
+  const trigger = { cueId: cue.id, visualOnly: !!cue.trackId && !sound };
+  const detail =
+    canKeep &&
+    visualPreset(cue.kind)?.label +
+      " · " +
+      (cue.strength ?? defaultWeatherStrength) +
+      "%";
+
+  // Older TVs can keep weather and play the same timed cue in the
+  // foreground simultaneously. Their two stop commands are independent.
+  const shared = rows.filter((row) => row.group.length === selected.length);
+  const held = shared.find(
+    (row) => row.channel === "weather" && row.cue.remainingMs == null,
+  );
+  const timed = shared.find((row) => row.cue.remainingMs != null);
+  const keepTitle =
+    issue ||
+    keepIssue ||
+    fallback ||
+    (sound
+      ? "Keep this weather on and play its linked sound once"
+      : "Keep this weather on until stopped");
+
+  return (
+    <div className="flex min-w-0 flex-wrap gap-1">
+      {/* The timer and its stop action share the same space, even while
+          another screen is still painting. Never squeeze the cue name. */}
+      <div
+        className={
+          "relative flex min-h-11 min-w-0 flex-1 rounded-lg border bg-ink-850 " +
+          (timed ? "border-ember-400" : "border-ink-600")
         }
       >
-        <Square size={12} /> {!compact && clear}
-      </button>
+        <button
+          type="button"
+          disabled={blocked || !!issue || channel.busy}
+          onClick={() =>
+            void channel.send(selected, {
+              ...trigger,
+              ...(timedLayer && { weatherTimed: true }),
+            })
+          }
+          aria-description={detail || undefined}
+          title={issue || fallback || cue.text || cue.name}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-[7px] py-1.5 pr-12 pl-2.5 text-left enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <VisualCueIcon cue={cue} />
+          <span className="min-w-0 grow">
+            <span className="block break-words">{cue.name}</span>
+            {detail && (
+              <span
+                aria-hidden
+                className="block text-xs text-ink-300 tabular-nums"
+              >
+                {detail}
+              </span>
+            )}
+            {issue && (
+              <span className="block text-xs text-amber-200">{issue}</span>
+            )}
+            {fallback && (
+              <span className="block text-xs text-amber-200">
+                Play visual only · {fallback}
+              </span>
+            )}
+          </span>
+          {sound && (
+            <Volume2
+              aria-label="With sound"
+              size={14}
+              className="shrink-0 text-ink-300"
+            />
+          )}
+          {!timed && (
+            <span
+              aria-hidden
+              className="absolute right-2.5 text-xs text-ink-300 tabular-nums"
+            >
+              {cue.durationMs / 1000}s
+            </span>
+          )}
+        </button>
+        {timed?.cue.remainingMs != null && (
+          <button
+            type="button"
+            {...stopControl(timed, delivery, cue.name)}
+            className="absolute inset-y-0 right-0 flex w-12 items-center justify-end gap-1 rounded-[7px] pr-2.5 text-xs text-ember-300 tabular-nums enabled:hover:bg-ember-500/15 disabled:opacity-50"
+          >
+            <Square size={12} fill="currentColor" />{" "}
+            {seconds(timed.cue.remainingMs)}
+          </button>
+        )}
+      </div>
+      {canKeep && (
+        <button
+          key="hold"
+          type="button"
+          {...(held
+            ? stopControl(held, delivery, cue.name)
+            : {
+                disabled: blocked || !!issue || !!keepIssue || weather.busy,
+                onClick: () => void weather.send(selected, trigger),
+                "aria-label": "Keep " + cue.name + " on",
+                title: keepTitle,
+              })}
+          aria-pressed={!!held}
+          className="min-h-11 w-16 shrink-0 rounded-lg border border-ink-600 bg-ink-850 px-1 text-xs font-medium text-ink-100 enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-400 aria-pressed:border-ember-400 aria-pressed:text-ember-300"
+        >
+          {held ? "Off" : "Keep on"}
+        </button>
+      )}
+      {keepIssue && !issue && !held && (
+        <p className="w-full text-xs text-amber-200">{keepIssue}</p>
+      )}
+      {rows.map(
+        (row) =>
+          row !== held &&
+          row !== timed && (
+            <ActiveCue
+              key={row.key}
+              row={row}
+              definition={cue}
+              delivery={delivery}
+              split
+            />
+          ),
+      )}
     </div>
   );
 }
@@ -176,44 +353,64 @@ function VisualPanel({
   const selected = target
     ? picture.filter((s) => s.target === target)
     : picture;
-  const reason = visualBlock(selected);
+  const { warning, waiting } = visualAvailability(selected);
   const active = activeRows(selected, "visual");
   const layers = activeRows(selected, "weather");
   const rows = [...active, ...layers];
-  const hasWeather = cues.some(({ kind }) => isWeather(kind));
-  const layered = layeredWeather(selected);
+  const visible = expanded ? cues : [];
+  const disabled = blocked || !!warning || !!waiting || !selected.length;
   const { visual, weather } = delivery;
-  const info = [
-    reason,
-    !visual.warning && !active.length && visual.message,
-    !weather.warning && !layers.length && weather.message,
-  ].filter(Boolean);
-  if (
-    !info.length &&
-    !active.length &&
-    !layers.length &&
-    !visual.warning &&
-    !weather.warning
-  )
-    info.push(
-      !hasWeather
-        ? "One visual at a time per screen"
-        : layered
-          ? "Combine different weather effects. Keep on runs each silently until stopped."
-          : "Keep on adds silent weather behind timed cues.",
-    );
+  const pending = [
+    ...new Set(
+      [
+        waiting,
+        ...rows.map((row) => row.pending),
+        visual.checking && !active.length && visual.message,
+        weather.checking && !layers.length && weather.message,
+      ].filter(Boolean),
+    ),
+  ].join(" · ");
+  const multipleWeather =
+    layeredWeather(selected) &&
+    (cues.filter((cue) => isWeather(cue.kind)).length > 1 || layers.length > 1);
+  const stopAll = "Stop all weather on " + destination(selected);
   return (
     <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-expanded={expanded}
-          className="flex min-h-8 items-center gap-1 text-sm font-semibold text-ink-100"
+          aria-busy={!!pending}
+          title={pending || undefined}
+          className="mr-auto flex min-h-8 shrink-0 items-center gap-1 text-sm font-semibold text-ink-100"
           onClick={() => setExpanded(!expanded)}
         >
-          <span aria-hidden>{expanded ? "▾" : "▸"}</span> Visuals ·{" "}
-          {cues.length}
+          <span aria-hidden className="grid size-3.5 place-items-center">
+            {pending ? (
+              <LoaderCircle
+                size={14}
+                className="text-ember-300 motion-safe:animate-spin"
+              />
+            ) : expanded ? (
+              "▾"
+            ) : (
+              "▸"
+            )}
+          </span>{" "}
+          Visuals · {cues.length}
         </button>
+        {multipleWeather && (
+          <button
+            type="button"
+            className="grid size-8 shrink-0 place-items-center rounded-md text-ink-200 enabled:hover:bg-ink-800 disabled:opacity-40"
+            aria-label={stopAll}
+            title={stopAll}
+            disabled={weather.busy || layers.length < 2}
+            onClick={() => void weather.send(selected)}
+          >
+            <CloudOff size={16} />
+          </button>
+        )}
         {picture.length > 1 ? (
           <select
             aria-label="Visual destination"
@@ -236,52 +433,26 @@ function VisualPanel({
           <span className="text-xs text-ink-300">{destination(picture)}</span>
         )}
       </div>
-      <div
-        className={
-          "flex flex-col gap-1 text-xs " +
-          (hasWeather ? "min-h-23" : "min-h-11")
-        }
-      >
-        {/* All three layers and a foreground visual fit above the triggers
-            without moving them. Keep explicit destinations for split groups. */}
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 empty:hidden">
-          {rows.map((row) => (
+      {rows.map(
+        (row) =>
+          !visible.some((cue) => cue.id === row.cue.id) && (
             <ActiveCue
-              key={row.channel + row.cue.requestId}
+              key={row.key}
               row={row}
               definition={cues.find((c) => c.id === row.cue.id)}
               delivery={delivery}
-              compact={
-                layered &&
-                rows.length > 2 &&
-                row.group.length === selected.length &&
-                !row.partial
-              }
             />
-          ))}
-        </div>
-        <div role="status" className="empty:hidden">
-          {visual.warning && <p className="text-amber-200">{visual.warning}</p>}
-          {weather.warning && (
-            <p className="text-amber-200">{weather.warning}</p>
-          )}
-          {info.map((message, i) => (
-            <p key={i}>{message}</p>
-          ))}
-        </div>
-      </div>
+          ),
+      )}
       {expanded && (
-        <fieldset
-          disabled={blocked || !!reason || !selected.length}
-          className="flex min-w-0 flex-col gap-1.5 disabled:opacity-50"
-        >
+        <div className="flex min-w-0 flex-col gap-1.5">
           {cues.some((c) => c.trackId) && (
             <label className="flex min-h-8 items-center gap-2 text-xs text-ink-200">
               <input
                 type="checkbox"
                 className="accent-ember-400"
                 checked={withSound}
-                disabled={visual.busy || weather.busy}
+                disabled={disabled || visual.busy || weather.busy}
                 onChange={(e) => {
                   setWithSound(e.target.checked);
                   visual.dismiss();
@@ -291,133 +462,35 @@ function VisualPanel({
               Include linked sounds
             </label>
           )}
-          {cues.map((cue) => {
-            const kind = cue.kind;
-            const canKeep = isWeather(kind);
-            const timedLayer = canKeep && layered;
-            const channel = timedLayer ? weather : visual;
-            const issue = visualIssue(
-              selected,
-              cue.id,
-              timedLayer ? "weather" : "visual",
-            );
-            const fallback =
-              !issue && withSound && visualSound(selected, cue.id);
-            const sound = !issue && !!cue.trackId && withSound && !fallback;
-            const current = (timedLayer ? layers : active).some(
-              ({ cue: activeCue }) =>
-                activeCue.id === cue.id && activeCue.remainingMs != null,
-            );
-            const keepIssue =
-              canKeep &&
-              !timedLayer &&
-              visualIssue(selected, cue.id, "weather");
-            const kept =
-              canKeep &&
-              selected.every((s) =>
-                activeWeather(s).some(
-                  (entry) => entry.id === cue.id && entry.remainingMs == null,
-                ),
-              );
-            const detail =
-              canKeep &&
-              visualPreset(kind)?.label +
-                " · " +
-                (cue.strength ?? defaultWeatherStrength) +
-                "%";
-            return (
-              <div key={cue.id} className="flex min-w-0 flex-wrap gap-1">
-                <button
-                  type="button"
-                  disabled={!!issue || channel.busy}
-                  onClick={() =>
-                    void channel.send(selected, {
-                      cueId: cue.id,
-                      visualOnly: !!cue.trackId && !sound,
-                      ...(timedLayer && { weatherTimed: true }),
-                    })
-                  }
-                  aria-description={detail || undefined}
-                  title={issue || fallback || cue.text || cue.name}
-                  className={
-                    "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border bg-ink-850 px-2.5 py-1.5 text-left enabled:hover:bg-ink-800 disabled:cursor-not-allowed " +
-                    (current ? "border-ember-400" : "border-ink-600")
-                  }
-                >
-                  <VisualCueIcon cue={cue} />
-                  <span className="min-w-0 grow">
-                    <span className="block break-words">{cue.name}</span>
-                    {detail && (
-                      <span
-                        aria-hidden
-                        className="block text-xs text-ink-300 tabular-nums"
-                      >
-                        {detail}
-                      </span>
-                    )}
-                    {issue && (
-                      <span className="block text-xs text-amber-200">
-                        {issue}
-                      </span>
-                    )}
-                    {fallback && (
-                      <span className="block text-xs text-amber-200">
-                        Play visual only · {fallback}
-                      </span>
-                    )}
-                  </span>
-                  {sound && (
-                    <Volume2
-                      aria-label="With sound"
-                      size={14}
-                      className="shrink-0 text-ink-300"
-                    />
-                  )}
-                  <span
-                    aria-hidden
-                    className="text-xs text-ink-300 tabular-nums"
-                  >
-                    {cue.durationMs / 1000}s
-                  </span>
-                </button>
-                {canKeep && (
-                  <button
-                    type="button"
-                    disabled={!!issue || !!keepIssue || kept || weather.busy}
-                    onClick={() =>
-                      void weather.send(selected, { cueId: cue.id })
-                    }
-                    aria-label={"Keep " + cue.name + " on"}
-                    aria-pressed={kept}
-                    title={
-                      issue ||
-                      keepIssue ||
-                      "Keep this weather on without sound until stopped"
-                    }
-                    className="min-h-11 w-16 shrink-0 rounded-lg border border-ink-600 bg-ink-850 px-1 text-xs font-medium text-ink-100 enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-400 aria-pressed:border-ember-400 aria-pressed:text-ember-300"
-                  >
-                    {kept ? "On" : "Keep on"}
-                  </button>
-                )}
-                {keepIssue && !issue && (
-                  <p className="w-full text-xs text-amber-200">{keepIssue}</p>
-                )}
-              </div>
-            );
-          })}
-        </fieldset>
+          {cues.map((cue) => (
+            <CueRow
+              key={cue.id}
+              cue={cue}
+              rows={rows.filter((row) => row.cue.id === cue.id)}
+              selected={selected}
+              delivery={delivery}
+              blocked={disabled}
+              withSound={withSound}
+            />
+          ))}
+        </div>
       )}
-      {layered && layers.length > 1 && (
-        <button
-          type="button"
-          className="self-end rounded-md px-2 py-1.5 text-xs text-ink-200 hover:bg-ink-800 disabled:opacity-50"
-          aria-label={"Stop all weather on " + destination(selected)}
-          disabled={weather.busy}
-          onClick={() => void weather.send(selected)}
-        >
-          Stop all weather
-        </button>
-      )}
+      <div role="status" className="sr-only">
+        {pending && <p>{pending}</p>}
+        {!visual.checking &&
+          !visual.warning &&
+          !active.length &&
+          visual.message && <p>{visual.message}</p>}
+        {!weather.checking &&
+          !weather.warning &&
+          !layers.length &&
+          weather.message && <p>{weather.message}</p>}
+      </div>
+      <div role="status" className="text-xs empty:hidden">
+        {warning && <p className="text-amber-200">{warning}</p>}
+        {visual.warning && <p className="text-amber-200">{visual.warning}</p>}
+        {weather.warning && <p className="text-amber-200">{weather.warning}</p>}
+      </div>
     </section>
   );
 }

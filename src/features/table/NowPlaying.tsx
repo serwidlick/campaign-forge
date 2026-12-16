@@ -123,6 +123,13 @@ export function NowPlayingDialog({
   const current = playing ?? still;
   const expanded = large && view === "scene" && !!current;
   const onScreens = current && cue.targets;
+  // Each column contains its own positioned content (including sr-only labels).
+  // When stacked, both panes grow with their content and scroll together.
+  const pane =
+    "relative flex min-w-0 flex-col " +
+    (expanded
+      ? "@min-[60rem]/now:min-h-0 @min-[60rem]/now:overflow-y-auto"
+      : "@min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto");
   return (
     <SceneDialog
       title="Now playing"
@@ -178,19 +185,20 @@ export function NowPlayingDialog({
         <div
           className={
             expanded
-              ? "grid h-full grid-cols-1 grid-rows-[minmax(17rem,1fr)_auto] @min-[60rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[60rem]/now:grid-rows-[minmax(17rem,1fr)]"
+              ? "grid h-full grid-cols-1 grid-rows-[1fr_auto] @min-[60rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[60rem]/now:grid-rows-1"
               : "grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem]" +
                 (order.queue
-                  ? " @min-[46rem]/now:grid-rows-[auto_minmax(12rem,1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-[minmax(16rem,1fr)]"
+                  ? " @min-[46rem]/now:grid-rows-[auto_minmax(min(12rem,40%),1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-1"
                   : "")
           }
         >
           {!expanded && <PlayOrderRail {...controls} />}
           <div
             className={
-              expanded
-                ? "flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto p-2 sm:p-3"
-                : "flex min-w-0 flex-col gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto"
+              pane +
+              (expanded
+                ? " gap-2 p-2 sm:p-3"
+                : " gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5")
             }
           >
             {error && (
@@ -283,7 +291,13 @@ export function NowPlayingDialog({
           </div>
           <aside
             aria-label="Cues and screens"
-            className="flex min-w-0 flex-col gap-3.5 border-t border-ink-800 bg-ink-900 p-4 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto @min-[46rem]/now:border-l @min-[46rem]/now:border-t-0"
+            className={
+              pane +
+              " gap-3.5 border-ink-800 bg-ink-900 p-4 " +
+              (expanded
+                ? "@max-[60rem]/now:border-t @min-[60rem]/now:border-l"
+                : "@max-[46rem]/now:border-t @min-[46rem]/now:border-l")
+            }
           >
             <VisualCueControls
               key={status.epoch}

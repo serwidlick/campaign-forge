@@ -373,7 +373,7 @@ impl Session {
     }
 
     fn advance(&mut self) {
-        self.visual.advance_picture();
+        self.update_visual(|s| s.visual.advance_picture());
         self.revision += 1;
         self.revealing = false;
         self.source_confirmed = false;
@@ -434,7 +434,7 @@ impl Session {
     }
 
     fn expire(&mut self, now: Instant) {
-        self.visual.expire(playback::clock());
+        self.update_visual(|s| s.visual.expire(playback::clock()));
         self.expire_pointer(now);
         self.sound_test.expire(now, self.ack == Some(self.revision));
         match self.phase {
@@ -982,7 +982,7 @@ pub(super) async fn remote<R: tauri::Runtime>(
     let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    if version < 7 {
+    if version < scenes::LATEST_SCENE_VERSION {
         for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
             summary.visual.retain_legacy_buttons(version);
         }
