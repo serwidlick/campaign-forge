@@ -9,6 +9,15 @@ import type { useScenes } from "./use-scenes";
 
 type Editor = ReturnType<typeof useScenes>;
 
+function saveStatus(editor: Editor) {
+  if (editor.loading) return "Loading…";
+  if (editor.pending) return "Saving…";
+  if (editor.liveOnly) return "Live only";
+  if (editor.conflict) return "Conflict";
+  if (editor.saved) return "Saved";
+  return editor.dirty ? "Unsaved" : "Private draft";
+}
+
 export interface Workspace {
   audio: boolean;
   panelId: string;
@@ -119,7 +128,7 @@ export function SceneHeader({
   /** The scene options menu's items. */
   options: ReactNode;
 }) {
-  const { scene, patch, pending } = editor;
+  const { scene, patch } = editor;
   return (
     <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:gap-x-1 @max-[28rem]:px-2 @min-[23rem]:@max-[28rem]:flex-nowrap @min-[46rem]:flex-nowrap">
       {/* A narrow inspector keeps the safety controls and hides the rest. */}
@@ -154,19 +163,7 @@ export function SceneHeader({
             role="status"
             className="mr-1 text-xs whitespace-nowrap text-ink-300 @max-[28rem]:sr-only"
           >
-            {editor.loading
-              ? "Loading…"
-              : pending
-                ? "Saving…"
-                : editor.liveOnly
-                  ? "Live only"
-                  : editor.conflict
-                    ? "Conflict"
-                    : editor.saved
-                      ? "Saved"
-                      : editor.dirty
-                        ? "Unsaved"
-                        : "Private draft"}
+            {saveStatus(editor)}
           </span>
           <button
             type="button"

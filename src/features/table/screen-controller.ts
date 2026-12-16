@@ -223,11 +223,8 @@ export function createScreenController(
 
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
-    if (target === seen.target) return run(seen, { action: "blank" });
-    const revision =
-      target === 0
-        ? seen.groupRevision
-        : seen.screens?.find((s) => s.target === target)?.revision;
+    if (target === (seen.target ?? 1)) return run(seen, { action: "blank" });
+    const revision = commandStatus(seen, target)?.revision;
     if (revision === undefined || state.getState().status?.epoch !== seen.epoch)
       return;
     const timer = watchdog();

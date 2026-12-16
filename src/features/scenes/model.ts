@@ -539,11 +539,12 @@ export function references(scene: Scene, id: string) {
   );
 }
 
+export function hasSceneMedia(scene: Scene) {
+  return !!scene.tracks?.some((t) => !t.video?.hidden);
+}
+
 export function hasSceneOutput(scene: Scene) {
-  return (
-    scene.items.some((i) => !i.hidden) ||
-    !!scene.tracks?.some((t) => !t.video?.hidden)
-  );
+  return scene.items.some((i) => !i.hidden) || hasSceneMedia(scene);
 }
 
 // The folder watcher reports a library change for every scene write, including

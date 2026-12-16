@@ -3,8 +3,8 @@ import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
 const [
-  { cueList },
-  { useSceneQueueStore, cuePlace, recordShownCue, shownPosition },
+  { cueList, cuePlace, cueUnchanged },
+  { useSceneQueueStore, recordShownCue, shownPosition },
   { useCampaignStore },
 ] = await loadModule([
   "/src/features/scenes/cue-list.ts",
@@ -23,6 +23,54 @@ const queue = cueList(scenes, {
     ],
   },
 });
+
+test("replacement approval follows a moved occurrence but never a changed version", () => {
+  const entry = queue[2];
+  assert.equal(cueUnchanged([entry, queue[0]], entry), true);
+  for (const change of [
+    { playlistId: "another" },
+    { playlistRevision: "new" },
+    { cue: queue[0].cue },
+    { cue: { ...entry.cue, sceneId: "ferry" } },
+    { scene: { ...entry.scene, revision: "new" } },
+    { missing: "Missing beat" },
+  ])
+    assert.equal(cueUnchanged([{ ...entry, ...change }], entry), false);
+});
+
+test("hundreds of repeated cues resolve the session once per library projection", () => {
+  let reads = 0;
+  const beats = [{ id: "gate", title: "At the gate" }];
+  const session = {
+    type: "session",
+    id: "town",
+    get beats() {
+      reads++;
+      return beats;
+    },
+  };
+  const playlist = {
+    id: "route",
+    data: {
+      cues: Array.from({ length: 500 }, (_, n) => ({
+        id: String(n),
+        sceneId: "road",
+        sessionId: "town",
+        beatId: "gate",
+      })),
+    },
+  };
+  const rows = cueList(scenes, playlist, [session]);
+  assert.ok(rows.every((row) => row.beat === "At the gate"));
+  assert.ok(reads <= 2);
+  beats.push({ id: "gate", title: "Duplicate" });
+  assert.ok(
+    cueList(scenes, playlist, [session]).every(
+      (row) => row.missing === "Missing beat",
+    ),
+  );
+});
+
 function fixture() {
   useSceneQueueStore.setState(useSceneQueueStore.getInitialState());
   const status = {

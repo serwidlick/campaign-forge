@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
-import type { Library } from "@/features/scenes/model";
+import { cuePlace, type QueueEntry } from "@/features/scenes/cue-list";
 import { useQueueData } from "@/features/scenes/use-queue-data";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
-  cuePlace,
   shownPosition,
   useSceneQueueStore,
   type EditorRequest,
-  type QueueEntry,
   type QueueLibrary,
 } from "@/stores/scene-queue-store";
 
@@ -41,7 +39,11 @@ export function usePlayOrder({
   useEffect(() => {
     if (!reading || !campaignId) return;
     let current = true;
-    sceneCommand<Library>({ action: "list", campaignId }).then(
+    sceneCommand<QueueLibrary>({
+      action: "list",
+      campaignId,
+      layoutsOnly: true,
+    }).then(
       ({ scenes, records }) =>
         current && setRead({ campaignId, library: { scenes, records } }),
       (e) => current && setRead({ campaignId, error: errorMessage(e) }),

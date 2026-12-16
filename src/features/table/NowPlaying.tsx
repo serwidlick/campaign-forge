@@ -7,6 +7,7 @@ import { ChannelsView } from "./ChannelsView";
 import { CueList, SceneMix, ScreenList } from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
+import { screenNames } from "./now-playing-screens";
 import { usePlayOrder } from "./use-play-order";
 import {
   usePlayback,
@@ -14,7 +15,7 @@ import {
   type PlaybackSession,
 } from "./use-playback";
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
-import { screenNames, useShowCue } from "./use-show-cue";
+import { useShowCue } from "./use-show-cue";
 
 function SceneChoice({
   live,
@@ -85,7 +86,7 @@ export function NowPlayingDialog({
     playback;
   if (!status) return null;
   const { target } = live;
-  const playing = target?.group[0]!.playback;
+  const playing = target?.playback;
   const controls = {
     order,
     cue,
@@ -265,17 +266,15 @@ export function NowPlaying({
 }) {
   const playback = usePlayback(controller);
   const [open, setOpen] = useState(false);
-  const { status, pending, failed, playing, hasSpeakers, setError } = playback;
+  const { status, screens, pending, failed, playing, hasSpeakers, setError } =
+    playback;
+  // usePlayback includes only connected screens. Keep an open dialog
+  // available through a disconnect so the GM can still see its controls.
+  if (!persistent && (!status || (!open && !screens.length))) return null;
   const presenting =
     playing.length > 0 ||
-    playback.screens.some((s) => s.sceneId && s.display === "showing");
+    screens.some((s) => s.sceneId && s.display === "showing");
   const idle = !presenting && !hasSpeakers && !pending && !failed;
-  if (
-    !persistent &&
-    (!status ||
-      (idle && !open && !playback.screens.some((s) => s.phase === "connected")))
-  )
-    return null;
   const indicator = !status
     ? "Host a table to play scenes on screens"
     : failed

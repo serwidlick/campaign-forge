@@ -1,4 +1,4 @@
-import type { ScreenStatus } from "@/lib/types";
+import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 import {
   commandStatus,
   lastLiveCopies,
@@ -8,6 +8,52 @@ import {
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
+
+export function matchesTargets(screens: ScreenSummary[], targets: number[]) {
+  return sameTargets(
+    screens.map((s) => s.target),
+    targets,
+  );
+}
+
+export type CueAudience = {
+  sceneId: string;
+  playback?: string;
+  targets: number[];
+};
+
+// The host stamps a coordinated presentation even on a TV with no local
+// channels. A separate showing of the same scene has a different stamp.
+export function pictureTargets(
+  screens: ScreenSummary[],
+  playbackId: string,
+  sceneId: string,
+) {
+  return screens
+    .filter((s) =>
+      s.playback
+        ? s.playback.id === playbackId
+        : s.mediaShow === playbackId && s.sceneId === sceneId,
+    )
+    .map((s) => s.target);
+}
+
+export function stillPlaying(
+  status: ScreenStatus | null,
+  audience: CueAudience,
+) {
+  const { screens } = screenAudience(status);
+  const { playback, sceneId, targets } = audience;
+  return playback
+    ? sameTargets(pictureTargets(screens, playback, sceneId), targets)
+    : matchesTargets(
+        screens.filter(
+          (s) =>
+            !s.playback && s.sceneId === sceneId && s.display === "showing",
+        ),
+        targets,
+      );
+}
 
 /** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
 export function screenNames(targets: number[]) {
@@ -26,22 +72,12 @@ export function screenNames(targets: number[]) {
  * live on one screen or on every screen, never on a subset.
  */
 export function destinationFor(status: ScreenStatus, targets: number[]) {
+  if (!targets.length) return;
   const { screens, targets: selected } = screenAudience(status);
-  if (
-    sameTargets(
-      selected.map((s) => s.target),
-      targets,
-    )
-  )
-    return status.target ?? 1;
-  if (targets.length === 1) return targets[0]!;
-  if (
-    sameTargets(
-      screens.map((s) => s.target),
-      targets,
-    )
-  )
-    return 0;
+  if (matchesTargets(selected, targets)) return status.target ?? 1;
+  if (targets.length === 1)
+    return screens.find((s) => s.target === targets[0])?.target;
+  if (matchesTargets(screens, targets)) return 0;
 }
 
 /**
@@ -61,13 +97,6 @@ export function replacementFor(
   const audience = screenAudience(addressed).targets.sort(
     (a, b) => a.target - b.target,
   );
-  if (
-    !sameTargets(
-      audience.map((s) => s.target),
-      targets,
-    )
-  )
-    return;
   const copies = lastLiveCopies(addressed).filter(
     (s) => s.variant && !preserved.includes(s.variant),
   );
@@ -83,6 +112,7 @@ export function replacementFor(
       s.display,
       s.sceneId,
       s.variant,
+      s.mediaShow,
       s.playback?.id,
       s.playback?.sceneId,
       s.playback?.revision,

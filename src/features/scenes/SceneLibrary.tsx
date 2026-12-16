@@ -27,6 +27,7 @@ import {
   searchByName,
   sourceType,
   visibleVideos,
+  type Library,
   type Scene,
   type Sources,
   type Template,
@@ -46,7 +47,6 @@ import { MediaButton } from "./MediaJobStatus";
 import type { RenderMedia } from "./MediaLibrary";
 import { SceneDialog } from "./SceneDialog";
 import { availableTakes, cutLabel, newTrack } from "./media-model";
-import type { Library } from "./model";
 import type { useScenes } from "./use-scenes";
 
 export function NewScene({
@@ -503,10 +503,7 @@ export function SceneLibrary({
           }}
         >
           {(Object.keys(sources) as (keyof Sources)[])
-            .filter(
-              (k) =>
-                k !== "initiative" || (editor.library.sceneVersion ?? 1) >= 2,
-            )
+            .filter((k) => k !== "initiative" || modern)
             .map((k) => (
               <option key={k} value={k}>
                 {labels[k]}

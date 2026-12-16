@@ -102,6 +102,35 @@ export function playbackOptions(
   return { videos, tracks, unavailable, missingCopy };
 }
 
+export function defaultRoute(poster = false): PlaybackRouting {
+  return { poster, audioTarget: 0, tracks: {} };
+}
+
+/** Keep picture-only members of a coordinated presentation silent on the
+ * next cue. A still scene has no playback group, so use the usual defaults. */
+export function quickShowRoute(
+  scene: Scene,
+  targets: ScreenSummary[],
+  library: Library,
+) {
+  const route = defaultRoute();
+  const channels = targets.filter((s) => s.playback).map((s) => s.target);
+  if (channels.length && channels.length < targets.length) {
+    if (channels.length === 1) route.audioTarget = channels[0]!;
+    else {
+      for (const track of audioTracks(scene, false))
+        route.tracks[track.id] = channels;
+    }
+  }
+  const { unavailable, missingCopy } = playbackOptions(
+    scene,
+    targets,
+    route,
+    library,
+  );
+  if (!unavailable.length && !missingCopy) return route;
+}
+
 /** The shortcut must not restore motion or sound the GM left out. */
 export function singleScreenRoute(
   scene: Scene,
@@ -109,11 +138,7 @@ export function singleScreenRoute(
   previous?: PlaybackRouting,
   library?: Library,
 ): PlaybackRouting | undefined {
-  const route = {
-    poster: previous?.poster ?? false,
-    audioTarget: 0,
-    tracks: {},
-  };
+  const route = defaultRoute(previous?.poster);
   const { tracks, unavailable, missingCopy } = playbackOptions(
     scene,
     [screen],

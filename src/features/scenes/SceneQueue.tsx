@@ -6,11 +6,13 @@ import {
   ScanEye,
   Settings2,
 } from "lucide-react";
-import { useState } from "react";
-import { useRevealRow } from "./use-reveal-row";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/Button";
+import { onScreens, type DisplayRow } from "./display-status";
+import { searchByName } from "./model";
+import { PlaylistSelect } from "./PlaylistSelect";
 import { choice, field, icon, title } from "./scene-style";
-import type { DisplayRow } from "./display-status";
+import { useRevealRow } from "./use-reveal-row";
 import type { useSceneQueue } from "./use-scene-queue";
 import { SceneThumbnail } from "./SceneThumbnail";
 import { MediaButton } from "./MediaJobStatus";
@@ -159,13 +161,26 @@ export function SceneQueue({
   media?: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const { queue, index, stage, playlist, playlists, select, active, loading } =
-    browser;
-  const filter = search.trim().toLowerCase();
-  const playing = rows.map((row) => browser.onScreen(row));
-  const matches = queue.flatMap((entry, n) =>
-    entry.name.toLowerCase().includes(filter) ? [{ entry, n }] : [],
+  const { queue, index, stage, playlist, select, loading } = browser;
+  // Number cues before filtering so Open and Preview address the same
+  // occurrence even if the same scene appears several times.
+  const matches = useMemo(
+    () =>
+      searchByName(
+        queue.map((entry, n) => ({ entry, n, name: entry.name })),
+        search,
+      ),
+    [queue, search],
   );
+  const playing = new Map<string, DisplayRow[]>();
+  for (const row of rows) {
+    const entry = browser.onScreen(row);
+    if (!entry) continue;
+    const id = entry.cue.id;
+    const screens = playing.get(id);
+    if (screens) screens.push(row);
+    else playing.set(id, [row]);
+  }
   const list = useRevealRow(
     matches.findIndex(({ n }) => n === index),
     browser.current?.cue.id,
@@ -176,21 +191,12 @@ export function SceneQueue({
       className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 text-xs [&_input]:text-xs [&_select]:text-xs"
     >
       <div className="flex gap-1">
-        <select
-          className={field}
-          aria-label="Playlist"
-          title={playlist?.name ?? "Play order"}
-          value={active}
-          onChange={(e) => select(e.target.value)}
+        <PlaylistSelect
+          data={browser}
+          label="Playlist"
+          onChange={select}
           disabled={loading}
-        >
-          <option value="">Play order</option>
-          {playlists.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        />
         {modern && (
           <button
             type="button"
@@ -231,26 +237,29 @@ export function SceneQueue({
         aria-label="Scene queue"
         className="relative min-h-16 flex-1 space-y-1 overflow-auto overscroll-contain"
       >
-        {!queue.length && (
+        {!queue.length && !browser.missing && (
           <p className="p-1 text-ink-300">
-            Add saved scenes to prepare a queue.
+            {playlist
+              ? "No scenes in this playlist."
+              : "Add saved scenes to prepare a queue."}
           </p>
         )}
         {!!queue.length && !matches.length && (
           <p className="p-1 text-ink-300">No matching cues.</p>
         )}
         {matches.map(({ entry, n }) => {
-          const screens = rows.filter((_, i) => playing[i] === entry);
+          const screens = playing.get(entry.cue.id);
           const note =
             entry.missing ?? entry.beat ?? entry.session ?? entry.cue.note;
-          const editing = browser.current === entry && !browser.blocked;
+          const selected = index === n;
+          const editing = selected && !browser.blocked;
           return (
             <div
               key={entry.cue.id}
-              aria-current={index === n ? "step" : undefined}
+              aria-current={selected ? "step" : undefined}
               className={
                 "flex min-w-0 items-center rounded-md pr-1 " +
-                (index === n
+                (selected
                   ? "bg-ember-500/15 text-ember-300"
                   : "hover:bg-ink-800")
               }
@@ -258,7 +267,7 @@ export function SceneQueue({
               <button
                 type="button"
                 disabled={loading}
-                aria-pressed={index === n}
+                aria-pressed={selected}
                 title={"Open privately · " + entry.name}
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1.5 pl-1.5 text-left"
                 onClick={() => void stage(n)}
@@ -285,7 +294,7 @@ export function SceneQueue({
                       {note}
                     </span>
                   )}
-                  {(editing || !!screens.length) && (
+                  {(editing || screens) && (
                     <span className="flex flex-wrap items-center gap-x-2 text-[11px]">
                       {editing &&
                         (live ? (
@@ -293,14 +302,10 @@ export function SceneQueue({
                         ) : (
                           <span>Editing privately</span>
                         ))}
-                      {!!screens.length && (
+                      {screens && (
                         <span
                           className="flex min-w-0 items-center gap-1 text-emerald-300"
-                          title={screens
-                            .map(
-                              (s) => s.label + (s.state ? " · " + s.state : ""),
-                            )
-                            .join(", ")}
+                          title={onScreens(screens, entry.cue.sceneId)}
                         >
                           <Monitor size={12} className="shrink-0" />
                           <span className="sr-only">On screen </span>

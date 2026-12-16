@@ -9,12 +9,16 @@ import {
 import { useCampaignStore } from "@/stores/campaign-store";
 import { screenAudience } from "@/features/table/screen-status";
 import {
-  cuePlace,
   type EditorRequest,
   shownPosition,
   useSceneQueueStore,
 } from "@/stores/scene-queue-store";
-import { cueStillAvailable } from "./cue-list";
+import {
+  cueIndex,
+  cuePlace,
+  cueStillAvailable,
+  type CuePlace,
+} from "./cue-list";
 import { useQueueData } from "./use-queue-data";
 import { destinationKey, type DisplayRow } from "./display-status";
 import type { Scene } from "./model";
@@ -40,7 +44,7 @@ export function useSceneQueue(
   const [preview, setPreview] = useState<CuePreview>();
   // A broken cue can be inspected and skipped without replacing the draft
   // or the saved place we can return to on another page.
-  const [broken, setBroken] = useState<ReturnType<typeof cuePlace>>();
+  const [broken, setBroken] = useState<CuePlace>();
   const loading = editor.loading || editor.pending || switching;
   const { scenes, records } = editor.library;
   const { thumbnailVersion } = editor;
@@ -147,32 +151,27 @@ export function useSceneQueue(
     }
     // A cue ID can survive reassignment to a different document while
     // Library is open. Reuse edits only for the same scene and occurrence.
-    if (
+    const reuse =
       position === index &&
       entry.scene.id === editor.scene.id &&
       !blocked &&
-      (review || editor.dirty)
-    ) {
-      stop();
-      setBroken(undefined);
-      share({ privateCue: cuePlace(entry) });
-      if (review) setPreview({ scene: editor.scene, destination });
-      reset();
-      return true;
+      (review || editor.dirty);
+    let scene = editor.scene;
+    if (reuse) stop();
+    else {
+      // Staging owns live teardown and the draft guard for a new document.
+      setPreview(undefined);
+      const loaded = await editor.stage(entry.scene.id, (library) =>
+        cueStillAvailable(entry, library, useCampaignStore.getState().elements),
+      );
+      if (!loaded) return;
+      scene = loaded;
     }
-    // Staging owns live teardown and the draft guard. The two branches above
-    // stay on the current draft and must dismiss the old output themselves.
-    setPreview(undefined);
-    const loaded = await editor.stage(entry.scene.id, (library) =>
-      cueStillAvailable(entry, library, useCampaignStore.getState().elements),
-    );
-    if (loaded) {
-      setBroken(undefined);
-      share({ privateCue: cuePlace(entry) });
-      if (review) setPreview({ scene: loaded, destination });
-      reset();
-      return true;
-    }
+    setBroken(undefined);
+    share({ privateCue: cuePlace(entry) });
+    if (review) setPreview({ scene, destination });
+    reset();
+    return true;
   }
   // Only switch sidebars after the draft guard and the fresh read succeed.
   const openRequested = useEffectEvent(async () => {
@@ -191,15 +190,8 @@ export function useSceneQueue(
       reset();
       return;
     }
-    const position = queue.findIndex(
-      (entry) =>
-        entry.cue.id === wanted.cueId && entry.cue.sceneId === wanted.sceneId,
-    );
-    if (
-      wanted.playlistId !== active ||
-      position < 0 ||
-      queue[position]!.missing
-    ) {
+    const position = cueIndex(queue, wanted);
+    if (position < 0 || queue[position]!.missing) {
       editor.setError(
         "That cue changed before it could be opened. Choose it again.",
       );

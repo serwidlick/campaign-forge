@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { act } from "react";
 import { loadModule } from "./load-module.mjs";
+import { mount } from "./react-probe.mjs";
 
 const { createScreenController } = await loadModule(
   "/src/features/table/screen-controller.ts",
@@ -9,14 +12,19 @@ const { replacementFor } = await loadModule(
   "/src/features/table/now-playing-screens.ts",
 );
 
-const map = { kind: "map", sourceId: "road", rect: [0, 0, 1, 1] };
+const map = { id: "map", kind: "map", sourceId: "road", rect: [0, 0, 1, 1] };
 const scene = { id: "road", name: "High road", items: [map], canvas: [16, 9] };
 const preview = { action: "preview", source: { scene } };
 const show = { action: "show" };
 
 function table(
   selected = 1,
-  { before, flush = async () => true, afterMediaCommit } = {},
+  {
+    before,
+    flush = async () => true,
+    afterMediaCommit,
+    liveScene = scene,
+  } = {},
 ) {
   const commands = [];
   const screens = [1, 2].map((target) => ({
@@ -48,7 +56,7 @@ function table(
     if (action === "preview")
       return { ...snapshot(target), preview: { proof: "approved" } };
     if (action === "editLive")
-      return { ...snapshot(target), live: scene, liveProof: "start" };
+      return { ...snapshot(target), live: liveScene, liveProof: "start" };
     if (action === "show" && afterMediaCommit) {
       // The reply captures the proposal. The next status read sees the cut.
       const group = screens.filter(
@@ -329,6 +337,90 @@ test("a map edit stays addressed to the playing screens across frames and pollin
   }
 });
 
+async function mountMap(t, { liveScene, checkLayer } = {}) {
+  const { controller, commands } = table(1, { liveScene });
+  let useLiveMap, view;
+  await mount(
+    t,
+    () => {
+      view = useLiveMap({ controller, targets: [1, 2], base: scene });
+    },
+    async () => {
+      mockIPC(
+        (_, { input }) =>
+          input?.action === "checkLayer" ? checkLayer() : undefined,
+        { shouldMockEvents: true },
+      );
+      const [maps, { useCampaignStore }] = await loadModule([
+        "/src/features/table/use-live-map.ts",
+        "/src/stores/campaign-store.ts",
+      ]);
+      useLiveMap = maps.useLiveMap;
+      useCampaignStore.setState({
+        elements: ["road", "hill"].map((id) => ({
+          type: "map",
+          name: id,
+          id,
+          image: id + ".png",
+          shared: true,
+        })),
+      });
+    },
+  );
+  return {
+    change: (next) => view.change(next),
+    map: () => view.item,
+    frames: () =>
+      commands
+        .filter((c) => c.action === "updateLive")
+        .map((c) => c.scene.items[0]),
+    live: () => controller.state.getState().liveEdit,
+  };
+}
+
+const zoom = { ...map, view: { zoom: 2, center: [0.5, 0.5] } };
+
+test("a stale map preview cannot undo a GM hiding that layer", async (t) => {
+  const { change, live, frames } = await mountMap(t, {
+    liveScene: { ...scene, items: [{ ...map, hidden: true }] },
+  });
+  await act(() => change(zoom));
+  assert.deepEqual(frames(), []);
+  assert.equal(live(), null);
+});
+
+test("a delayed live map link cannot overwrite a newer map movement", async (t) => {
+  const started = Promise.withResolvers();
+  const check = Promise.withResolvers();
+  const view = await mountMap(t, {
+    checkLayer() {
+      started.resolve();
+      return check.promise;
+    },
+  });
+  let pending;
+  await act(async () => {
+    pending = view.change({ ...map, sourceId: "hill" });
+    await started.promise;
+  });
+  await act(() => view.change(zoom));
+  await act(async () => {
+    check.resolve({ wholeBody: false });
+    await pending;
+  });
+  assert.deepEqual(view.map(), zoom);
+  assert.deepEqual(view.frames(), [zoom]);
+});
+
+test("a disconnected slot or empty selection cannot become a Show destination", () => {
+  const { snapshot, screens } = table();
+  screens[0].phase = "pairing";
+  const state = { status: snapshot(), preserved: [] };
+  assert.equal(replacementFor(state, []), undefined);
+  assert.equal(replacementFor(state, [1]), undefined);
+  assert.equal(replacementFor(state, [2]).destination, 2);
+});
+
 test("Show anyway covers all distinct last copies, tied to playback, pairings and revisions", () => {
   const { snapshot, screens } = table();
   const receipt = (targets = [1, 2], preserved = []) =>
@@ -355,6 +447,7 @@ test("Show anyway covers all distinct last copies, tied to playback, pairings an
     { revision: 9 },
     { pairingRevision: 12 },
     { playback: { id: "another" } },
+    { mediaShow: "another" },
     { variant: "replacement" },
     { pendingPlayback: { id: "waiting" } },
   ]) {

@@ -5,6 +5,7 @@ import {
   committedMediaTargets,
   hasLiveCopy,
   samePaint,
+  sameTarget,
   screenAudience,
   type ScreenReceipt,
 } from "@/features/table/screen-status";
@@ -63,17 +64,14 @@ export function useScreenReceipts(
         if (
           prior &&
           status?.cancelledRevision === prior.revision &&
-          prior.epoch === status.epoch &&
-          prior.target === status.target
+          sameTarget(prior, status)
         ) {
           setBase((receipt) => {
             if (
               !receipt ||
               receipt.epoch !== prior.epoch ||
               !receipt.targets.every((t) =>
-                prior.screens?.some(
-                  (s) => s.target === t.target && s.revision === t.revision,
-                ),
+                prior.screens?.some((s) => samePaint(s, t)),
               )
             )
               return receipt;

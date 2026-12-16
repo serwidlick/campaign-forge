@@ -48,20 +48,30 @@ export function stableBeats(session?: ElementSummary) {
   return stored.filter((b) => !repeated.has(b.id));
 }
 
-function linkedBeat(cue: Cue, sessions: ElementSummary[]) {
-  const session = cue.sessionId
-    ? sessions.find((s) => s.type === "session" && s.id === cue.sessionId)
-    : undefined;
-  const beat = cue.beatId
-    ? stableBeats(session).find((b) => b.id === cue.beatId)
-    : undefined;
-  const missing =
-    cue.sessionId && !session
-      ? "Missing session"
-      : cue.beatId && !beat
-        ? "Missing beat"
-        : undefined;
-  return { session: session?.name, beat: beat?.title, missing };
+// Repeated cues often link to the same session. Index its unambiguous beats
+// once for this projection and release the index with the library snapshot.
+function beatLookup(elements: ElementSummary[]) {
+  const sessions = new Map(
+    elements.filter((s) => s.type === "session").map((s) => [s.id, s]),
+  );
+  const beats = new Map<string, Map<string, string>>();
+  return (cue: Cue) => {
+    const session = cue.sessionId ? sessions.get(cue.sessionId) : undefined;
+    if (cue.sessionId && !session) return { missing: "Missing session" };
+    if (!cue.beatId) return { session: session?.name };
+    if (!session) return { missing: "Missing beat" };
+    let titles = beats.get(session.id);
+    if (!titles) {
+      titles = new Map(stableBeats(session).map((b) => [b.id, b.title]));
+      beats.set(session.id, titles);
+    }
+    const beat = titles.get(cue.beatId);
+    return {
+      session: session.name,
+      beat,
+      missing: beat ? undefined : "Missing beat",
+    };
+  };
 }
 
 export function cueList(
@@ -70,12 +80,13 @@ export function cueList(
   sessions: ElementSummary[] = [],
 ) {
   const byId = new Map(scenes.map((s) => [s.id, s]));
+  const linkedBeat = beatLookup(playlist ? sessions : []);
   const cues: Cue[] = playlist
     ? playlist.data.cues
     : scenes.map((s) => ({ id: s.id, sceneId: s.id, note: "" }));
   return cues.map((cue) => {
     const scene = byId.get(cue.sceneId);
-    const link = linkedBeat(cue, sessions);
+    const link = linkedBeat(cue);
     return {
       playlistId: playlist?.id ?? "",
       playlistRevision: playlist?.revision,
@@ -90,6 +101,33 @@ export function cueList(
 }
 
 export type QueueEntry = ReturnType<typeof cueList>[number];
+
+// A playlist may include the same scene more than once, each time with
+// its own notes. A cue can also be reassigned to another scene.
+export function cuePlace({ playlistId, cue }: QueueEntry) {
+  return { playlistId, cueId: cue.id, sceneId: cue.sceneId };
+}
+export type CuePlace = ReturnType<typeof cuePlace>;
+
+export function cueIndex(queue: QueueEntry[], place: CuePlace) {
+  return queue.findIndex(
+    (entry) =>
+      entry.playlistId === place.playlistId &&
+      entry.cue.id === place.cueId &&
+      entry.cue.sceneId === place.sceneId,
+  );
+}
+
+/** A replacement decision is valid for only the exact versions reviewed. */
+export function cueUnchanged(queue: QueueEntry[], entry: QueueEntry) {
+  const current = queue[cueIndex(queue, cuePlace(entry))];
+  return (
+    !!current &&
+    !current.missing &&
+    current.playlistRevision === entry.playlistRevision &&
+    current.scene?.revision === entry.scene?.revision
+  );
+}
 
 // Both opening a draft and quick presentation can wait on another save.
 // Recheck the cue against the fresh library before using its destination.
@@ -108,7 +146,7 @@ export function cueStillAvailable(
     !!cue &&
     cue.sceneId === entry.cue.sceneId &&
     library.scenes.some((s) => s.id === cue.sceneId) &&
-    !linkedBeat(cue, elements).missing
+    ((!cue.sessionId && !cue.beatId) || !beatLookup(elements)(cue).missing)
   );
 }
 

@@ -19,13 +19,18 @@ import { errorMessage } from "@/lib/tauri";
 import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
 import {
+  hasSceneMedia,
   hasSceneOutput,
   visibleVideos,
   type Library,
   type Scene,
 } from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
-import { auditionScene, singleScreenRoute } from "./playback-routing";
+import {
+  auditionScene,
+  defaultRoute,
+  singleScreenRoute,
+} from "./playback-routing";
 import { Audition } from "./MediaPreview";
 import { PreviewFrames } from "./presentation/PreviewFrames";
 import {
@@ -43,7 +48,8 @@ import { useLiveFrames } from "./use-live-frames";
 import { useScenePreview } from "./use-scene-preview";
 import { destinationKey, displayRows, type DisplayRow } from "./display-status";
 import type { CuePreview } from "./use-scene-queue";
-import { recordShownCue, type QueueEntry } from "@/stores/scene-queue-store";
+import { recordShownCue } from "@/stores/scene-queue-store";
+import type { QueueEntry } from "./cue-list";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
@@ -167,7 +173,7 @@ function Output({
       routingFor.scene !== scene)
   )
     setRoutingFor(undefined);
-  const media = !!scene.tracks?.some((t) => !t.video?.hidden);
+  const media = hasSceneMedia(scene);
   const routing = approved?.source.scene ? approved.source.routing : undefined;
   const audition = useMemo(
     () => auditionScene(scene, routing),
@@ -221,11 +227,7 @@ function Output({
         setRoutingFor({
           scene,
           audience,
-          initial: previous ?? {
-            poster: false,
-            audioTarget: 0,
-            tracks: {},
-          },
+          initial: previous ?? defaultRoute(),
         });
       return;
     }

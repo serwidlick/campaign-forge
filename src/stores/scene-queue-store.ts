@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import type { QueueEntry } from "@/features/scenes/cue-list";
+import {
+  cueIndex,
+  cuePlace,
+  type CuePlace,
+  type QueueEntry,
+} from "@/features/scenes/cue-list";
 import type { Library } from "@/features/scenes/model";
 import {
   committedMediaId,
@@ -8,18 +13,12 @@ import {
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 import { useCampaignStore } from "./campaign-store";
 
-export type { QueueEntry };
 export type QueueLibrary = Pick<Library, "scenes" | "records">;
 
-// A scene may appear more than once, with different GM notes and beats.
-export function cuePlace({ playlistId, cue }: QueueEntry) {
-  return { playlistId, cueId: cue.id, sceneId: cue.sceneId };
-}
-type Place = ReturnType<typeof cuePlace>;
 // A playing scene can be outside the GM's selected playlist. In that
 // case open the saved document directly, without inventing a cue.
-export type EditorRequest = Place | { sceneId: string };
-type Shown = Place & {
+export type EditorRequest = CuePlace | { sceneId: string };
+type Shown = CuePlace & {
   epoch: string;
   pairingRevision?: number;
   playbackId?: string;
@@ -29,7 +28,7 @@ interface QueueState {
   inQueue: boolean;
   /** The chosen scene playlist, or "" for the library play order. */
   active: string;
-  privateCue?: Place;
+  privateCue?: CuePlace;
   shown: Partial<Record<number, Shown[]>>;
   /** Available only while the editor owns this library. */
   editor?: QueueLibrary & { thumbnailVersion: number };
@@ -130,12 +129,7 @@ export function shownPosition(
         other.sceneId === sceneId,
     )
   ) {
-    const index = queue.findIndex(
-      (e) =>
-        e.playlistId === place.playlistId &&
-        e.cue.id === place.cueId &&
-        e.cue.sceneId === sceneId,
-    );
+    const index = cueIndex(queue, place);
     if (index !== -1) return index;
   }
   return queue.findIndex((e) => !e.missing && e.cue.sceneId === sceneId);

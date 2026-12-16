@@ -116,8 +116,7 @@ export function committedMediaTargets(
       pending.some(
         (before) =>
           before.pendingPlayback?.id === proposal &&
-          screen.target === before.target &&
-          screen.pairingRevision === before.pairingRevision &&
+          samePairing(screen, before) &&
           screen.revision === before.revision + 1,
       ),
   );
@@ -242,12 +241,12 @@ export function lastLiveCopies(status: ScreenStatus) {
 
 export type ScreenReceipt = { epoch: string; targets: ScreenSummary[] };
 
+function samePairing(a: ScreenSummary, b: ScreenSummary) {
+  return a.target === b.target && a.pairingRevision === b.pairingRevision;
+}
+
 export function samePaint(a: ScreenSummary, b: ScreenSummary) {
-  return (
-    a.target === b.target &&
-    a.pairingRevision === b.pairingRevision &&
-    a.revision === b.revision
-  );
+  return samePairing(a, b) && a.revision === b.revision;
 }
 
 // The same unsaved layout can survive on a different TV after a group
@@ -280,8 +279,7 @@ export function sameDisplays(before: ScreenStatus, after: ScreenStatus) {
     previous.every((a) =>
       current.some(
         (b) =>
-          a.target === b.target &&
-          a.pairingRevision === b.pairingRevision &&
+          samePairing(a, b) &&
           a.dimensions?.[0] === b.dimensions?.[0] &&
           a.dimensions?.[1] === b.dimensions?.[1],
       ),

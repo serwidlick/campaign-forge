@@ -189,6 +189,9 @@ async function checkPrivatePlace({
   await current("3. Hill road");
   assert.ok(await button("Show next", panel).isDisabled());
   await close();
+  // Filtering out the middle cue must not renumber the repeated scene.
+  await page.getByLabel("Find cue").fill(" HILL ");
+  assert.equal(await queue.getByText("2. Last ferry").count(), 0);
   await button(/^1\. Hill road/, queue).click();
   await privateRow("1. Hill road");
   assert.match(await button(/^3\. Hill road/, queue).innerText(), /1, 2/);
@@ -261,6 +264,23 @@ async function checkPrivatePlace({
     ["preview", "show"],
   );
   assert.ok(!JSON.stringify(await sent()).includes("Final visit"));
+
+  // Keep the missing selection explicit in both views. Falling back to the
+  // first option here would make selecting Play order a no-op in the browser.
+  await button("Leave editor").click();
+  await page.evaluate(() => {
+    window.playlists.find((p) => p.id === "circle").archived = true;
+  });
+  await button("Return to editor").click();
+  await button("Use play order").waitFor();
+  const editorPlaylist = page.getByLabel("Playlist", { exact: true });
+  assert.equal(await editorPlaylist.inputValue(), "circle");
+  await now();
+  assert.equal(await playlist.inputValue(), "circle");
+  await close();
+  await editorPlaylist.selectOption("");
+  await privateRow("1. Hill road");
+  assert.equal((await sent()).length, 2);
   console.log(
     "Private and live positions survive navigation and repeated cues, including the compact queue",
   );

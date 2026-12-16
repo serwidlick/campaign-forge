@@ -4,6 +4,7 @@ import {
   catalog,
   describe,
   newScene,
+  samePicture,
   type Scene,
   type SceneItem,
 } from "@/features/scenes/model";
@@ -13,7 +14,7 @@ import { errorMessage, sceneCommand } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   destinationFor,
-  sameTargets,
+  matchesTargets,
   screenNames,
 } from "./now-playing-screens";
 import { liveRestriction } from "./screen-status";
@@ -26,15 +27,17 @@ export function movableMap(
   scene: Scene | undefined,
   sources: ReturnType<typeof catalog>,
 ) {
-  return scene?.items
-    .filter(
-      (i) =>
-        i.kind === "map" &&
-        !i.hidden &&
-        !i.locked &&
-        !describe(i, sources).warning,
+  if (!scene) return;
+  for (let index = scene.items.length - 1; index >= 0; index--) {
+    const item = scene.items[index]!;
+    if (
+      item.kind === "map" &&
+      !item.hidden &&
+      !item.locked &&
+      !describe(item, sources).warning
     )
-    .at(-1);
+      return item;
+  }
 }
 
 const withItem = (scene: Scene, item: SceneItem): Scene => ({
@@ -79,7 +82,8 @@ export function useLiveMap({
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string>();
   const start = useRef<Promise<boolean> | null>(null);
-  const pending = useRef<SceneItem | null>(null);
+  // Only the latest gesture can move the map, including after a slow link check.
+  const latest = useRef<SceneItem | null>(null);
   // A refusal holds for the rest of that drag or wheel turn.
   const refused = useRef(false);
   const lifetime = useRef<AbortController>(null);
@@ -107,7 +111,7 @@ export function useLiveMap({
     return () => {
       current.abort();
       start.current = null;
-      pending.current = null;
+      latest.current = null;
       setStarting(false);
       setMoving(false);
       setLocal(undefined);
@@ -121,7 +125,7 @@ export function useLiveMap({
 
   function refuse(reason: string) {
     refused.current = true;
-    pending.current = null;
+    latest.current = null;
     setProblem(reason);
     setLocal(undefined);
     setMoving(false);
@@ -137,6 +141,7 @@ export function useLiveMap({
       return refuse(
         "The screens are not confirmed. Check them before moving the map.",
       );
+    if (!base || !item) return refuse(changed);
     if (state.liveEdit)
       return refuse(
         "A screen is being edited live in Scenes. Stop live there first.",
@@ -153,13 +158,14 @@ export function useLiveMap({
     try {
       const live = await controller.startLive(
         seen,
+        // The dialog can still show the previous picture while its refresh
+        // loads. Never restore a layer another GM hid, locked or replaced.
         async () => (scene, receipt) =>
           !signal.aborted &&
-          scene.id === base?.id &&
-          sameTargets(
-            receipt.targets.map((s) => s.target),
-            targets,
-          ),
+          scene.id === base.id &&
+          samePicture(scene, base) &&
+          movableMap(scene, sources)?.id === item.id &&
+          matchesTargets(receipt.targets, targets),
         undefined,
         { target: destination, signal },
       );
@@ -169,9 +175,11 @@ export function useLiveMap({
       }
       if (!live) return refuse(changed);
       setOrigin(live);
-      const next = pending.current;
+      // Only carry over movement on the existing map. A link to another
+      // map must finish its own layer check before it can be sent.
+      const next = latest.current;
       setLocal(
-        next && live.items.some((i) => i.id === next.id)
+        next && next.id === item.id && next.sourceId === item.sourceId
           ? withItem(live, next)
           : live,
       );
@@ -196,7 +204,6 @@ export function useLiveMap({
   }
 
   function apply(from: Scene, next: SceneItem) {
-    pending.current = next;
     setLocal((current) => withItem(current ?? from, next));
   }
 
@@ -207,6 +214,7 @@ export function useLiveMap({
     if (foreign || offline || !scene || !item || next.id !== item.id) return;
     if (continuing && refused.current) return;
     refused.current = false;
+    latest.current = next;
     setProblem(undefined);
     if (next.sourceId === item.sourceId) {
       apply(scene, next);
@@ -215,8 +223,13 @@ export function useLiveMap({
     }
     // Following a link shows another map. The host checks that layer
     // first, inside the live session, as Scenes does before a live swap.
-    if (!(await ensure(signal)) || signal.aborted) return;
+    if (!(await ensure(signal)) || latest.current !== next) return;
     const own = ownSession(controller);
+    if (!own) return;
+    const current = () =>
+      !signal.aborted &&
+      latest.current === next &&
+      own === ownSession(controller);
     const { label, warning } = describe(next, sources);
     if (warning) return void setProblem(label + " · " + warning);
     try {
@@ -225,16 +238,16 @@ export function useLiveMap({
         campaignId,
         item: next,
       });
-      if (signal.aborted) return;
+      if (!current()) return;
       if (page.wholeBody !== false)
         return void setProblem(
           "The host could not check that map. Open it in Scenes to show it.",
         );
     } catch (err) {
-      if (signal.aborted) return;
+      if (!current()) return;
       return void setProblem(errorMessage(err));
     }
-    if (own && own === ownSession(controller)) apply(own, next);
+    apply(own, next);
   }
 
   const navigation = useSceneMap(

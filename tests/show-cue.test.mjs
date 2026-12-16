@@ -11,7 +11,11 @@ globalThis.HTMLElement = class {};
 
 // The two saves in a quick Show are asynchronous. The second one happens
 // after the preview's own checks, immediately before the host sees Show.
-async function presentation(t, duringSave) {
+async function presentation(
+  t,
+  duringSave,
+  { silentShow, wholeBody = false } = {},
+) {
   const scene = { id: "road", name: "Hill road", items: [{ kind: "text" }] };
   const session = { type: "session", id: "trip", beats: [{ id: "gate" }] };
   const playlist = {
@@ -27,6 +31,7 @@ async function presentation(t, duringSave) {
   };
   const input = { scenes: [scene], records: [playlist] };
   const commands = [];
+  const destinations = [];
   const screen = {
     target: 1,
     revision: 1,
@@ -36,8 +41,25 @@ async function presentation(t, duringSave) {
     sceneId: scene.id,
     playback: { id: "first", sceneId: scene.id, tracks: [] },
   };
-  const status = () =>
-    globalThis.structuredClone({ ...screen, epoch: "host", screens: [screen] });
+  const screens = [screen];
+  if (silentShow) {
+    screen.mediaShow = screen.playback.id;
+    screens.push({
+      ...screen,
+      target: 2,
+      playback: undefined,
+      mediaShow: silentShow,
+    });
+  }
+  const status = (target = 1) =>
+    structuredClone({
+      ...screen,
+      epoch: "host",
+      target,
+      groupRevision: screens.length,
+      revision: target === 0 ? screens.length : screen.revision,
+      screens,
+    });
   let usePlayback, useSceneTarget, useShowCue, controller, entry, live, cue;
   let saves = 0;
   await mount(
@@ -71,16 +93,24 @@ async function presentation(t, duringSave) {
       useCampaignStore.setState({ elements: [session] });
       entry = cueList(input.scenes, playlist, [session])[1];
       controller = createScreenController(
-        async ({ action }) => {
-          if (action === "preview" || action === "show") commands.push(action);
+        async ({ action, target }) => {
+          if (action === "preview" || action === "show") {
+            commands.push(action);
+            destinations.push(target);
+          }
           if (action === "preview")
-            return { ...status(), preview: { proof: "checked" } };
+            return {
+              ...status(target),
+              preview: { proof: "checked", wholeBody },
+            };
           if (action === "show")
-            screen.pendingPlayback = { id: "next", sceneId: scene.id };
-          return status();
+            for (const tv of screens)
+              if (!target || tv.target === target)
+                tv.pendingPlayback = { id: "next", sceneId: scene.id };
+          return status(target);
         },
         async () => {
-          if (++saves === 2) await duringSave({ useCampaignStore, playlist });
+          if (++saves === 2) await duringSave?.({ useCampaignStore, playlist });
           return true;
         },
       );
@@ -90,17 +120,47 @@ async function presentation(t, duringSave) {
   await act(() => cue.show(entry));
   return {
     commands,
+    destinations,
+    targets: () => cue.targets,
+    mixer: () => live.target?.group.map((s) => s.target),
     refusal: cue.refused,
     playing: () => live.state?.mix.id,
     silent: () => cue.silent,
     async finish(id) {
-      delete screen.pendingPlayback;
+      for (const tv of screens) {
+        if (!tv.pendingPlayback) continue;
+        delete tv.pendingPlayback;
+        tv.mediaShow = id;
+        tv.revision++;
+      }
       screen.playback = { ...screen.playback, id };
-      screen.revision++;
       await act(() => controller.poll());
     },
   };
 }
+
+test("a whole handout needs a private preview and explicit Show", async (t) => {
+  const result = await presentation(t, undefined, { wholeBody: true });
+  assert.deepEqual(result.commands, ["preview"]);
+  assert.match(result.refusal.reason, /handout/i);
+});
+
+test("Show keeps a silent TV in the audience without adding it to the mixer", async (t) => {
+  const result = await presentation(t, undefined, { silentShow: "first" });
+  assert.deepEqual(result.destinations, [0, 0]);
+  assert.deepEqual(result.targets(), [1, 2]);
+  assert.deepEqual(result.mixer(), [1]);
+  await result.finish("next");
+  assert.deepEqual(result.targets(), [1, 2]);
+  assert.deepEqual(result.mixer(), [1]);
+  assert.equal(result.playing(), "next");
+});
+
+test("the same scene shown separately on a silent TV stays independent", async (t) => {
+  const result = await presentation(t, undefined, { silentShow: "another" });
+  assert.deepEqual(result.destinations, [1, 1]);
+  assert.deepEqual(result.targets(), [1]);
+});
 
 test("deleting a playlist cue in the last save prevents dispatch", async (t) => {
   const result = await presentation(t, async ({ playlist }) => {

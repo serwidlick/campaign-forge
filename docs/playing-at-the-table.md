@@ -218,6 +218,8 @@ If the scene has a map, you can move it from the preview and the players' screen
 
 **Show next**, **Show previous** and **Show** on a row send the saved scene to the screens playing the current one. One click asks the host for a player-safe preview and presents it with its saved audio. Your private edits and the editor’s selected screens stay where you left them. For example, you can switch both TVs to the cellar while editing the inn with **Screen 1** selected. The editor’s **Blank 1** still clears only Screen 1.
 
+When two TVs share a presentation and only one plays the soundtrack, **Show next** switches both pictures and keeps the other TV silent. A TV showing the same scene independently stays on its own cue. If a handout would display its entire text, choose **Open in Scenes**, review the private preview and choose **Show**.
+
 If a playlist or linked beat changes while the preview loads, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and choose **Show** again.
 
 If a screen holds the last unsaved copy, check the screen names before choosing **Show anyway**. Changing the playing group cancels that choice. If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.

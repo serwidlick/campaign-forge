@@ -1,11 +1,13 @@
 import { ChevronDown, Pencil } from "lucide-react";
 import { useId, useRef, useState, type MouseEvent } from "react";
+import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
 import { SceneThumbnail } from "@/features/scenes/SceneThumbnail";
 import { useRevealRow } from "@/features/scenes/use-reveal-row";
-import type { QueueEntry } from "@/stores/scene-queue-store";
+import { cueUnchanged, type QueueEntry } from "@/features/scenes/cue-list";
 import { toolButton } from "./NowPlayingParts";
 import type { PlayOrder } from "./use-play-order";
-import { screenNames, type ShowCue } from "./use-show-cue";
+import { screenNames } from "./now-playing-screens";
+import type { ShowCue } from "./use-show-cue";
 
 type OrderControls = {
   order: PlayOrder;
@@ -37,15 +39,7 @@ const once = (event: MouseEvent) => event.detail < 2;
 export function CueWarning({ order, cue, disabled }: OrderControls) {
   if (!cue.refused) return null;
   const { entry, reason, confirm } = cue.refused;
-  const available = order.queue?.some(
-    (item) =>
-      !item.missing &&
-      item.playlistId === entry.playlistId &&
-      item.playlistRevision === entry.playlistRevision &&
-      item.cue.id === entry.cue.id &&
-      item.cue.sceneId === entry.cue.sceneId &&
-      item.scene?.revision === entry.scene?.revision,
-  );
+  const available = order.queue && cueUnchanged(order.queue, entry);
   if (confirm && !available) return null;
   return (
     <div
@@ -248,7 +242,7 @@ function OrderRow({
  * thumbnail and the live controls in sight while the list is closed. */
 export function PlayOrderRail(props: OrderControls) {
   const { order, cue, disabled } = props;
-  const { queue, position, playlists, active, missing } = order;
+  const { queue, position, active, missing } = order;
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const rows = useRef<HTMLOListElement>(null);
@@ -286,28 +280,16 @@ export function PlayOrderRail(props: OrderControls) {
           " min-h-0 flex-1 flex-col gap-2 @min-[58rem]/now:flex"
         }
       >
-        <select
-          aria-label="Scene playlist"
+        <PlaylistSelect
+          data={order}
+          label="Scene playlist"
           className="w-full min-w-0 shrink-0 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-ink-100"
           disabled={disabled}
-          value={active}
-          onChange={(event) => {
+          onChange={(id) => {
             cue.dismiss();
-            order.select(event.target.value);
+            order.select(id);
           }}
-        >
-          <option value="">Play order</option>
-          {missing && (
-            <option value={active} disabled>
-              Missing playlist
-            </option>
-          )}
-          {playlists.map((playlist) => (
-            <option key={playlist.id} value={playlist.id}>
-              {playlist.name}
-            </option>
-          ))}
-        </select>
+        />
         {!queue.length && (
           <p className="text-xs text-ink-400">
             {missing
