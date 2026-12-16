@@ -296,7 +296,7 @@ export function SceneMix({
           <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
             <button
               type="button"
-              className={toolButton}
+              className={toolButton + " min-w-28 justify-center"}
               onClick={() => send({ op: paused ? "play" : "pause" })}
             >
               {paused ? <Play size={14} /> : <Pause size={14} />}
@@ -399,7 +399,8 @@ function screenState(s: ScreenSummary): [keyof typeof tones, string] {
   if (s.playbackError) return ["error", "Playback error"];
   if (p?.status === "blocked") return ["error", "Sound blocked"];
   if (p?.interrupted) return ["error", "Interrupted"];
-  if (s.pendingPlayback) return ["waiting", "Switching"];
+  const pending = pendingCue(s);
+  if (pending) return ["waiting", pending];
   if (p?.status === "buffering") return ["waiting", "Buffering"];
   if (p?.stopped && p.hasAudio !== false) return ["idle", "Audio stopped"];
   if (p) return p.paused ? ["idle", "Paused"] : ["playing", "Playing"];
@@ -426,9 +427,9 @@ function ScreenRow({
   const warnings = [
     s.playbackError,
     s.playback?.status === "blocked" && "Choose Enable sound on this screen.",
-    pendingCue(s),
   ].filter(Boolean);
-  const sceneName = s.playback?.name || (s.presentationId && s.title);
+  const sceneName =
+    !s.pendingPlayback && (s.playback?.name || (s.presentationId && s.title));
   const text = label + (showScene && sceneName ? " · " + sceneName : "");
   return (
     <li className="grid grid-cols-[8px_minmax(0,1fr)_20px_4rem_2rem_22px] items-center gap-x-2">
@@ -558,13 +559,15 @@ export function ScreenList({ playback }: { playback: PlaybackSession }) {
       ) : (
         <p className="text-xs text-ink-300">No paired screens.</p>
       )}
-      {silent.length > 0 && (
-        <p className="text-xs text-ink-400">
-          {silent.length > 1 ? "Screens " : "Screen "}
-          {listed(silent.map((s) => String(s.target)))}{" "}
-          {silent.length > 1 ? "are" : "is"} playing the scene silently
-        </p>
-      )}
+      <p role="status" className="sr-only">
+        {silent.length > 0 && (
+          <>
+            {silent.length > 1 ? "Screens " : "Screen "}
+            {listed(silent.map((s) => String(s.target)))}{" "}
+            {silent.length > 1 ? "are" : "is"} playing the scene silently
+          </>
+        )}
+      </p>
     </section>
   );
 }

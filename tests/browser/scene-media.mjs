@@ -2422,11 +2422,28 @@ async function checkNowPlaying({ page, open, button }) {
   await button("Stop all audio", panel).click();
   await button("Resume audio", channels).waitFor();
   await toScene();
+  const volumeTrack = async () => {
+    const { x, width } = await live.boundingBox();
+    return { x, width };
+  };
+  const playingTrack = await volumeTrack();
   await button("Pause scene", panel).click();
   assert.equal((await command()).playback.op, "pause");
   assert.ok(await button(/The view/, panel).isDisabled());
+  await button("Play scene", panel).waitFor();
+  assert.deepEqual(
+    await volumeTrack(),
+    playingTrack,
+    "Pause keeps Live volume in place",
+  );
   await button("Play scene", panel).click();
   assert.equal((await command()).playback.op, "play");
+  await button("Pause scene", panel).waitFor();
+  assert.deepEqual(
+    await volumeTrack(),
+    playingTrack,
+    "Play keeps Live volume in place",
+  );
   await openChannels();
   await selection.selectOption({ label: "Screen 2" });
   assert.equal(await button("Resume audio", channels).count(), 0);
@@ -2606,19 +2623,31 @@ async function checkNowPlayingLayout({ page, open, button }) {
   assert.equal(await triggers(), before + 1);
   await button("Pause scene", panel).click();
   await toGroup("pause");
+  const level = panel.getByRole("slider", { name: "Screen 2 speaker level" });
+  const speakerBox = await level.boundingBox();
   await button("Mute Screen 2", panel).click();
   let speaker = await command();
   assert.equal(speaker.target, 2);
   assert.equal(speaker.playback.op, "calibrate");
   assert.equal(speaker.playback.muted, true);
   await panel.getByText("Screen 2 is playing the scene silently").waitFor();
-  await panel
-    .getByRole("slider", { name: "Screen 2 speaker level" })
-    .press("ArrowLeft");
+  assert.deepEqual(
+    await level.boundingBox(),
+    speakerBox,
+    "Mute keeps the speaker in place",
+  );
+  await level.press("ArrowLeft");
   speaker = await command();
   assert.equal(speaker.target, 2);
   assert.equal(speaker.playback.op, "calibrate");
   assert.equal(speaker.playback.value, 0.99);
+  await button("Unmute Screen 2", panel).click();
+  await button("Mute Screen 2", panel).waitFor();
+  assert.deepEqual(
+    await level.boundingBox(),
+    speakerBox,
+    "Unmute keeps the speaker in place",
+  );
   const more = button("More for Screen 2", panel);
   await more.click();
   const delay = panel.getByRole("slider", { name: "Screen 2 speaker delay" });
@@ -2835,9 +2864,23 @@ async function checkPlayOrder({ page, open, button }) {
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(await shows(), 2, "A double click shows once");
   // While a show is in flight nothing else can start one; Blank stays.
+  const hill = rail.getByRole("button", { name: /^1\. Hill road/ });
+  const queueLayout = () =>
+    Promise.all([
+      button("Show previous · Hill road", panel).boundingBox(),
+      panel.getByText("2 of 3", { exact: true }).boundingBox(),
+      next.boundingBox(),
+      hill.boundingBox(),
+    ]);
+  const idleLayout = await queueLayout();
   await page.evaluate(() => (window.holdPreview = true));
-  await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
+  await hill.click();
   await panel.getByRole("status").getByText("Showing Hill road…").waitFor();
+  assert.deepEqual(
+    await queueLayout(),
+    idleLayout,
+    "Sending keeps the queue controls in place",
+  );
   assert.ok(await button(/^Show previous/, panel).isDisabled());
   assert.ok(await button(/^Show next/, panel).isDisabled());
   assert.ok(

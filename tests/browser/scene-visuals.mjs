@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
 
+// Use the panel as the origin. On a phone, tapping a lower row can scroll
+// the dialog, but must never resize the trigger or move another row.
+async function cueLayout(panel, triggers) {
+  const visuals = panel.getByRole("region", { name: "Visual cues" });
+  const { x, y, width, height } = await visuals.boundingBox();
+  const rows = await Promise.all(
+    triggers.map(async (trigger) => {
+      const box = await trigger.boundingBox();
+      return { ...box, x: box.x - x, y: box.y - y };
+    }),
+  );
+  return { width, height, rows };
+}
+
 export async function checkSceneVisuals({ open, page, button, canvas }) {
   const panel = page.getByRole("dialog");
   const triggers = () =>
@@ -83,17 +97,26 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await open(1320, "visuals&linked");
   await button("Now playing").click();
   await panel.getByLabel("Include linked sounds").uncheck();
+  const cliffLayout = () =>
+    cueLayout(panel, [button("Watch the cliff", panel)]);
+  const idle = await cliffLayout();
   await page.evaluate(() => {
     window.holdVisualStatus = true;
   });
   await button("Watch the cliff", panel).click();
   await page.waitForFunction(() => !!window.finishVisualStatus);
+  assert.deepEqual(await cliffLayout(), idle, "Sending adds no status row");
   assert.ok(
     await button("Watch the cliff", panel).isDisabled(),
     "Wait for the new sequence before repeating a cue",
   );
   await page.evaluate(() => window.finishVisualStatus());
   await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  assert.deepEqual(
+    await cliffLayout(),
+    idle,
+    "The timer fits the original cue",
+  );
   assert.equal((await triggers()).at(-1).visualOnly, true);
   await panel.getByLabel("Include linked sounds").check();
   await panel.getByLabel("Visual destination").selectOption("2");
@@ -177,8 +200,10 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await button("Clear visual on Screen 2", panel).waitFor({ timeout: 1500 });
   await open(1320, "visuals&lateVisual");
   await button("Now playing").click();
+  const ready = await cliffLayout();
   await button("Watch the cliff", panel).click();
   await panel.getByText(/Waiting for Screen 2/).waitFor();
+  assert.deepEqual(await cliffLayout(), ready, "A slow screen adds no row");
   // Another GM replaces the first, already painted cue and the second
   // TV leaves the group before its own receipt can be delivered.
   await page.evaluate(() => {
@@ -295,6 +320,15 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     await button("Now playing").click();
     if (width === 390) await button(/Visuals · 4/, panel).tap();
     const controls = panel.getByRole("region", { name: "Visual cues" });
+    const layout = () =>
+      cueLayout(panel, [
+        button("Watch the cliff", controls),
+        button(/^Rainfall/, controls),
+        button("Sea fog", controls),
+        button("Lightning", controls),
+        controls.getByLabel("Visual destination"),
+      ]);
+    const idle = await layout();
     const keepFog = button("Keep Sea fog on", controls);
     const original = await keepFog.elementHandle();
     const top = await original.evaluate((node) => node.offsetTop);
@@ -315,6 +349,12 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     assert.ok(strike.weather && strike.weatherTimed);
     await button("Watch the cliff", panel).click();
     await button("Stop Lightning on Screen 1 and 2", controls).waitFor();
+    await button("Clear visual on Screen 1 and 2", controls).waitFor();
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Two held layers and two timers leave all visual controls in place",
+    );
     for (const name of [
       "Rainfall",
       "Sea fog",
@@ -333,6 +373,7 @@ async function checkWeather({ open, page, button, panel, triggers }) {
       await window.controller.poll();
     });
     assert.ok(await button("Lightning", controls).isDisabled());
+    assert.deepEqual(await layout(), idle, "A busy display adds no status row");
     await offFog.click();
     const clear = (await triggers()).at(-1);
     assert.equal(clear.action, "clearVisual");
@@ -356,6 +397,8 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     assert.equal(stopAll.action, "clearVisual");
     assert.equal(stopAll.cueId, undefined);
     await button("Clear visual on Screen 1 and 2", panel).click();
+    await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
+    assert.deepEqual(await layout(), idle, "Stopping effects keeps the layout");
     await panel.getByLabel("Visual destination").selectOption("2");
     await keepFog.click();
     await button("Turn off Sea fog on Screen 2", controls).waitFor();
