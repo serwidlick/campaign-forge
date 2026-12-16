@@ -190,8 +190,8 @@ function Radius({ cue, change, finish }: VisualFieldProps) {
       />
       <p className="text-ink-400">
         {visualPreset(cue.kind)?.family === "focus"
-          ? "Fixed to the picture. Moving the map clears the ring."
-          : "Each trigger finds the detail in the current map view."}
+          ? "The ring stays in the same spot on screen as you move the map."
+          : "The ring follows the detail while it’s in view."}
       </p>
     </>
   );

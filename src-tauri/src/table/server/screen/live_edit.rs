@@ -12,6 +12,35 @@ pub(super) enum LiveEligibility {
 }
 
 impl Picture {
+    // A camera gesture can cross several maps and finish with a full-size
+    // repaint of the same view. A source swap or layer edit is a new picture.
+    // Check the layout itself, independently of sampling and animation hints.
+    pub(super) fn camera_only(&self, next: &Self) -> bool {
+        let old = &self.scene;
+        let new = &next.scene;
+        if old.canvas != new.canvas || old.items.len() != new.items.len() {
+            return false;
+        }
+        let mut has_map = false;
+        for (before, after) in old.items.iter().zip(&new.items) {
+            let movable = before.kind == "map" && !before.hidden && !before.locked;
+            has_map |= movable;
+            if before == after {
+                continue;
+            }
+            if !movable {
+                return false;
+            }
+            let mut camera = before.clone();
+            camera.view.clone_from(&after.view);
+            camera.fit.clone_from(&after.fit);
+            if &camera != after {
+                return false;
+            }
+        }
+        has_map
+    }
+
     pub(super) fn live_eligibility(&self) -> LiveEligibility {
         if self.whole_body {
             LiveEligibility::WholeBody
@@ -36,7 +65,14 @@ impl Session {
         let confirmed = updating && self.source_confirmed;
         // A redraw changes the picture only. A new Show or Blank clears
         // playback explicitly, independently of picture revisions.
-        self.clear_picture();
+        let camera = self
+            .item
+            .as_ref()
+            .and_then(|old| old.picture.as_deref())
+            .zip(item.picture.as_deref())
+            .filter(|(old, next)| updating && old.camera_only(next))
+            .map(|(_, next)| &next.geometry);
+        self.reset_picture(camera);
         self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
@@ -245,6 +281,7 @@ impl ScreenHub {
         &self,
         sent: Status,
         owner: Option<&Controller>,
+        timer: Option<&pointer::CameraTimer>,
     ) -> Result<Status, String> {
         let target = sent.current.target;
         let slots: Vec<_> = sent
@@ -275,6 +312,8 @@ impl ScreenHub {
                         let (_, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
                         let mut status = displays.status(&self.epoch, target);
                         status.live_proof = Some(proof);
+                        status.tool_proof =
+                            timer.and_then(|t| self.confirm_timer(displays, &slots, owner, t));
                         return Ok(Some(status));
                     }
                     if updates.is_empty() {

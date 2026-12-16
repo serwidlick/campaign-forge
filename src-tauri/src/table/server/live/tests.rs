@@ -436,6 +436,10 @@ async fn scene_call(
         "table_screen" => screen::remote(s, &headers, who, call.args).await,
         "table_watch_screen" => screen::remote_watch(s, &headers, who, call.args).await,
         "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
+        // The joined GM builds the Now playing map controls from this catalogue.
+        "list_elements" => Ok(Json(json!(
+            s.app.state::<AppState>().list_elements().unwrap()
+        ))),
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,

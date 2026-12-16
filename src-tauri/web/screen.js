@@ -429,7 +429,17 @@ export function startScreen(window, send, onView) {
       }
       const isPicture =
         data.state === "present" && typeof data.frame === "string";
-      if (data.state !== "pointer")
+      const camera =
+        isPicture &&
+        data.keepVisuals === true &&
+        !background &&
+        display.image &&
+        ack != null &&
+        revision > ack;
+      if (camera) {
+        visuals.retain(data.visual);
+        marks.retainTimer(data.pointer, receivedAt);
+      } else if (data.state !== "pointer")
         visuals.receive(data.visual, receivedAt, isPicture && visible);
       // Stop before any replacement picture fetch or paint. A segment
       // download never blocks the next poll or extends this deadline.
@@ -487,6 +497,9 @@ export function startScreen(window, send, onView) {
       if (isPicture) {
         await renderPicture(data, started, attempt, metadata ? response : null);
         if (request !== attempt) return;
+        // Use the original clock sample even when decode and confirmation
+        // took most of the remaining lifetime of a newly delivered cue.
+        if (camera) visuals.receive(data.visual, receivedAt, true);
         marks.receive(data.pointer, receivedAt);
       } else render(data, started);
       acknowledgeAfterPaint(attempt, started, revision);

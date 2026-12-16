@@ -31,7 +31,7 @@ export function createDisplayMarks(
   const drawing = byId("drawing");
   const stroke = byId("stroke");
   const countdown = byId("countdown");
-  let pointerTimer, position, mark;
+  let pointerTimer, pointerUntil, position, mark;
   let pointerSeq = 0,
     previousId;
   const markLifetime = 2000;
@@ -113,7 +113,7 @@ export function createDisplayMarks(
 
   function placePointer() {
     if (!position || !pictureBounds()) return;
-    drawing.hidden = countdown.hidden = pointer.hidden = true;
+    drawing.hidden = pointer.hidden = true;
     if (mark?.kind === "timer") {
       countdown.textContent =
         Math.floor(mark.seconds / 60) +
@@ -122,6 +122,7 @@ export function createDisplayMarks(
       countdown.hidden = false;
       return;
     }
+    countdown.hidden = true;
     pointer.classList.toggle(
       "smooth",
       !mark && smooth.checked && !reduced?.matches,
@@ -165,14 +166,19 @@ export function createDisplayMarks(
       return hidePointer();
     const { seq, point } = sample;
     const lifetime = sample.remainingMs ?? (sample.mark ? NaN : markLifetime);
-    const elapsed = performance.now() - started;
-    const remaining = Math.min(markLifetime, lifetime) - elapsed;
+    const now = performance.now();
+    const elapsed = now - started;
+    let remaining = Math.min(markLifetime, lifetime) - elapsed;
     if (
       (seq === pointerSeq && sample.sampleId === previousId) ||
       (sample.sampleId && previousId === sample.sampleId)
     ) {
       pointerSeq = seq;
-      return placePointer();
+      if (mark?.kind !== "timer") return placePointer();
+      // A redraw can deliver this heartbeat again after a slow decode.
+      // Only a new sample can renew the timer's short display lease.
+      if (sample.mark?.kind !== "timer") return hidePointer();
+      remaining = Math.min(remaining, pointerUntil - now);
     }
     previousId = sample.sampleId;
     const previous = pointerSeq;
@@ -200,6 +206,7 @@ export function createDisplayMarks(
     }
     placePointer();
     window.clearTimeout(pointerTimer);
+    pointerUntil = now + remaining;
     pointerTimer = window.setTimeout(hidePointer, remaining);
   }
 
@@ -215,8 +222,19 @@ export function createDisplayMarks(
     get seq() {
       return pointerSeq;
     },
-    advance() {
-      if (mark) clear();
+    // Timers have no map coordinates. Carry a running timer while its
+    // approved camera frame loads, but apply a withdrawal straight away.
+    retainTimer(sample, started) {
+      if (mark?.kind !== "timer") return false;
+      if (sample?.mark?.kind !== "timer") {
+        clear();
+        return false;
+      }
+      receivePointer(sample, started);
+      return mark?.kind === "timer";
+    },
+    advance(camera) {
+      if (mark && !(camera && mark.kind === "timer")) clear();
     },
   };
 }
@@ -581,6 +599,7 @@ export function createDisplay(window, post, allowed, observer) {
     const old = visibleUrl;
     playback.paint(image);
     present(image, data.motion, previousRevision);
+    if (data.keepVisuals === true) visuals.project(data.visual);
     visibleUrl = pendingUrl;
     pendingUrl = undefined;
     if (old) URL.revokeObjectURL(old);
@@ -604,7 +623,7 @@ export function createDisplay(window, post, allowed, observer) {
       }
     }
 
-    marks.advance();
+    marks.advance(data.keepVisuals === true);
   }
 
   function resize() {

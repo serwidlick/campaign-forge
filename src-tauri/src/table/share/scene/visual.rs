@@ -183,26 +183,42 @@ fn features(
     let sources = Sources::read(state, None, &HashSet::from([id]))?;
     let picture = sources.picture(state, item, &mut Sha256::new(), &mut FrameReads::default())?;
     let pixels = picture.decode(&sources, state)?;
+    let result = visible_features(scene, index, &sources, &picture, &pixels, |_| true)?;
+    if state.version() != sources.epoch {
+        return Err(MISSING.into());
+    }
+    Ok(result)
+}
+
+// Use the same visibility and clipping rules for the editor, a trigger and
+// the new position of a running highlight on a camera frame.
+fn visible_features(
+    scene: &Scene,
+    index: usize,
+    sources: &Sources,
+    picture: &Picture,
+    pixels: &tiny_skia::Pixmap,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<Feature>, String> {
+    let item = &scene.items[index];
+    let id = item.source_id.as_deref().ok_or(MISSING)?;
     let duplicate = duplicate_ids(&sources.selected.get(id).ok_or(MISSING)?.meta.extra);
-    let annotations = picture.annotations?;
+    let annotations = picture.annotations.as_ref().map_err(Clone::clone)?;
     let mut result = Vec::new();
     for (kind, marks, name) in [
-        (Kind::Pin, annotations.pins, "Pin"),
-        (Kind::Route, annotations.routes, "Route"),
-        (Kind::Territory, annotations.territories, "Territory"),
+        (Kind::Pin, &annotations.pins, "Pin"),
+        (Kind::Route, &annotations.routes, "Route"),
+        (Kind::Territory, &annotations.territories, "Territory"),
     ] {
         let mut count = 0;
         for mark in marks {
-            let Some(key) = mark
-                .source
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| scenes::valid_visual_reference(id) && !duplicate.contains(*id))
-            else {
+            let Some(key) = mark.source.get("id").and_then(Value::as_str).filter(|id| {
+                include(id) && scenes::valid_visual_reference(id) && !duplicate.contains(*id)
+            }) else {
                 continue;
             };
             let Some((center, point)) =
-                raster::feature_anchor(scene.canvas, item, &pixels, kind, mark.points)
+                raster::feature_anchor(scene.canvas, item, pixels, kind, mark.points.clone())
             else {
                 continue;
             };
@@ -239,10 +255,49 @@ fn features(
             });
         }
     }
-    if state.version() != sources.epoch {
-        return Err(MISSING.into());
-    }
     Ok(result)
+}
+
+fn highlight(cue: &VisualCue, center: Point) -> Value {
+    json!({"kind":"focus","center":center,"radius":cue.radius,
+        "durationMs":cue.duration_ms,"color":cue.color})
+}
+
+impl Geometry {
+    // Resolve configured anchors during the existing render. This avoids a
+    // second source scan and also covers a cue triggered mid-render.
+    pub(super) fn record_highlights(
+        &mut self,
+        scene: &Scene,
+        index: usize,
+        sources: &Sources,
+        picture: &Picture,
+        pixels: &tiny_skia::Pixmap,
+    ) -> Result<(), String> {
+        let layer = &scene.items[index];
+        let cues = scene.visual_cues.iter().filter(|cue| {
+            cue.family() == Some(VisualFamily::Highlight)
+                && cue.layer_id.as_ref() == Some(&layer.id)
+                && cue.source_id == layer.source_id
+        });
+        if cues.clone().next().is_none() {
+            return Ok(());
+        }
+        let features = visible_features(scene, index, sources, picture, pixels, |id| {
+            cues.clone()
+                .any(|cue| cue.feature_id.as_deref() == Some(id))
+        })?;
+        for cue in cues {
+            if let Some(feature) = features
+                .iter()
+                .find(|f| cue.feature_id.as_ref() == Some(&f.id))
+            {
+                self.highlights
+                    .insert(cue.id.clone(), Arc::new(highlight(cue, feature.center)));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Only the GM gets labels and IDs. A trial or trigger resolves them afresh.
@@ -271,10 +326,7 @@ fn project(
             .into_iter()
             .find(|feature| feature.id == key)
             .ok_or(MISSING)?;
-        return Ok(
-            json!({"kind":"focus","center":feature.center,"radius":cue.radius,
-            "durationMs":cue.duration_ms,"color":cue.color}),
-        );
+        return Ok(highlight(cue, feature.center));
     }
     simple_visual(cue).ok_or_else(|| "Unknown visual preset.".into())
 }

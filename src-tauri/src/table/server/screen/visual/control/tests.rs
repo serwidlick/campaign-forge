@@ -291,6 +291,109 @@ fn legacy_gm_keeps_one_stop_control_and_cannot_clear_a_newer_stack() {
 }
 
 #[test]
+fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
+    let mut d = layered_displays();
+    let scene = &d.slots[0]
+        .item
+        .as_ref()
+        .unwrap()
+        .picture
+        .as_ref()
+        .unwrap()
+        .scene;
+    let map = |source: &str, x: f64| {
+        let mut item = picture_fixture();
+        let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+        picture.scene = scene.clone();
+        picture.scene.items.push(
+            serde_json::from_value(json!({
+                "id":"map", "kind":"map", "sourceId":source, "fit":"contain",
+                "rect":[0,0,1,1], "view":{"center":[x,0.5],"zoom":2}
+            }))
+            .unwrap(),
+        );
+        item
+    };
+    let first = map("bay", 0.5);
+    let next = map("bay", 0.6);
+    let other = map("island", 0.6);
+    d.slots[0].item = Some(first.clone());
+    d.slots[1].item = Some(first);
+    let mist = layer_command(&d, &[1], "mist");
+    let title = command(&d, &[1, 2]);
+    dispatch(&mut d, &mist).unwrap();
+    dispatch(&mut d, &title).unwrap();
+    let mut rain = layer_command(&d, &[1], "rain");
+    rain.visual.weather_timed = true;
+    dispatch(&mut d, &rain).unwrap();
+    // Screen 2 lost the predecessor before fetching the camera frame.
+    let lost = &mut d.slots[1];
+    lost.present(&next, true, Instant::now());
+    assert!(lost.visual.active.is_some());
+    lost.observe_visual(&Poll {
+        visual_seq: Some(1),
+        ..Default::default()
+    });
+    assert!(lost.visual.active.is_none());
+    let s = &mut d.slots[0];
+    let before = s.visual.monitor();
+    assert_eq!(before["weather"]["layers"].as_array().unwrap().len(), 2);
+    // The final full-resolution repaint can have exactly the same camera.
+    for _ in 0..2 {
+        s.present(&next, true, Instant::now());
+        assert_eq!(s.public_frame()["keepVisuals"], true);
+        let after = s.visual.monitor();
+        for key in ["seq", "startMs", "endMs", "cue", "weather"] {
+            assert_eq!(after[key], before[key], "{key}");
+        }
+        assert_eq!(
+            s.visual.last.as_ref().unwrap().request_id,
+            title.visual.request_id
+        );
+    }
+    s.visual.expire(before["endMs"].as_u64().unwrap() + 100);
+    assert!(s.visual.active.is_none());
+    assert_eq!(
+        s.visual.monitor()["weather"]["layers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    s.present(&other, true, Instant::now());
+    assert!(s.public_frame().get("keepVisuals").is_none());
+    assert!(!s.visual.weather.running());
+}
+
+#[test]
+fn offscreen_highlights_keep_their_deadline_without_exposing_old_coordinates() {
+    let mut visual = State::default();
+    let mut cue = title();
+    cue.kind = "highlight".into();
+    let ring = |x: f64| Arc::new(json!({"kind":"focus","center":[x,0.5]}));
+    visual.start(
+        cue.clone(),
+        "run".into(),
+        playback::clock(),
+        true,
+        Some(ring(0.5)),
+    );
+    let before = visual.monitor();
+    let mut geometry = share::scene::Geometry::default();
+    visual.move_camera(&geometry);
+    let hidden = visual.monitor();
+    assert_eq!(hidden["hiddenFocus"], true);
+    assert!(hidden.get("cue").is_none());
+    geometry.highlights.insert(cue.id, ring(0.75));
+    visual.move_camera(&geometry);
+    let after = visual.monitor();
+    assert_eq!(after["cue"]["center"], json!([0.75, 0.5]));
+    for key in ["seq", "startMs", "endMs"] {
+        assert_eq!(after[key], before[key]);
+    }
+}
+
+#[test]
 fn weather_keeps_unrelated_layers_and_receipts_when_replaced_or_stopped() {
     let mut d = layered_displays();
     let both = &[1, 2];

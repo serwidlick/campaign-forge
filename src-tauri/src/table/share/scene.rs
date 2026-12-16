@@ -677,6 +677,10 @@ fn resolve_sources(
                 .and_then(|picture| {
                     if let Some(t) = tile.as_mut() {
                         let source = picture.decode(&sources, state)?;
+                        if item.kind == "map" && item.annotations.any() {
+                            geometry
+                                .record_highlights(scene, index, &sources, &picture, &source)?;
+                        }
                         let annotations = picture.annotations?;
                         let plain_map =
                             item.kind == "map" && picture.mask.is_none() && annotations.is_empty();

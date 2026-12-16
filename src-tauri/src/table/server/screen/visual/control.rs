@@ -49,6 +49,17 @@ struct ActionPlan {
 }
 
 impl Displays {
+    pub(in super::super) fn splits_show(&self, index: usize) -> bool {
+        self.slots[index].item.as_ref().is_some_and(|current| {
+            self.slots.iter().enumerate().any(|(i, s)| {
+                i != index
+                    && s.item
+                        .as_ref()
+                        .is_some_and(|p| p.occurrence == current.occurrence)
+            })
+        })
+    }
+
     // A single-TV pan splits the edited TV out of a joint presentation.
     // Redrawing or editing the entire group keeps its original identity.
     pub(in super::super) fn live_occurrence(
@@ -57,11 +68,7 @@ impl Displays {
         target: usize,
     ) -> Result<String, String> {
         let current = &self.slots[index].item.as_ref().ok_or(STALE)?.occurrence;
-        if target != 0
-            && self.slots.iter().enumerate().any(|(i, s)| {
-                i != index && s.item.as_ref().is_some_and(|p| p.occurrence == *current)
-            })
-        {
+        if target != 0 && self.splits_show(index) {
             return Ok(Uuid::new_v4().to_string());
         }
         Ok(current.clone())

@@ -65,6 +65,7 @@ export function ScenePreview({
   targets?: number[];
 }) {
   const uncertain = useStore(controller.state, (s) => s.uncertain);
+  const updating = useStore(controller.state, (s) => s.busy === "updateLive");
   const offline = !!useContext(SceneScreens)?.offline || uncertain;
   const [paint, setPaint] = useState<Paint>();
   const modern = !!status.watchScreen;
@@ -90,21 +91,24 @@ export function ScenePreview({
     paint?.frame === output.frame &&
     paint.revision === output.revision &&
     paint.state === "ready";
-  const confirmed =
-    prepared &&
+  const sameShow =
     !offline &&
-    !output?.poster &&
-    screen.display === "showing" &&
-    screen.revision === output?.revision &&
     !screen.pendingPlayback &&
     (!modern ||
-      (reply?.confirmed &&
+      (!!reply &&
+        !!output?.frame &&
         reply.presentationId === screen.presentationId &&
         !reply.pending &&
         !reply.interrupted &&
         !reply.refreshing &&
         !reply.expired));
-  const tools = useMonitorTools(controller, screen, modern && !!confirmed);
+  const confirmed =
+    prepared &&
+    sameShow &&
+    !output?.poster &&
+    screen.display === "showing" &&
+    screen.revision === output?.revision &&
+    (!modern || !!reply?.confirmed);
 
   // Map movement retains its existing presentation audience. Selecting a
   // different TV to inspect never changes the command destination.
@@ -126,6 +130,28 @@ export function ScenePreview({
       ]),
     ),
   });
+  // The watch can run ahead of our map receipt or lag behind it. A video
+  // loop can also briefly buffer on an otherwise confirmed picture.
+  const painting =
+    modern &&
+    sameShow &&
+    !!output &&
+    !output.poster &&
+    paint?.state !== "unavailable" &&
+    ((map.active && (updating || output.revision <= screen.revision)) ||
+      (output.revision === screen.revision &&
+        !!reply?.confirmed &&
+        !!output.playback?.current &&
+        paint?.state === "loading"));
+  const tools = useMonitorTools(
+    controller,
+    screen,
+    modern && confirmed,
+    painting,
+  );
+  // Our camera receipt can beat the monitor stream. Leave the current
+  // countdown visible until its next frame arrives, with inputs disabled.
+  const hideStale = stale && !(map.active && tools.retainingTimer);
   const restriction =
     selected &&
     liveRestriction({
@@ -139,18 +165,7 @@ export function ScenePreview({
       : restriction;
   // A pan can span our own intermediate paints. A new gesture still needs a
   // matching layout, and any external change invalidates the live proof.
-  const continuing =
-    map.active &&
-    map.moving &&
-    !offline &&
-    !screen.pendingPlayback &&
-    (!modern ||
-      (!!reply &&
-        !reply.pending &&
-        !reply.refreshing &&
-        !reply.interrupted &&
-        reply.presentationId === screen.presentationId &&
-        !!output?.frame));
+  const continuing = map.active && map.moving && sameShow;
   const disabled =
     !!mapHint || tools.active || (!continuing && (!confirmed || !layout));
   const update = (next: Parameters<typeof map.change>[0], more?: boolean) => {
@@ -181,7 +196,7 @@ export function ScenePreview({
         data-paint={paint?.state}
       >
         {/* Keep the decoder through a redraw but hide a superseded frame. */}
-        <div className={stale ? "invisible" : undefined}>
+        <div className={hideStale ? "invisible" : undefined}>
           <PlayerDisplay
             output={output}
             dimensions={reply?.dimensions ?? screen.dimensions ?? [1920, 1080]}

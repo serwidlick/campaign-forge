@@ -219,6 +219,16 @@ impl State {
         self.last = None;
     }
 
+    pub(super) fn move_camera(&mut self, geometry: &share::scene::Geometry) {
+        // Offscreen details have no public coordinates. Keep the original
+        // activation and deadline in case the camera returns in time.
+        if let Some(active) = &mut self.active
+            && active.cue.family() == Some(scenes::VisualFamily::Highlight)
+        {
+            active.projected = geometry.highlights.get(&active.cue.id).cloned();
+        }
+    }
+
     pub(super) fn expire(&mut self, now: u64) {
         self.weather.expire(now);
         if self.active.as_ref().is_some_and(|a| now >= a.end) {
@@ -300,6 +310,8 @@ impl State {
             }
             if let Some(effect) = share::scene::visual::simple_visual(cue) {
                 packet["cue"] = effect;
+            } else if cue.family() == Some(scenes::VisualFamily::Highlight) {
+                packet["hiddenFocus"] = json!(true);
             }
         }
         packet
@@ -468,7 +480,9 @@ impl Session {
         if req.background
             || !self.visual.supported
             || lost_support
-            || (req.ack.is_none() && self.sent.is_some())
+            // A camera update resets sent before delivery. Losing the
+            // already confirmed predecessor still ends its effects.
+            || (req.ack.is_none() && (self.sent.is_some() || self.source_confirmed))
         {
             if self.visual.active.is_some()
                 || self.visual.pending.is_some()
