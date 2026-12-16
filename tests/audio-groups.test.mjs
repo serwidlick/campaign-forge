@@ -16,7 +16,7 @@ const {
 const {
   enableAudioGroups,
   addToGroup,
-  ambienceGroup,
+  addCueTrack,
   moveToGroup,
   moveGroupTrack,
   copyAudioGroup,
@@ -328,41 +328,88 @@ test("Track settings alone decide how any recording starts and pauses", () => {
   assert.deepEqual(mix.tracks[0].loopGapMs, [2000, 4000]);
 });
 
-test("built-in loops reuse Together, create it in one edit or respect a drop destination", () => {
+test("built-in recordings follow the chosen group without creating an ambience loop", () => {
   const music = newAudioGroup("playlist");
   const cues = newAudioGroup("cues");
   const original = { ...scene, version: 4, audioGroups: [music, cues] };
-  const rain = {
-    id: "rain",
-    kind: "ambience",
-    manual: false,
-    loop: true,
-    level: 0.8,
+  const take = {
+    clip: { id: "thunder", name: "Thunder" },
+    cut: { id: "storm" },
   };
-  const mix = { ...original, ...addToGroup(original, rain) };
-  const group = ambienceGroup(mix.audioGroups);
-  assert.equal(group.mode, "together");
-  assert.equal(group.name, "Ambience");
-  assert.equal(mix.tracks[0].groupId, group.id);
-  assert.ok(auditionMix(mix).tracks[0].loop);
-  const renamed = { ...original, audioGroups: [{ ...cues, name: "Ambience" }] };
-  assert.equal(addToGroup(renamed, rain).audioGroups[1].name, "Ambience (2)");
-  const storm = { ...rain, id: "thunder" };
-  const extra = newAudioGroup("together", "Storm");
-  const expanded = { ...mix, audioGroups: [music, group, extra, cues] };
-  const add = addToGroup(expanded, storm);
-  assert.equal(add.audioGroups, undefined);
-  assert.equal(add.tracks[1].groupId, extra.id);
-  const drop = { ...expanded, ...addToGroup(expanded, storm, cues.id) };
-  assert.equal(drop.tracks[1].groupId, cues.id);
-  assert.equal(auditionMix(drop, storm.id).tracks[0].loop, false);
-  assert.equal(trackStart(drop, drop.tracks[1]), "manual");
-  assert.deepEqual(addToGroup(original, storm, "missing"), {});
-  const full = {
-    ...original,
-    audioGroups: Array.from({ length: 16 }, () => newAudioGroup("cues")),
+  const target = lastAudioGroup(original);
+  const sound = newAudioTrack(take, target);
+  const added = addToGroup(original, sound, target.id);
+  assert.equal(added.audioGroups, undefined);
+  const mix = { ...original, ...added };
+  assert.equal(mix.tracks[0].groupId, cues.id);
+  assert.equal(mix.tracks[0].loop, false);
+  assert.equal(trackStart(mix, mix.tracks[0]), "manual");
+  assert.equal(auditionMix(mix).tracks.length, 0);
+  assert.equal(auditionMix(mix, sound.id).tracks[0].loop, false);
+  const together = newAudioGroup("together", "Storm");
+  const full = { ...original, audioGroups: [music, cues, together] };
+  const rain = newAudioTrack(take, together);
+  const looped = { ...full, ...addToGroup(full, rain, together.id) };
+  assert.ok(auditionMix(looped).tracks[0].loop);
+  assert.deepEqual(addToGroup(original, rain, "deleted"), {});
+  assert.deepEqual(addToGroup(original, rain, undefined), {});
+});
+
+test("a direct cue sound uses the starter groups, reuses a cue group or adds only a missing one", () => {
+  const take = {
+    clip: { id: "thunder", name: "Thunder" },
+    cut: { id: "storm" },
   };
-  assert.deepEqual(addToGroup(full, rain), {});
+  const { id, patch } = addCueTrack(scene, take);
+  const mix = { ...scene, ...patch };
+  assert.deepEqual(
+    mix.audioGroups.map((g) => g.mode),
+    ["playlist", "together", "cues"],
+  );
+  assert.equal(mix.tracks[0].id, id);
+  assert.equal(trackStart(mix, mix.tracks[0]), "manual");
+  assert.equal(auditionMix(mix, id).tracks[0].loop, false);
+  const again = addCueTrack(mix, take);
+  assert.equal(again.patch.audioGroups.length, 3);
+  assert.equal(again.patch.tracks[1].groupId, mix.tracks[0].groupId);
+  const existing = newAudioGroup("together", "Cues");
+  const missing = addCueTrack({ ...scene, audioGroups: [existing] }, take);
+  assert.equal(missing.patch.audioGroups[0], existing);
+  assert.equal(missing.patch.audioGroups[1].mode, "cues");
+  assert.equal(missing.patch.audioGroups[1].name, "Cues (2)");
+  assert.equal(
+    addCueTrack(
+      {
+        ...scene,
+        audioGroups: Array.from({ length: 16 }, () =>
+          newAudioGroup("playlist"),
+        ),
+      },
+      take,
+    ),
+    undefined,
+  );
+  assert.equal(
+    addCueTrack({ ...scene, tracks: Array(16).fill(song) }, take),
+    undefined,
+  );
+});
+
+test("linking a sound to a visual preserves legacy manual loops and playlist settings", () => {
+  const legacy = {
+    ...scene,
+    audioMode: "repeatPlaylist",
+    tracks: [song, { ...effect, loop: true }],
+  };
+  const take = { clip: { id: "rain", name: "Rain" }, cut: { id: "shower" } };
+  const { id, patch } = addCueTrack(legacy, take);
+  const mix = { ...legacy, ...patch };
+  assert.equal(mix.audioGroups, undefined);
+  assert.equal(mix.audioMode, legacy.audioMode);
+  assert.deepEqual(mix.tracks.slice(0, 2), legacy.tracks);
+  assert.ok(auditionMix(mix, effect.id).tracks[0].loop);
+  assert.equal(trackStart(mix, mix.tracks[2]), "manual");
+  assert.equal(auditionMix(mix, id).tracks[0].loop, false);
 });
 
 test("an ungrouped scene is shown grouped with stable IDs until the mix changes", () => {

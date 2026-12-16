@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 export async function checkSceneQueue({ page, open, button, canvas }) {
+  await checkBrowserLayout({ page, open, button });
   const queue = page.getByRole("group", { name: "Scene queue" });
   const dialog = page.getByRole("dialog");
   const destination = page.getByRole("combobox", { name: "Present to" });
@@ -13,7 +14,32 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
         ["preview", "show", "updateLive"].includes(c.action),
       ),
     );
-  await open(897, "media", 720);
+  await open(1280, "media");
+  await page.evaluate(() => {
+    window.previewFrame = {
+      title: "A letter",
+      text: "A private rehearsal. ".repeat(180),
+      wholeBody: false,
+      proof: "approved",
+    };
+  });
+  await button("More ways to preview").click();
+  await page.getByRole("menuitem", { name: "Preview as pages" }).click();
+  await dialog.getByRole("article", { name: "Public text" }).waitFor();
+  await dialog.getByText("Preview page layout").click();
+  const layout = dialog.frameLocator('iframe[title="Private page layout"]');
+  await layout.getByText(/^1 \/ [2-9]/).waitFor();
+  await button("Next page", dialog).click();
+  await layout.getByText(/^2 \/ [2-9]/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions.filter((c) => c.action === "page" || c.action === "show"),
+    ),
+    [],
+  );
+  await button("Previous page", dialog).click();
+  await layout.getByText(/^1 \/ [2-9]/).waitFor();
+  await open(897, "media&visuals&cueLibrary", 720);
   const before = await canvas.boundingBox();
   const sidebar = button("Queue");
   await sidebar.press("Enter");
@@ -31,6 +57,18 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   await button("Show on Screen 2", dialog).waitFor();
   assert.equal((await commands()).length, 1);
   assert.equal((await commands())[0].scene.id, "ferry");
+  const rehearsal = dialog.frameLocator('iframe[title^="Public frame"]');
+  await rehearsal.locator("#picture img").waitFor();
+  await button(/Arrival.*Try here/, dialog).click();
+  await rehearsal.locator('#visual [data-effect="edge"]').waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions.filter(
+        (c) => c.action === "triggerVisual" || c.action === "pointer",
+      ),
+    ),
+    [],
+  );
   await button("Back to scene", dialog).click();
   await button("The ferry", canvas).waitFor();
   assert.match(
@@ -171,4 +209,86 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   console.log(
     "Private queue previews follow the current draft and original destination, with explicit Show",
   );
+}
+
+async function checkBrowserLayout({ page, open, button }) {
+  const queue = page.getByRole("group", { name: "Scene queue" });
+  const layout = (...nodes) =>
+    Promise.all(nodes.map((node) => node.boundingBox()));
+  for (const width of [897, 1280]) {
+    await open(width, "media");
+    const sources = page.getByText("Campaign sources");
+    await sources.click();
+    const search = page.getByLabel("Search campaign sources");
+    await button("The coast").waitFor();
+    const start = await search.boundingBox();
+    await search.fill("nothing matches");
+    assert.deepEqual(
+      await search.boundingBox(),
+      start,
+      "Filtering sources at " + width,
+    );
+    await sources.click();
+    const library = () =>
+      layout(
+        button(/^Hill road/),
+        button(/^Last ferry/),
+        button("Favourite Last ferry"),
+      );
+    const before = await library();
+    await page.evaluate(async () => {
+      for (const target of [1, 2])
+        window.changeVisualSeat(target, {
+          sceneId: "ferry",
+          title: "Last ferry",
+        });
+      await window.controller.poll();
+    });
+    await button(/^Last ferry.*Screen 1/).waitFor();
+    assert.deepEqual(
+      await library(),
+      before,
+      "Library screen indicators at " + width,
+    );
+
+    await button("Queue").click();
+    const cue = button(/^2\. Last ferry/, queue);
+    const cues = () =>
+      layout(
+        queue,
+        button(/^1\. Hill road/, queue),
+        cue,
+        button(/^Preview cue 2/, queue),
+      );
+    const initial = await cues();
+    await cue.click();
+    await cue.getByText("Editing privately").waitFor();
+    assert.deepEqual(
+      await cues(),
+      initial,
+      "Changing the active cue at " + width,
+    );
+    await page.evaluate(async () => {
+      window.changeVisualSeat(1, {
+        display: "sending",
+        title: "Hill road",
+        lastPaint: {
+          sceneId: "ferry",
+          title: "Last ferry",
+          revision: 3,
+          variant: false,
+        },
+      });
+      await window.controller.poll();
+    });
+    await page
+      .getByRole("region", { name: "Queue" })
+      .getByText("Sending Hill road")
+      .waitFor();
+    assert.deepEqual(
+      await cues(),
+      initial,
+      "A pending screen update at " + width,
+    );
+  }
 }

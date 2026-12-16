@@ -1,5 +1,91 @@
 use super::*;
 
+#[test]
+fn shared_display_fixture_matches_public_output_before_and_after_delivery() {
+    // The same fixture drives the browser, installed TV and GM mounts.
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/display-output.json"
+    ))
+    .unwrap();
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    tv.phase = Phase::Connected;
+    tv.token = Some("receiver".into());
+    tv.revision = 3;
+    tv.present(
+        &Presentation {
+            occurrence: "private".into(),
+            card_approvals: Default::default(),
+            picture: None,
+            source: None,
+            fingerprint: "private".into(),
+            owner: None,
+            title: "At the quay".into(),
+            text: "Three bells at dusk.".into(),
+        },
+        false,
+        now,
+    );
+    assert_eq!(tv.public_frame(), expected);
+    assert!(tv.lease.is_none() && tv.sent.is_none() && tv.ack.is_none());
+    assert_eq!(tv.frame("receiver", Some(4), now, now).unwrap(), expected);
+    assert_eq!(tv.public_frame(), expected);
+    assert_eq!(tv.lease, Some(now + LEASE));
+    assert_eq!(tv.sent, Some(4));
+    assert!(tv.ack.is_none());
+}
+
+#[test]
+fn observing_output_never_extends_a_receiver_lease() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    state
+        .create_campaign(folder.path().to_str().unwrap().into(), "A".into(), None)
+        .unwrap();
+    let hub = ScreenHub::new(&state).unwrap();
+    let status = hub
+        .change(|screens, now| {
+            let tv = &mut screens.slots[0];
+            *tv = sound_screen(now, false);
+            Ok(json!(tv.summary(1)))
+        })
+        .unwrap();
+    let watch = |input| {
+        let input = serde_json::from_value(input).unwrap();
+        hub.snapshot(&state, None, &input, Duration::ZERO).unwrap()
+    };
+    let input = json!({"epoch":hub.epoch,"target":1,"pairingRevision":status["pairingRevision"]});
+    let mut message = json!({"action":"preview","epoch":hub.epoch,"revision":status["revision"],"message":"Three bells."});
+    let send = |message| {
+        let cmd = serde_json::from_value(message).unwrap();
+        hub.command(&state, None, cmd, Instant::now()).unwrap()
+    };
+    let preview = send(message.clone()).preview.unwrap();
+    message["proof"] = json!(preview.proof);
+    message["action"] = json!("show");
+    let status = send(message);
+    let issued = hub
+        .change(|screens, now| {
+            let tv = &mut screens.slots[0];
+            tv.frame("tv", Some(status.current.revision), now, now)?;
+            Ok((tv.lease, tv.last_seen, tv.sent, tv.ack))
+        })
+        .unwrap();
+    let before = watch(input.clone());
+    assert_eq!(before["output"]["text"], "Three bells.");
+    hub.change(|screens, now| {
+        let tv = &mut screens.slots[0];
+        assert_eq!((tv.lease, tv.last_seen, tv.sent, tv.ack), issued);
+        tv.lease = Some(now);
+        Ok(())
+    })
+    .unwrap();
+    let after = watch(input);
+    assert_eq!(after["output"]["state"], "blank");
+    assert!(after["version"].as_u64() > before["version"].as_u64());
+    assert_eq!(after["expired"], true);
+}
+
 fn sound_screen(now: Instant, supported: bool) -> Session {
     let mut tv = Session::new(now);
     tv.phase = Phase::Pending;
@@ -396,7 +482,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
     };
-    let waiting = hub.confirm_update(sent, None);
+    let waiting = hub.confirm_update(sent, None, None);
     tokio::pin!(waiting);
     assert!(futures_util::poll!(&mut waiting).is_pending());
 

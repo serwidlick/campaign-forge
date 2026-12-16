@@ -19,6 +19,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import type { ScreenAction } from "../../src-tauri/web/screen.js";
+import type { WatchRequest, WatchReply, WatchAsset } from "./screen-watch";
 import type { Cut } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
@@ -184,10 +185,13 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 7,
+  sceneVersion: 11,
+  effectLibrary: true,
+  recipeLevel: 3,
   visualCuesV1: true,
   visualCuesV2: true,
   visualCuesV3: true,
+  visualCuesV4: true,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,
@@ -684,6 +688,26 @@ export const table = {
     return call<ScreenStatus>("table_screen", {
       input: { ...input, ...sceneCapabilities },
     });
+  },
+  watchScreen(input: WatchRequest, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const request = {
+      input: { ...input, recipeLevel: sceneCapabilities.recipeLevel },
+    };
+    return inTauri
+      ? call<WatchReply>("table_watch_screen", request)
+      : web.gmCall<WatchReply>("table_watch_screen", request, signal);
+  },
+  async watchAsset(input: WatchAsset, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const bytes = inTauri
+      ? await invoke<ArrayBuffer | number[]>("table_watch_asset", {
+          input,
+          remote: remoteGm,
+        })
+      : await web.gmScreenAsset(input, signal);
+    signal.throwIfAborted();
+    return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
   },
   /** The installed display talks only to the host's screen endpoints. */
   screenRequest(

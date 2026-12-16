@@ -89,7 +89,11 @@ async function checkSustainedWeather([left, right], action, weather, title) {
           (layer) => layer !== window.heldRain && !layer.textContent,
         );
         window.heldFog = fog;
-        const animations = fog.getAnimations({ subtree: true });
+        // Fog draws its own frames. Without WebGL it is two CSS animations.
+        const canvas = fog.querySelector("canvas");
+        const moving = canvas
+          ? canvas.dataset.moving === "true"
+          : fog.getAnimations({ subtree: true }).length >= 2;
         const reduced = window.matchMedia(
           "(prefers-reduced-motion: reduce)",
         ).matches;
@@ -97,7 +101,7 @@ async function checkSustainedWeather([left, right], action, weather, title) {
           root.children.length === 3 &&
           window.heldRain.isConnected &&
           root.lastChild.textContent &&
-          (reduced ? !animations.length : animations.length >= 2)
+          moving === !reduced
         );
       }),
     );
@@ -105,9 +109,16 @@ async function checkSustainedWeather([left, right], action, weather, title) {
   await action(weather[2].id, [1, 2], { ...hold, weatherTimed: true });
   for (const page of [left, right]) {
     assert.equal(await page.locator("#visual > span").count(), 4);
+    const strike = await page.evaluate(() => {
+      const [layer] = document.querySelector("#visual").children;
+      const canvas = layer.querySelector("canvas");
+      return canvas
+        ? canvas.dataset.moving === "true"
+        : !!layer.querySelector("[data-weather-flash]");
+    });
     assert.equal(
-      await page.locator("#visual [data-weather-flash]").count(),
-      page === left ? 1 : 0,
+      strike,
+      page === left,
       "Only the display with motion enabled should flash",
     );
     assert.equal(await page.locator("#visual").textContent(), title.text);
@@ -145,6 +156,48 @@ async function checkSustainedWeather([left, right], action, weather, title) {
   await action(undefined, [1]);
   for (const page of [left, right])
     await page.locator("#visual > span").waitFor({ state: "detached" });
+}
+
+function atmosphereCues() {
+  const particle = () => ({
+    id: randomUUID(),
+    renderer: "particles",
+    shape: "glow",
+    motion: "rise",
+    drift: 15,
+    speed: 25,
+    size: 35,
+    density: 60,
+  });
+  const base = { kind: "atmosphere", durationMs: 12000, strength: 68 };
+  return [
+    {
+      ...base,
+      id: randomUUID(),
+      name: "Lantern ash",
+      color: "#ffb34f",
+      recipe: { version: 1, layers: [particle()] },
+    },
+    {
+      ...base,
+      id: randomUUID(),
+      name: "Haunted forest",
+      color: "#a5ffa4",
+      recipe: {
+        version: 2,
+        layers: [
+          { id: randomUUID(), renderer: "mist", opacity: 38, color: "#92b2ab" },
+          particle(),
+          {
+            id: randomUUID(),
+            renderer: "vignette",
+            opacity: 70,
+            color: "#061325",
+          },
+        ],
+      },
+    },
+  ];
 }
 
 function weatherCues() {
@@ -198,13 +251,26 @@ async function measureWeather(pages, action, weather) {
     const { sentAt, current } = await action(cue.id, [1, 2], timed);
     starts.push(sentAt);
     for (const screen of current)
-      assert.equal(screen.weatherCues.length, Math.min(i + 1, weather.length));
+      assert.equal(
+        screen.weatherCues.length,
+        new Set(weather.slice(0, i + 1).map((c) => c.kind)).size,
+      );
     if (i < weather.length) {
       const effects = await onScreens(pages, () => {
-        const effect = document.querySelector("#visual > span > span");
+        const first = document.querySelector("#visual > span");
+        const effect =
+          first.dataset.effect === "atmosphere"
+            ? first
+            : first.querySelector("span");
+        // Water draws its own frames. Without WebGL it is a CSS animation.
+        const water = effect.querySelector("canvas");
         return {
-          visible: window.getComputedStyle(effect).backgroundImage !== "none",
-          animated: effect.getAnimations().length > 0,
+          visible:
+            water?.width > 0 ||
+            window.getComputedStyle(effect).backgroundImage !== "none",
+          animated: water
+            ? water.dataset.moving === "true"
+            : effect.getAnimations().length > 0,
           reduced: window.matchMedia("(prefers-reduced-motion: reduce)")
             .matches,
         };
@@ -233,7 +299,9 @@ async function measureWeather(pages, action, weather) {
       values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1],
     );
   console.log(
-    "Two loopback TVs · 30 weather cues · estimated p95 dispatch to paint " +
+    "Two loopback TVs · 30 " +
+      (weather[0].recipe ? "atmosphere" : "weather") +
+      " cues · estimated p95 dispatch to paint " +
       p95(delays) +
       " ms, paired skew " +
       p95(skews) +
@@ -275,6 +343,7 @@ export async function checkVisualCues(left, right, scene, client) {
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#9ac5df";
     ctx.fillRect(0, 0, 160, 80);
+    ctx.clearRect(65, 30, 30, 20);
     return canvas.toDataURL().split(",")[1];
   });
   const { id, revision } = await gm("scene_command", {
@@ -296,8 +365,22 @@ export async function checkVisualCues(left, right, scene, client) {
     sourceId: id,
     placement: "right",
   };
-  const visualCues = [ring, title, ...weather, card];
-  const layout = { ...scene, version: 7, visualCues };
+  const recipes = atmosphereCues();
+  const art = {
+    ...recipes[0],
+    id: randomUUID(),
+    sourceId: id,
+    name: "Sea glass",
+    recipe: {
+      version: 3,
+      layers: [
+        { id: randomUUID(), renderer: "artwork", opacity: 55 },
+        ...recipes[0].recipe.layers,
+      ],
+    },
+  };
+  const visualCues = [ring, title, ...weather, card, ...recipes, art];
+  const layout = { ...scene, version: 11, visualCues };
   async function show(target) {
     const approved = await send("preview", target, { scene: layout });
     await send(
@@ -408,6 +491,37 @@ export async function checkVisualCues(left, right, scene, client) {
   await action();
   for (const page of screens)
     await page.locator("#visual > span").waitFor({ state: "detached" });
+  assert.ok(one.recipeLevel >= 3 && two.recipeLevel >= 3);
+  await measureWeather(screens, action, recipes);
+  const held = { weather: true, visualOnly: true };
+  await action(weather[0].id, [1, 2], held);
+  await action(art.id, [1, 2], held);
+  await action(title.id);
+  for (const page of screens) {
+    const canvas = page.locator('#visual [data-effect="atmosphere"] canvas');
+    const pixels = await canvas.evaluate((c) => {
+      const ctx = c.getContext("2d");
+      return {
+        size: c.width * c.height,
+        alpha: ctx.getImageData(c.width / 2, c.height / 2 - c.width / 6, 1, 1)
+          .data[3],
+      };
+    });
+    assert.ok(pixels.size > 0 && pixels.size <= 360000 && pixels.alpha > 0);
+  }
+  await action(recipes[1].id, [1, 2], held);
+  await action(undefined, [1, 2], { ...held, stop: recipes[1].id });
+  for (const page of screens) {
+    await page
+      .locator('#visual [data-effect="atmosphere"]')
+      .waitFor({ state: "detached" });
+    assert.equal(await page.locator('#visual [data-effect="rain"]').count(), 1);
+    assert.equal(await page.locator("#visual").textContent(), title.text);
+  }
+  await action(undefined, [1, 2], held);
+  await action();
+  for (const page of screens)
+    await page.locator("#visual > span").waitFor({ state: "detached" });
   await measureWeather(screens, action, weather);
   await checkSustainedWeather(screens, action, weather, title);
   assert.deepEqual(await pictures(), before);
@@ -483,13 +597,139 @@ async function mediaUnderWeather(pages, action, weather) {
   }
 }
 
-export async function checkLinkedVisuals(pages, scene, client) {
-  const { gm, send, receipt, status } = client;
+// A single-screen timer must remain visible throughout a group redraw.
+// Checking only after updateLive would miss a gap while the GM renews it.
+async function watchMapTimer(page, displays) {
+  const tools = page.getByLabel("Live table tools");
+  await tools.getByRole("button", { name: "Timer", exact: true }).click();
+  await page.getByRole("button", { name: "30 sec" }).click();
+  const timers = displays.map((display) => display.locator("#countdown"));
+  await Promise.all(
+    timers.map(async (timer, index) => {
+      const expected = index !== 1; // Screen 1, Screen 2, preview of Screen 1.
+      await timer.waitFor({ state: expected ? "visible" : "hidden" });
+      await timer.evaluate((node, expected) => {
+        let frames = 0,
+          missed = 0,
+          request;
+        const visible = (element) =>
+          element.checkVisibility({ visibilityProperty: true });
+        const sample = () => {
+          frames++;
+          const showing =
+            visible(node) &&
+            (!window.frameElement || visible(window.frameElement));
+          if (showing !== expected || (expected && !node.textContent)) missed++;
+          request = requestAnimationFrame(sample);
+        };
+        request = requestAnimationFrame(sample);
+        window.finishMapTimer = () => {
+          cancelAnimationFrame(request);
+          return { frames, missed };
+        };
+      }, expected);
+    }),
+  );
+  return async () => {
+    for (const [i, timer] of timers.entries()) {
+      const { frames, missed } = await timer.evaluate(() =>
+        window.finishMapTimer(),
+      );
+      const name = ["Screen 1", "Screen 2", "GM preview"][i];
+      assert.ok(frames > 0, `Expected sampled frames on ${name}`);
+      assert.equal(
+        missed,
+        0,
+        `Incorrect timer visibility on ${name} during drag or zoom`,
+      );
+    }
+    await tools.getByRole("button", { name: "Stop timer" }).click();
+    await Promise.all(
+      timers.map((timer) => timer.waitFor({ state: "hidden" })),
+    );
+  };
+}
+
+// Keep the actual layers and decoders. Replaying the same cue after the
+// camera moves would look correct in a screenshot but restart its effects.
+async function checkCuesWhileMoving(pages, monitor, action, bell) {
+  const { page, frame } = monitor;
+  await monitor.open();
+  const displays = [...pages, frame];
+  const stopTimer = await watchMapTimer(page, displays);
+  const { current } = await action(bell.id, [1, 2], { visualOnly: true });
+  const layers = await Promise.all(
+    displays.flatMap((display) =>
+      ["waves", "edge"].map((kind) =>
+        display.locator(`#visual [data-effect="${kind}"]`).elementHandle(),
+      ),
+    ),
+  );
+  const counts = await onScreens(pages, () => {
+    const count = window.sounds.size;
+    const voices = [...window.sounds].filter((el) => el.src && !el.paused);
+    const start = voices.map((el) => el.currentTime);
+    window.sameSounds = () =>
+      window.sounds.size === count &&
+      voices.every((el, i) => !el.paused && el.currentTime > start[i]);
+    return voices.length;
+  });
+  assert.deepEqual(counts, [2, 0]);
+  const after = await monitor.moveMap(pages);
+  await stopTimer();
+  for (const [index, before] of current.entries()) {
+    const screen = after[index];
+    assert.equal(screen.presentationId, before.presentationId);
+    assert.equal(screen.visualSeq, before.visualSeq);
+    assert.equal(screen.weatherSeq, before.weatherSeq);
+    assert.equal(screen.playback.seq, before.playback.seq);
+    assert.equal(screen.visualCue?.requestId, before.visualCue.requestId);
+    assert.ok(screen.visualCue.painted);
+    assert.ok(screen.visualCue.remainingMs < before.visualCue.remainingMs);
+    assert.deepEqual(screen.weatherCues, before.weatherCues);
+  }
+  for (const layer of layers)
+    assert.ok(
+      await layer.isVisible(),
+      "Original layer still visible after camera move",
+    );
+  assert.deepEqual(
+    await onScreens(pages, () => window.sameSounds()),
+    [true, true],
+    "Only the original linked sound and soundtrack kept advancing",
+  );
+  await page
+    .getByRole("button", { name: "Clear visual on Screen 1 and 2" })
+    .click();
+  for (const display of displays) {
+    await display
+      .locator('#visual [data-effect="edge"]')
+      .waitFor({ state: "detached" });
+    assert.equal(
+      await display.locator('#visual [data-effect="waves"]').count(),
+      1,
+    );
+  }
+  await page
+    .getByRole("button", { name: "Turn off Surf on Screen 1 and 2" })
+    .click();
+  for (const display of displays)
+    await display.locator("#visual > span").waitFor({ state: "detached" });
+  await page.close();
+  console.log(
+    "Now playing kept the timed bell, held waves, linked sound and Screen 1 countdown through a drag and zoom.",
+  );
+}
+
+export async function checkLinkedVisuals(pages, scene, client, recording) {
+  const { gm, send, receipt, status, control } = client;
   const [speaker, silent] = pages;
   const action = visualControls(client);
   const sound = {
     ...scene.tracks[0],
-    name: "Bell sound",
+    name: recording.name,
+    clipId: recording.id,
+    cutId: recording.cuts[0].id,
     kind: "effect",
     video: null,
     id: randomUUID(),
@@ -505,18 +745,20 @@ export async function checkLinkedVisuals(pages, scene, client) {
     trackId: sound.id,
   };
   const weather = weatherCues();
+  const recipes = atmosphereCues();
   const thunder = weather.find((cue) => cue.kind === "thunder");
   thunder.trackId = sound.id;
+  const waves = { ...thunder, id: randomUUID(), name: "Surf", kind: "waves" };
   const saved = await gm("scene_command", {
     action: "save",
     scene: {
       ...scene,
-      version: 7,
+      version: 10,
       id: "",
       revision: null,
       name: "Signal",
       tracks: [...scene.tracks, sound],
-      visualCues: [bell, ...weather],
+      visualCues: [bell, ...weather, waves, ...recipes],
     },
   });
   const payload = { scene: saved, routing: { audioTarget: 1 } };
@@ -541,6 +783,7 @@ export async function checkLinkedVisuals(pages, scene, client) {
       (el) => el.src && !el.paused && el.currentTime > 0.2,
     ),
   );
+  await mediaUnderWeather(pages, action, recipes);
   await mediaUnderWeather(pages, action, weather);
   await assert.rejects(action(bell.id, [2]), /triggerVisual failed/);
   await action(bell.id, [2], { visualOnly: true });
@@ -550,13 +793,20 @@ export async function checkLinkedVisuals(pages, scene, client) {
     (await status(0)).screens.map((s) => s.playback.seq),
     before,
   );
+  const hasSounds = (expected) =>
+    [...window.sounds].filter(
+      (el) => el.src && !el.paused && el.currentTime > 0.2,
+    ).length === expected;
   const { dispatch } = await action(bell.id);
   const retry = await dispatch();
   assert.deepEqual(
     retry.screens.map((s) => s.playback.seq),
     [before[0] + 1, before[1]],
   );
+  await speaker.waitForFunction(hasSounds, 2);
+  assert.ok(await silent.evaluate(hasSounds, 0));
   await action();
+  await speaker.waitForFunction(hasSounds, 1);
   for (const page of pages) {
     await page.locator("#visual > span").waitFor({ state: "detached" });
     assert.ok(
@@ -567,27 +817,65 @@ export async function checkLinkedVisuals(pages, scene, client) {
       ),
     );
   }
-  const hasSounds = (expected) =>
-    [...window.sounds].filter(
-      (el) => el.src && !el.paused && el.currentTime > 0.2,
-    ).length === expected;
+  // Held weather starts the same one-shot, which ends on explicit Stop.
+  await action(waves.id, [1, 2], { weather: true });
   await speaker.waitForFunction(hasSounds, 2);
   assert.ok(await silent.evaluate(hasSounds, 0));
-  // Timed thunder may play its sound once. Keeping it on must stay silent.
-  await action(thunder.id, [1, 2], { weather: true });
-  assert.deepEqual(
-    (await status(0)).screens.map((s) => s.playback.seq),
-    [before[0] + 1, before[1]],
-  );
+  for (const page of pages) {
+    // The current receiver uses WebGL for waves, with three animated SVG
+    // sloshes of water on devices without a working WebGL context.
+    const water = page.locator("#visual canvas");
+    let moving;
+    if (await water.count()) {
+      assert.equal(await water.count(), 1);
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector("#visual canvas");
+        return canvas?.width > 0 && canvas.height > 0;
+      });
+      moving = (await water.getAttribute("data-moving")) === "true";
+    } else {
+      const sloshes = page.locator("#visual svg");
+      assert.equal(await sloshes.count(), 3);
+      moving = await sloshes
+        .first()
+        .evaluate((slosh) => slosh.getAnimations().length > 0);
+    }
+    assert.equal(
+      moving,
+      await page.evaluate(
+        () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    );
+  }
+  await checkCuesWhileMoving(pages, client.monitor, action, bell);
+  await speaker.waitForFunction(hasSounds, 1);
+  assert.ok(await silent.evaluate(hasSounds, 0));
+  // The timed layer ends the 31-second recording after 1.8 seconds.
+  const previous = (await status(0)).screens.map((s) => s.playback.seq);
   const strike = await action(thunder.id, [1, 2], {
     weather: true,
     weatherTimed: true,
   });
   assert.deepEqual(
     (await strike.dispatch()).screens.map((s) => s.playback.seq),
-    [before[0] + 2, before[1]],
+    [previous[0] + 1, previous[1]],
   );
+  await speaker.waitForFunction(hasSounds, 2);
+  await speaker.waitForFunction(hasSounds, 1, { timeout: 3500 });
+  await speaker.locator("#visual > span").waitFor({ state: "detached" });
   assert.ok(await silent.evaluate(hasSounds, 0));
+  await control("pause");
+  await speaker.waitForFunction(hasSounds, 0);
+  await action(waves.id, [1, 2], { weather: true });
+  await speaker.waitForFunction(hasSounds, 1);
+  assert.ok(await speaker.evaluate(() => window.signalMovie.paused));
+  assert.ok(await silent.evaluate(hasSounds, 0));
+  await action(waves.id, [1, 2], { weather: true, visualOnly: true });
+  await speaker.waitForFunction(hasSounds, 0);
+  assert.ok(await speaker.evaluate(() => window.signalMovie.paused));
+  console.log(
+    "Foreground clear, Waves stop, layer replacement and timed thunder end only the linked sound on the routed TV, including with a paused mix.",
+  );
   await send("blank", 0);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
 }

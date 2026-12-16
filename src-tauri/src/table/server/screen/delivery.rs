@@ -16,6 +16,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
+            "import { createDisplay } from \"./screen-display.js\";",
+            include_str!("../../../../web/screen-display.js"),
+        )
+        .replace(
             "import { createVisualCues } from \"./screen-cues.js\";",
             include_str!("../../../../web/screen-cues.js"),
         )
@@ -32,15 +36,23 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
-            "import { weatherDrawings } from \"./screen-weather.js\";",
+            "import { drawAtmosphere, validRecipe } from \"./screen-recipes.js\";",
+            include_str!("../../../../web/screen-recipes.js"),
+        )
+        .replace(
+            "import { warmWeather, weatherDrawings } from \"./screen-weather.js\";",
             include_str!("../../../../web/screen-weather.js"),
+        )
+        .replace(
+            "import { createWeatherCanvas } from \"./screen-shaders.js\";",
+            include_str!("../../../../web/screen-shaders.js"),
         )
         .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",
             include_str!("../../../../web/screen-sound.js"),
         )
         .replace(
-            "import { createPlayback } from \"./screen-playback.js\";",
+            "import { createPlayback, fitViewport } from \"./screen-playback.js\";",
             include_str!("../../../../web/screen-playback.js"),
         )
         .replace(
@@ -66,6 +78,7 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
         .route("/api/screen/frame", post(frame::<R>))
         .route("/api/screen/segment", post(segment::<R>))
         .route("/api/screen/media", post(media_segment::<R>))
+        .route("/api/gm/screen-asset", post(observer::remote_asset::<R>))
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -178,6 +191,11 @@ pub(super) struct Poll {
     pub(super) weather_painted: Option<u64>,
     /// Present on receivers with independent per-kind weather layers.
     pub(super) weather_layers: Option<Vec<u64>>,
+    /// Older layered displays understand weather through scene version 7.
+    pub(super) weather_version: Option<u32>,
+    #[serde(default)]
+    pub(super) recipe_level: u8,
+    pub(super) weather_failed: Option<u64>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,
@@ -325,8 +343,8 @@ impl Session {
                 self.ack = req.ack;
                 self.playback.held_video = None;
                 self.source_confirmed = self.item.is_some();
-                self.motion = None;
-                self.fade = false;
+                // A second observer can still be decoding the new picture.
+                // Suppress retransmission to this receiver independently.
                 self.last_confirmed = self.item.as_ref().map(|item| item.title.clone());
                 let picture = self.item.as_ref().and_then(|item| item.picture.as_ref());
                 self.last_paint = Some(LastPaint {
@@ -378,29 +396,18 @@ impl Session {
                 json!({"state": "closed", "revision": revision, "reason": "The GM disconnected this screen."})
             }
             Phase::Connected => {
-                if let Some(item) = &self.item {
+                if self.item.is_some() {
                     // Never send the result of a read that raced a new Show.
                     if verified != Some(revision) {
                         return Err(STALE.into());
                     }
                     // Aborted and resized tabs can leave an older read in flight.
                     self.lease = self.lease.max(Some(started + LEASE));
-                    if item.picture.is_some() {
-                        json!({"state":"present","revision":revision,"frame":self.frame_key})
-                    } else {
-                        json!({
-                            "state": "present",
-                            "revision": revision,
-                            "title": item.title,
-                            "text": item.text,
-                            "page": self.page,
-                            "message": item.source.is_none()
-                        })
-                    }
+                    self.public_frame()
                 } else if let Some(sound) = self.sound_test.issue(revision) {
                     json!({"state": "blank", "revision": revision, "soundTest": true, "soundRevision": sound})
                 } else {
-                    json!({"state": "blank", "revision": revision})
+                    self.public_frame()
                 }
             }
             _ => return Err(ENDED.into()),
@@ -558,6 +565,9 @@ impl ScreenHub {
             let visual_valid = candidate
                 .as_ref()
                 .is_some_and(|(_, item)| visual.valid(state, item));
+            let artwork_valid = candidate
+                .as_ref()
+                .is_some_and(|(_, item)| visual.artwork_valid(state, item));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -579,6 +589,7 @@ impl ScreenHub {
                     if approval.is_err() {
                         s.fail();
                     } else {
+                        s.output.checked_version = Some(version);
                         s.next_check = Some(checking + POLL);
                     }
                 }
@@ -597,7 +608,14 @@ impl ScreenHub {
                 // Only attach a hint to the validated public frame, and only
                 // if this poll says the TV still displays its predecessor.
                 if frame.get("frame").is_some() {
-                    s.attach_visual(&mut frame, req, &visual, visual_valid, checking);
+                    s.attach_visual(
+                        &mut frame,
+                        req,
+                        &visual,
+                        visual_valid,
+                        artwork_valid,
+                        checking,
+                    );
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
                     if req.inline_frame
@@ -610,18 +628,7 @@ impl ScreenHub {
                             .and_then(|item| item.picture.as_ref())
                             .map(|picture| picture.png.clone());
                     }
-                    if req.fades && s.fade && req.ack != Some(s.revision) {
-                        frame["fade"] = json!(true);
-                    }
-                    if let Some(motion) = &s.motion
-                        && req.motion
-                        && req.ack == Some(motion.previous)
-                    {
-                        frame["motion"] = json!(motion);
-                    }
-                    if req.pointer_seq.is_some() {
-                        frame["pointer"] = s.pointer.json();
-                    }
+                    s.attach_overlays(&mut frame, Some(req));
                 }
                 Ok((frame, png))
             });
@@ -736,14 +743,30 @@ impl ScreenHub {
             // A verified source save can update the source fingerprint without
             // changing the frame key or pixels. Retry with a fresh snapshot.
             let version = state.version();
-            let item = self.with_tv(token, |s, now| {
-                s.item
+            let (item, artwork) = self.with_tv(token, |s, now| {
+                let item = s
+                    .item
                     .clone()
                     .filter(|_| matches(s, now))
-                    .ok_or_else(|| STALE.to_owned())
+                    .ok_or_else(|| STALE.to_owned())?;
+                let artwork = if let Some(seq) = req.artwork_seq {
+                    if s.background
+                        || s.ack != Some(req.revision)
+                        || s.visual.artwork_asset(seq).is_none()
+                    {
+                        return Err(STALE.into());
+                    }
+                    Some(s.visual.check())
+                } else {
+                    None
+                };
+                Ok((item, artwork))
             })?;
             let picture = item.picture.as_ref().ok_or(STALE)?;
             let approval = self.verify_delivery(state, &item);
+            let artwork_valid = artwork
+                .as_ref()
+                .is_none_or(|check| check.artwork_valid(state, &item));
             self.check_campaign(state)?;
             let bytes = self.with_tv(token, |s, now| {
                 if !matches(s, now) {
@@ -751,6 +774,20 @@ impl ScreenHub {
                 }
                 if state.version() != version {
                     return Ok(None);
+                }
+                if let Some(seq) = req.artwork_seq {
+                    if approval.is_err()
+                        || !artwork_valid
+                        || s.background
+                        || s.ack != Some(req.revision)
+                    {
+                        return Err(STALE.into());
+                    }
+                    return s
+                        .visual
+                        .artwork_asset(seq)
+                        .map(Some)
+                        .ok_or_else(|| STALE.into());
                 }
                 if approval.is_err() {
                     s.fail();
@@ -771,6 +808,8 @@ impl ScreenHub {
 struct Frame {
     frame: String,
     revision: u64,
+    #[serde(rename = "artworkSeq")]
+    artwork_seq: Option<u64>,
     #[serde(default)]
     confirm: bool,
 }
@@ -787,6 +826,7 @@ async fn frame<R: tauri::Runtime>(
     // long poll and decode. Leave time for the replacement request.
     let redraw_deadline = Instant::now() + Duration::from_secs(1);
     let confirm = req.confirm;
+    let artwork = req.artwork_seq.is_some();
     let screen = s.screen.clone();
     let result = tokio::task::spawn_blocking(move || {
         s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
@@ -796,7 +836,7 @@ async fn frame<R: tauri::Runtime>(
     match result {
         Ok(_) if confirm => Ok(private(json!({"valid":true}))),
         Ok(bytes) => Ok(png_response(bytes)),
-        Err(e) if e == STALE => {
+        Err(e) if e == STALE && !artwork => {
             screen
                 .stale_picture(bearer(&headers), redraw_deadline, None)
                 .await
@@ -891,7 +931,10 @@ async fn segment<R: tauri::Runtime>(
 fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
     if let Some(bytes) = png {
         let data = frame.to_string();
+        // A camera frame can now carry a title. Fetch exposes header
+        // bytes as Latin-1, so send Unicode text in the UTF-8 JSON body.
         if data.len() <= 1024
+            && data.is_ascii()
             && let Ok(value) = HeaderValue::from_str(&data)
         {
             let mut response = png_response(bytes);
@@ -900,4 +943,12 @@ fn poll_response(frame: Value, png: Option<Bytes>) -> Response {
         }
     }
     private(frame)
+}
+
+#[test]
+fn camera_frames_with_unicode_cues_use_the_json_body() {
+    let frame = json!({"keepVisuals":true,"visual":{"cue":{"text":"Été à l’aube"}}});
+    let response = poll_response(frame, Some(Bytes::new()));
+    assert!(!response.headers().contains_key("x-screen-frame"));
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
 }

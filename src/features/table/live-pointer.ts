@@ -1,7 +1,25 @@
 import type { ScreenRequest, ScreenStatus } from "@/lib/types";
 
 type Sample = Extract<ScreenRequest, { action: "pointer" }>;
-type Link = Omit<Sample, "action" | "point" | "mark" | "color">;
+export type ToolLink = Omit<
+  Sample,
+  "action" | "point" | "mark" | "color" | "sample"
+>;
+export interface ToolFeedback {
+  seq: number;
+  sampleId: string;
+  point: Sample["point"];
+  color?: string;
+  mark?: Sample["mark"];
+  remainingMs?: number;
+  pings?: {
+    seq: number;
+    sampleId: string;
+    point: [number, number];
+    color?: string;
+    remainingMs: number;
+  }[];
+}
 // Keep local feedback and queued clicks on the host's display limits.
 export const maxPings = 12;
 export const markLifetime = 2000;
@@ -11,8 +29,13 @@ export const defaultToolColor = "#ffb347";
 // discrete click, so retain a short, bounded queue while the host responds.
 export function createLivePointer(
   send: (sample: Sample) => Promise<ScreenStatus>,
+  feedback?: (value: ToolFeedback) => void,
 ) {
-  let link: Link | null = null;
+  let link: ToolLink | null = null;
+  let owned = false;
+  let seq = 0;
+  let pings: NonNullable<ToolFeedback["pings"]> = [];
+  let lastAt = 0;
   let enabled = false;
   let clearing = false;
   let point: Sample["point"] = null;
@@ -26,10 +49,11 @@ export function createLivePointer(
   // A timeout cannot cancel a move the host may still apply after Hide.
   // Only bypass a stalled send once the host will reject its revision.
   // Bound the backlog to one obsolete send and the current one.
-  function canSend(current: Link) {
+  function canSend(current: ToolLink) {
     if (inFlight.size >= 2) return false;
     for (const sent of inFlight) {
       if (sent.epoch !== current.epoch) continue;
+      if (owned && sent.proof !== current.proof) continue;
       if (
         (sent.target ?? 1) !== (current.target ?? 1) ||
         sent.revision >= current.revision
@@ -75,12 +99,37 @@ export function createLivePointer(
   function queue() {
     if (!link) return;
     const ping = mark?.kind === "ping";
+    const now = performance.now();
+    const sampleId = crypto
+      .getRandomValues(new Uint8Array(16))
+      .reduce((s, n) => s + n.toString(16).padStart(2, "0"), "");
+    const sample = { op: "send" as const, seq: ++seq, id: sampleId };
+    if (ping && point) {
+      const elapsed = now - lastAt;
+      pings = [
+        ...pings
+          .map((p) => ({ ...p, remainingMs: p.remainingMs - elapsed }))
+          .filter((p) => p.remainingMs > 0),
+        { seq, sampleId, point, color, remainingMs: markLifetime },
+      ].slice(-maxPings);
+    } else pings = [];
+    lastAt = now;
+    feedback?.({
+      seq,
+      sampleId,
+      point,
+      color,
+      mark,
+      remainingMs: markLifetime,
+      ...(ping && { pings }),
+    });
     if (!ping || pending[0]?.sample.mark?.kind !== "ping") pending.length = 0;
     if (pending.length >= maxPings) pending.shift();
     pending.push({
       sample: {
         ...link,
         action: "pointer",
+        ...(owned && { sample }),
         point,
         ...(mark && { mark }),
         ...(point && mark?.kind !== "timer" && color && { color }),
@@ -98,10 +147,16 @@ export function createLivePointer(
     queue();
   }
 
-  function bind(current: Link | null, show = true, selectedColor?: string) {
+  function bind(
+    current: ToolLink | null,
+    show = true,
+    selectedColor?: string,
+    managed = false,
+  ) {
     const changed = current?.proof !== link?.proof;
     if (!current || !show || (changed && mark)) move(null);
     link = current;
+    owned = managed;
     enabled = !!link && show;
     const recolor = color !== selectedColor && point && !mark;
     color = selectedColor;
@@ -111,5 +166,17 @@ export function createLivePointer(
     else if (recolor || (changed && (point || clearing))) queue();
   }
 
-  return { bind, move };
+  // Owned grants have an explicit conditional release that can bypass a
+  // stalled send. Never drain queued gestures into the next activation.
+  function cancel() {
+    clearTimeout(timer);
+    pending.length = 0;
+    pings = [];
+    link = null;
+    point = null;
+    mark = undefined;
+    enabled = clearing = false;
+  }
+
+  return { bind, move, cancel };
 }

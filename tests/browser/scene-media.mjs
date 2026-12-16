@@ -822,7 +822,7 @@ async function checkEmptyAudioLayout({ page, open, button }) {
 }
 
 async function checkBuiltInSounds({ page, button, open }) {
-  await open(1280, "media&sounds");
+  await open(1280, "media&sounds&visuals");
   await page.getByRole("tab", { name: "Audio", exact: true }).click();
   const mixer = page.getByRole("tabpanel", { name: "Audio" });
   const library = mixer.getByRole("region", { name: "Available tracks" });
@@ -834,15 +834,38 @@ async function checkBuiltInSounds({ page, button, open }) {
   assert.equal(await sounds.getByRole("button").count(), 3);
   await search.fill("rai");
   assert.equal(await sounds.getByRole("button").count(), 1);
-  await button(/^Add Rain · Loop/, sounds).click();
-  await button("Rain", ambience).waitFor();
-  await button("Audition track · Rain · this device", ambience).click();
-  await button("Stop audition · this device", mixer).click();
+  await library.getByText("Adds to Cues", { exact: true }).waitFor();
+  await button(/^Add Rain · 0:30$/, sounds).click();
+  await button("Rain", cues).waitFor();
+  // Even with only manual cues, the toolbar can stop a track audition.
+  const listen = button("Audition track · Rain · this device", cues);
+  const stop = button("Stop audition · this device", mixer);
+  const auditionLayout = () =>
+    Promise.all([
+      mixer.getByLabel("Scene volume", { exact: true }).boundingBox(),
+      mixer.getByLabel("Crossfade in seconds").boundingBox(),
+      button("Rain", cues).boundingBox(),
+    ]);
+  for (const width of [320, 390, 897, 1280]) {
+    await page.setViewportSize({ width, height: 820 });
+    await listen.scrollIntoViewIfNeeded();
+    const idle = await auditionLayout();
+    assert.ok(idle.every(Boolean));
+    await listen.click();
+    await stop.waitFor();
+    assert.deepEqual(await auditionLayout(), idle, "Audition at " + width);
+    await stop.click();
+    await listen.waitFor();
+    assert.deepEqual(await auditionLayout(), idle, "Stop audition at " + width);
+  }
   await button("Undo").click();
   assert.ok(await save.isDisabled());
 
   await search.clear();
-  await button(/^Add Rain · Loop/, sounds).click();
+  await button(/^Add Rain · /, sounds).dragTo(
+    ambience.getByLabel("Group name"),
+  );
+  await button("Rain", ambience).waitFor();
   await mixer.getByRole("tab", { name: "Track settings" }).click();
   const inspector = mixer.getByLabel("Track inspector");
   assert.ok(
@@ -855,9 +878,7 @@ async function checkBuiltInSounds({ page, button, open }) {
   await button(/^Waves/, replace).click();
   await button("Waves", ambience).waitFor();
   await mixer.getByRole("tab", { name: "Add tracks" }).click();
-  await button(/^Add Thunder · Loop/, sounds).dragTo(
-    cues.getByLabel("Group name"),
-  );
+  await button(/^Add Thunder · /, sounds).dragTo(cues.getByLabel("Group name"));
   await button("Thunder", cues).waitFor();
   await save.click();
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 2);
@@ -882,6 +903,106 @@ async function checkBuiltInSounds({ page, button, open }) {
   assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.getByRole("tab", { name: "Scene", exact: true }).click();
+  await page
+    .getByText(/^Visual cues/)
+    .first()
+    .click();
+  await button("Add cue").click();
+  await button("Thunder · Built-in").click();
+  await button("Add to scene").click();
+  const link = page.getByLabel("Play sound with this cue");
+  // Reuse a manual sound. An existing loop is a separate track.
+  await link.selectOption({ label: "1 · Thunder" });
+  assert.equal(await link.inputValue(), saved.tracks[1].id);
+  assert.equal(
+    await link.locator('option[value="add:Thunder-loop"]').count(),
+    0,
+  );
+  await link.selectOption({ label: "Add Waves" });
+  const waveId = await link.inputValue();
+  assert.notEqual(waveId, saved.tracks[0].id);
+  await button("Undo").click();
+  assert.equal(await link.inputValue(), saved.tracks[1].id);
+  await link.selectOption({ label: "Add Waves" });
+  await save.click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.visualCues?.[0]?.trackId,
+  );
+  const linked = await page.evaluate(() => window.lastSavedScene);
+  assert.equal(linked.tracks.length, 3);
+  assert.deepEqual(linked.tracks.slice(0, 2), saved.tracks);
+  assert.equal(linked.visualCues[0].trackId, linked.tracks[2].id);
+  assert.equal(linked.tracks[2].cutId, "Waves-loop");
+  assert.equal(linked.tracks[2].groupId, saved.tracks[1].groupId);
+  assert.equal(linked.tracks[2].loop, false);
+  // Use the long built-in recording so an early pause is distinguishable
+  // from reaching the end of the short default click fixture.
+  const { readFile } = await import("node:fs/promises");
+  const waves = await readFile(
+    new URL("../../src-tauri/sounds/waves.m4a", import.meta.url),
+  );
+  await page.evaluate(
+    (url) => {
+      const Audio = window.Audio;
+      const mediaUrl = window.mediaUrl;
+      window.trialPlayers = [];
+      window.Audio = function () {
+        const player = new Audio();
+        window.trialPlayers.push(player);
+        return player;
+      };
+      window.mediaUrl = (path, scheme) =>
+        path.includes("Waves-loop") ? url : mediaUrl(path, scheme);
+      window.restoreTrial = () => {
+        window.Audio = Audio;
+        window.mediaUrl = mediaUrl;
+      };
+    },
+    "data:audio/mp4;base64," + waves.toString("base64"),
+  );
+  const playing = () =>
+    window.trialPlayers.some((p) => p.currentTime > 0.1 && !p.paused);
+  const stopped = () => window.trialPlayers.every((p) => p.paused && !p.src);
+  await button("Try here").click();
+  await page.waitForFunction(playing);
+  await button("Stop trial").click();
+  await page.waitForFunction(stopped);
+  await button("Try here").click();
+  await page.waitForFunction(playing);
+  await link.selectOption({ label: "1 · Thunder" });
+  await button("Try here").waitFor();
+  await page.waitForFunction(stopped);
+  const players = await page.evaluate(() => window.trialPlayers.length);
+  await button("Undo").click();
+  assert.equal(await link.inputValue(), linked.tracks[2].id);
+  assert.equal(await page.evaluate(() => window.trialPlayers.length), players);
+  await button("2 s").click();
+  await button("Try here").click();
+  await page.waitForFunction(playing);
+  await button("Try here").waitFor({ timeout: 4000 });
+  await page.waitForFunction(stopped);
+  await page.evaluate(async () => {
+    window.changeVisualSeat(1, {
+      mediaCapabilities: { audio: true, audioGroups: true },
+    });
+    await window.controller.poll();
+  });
+  await button("Preview for Screen 1").click();
+  const preview = page.getByRole("dialog");
+  await button(/Cue 1.*Try here/, preview).click();
+  await page.waitForFunction(playing);
+  await button(/Cue 1.*Stop/, preview).click();
+  await page.waitForFunction(stopped);
+  await button("Back to scene", preview).click();
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.actions.filter((cmd) => cmd.action === "triggerVisual").length,
+    ),
+    0,
+  );
+  await page.evaluate(() => window.restoreTrial());
+  await button("Back to layers").click();
   await button("Add item").click();
   await button("Video", page.getByRole("dialog")).click();
   const video = page.getByRole("dialog", { name: "Add video layer" });
@@ -891,7 +1012,7 @@ async function checkBuiltInSounds({ page, button, open }) {
   await media.waitFor();
   assert.equal(await media.getByText(/^(Rain|Waves|Thunder)$/).count(), 0);
   console.log(
-    "Built-in sounds support search, private playback, replacement and group drops without imports",
+    "Built-in sounds follow audio groups and link to visuals as one-shots without changing loops",
   );
 }
 
@@ -1807,11 +1928,13 @@ export async function checkSceneMedia({ page, open, button }) {
       () => window.actions.findLast((cmd) => cmd.action === "preview")?.routing,
     );
   const routing = page.getByRole("dialog", { name: "Playback destinations" });
+  const display = (dialog) =>
+    dialog.frameLocator('iframe[title^="Public frame"]');
   const singlePreview = page.getByRole("dialog", {
     name: "Private preview for Screen 1",
   });
   await button("Preview for Screen 1").click();
-  await singlePreview.getByLabel("Poster for coast.mp4").waitFor();
+  await display(singlePreview).getByLabel("Poster for coast.mp4").waitFor();
   assert.deepEqual(await lastRoute(), {
     audioTarget: 0,
     tracks: {},
@@ -1839,7 +1962,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Preview for Screen 1").click();
   await singlePreview.getByText(/First frame only/).waitFor();
   assert.equal((await lastRoute()).poster, true);
-  assert.equal(await singlePreview.locator("video").count(), 0);
+  assert.equal(await display(singlePreview).locator("video").count(), 0);
   assert.equal(
     await button("Audition mix · this device", singlePreview).count(),
     0,
@@ -1854,7 +1977,7 @@ export async function checkSceneMedia({ page, open, button }) {
   const review = page.getByRole("dialog", {
     name: "Private preview for all screens",
   });
-  await review.getByLabel("Poster for coast.mp4").waitFor();
+  await display(review).first().getByLabel("Poster for coast.mp4").waitFor();
   await button("Audition mix · this device", review).waitFor();
   assert.deepEqual(await lastRoute(), {
     audioTarget: 1,
@@ -1882,7 +2005,7 @@ export async function checkSceneMedia({ page, open, button }) {
     tracks: {},
     poster: true,
   });
-  assert.equal(await review.locator("video").count(), 0);
+  assert.equal(await display(review).first().locator("video").count(), 0);
   assert.equal(await button("Audition mix · this device", review).count(), 0);
   await button("Close", review).click();
   assert.deepEqual(
@@ -1901,6 +2024,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkVideoLayers({ page, button, inspector, canvas, routing, review });
   await checkNowPlaying({ page, open, button });
   await checkNowPlayingLayout({ page, open, button });
+  await checkNowPlayingScroll({ page, open, button });
   await checkPlayOrder({ page, open, button });
   await checkQueueIsolation({ page, open, button });
   await checkLiveMap({ page, open, button });
@@ -2007,20 +2131,33 @@ async function checkVideoLayers({
     await button("Preview for all screens").click();
     await routing.getByText("All videos · 2").waitFor();
     await button("Review preview", routing).click();
-    await review.getByLabel("Poster for Inset").first().waitFor();
+    const frames = review.locator('iframe[title^="Public frame"]');
+    await frames.first().waitFor();
+    for (const frame of await frames.all()) {
+      const display = frame.contentFrame();
+      await display.getByLabel("Poster for Inset").waitFor();
+      await display.getByLabel("Poster for coast.mp4").waitFor();
+      assert.equal(await display.locator("#film video").count(), 2);
+    }
   };
   const captions = review.locator("figcaption");
   const shared = "Screen 1 (1280×720), Screen 2 (1920×1080)";
   await preview(landscape);
   assert.deepEqual(await captions.allTextContents(), [shared]);
-  assert.equal(await review.locator("video").count(), 2);
+  assert.equal(
+    await review.locator('iframe[title^="Public frame"]').count(),
+    1,
+  );
   await button("Close", review).click();
   await preview([...landscape, [720, 1280]]);
   assert.deepEqual(await captions.allTextContents(), [
     shared,
     "Screen 3 (720×1280)",
   ]);
-  assert.equal(await review.locator("video").count(), 4);
+  assert.equal(
+    await review.locator('iframe[title^="Public frame"]').count(),
+    2,
+  );
   await button("Close", review).click();
   await button("Remove track", inspector).click();
   assert.equal(await canvas.locator("video").count(), 1);
@@ -2142,10 +2279,17 @@ async function checkNowPlaying({ page, open, button }) {
   await selection.selectOption({ label: "All screens" });
   const rainMute = button("Mute", rain);
   assert.equal(await rainMute.getAttribute("aria-pressed"), "mixed");
+  const rainLevel = rain.getByRole("slider", { name: "Level" });
+  const mixedLevel = await rainLevel.boundingBox();
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await checkControl("Mute", "mute", "rain", true, rain);
   assert.equal((await command()).target, 0);
   assert.equal(await rainMute.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    await rainLevel.boundingBox(),
+    mixedLevel,
+    "Resolving mixed mute keeps the track in place",
+  );
   await toScene();
   await weather.getByText("All muted").waitFor();
   await openChannels();
@@ -2317,14 +2461,38 @@ async function checkNowPlaying({ page, open, button }) {
     0,
     "No soundtrack is routed to both displays",
   );
+  const takeover = button("Take over playback", channels);
+  const transport = await takeover.boundingBox();
   await button("Stop all audio", panel).click();
   await button("Resume audio", channels).waitFor();
+  assert.deepEqual(
+    await takeover.boundingBox(),
+    transport,
+    "Stop and Resume audio share a slot",
+  );
   await toScene();
+  const volumeTrack = async () => {
+    const { x, width } = await live.boundingBox();
+    return { x, width };
+  };
+  const playingTrack = await volumeTrack();
   await button("Pause scene", panel).click();
   assert.equal((await command()).playback.op, "pause");
   assert.ok(await button(/The view/, panel).isDisabled());
+  await button("Play scene", panel).waitFor();
+  assert.deepEqual(
+    await volumeTrack(),
+    playingTrack,
+    "Pause keeps Live volume in place",
+  );
   await button("Play scene", panel).click();
   assert.equal((await command()).playback.op, "play");
+  await button("Pause scene", panel).waitFor();
+  assert.deepEqual(
+    await volumeTrack(),
+    playingTrack,
+    "Play keeps Live volume in place",
+  );
   await openChannels();
   await selection.selectOption({ label: "Screen 2" });
   assert.equal(await button("Resume audio", channels).count(), 0);
@@ -2442,8 +2610,14 @@ async function checkNowPlaying({ page, open, button }) {
     status.screens[0].playback.seq--;
     state.setState({ status });
   });
+  const sliderBeforeError = await live.boundingBox();
   await live.press("ArrowRight");
   await panel.getByRole("alert").filter({ hasText: "Stale command" }).waitFor();
+  assert.deepEqual(
+    await live.boundingBox(),
+    sliderBeforeError,
+    "Playback errors leave controls in place",
+  );
   await button("Stop all audio", panel).click({ trial: true });
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -2480,10 +2654,22 @@ async function checkNowPlayingLayout({ page, open, button }) {
   };
   const focused = (name) =>
     button(name, panel).evaluate((el) => document.activeElement === el);
-  await open(1280, "media&mix&audioGroups");
+  // The watched TV shows Hill road, while the active mix is The inn.
+  const expectPicture = async (name) => {
+    await panel.getByRole("heading", { name, level: 3 }).waitFor();
+    const preview = panel.getByRole("img", { name: "Preview of Screen 1" });
+    await preview.waitFor();
+    await preview
+      .frameLocator("iframe")
+      .locator("#picture img")
+      .last()
+      .waitFor();
+  };
+  await open(1280, "watch&media&mix&audioGroups");
   await button("Now playing").click();
   assert.ok(await focused("Close"));
-  await panel.getByRole("img", { name: "Preview of The inn" }).waitFor();
+  await expectPicture("Hill road");
+  await panel.getByText(/^Inn theme · 1 of 2/).waitFor();
   assert.equal(await panel.getByLabel("Playing scene").count(), 0);
   await panel.getByText("On Screen 1 and 2").waitFor();
   const channels = panel.getByRole("region", { name: "All channels" });
@@ -2504,19 +2690,31 @@ async function checkNowPlayingLayout({ page, open, button }) {
   assert.equal(await triggers(), before + 1);
   await button("Pause scene", panel).click();
   await toGroup("pause");
+  const level = panel.getByRole("slider", { name: "Screen 2 speaker level" });
+  const speakerBox = await level.boundingBox();
   await button("Mute Screen 2", panel).click();
   let speaker = await command();
   assert.equal(speaker.target, 2);
   assert.equal(speaker.playback.op, "calibrate");
   assert.equal(speaker.playback.muted, true);
   await panel.getByText("Screen 2 is playing the scene silently").waitFor();
-  await panel
-    .getByRole("slider", { name: "Screen 2 speaker level" })
-    .press("ArrowLeft");
+  assert.deepEqual(
+    await level.boundingBox(),
+    speakerBox,
+    "Mute keeps the speaker in place",
+  );
+  await level.press("ArrowLeft");
   speaker = await command();
   assert.equal(speaker.target, 2);
   assert.equal(speaker.playback.op, "calibrate");
   assert.equal(speaker.playback.value, 0.99);
+  await button("Unmute Screen 2", panel).click();
+  await button("Mute Screen 2", panel).waitFor();
+  assert.deepEqual(
+    await level.boundingBox(),
+    speakerBox,
+    "Unmute keeps the speaker in place",
+  );
   const more = button("More for Screen 2", panel);
   await more.click();
   const delay = panel.getByRole("slider", { name: "Screen 2 speaker delay" });
@@ -2528,19 +2726,31 @@ async function checkNowPlayingLayout({ page, open, button }) {
   await more.click();
   assert.equal(await delay.count(), 0);
   // All channels replaces the scene view; cues and screens stay.
+  const beforeChannels = await more.boundingBox();
   await button("All channels", panel).click();
   await channels.waitFor();
+  assert.deepEqual(await more.boundingBox(), beforeChannels);
   assert.ok(await focused("Back to scene"));
   assert.equal(await panel.getByRole("img").count(), 0);
   assert.equal(await music.count(), 0, "No second group volume");
   assert.ok(await button("Take over playback", channels).isVisible());
   await button("Pan and fades for Music · Inn theme", channels).click();
-  await channels.getByRole("slider", { name: "Fade in" }).waitFor();
+  const fade = channels.getByRole("slider", { name: "Fade in" });
+  await fade.waitFor();
+  const beforeFade = await fade.boundingBox();
+  await fade.press("End");
+  assert.equal(await fade.inputValue(), "60000");
+  assert.deepEqual(
+    await fade.boundingBox(),
+    beforeFade,
+    "A five-digit delay fits the existing readout",
+  );
   await button("Back to scene", panel).press("Alt+1");
   await toGroup("trigger", "creak");
   await button("Back to scene", panel).click();
   assert.ok(await focused("All channels"));
-  await panel.getByRole("img", { name: "Preview of The inn" }).waitFor();
+  await expectPicture("Hill road");
+  await panel.getByText(/^Inn theme · 1 of 2/).waitFor();
   await button("All channels", panel).click();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "detached" });
@@ -2554,10 +2764,9 @@ async function checkNowPlayingLayout({ page, open, button }) {
   await button("Close", panel).click();
   // A scene with no audio or video has no playback. Its name, picture and
   // place in the play order still show, with nothing to mix.
-  await open(1280, "media&mix&idle");
+  await open(1280, "watch&media&mix&idle");
   await button("Now playing").click();
-  await panel.getByRole("heading", { name: "Hill road", level: 3 }).waitFor();
-  await panel.getByRole("img", { name: "Preview of Hill road" }).waitFor();
+  await expectPicture("Hill road");
   await panel.getByText("This scene has no audio or video to mix.").waitFor();
   await panel.getByText("On Screen 1 and 2").waitFor();
   assert.equal(await panel.getByText("No scene media playing").count(), 0);
@@ -2571,6 +2780,69 @@ async function checkNowPlayingLayout({ page, open, button }) {
   console.log(
     "Now playing shows the scene, group volumes, cues and every screen, with all channels on request",
   );
+}
+
+// With enough screens the speaker labels sit below the visible sidebar.
+// Scrolling to them must not also move the whole dialog.
+async function checkNowPlayingScroll({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const lastControl = button("All channels", panel);
+  await open(
+    1174,
+    "media&mix&audioGroups&visuals&weather&layered&count=8",
+    716,
+  );
+  await button("Now playing").click();
+  await panel.getByRole("slider", { name: "Screen 8 speaker level" }).waitFor();
+  const check = async (stacked) => {
+    const scroll = await lastControl.evaluate((el, stacked) => {
+      const aside = el.closest("aside");
+      const dialog = el.closest("dialog");
+      const body = dialog.lastElementChild;
+      const scroller = stacked ? body : aside;
+      scroller.scrollTop = scroller.scrollHeight;
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const overflows = (el) => el.scrollHeight > el.clientHeight + 1;
+      return {
+        body: overflows(body),
+        sidebar: overflows(aside),
+        reachable: el.contains(
+          document.elementFromPoint(x + width / 2, y + height / 2),
+        ),
+        horizontal: [dialog, body, aside].some(
+          (el) => el.scrollWidth > el.clientWidth + 1,
+        ),
+      };
+    }, stacked);
+    assert.deepEqual(scroll, {
+      body: stacked,
+      sidebar: !stacked,
+      reachable: true,
+      horizontal: false,
+    });
+  };
+  await check(false);
+  await page.setViewportSize({ width: 1024, height: 480 });
+  await check(false);
+  await button("Expand preview", panel).click();
+  await check(false);
+  await page.setViewportSize({ width: 850, height: 420 });
+  await check(true);
+  await button("Restore preview", panel).click();
+  await button("Queue", panel).click();
+  const queue = panel.getByRole("navigation", { name: "Play order" });
+  const first = queue.getByRole("listitem").first();
+  assert.ok(
+    await first.evaluate(
+      (item) =>
+        item.closest("ol").parentElement.clientHeight >= item.offsetHeight,
+    ),
+    "The open queue has space for at least one full row",
+  );
+  await check(false);
+  await page.setViewportSize({ width: 390, height: 820 });
+  await check(true);
+  await button("Close", panel).click();
 }
 
 // Previous, Next and the play order rows show a saved scene on the screens
@@ -2626,6 +2898,7 @@ async function checkPlayOrder({ page, open, button }) {
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   await button("Show previous · Hill road", panel).waitFor();
   const next = button("Show next · Map and guide", panel);
+  const nextBox = await next.boundingBox();
   assert.equal(
     await next.getAttribute("title"),
     "Show Map and guide on Screen 1 and 2",
@@ -2640,6 +2913,11 @@ async function checkPlayOrder({ page, open, button }) {
   // The dialog stays open and follows the scene it showed.
   await current("3. Map and guide");
   await panel.getByText("3 of 3", { exact: true }).waitFor();
+  assert.deepEqual(
+    await button("Show next", panel).boundingBox(),
+    nextBox,
+    "Next stays put at the end of the queue",
+  );
   await panel.getByRole("heading", { name: "Map and guide" }).waitFor();
   const shown = await sent();
   assert.deepEqual(
@@ -2670,9 +2948,23 @@ async function checkPlayOrder({ page, open, button }) {
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(await shows(), 2, "A double click shows once");
   // While a show is in flight nothing else can start one; Blank stays.
+  const hill = rail.getByRole("button", { name: /^1\. Hill road/ });
+  const queueLayout = () =>
+    Promise.all([
+      button("Show previous · Hill road", panel).boundingBox(),
+      panel.getByText("2 of 3", { exact: true }).boundingBox(),
+      next.boundingBox(),
+      hill.boundingBox(),
+    ]);
+  const idleLayout = await queueLayout();
   await page.evaluate(() => (window.holdPreview = true));
-  await rail.getByRole("button", { name: /^1\. Hill road/ }).click();
+  await hill.click();
   await panel.getByRole("status").getByText("Showing Hill road…").waitFor();
+  assert.deepEqual(
+    await queueLayout(),
+    idleLayout,
+    "Sending keeps the queue controls in place",
+  );
   assert.ok(await button(/^Show previous/, panel).isDisabled());
   assert.ok(await button(/^Show next/, panel).isDisabled());
   assert.ok(
@@ -2686,6 +2978,11 @@ async function checkPlayOrder({ page, open, button }) {
   });
   await current("1. Hill road");
   await panel.getByText("1 of 3", { exact: true }).waitFor();
+  assert.deepEqual(
+    await button("Show next · Last ferry", panel).boundingBox(),
+    nextBox,
+    "Queue names do not set button widths",
+  );
   assert.equal(await shows(), 3);
   if (shots) await page.screenshot({ path: shots + "/after-next.png" });
   // The screens playing the scene change before the show: nothing shown.
@@ -2842,26 +3139,38 @@ async function checkLiveMap({ page, open, button }) {
     await page.mouse.move(x + by, y, { steps: 4 });
     await page.mouse.up();
   };
-  // More frames than `count`, with nothing in flight.
+  // Require the monitor to finish the latest paint and revalidate the
+  // matching map before accepting another gesture.
   const settled = (count) =>
-    page.waitForFunction(
-      (count) =>
+    page.waitForFunction((count) => {
+      const { busy, status } = window.controller.state.getState();
+      const monitor = document.querySelector("[data-screen-monitor]");
+      return (
         window.actions.filter((a) => a.action === "updateLive").length >
-          count && !window.controller.state.getState().busy,
-      count,
-    );
+          count &&
+        !busy &&
+        monitor?.dataset.paint === "ready" &&
+        +monitor.dataset.revision === status.screens[0].revision &&
+        monitor.querySelector("[data-playing-canvas] button:enabled")
+      );
+    }, count);
   const frames = async () => (await sent(["updateLive"])).length;
-  const query = "media&mix&audioGroups&liveMap&details&linkMap";
+  const query = "watch&media&mix&audioGroups&liveMap&details&linkMap";
+  const foreground = panel
+    .frameLocator("[data-screen-monitor] iframe")
+    .locator("#picture img")
+    .last();
   await open(1280, query);
   await page.evaluate(() =>
     window.setPlaying("road", { 1: "shared", 2: "shared" }),
   );
-  // An older or busy host: the saved thumbnail stays.
+  // A slow layout read cannot replace the approved frame with a saved draft.
   await page.evaluate(() => (window.failReadLive = true));
   await button("Now playing").click();
-  await panel.locator('img[data-source="saved"]').waitFor();
+  await foreground.waitFor();
   await page.waitForTimeout(800);
-  assert.equal(await panel.locator('img[data-source="live"]').count(), 0);
+  assert.equal(await map.count(), 0);
+  assert.equal(await panel.locator('img[data-source="saved"]').count(), 0);
   await button("Close", panel).click();
   await page.evaluate(() => (window.failReadLive = false));
   // A refusal moves nothing and says why.
@@ -2873,11 +3182,15 @@ async function checkLiveMap({ page, open, button }) {
   });
   await button("Now playing").click();
   await map.waitFor();
+  const beforeRefusal = await map.boundingBox();
   await drag(-80);
-  await panel
-    .getByRole("alert")
-    .getByText(/First frame only/)
-    .waitFor();
+  await panel.getByText(/First frame only/).waitFor();
+  assert.ok(await map.isDisabled());
+  assert.deepEqual(
+    await map.boundingBox(),
+    beforeRefusal,
+    "Map refusals keep the canvas in place",
+  );
   assert.deepEqual(await sent(live), [], "A refusal sends nothing");
   if (shots) await page.screenshot({ path: shots + "/map-refused.png" });
   await button("Close", panel).click();
@@ -2885,15 +3198,15 @@ async function checkLiveMap({ page, open, button }) {
   // Opening shows the players' picture and starts no live session.
   await page.evaluate(() => (window.actions.length = 0));
   await button("Now playing").click();
-  await panel.locator('img[data-source="live"]').waitFor();
+  await foreground.waitFor();
   await panel.getByText("Drag to move the map for players").waitFor();
   assert.deepEqual(await sent(live), [], "Opening starts nothing");
   // A second TV confirming a paint shouldn't make the map pop over the
   // other layers or cause another read from the first screen.
   const reads = async () => (await sent(["readLive"])).length;
   const beforeRefresh = await reads();
-  await map.locator("img").evaluate((node) => node.decode());
-  const art = await map.locator("img").elementHandle();
+  await foreground.evaluate((node) => node.decode());
+  const art = await foreground.elementHandle();
   await page.evaluate(() => {
     window.changeVisualSeat(2, { revision: 12 });
     return window.controller.poll();
@@ -2936,6 +3249,15 @@ async function checkLiveMap({ page, open, button }) {
     "Moving the map leaves the preview the same size",
   );
   await button("Expand preview", panel).click();
+  // ResizeObserver publishes the fitted picture bounds to the input layer
+  // after the expanded layout has settled.
+  await page.waitForFunction(
+    (width) =>
+      document
+        .querySelector("[data-playing-canvas] button")
+        ?.getBoundingClientRect().width > width,
+    initialSize.width,
+  );
   assert.ok((await map.boundingBox()).width > initialSize.width);
   await button("Restore preview", panel).click();
   assert.ok(

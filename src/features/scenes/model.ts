@@ -1,4 +1,7 @@
 import { createIdLookup } from "./library/by-id";
+import { itemId } from "./scene-id";
+export { itemId } from "./scene-id";
+import { cloneAppearance, hasArtwork } from "./effects/recipes";
 import { sameVisualCue, visualCueVersion } from "./visual-presets";
 import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
@@ -157,21 +160,11 @@ export interface Library {
   visualCuesV1?: boolean;
   visualCuesV2?: boolean;
   visualCuesV3?: boolean;
+  visualCuesV4?: boolean;
+  recipeLevel?: number;
+  effectLibrary?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
-}
-
-// randomUUID is unavailable over LAN HTTP. Generate a UUID v4 on either origin.
-export function itemId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6]! & 15) | 64;
-  bytes[8] = (bytes[8]! & 63) | 128;
-  return Array.from(
-    bytes,
-    (byte, index) =>
-      ([4, 6, 8, 10].includes(index) ? "-" : "") +
-      byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 export const labels: Record<Kind, string> = {
@@ -270,7 +263,7 @@ export function duplicate(scene: Scene, order: number): Scene {
     items: scene.items.map((item) => ({ ...item, id: layerIds.get(item.id)! })),
     ...(scene.visualCues && {
       visualCues: scene.visualCues.map((cue) => ({
-        ...cue,
+        ...cloneAppearance(cue),
         id: itemId(),
         ...(cue.trackId && {
           trackId: trackIds.get(cue.trackId) ?? cue.trackId,
@@ -561,7 +554,7 @@ export function references(scene: Scene, id: string) {
   return (
     !!scene.tracks?.some((t) => t.clipId === id) ||
     !!scene.visualCues?.some(
-      (cue) => cue.kind === "image" && cue.sourceId === id,
+      (cue) => (cue.kind === "image" || hasArtwork(cue)) && cue.sourceId === id,
     ) ||
     scene.items.some((item) => item.kind === "image" && item.sourceId === id)
   );
@@ -601,7 +594,10 @@ export function previewRevision(scene: Scene, library: Library) {
       ...scene.items.filter((item) => !item.hidden),
       ...(scene.visualCues ?? []),
     ]
-      .filter((item) => item.kind === "image")
+      .filter(
+        (item) =>
+          item.kind === "image" || ("recipe" in item && hasArtwork(item)),
+      )
       .map((item) => {
         const media = library.media.find((m) => m.id === item.sourceId);
         return media && [media.id, media.revision, media.approved];
@@ -826,6 +822,33 @@ function requiredVersion(patch: Partial<Scene>) {
   return 1;
 }
 
+// A history entry remembers the floor it had before the first unsaved
+// recipe. Only an edit can raise the legacy floor. A fresh save or reload
+// starts a new history at the persisted version, including v9+ files.
+const recipeFloors = new WeakMap<Scene, number>();
+
+export function editedScene(
+  scene: Scene,
+  patch: Partial<Scene>,
+  saved?: Scene | null,
+) {
+  const next = { ...scene, ...patch };
+  const floor = Math.max(
+    saved?.version ?? 1,
+    recipeFloors.get(scene) ?? scene.version,
+    requiredVersion({
+      ...patch,
+      visualCues: patch.visualCues?.filter((cue) => cue.kind !== "atmosphere"),
+    }),
+  );
+  next.version = Math.max(
+    floor,
+    ...(next.visualCues ?? []).map(visualCueVersion),
+  );
+  if (floor < next.version) recipeFloors.set(next, floor);
+  return next;
+}
+
 // Coalesce pointer streams. Commits start a new history,
 // so an undo can never reinstate an earlier file revision or a duplicate ID.
 export function edit(
@@ -841,11 +864,7 @@ export function edit(
   return {
     ...draft,
     burst: typeof coalesce === "string" ? { key: coalesce, time } : undefined,
-    scene: {
-      ...draft.scene,
-      ...patch,
-      version: Math.max(draft.scene.version, requiredVersion(patch)),
-    },
+    scene: editedScene(draft.scene, patch, draft.saved),
     past:
       merge && draft.past.length
         ? draft.past

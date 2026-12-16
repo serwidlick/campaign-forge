@@ -144,6 +144,9 @@ pub struct DiskChanges {
     /// Private scene layouts, picture records or originals changed. Only
     /// GM windows receive this hint. Never surface their IDs as elements.
     pub scenes_changed: bool,
+    /// On-demand GM library. A recipe is copied into a cue at authoring time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_changed: bool,
     /// Every scene change in this batch is covered by saved scene revisions
     /// or library records. Missing hints from older hosts stay conservative.
     pub scene_files_only: bool,
@@ -161,12 +164,20 @@ impl DiskChanges {
             && !self.list_changed
             && !self.campaign_changed
             && !self.scenes_changed
+            && !self.effects_changed
     }
 
     pub fn element(id: &str, version: &str) -> Self {
         DiskChanges {
             element_ids: vec![id.to_owned()],
             versions: HashMap::from([(id.to_owned(), version.to_owned())]),
+            ..Default::default()
+        }
+    }
+
+    fn effects() -> Self {
+        Self {
+            effects_changed: true,
             ..Default::default()
         }
     }
@@ -213,6 +224,7 @@ impl DiskChanges {
             list_changed: true,
             campaign_changed: true,
             scenes_changed: true,
+            effects_changed: true,
             ..Default::default()
         }
     }
@@ -228,6 +240,7 @@ impl DiskChanges {
         }
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
+        self.effects_changed |= other.effects_changed;
         if other.scenes_changed {
             self.scene_files_only =
                 other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
@@ -295,8 +308,12 @@ impl AppState {
             *v += 1;
             // scene_files_only describes just the scene part of a watcher batch.
             // Match the whole note so mixed and unclassified writes still evict.
-            let keep_pixels =
-                note == DiskChanges::scene_files() || note == DiskChanges::scene_layouts();
+            let keep_pixels = (note.effects_changed || note.scenes_changed)
+                && (!note.scenes_changed || note.scene_files_only)
+                && !note.list_changed
+                && !note.campaign_changed
+                && note.element_ids.is_empty()
+                && note.versions.is_empty();
             self.scene_pixels.advance(*v, keep_pixels);
             if let Ok(mut log) = self.log.lock() {
                 log.push_back((*v, note));
@@ -356,6 +373,7 @@ impl AppState {
     pub fn open_campaign(&self, path: String) -> Result<CampaignMeta, StorageError> {
         let root = PathBuf::from(path);
         let meta = campaign::open(&root)?;
+        scenes::recover_effects(&root);
         self.set_open(root, meta.clone())?;
         Ok(meta)
     }

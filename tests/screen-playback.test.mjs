@@ -245,6 +245,32 @@ test("ducking follows audible cues through delay, overlap, mute, pause and stop"
   );
 });
 
+test("linked sounds use the visual clock and stop ducking at the exact visual deadline", () => {
+  const cue = {
+    manual: true,
+    durationMs: 30000,
+    triggerMs: 2000,
+    level: 1,
+    duckMusic: true,
+    visualLinked: true,
+    visualEndMs: 5000,
+  };
+  for (const paused of [true, false]) {
+    const mix = { ...program, startMs: 1000, paused, tracks: [cue] };
+    assert.equal(trackPosition(mix, cue, 2029).playing, false);
+    assert.equal(trackPosition(mix, cue, 2030).playing, true);
+    assert.equal(trackPosition(mix, cue, 4999).at, 2969);
+    assert.equal(cueDucksMusic(mix, 4999), true);
+    assert.equal(trackPosition(mix, cue, 5000).finished, true);
+    assert.equal(trackPosition(mix, cue, 5000).playing, false);
+    assert.equal(cueDucksMusic(mix, 5000), false);
+    const held = { ...cue, visualEndMs: undefined };
+    assert.equal(trackPosition(mix, held, 5000).playing, true);
+    assert.equal(trackPosition(mix, held, 32030).finished, true);
+    assert.equal(trackPosition(mix, music, 5000).playing, !paused);
+  }
+});
+
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
   const cue = { ...music, manual: true };
   const waiting = trackPosition(program, cue, 60000);

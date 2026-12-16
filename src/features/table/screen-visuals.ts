@@ -73,21 +73,36 @@ export function sampleHostClock(request: Send) {
   return { send, deadline, hostNow };
 }
 
-export function visualBlock(screens: ScreenSummary[]) {
+/** Keep routine screen transitions separate from problems the GM can fix. */
+export function visualAvailability(screens: ScreenSummary[]): {
+  warning?: string;
+  waiting?: string;
+} {
+  let waiting: string | undefined;
   for (const s of screens) {
     if (!s.visualCuesV1)
-      return `Screen ${s.target} needs a newer display. Choose a supported screen.`;
+      return {
+        warning: `Screen ${s.target} needs a newer display. Choose a supported screen.`,
+      };
     if (s.background || s.display === "background")
-      return `Bring Screen ${s.target} to the foreground.`;
+      return { warning: `Bring Screen ${s.target} to the foreground.` };
+    const reason = `Waiting for Screen ${s.target} to confirm the picture.`;
+    if (s.failed || (s.display !== "showing" && s.display !== "sending"))
+      return { warning: reason };
     if (
-      s.display !== "showing" ||
+      s.display === "sending" ||
       s.pendingPlayback ||
       s.motionFrame ||
-      s.failed ||
       s.visualBusy
     )
-      return `Waiting for Screen ${s.target} to confirm the picture.`;
+      waiting ??= reason;
   }
+  return { waiting };
+}
+
+export function visualBlock(screens: ScreenSummary[]) {
+  const { warning, waiting } = visualAvailability(screens);
+  return warning ?? waiting;
 }
 
 /** A mixed audience can still use its original title, focus and edge cues. */
@@ -101,8 +116,26 @@ export function visualIssue(
     if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
+    const recipe = cue.recipeLevel ?? cue.recipe?.version;
+    if (cue.kind === "atmosphere") {
+      if (
+        channel !== "weather" ||
+        !screen.visualCuesV2 ||
+        screen.weatherCues == null ||
+        !recipe ||
+        recipe > latestVisualVersion - 8 ||
+        recipe > (screen.recipeLevel ?? 0)
+      )
+        return `Update Screen ${screen.target} for this atmosphere or choose a compatible display.`;
+    }
     const version = visualCueVersion(cue);
-    if (version > latestVisualVersion || (!screen.visualCuesV2 && version > 5))
+    if (
+      version > latestVisualVersion ||
+      (!screen.visualCuesV2 && version > 5) ||
+      (isWeather(cue.kind) &&
+        cue.kind !== "atmosphere" &&
+        version > (screen.weatherVersion ?? weatherSettingsVersion))
+    )
       return `Update Screen ${screen.target} for this effect.`;
     if (
       isWeather(cue.kind) &&
@@ -166,13 +199,12 @@ export function createVisualControls(
         (!weather || !layeredWeather(screens))
       )
         throw new Error("Select screens that support layered weather.");
-      const keep = weather && !trigger?.weatherTimed;
       const sequence = weather ? "weatherSeq" : "visualSeq";
       if (trigger) {
         const reason =
           visualBlock(screens) ||
           visualIssue(screens, trigger.cueId, channel) ||
-          (!keep && !trigger.visualOnly && visualSound(screens, trigger.cueId));
+          (!trigger.visualOnly && visualSound(screens, trigger.cueId));
         if (reason) throw new Error(reason);
       }
       const visualTargets = screens.map((s) => {
@@ -212,7 +244,6 @@ export function createVisualControls(
           ? {
               action: "triggerVisual",
               ...trigger,
-              ...(keep && { visualOnly: true }),
             }
           : {
               action: "clearVisual",

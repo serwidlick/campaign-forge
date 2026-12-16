@@ -340,6 +340,7 @@ impl<'a> Renewal<'a> {
                 // Private or disabled details can change the proof without
                 // changing any pixels. Keep the existing paint and pointer.
                 session.item = Some(item);
+                session.output.source_changed();
                 session.revealing = false;
                 session.changed.send_replace(());
                 Ok(None)

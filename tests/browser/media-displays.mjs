@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { launchBrowser } from "./harness.mjs";
+import { launchBrowser, mount } from "./harness.mjs";
 import { screenClient } from "./screen-client.mjs";
 import { checkLinkedVisuals } from "./visual-cues.mjs";
 
@@ -14,6 +14,185 @@ const { gm, status, send, connect, receipt } = screenClient(input, 3);
 const browser = await launchBrowser();
 const errors = [];
 const transfers = [[], []];
+// Only the test runner knows the temporary GM credential. Use the real
+// browser adapter, host authorisation, timed snapshot and asset endpoints.
+async function prepareMonitor() {
+  const page = await browser.newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  await mount(page, "tests/browser/monitor-gm.jsx", {}, origin);
+  const assets = [];
+  for (const endpoint of ["call", "screen-asset"]) {
+    await page.route(origin + "/api/gm/" + endpoint, (route) => {
+      const request = route.request();
+      if (endpoint === "screen-asset") assets.push(request.postDataJSON());
+      return route.continue({
+        headers: {
+          ...request.headers(),
+          Authorization: "Bearer " + input.token,
+        },
+      });
+    });
+  }
+  const frame = page.frameLocator("[data-screen-monitor] iframe");
+  const movie = frame.locator("#film video");
+  async function open() {
+    await page.goto(origin);
+    await page
+      .getByRole("button", { name: "Now playing", exact: true })
+      .click();
+    await page.locator('[data-paint="ready"]').waitFor();
+  }
+  return {
+    page,
+    frame,
+    movie,
+    assets,
+    open,
+    moveMap: (pages) => moveMap(page, frame, pages),
+  };
+}
+
+async function checkWatch(monitor, [speaker, silent]) {
+  const { page, frame, movie, assets } = monitor;
+  await monitor.open();
+  await movie.waitFor();
+  assert.deepEqual(await colour(frame), [255, 0, 0]);
+  assert.ok(
+    await movie.evaluate((v) => v.muted && !v.paused && v.videoWidth === 160),
+  );
+  const before = await movie.elementHandle();
+  const screenTime = await speaker
+    .locator("#film video")
+    .evaluate((v) => v.currentTime);
+  const monitorTime = await movie.evaluate((v) => v.currentTime);
+  assert.ok(
+    Math.abs(screenTime - monitorTime) < 0.5,
+    "The GM joins the running TV clock",
+  );
+  assert.equal(await frame.locator("audio").count(), 0);
+  await page.getByRole("button", { name: "Expand preview" }).click();
+  const tools = page.getByLabel("Live table tools");
+  await tools.getByRole("button", { name: "Show pointer" }).click();
+  const pointer = page.getByLabel("Point at screen");
+  await pointer.hover();
+  await speaker.locator("#pointer").waitFor();
+  assert.equal(await silent.locator("#pointer").isVisible(), false);
+  const rect = await pointer.boundingBox();
+  await page.mouse.move(
+    rect.x + rect.width * 0.75,
+    rect.y + rect.height * 0.3,
+    { steps: 12 },
+  );
+  await tools
+    .getByRole("button", { name: "Show pointer", pressed: true })
+    .click();
+  await speaker.locator("#pointer").waitFor({ state: "hidden" });
+  assert.equal(await silent.locator("#pointer").isVisible(), false);
+  assert.equal(
+    assets.filter((a) => a.frame).length,
+    1,
+    "No image download for pointer updates",
+  );
+  assert.ok(assets.some((a) => a.segment));
+  assert.ok(assets.every((a) => !a.segment?.trackId.endsWith("-audio")));
+  assert.ok(assets.every((a) => a.target === 1));
+  await before.evaluate((v) => {
+    window.monitoredMovie = v;
+  });
+}
+
+// Exercise both a drag and a settled zoom through the joined GM's controls.
+// The final updateLive reply includes both TVs' paint receipts.
+async function moveMap(page, frame, pages) {
+  const zoom = page.getByRole("button", { name: "Zoom in" });
+  async function move(gesture) {
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => {
+        if (!res.url().endsWith("/api/gm/call")) return false;
+        const command = res.request().postDataJSON().args.input;
+        return command?.action === "updateLive" && !command.moving;
+      }),
+      gesture(),
+    ]);
+    if (!response.ok()) assert.fail(await response.text());
+    const { screens } = await response.json();
+    await page
+      .locator(`[data-paint="ready"][data-revision="${screens[0].revision}"]`)
+      .waitFor();
+    await zoom.waitFor();
+    return screens;
+  }
+  const map = page.getByRole("button", { name: "Map · Bay" });
+  await zoom.waitFor();
+  const { x, y, width, height } = await map.boundingBox();
+  await move(async () => {
+    await page.mouse.move(x + width * 0.9, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
+    await page.mouse.up();
+  });
+  for (const display of [...pages, frame])
+    assert.deepEqual(await colour(display), [0, 0, 255]);
+  return move(() => zoom.click());
+}
+
+// Record two short samples on the same TV and media program. Timings are
+// diagnostics, not fixed performance thresholds for every developer machine.
+async function measureLiveMap(speaker, center, watching) {
+  const sample = () =>
+    speaker.evaluate(() => {
+      const quality = document
+        .querySelector("#film video")
+        .getVideoPlaybackQuality();
+      const sound = [...window.sounds].find((v) => v.src && !v.paused);
+      const bytes = performance
+        .getEntriesByType("resource")
+        .filter((r) => r.name.includes("/api/screen/"))
+        .reduce((sum, r) => sum + r.encodedBodySize, 0);
+      return {
+        frames: quality.totalVideoFrames,
+        dropped: quality.droppedVideoFrames,
+        audio: sound?.currentTime,
+        bytes,
+      };
+    });
+  const first = await sample();
+  const t = performance.now();
+  const edit = await send("editLive", 0);
+  edit.live.items[0].view.center = [center, 0.5];
+  await send(
+    "updateLive",
+    0,
+    { proof: edit.liveProof, scene: edit.live },
+    edit,
+  );
+  const [continued] = await both("playing");
+  const ms = Math.round(performance.now() - t);
+  await delay(Math.max(0, 1200 - ms));
+  const last = await sample();
+  assert.ok(
+    last.audio > first.audio + 0.2,
+    "TV sound continued across the map edit",
+  );
+  console.log(
+    "Monitor " +
+      (watching ? "on" : "off") +
+      " · map entry to both TV confirmations " +
+      ms +
+      " ms · TV 1 dropped " +
+      (last.dropped - first.dropped) +
+      "/" +
+      (last.frames - first.frames) +
+      " frames · " +
+      (last.bytes - first.bytes) +
+      " response bytes · audio advanced " +
+      (last.audio - first.audio).toFixed(2) +
+      " s",
+  );
+  return continued;
+}
+
 async function pair(target) {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   page.setDefaultTimeout(8000);
@@ -409,6 +588,7 @@ async function switchTabs(page) {
 }
 
 try {
+  const monitor = await prepareMonitor();
   const a = await pair(1);
   const b = await pair(2);
   const pages = [a, b];
@@ -438,19 +618,28 @@ try {
   await a.waitForFunction(() =>
     [...window.sounds].some((el) => !el.paused && el.currentTime > 0.45),
   );
+  const baseline = await measureLiveMap(a, 0.3, false);
+  assert.equal(baseline.id, start.id);
+  assert.equal(baseline.seq, start.seq);
+  await checkWatch(monitor, pages);
   const before = await a.evaluate(() => [...window.sounds][0].currentTime);
-  const edit = await send("editLive", 0);
-  edit.live.items[0].view.center = [0.75, 0.5];
-  await send(
-    "updateLive",
-    0,
-    { proof: edit.liveProof, scene: edit.live },
-    edit,
-  );
-  const [continued] = await both("playing");
+  const continued = await measureLiveMap(a, 0.75, true);
   assert.equal(continued.id, start.id);
   assert.equal(continued.seq, start.seq);
   for (const page of pages) assert.deepEqual(await colour(page), [0, 0, 255]);
+  await monitor.page
+    .locator(
+      '[data-paint="ready"][data-revision="' +
+        (await status(1)).revision +
+        '"]',
+    )
+    .waitFor();
+  assert.deepEqual(await colour(monitor.frame), [0, 0, 255]);
+  assert.ok(
+    await monitor.movie.evaluate(
+      (v) => window.monitoredMovie === v && !v.paused,
+    ),
+  );
   await a.waitForFunction(
     (previous) => [...window.sounds][0].currentTime > previous + 0.2,
     before,
@@ -458,6 +647,18 @@ try {
   await control("pause");
   await both("paused");
   await control("seek", 12000);
+  await monitor.movie.evaluate((v) => {
+    if (v !== window.monitoredMovie) throw Error("The GM video was replaced");
+  });
+  await monitor.page.waitForFunction(() => {
+    const v = document.querySelector("[data-screen-monitor] iframe")
+      .contentWindow.monitoredMovie;
+    return v.paused && !v.seeking && Math.abs(v.currentTime - 12) < 0.15;
+  });
+  await monitor.page.goto("about:blank");
+  console.log(
+    "A joined GM followed the TV movie, map and paused seek. A pointer sweep transferred no picture bytes.",
+  );
   for (const page of pages)
     await page.waitForFunction(() =>
       [...window.movies, ...window.sounds].every(
@@ -659,7 +860,12 @@ try {
       [...window.movies].every((v) => v.paused && !v.src),
     );
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
-  await checkLinkedVisuals(pages, scene, screenClient(input, 7));
+  await checkLinkedVisuals(
+    pages,
+    scene,
+    { ...screenClient(input, 11), control, monitor },
+    input.builtInSounds.find((clip) => clip.name === "Waves"),
+  );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());
   const playlist = await gm("scene_command", {
     action: "save",

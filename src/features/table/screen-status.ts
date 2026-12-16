@@ -141,6 +141,7 @@ export function commandStatus(
       display: connected.every((s) => s.display === "showing")
         ? "showing"
         : "mixed",
+      tableMarks: connected.every((s) => s.tableMarks),
       motionFrame: connected.some((s) => s.motionFrame),
     };
   }
@@ -149,6 +150,8 @@ export function commandStatus(
   return {
     ...screen,
     epoch: status.epoch,
+    ...(status.markOwnership && { markOwnership: true }),
+    ...(status.watchScreen && { watchScreen: true }),
     groupRevision: status.groupRevision,
     screens: status.screens,
     expiredTargets: status.expiredTargets,

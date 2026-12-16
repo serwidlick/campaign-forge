@@ -1,15 +1,175 @@
+import { createWeatherCanvas } from "./screen-shaders.js";
+
 // Each weather effect draws a static layer and exposes an in-place strength
 // update. The shared renderer owns motion preferences, mounting and cleanup.
 export const weatherDrawings = {
-  rain: visualRain,
-  mist: visualMist,
-  thunder: visualThunder,
+  rain: withCanvas(visualRain),
+  mist: withCanvas(visualMist),
+  thunder: withCanvas(visualThunder),
+  waves: withCanvas(visualWaves),
 };
+
+// The browser keeps compiled shaders, so building the slow ones once in
+// advance lets the first real cue start on time. Nothing is shown.
+export function warmWeather(document) {
+  for (const kind of ["waves", "thunder", "mist"]) {
+    try {
+      const drawing = createWeatherCanvas(
+        document.createElement("span"),
+        { kind, color: "#ffffff" },
+        () => {},
+        () => drawing.dispose(),
+      );
+    } catch {
+      // The cue itself will choose the simpler drawing.
+    }
+  }
+}
+
+// Use the WebGL drawing where the display can draw it. Otherwise, or if it
+// fails later, the CSS drawing takes over at the current strength.
+function withCanvas(fallback) {
+  return (element, cue, mounted) => {
+    let drawing,
+      strength,
+      moving = false;
+    function simplify() {
+      drawing = fallback(element, cue, mounted);
+      if (strength !== undefined) drawing.setStrength(strength);
+      if (moving) drawing.animate();
+    }
+    try {
+      drawing = createWeatherCanvas(element, cue, simplify);
+    } catch {
+      // A partly supported WebGL must not stop the cue from appearing.
+    }
+    if (drawing)
+      Object.assign(element.style, { position: "absolute", inset: "0" });
+    else simplify();
+    return {
+      setStrength(percent) {
+        strength = percent;
+        drawing.setStrength(percent);
+      },
+      animate(elapsed) {
+        moving = true;
+        drawing.animate(elapsed);
+      },
+      dispose: () => drawing.dispose?.(),
+    };
+  };
+}
 
 // Weather moves pre-painted textures. Only their transforms or opacity
 // change per frame. Old scenes use the original mid-strength values.
 function weatherTint(color, alpha) {
   return color + Math.round(alpha).toString(16).padStart(2, "0");
+}
+
+function visualWaves(element, { color }) {
+  // Three sloshes, from the left, the right and the left again. Each is a fan
+  // of white water heaved in from the edge, with drops flying off its strands.
+  Object.assign(element.style, {
+    position: "absolute",
+    overflow: "hidden",
+  });
+  const doc = element.ownerDocument;
+  const ns = "http://www.w3.org/2000/svg";
+  // Repeatable scatter, so every display draws the same slosh.
+  const scatter = (n) => {
+    const x = Math.sin(n * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const sloshes = [0, 1, 2].map((slosh) => {
+    const right = slosh === 1;
+    const at = (x, y) => `${(right ? 160 - x : x).toFixed(1)} ${y.toFixed(1)}`;
+    // A strand leaves the edge, curves over and ends in a point.
+    const strands = (count, width, reach, salt) =>
+      Array.from({ length: count }, (_, i) => {
+        const n = slosh * 500 + salt + i * 4;
+        const lean = (i + scatter(n)) / count;
+        const far = reach * (0.45 + 0.55 * scatter(n + 1));
+        const wide = width * (0.4 + scatter(n + 2));
+        const foot = 92 - 46 * lean;
+        const x = far * (1 - 0.35 * lean);
+        const y = foot + 14 - far * (0.1 + 0.75 * lean);
+        const bend = foot - far * (0.25 + 0.6 * lean);
+        return (
+          `M${at(-8, foot - wide)}Q${at(x * 0.55, bend - wide)} ${at(x, y)}` +
+          `Q${at(x * 0.5, bend + wide)} ${at(-8, foot + wide)}Z`
+        );
+      }).join("");
+    const drops = Array.from({ length: 110 }, (_, i) => {
+      const n = slosh * 500 + 300 + i * 4;
+      const far = 25 + 75 * scatter(n);
+      const lean = scatter(n + 1);
+      const r = 0.25 + 1.1 * scatter(n + 2) ** 4;
+      const x = far * (1.05 - 0.4 * lean);
+      const y = 90 - 40 * lean - far * (0.05 + 0.6 * lean);
+      return (
+        `M${at(x - r, y)}a${r} ${r} 0 1 0 ${right ? -2 * r : 2 * r} 0` +
+        `a${r} ${r} 0 1 0 ${right ? 2 * r : -2 * r} 0`
+      );
+    }).join("");
+    const sheet = doc.createElementNS(ns, "svg");
+    sheet.setAttribute("viewBox", "0 0 160 100");
+    sheet.setAttribute(
+      "preserveAspectRatio",
+      right ? "xMaxYMax meet" : "xMinYMax meet",
+    );
+    Object.assign(sheet.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      transformOrigin: right ? "100% 75%" : "0% 75%",
+    });
+    for (const [d, fill] of [
+      [strands(12, 8, 66, 0), weatherTint(color, 70)],
+      [strands(15, 4, 76, 100), "#f4fbff8c"],
+      [drops, "#f4fbffcc"],
+    ]) {
+      const water = doc.createElementNS(ns, "path");
+      water.setAttribute("d", d);
+      water.setAttribute("fill", fill);
+      sheet.append(water);
+    }
+    element.append(sheet);
+    return sheet;
+  });
+  return {
+    setStrength(strength) {
+      element.style.inset = `${50 - strength * 0.5}% 0 0`;
+    },
+    animate() {
+      sloshes.forEach((sheet, i) => {
+        const start = [0, 0.325, 0.684][i];
+        const small = "scale(0.1)";
+        const spent = "translateY(38%) scale(1.3)";
+        sheet.animate(
+          [
+            { offset: 0, transform: small, opacity: 0 },
+            { offset: start + 0.001, transform: small, opacity: 0 },
+            {
+              offset: start + 0.012,
+              transform: "scale(0.3)",
+              opacity: 1,
+              easing: "ease-out",
+            },
+            {
+              offset: start + 0.09,
+              transform: "scale(1)",
+              opacity: 0.9,
+              easing: "ease-in",
+            },
+            { offset: start + 0.21, transform: spent, opacity: 0 },
+            { offset: 1, transform: spent, opacity: 0 },
+          ],
+          { duration: 11400, iterations: Infinity },
+        );
+      });
+    },
+  };
 }
 
 function visualRain(element, { color }) {

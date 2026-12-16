@@ -76,12 +76,18 @@ export function useAudition(scene: Scene, library: Library, offline = false) {
     }
   }, [mix, playing]);
 
-  function start(track?: SceneTrack) {
+  function start(
+    track?: SceneTrack,
+    mode: "exclusive" | "layer" = "exclusive",
+  ) {
     if (!available) return;
     const next = auditionMix(scene, track?.id);
     if (!next.tracks.length || next.tracks.some((t) => !trackCut(t, library)))
       return;
-    window.dispatchEvent(new Event("scene-audition"));
+    // A visual trial can sit alongside other active weather layers. Each
+    // still honours a new mix audition, a hidden window and Stop all audio.
+    if (mode === "exclusive") window.dispatchEvent(new Event("scene-audition"));
+    else current.current?.stop();
     try {
       current.current = audition(campaignId, next, library, !!track, stop);
       setPlaying({

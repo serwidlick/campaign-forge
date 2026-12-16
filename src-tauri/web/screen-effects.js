@@ -1,5 +1,6 @@
 import visualCatalogue from "../visual-presets.json" with { type: "json" };
-import { weatherDrawings } from "./screen-weather.js";
+import { warmWeather, weatherDrawings } from "./screen-weather.js";
+import { drawAtmosphere, validRecipe } from "./screen-recipes.js";
 
 const { settings: visualSettings, families: visualFamilies } = visualCatalogue;
 
@@ -21,9 +22,11 @@ const maxVisualBytes = 1_100_000;
 const cardEffect = {
   valid: ({ placement, data }) =>
     ["left", "middle", "right"].includes(placement) &&
-    typeof data === "string" &&
-    data.length <= 4 * Math.ceil(maxVisualBytes / 3) &&
-    data.startsWith("iVBORw0KGgoAAAANSUhEUg"),
+    (data instanceof Uint8Array
+      ? data.length <= maxVisualBytes
+      : typeof data === "string" &&
+        data.length <= 4 * Math.ceil(maxVisualBytes / 3) &&
+        data.startsWith("iVBORw0KGgoAAAANSUhEUg")),
   decode: decodeVisualCard,
   draw: visualCard,
 };
@@ -57,6 +60,20 @@ const visualEffects = {
   },
   image: cardEffect,
   portrait: cardEffect,
+  atmosphere: {
+    valid: (cue) => {
+      if (!validRecipe(cue.recipe, visualSettings)) return false;
+      const hasArt = cue.recipe.layers.some(
+        (layer) => layer.renderer === "artwork",
+      );
+      if (!hasArt)
+        return cue.data === undefined && cue.artworkSeq === undefined;
+      return cue.data === undefined
+        ? Number.isSafeInteger(cue.artworkSeq) && cue.artworkSeq > 0
+        : cue.artworkSeq === undefined &&
+            (cue.data instanceof Uint8Array || typeof cue.data === "string");
+    },
+  },
   ...Object.fromEntries(
     Object.entries(weatherDrawings).map(([kind, draw]) => [kind, { draw }]),
   ),
@@ -83,6 +100,7 @@ function prepareVisualEffect(cue) {
   const effect = visualEffects[cue.kind];
   const weather = visualFamilies.weather[cue.kind];
   if (
+    (cue.kind !== "atmosphere" && cue.recipe !== undefined) ||
     (cue.flash !== undefined &&
       (!weather?.flash || typeof cue.flash !== "boolean")) ||
     (cue.strength !== undefined &&
@@ -91,11 +109,47 @@ function prepareVisualEffect(cue) {
   )
     return;
   return (container, reducedMotion, receipt) => {
+    if (cue.kind === "atmosphere") {
+      const draw = (image) =>
+        drawAtmosphere(
+          container,
+          cue,
+          reducedMotion,
+          receipt,
+          visualSettings,
+          image,
+        );
+      if (cue.data !== undefined)
+        return decodeVisualCard(container, cue, draw, receipt);
+      if (cue.artworkSeq === undefined) return draw();
+      let remove;
+      const pending = new container.ownerDocument.defaultView.AbortController();
+      void (async () => {
+        try {
+          const bytes = await receipt.artwork(cue.artworkSeq, pending.signal);
+          if (!pending.signal.aborted && receipt.current()) {
+            remove = decodeVisualCard(
+              container,
+              { data: bytes },
+              draw,
+              receipt,
+            );
+          }
+        } catch {
+          if (!pending.signal.aborted && receipt?.current()) receipt.failed?.();
+        }
+      })();
+      return () => {
+        pending.abort();
+        remove?.();
+      };
+    }
     function mount(image) {
       const remove = mountVisual(container, cue, effect.draw, {
         reducedMotion,
         image,
         weather: receipt?.weather,
+        elapsed: receipt?.elapsed?.() ?? 0,
       });
       receipt?.drawn();
       return remove;
@@ -109,9 +163,17 @@ function prepareVisualEffect(cue) {
 const effectKinds = Object.freeze(Object.keys(visualEffects));
 export const screenEffects = Object.freeze({
   kinds: effectKinds,
-  weatherKinds: Object.freeze(Object.keys(weatherDrawings)),
+  weatherKinds: Object.freeze([...Object.keys(weatherDrawings), "atmosphere"]),
+  recipeLevel: visualSettings.recipe.levels,
+  weatherVersion: Math.max(
+    visualSettings.weatherSettingsVersion,
+    ...Object.keys(weatherDrawings).map(
+      (kind) => visualFamilies.weather[kind].version,
+    ),
+  ),
   durationMs: visualSettings.durationMs,
   prepare: prepareVisualEffect,
+  warm: warmWeather,
 });
 
 function visualTitle(element, { text, color, placement }) {
@@ -168,10 +230,16 @@ function fitVisualTitle(element) {
 }
 
 function visualRing(element, { color, center, radius }) {
+  function setCenter(point) {
+    element.style.visibility = point ? "" : "hidden";
+    if (!point) return;
+    const [x, y] = point;
+    element.style.left = x * 100 + "%";
+    element.style.top = y * 100 + "%";
+  }
+  setCenter(center);
   Object.assign(element.style, {
     position: "absolute",
-    left: center[0] * 100 + "%",
-    top: center[1] * 100 + "%",
     transform: "translate(-50%, -50%)",
     width: radius * 200 + "cqmin",
     aspectRatio: "1",
@@ -181,6 +249,7 @@ function visualRing(element, { color, center, radius }) {
       "0 0 0 0.2cqmin #000a, inset 0 0 0 0.2cqmin #000a, 0 0 2cqmin " + color,
   });
   return {
+    setCenter,
     animate() {
       element.animate(
         [1, 1.08, 1].map((scale) => ({
@@ -251,19 +320,35 @@ function visualCard(element, { color, kind, placement }, { image }) {
 
 // Screen CSP permits blob images only. Never treat a cue field as a URL.
 // Bound the allocation before giving even a valid-looking PNG to a decoder.
-function visualPng(data) {
+function decodePng(data) {
   const raw = atob(data);
   if (raw.length > maxVisualBytes || raw.length < 33) return;
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
-  const header = new DataView(bytes.buffer);
+  return bytes;
+}
+function visualPng(data) {
+  const bytes = data instanceof Uint8Array ? data : decodePng(data);
+  if (!bytes || bytes.length < 33 || bytes.length > maxVisualBytes) return;
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (
+    header.getUint32(0) !== 0x89504e47 ||
+    header.getUint32(4) !== 0x0d0a1a0a ||
+    header.getUint32(12) !== 0x49484452
+  )
+    return;
   for (const dimension of [header.getUint32(16), header.getUint32(20)]) {
     if (dimension < 1 || dimension > 512) return;
   }
   return new Blob([bytes], { type: "image/png" });
 }
 
-function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
+function mountVisual(
+  container,
+  cue,
+  draw,
+  { reducedMotion, image, weather, elapsed },
+) {
   const doc = container.ownerDocument;
   const layer = doc.createElement("span");
   Object.assign(layer.style, {
@@ -273,8 +358,11 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
     overflow: "hidden",
     containerType: "size",
   });
+  layer.setAttribute("data-effect", cue.kind);
+  if (Object.hasOwn(weatherDrawings, cue.kind))
+    layer.setAttribute("data-weather-drawing", "true");
   const effect = doc.createElement("span");
-  const { setStrength, measure, animate } =
+  const { setStrength, setCenter, measure, animate, dispose } =
     draw(effect, cue, { layer, image }) ?? {};
   setStrength?.(cue.strength ?? visualSettings.strength.default);
   layer.append(effect);
@@ -287,9 +375,12 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
     doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   if (!reduce && effect.animate) {
     try {
-      if (animate) animate();
+      if (animate) animate(elapsed);
       else
         effect.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 150 });
+      if (elapsed > 0)
+        for (const a of layer.getAnimations?.({ subtree: true }) ?? [])
+          a.currentTime = elapsed;
     } catch {
       // Retain the static effect on older WebViews.
     }
@@ -297,8 +388,10 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
   const remove = () => {
     for (const animation of layer.getAnimations?.({ subtree: true }) ?? [])
       animation.cancel();
+    dispose?.();
     layer.remove();
   };
+  if (setCenter) remove.setCenter = setCenter;
   if (setStrength)
     remove.setStrength = (strength) => {
       if (validStrength(strength)) setStrength(strength);
@@ -315,9 +408,16 @@ function decodeVisualCard(container, cue, mount, receipt) {
     url = undefined;
     remove?.();
   }
+  function failed() {
+    clear();
+    if (receipt?.current()) receipt.failed?.();
+  }
   try {
     const blob = visualPng(cue.data);
-    if (!blob) return clear;
+    if (!blob) {
+      failed();
+      return clear;
+    }
     const image = new view.Image();
     image.alt = "";
     image.draggable = false;
@@ -329,10 +429,10 @@ function decodeVisualCard(container, cue, mount, receipt) {
         if (!url || (receipt && !receipt.current())) return clear();
         remove = mount(image);
       })
-      .catch(clear);
+      .catch(failed);
   } catch {
     // A damaged image cannot interrupt the base picture or earn a receipt.
-    clear();
+    failed();
   }
   return clear;
 }

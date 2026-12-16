@@ -322,7 +322,7 @@ impl Displays {
                 && !next.voices.is_empty()
             {
                 // A crossfade can extend audio transfers only, never video.
-                old.voices.retain(|v| !v.visual);
+                old.voices.retain(|v| !v.visual && v.visual_link.is_none());
                 if !old.voices.is_empty() {
                     slot.playback.tail = Some((old, start + fade));
                 }
@@ -333,6 +333,7 @@ impl Displays {
             slot.playback.generation += 1;
             slot.playback.media_show = Some(p.program.id.clone());
             slot.present(&p.item, false, now);
+            slot.playback.first_revision = slot.revision;
         }
     }
 }

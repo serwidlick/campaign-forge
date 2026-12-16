@@ -1,42 +1,39 @@
 import type { VisualCue } from "@/lib/types";
 import { supportsTurnCue } from "./audio/audition-plan";
+import { cueTrackLimit } from "./audio/groups";
 import { ColorPalette } from "./ColorPalette";
 import { InspectorSection } from "./InspectorSection";
-import type { Scene } from "./model";
+import { availableTakes, type Take } from "./media-model";
+import type { Library } from "./model";
 import { choice, field } from "./scene-style";
 import { Seconds } from "./track-controls";
 import { linkableSounds } from "./visual-cues";
-import {
-  changePreset,
-  visualPresets,
-  visualPreset,
-  visualSettings,
-} from "./visual-presets";
+import { visualPreset, visualSettings } from "./visual-presets";
 import { VisualCueFields, type VisualFieldProps } from "./VisualCueFields";
 
-function Trigger({
-  scene,
-  cue,
-  change,
-}: {
-  scene: Scene;
-  cue: VisualCue;
-  change: VisualFieldProps["change"];
-}) {
-  const sounds = linkableSounds(scene);
-  const missing =
-    cue.trackId && !sounds.some((track) => track.id === cue.trackId);
+type CueAudio = {
+  builtInSounds?: Library["builtInSounds"];
+  addSound: (take: Take) => void;
+};
+
+type TriggerProps = CueAudio &
+  Pick<VisualFieldProps, "scene" | "cue" | "change">;
+
+function Trigger(props: TriggerProps) {
+  const { cue, scene, change } = props;
   const taken = (when: VisualCue["cueEvent"]) =>
     scene.visualCues?.some(
       (other) => other.id !== cue.id && other.cueEvent === when,
     );
   const turns = supportsTurnCue(scene);
-  const manual = visualPreset(cue.kind)?.usesSource;
+  const manualOnly = visualPreset(cue.kind)?.usesSource || !!cue.recipe;
   return (
     <>
-      {manual ? (
+      {manualOnly ? (
         <p className="text-ink-400">
-          Manual trigger · Checks sharing each time you play.
+          {cue.recipe
+            ? "Atmospheres use a manual trigger."
+            : "Manual trigger · Checks sharing each time you play."}
         </p>
       ) : (
         <label className="block space-y-1">
@@ -58,66 +55,117 @@ function Trigger({
               On Show{taken("show") && " · used"}
             </option>
             <option disabled={!turns || taken("turn")} value="turn">
-              Public turn change{taken("turn") && " · used"}
+              Public turn change
+              {!turns
+                ? " · needs one visible turn order"
+                : taken("turn")
+                  ? " · used"
+                  : ""}
             </option>
           </select>
         </label>
       )}
-      {!manual && !turns && !cue.trackId && (
-        <p className="text-ink-400">Turn cues need one visible turn order.</p>
-      )}
-      {!cue.cueEvent && (
-        <label className="block space-y-1">
-          <span>Play sound with this cue</span>
-          <select
-            className={field}
-            value={cue.trackId ?? ""}
-            disabled={!sounds.length && !cue.trackId}
-            onChange={(e) =>
-              change({ ...cue, trackId: e.target.value || undefined })
-            }
-          >
-            <option value="">Visual only</option>
-            {missing && (
-              <option value={cue.trackId!} disabled>
-                Sound unavailable
-              </option>
-            )}
-            {sounds.map((track, index) => (
-              <option key={track.id} value={track.id}>
-                {index + 1} · {track.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {missing ? (
-        <p className="text-amber-300">
-          Choose a manual sound that plays once with no delay, or switch to
-          Visual only.
-        </p>
-      ) : cue.trackId ? (
-        !manual && (
-          <p className="text-ink-400">
-            Remove the sound to use an automatic trigger.
+      <SoundLink {...props} />
+    </>
+  );
+}
+
+function SoundLink({
+  scene,
+  cue,
+  change,
+  builtInSounds,
+  addSound,
+}: TriggerProps) {
+  const sounds = linkableSounds(scene);
+  // Reuse an eligible scene track when it already exists. An automatic
+  // loop of the same recording must keep playing independently.
+  const available = availableTakes({ clips: builtInSounds }, false).filter(
+    ({ clip, cut }) =>
+      !sounds.some((t) => t.clipId === clip.id && t.cutId === cut.id),
+  );
+  const limit = available.length ? cueTrackLimit(scene) : undefined;
+  const missing =
+    cue.trackId && !sounds.some((track) => track.id === cue.trackId);
+  function selectSound(id: string) {
+    if (cue.cueEvent) return;
+    if (id.startsWith("add:")) {
+      const take = available.find(({ cut }) => "add:" + cut.id === id);
+      if (take && !limit) addSound(take);
+    } else change({ ...cue, trackId: id || undefined });
+  }
+  return (
+    <>
+      <label className="block space-y-1">
+        <span>Play sound with this cue</span>
+        <select
+          className={field}
+          value={cue.trackId ?? ""}
+          disabled={
+            !!cue.cueEvent ||
+            (!sounds.length && !cue.trackId && (!available.length || !!limit))
+          }
+          onChange={(e) => selectSound(e.target.value)}
+        >
+          <option value="">Visual only</option>
+          {missing && (
+            <option value={cue.trackId!} disabled>
+              Sound unavailable
+            </option>
+          )}
+          {sounds.map((track, index) => (
+            <option key={track.id} value={track.id}>
+              {index + 1} · {track.name}
+            </option>
+          ))}
+          {!!available.length && (
+            <optgroup label="Built-in sounds" disabled={!!limit}>
+              {available.map(({ clip, cut }) => (
+                <option key={cut.id} value={"add:" + cut.id}>
+                  Add {clip.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      </label>
+      <div className="min-h-8 text-ink-400">
+        {cue.cueEvent ? (
+          "Choose Manual to link a sound."
+        ) : missing ? (
+          <p className="text-amber-300">
+            Choose another manual sound or switch to Visual only.
           </p>
-        )
-      ) : (
-        !cue.cueEvent && (
-          <p className="text-ink-400">
-            Link a manual sound that plays once with no delay.
-          </p>
-        )
-      )}
+        ) : limit ? (
+          <p className="text-amber-300">{limit}</p>
+        ) : cue.trackId ? (
+          visualPreset(cue.kind)?.usesSource || cue.recipe ? (
+            "Plays once and stops with the visual."
+          ) : (
+            "Choose Visual only to enable automatic triggers."
+          )
+        ) : available.length ? (
+          "Choose a track or add a built-in sound to Audio."
+        ) : (
+          "Link a manual sound that plays once with no delay."
+        )}
+      </div>
     </>
   );
 }
 
 export function VisualCueSettings({
-  problem,
+  builtInSounds,
+  addSound,
+  browse,
+  canSave,
   ...props
-}: VisualFieldProps & { problem?: string }) {
-  const { cue, change, finish, scene, version } = props;
+}: VisualFieldProps &
+  CueAudio & {
+    browse: (intent?: "layers" | "save") => void;
+    canSave: boolean;
+  }) {
+  const { cue, change, finish, scene } = props;
   return (
     <div className="min-w-0 space-y-2.5 text-ink-300">
       <label className="block space-y-1">
@@ -130,31 +178,41 @@ export function VisualCueSettings({
           onBlur={finish}
         />
       </label>
-      <label className="block space-y-1">
-        <span>Visual type</span>
-        <select
-          className={field}
-          value={cue.kind}
-          onChange={(e) =>
-            change(changePreset(cue, e.target.value as VisualCue["kind"]))
-          }
-        >
-          {visualPresets.map(
-            (p) =>
-              p.version <= version && (
-                <option key={p.kind} value={p.kind}>
-                  {p.label}
-                </option>
-              ),
-          )}
-        </select>
-      </label>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate">
+            {visualPreset(cue.kind)?.label}
+            {cue.recipe
+              ? " · " +
+                cue.recipe.layers.length +
+                (cue.recipe.layers.length === 1 ? " layer" : " layers")
+              : ""}
+          </span>
+          <button
+            className={choice + " min-h-8 bg-ink-800"}
+            onClick={() => browse()}
+          >
+            Change effect
+          </button>
+        </div>
+        {cue.recipe && (
+          <button
+            className={choice + " w-full bg-ink-800"}
+            onClick={() => browse("layers")}
+          >
+            Edit layers
+          </button>
+        )}
+        {canSave && (
+          <button
+            className={choice + " w-full text-ember-300"}
+            onClick={() => browse("save")}
+          >
+            Save to My effects
+          </button>
+        )}
+      </div>
       <VisualCueFields {...props} />
-      {problem && (
-        <p role="status" className="text-amber-300">
-          {problem}
-        </p>
-      )}
       <InspectorSection
         label="Colour"
         tools={
@@ -192,7 +250,13 @@ export function VisualCueSettings({
           ))}
         </div>
       </div>
-      <Trigger scene={scene} cue={cue} change={change} />
+      <Trigger
+        scene={scene}
+        cue={cue}
+        change={change}
+        builtInSounds={builtInSounds}
+        addSound={addSound}
+      />
     </div>
   );
 }

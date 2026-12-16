@@ -12,6 +12,7 @@ pub(super) struct Voice {
     pub playlist: Option<Playlist>,
     pub solo: bool,
     pub trigger: Option<u64>,
+    pub visual_link: Option<visual::SoundLink>,
     pub offset: u64,
     pub extra: bool,
     gap_seed: Option<u32>,
@@ -50,9 +51,15 @@ impl Voice {
             playlist: None,
             solo: false,
             trigger: None,
+            visual_link: None,
             offset: 0,
             extra: false,
         })
+    }
+
+    pub fn clear_trigger(&mut self) {
+        self.trigger = None;
+        self.visual_link = None;
     }
 
     fn manifest(&self, program: &Program, solo: bool, include_index: bool) -> Value {
@@ -77,6 +84,13 @@ impl Voice {
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
             "rate":t.video.as_ref().map_or(1.,|v|v.rate),"lowerDuringCues":t.lowers_during_cues(),
         });
+        if let Some(link) = self.visual_link {
+            // A held layer has no deadline. Omit both fields for normal audio.
+            wire["visualLinked"] = json!(true);
+            if let Some(end) = link.end_ms {
+                wire["visualEndMs"] = json!(end);
+            }
+        }
         if let Some(playlist) = self.playlist {
             if playlist.repeat {
                 wire["playlistMs"] = json!(playlist.duration_ms);
@@ -194,7 +208,7 @@ impl Program {
         self.interrupted = true;
         self.voices.retain(|v| !v.extra);
         for voice in &mut self.voices {
-            voice.trigger = None;
+            voice.clear_trigger();
         }
     }
     pub fn elapsed(&self, at: u64) -> u64 {
@@ -259,11 +273,15 @@ impl Program {
                         track["cueActive"] = json!(self.voices.iter().any(|other| {
                             other.track.id == t.id
                                 && other.trigger.is_some_and(|start| {
-                                    cue_time
-                                        < start
-                                            + speaker_delay_ms
-                                            + t.delay_ms
-                                            + other.stream.duration_ms
+                                    let at = if other.visual_link.is_some() {
+                                        now
+                                    } else {
+                                        cue_time
+                                    };
+                                    at < start
+                                        + speaker_delay_ms
+                                        + t.delay_ms
+                                        + other.stream.duration_ms
                                 })
                         }));
                     }
@@ -331,12 +349,15 @@ impl Program {
         Ok(())
     }
     pub fn manifest(&self, calibration: Calibration, include_index: bool) -> Value {
+        self.project(calibration, include_index, false)
+    }
+    pub fn project(&self, calibration: Calibration, include_index: bool, silent: bool) -> Value {
         let scene = &self.scene.scene;
         let solo = self.voices.iter().any(|v| !v.visual && v.solo);
         let tracks: Vec<_> = self
             .voices
             .iter()
-            .filter(|v| !self.stopped || v.visual)
+            .filter(|v| v.visual || (!self.stopped && !silent))
             .map(|v| v.manifest(self, solo, include_index))
             .collect();
         json!({"id":self.id,"seq":self.seq,"canvas":scene.canvas,"startMs":self.start,"positionMs":self.position,

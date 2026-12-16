@@ -22,6 +22,7 @@ impl VisualFamily {
 
 #[derive(Deserialize)]
 pub(super) struct Bounds<T> {
+    pub(super) default: T,
     min: T,
     max: T,
 }
@@ -39,6 +40,18 @@ pub(super) struct Settings {
     pub(super) radius: Bounds<f64>,
     pub(super) strength: Bounds<u8>,
     weather_settings_version: u32,
+    pub(super) recipe: RecipeSettings,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RecipeSettings {
+    pub(super) levels: u8,
+    pub(super) max_layers: usize,
+    pub(super) max_bytes: usize,
+    pub(super) drift: Bounds<i16>,
+    pub(super) shapes: Vec<String>,
+    pub(super) motions: Vec<String>,
 }
 
 pub(super) struct Preset {
@@ -50,6 +63,7 @@ pub(super) struct Preset {
 pub(super) struct Catalogue {
     pub(super) settings: Settings,
     pub(super) presets: BTreeMap<String, Preset>,
+    pub(super) variations: Vec<String>,
 }
 
 // Group by family in the shared file. Index by stable preset ID once so
@@ -63,9 +77,15 @@ pub(super) static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     }
 
     #[derive(Deserialize)]
+    struct Variation {
+        id: String,
+    }
+
+    #[derive(Deserialize)]
     struct File {
         settings: Settings,
         families: BTreeMap<VisualFamily, BTreeMap<String, Entry>>,
+        variations: Vec<Variation>,
     }
 
     let file: File = serde_json::from_str(include_str!("../../../../visual-presets.json"))
@@ -87,11 +107,15 @@ pub(super) static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     Catalogue {
         settings: file.settings,
         presets,
+        variations: file.variations.into_iter().map(|v| v.id).collect(),
     }
 });
 
 impl Preset {
     pub(super) fn required_version(&self, cue: &VisualCue) -> u32 {
+        if let Some(recipe) = &cue.recipe {
+            return recipe.scene_version();
+        }
         // Untouched v6 weather keeps its original defaults and compatibility.
         if cue.strength.is_some() || cue.flash.is_some() {
             self.version

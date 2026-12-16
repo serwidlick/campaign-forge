@@ -61,7 +61,34 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
         assert!(payload.get(private).is_none());
     }
     let seq = card["visual"]["seq"].as_u64().unwrap();
+    let status = command(host, json!({"action":"status"})).await.unwrap();
+    let address =
+        json!({"epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
+    let watch = screen::watch_screen(
+        host.app.clone(),
+        host.screen.clone(),
+        None,
+        serde_json::from_value(address.clone()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let effect = &watch["output"]["visual"];
+    assert_eq!(effect["cue"]["visualSeq"], seq);
+    assert!(effect["cue"].get("data").is_none());
+    assert_eq!(effect["startMs"], card["visual"]["startMs"]);
+    assert_eq!(effect["endMs"], card["visual"]["endMs"]);
+    let asset = || {
+        let mut input = address.clone();
+        input["visualSeq"] = json!(seq);
+        input["revision"] = revision.clone();
+        screen::read_asset(host.app.clone(), host.screen.clone(), None, input)
+    };
+    assert_eq!(
+        BASE64_STANDARD.encode(asset().await.unwrap()),
+        payload["data"]
+    );
     gm(json!({"action":"approve","id":image["id"],"approved":false,"revision":approved["revision"]})).await.unwrap();
+    assert!(asset().await.is_err());
     let clear = poll(revision.clone(), seq).await;
     assert_eq!(clear["state"], "visual");
     assert!(clear["visual"].get("cue").is_none());
@@ -113,6 +140,20 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
     let effect = poll(pending["revision"].clone(), 0).await;
     assert_eq!(effect["state"], "visual");
     assert_eq!(effect["visual"]["cue"]["radius"], 0.2);
+    let status = command(s, json!({"action":"status"})).await.unwrap();
+    let watch = screen::watch_screen(
+        s.app.clone(),
+        s.screen.clone(),
+        None,
+        serde_json::from_value(
+            json!({"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]}),
+        )
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(watch["output"]["visual"]["cue"], effect["visual"]["cue"]);
+    assert_eq!(watch["output"]["visual"]["seq"], effect["visual"]["seq"]);
     assert!(!effect.to_string().contains("GM-only guide"));
     let link = command(
         s,
@@ -237,5 +278,131 @@ async fn public_turn_visual_waits_for_the_new_board_and_drops_superseded_turns()
     )
     .await;
     assert!(ack["visual"].get("cue").is_none());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independently() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let token = pair_display(host, &table.http, &table.origin).await;
+    let poll = async |ack: Value, seq: u64| {
+        read(request(&table.http,&table.origin,"poll",&token,
+            json!({"ack":ack,"dimensions":[1280,720],"pages":1,"visualV2":true,"visualSeq":0,
+                "pointerSeq":999,"weatherSeq":seq,"weatherLayers":[],"weatherVersion":8,"recipeLevel":3})).await).await
+    };
+    poll(Value::Null, 0).await;
+    let gm = |input| screen::library(host.app.clone(), Some(host.screen.clone()), None, input);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(700, 280, image::Rgba([255, 150, 60, 105]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let original=gm(json!({"action":"import","name":"Private sigil","data":BASE64_STANDARD.encode(png.get_ref())})).await.unwrap();
+    let approve = async |record: &Value, approved: bool| {
+        gm(json!({"action":"approve","id":record["id"],"revision":record["revision"],"approved":approved})).await.unwrap()
+    };
+    let image = approve(&original, true).await;
+    let data: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/effect-recipes.json"
+    )))
+    .unwrap();
+    let mut scene = sample();
+    let id = Uuid::new_v4().to_string();
+    let rain = Uuid::new_v4().to_string();
+    scene["version"] = json!(11);
+    scene["visualCues"] = json!([
+        {"id":id,"kind":"atmosphere","sourceId":image["id"],"recipe":data["valid"][2],
+        "name":"Private sigil","durationMs":8000,"color":"#eeeeee"},
+        {"id":rain,"kind":"rain","name":"Storm","durationMs":4000,"color":"#5479af"}]);
+    let editor = json!({"target":1,"sceneVersion":11,"audioGroups":true,"visualCuesV1":true,
+        "visualCuesV2":true,"visualCuesV3":true,"visualCuesV4":true,"recipeLevel":3});
+    let mut show = editor.clone();
+    show["action"] = json!("preview");
+    show["scene"] = scene;
+    show["proof"] = command(host, show.clone()).await.unwrap()["preview"]["proof"].clone();
+    show["action"] = json!("show");
+    command(host, show).await.unwrap();
+    let base = poll(Value::Null, 0).await;
+    let rev = &base["revision"];
+    poll(rev.clone(), 0).await;
+    let status = async || {
+        let mut req = editor.clone();
+        req["action"] = json!("status");
+        command(host, req).await.unwrap()
+    };
+    let trigger = async |cue: &str| {
+        let snapshot = status().await;
+        let seat = &snapshot["screens"][0];
+        let mut input = editor.clone();
+        let fields = json!({"action":"triggerVisual","weather":true,"cueId":cue,"requestId":Uuid::new_v4().to_string(),
+            "presentationId":seat["presentationId"],"acceptByMs":snapshot["nowMs"].as_u64().unwrap()+3000,
+            "visualTargets":[{"target":1,"seq":seat["weatherSeq"],"pairingRevision":seat["pairingRevision"],"revision":rev}]});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        command(host, input).await
+    };
+    trigger(&rain).await.unwrap();
+    let snapshot = trigger(&id).await.unwrap();
+    assert!(!snapshot.to_string().contains("iVBOR"));
+    let packet = poll(rev.clone(), 0).await;
+    let weather = &packet["visual"]["weather"];
+    let layer = weather["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["cue"]["kind"] == "atmosphere")
+        .unwrap();
+    let seq = layer["seq"].as_u64().unwrap();
+    assert_eq!(layer["cue"]["artworkSeq"], seq);
+    for field in [
+        "iVBOR",
+        "sourceId",
+        "Private sigil",
+        "hidden",
+        "mist",
+        image["id"].as_str().unwrap(),
+    ] {
+        assert!(!weather.to_string().contains(field));
+    }
+    let fetch = async |seq: u64, revision: Value| {
+        request(
+            &table.http,
+            &table.origin,
+            "frame",
+            &token,
+            json!({"frame":base["frame"],"revision":revision,"artworkSeq":seq}),
+        )
+        .await
+    };
+    let asset = fetch(seq, rev.clone()).await;
+    assert!(asset.status().is_success());
+    let bytes = asset.bytes().await.unwrap();
+    assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 512);
+    assert!(!fetch(seq + 1, rev.clone()).await.status().is_success());
+    assert!(!fetch(seq, json!(0)).await.status().is_success());
+    let address = json!({"target":1,"epoch":snapshot["epoch"],"pairingRevision":snapshot["pairingRevision"],
+        "revision":rev,"artworkSeq":seq});
+    let observe =
+        || screen::read_asset(host.app.clone(), host.screen.clone(), None, address.clone());
+    assert_eq!(observe().await.unwrap(), bytes);
+    let mut other = address.clone();
+    other["target"] = json!(2);
+    assert!(
+        screen::read_asset(host.app.clone(), host.screen.clone(), None, other)
+            .await
+            .is_err()
+    );
+    approve(&image, false).await;
+    assert!(observe().await.is_err());
+    assert!(!fetch(seq, rev.clone()).await.status().is_success());
+    assert!(trigger(&id).await.is_err());
+    let after = status().await;
+    assert_eq!(after["revision"], *rev);
+    assert_eq!(after["display"], "showing");
+    assert_eq!(after["weatherCues"].as_array().unwrap().len(), 1);
+    assert_eq!(after["weatherCues"][0]["id"], rain);
     table.close().await;
 }

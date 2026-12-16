@@ -7,6 +7,25 @@ mod control;
 mod weather;
 pub(super) use control::{Recent, Request};
 
+// Track IDs can be retriggered independently. Bind the mixer voice to one
+// occurrence on this display, including the original sequence of a layer.
+#[derive(Clone, Copy)]
+pub(super) struct SoundLink {
+    weather: bool,
+    seq: u64,
+    pub(super) end_ms: Option<u64>,
+}
+
+impl SoundLink {
+    pub(super) fn active(self, state: &State) -> bool {
+        if self.weather {
+            state.weather.has_sequence(self.seq)
+        } else {
+            state.active.is_some() && state.seq == self.seq
+        }
+    }
+}
+
 struct Active {
     cue: VisualCue,
     // A single immutable public projection is shared by the entire audience.
@@ -37,6 +56,8 @@ struct ResultSummary {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CueSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe_level: Option<u8>,
     #[serde(flatten)]
     cue: VisualCue,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -55,6 +76,13 @@ struct ActiveSummary {
     painted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     remaining_ms: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Failure {
+    id: String,
+    request_id: String,
 }
 
 #[derive(Default)]
@@ -79,6 +107,12 @@ pub(super) struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     weather_seq: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    weather_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe_level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weather_failure: Option<Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     weather_cue: Option<ActiveSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     weather_cues: Option<Vec<ActiveSummary>>,
@@ -98,11 +132,39 @@ impl Summary {
     // Previous GM clients look up icons by preset name. Never send an
     // unknown button to one, even in the status of a different screen.
     pub(super) fn retain_legacy_buttons(&mut self, version: u32) {
+        let known = |id: &str| {
+            !self.visual_cues.iter().any(|entry| {
+                entry.cue.id == id
+                    && entry
+                        .recipe_level
+                        .is_some_and(|level| 8 + u32::from(level) > version)
+            })
+        };
+        if let Some(layers) = &mut self.weather_cues {
+            let count = layers.len();
+            layers.retain(|l| known(&l.id));
+            if layers.len() != count {
+                self.weather_seq = None;
+                self.weather_cue = None;
+                self.weather_result = None;
+            }
+        }
+        if self
+            .weather_failure
+            .as_ref()
+            .is_some_and(|failure| !known(&failure.id))
+        {
+            self.weather_failure = None;
+        }
         self.visual_cues.retain(|c| {
-            c.cue
-                .version()
+            c.recipe_level
+                .map(|level| 8 + u32::from(level))
+                .or_else(|| c.cue.version())
                 .is_some_and(|required| required <= version.max(5))
         });
+        if version >= 7 {
+            return;
+        }
         // A single Stop button must never accidentally clear several layers.
         if self
             .weather_cues
@@ -117,11 +179,28 @@ impl Summary {
 }
 
 impl State {
+    pub(super) fn next_sound(&self, weather: bool, end_ms: Option<u64>) -> SoundLink {
+        SoundLink {
+            weather,
+            seq: if weather { self.weather.seq } else { self.seq } + 1,
+            end_ms,
+        }
+    }
+
+    fn playing(&self) -> (Option<u64>, u64) {
+        (self.active.as_ref().map(|_| self.seq), self.weather.seq)
+    }
+
     fn supports(&self, cue: &VisualCue) -> bool {
+        if cue.recipe_level() > 0 {
+            return self.weather.layered && self.weather.recipe_level >= cue.recipe_level();
+        }
         match cue.version() {
             Some(5) => self.supported,
             Some(6) => self.enhanced,
-            Some(7) => self.weather.layered,
+            Some(version) if cue.weather() => {
+                self.weather.layered && version <= self.weather.version
+            }
             _ => false,
         }
     }
@@ -129,6 +208,8 @@ impl State {
     pub(super) fn check(&self) -> VisualCheck {
         VisualCheck {
             seq: self.seq,
+            weather_seq: self.weather.seq,
+            artwork: self.weather.artwork().cloned(),
             card: self
                 .active
                 .as_ref()
@@ -181,6 +262,16 @@ impl State {
         self.last = None;
     }
 
+    pub(super) fn move_camera(&mut self, geometry: &share::scene::Geometry) {
+        // Offscreen details have no public coordinates. Keep the original
+        // activation and deadline in case the camera returns in time.
+        if let Some(active) = &mut self.active
+            && active.cue.family() == Some(scenes::VisualFamily::Highlight)
+        {
+            active.projected = geometry.highlights.get(&active.cue.id).cloned();
+        }
+    }
+
     pub(super) fn expire(&mut self, now: u64) {
         self.weather.expire(now);
         if self.active.as_ref().is_some_and(|a| now >= a.end) {
@@ -204,7 +295,9 @@ impl State {
     pub(super) fn receipt_wait(&self) -> Duration {
         if self.weather.waiting() || (self.active.is_some() && !self.painted()) {
             Duration::from_millis(100)
-        } else if self.active.as_ref().is_some_and(|a| a.cue.card()) {
+        } else if self.active.as_ref().is_some_and(|a| a.cue.card())
+            || self.weather.artwork().is_some()
+        {
             // Check a portrait or import even if the base picture is idle.
             Duration::from_secs(1)
         } else {
@@ -212,11 +305,39 @@ impl State {
         }
     }
 
+    pub(super) fn output_key(&self) -> (u64, bool, u64) {
+        (self.seq, self.active.is_some(), self.weather.seq)
+    }
+
+    pub(super) fn card_asset(&self, seq: u64) -> Option<Arc<Value>> {
+        let active = self.active.as_ref()?;
+        (self.seq == seq && active.cue.card() && playback::clock() < active.end)
+            .then(|| active.projected.clone())?
+    }
+
+    pub(super) fn artwork_asset(&self, seq: u64) -> Option<Bytes> {
+        self.weather.asset(seq)
+    }
+
+    pub(super) fn monitor(&self, level: u8, artwork_valid: bool) -> Value {
+        self.project(None, true, level, artwork_valid)
+    }
+
     fn wire(&self, received: Option<u64>) -> Value {
+        self.project(received, false, self.weather.recipe_level, true)
+    }
+
+    fn project(
+        &self,
+        received: Option<u64>,
+        separate_card: bool,
+        level: u8,
+        artwork_valid: bool,
+    ) -> Value {
         let now = playback::clock();
         let mut packet = json!({"seq":self.seq,"nowMs":now});
         if self.weather.supported {
-            packet["weather"] = self.weather.wire(now);
+            packet["weather"] = self.weather.wire(now, level, artwork_valid);
         }
         if let Some(active) = &self.active
             && now < active.end
@@ -226,7 +347,16 @@ impl State {
             let cue = &active.cue;
             if let Some(projected) = &active.projected {
                 // Acknowledged cards need only the clock on subsequent polls.
-                packet["cue"] = if cue.card() && received == Some(self.seq) {
+                packet["cue"] = if cue.card() && separate_card {
+                    let mut fields = serde_json::Map::new();
+                    for (key, value) in projected.as_object().into_iter().flatten() {
+                        if key != "data" {
+                            fields.insert(key.clone(), value.clone());
+                        }
+                    }
+                    fields.insert("visualSeq".into(), json!(self.seq));
+                    Value::Object(fields)
+                } else if cue.card() && received == Some(self.seq) {
                     json!({"kind":cue.kind})
                 } else {
                     projected.as_ref().clone()
@@ -235,6 +365,8 @@ impl State {
             }
             if let Some(effect) = share::scene::visual::simple_visual(cue) {
                 packet["cue"] = effect;
+            } else if cue.family() == Some(scenes::VisualFamily::Highlight) {
+                packet["hiddenFocus"] = json!(true);
             }
         }
         packet
@@ -246,11 +378,25 @@ impl State {
 pub(super) struct VisualCheck {
     seq: u64,
     card: Option<VisualCue>,
+    weather_seq: u64,
+    artwork: Option<VisualCue>,
 }
 
 impl VisualCheck {
+    pub(super) fn matches(&self, state: &State) -> bool {
+        self.seq == state.seq && self.weather_seq == state.weather.seq
+    }
+
     pub(super) fn valid(&self, state: &AppState, item: &Presentation) -> bool {
-        let Some(cue) = &self.card else { return true };
+        Self::approved(self.card.as_ref(), state, item)
+    }
+
+    pub(super) fn artwork_valid(&self, state: &AppState, item: &Presentation) -> bool {
+        Self::approved(self.artwork.as_ref(), state, item)
+    }
+
+    fn approved(cue: Option<&VisualCue>, state: &AppState, item: &Presentation) -> bool {
+        let Some(cue) = cue else { return true };
         let Some(picture) = &item.picture else {
             return false;
         };
@@ -262,15 +408,34 @@ impl VisualCheck {
 }
 
 impl Session {
+    // Expiry, replacement, revocation and picture changes all end a link.
+    // Ordinary polls and receipts need no scan of the audio channels.
+    pub(super) fn update_visual(&mut self, update: impl FnOnce(&mut Self)) {
+        let before = self.visual.playing();
+        update(self);
+        if self.visual.playing() != before && self.playback.release_visual_sounds(&self.visual) {
+            self.changed.send_replace(());
+        }
+    }
+
     pub(super) fn revoke_card(&mut self, kind: &str, id: &str) {
         if let Some(item) = &mut self.item
             && let Some(pic) = &item.picture
         {
             for cue in &pic.scene.visual_cues {
-                if cue.kind == kind && cue.source_id.as_deref() == Some(id) {
+                if (cue.kind == kind || kind == "image" && cue.has_artwork())
+                    && cue.source_id.as_deref() == Some(id)
+                {
                     Arc::make_mut(&mut item.card_approvals).remove(&cue.id);
                 }
             }
+        }
+        if kind == "image" {
+            self.update_visual(|s| {
+                if s.visual.weather.revoke(id) {
+                    s.changed.send_replace(());
+                }
+            });
         }
         if self
             .visual
@@ -278,7 +443,7 @@ impl Session {
             .as_ref()
             .is_some_and(|a| a.cue.kind == kind && a.cue.source_id.as_deref() == Some(id))
         {
-            self.visual.stop();
+            self.update_visual(|s| s.visual.stop());
             self.changed.send_replace(());
         }
     }
@@ -287,7 +452,7 @@ impl Session {
         if !self.visual.supports(cue) {
             return Some("Update this display for this effect.");
         }
-        if cue.card()
+        if (cue.card() || cue.shows_artwork())
             && !self
                 .item
                 .as_ref()
@@ -314,8 +479,14 @@ impl Session {
                     .track_id
                     .as_ref()
                     .map_or(Ok(false), |id| self.playback.linked_speaker(id));
+                let mut button = cue.clone();
+                button.recipe = None;
+                if cue.recipe.is_some() {
+                    button.source_id = None;
+                }
                 CueSummary {
-                    cue: cue.clone(),
+                    recipe_level: cue.recipe.as_ref().map(|r| r.version),
+                    cue: button,
                     speaker: speaker.unwrap_or(false),
                     unavailable_sound: speaker.err(),
                     unavailable_visual: self.unavailable_visual(cue),
@@ -341,6 +512,12 @@ impl Session {
             visual_cues_v1: current.supported,
             visual_cues_v2: current.enhanced,
             weather_seq: current.weather.supported.then_some(current.weather.seq),
+            weather_version: current.weather.layered.then_some(current.weather.version),
+            recipe_level: current
+                .weather
+                .layered
+                .then_some(current.weather.recipe_level),
+            weather_failure: current.weather.failure.clone(),
             weather_cue: current.weather.summary(now),
             weather_cues: current.weather.layers(now),
             weather_result: current.weather.last.clone(),
@@ -373,6 +550,10 @@ impl Session {
     }
 
     pub(super) fn observe_visual(&mut self, req: &Poll) {
+        self.update_visual(|s| s.apply_visual_report(req));
+    }
+
+    fn apply_visual_report(&mut self, req: &Poll) {
         self.visual.supported = req.visual_seq.is_some();
         self.visual.enhanced = self.visual.supported && req.visual_v2;
         self.visual.weather.configure(self.visual.enhanced, req);
@@ -384,7 +565,9 @@ impl Session {
         if req.background
             || !self.visual.supported
             || lost_support
-            || (req.ack.is_none() && self.sent.is_some())
+            // A camera update resets sent before delivery. Losing the
+            // already confirmed predecessor still ends its effects.
+            || (req.ack.is_none() && (self.sent.is_some() || self.source_confirmed))
         {
             if self.visual.active.is_some()
                 || self.visual.pending.is_some()
@@ -410,7 +593,9 @@ impl Session {
             let at = now + playback::LEAD_MS;
             let id = Uuid::new_v4().to_string();
             if cue.weather() && self.visual.weather.layered {
-                self.visual.weather.start(cue, at, id, weather::Mode::Timed);
+                self.visual
+                    .weather
+                    .start(cue, at, id, weather::Mode::Timed, None);
             } else {
                 self.visual.start(cue, id, at, false, None);
             }
@@ -469,6 +654,14 @@ impl Session {
         let clear_only = (visual_changed || weather_changed)
             && (!visual_changed || self.visual.active.is_none())
             && (!weather_changed || !self.visual.weather.running());
+        // When clearing also stopped a voice, send the revised mix in the
+        // same frame. A redraw or pending Show can still take the fast clear.
+        if clear_only
+            && !self.visual_busy()
+            && self.playback.needs_update(req.playback.as_ref(), false)
+        {
+            return None;
+        }
         if !clear_only
             && (self.visual_busy()
                 || now >= self.next_check?
@@ -477,6 +670,9 @@ impl Session {
             return None;
         }
         // Resolve new source-backed effects only on the checked delivery path.
+        if weather_changed && self.visual.weather.artwork().is_some() {
+            return None;
+        }
         if req.visual_seq != Some(self.visual.seq)
             && self
                 .visual
@@ -497,12 +693,16 @@ impl Session {
         req: &Poll,
         check: &VisualCheck,
         valid: bool,
+        artwork_valid: bool,
         checking: Instant,
     ) {
         if req.visual_seq.is_none() || req.background {
             return;
         }
-        if self.visual.seq != check.seq && self.visual.active.is_some() {
+        if (self.visual.seq != check.seq && self.visual.active.is_some())
+            || (self.visual.weather.seq != check.weather_seq
+                && self.visual.weather.artwork().is_some())
+        {
             // The next poll immediately sees the new sequence.
             return;
         }
@@ -512,6 +712,17 @@ impl Session {
             if !valid {
                 if let Some(id) = &card.source_id {
                     self.revoke_card(&card.kind, id);
+                }
+            } else {
+                self.next_check = Some(checking + Duration::from_secs(1));
+            }
+        }
+        if self.visual.weather.seq == check.weather_seq
+            && let Some(art) = &check.artwork
+        {
+            if !artwork_valid {
+                if let Some(id) = &art.source_id {
+                    self.revoke_card("image", id);
                 }
             } else {
                 self.next_check = Some(checking + Duration::from_secs(1));

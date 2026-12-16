@@ -29,7 +29,11 @@ When a [library read](../src/features/scenes/library/use-scene-library.ts) has e
 
 ### Visual cues and sound effects
 
-The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a preset, a control or a built-in sound.
+The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a variation, renderer, control or built-in sound.
+
+The [GM gallery](../src/features/scenes/effects/EffectBrowser.tsx) combines those built-ins with copies from saved scenes and an on-demand [campaign library](../src-tauri/src/storage/scenes/effects.rs). The library lives under `scenes/effects/`. Each Markdown definition has a stable ID and revision. Shared favourites live in `favourites.md`. Effect-only changes refresh the gallery independently of layouts and media. The host publishes imports by renaming a complete staged folder into `packs/<batch-id>/`. A verified interrupted batch can finish when the campaign reopens. Incomplete or changed files stay in the staging folder for review.
+
+A scene stores a snapshot of each cue. The live host resolves the reviewed snapshot, never a library pointer. Only the [public projection](../src-tauri/src/table/share/scene/visual.rs) reaches a display. Each atmosphere is one occurrence with a common start and one optional linked voice. Monitors negotiate recipe support independently and never acknowledge TV paint. Approved transparent artwork travels separately as a bounded, revalidated PNG tied to the occurrence.
 
 ### Taking a scene live
 
@@ -42,6 +46,16 @@ The [GM controller](../src/features/table/screen-controller.ts) gives each works
 [Now playing](../src/features/table/use-show-cue.ts) follows the selected presentation. The [presentation command](../src/features/table/present-cue.ts) rechecks the saved cue and intended screens before dispatch. The host’s presentation ID groups TVs that share a picture, including those with no local channels. Only receivers with playback participate in the mixer.
 
 The [Rust profile definitions](../src-tauri/src/storage/scenes/clips/avc.rs) and [browser profile definitions](../src-tauri/web/video-profiles.js) use the same [codec fixtures](../tests/video-profiles.json). A group command checks a stream once per path, cut and revision. Each owner is still checked separately. Independent operations never reuse a prior validation result.
+
+### Changing what players see
+
+Add player-visible behaviour to the [shared display](../src-tauri/web/screen-display.js) and its playback, visual or mark modules. The [TV](../src-tauri/web/screen.js) owns pairing, speakers and paint reports. [PlayerDisplay](../src/features/table/PlayerDisplay.tsx) mounts the same document and drawing code in the GM window. Its [observer](../src-tauri/web/screen-observer.js) accepts either a silent live snapshot or a private rehearsal. Resizing Now playing keeps the same display and video players. Edit keeps authoring guides, selection and GM-only artwork outside the player image.
+
+For new data, start with the [host output](../src-tauri/src/table/server/screen/observer.rs) and the existing sharing rules. Include changes in the output version. Send approved resource references separately from bytes and bind each read to the paired TV and current presentation. Keep GM-only hit areas, write permissions and receiver credentials out of the display. Watching a TV never confirms its picture. Rehearsals use local time and private assets without joining the live watch.
+
+The [shared tool controller](../src/features/table/screen-tools.ts) owns permission, colour, deadlines and cancellation for Edit live and Now playing. Map gestures use a separate live-edit proof. A GM can watch one TV, move a shared map on both TVs and send a ping only to the watched TV.
+
+Extend the [display fixture](../tests/fixtures/display-output.json) and [browser checks](../tests/browser/display-parity.mjs) with an expected visible result. Rust checks the fixture against the host output. The browser checks the receiver, both sizes of Now playing and the private player preview. The opt-in Rust test `browser_media_walkthrough` runs two receivers and a joined browser GM against a temporary table.
 
 ### Removing media
 

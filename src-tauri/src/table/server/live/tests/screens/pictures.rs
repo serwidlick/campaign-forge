@@ -1,7 +1,9 @@
 use super::*;
 mod encounter_save;
 mod fog;
+mod observer;
 mod performance;
+mod tools;
 mod visuals;
 use base64::prelude::*;
 use uuid::Uuid;
@@ -48,6 +50,11 @@ async fn a_whole_handout_can_be_recovered_but_cannot_grant_a_live_proof() {
     poll_media(&table, &token, pending["revision"].as_u64()).await;
     let edit = command(s, json!({"action":"editLive"})).await;
     assert!(edit.is_err(), "whole page opened a live link");
+    assert!(
+        command(s, json!({"action":"beginTool","tool":"pointer"}))
+            .await
+            .is_err()
+    );
     let copy = recover().await.unwrap();
     assert_eq!(copy["liveEligibility"], "wholeBody");
     assert_eq!(copy["live"]["notes"], scene["notes"]);
@@ -970,7 +977,7 @@ async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
 async fn only_paired_gms_can_get_the_private_library_or_the_confirmation_proof() {
     let table = plain_table().await;
     let seat = table.seat("Player").await;
-    for command in ["scene_command", "table_screen"] {
+    for command in ["scene_command", "table_screen", "table_watch_screen"] {
         let input = if command == "scene_command" {
             json!({"action":"list","sceneVersion":2})
         } else {

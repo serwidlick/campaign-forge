@@ -143,6 +143,7 @@ impl Displays {
             (slot.summary(target), slot.phrase.clone())
         };
         Status {
+            watch_screen: true,
             now_ms: playback::clock(),
             group_revision: self.group_revision(),
             epoch: epoch.to_owned(),
@@ -154,6 +155,8 @@ impl Displays {
             live: None,
             live_frame: None,
             live_proof: None,
+            mark_ownership: true,
+            tool_proof: None,
             cancelled_revision: None,
         }
     }
@@ -187,6 +190,7 @@ impl Displays {
                     | Action::ReadLive
                     | Action::EditLive
                     | Action::UpdateLive
+                    | Action::BeginTool
                     | Action::Pointer
             ) && slot.phase != Phase::Connected
             {
@@ -204,6 +208,7 @@ impl Displays {
                 | Action::ReadLive
                 | Action::EditLive
                 | Action::UpdateLive
+                | Action::BeginTool
                 | Action::Pointer
         ) {
             return Err("Choose an individual screen for this action.".into());

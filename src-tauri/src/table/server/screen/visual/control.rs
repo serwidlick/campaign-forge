@@ -43,12 +43,24 @@ impl Recent {
 
 struct ActionPlan {
     projected: Option<Arc<Value>>,
+    artwork: Option<Arc<weather::Artwork>>,
     slots: Vec<usize>,
     cue: Option<VisualCue>,
     picture: Presentation,
 }
 
 impl Displays {
+    pub(in super::super) fn splits_show(&self, index: usize) -> bool {
+        self.slots[index].item.as_ref().is_some_and(|current| {
+            self.slots.iter().enumerate().any(|(i, s)| {
+                i != index
+                    && s.item
+                        .as_ref()
+                        .is_some_and(|p| p.occurrence == current.occurrence)
+            })
+        })
+    }
+
     // A single-TV pan splits the edited TV out of a joint presentation.
     // Redrawing or editing the entire group keeps its original identity.
     pub(in super::super) fn live_occurrence(
@@ -57,11 +69,7 @@ impl Displays {
         target: usize,
     ) -> Result<String, String> {
         let current = &self.slots[index].item.as_ref().ok_or(STALE)?.occurrence;
-        if target != 0
-            && self.slots.iter().enumerate().any(|(i, s)| {
-                i != index && s.item.as_ref().is_some_and(|p| p.occurrence == *current)
-            })
-        {
+        if target != 0 && self.splits_show(index) {
             return Ok(Uuid::new_v4().to_string());
         }
         Ok(current.clone())
@@ -121,6 +129,19 @@ impl Displays {
             let (first, fingerprint) = shared.get_or_insert((picture, &item.fingerprint));
             if request.weather {
                 let weather = &s.visual.weather;
+                let stopping = if !trigger && cmd.editor.version() >= 7 {
+                    request.cue_id.as_deref()
+                } else {
+                    None
+                };
+                if (!trigger || cmd.editor.version() < 7)
+                    && weather.incompatible(cmd.editor.version(), stopping)
+                {
+                    return Err(format!(
+                        "Update this GM app to control the atmosphere on Screen {}.",
+                        target.target
+                    ));
+                }
                 if cmd.editor.version() < 7 && (weather.multiple() || request.weather_timed) {
                     return Err("Update this GM app to control layered weather.".into());
                 }
@@ -190,10 +211,24 @@ impl Displays {
             }
             for &i in &slots {
                 let screen = &self.slots[i];
+                if cue.recipe.is_some() {
+                    if !request.weather || !screen.visual.weather.layered {
+                        return Err(format!(
+                            "Screen {} needs layered weather for this atmosphere.",
+                            i + 1
+                        ));
+                    }
+                    if cue.version().is_none_or(|v| v > cmd.editor.version()) {
+                        return Err(format!(
+                            "Update this GM app to start the atmosphere on Screen {}.",
+                            i + 1
+                        ));
+                    }
+                }
                 if let Some(reason) = screen.unavailable_visual(cue) {
                     return Err(format!("Screen {}. {reason}", i + 1));
                 }
-                if cue.card()
+                if (cue.card() || cue.shows_artwork())
                     && screen
                         .item
                         .as_ref()
@@ -208,6 +243,7 @@ impl Displays {
         }
         Ok(Some(ActionPlan {
             projected: None,
+            artwork: None,
             slots,
             cue,
             picture,
@@ -227,8 +263,12 @@ impl Displays {
             return Err("The visual request expired.".into());
         }
         let at = if let Some(sound) = sound {
-            sound.commit(self, owner, now)?;
-            now + playback::LEAD_MS
+            let start = now + playback::LEAD_MS;
+            let cue = plan.cue.as_ref().ok_or(STALE)?;
+            let end = (!request.weather || request.weather_timed)
+                .then(|| start + u64::from(cue.duration_ms));
+            sound.commit(self, owner, now, request.weather, end)?;
+            start
         } else {
             // Small coalescing window for a common start on silent displays.
             now + 75
@@ -242,31 +282,37 @@ impl Displays {
         };
         for i in plan.slots {
             let s = &mut self.slots[i];
-            if request.weather {
-                if let Some(cue) = &plan.cue {
-                    s.visual
-                        .weather
-                        .start(cue.clone(), at, request.request_id.clone(), mode);
+            s.update_visual(|s| {
+                if request.weather {
+                    if let Some(cue) = &plan.cue {
+                        s.visual.weather.start(
+                            cue.clone(),
+                            at,
+                            request.request_id.clone(),
+                            mode,
+                            plan.artwork.clone(),
+                        );
+                    } else {
+                        s.visual
+                            .weather
+                            .stop(request.cue_id.as_deref(), request.request_id.clone());
+                    }
+                } else if let Some(cue) = &plan.cue {
+                    s.visual.start(
+                        cue.clone(),
+                        request.request_id.clone(),
+                        at,
+                        true,
+                        plan.projected.clone(),
+                    );
                 } else {
-                    s.visual
-                        .weather
-                        .stop(request.cue_id.as_deref(), request.request_id.clone());
+                    s.visual.stop();
+                    s.visual.last = Some(ResultSummary {
+                        request_id: request.request_id.clone(),
+                        state: Outcome::Cleared,
+                    });
                 }
-            } else if let Some(cue) = &plan.cue {
-                s.visual.start(
-                    cue.clone(),
-                    request.request_id.clone(),
-                    at,
-                    true,
-                    plan.projected.clone(),
-                );
-            } else {
-                s.visual.stop();
-                s.visual.last = Some(ResultSummary {
-                    request_id: request.request_id.clone(),
-                    state: Outcome::Cleared,
-                });
-            }
+            });
             s.changed.send_replace(());
         }
         self.visual_requests.record(&request.request_id, now);
@@ -289,10 +335,7 @@ impl ScreenHub {
                     return Ok(None);
                 };
                 let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
-                    Some(id)
-                        if !cmd.visual.visual_only
-                            && (!cmd.visual.weather || cmd.visual.weather_timed) =>
-                    {
+                    Some(id) if !cmd.visual.visual_only => {
                         Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
                     }
                     _ => None,
@@ -307,18 +350,20 @@ impl ScreenHub {
             None => (None, None, None),
         };
         let mut projected = None;
+        let mut artwork = None;
         if let (Some(item), Some(cue)) = (&approved, &cue)
             && cue.uses_source()
         {
             let _permit = state.scene_renders.try_acquire().map_err(|_| media::BUSY)?;
             let picture = item.picture.as_ref().ok_or(STALE)?;
             let proof = item.card_approvals.get(&cue.id).map(String::as_str);
-            projected = Some(Arc::new(share::scene::visual::project_visual_verified(
-                state,
-                &picture.scene,
-                cue,
-                proof,
-            )?));
+            let effect =
+                share::scene::visual::project_visual_verified(state, &picture.scene, cue, proof)?;
+            if cue.shows_artwork() {
+                artwork = Some(weather::Artwork::separate(effect)?);
+            } else {
+                projected = Some(Arc::new(effect));
+            }
         }
         if let Some(item) = &approved {
             item.verify_sources(state)?;
@@ -341,6 +386,7 @@ impl ScreenHub {
                         return Err(STALE.into());
                     }
                     plan.projected = projected;
+                    plan.artwork = artwork;
                 }
                 displays.commit_visual(plan, cmd, owner, sound)?;
             }

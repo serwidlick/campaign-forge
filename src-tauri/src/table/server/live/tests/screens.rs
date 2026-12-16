@@ -65,6 +65,15 @@ pub(super) async fn pair_display(
         assert!(csp.contains("media-src blob:"));
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let html = response.text().await.unwrap();
+        assert!(html.contains("function createDisplay("));
+        assert!(html.contains("function createDisplayMarks("));
+        assert!(html.contains("function createPlayback("));
+        assert!(
+            !html
+                .lines()
+                .any(|line| line.trim_start().starts_with("import ")),
+            "The LAN display has an unresolved module import"
+        );
         assert!(html.contains("function createSoundTest("));
         assert!(html.contains("function createVisualCues("));
         assert!(!html.contains("./screen-cues.js"));
@@ -72,6 +81,8 @@ pub(super) async fn pair_display(
         assert!(!html.contains("./screen-effects.js"));
         assert!(html.contains("const weatherDrawings ="));
         assert!(!html.contains("./screen-weather.js"));
+        assert!(html.contains("function createWeatherCanvas("));
+        assert!(!html.contains("./screen-shaders.js"));
         assert!(html.contains("const visualCatalogue ="));
         assert!(!html.contains("../visual-presets.json"));
         assert!(!html.contains("./screen-sound.js"));

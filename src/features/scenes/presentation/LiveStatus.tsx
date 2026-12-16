@@ -1,12 +1,8 @@
-import { LoaderCircle, MousePointer2, Radio } from "lucide-react";
+import { LoaderCircle, Radio } from "lucide-react";
 import type { Ref } from "react";
 import { Button } from "@/components/Button";
-import type { createScreenController } from "@/features/table/screen-controller";
 import { liveRestriction } from "@/features/table/screen-status";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import { LiveTools } from "../LiveTools";
-
-type Controller = ReturnType<typeof createScreenController>;
 
 export function EditLiveButton({
   status,
@@ -14,6 +10,7 @@ export function EditLiveButton({
   label,
   disabled,
   opening,
+  retrying,
   edit,
 }: {
   status: ScreenStatus;
@@ -21,6 +18,7 @@ export function EditLiveButton({
   label: string;
   disabled: boolean;
   opening: boolean;
+  retrying: boolean;
   edit: (trigger: HTMLButtonElement) => void;
 }) {
   if (
@@ -30,13 +28,17 @@ export function EditLiveButton({
     return null;
   const restricted = liveRestriction(status);
   if (restricted)
-    return <span className="max-w-64 text-amber-300">{restricted}</span>;
+    return retrying ? null : (
+      <span className="max-w-64 text-amber-300 leading-[14px]">
+        {restricted}
+      </span>
+    );
   const title = status.target ? targets[0]?.title : undefined;
   return (
     <Button
       size="sm"
       variant="ghost"
-      className="h-8 rounded-[7px] px-3 text-[13px] font-normal"
+      className="relative h-8 w-24 shrink-0 justify-center rounded-[7px] text-[13px] font-normal"
       disabled={disabled}
       aria-busy={opening}
       title={
@@ -47,7 +49,11 @@ export function EditLiveButton({
       onClick={(event) => edit(event.currentTarget)}
     >
       {opening && (
-        <LoaderCircle size={14} className="motion-safe:animate-spin" />
+        <LoaderCircle
+          size={14}
+          aria-hidden
+          className="absolute left-1 motion-safe:animate-spin"
+        />
       )}
       Edit live
     </Button>
@@ -63,14 +69,31 @@ export function CompactLiveStatus({
 }: Status & { stop: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-1 p-1 @min-[56rem]:hidden">
-      <span className="font-semibold text-red-200">
+      <span
+        className="flex items-center gap-2 font-semibold text-red-200"
+        role="status"
+        aria-label={`Live · ${label}${sending ? " · Sending…" : ""}`}
+      >
         Live · {label}
-        {sending ? " · Sending…" : ""}
+        <LiveIndicator sending={sending} />
       </span>
       <Button size="sm" variant="ghost" onClick={() => stop()}>
         Stop live
       </Button>
     </div>
+  );
+}
+
+function LiveIndicator({ sending }: { sending: boolean }) {
+  return (
+    <span
+      aria-hidden
+      title={sending ? "Sending changes…" : "Confirmed"}
+      className={
+        "size-1.5 shrink-0 rounded-full " +
+        (sending ? "bg-amber-300 motion-safe:animate-pulse" : "bg-green-300")
+      }
+    />
   );
 }
 
@@ -85,64 +108,18 @@ export function LiveStatus({
       ref={ref}
       tabIndex={-1}
       role="status"
-      className="flex min-h-9 min-w-0 flex-wrap content-center @min-[56rem]:min-h-[50px] items-center gap-x-3 gap-y-1"
+      className="flex min-h-9 min-w-0 items-center gap-3 @min-[56rem]:min-h-[50px]"
     >
       <span className="flex shrink-0 items-center gap-2 font-semibold text-red-200">
         <Radio size={16} /> Live on {label}
       </span>
       <span className="flex items-center gap-1.5 text-ink-200">
-        <span
-          aria-hidden="true"
-          className={
-            "size-1.5 shrink-0 rounded-full " +
-            (sending ? "bg-amber-300" : "bg-green-300")
-          }
-        />
-        {sending ? (
-          "Sending changes…"
-        ) : (
-          <span>
-            {moving ? "Moving" : "Confirmed"}
-            <span className="@min-[56rem]:@max-[65rem]:sr-only">
-              {moving
-                ? " · Full quality on release"
-                : " · Visible edits go straight to the screen."}
-            </span>
-          </span>
-        )}
+        <LiveIndicator sending={sending} />
+        <span className="sr-only">
+          {sending ? "Sending changes…" : "Confirmed"}
+        </span>
+        {moving ? "Full quality on release" : "Players see your edits"}
       </span>
     </div>
-  );
-}
-
-export function LiveActions({
-  controller,
-  label,
-  marks,
-  pointer,
-}: {
-  controller: Controller;
-  label: string;
-  marks?: boolean;
-  pointer: boolean;
-}) {
-  return (
-    <>
-      {marks && <LiveTools controller={controller} />}
-      <Button
-        size="sm"
-        variant={pointer ? "primary" : "ghost"}
-        className="justify-center @min-[25rem]:min-w-30"
-        aria-pressed={pointer}
-        aria-label="Show pointer"
-        title={"Show your pointer over the scene on " + label}
-        onClick={controller.togglePointer}
-      >
-        <MousePointer2 size={14} />
-        <span className="@max-[25rem]:sr-only">
-          {pointer ? "Pointer on" : "Show pointer"}
-        </span>
-      </Button>
-    </>
   );
 }

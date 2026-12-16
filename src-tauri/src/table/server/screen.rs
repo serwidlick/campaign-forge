@@ -9,6 +9,7 @@ mod displays;
 mod fog;
 mod live_edit;
 mod media;
+mod observer;
 mod playback;
 mod pointer;
 mod renewal;
@@ -20,6 +21,8 @@ pub(super) use delivery::routes;
 use media::Picture;
 pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
+pub(super) use observer::remote_watch;
+pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
 use pointer::Pointer;
 pub(super) use source_save::remote_save;
 pub(in crate::table) use source_save::{save_scene_source, source_save_candidate};
@@ -52,6 +55,7 @@ enum Action {
     EditLive,
     ReadLive,
     UpdateLive,
+    BeginTool,
     Pointer,
     CancelShow,
     Page,
@@ -92,6 +96,9 @@ pub struct Command {
     point: Option<[f64; 2]>,
     color: Option<pointer::Color>,
     mark: Option<pointer::Mark>,
+    tool: Option<pointer::Tool>,
+    timer: Option<pointer::CameraTimer>,
+    sample: Option<pointer::Sample>,
     page: Option<u32>,
 }
 
@@ -108,6 +115,7 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    watch_screen: bool,
     now_ms: u64,
     group_revision: u64,
     epoch: String,
@@ -124,6 +132,9 @@ pub struct Status {
     live_frame: Option<LiveFrame>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live_proof: Option<String>,
+    mark_ownership: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_proof: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_revision: Option<u64>,
 }
@@ -284,6 +295,7 @@ struct Motion {
 }
 
 struct Session {
+    output: observer::Output,
     visual: visual::State,
     playback: playback::Playback,
     sound_test: sound_test::SoundTest,
@@ -331,6 +343,7 @@ struct Session {
 impl Session {
     fn new(now: Instant) -> Self {
         Self {
+            output: Default::default(),
             visual: Default::default(),
             playback: Default::default(),
             sound_test: Default::default(),
@@ -373,7 +386,16 @@ impl Session {
     }
 
     fn advance(&mut self) {
-        self.visual.advance_picture();
+        self.advance_frame(None);
+    }
+
+    fn advance_frame(&mut self, camera: Option<&share::scene::Geometry>) {
+        self.output.advance(camera.is_some());
+        if let Some(geometry) = camera {
+            self.visual.move_camera(geometry);
+        } else {
+            self.update_visual(|s| s.visual.advance_picture());
+        }
         self.revision += 1;
         self.revealing = false;
         self.source_confirmed = false;
@@ -397,10 +419,10 @@ impl Session {
 
     fn clear(&mut self) {
         self.playback.clear();
-        self.clear_picture();
+        self.reset_picture(None);
     }
 
-    fn clear_picture(&mut self) {
+    fn reset_picture(&mut self, camera: Option<&share::scene::Geometry>) {
         // Cancelling an uncommitted Show only advances the command
         // revision. A real clear or replacement also stops the sound.
         self.sound_test.reset();
@@ -410,7 +432,7 @@ impl Session {
         self.render_due = None;
         self.page = 1;
         self.pages = 1;
-        self.advance();
+        self.advance_frame(camera);
     }
 
     fn retire(&mut self, reason: &'static str) {
@@ -434,7 +456,7 @@ impl Session {
     }
 
     fn expire(&mut self, now: Instant) {
-        self.visual.expire(playback::clock());
+        self.update_visual(|s| s.visual.expire(playback::clock()));
         self.expire_pointer(now);
         self.sound_test.expire(now, self.ack == Some(self.revision));
         match self.phase {
@@ -610,6 +632,7 @@ impl ScreenHub {
             displays.stopped = true;
             for s in &mut displays.slots {
                 s.retire(CLOSED_MESSAGE);
+                s.publish();
             }
         }
     }
@@ -636,7 +659,17 @@ impl ScreenHub {
             screen.expire(now);
         }
         displays.expire_pending(now);
-        f(&mut displays, now)
+        displays.expire_tools(now);
+        let result = f(&mut displays, now);
+        // A Show, capability change or split can invalidate other members
+        // of a tool group. Clear those marks before publishing any output.
+        displays.expire_tools(now);
+        // Publish once, after the command and any automatic expiry or
+        // receiver-triggered change have committed under the same lock.
+        for screen in &mut displays.slots {
+            screen.publish();
+        }
+        result
     }
 
     fn command(
@@ -664,7 +697,10 @@ impl ScreenHub {
                 .map(|o| o.authorise(state, &self.campaign))
                 .transpose()
         };
-        if matches!(cmd.action, Action::ReadLive | Action::EditLive) {
+        if matches!(
+            cmd.action,
+            Action::ReadLive | Action::EditLive | Action::BeginTool
+        ) {
             return self.open_live(state, owner.as_ref(), &cmd, target);
         }
         if matches!(cmd.action, Action::Playback | Action::StopAudio) {
@@ -674,8 +710,7 @@ impl ScreenHub {
             return self.control_visual(state, owner.as_ref(), &cmd, target);
         }
         if matches!(cmd.action, Action::Pointer) {
-            let _seat = check_seat()?;
-            return self.update_pointer(&cmd, target, owner.as_ref());
+            return self.update_pointer(state, &cmd, target, owner.as_ref());
         }
         let updating = matches!(cmd.action, Action::UpdateLive);
         if !updating
@@ -913,6 +948,11 @@ impl ScreenHub {
                 return Ok(displays.status(&self.epoch, target));
             }
             let mut item = item;
+            let timer = if updating && cmd.timer.is_some() {
+                self.carry_timer(displays, &slots, owner.as_ref(), &cmd, &item)
+            } else {
+                None
+            };
             for i in slots {
                 if !updating {
                     displays.slots[i].playback.clear();
@@ -930,6 +970,9 @@ impl ScreenHub {
                 displays.slots[i].present(&item, updating, now);
                 displays.slots[i].fade = fade;
             }
+            if let Some(timer) = timer {
+                displays.restore_timer(timer);
+            }
             Ok(displays.status(&self.epoch, target))
         })
     }
@@ -943,6 +986,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
 ) -> Result<Status, String> {
     let received = Instant::now();
     let update = matches!(cmd.action, Action::UpdateLive);
+    let timer = cmd.timer.clone();
     let worker = hub.clone();
     let caller = owner.clone();
     let runtime = app.clone();
@@ -954,7 +998,9 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     if !update {
         return Ok(status);
     }
-    let confirmed = hub.confirm_update(status, owner.as_ref()).await?;
+    let confirmed = hub
+        .confirm_update(status, owner.as_ref(), timer.as_ref())
+        .await?;
     // A remote GM may have been revoked while awaiting the TV receipts.
     // Recheck before returning any new private status or continuation proof.
     if let Some(owner) = owner {
@@ -982,7 +1028,7 @@ pub(super) async fn remote<R: tauri::Runtime>(
     let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    if version < 7 {
+    if version < scenes::LATEST_SCENE_VERSION {
         for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
             summary.visual.retain_legacy_buttons(version);
         }

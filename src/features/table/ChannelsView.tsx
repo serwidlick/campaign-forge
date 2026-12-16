@@ -1,4 +1,4 @@
-import { ArrowLeft, Ellipsis, Minus, Pause, Play } from "lucide-react";
+import { ArrowLeft, Ellipsis, Pause, Play } from "lucide-react";
 import { useState, type Ref } from "react";
 import { channelLabel } from "@/features/scenes/channel-label";
 import type { Playback, PlaybackControl, PlaybackGroup } from "@/lib/types";
@@ -14,7 +14,11 @@ type Channel = ReturnType<typeof mixState>["channels"][number];
 
 const modes = { playlist: "Playlist", together: "Together", cues: "Cues" };
 
-/** A toggle that reads "Mixed" when the screens disagree. */
+// A dashed outline marks a mixed toggle without shifting the level slider.
+const toggleButton =
+  toolButton +
+  " aria-[pressed=mixed]:border-dashed aria-[pressed=mixed]:border-amber-300 aria-[pressed=mixed]:text-amber-300";
+
 function Flag({
   label,
   values,
@@ -29,7 +33,7 @@ function Flag({
   return (
     <button
       type="button"
-      className={toolButton + " px-2"}
+      className={toggleButton + " px-2"}
       aria-pressed={mixed ? "mixed" : active}
       title={
         mixed
@@ -38,7 +42,6 @@ function Flag({
       }
       onClick={() => onClick(!active)}
     >
-      {mixed && <Minus size={12} className="text-amber-300" aria-hidden />}
       {label}
     </button>
   );
@@ -50,21 +53,31 @@ function TrackPicker({
   send,
   group,
   label,
+  disabled,
 }: {
   mixes: Playback[];
   send: Send;
   group?: PlaybackGroup;
   /** A visible name, for a picker outside a group heading. */
   label?: string;
+  disabled?: boolean;
 }) {
   const playlist = playlistQueue(mixes, send, group);
   if (!playlist) return null;
-  if (playlist.mixed)
+  if (playlist.mixed) {
+    const hint = "Choose one screen to see its playlist.";
     return (
-      <p className="text-xs text-ink-300">
-        Choose one screen to see its playlist.
+      <p
+        className={
+          "h-7 min-w-0 content-center truncate text-xs text-ink-300" +
+          (group ? " max-w-72 flex-1" : "")
+        }
+        title={hint}
+      >
+        {hint}
       </p>
     );
+  }
   const { queue, current, film, status, jump } = playlist;
   const picker = (
     <select
@@ -76,7 +89,7 @@ function TrackPicker({
           : "Jump to a track"
       }
       value={current ?? ""}
-      disabled={film}
+      disabled={film || disabled}
       onChange={(e) => jump(queue.find((t) => t.id === e.target.value))}
     >
       {!current && (
@@ -118,7 +131,7 @@ function ChannelRow({
       role="group"
       aria-label={label}
       // Narrow lists put the name on its own line above the controls.
-      className="grid min-h-9 grid-cols-[auto_auto_minmax(3rem,1fr)_2.75rem_22px] items-center gap-x-2 gap-y-1 border-t border-ink-800 py-1 first:border-t-0 @min-[30rem]/channels:grid-cols-[minmax(0,1fr)_auto_auto_minmax(4rem,9rem)_2.75rem_22px]"
+      className="grid min-h-9 grid-cols-[auto_auto_minmax(3rem,1fr)_2.75rem_22px] items-center gap-x-2 gap-y-1 border-t border-ink-800 py-1 first:border-t-0 @max-[18rem]/channels:gap-x-1 @min-[30rem]/channels:grid-cols-[minmax(0,1fr)_auto_auto_minmax(4rem,9rem)_2.75rem_22px]"
     >
       <span
         className="col-span-full truncate @min-[30rem]/channels:col-span-1"
@@ -156,7 +169,7 @@ function ChannelRow({
         <Ellipsis size={16} />
       </button>
       {more && (
-        <div className="col-span-full mb-1 mt-1 grid gap-2 rounded-md border border-ink-800 bg-ink-900 p-2 sm:grid-cols-3">
+        <div className="col-span-full mb-1 mt-1 grid gap-2 rounded-md border border-ink-800 bg-ink-900 p-2 @min-[32rem]/channels:grid-cols-[0.8fr_1fr_1fr]">
           <Slider
             look="small"
             label="Pan"
@@ -259,7 +272,7 @@ export function ChannelsView({
           <ArrowLeft size={14} />
           Back to scene
         </button>
-        <h3 className="font-serif text-lg font-bold text-ink-100">
+        <h3 className="font-serif text-lg font-bold text-ink-100 @max-[17rem]/channels:text-sm">
           All channels
         </h3>
       </div>
@@ -355,6 +368,13 @@ function ChannelsBody({
   const loose = channels.filter((c) => !inGroup(c.track));
   const duck = music.map((m) => m.duck);
   const ducked = duck.every(Boolean);
+  const canStop = speakers.some((m) => !m.stopped);
+  // Only a film with some speakers stopped needs both actions. Share one
+  // space even then so resolving the difference doesn't rewrap the toolbar.
+  const resume = video && stopped;
+  const mixedAudio = resume && canStop;
+  const audioButton =
+    toolButton + " justify-center" + (mixedAudio ? " px-0 text-xs" : "");
   return (
     <fieldset className="flex min-w-0 flex-col gap-3" disabled={disabled}>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -372,7 +392,7 @@ function ChannelsBody({
             {single && (
               <button
                 type="button"
-                className={toolButton}
+                className={toolButton + " min-w-16 justify-center"}
                 onClick={() => send({ op: paused ? "play" : "pause" })}
               >
                 {paused ? "Play" : "Pause"}
@@ -385,28 +405,37 @@ function ChannelsBody({
             >
               Restart
             </button>
-            {speakers.some((m) => !m.stopped) && (
-              <button
-                type="button"
-                className={toolButton}
-                onClick={() => send({ op: "stop" })}
-              >
-                Stop audio
-              </button>
-            )}
-            {video && stopped && (
-              <button
-                type="button"
-                className={toolButton}
-                onClick={() => send({ op: "resumeAudio" })}
-              >
-                Resume audio
-              </button>
+            {!!speakers.length && (
+              <div className="grid w-28 shrink-0 auto-cols-fr grid-flow-col gap-1">
+                {(!resume || canStop) && (
+                  <button
+                    type="button"
+                    className={audioButton}
+                    aria-label="Stop audio"
+                    title="Stop audio"
+                    disabled={!canStop}
+                    onClick={() => send({ op: "stop" })}
+                  >
+                    {mixedAudio ? "Stop" : "Stop audio"}
+                  </button>
+                )}
+                {resume && (
+                  <button
+                    type="button"
+                    className={audioButton}
+                    aria-label="Resume audio"
+                    title="Resume audio"
+                    onClick={() => send({ op: "resumeAudio" })}
+                  >
+                    {mixedAudio ? "Resume" : "Resume audio"}
+                  </button>
+                )}
+              </div>
             )}
             {music.length > 0 && (
               <button
                 type="button"
-                className={toolButton}
+                className={toggleButton}
                 aria-pressed={!ducked && duck.some(Boolean) ? "mixed" : ducked}
                 title="Lower the music for speech"
                 onClick={() => send({ op: "duck", muted: !ducked })}
@@ -463,8 +492,13 @@ function ChannelsBody({
               ))}
             </div>
           )}
-          {!grouped && !stopped && (
-            <TrackPicker mixes={mixes} send={send} label="Playlist" />
+          {!grouped && (
+            <TrackPicker
+              mixes={mixes}
+              send={send}
+              label="Playlist"
+              disabled={stopped}
+            />
           )}
           {!!speakers.length &&
             speakers.some(
@@ -559,7 +593,7 @@ function ChannelsBody({
               <summary className="cursor-pointer text-xs text-ink-300">
                 Group levels
               </summary>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 @min-[26rem]/channels:grid-cols-2">
                 {kinds.map((kind) => (
                   <Slider
                     key={kind}

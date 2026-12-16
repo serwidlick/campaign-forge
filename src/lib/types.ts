@@ -116,6 +116,7 @@ export interface SaveElementInput {
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
   scenesChanged?: boolean;
+  effectsChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
   /** Layout or library record changes with no picture or clip changes. */
@@ -534,11 +535,28 @@ export type TableMark =
   | { kind: "ink"; path: [number, number][] }
   | { kind: "timer"; seconds: number };
 
+export type ParticleSettings = {
+  renderer: "particles";
+  shape: "flake" | "glow" | "leaf";
+  motion: "fall" | "rise" | "drift";
+  density: number;
+  size: number;
+  speed: number;
+  drift: number;
+};
+export type EffectDrawing = (
+  | ParticleSettings
+  | { renderer: "mist" | "vignette" | "artwork"; opacity: number }
+) & { color?: string };
+export type EffectLayer = EffectDrawing & { id: string; hidden?: boolean };
+export type EffectRecipe = { version: 1 | 2 | 3; layers: EffectLayer[] };
+
 /** Private scene definition. Only the host builds the smaller public effect. */
 export interface VisualCue {
   id: string;
   name: string;
   kind: VisualKind;
+  recipe?: EffectRecipe;
   /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
   strength?: number;
   /** Thunder only. Reduced motion always suppresses the flash. */
@@ -598,15 +616,26 @@ export type ScreenRequest = { target?: number } & (
       | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
       | { action: "editLive" }
+      | { action: "beginTool"; tool: TableMark["kind"] | "pointer" }
       | { action: "readLive"; includeFrame?: boolean }
       | {
           action: "pointer";
+          sample?:
+            | { op: "send"; id: string; seq: number }
+            | { op: "renew" | "release" };
           point: [number, number] | null;
           proof: string;
           mark?: TableMark;
           color?: string;
         }
-      | { action: "updateLive"; scene: Scene; proof: string; moving?: boolean }
+      | {
+          action: "updateLive";
+          scene: Scene;
+          proof: string;
+          moving?: boolean;
+          /** A timer can address just one TV while the map moves on all. */
+          timer?: { target: number; proof: string };
+        }
     ))
 );
 
@@ -618,6 +647,10 @@ export interface ScreenSummary {
   visualBusy?: boolean;
   visualSeq?: number;
   weatherSeq?: number;
+  /** Highest weather preset version understood by a layered display. */
+  weatherVersion?: number;
+  recipeLevel?: number;
+  weatherFailure?: { id: string; requestId: string };
   weatherCue?: {
     id: string;
     requestId: string;
@@ -628,6 +661,7 @@ export interface ScreenSummary {
   weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
   weatherResult?: ScreenSummary["visualResult"];
   visualCues?: (VisualCue & {
+    recipeLevel?: number;
     speaker?: boolean;
     unavailableSound?: string;
     unavailableVisual?: string;
@@ -659,6 +693,7 @@ export interface ScreenSummary {
     multiVideo?: boolean;
     audioPlaylist?: boolean;
     audioGroups?: boolean;
+    visualAudio?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
@@ -709,6 +744,8 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  /** This host can supply its public display without pairing another TV. */
+  watchScreen?: boolean;
   nowMs?: number;
   groupRevision?: number;
   epoch: string;
@@ -731,6 +768,9 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
   liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
+  /** Host arbitrates short-lived live tools separately from layout editing. */
+  markOwnership?: boolean;
+  toolProof?: string;
   cancelledRevision?: number;
 }
 

@@ -161,7 +161,17 @@ export function Seconds({
           : "block space-y-0.5 text-ink-300"
       }
     >
-      <span>{inline ? label : label + " (s)"}</span>
+      <span className={inline ? "w-16" : "block truncate"}>
+        {bad ? (
+          <span role="alert" className="text-amber-300" title={label}>
+            {min / 1000}–{max / 1000} s
+          </span>
+        ) : inline ? (
+          label
+        ) : (
+          label + " (s)"
+        )}
+      </span>
       <input
         type="number"
         aria-label={label + " in seconds"}
@@ -187,11 +197,6 @@ export function Seconds({
         }}
       />
       {inline && <span aria-hidden="true">s</span>}
-      {bad && (
-        <span className="block text-amber-300">
-          Use {min / 1000}–{max / 1000}.
-        </span>
-      )}
     </label>
   );
 }

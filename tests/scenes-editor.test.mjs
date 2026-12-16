@@ -1309,11 +1309,10 @@ test("Ctrl/Cmd+S sees focused percentage edits before blur and undo restores the
       inspector.type(inspector.props),
       (props) => props.change && props.invalid,
     );
-    const label = find(
+    width = find(
       position.type(position.props),
-      (props) => props.children?.[0] === "Width",
+      (props) => props.type === "number" && props["aria-label"] === "Width %",
     );
-    width = find(label, (props) => props.type === "number");
   });
   for (const text of ["", "4", "42.5"]) {
     await act(() =>

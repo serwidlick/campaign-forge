@@ -451,14 +451,24 @@ async function checkBufferedRepeat({
   await writePlaylist(page, ["road", "road", "ferry"]);
   await now();
   await rail.getByLabel("Scene playlist").selectOption("route");
+  const more = button("More for Screen 1", panel);
+  await more.click();
+  const speaker = await more.boundingBox();
   await page.evaluate(() => (window.bufferShow = true));
   await button("Show next · Hill road", panel).click();
   await page.waitForFunction(
     () => !!window.commitShow && !window.controller.state.getState().busy,
   );
   await current("1. Hill road");
+  await button("Cancel switch on Screen 1", panel).waitFor();
+  assert.deepEqual(
+    await more.boundingBox(),
+    speaker,
+    "Buffering keeps expanded speaker controls in place",
+  );
   await page.evaluate(() => window.commitShow());
   await current("2. Hill road");
+  assert.deepEqual(await more.boundingBox(), speaker);
   const music = panel.getByRole("slider", { name: "Music volume" });
   await music.press("ArrowDown");
   await page.waitForFunction(() =>

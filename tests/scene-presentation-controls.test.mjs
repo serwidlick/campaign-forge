@@ -60,13 +60,21 @@ test("destination controls distinguish private, text-only and group presentation
 });
 
 test("live status keeps a focus target, separate sending and motion labels, and emergency controls", () => {
-  const liveEdit = { pointer: true };
+  const liveEdit = { proof: "layout" };
+  const activeTool = { source: "edit", tool: { kind: "pointer" }, ready: true };
   assert.match(dock(), /Edit “Tavern” live on Screen 1/);
-  const sending = dock({ liveEdit, busy: "updateLive" }, { compact: true });
+  const sending = dock(
+    { liveEdit, activeTool, busy: "updateLive" },
+    { compact: true },
+  );
   assert.match(sending, /tabindex="-1" role="status"/);
   assert.match(sending, /Live · Screen 1 · Sending…/);
   assert.match(sending, /Sending changes…/);
   assert.match(sending, /Pointer on/);
+  assert.doesNotMatch(
+    dock({ liveEdit, activeTool: { ...activeTool, source: "monitor" } }),
+    /Pointer on/,
+  );
   // Blank stays in the top bar's safety group, never in this dock.
   assert.doesNotMatch(sending, /Blank Screen 1/);
   assert.equal(sending.match(/Stop live/g).length, 2);

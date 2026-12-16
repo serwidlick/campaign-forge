@@ -67,10 +67,7 @@ fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
         .into_iter()
         // A media import may still be copying, or be cancelled, during either
         // pass. Only its published original and record belong in the archive.
-        .filter_entry(|e| {
-            e.file_name() != ".git"
-                && !(e.file_type().is_file() && scenes::is_import_temp(root, e.path()))
-        })
+        .filter_entry(|e| e.file_name() != ".git" && !scenes::is_import_temp(root, e.path()))
     {
         let item = item?;
         let path = item.path();
@@ -175,6 +172,66 @@ mod tests {
             .extract(&restored)
             .unwrap();
         restored
+    }
+
+    #[test]
+    fn restores_independent_effect_snapshots_and_favourites_but_never_import_staging() {
+        use serde_json::{Value, json};
+        let (temp, state, campaign) = setup();
+        let call = |mut input: Value| {
+            input["campaignId"] = json!(campaign.id);
+            input["sceneVersion"] = json!(8);
+            for flag in [
+                "audioGroups",
+                "effectLibrary",
+                "visualCuesV1",
+                "visualCuesV2",
+                "visualCuesV3",
+                "visualCuesV4",
+            ] {
+                input[flag] = json!(true);
+            }
+            scenes::command(&state, input).unwrap()
+        };
+        let effects = |request: Value| call(json!({"action":"effects","request":request}));
+        let mut saved = effects(
+            json!({"action":"save","effect":{"name":"Harbour fog","version":1,
+            "data":{"kind":"mist","color":"#6a82cf","strength":34,"durationMs":2000}}}),
+        );
+        let id = saved["effect"]["id"].clone();
+        effects(json!({"action":"favourite","id":id,"enabled":true}));
+        let mut copies = Vec::new();
+        for (name, strength) in [("Dock", 34), ("Hill", 64)] {
+            let mut cue = saved["effect"]["data"].clone();
+            cue["id"] = json!(uuid::Uuid::new_v4().to_string());
+            cue["name"] = json!("Fog");
+            cue["strength"] = json!(strength);
+            copies.push(call(
+                json!({"action":"save","scene":{"version":7,"id":"","name":name,
+                "order":1,"canvas":[16,9],"items":[],"visualCues":[cue]}}),
+            ));
+        }
+        saved["effect"]["archived"] = json!(true);
+        saved["effect"]["data"]["color"] = json!("#ababab");
+        effects(json!({"action":"save","effect":saved["effect"],"revision":saved["revision"]}));
+        let staging = "scenes/effects/packs/.effect-import-6376ceaa-5648-496c-86c5-44f2e09edd5c";
+        let folder = Path::new(&campaign.path).join(staging);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("partial.md"), "incomplete").unwrap();
+        let restored = backup_and_extract(&temp, &state, &campaign);
+        assert!(!restored.join(staging).exists());
+        state
+            .open_campaign(restored.to_str().unwrap().into())
+            .unwrap();
+        let list = effects(json!({"action":"list"}));
+        assert_eq!(list["warnings"], json!([]));
+        assert_eq!(list["favourites"], json!([id]));
+        assert_eq!(list["effects"][0]["archived"], true);
+        let layouts = call(json!({"action":"list"}));
+        for copy in copies {
+            assert!(layouts["scenes"].as_array().unwrap().contains(&copy));
+            assert_eq!(copy["visualCues"][0]["color"], "#6a82cf");
+        }
     }
 
     #[test]
