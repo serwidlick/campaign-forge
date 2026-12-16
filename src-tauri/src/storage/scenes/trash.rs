@@ -27,6 +27,7 @@ pub(super) fn transfer(
     id: &str,
     revision: &str,
     restore: bool,
+    editor: EditorSupport,
 ) -> Result<Value, String> {
     let (from, to) = if restore {
         (TRASH, SCENES)
@@ -34,6 +35,9 @@ pub(super) fn transfer(
         (SCENES, TRASH)
     };
     let entry = find_in(root, from, id)?.ok_or(CONFLICT)?;
+    if !editor.supports_tracks(&entry.scene) {
+        return Err("Update the GM app before moving this scene.".into());
+    }
     if entry.scene.revision.as_deref() != Some(revision) {
         return Err(CONFLICT.into());
     }

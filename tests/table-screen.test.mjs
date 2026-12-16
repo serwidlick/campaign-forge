@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { startScreen } from "../src-tauri/web/screen.js";
+import { renderVisualCue } from "../src-tauri/web/screen-cues.js";
+import { screenEffects } from "../src-tauri/web/screen-effects.js";
 import { loadModule } from "./load-module.mjs";
 
 const html = readFileSync(
@@ -26,6 +28,10 @@ function television(media = false, reduced = false, send, audio) {
           this.children = this.children.filter((node) => node !== child);
         };
       },
+      prepend(child) {
+        this.append(child);
+        this.children.unshift(this.children.pop());
+      },
       setAttribute(name, value) {
         this[name] = value;
       },
@@ -48,6 +54,7 @@ function television(media = false, reduced = false, send, audio) {
   const window = new EventTarget();
   window.innerWidth = 1280;
   window.innerHeight = 720;
+  window.CSS = { supports: () => true };
   window.matchMedia = () => ({ matches: reduced });
   window.CanvasRenderingContext2D = media;
   const draws = [];
@@ -60,7 +67,18 @@ function television(media = false, reduced = false, send, audio) {
     querySelector: (selector) => (selector === "form" ? form : null),
     getElementById: (id) => elements[id],
     createElement(tag) {
-      if (tag === "span") return { style: {} };
+      if (tag === "span")
+        return {
+          style: {},
+          ownerDocument: document,
+          children: [],
+          append: elements.visual.append,
+          setAttribute: elements.visual.setAttribute,
+          animate(keyframes, options) {
+            this.animated = true;
+            this.animation = { keyframes, options };
+          },
+        };
       assert.equal(tag, "canvas");
       return {
         getContext: () => ({
@@ -74,8 +92,17 @@ function television(media = false, reduced = false, send, audio) {
         }),
       };
     },
+    createElementNS(_ns, tag) {
+      assert.ok(tag === "svg" || tag === "path");
+      return {
+        ...this.createElement("span"),
+        setAttribute: elements.visual.setAttribute,
+      };
+    },
+    defaultView: window,
     hidden: false,
   });
+  elements.visual.ownerDocument = document;
   const navigator = { onLine: true };
   const calls = [];
   const frames = new Map();
@@ -85,6 +112,7 @@ function television(media = false, reduced = false, send, audio) {
   Object.assign(window, {
     Image: media
       ? class {
+          style = {};
           naturalWidth = 1600;
           naturalHeight = 900;
           animate(frames, options) {
@@ -463,6 +491,13 @@ test("installed screen pairs without a seat, reports a confirmed frame and relea
   tv.paint();
   assert.equal(tv.picture.hidden, false);
   assert.equal(last().body.ack, picture.revision);
+  assert.equal(last().body.visualSeq, 0);
+  const signal = visualPacket(1, 5000);
+  await last().reply(signal);
+  tv.paint();
+  await last().reply(signal);
+  assert.equal(last().body.visualPainted, 1);
+  assert.equal(tv.visual.children.length, 1);
   const pending = last();
   tv.event("offline");
   tv.event("online");
@@ -470,6 +505,7 @@ test("installed screen pairs without a seat, reports a confirmed frame and relea
   assert.equal(last(), pending, "a healthy native LAN poll stays in flight");
   await pending.reply({ retryPicture: picture.revision }, null, 409);
   assert.equal(tv.picture.children[0].src, "blob:1");
+  assert.equal(tv.visual.children.length, 0);
   assert.equal(last().action, "poll");
   assert.equal(last().body.ack, null);
   const retry = last();
@@ -850,6 +886,839 @@ test("pointer uses the fitted image, clears on leave, timeout and Blank, and nev
   await send(6, [0.5, 0.5]);
   await tv.receive({ state: "blank", revision: 5 });
   assert.equal(tv.pointer.hidden, true);
+});
+
+const focus = {
+  kind: "focus",
+  center: [0.25, 0.75],
+  radius: 0.1,
+  durationMs: 1000,
+  color: "#db9e36",
+};
+
+function visualPacket(seq, nowMs, startMs = nowMs, cue = focus) {
+  return {
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq, nowMs, startMs, endMs: startMs + cue.durationMs, cue },
+  };
+}
+
+function withWeather(packet, seq, kind, startMs = packet.visual.nowMs) {
+  const cue = kind && { kind, durationMs: 1000, color: "#aaccee" };
+  const weather = cue ? { seq, cue, startMs } : { seq };
+  return { ...packet, visual: { ...packet.visual, weather } };
+}
+
+function weatherLayer(seq, kind, strength, startMs = 5000, endMs) {
+  return {
+    seq,
+    startMs,
+    endMs,
+    cue: { kind, durationMs: 1000, color: "#aaccee", strength },
+  };
+}
+
+function layeredWeather(seq, layers, packet = visualPacket(1, 5000)) {
+  return { ...packet, visual: { ...packet.visual, weather: { seq, layers } } };
+}
+
+test("older WebViews can still present pictures when canvas-relative cues are unavailable", async () => {
+  for (const CSS of [undefined, { supports: () => false }]) {
+    const tv = television(true, false, undefined, { CSS });
+    await tv.pair();
+    assert.equal(tv.calls.at(-1).body.visualSeq, undefined);
+    assert.equal(tv.calls.at(-1).body.visualV2, undefined);
+    assert.equal(tv.calls.at(-1).body.weatherSeq, undefined);
+    assert.equal(tv.calls.at(-1).body.weatherLayers, undefined);
+    await tv.pictureFrame(picture);
+    assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+    assert.equal(tv.picture.hidden, false);
+  }
+});
+
+test("visual sequence and paint receipts fit the installed and browser 1 KiB poll limit alongside media", async () => {
+  const tv = television(true, false, undefined, {
+    Audio: class {},
+    MediaSource: { isTypeSupported: () => true },
+  });
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const seq = Number.MAX_SAFE_INTEGER;
+  assert.equal(tv.calls.at(-1).body.weatherSeq, 0);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+  const signal = withWeather(visualPacket(seq, 5000), seq, "rain");
+  await tv.receive(signal);
+  await tv.receive(signal);
+  const body = tv.calls.at(-1).body;
+  assert.equal(body.visualV2, true);
+  assert.equal(body.visualSeq, seq);
+  assert.equal(body.visualPainted, seq);
+  assert.equal(body.weatherSeq, seq);
+  assert.equal(body.weatherPainted, seq);
+  assert.ok(
+    body.playback.audio && body.playback.video && body.soundTest.supported,
+  );
+  const receipt = { id: "a".repeat(36), seq, status: "interrupted" };
+  const request = {
+    ...body,
+    weatherLayers: [seq - 2, seq - 1, seq],
+    ack: seq,
+    pointerSeq: seq,
+    dimensions: [32768, 32768],
+    soundTest: { ...body.soundTest, revision: seq, status: "interrupted" },
+    playback: { ...body.playback, current: receipt, pending: receipt },
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(request)) <= 1024);
+});
+
+test("a visual on a still uses host time and the fitted canvas, with a separate post-paint receipt", async () => {
+  const tv = television(true);
+  await tv.pair();
+  assert.equal(tv.calls.at(-1).body.visualSeq, 0);
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 10000 } });
+  const original = tv.picture.children[0];
+  const packet = visualPacket(1, 14000, 14250);
+  tv.advance(4000); // host held the poll open, no audio clock exists
+  await tv.calls.at(-1).respond(packet);
+  assert.equal(tv.calls.at(-1).body.visualSeq, 1);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  tv.advance(249);
+  assert.equal(tv.visual.children.length, 0);
+  tv.tick(1);
+  const layer = tv.visual.children[0];
+  const ring = layer.children[0];
+  assert.equal(ring.style.left, "25%");
+  assert.equal(ring.style.top, "75%");
+  assert.equal(ring.style.width, "20cqmin");
+  assert.equal(ring.animated, true);
+  await tv.calls.at(-1).respond(visualPacket(1, 14250, 14250));
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  tv.tick();
+  await tv.calls.at(-1).respond({
+    state: "pointer",
+    revision: 4,
+    seq: 2,
+    point: [0.5, 0.5],
+  });
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  tv.window.innerWidth = 900;
+  tv.window.innerHeight = 1600;
+  tv.event("resize");
+  assert.equal(tv.visual.style.top, "546.875px");
+  assert.equal(tv.visual.style.height, "506.25px");
+  assert.equal(tv.visual.children[0], layer);
+  tv.advance(1000);
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.picture.children[0], original);
+  assert.equal(tv.pointer.hidden, false);
+});
+
+test("late responses show only remaining time, and superseded, missed or cancelled starts never replay", async () => {
+  const tv = television(true, true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 4900 } });
+  tv.advance(900);
+  await tv.receive(visualPacket(1, 5100, 5000));
+  assert.equal(tv.visual.children.length, 1);
+  assert.equal(tv.visual.children[0].children[0].animated, undefined);
+  tv.advance(200);
+  assert.equal(tv.visual.children.length, 0);
+  await tv.receive(visualPacket(2, 5200, 5000)); // arrived after expiry
+  assert.equal(tv.visual.children.length, 0);
+  await tv.receive(visualPacket(3, 6000, 6250));
+  await tv.receive({
+    state: "visual",
+    revision: 4,
+    visual: { seq: 4, nowMs: 6000 },
+  });
+  tv.advance(300);
+  await tv.receive(visualPacket(3, 6300, 6250));
+  await tv.receive(visualPacket(4, 6300));
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.calls.at(-1).body.visualSeq, 4);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  await tv.receive(visualPacket(5, 6300, 6550));
+  tv.advance(1400, false); // suspended while waiting to start
+  tv.paint();
+  assert.equal(tv.visual.children.length, 0);
+});
+
+test("a delayed cue at clock rollover cannot replay an effect that ended in transit", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 5000 } });
+  for (let i = 1; i <= 7; ++i) {
+    tv.advance(4000);
+    await tv.receive({
+      ...picture,
+      visual: { seq: 0, nowMs: 4990 + i * 4000 },
+    });
+  }
+  tv.advance(3100);
+  await tv.receive(visualPacket(1, 34800));
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.calls.at(-1).body.visualSeq, 1);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  assert.equal(tv.picture.hidden, false);
+});
+
+test("a better clock sample shortens an outstanding effect without replaying it", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 4800 } });
+  await tv.receive(visualPacket(1, 4800));
+  const original = tv.visual.children[0];
+  tv.advance(200);
+  await tv.receive(visualPacket(1, 5200, 4800));
+  assert.equal(tv.visual.children[0], original);
+  tv.advance(601);
+  assert.equal(tv.visual.children.length, 0);
+});
+
+test("a fresh pairing starts its own clock and a faster poll can advance a queued start", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 3, nowMs: 300000 } });
+  await tv.calls.at(-1).respond({}, 410);
+  await tv.pair();
+  await tv.pictureFrame({ ...picture, visual: { seq: 0, nowMs: 100 } });
+  await tv.receive(visualPacket(1, 100, 350));
+  tv.advance(100);
+  assert.equal(tv.visual.children.length, 0);
+  await tv.receive(visualPacket(1, 300, 350));
+  tv.advance(50);
+  const layer = tv.visual.children[0];
+  assert.ok(layer);
+  tv.advance(100);
+  assert.deepEqual(tv.visual.children, [layer]);
+});
+
+test("visual replacements keep public text literal and cannot confirm the superseded occurrence", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const initial = visualPacket(1, 5000, 5000, {
+    ...focus,
+    kind: "title",
+    placement: "top",
+    text: "<b>West</b>\nLight",
+    name: "GM only",
+  });
+  await tv.calls.at(-1).respond(initial);
+  const title = tv.visual.children[0].children[0];
+  assert.equal(title.textContent, "<b>West</b>\nLight");
+  assert.equal(title.children.length, 0);
+  tv.tick();
+  const edge = visualPacket(2, 5000, 5000, {
+    ...focus,
+    kind: "edge",
+    icon: "bell",
+  });
+  await tv.calls.at(-1).respond({ ...picture, visual: edge.visual });
+  assert.equal(tv.visual.children.length, 1);
+  assert.equal(
+    tv.visual.children[0].children[0].children[0].viewBox,
+    "0 0 24 24",
+  );
+  tv.tick();
+  await tv.calls.at(-1).respond(edge);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  tv.tick();
+  await tv.calls.at(-1).respond(edge);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 2);
+  await tv.receive({
+    state: "visual",
+    revision: 4,
+    visual: { seq: 3, nowMs: 5000 },
+  });
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  assert.equal(tv.picture.hidden, false);
+});
+
+const card = {
+  kind: "portrait",
+  color: "#4ea2ce",
+  placement: "left",
+  durationMs: 1000,
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+};
+
+test("cards earn a receipt only after decoding and painting, and release their object URLs", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const original = tv.picture.children[0];
+  const work = Promise.withResolvers();
+  tv.decode.work = work.promise;
+  const signal = visualPacket(1, 5000, 5000, card);
+  await tv.receive(signal);
+  await tv.receive(signal);
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  work.resolve();
+  await setImmediate();
+  const effect = tv.visual.children[0].children[0];
+  const image = effect.children[0];
+  assert.equal(effect.style.left, "5%");
+  assert.match(image.src, /^blob:/);
+  tv.tick();
+  await tv.calls.at(-1).respond(signal);
+  assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+  tv.tick();
+  await tv.calls.at(-1).respond(signal);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+  tv.advance(1000);
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.revoked.filter((url) => url === image.src).length, 1);
+  assert.equal(tv.picture.children[0], original);
+});
+
+test("a delayed image cannot appear after clear, expiry, replacement, decode failure or loss of the picture", async () => {
+  for (const reason of ["clear", "expiry", "replace", "failed", "offline"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    const pictureUrl = tv.picture.children[0].src;
+    const work = Promise.withResolvers();
+    tv.decode.work = work.promise;
+    const signal = visualPacket(1, 5000, 5000, { ...card, kind: "image" });
+    await tv.receive(signal);
+    const revoked = tv.revoked.length;
+    if (reason === "clear") {
+      await tv.receive({
+        state: "visual",
+        revision: 4,
+        visual: { seq: 2, nowMs: 5000 },
+      });
+    } else if (reason === "expiry") {
+      tv.advance(1001, false); // expiry callback is suspended too
+    } else if (reason === "replace") {
+      await tv.receive(visualPacket(2, 5000));
+    } else if (reason === "failed") {
+      work.reject(new Error("Bad pixels"));
+    } else {
+      await tv.calls.at(-1).fail();
+    }
+    work.resolve();
+    await setImmediate();
+    assert.equal(
+      tv.visual.children.length,
+      reason === "replace" ? 1 : 0,
+      reason,
+    );
+    // Disconnect also releases the base picture.
+    assert.equal(
+      tv.revoked.slice(revoked).filter((url) => url !== pictureUrl).length,
+      1,
+      reason,
+    );
+    if (reason === "offline") continue;
+    tv.paint();
+    await tv.calls.at(-1).respond(signal);
+    assert.notEqual(tv.calls.at(-1).body.visualPainted, 1, reason);
+    if (reason === "replace")
+      assert.equal(tv.calls.at(-1).body.visualPainted, 2);
+  }
+});
+
+test("malformed cards cannot fetch external artwork, decode oversized rasters or disrupt a picture", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const original = tv.picture.children[0];
+  const wide = Buffer.from(card.data, "base64");
+  wide.writeUInt32BE(513, 16);
+  let seq = 0;
+  for (const data of [
+    "https://example.invalid/image",
+    "iVBORw0KGgoAAAANSUhEUg!!!",
+    wide.toString("base64"),
+    card.data.repeat(16000),
+  ]) {
+    const signal = visualPacket(++seq, 5000, 5000, { ...card, data });
+    await tv.receive(signal);
+    await tv.receive(signal);
+    assert.equal(tv.visual.children.length, 0);
+    assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+    assert.equal(tv.picture.children[0], original);
+  }
+});
+
+test("the shared renderer ignores unknown effects and malformed display fields", () => {
+  const { visual } = television(true);
+  for (const invalid of [
+    ...[
+      "__proto__",
+      "constructor",
+      "toString",
+      "highlight",
+      ["focus"],
+      null,
+    ].map((kind) => ({ kind })),
+    ...[null, 0, 999, 30001, 1000.5, "1000"].map((durationMs) => ({
+      durationMs,
+    })),
+    { color: [focus.color] },
+    { strength: 50 },
+    { flash: true },
+    { kind: "rain", flash: false },
+    { kind: "title", placement: "top", text: "a\nb\nc" },
+    { kind: "title", placement: "top", text: "a\tb" },
+  ]) {
+    const stop = renderVisualCue(visual, { ...focus, ...invalid });
+    assert.equal(visual.children.length, 0, JSON.stringify(invalid));
+    stop();
+  }
+  const stop = renderVisualCue(visual, focus);
+  assert.equal(visual.children.length, 1);
+  stop();
+  assert.equal(visual.children.length, 0);
+});
+
+test("removing an effect cancels animations on all its descendants", () => {
+  const { visual } = television(true);
+  const stop = renderVisualCue(visual, weatherLayer(1, "mist").cue);
+  const [layer] = visual.children;
+  const cancelled = [];
+  layer.getAnimations = ({ subtree }) => {
+    assert.equal(subtree, true);
+    return ["bank", "wisps"].map((part) => ({
+      cancel: () => cancelled.push(part),
+    }));
+  };
+  stop();
+  assert.deepEqual(cancelled, ["bank", "wisps"]);
+  assert.equal(visual.children.length, 0);
+});
+
+test("rain, rolling mist and thunder animate unless the display prefers reduced motion", async () => {
+  for (const reduced of [true, false]) {
+    const tv = television(true, reduced);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    for (const [i, kind] of ["rain", "mist", "thunder"].entries()) {
+      const now = 5000 + 1000 * i;
+      const packet = visualPacket(i + 1, now, now, {
+        kind,
+        color: "#b5dcff",
+        durationMs: 1000,
+      });
+      await tv.receive(packet);
+      await tv.receive(packet);
+      assert.equal(tv.calls.at(-1).body.visualPainted, i + 1);
+      assert.equal(tv.visual.children.length, 1);
+      const layer = tv.visual.children[0];
+      assert.equal(layer.style.pointerEvents, "none");
+      assert.equal(
+        layer.children.length,
+        kind === "thunder" && !reduced ? 2 : 1,
+      );
+      const surface = layer.children[0];
+      assert.match(
+        surface.style.backgroundImage ?? surface.style.background,
+        /radial-gradient/,
+      );
+      assert.equal(!!surface.animated, !reduced);
+      if (kind === "mist") {
+        const [wisps] = surface.children;
+        assert.match(wisps.style.backgroundImage, /radial-gradient/);
+        assert.equal(!!wisps.animated, !reduced);
+        if (!reduced) {
+          assert.notEqual(
+            wisps.animation.options.duration,
+            surface.animation.options.duration,
+          );
+          assert.match(wisps.animation.keyframes[1].transform, /scaleY/);
+        }
+      }
+      if (kind === "thunder") {
+        const [bolt] = surface.children;
+        assert.equal(bolt.viewBox, "0 0 120 160");
+        assert.ok(bolt.children.length >= 2);
+        if (!reduced) assert.ok(surface.animation.options.duration >= 4000);
+      }
+      tv.advance(1000);
+      assert.equal(tv.visual.children.length, 0);
+    }
+  }
+});
+
+test("thunder has one bounded scene flash per strike and can animate the bolt alone", () => {
+  const { visual } = television(true);
+  const cue = weatherLayer(1, "thunder").cue;
+  const stop = renderVisualCue(visual, cue);
+  const [layer] = visual.children;
+  const [bolt, wash] = layer.children;
+  assert.equal(wash["data-weather-flash"], "");
+  assert.equal(wash.style.inset, "0");
+  assert.equal(wash.style.opacity, "0");
+  assert.deepEqual(wash.animation.options, bolt.animation.options);
+  const { keyframes, options } = wash.animation;
+  assert.ok(keyframes.every((k) => k.opacity >= 0 && k.opacity <= 0.14));
+  const flashes = keyframes.filter((k) => k.opacity > 0);
+  assert.deepEqual(
+    flashes.map((k) => k.offset),
+    bolt.animation.keyframes
+      .filter((k) => k.opacity === 1)
+      .map((k) => k.offset),
+  );
+  assert.equal(flashes.length, 2);
+  assert.ok((flashes[1].offset - flashes[0].offset) * options.duration >= 4000);
+  const dim = Number(layer.style.opacity);
+  stop.setStrength(100);
+  assert.ok(
+    Number(layer.style.opacity) > dim && Number(layer.style.opacity) <= 1,
+  );
+  assert.equal(wash.animation.keyframes, keyframes);
+  stop();
+  const noFlash = renderVisualCue(visual, { ...cue, flash: false });
+  assert.equal(visual.children[0].children.length, 1);
+  assert.deepEqual(visual.children[0].children[0].animation, bolt.animation);
+  noFlash();
+  const reduced = renderVisualCue(visual, { ...cue, flash: true }, true);
+  assert.equal(visual.children[0].children.length, 1);
+  assert.equal(visual.children[0].children[0].animation, undefined);
+  reduced();
+  renderVisualCue(visual, { ...cue, flash: "false" });
+  assert.equal(visual.children.length, 0);
+});
+
+test("repeated snapshots and independent weather changes cannot retrigger a thunder flash", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const thunder = weatherLayer(1, "thunder", 60);
+  const rain = weatherLayer(2, "rain");
+  const first = layeredWeather(1, [thunder]);
+  await tv.receive(first);
+  const [bolt] = tv.visual.children;
+  const animation = bolt.children[1].animation;
+  await tv.receive(first);
+  await tv.receive(layeredWeather(2, [thunder, rain]));
+  assert.equal(tv.visual.children[1].children[1].animation, animation);
+  await tv.receive(layeredWeather(3, [rain]));
+  await tv.receive(first);
+  assert.ok(!tv.visual.children.includes(bolt));
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [2]);
+});
+
+test("private weather strength changes preserve the animation, default to 50 and reject invalid levels", () => {
+  const { visual } = television(true);
+  for (const kind of screenEffects.weatherKinds) {
+    const cue = weatherLayer(1, kind).cue;
+    const remove = renderVisualCue(visual, cue);
+    const [layer] = visual.children;
+    const [surface] = layer.children;
+    const { animation } = surface;
+    const values = () => [{ ...surface.style }, { ...layer.style }];
+    const normal = values();
+    remove.setStrength(50);
+    assert.deepEqual(values(), normal);
+    remove.setStrength(1);
+    const light = values();
+    remove.setStrength(100);
+    const heavy = values();
+    assert.notDeepEqual(light, normal);
+    assert.notDeepEqual(heavy, normal);
+    assert.notDeepEqual(light, heavy);
+    assert.equal(visual.children[0], layer);
+    assert.equal(layer.children[0], surface);
+    assert.equal(surface.animation, animation);
+    remove();
+    assert.equal(visual.children.length, 0, kind);
+    for (const strength of [0, 101, -1, 25.5, "90", null]) {
+      renderVisualCue(visual, { ...cue, strength });
+      assert.equal(visual.children.length, 0);
+    }
+  }
+});
+
+test("three weather layers start, confirm, change and expire independently under a foreground cue", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const signal = visualPacket(1, 5000, 5000, { ...focus, durationMs: 8000 });
+  const rain = weatherLayer(1, "rain", 80);
+  const mist = weatherLayer(2, "mist", 30);
+  const thunder = weatherLayer(3, "thunder", 70, 5250, 6250);
+  const start = layeredWeather(3, [rain, mist, thunder], signal);
+  await tv.receive(start);
+  const [fog, drops, ring] = tv.visual.children;
+  assert.equal(tv.visual.children.length, 3);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2]);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+  tv.tick(250);
+  const [lightning] = tv.visual.children;
+  assert.deepEqual(tv.visual.children, [lightning, fog, drops, ring]);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2]);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3]);
+  assert.equal(tv.calls.at(-1).body.weatherSeq, 3);
+  const drizzle = weatherLayer(4, "rain", 15, 5250);
+  const update = layeredWeather(4, [mist, thunder, drizzle], signal);
+  await tv.receive(update);
+  const [light] = tv.visual.children;
+  assert.notEqual(light, drops);
+  assert.notEqual(
+    light.children[0].style.backgroundSize,
+    drops.children[0].style.backgroundSize,
+  );
+  assert.deepEqual(tv.visual.children, [light, lightning, fog, ring]);
+  await tv.receive(layeredWeather(5, [thunder, drizzle], signal));
+  assert.deepEqual(tv.visual.children, [light, lightning, ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [3, 4]);
+  tv.advance(1000);
+  await tv.receive(update); // older snapshot cannot restore fog or the expired strike
+  assert.deepEqual(tv.visual.children, [light, ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [4]);
+  await tv.receive(layeredWeather(6, [], signal));
+  assert.deepEqual(tv.visual.children, [ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+});
+
+test("layered weather never replays after hiding or accepts a delayed start from a previous picture", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const rain = weatherLayer(1, "rain");
+  const fog = weatherLayer(2, "mist");
+  const bolt = weatherLayer(3, "thunder", 40, 5500);
+  const first = layeredWeather(3, [rain, fog, bolt]);
+  await tv.receive(first);
+  assert.equal(tv.visual.children.length, 3);
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  tv.advance(500);
+  assert.equal(tv.visual.children.length, 0);
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  await tv.pictureFrame({ ...picture, revision: 6, visual: first.visual });
+  await tv.receive({ ...first, revision: 6 });
+  const retained = layeredWeather(4, [rain, fog]);
+  await tv.receive({ ...retained, revision: 6 });
+  assert.equal(tv.visual.children.length, 0);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+});
+
+test("invalid layer snapshots cannot paint extra weather, non-weather effects or invalid durations", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const signal = {
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq: 0, nowMs: 5000 },
+  };
+  const rain = weatherLayer(1, "rain");
+  const bad = [
+    [rain, weatherLayer(2, "rain")],
+    [weatherLayer(4, "mist"), weatherLayer(4, "rain")],
+    [{ ...weatherLayer(5, "rain"), cue: focus }],
+    [weatherLayer(6, "thunder", 101)],
+    [weatherLayer(7, "mist", 20, 5000, 5200)],
+    [weatherLayer(8, "rain", 50, 5000, 37000)],
+    [weatherLayer(9, "mist", 60, 0)],
+    [weatherLayer(11, "rain")],
+    [null],
+    "rain",
+  ];
+  for (const [i, layers] of bad.entries()) {
+    await tv.receive(layeredWeather(i + 3, layers, signal));
+    assert.equal(tv.visual.children.length, 0, "invalid snapshot " + i);
+    assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+  }
+});
+
+test("sustained weather sits behind a timed effect with independent starts, receipts and clears", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const visual = visualPacket(1, 5000);
+  await tv.receive(visual);
+  const [ring] = tv.visual.children;
+  const rain = withWeather(visual, 1, "rain", 5250);
+  await tv.receive(rain);
+  tv.advance(249);
+  assert.deepEqual(tv.visual.children, [ring]);
+  tv.tick(1);
+  const [drops] = tv.visual.children;
+  assert.deepEqual(tv.visual.children, [drops, ring]);
+  await tv.calls.at(-1).respond(rain);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+  tv.tick();
+  await tv.receive(rain);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, 1);
+
+  // Explicit timed clear without a weather payload, then a regular new
+  // timed effect. Both must leave the original animation in place.
+  const stop = {
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq: 2, nowMs: 5250 },
+  };
+  await tv.receive(stop);
+  assert.deepEqual(tv.visual.children, [drops]);
+  tv.advance(3000);
+  assert.deepEqual(tv.visual.children, [drops]);
+  const next = visualPacket(3, 8250);
+  await tv.receive(next);
+  const [, second] = tv.visual.children;
+  assert.deepEqual(tv.visual.children, [drops, second]);
+
+  // A delayed control may have an older timed seq and a NEW weather seq.
+  // Process the two slots independently, including when each becomes stale.
+  const mist = withWeather(
+    { ...stop, visual: { ...stop.visual, nowMs: 8250 } },
+    2,
+    "mist",
+  );
+  await tv.receive(mist);
+  const [cloud] = tv.visual.children;
+  assert.notEqual(drops, cloud);
+  assert.deepEqual(tv.visual.children, [cloud, second]);
+  await tv.receive(withWeather(next, 1));
+  assert.deepEqual(tv.visual.children, [cloud, second]);
+  await tv.receive(withWeather(next, 3));
+  assert.deepEqual(tv.visual.children, [second]);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 3);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+  await tv.receive(mist);
+  assert.deepEqual(tv.visual.children, [second]);
+  tv.advance(1000);
+  assert.equal(tv.visual.children.length, 0);
+});
+
+test("sustained weather has a five-second start window but continues after a successful paint", async () => {
+  const tv = television(true);
+  await tv.pair();
+  const packet = (nowMs) => ({
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq: 0, nowMs },
+  });
+  await tv.pictureFrame({ ...picture, visual: packet(5000).visual });
+  tv.advance(5100);
+  await tv.receive(withWeather(packet(5000), 1, "rain"));
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.calls.at(-1).body.weatherSeq, 1);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+  await tv.receive(withWeather(packet(10100), 2, "mist"));
+  const [mist] = tv.visual.children;
+  tv.advance(5100);
+  await tv.receive(withWeather(packet(15200), 2, "mist", 10100));
+  assert.deepEqual(tv.visual.children, [mist]);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, 2);
+});
+
+test("sustained weather cannot hold arbitrary effects, restart after stop or outlive picture approval", async () => {
+  const tv = television(true, true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const signal = {
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq: 0, nowMs: 5000 },
+  };
+  await tv.receive(withWeather(signal, 1, "rain", 5250));
+  await tv.receive(withWeather(signal, 2));
+  tv.advance(250);
+  assert.equal(tv.visual.children.length, 0);
+  await tv.receive({
+    ...signal,
+    visual: {
+      ...signal.visual,
+      weather: { seq: 3, startMs: 5000, cue: focus },
+    },
+  });
+  assert.equal(tv.visual.children.length, 0);
+  const next = withWeather(visualPacket(1, 5250), 4, "mist");
+  await tv.receive(next);
+  assert.equal(tv.visual.children.length, 2);
+  tv.advance(1000);
+  const [layer] = tv.visual.children;
+  assert.equal(tv.visual.children.length, 1);
+  assert.equal(layer.children[0].animated, undefined);
+  tv.advance(13751);
+  assert.ok(tv.picture.hidden);
+  assert.equal(tv.visual.children.length, 0);
+});
+
+test("redraw holds only the picture, and Blank, hiding or a disconnect remove visuals without replay", async () => {
+  for (const reason of ["redraw", "hidden", "offline", "blank", "replace"]) {
+    const tv = television(true);
+    await tv.pair();
+    await tv.pictureFrame(picture);
+    const first = withWeather(
+      visualPacket(1, 5000, 5000, { ...focus, durationMs: 8000 }),
+      1,
+      "rain",
+    );
+    await tv.receive(first);
+    assert.equal(tv.visual.children.length, 2);
+    if (reason === "redraw") {
+      await tv.calls.at(-1).respond({ retryPicture: picture.revision }, 409);
+      assert.equal(tv.picture.hidden, false);
+    } else if (reason === "hidden") {
+      tv.document.hidden = true;
+      tv.document.dispatchEvent(new Event("visibilitychange"));
+      tv.document.hidden = false;
+      tv.document.dispatchEvent(new Event("visibilitychange"));
+    } else if (reason === "offline") {
+      await tv.calls.at(-1).fail();
+      tv.advance(2000);
+    } else if (reason === "blank") {
+      await tv.receive({ state: "blank", revision: 5 });
+    } else {
+      await tv.calls.at(-1).respond({ ...picture, revision: 5 });
+      assert.equal(tv.visual.children.length, 0); // before decode
+      assert.equal(tv.calls.at(-1).url, "/api/screen/frame");
+      continue;
+    }
+    assert.equal(tv.visual.children.length, 0, reason);
+    assert.equal(tv.calls.at(-1).body.visualPainted, undefined);
+    assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+    await tv.pictureFrame({ ...picture, revision: 6, visual: first.visual });
+    await tv.receive({ ...first, revision: 6 });
+    assert.equal(tv.visual.children.length, 0, reason);
+    assert.equal(tv.picture.hidden, false);
+  }
+});
+
+test("visual polls do not renew picture leases, including effects scheduled past the deadline", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  for (let i = 1; i <= 3; ++i) {
+    tv.advance(4900);
+    await tv.receive(visualPacket(i, i * 4900));
+    assert.equal(tv.visual.children.length, 1);
+  }
+  tv.advance(301);
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.heading.textContent, "Reconnecting…");
+});
+
+test("a visual arriving before a suspended lease timer resumes cannot paint over an expired frame", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  for (let i = 1; i <= 3; ++i) {
+    tv.advance(4900);
+    await tv.receive(visualPacket(i, i * 4900));
+  }
+  tv.advance(400, false);
+  await tv.calls.at(-1).respond(visualPacket(4, 15100));
+  assert.equal(tv.visual.children.length, 0);
+  assert.equal(tv.picture.hidden, true);
+  assert.equal(tv.heading.textContent, "Reconnecting…");
 });
 
 test("pointer heartbeats do not renew a TV's picture lease", async () => {

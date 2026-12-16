@@ -23,11 +23,11 @@ A GM can show a map, picture or clue on one TV while another keeps showing a let
 
 ## Show a map or image directly
 
-1. Open a map or a page with a portrait and choose **Show on screen…**. This opens a one-item scene in **Prepare**. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. Presenting requires no saved layout. If nothing is paired, use **Private preview** or **Connect a screen**.
+1. Open a map or a page with a portrait and choose **Show on screen…**. This opens a one-item scene in the private editor. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. Presenting requires no saved layout. If nothing is paired, use **Private preview** or **Connect a screen**.
 2. Choose **Arrange** to position the frame. **Fit** shows the whole image and **Fill** crops it. Each layer has a **Solid** or **Transparent** background. Under **Shared map details**, the GM can toggle **Pins**, **Routes** and **Territories** independently for each map layer. With fog, the host limits them to the saved reveal.
 3. Switch to **Interact** to pan, zoom, reset the view or follow a map location. Following a linked page opens it privately for the GM. A nested map replaces the map in the frame. Framing changes leave the campaign map intact.
 4. Select a numbered screen or **All screens**. Preview the public picture at each destination aspect ratio and check what it will replace. Choose **Show on Screen 2** or **Show on all screens**. TVs fit the same frame and letterbox spare space. A group presentation is confirmed when every selected TV has acknowledged its revision.
-5. To change the view privately, stay in **Prepare**, adjust the map and preview the replacement. For immediate updates choose **Edit live**. Use **Stop live** to keep the last picture on the TV while preparing privately again. **Save scene** keeps the layout for later without assigning a TV.
+5. To change the view privately, stay in the private editor, adjust the map and preview the replacement. For immediate updates choose **Edit live**. Use **Stop live** to keep the last picture on the TV while preparing privately again. **Save scene** keeps the layout for later without assigning a TV.
 
 The [Scenes workspace](scenes.md#run-and-swap-during-play) also supports layered arrangements, swaps, a live pointer and separate drafts for a saved scene and its live copy.
 

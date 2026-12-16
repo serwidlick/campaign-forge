@@ -32,9 +32,8 @@ const {
   mixDefaults,
   cutLabel,
 } = await loadModule("/src/features/scenes/media-model.ts");
-const { auditionScene, singleScreenRoute, playbackOptions } = await loadModule(
-  "/src/features/scenes/playback-routing.ts",
-);
+const { auditionScene, singleScreenRoute, quickShowRoute, playbackOptions } =
+  await loadModule("/src/features/scenes/playback-routing.ts");
 const { channelLabel, groupedChannelLabel } = await loadModule(
   "/src/features/scenes/channel-label.ts",
 );
@@ -67,6 +66,36 @@ const saved = {
 const music = newTrack({ clip, cut }, "music");
 const movie = newTrack({ clip, cut }, "video", true);
 const mixed = { ...saved, tracks: [music, movie], version: 3 };
+
+test("quick Show keeps picture-only TVs silent and checks each receiving speaker", () => {
+  const silent = { target: 2 };
+  const speaker = {
+    target: 1,
+    playback: { id: "live" },
+    mediaCapabilities: { audio: true },
+  };
+  const other = { ...speaker, target: 3 };
+  const scene = { ...saved, tracks: [music] };
+  assert.deepEqual(quickShowRoute(scene, [silent, speaker], library), {
+    poster: false,
+    audioTarget: 1,
+    tracks: {},
+  });
+  assert.deepEqual(quickShowRoute(scene, [speaker, silent, other], library), {
+    poster: false,
+    audioTarget: 0,
+    tracks: { [music.id]: [1, 3] },
+  });
+  assert.equal(
+    quickShowRoute(
+      scene,
+      [speaker, { ...silent, playback: speaker.playback }],
+      library,
+    ),
+    undefined,
+  );
+  assert.equal(quickShowRoute(mixed, [speaker, silent], library), undefined);
+});
 
 test("Now playing keeps duplicate video layer numbers even for one visible copy", () => {
   const hidden = { ...movie, video: { ...movie.video, hidden: true } };

@@ -14,6 +14,56 @@ pub(super) const INVALID: &str = "Invalid playback fragments. Prepare the clip a
 pub(super) const TOO_LARGE: &str =
     "A playback segment exceeds 2 MiB. Reduce the source resolution.";
 
+// The bundled loops each fit in a single media fragment. Keep it resident
+// across loop boundaries, with the global seek index for desktop auditions.
+pub(super) fn single_audio(data: &[u8]) -> Option<(usize, (u64, u64))> {
+    let init = [b"ftyp", b"moov", b"sidx"]
+        .into_iter()
+        .try_fold(0, |offset, kind| {
+            let rest = data.get(offset..)?;
+            (rest.get(4..8)? == kind).then_some(offset + 8 + child(rest, kind)?.len())
+        })?;
+    let media = data.get(init..)?;
+    if init as u64 > MAX_FRAGMENT
+        || media.len() as u64 > MAX_FRAGMENT
+        || media.get(4..8)? != b"moof"
+    {
+        return None;
+    }
+    let track = child(child(data, b"moov")?, b"trak")?;
+    let handler = child(child(track, b"mdia")?, b"hdlr")?;
+    if handler.get(8..12)? != b"soun" {
+        return None;
+    }
+    let moof = child(media, b"moof")?;
+    let mdat = child(media, b"mdat")?;
+    if moof.len() + mdat.len() + 16 != media.len() {
+        return None;
+    }
+    let traf = child(moof, b"traf")?;
+    let mut remaining = mdat.len();
+    let timing = timing::samples(traf, timing::timescale(data)?, |_, _, _, size| {
+        remaining = remaining.checked_sub(size.filter(|&n| n > 0)? as usize)?;
+        Some(())
+    })?;
+    (remaining == 0 && timing::start(traf)? == 0).then_some((init, timing.bounds_ms()))
+}
+
+#[test]
+fn built_in_audio_rejects_non_audio_and_incomplete_sample_data() {
+    let mut bytes = include_bytes!("../../../../sounds/rain.m4a").to_vec();
+    let handler = bytes.windows(4).position(|b| b == b"soun").unwrap();
+    bytes[handler..handler + 4].copy_from_slice(b"vide");
+    assert!(single_audio(&bytes).is_none());
+    bytes[handler..handler + 4].copy_from_slice(b"soun");
+    // Keep the top-level boxes well formed but cut off the final packet.
+    let mdat = bytes.windows(4).position(|b| b == b"mdat").unwrap() - 4;
+    bytes.pop();
+    let size = u32::try_from(bytes.len() - mdat).unwrap();
+    bytes[mdat..mdat + 4].copy_from_slice(&size.to_be_bytes());
+    assert!(single_audio(&bytes).is_none());
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct Fragment {
     offset: u64,

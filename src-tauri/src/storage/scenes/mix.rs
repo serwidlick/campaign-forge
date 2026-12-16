@@ -244,25 +244,20 @@ pub(super) fn preserve_tracks(
         };
         let current = &mut header["tracks"][i];
         let prior = &old["tracks"][j];
-        let omitted: Vec<_> = [
-            "groupId",
-            "cueEvent",
-            "loopGapMs",
-            "loopStartMs",
-            "loopEndMs",
-            "continueOnShow",
-            "overlap",
-            "video",
-        ]
-        .into_iter()
-        .filter(|k| current.get(*k).is_none())
-        .collect();
-        preserve_unknown(current, prior);
-        if let Some(m) = current.as_mapping_mut() {
-            for key in omitted {
-                m.remove(key);
-            }
-        }
+        preserve_unknown_except(
+            current,
+            prior,
+            &[
+                "groupId",
+                "cueEvent",
+                "loopGapMs",
+                "loopStartMs",
+                "loopEndMs",
+                "continueOnShow",
+                "overlap",
+                "video",
+            ],
+        );
         if track.video.is_some() {
             preserve_unknown(&mut current["video"], &prior["video"]);
         }

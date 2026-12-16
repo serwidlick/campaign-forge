@@ -1,0 +1,229 @@
+import type {
+  ScreenRequest,
+  ScreenStatus,
+  ScreenSummary,
+  VisualCommand,
+} from "@/lib/types";
+import {
+  isWeather,
+  latestVisualVersion,
+  visualCueVersion,
+  weatherSettingsVersion,
+} from "@/features/scenes/visual-presets";
+import { samePaint } from "./screen-status";
+import { watchdog, type ScreenSession } from "./screen-session";
+
+type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
+export type VisualChannel = "visual" | "weather";
+export type VisualAction =
+  | { cueId: string; visualOnly?: boolean; weatherTimed?: boolean }
+  | { stopCueId: string };
+
+export function activeWeather(screen: ScreenSummary) {
+  return screen.weatherCues ?? (screen.weatherCue ? [screen.weatherCue] : []);
+}
+
+/** New screens advertise an empty list even before the first effect.
+ * Older ones have one sustained slot and use the foreground for timers. */
+export function layeredWeather(screens: ScreenSummary[]) {
+  return screens.length > 0 && screens.every((s) => s.weatherCues != null);
+}
+
+/** Keep the host clock outside React state. Even identical poll replies
+ * refresh the sample, without making every still scene render again. */
+export function sampleHostClock(request: Send) {
+  let issued = 0;
+  let sample:
+    | { epoch: string; host: number; received: number; order: number }
+    | undefined;
+  async function send(input: ScreenRequest) {
+    const order = ++issued;
+    const reply = await request(input);
+    if (reply.nowMs === undefined) return reply;
+    const { nowMs, ...status } = reply;
+    // Only compare host timestamps inside an epoch. An outstanding call
+    // can finish after the GM has already connected to a different table.
+    if (
+      !sample ||
+      (sample.epoch === reply.epoch
+        ? sample.host < nowMs
+        : order > sample.order)
+    )
+      sample = {
+        epoch: reply.epoch,
+        host: nowMs,
+        received: performance.now(),
+        order: Math.max(order, sample?.order ?? 0),
+      };
+    return status;
+  }
+  function hostNow(epoch: string, maxAge = Infinity) {
+    if (!sample || sample.epoch !== epoch) return;
+    const age = performance.now() - sample.received;
+    if (age <= maxAge) return sample.host + Math.floor(age);
+  }
+  function deadline(epoch: string) {
+    const now = hostNow(epoch, 5000);
+    if (now === undefined)
+      throw new Error(
+        "Waiting for a fresh screen status. Try again in a moment.",
+      );
+    return now + 3000;
+  }
+  return { send, deadline, hostNow };
+}
+
+export function visualBlock(screens: ScreenSummary[]) {
+  for (const s of screens) {
+    if (!s.visualCuesV1)
+      return `Screen ${s.target} needs a newer display. Choose a supported screen.`;
+    if (s.background || s.display === "background")
+      return `Bring Screen ${s.target} to the foreground.`;
+    if (
+      s.display !== "showing" ||
+      s.pendingPlayback ||
+      s.motionFrame ||
+      s.failed ||
+      s.visualBusy
+    )
+      return `Waiting for Screen ${s.target} to confirm the picture.`;
+  }
+}
+
+/** A mixed audience can still use its original title, focus and edge cues. */
+export function visualIssue(
+  screens: ScreenSummary[],
+  id: string,
+  channel: VisualChannel = "visual",
+) {
+  for (const screen of screens) {
+    const cue = screen.visualCues?.find((c) => c.id === id);
+    if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
+    if (cue.unavailableVisual)
+      return `Screen ${screen.target} · ${cue.unavailableVisual}`;
+    const version = visualCueVersion(cue);
+    if (version > latestVisualVersion || (!screen.visualCuesV2 && version > 5))
+      return `Update Screen ${screen.target} for this effect.`;
+    if (
+      isWeather(cue.kind) &&
+      screen.weatherCues == null &&
+      (version >= weatherSettingsVersion ||
+        screens.some((s) => s.weatherCues != null))
+    )
+      return `Update Screen ${screen.target} for layered weather or select a single screen.`;
+    if (channel === "weather") {
+      if (!isWeather(cue.kind)) return "Only weather effects can stay on.";
+      if (screen.weatherSeq == null)
+        return `Update Screen ${screen.target} to keep weather on.`;
+    }
+  }
+}
+
+/** A silent TV participates in the visual, never in the sound routing. */
+export function visualSound(screens: ScreenSummary[], id: string) {
+  const links = screens.map((s) => s.visualCues?.find((c) => c.id === id));
+  if (!links.some((c) => c?.trackId)) return;
+  const unavailable = links.find((c) => c?.unavailableSound)?.unavailableSound;
+  if (unavailable) return unavailable;
+  if (!links.some((c) => c?.speaker))
+    return "No linked speaker on the selected screens.";
+}
+
+export function createVisualControls(
+  { state, send, poll }: Pick<ScreenSession, "state" | "send" | "poll">,
+  deadline: (epoch: string) => number,
+) {
+  // A request is tied to the exact revision vector the GM saw. Never
+  // substitute a newer Show, even if the chosen cue has the same ID.
+  return async function visual(
+    epoch: string,
+    screens: ScreenSummary[],
+    requestId: string,
+    action?: VisualAction,
+    channel: VisualChannel = "visual",
+  ) {
+    const { status, uncertain } = state.getState();
+    const presentationId = screens[0]?.presentationId;
+    const trigger = action && "cueId" in action ? action : undefined;
+    const stop = action && "stopCueId" in action ? action.stopCueId : undefined;
+    const timer = watchdog(
+      "Visual delivery unconfirmed. Check the screens before trying again.",
+      4500,
+    );
+    try {
+      if (
+        !status ||
+        status.epoch !== epoch ||
+        !presentationId ||
+        (trigger && uncertain)
+      )
+        throw new Error(
+          "Check the playing scene and select its screens again.",
+        );
+      const weather = channel === "weather";
+      if (
+        (trigger?.weatherTimed || stop !== undefined) &&
+        (!weather || !layeredWeather(screens))
+      )
+        throw new Error("Select screens that support layered weather.");
+      const keep = weather && !trigger?.weatherTimed;
+      const sequence = weather ? "weatherSeq" : "visualSeq";
+      if (trigger) {
+        const reason =
+          visualBlock(screens) ||
+          visualIssue(screens, trigger.cueId, channel) ||
+          (!keep && !trigger.visualOnly && visualSound(screens, trigger.cueId));
+        if (reason) throw new Error(reason);
+      }
+      const visualTargets = screens.map((s) => {
+        const current = status.screens?.find((t) => s.target === t.target);
+        const seq = s[sequence];
+        if (
+          !current ||
+          !samePaint(current, s) ||
+          s.presentationId !== presentationId ||
+          current.presentationId !== presentationId ||
+          (weather &&
+            (s.weatherCues == null) !== (current.weatherCues == null)) ||
+          (stop !== undefined &&
+            !current.weatherCues?.some((c) => c.id === stop)) ||
+          s.pairingRevision == null ||
+          seq == null ||
+          current[sequence] !== seq
+        )
+          throw new Error(
+            "The picture or visual changed. Check the screens and try again.",
+          );
+        return {
+          target: s.target,
+          revision: s.revision,
+          pairingRevision: s.pairingRevision,
+          seq,
+        };
+      });
+      const command: VisualCommand = {
+        epoch,
+        requestId,
+        presentationId,
+        visualTargets,
+        acceptByMs: deadline(epoch),
+        ...(weather && { weather: true }),
+        ...(trigger
+          ? {
+              action: "triggerVisual",
+              ...trigger,
+              ...(keep && { visualOnly: true }),
+            }
+          : {
+              action: "clearVisual",
+              ...(stop !== undefined && { cueId: stop }),
+            }),
+      };
+      await timer.wait(send(command));
+    } finally {
+      timer.stop();
+      // Never advance the picture controller or steal an editor selection.
+      void poll();
+    }
+  };
+}

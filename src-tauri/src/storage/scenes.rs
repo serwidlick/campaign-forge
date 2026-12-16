@@ -18,6 +18,10 @@ use references::check_clip_references;
 #[cfg(test)]
 mod tests;
 mod trash;
+mod visual;
+pub use visual::VisualCue;
+pub(crate) use visual::VisualFamily;
+pub(crate) use visual::reference_id as valid_visual_reference;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -59,6 +63,8 @@ pub struct Scene {
     pub canvas: [u32; 2],
     pub items: Vec<SceneItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visual_cues: Vec<VisualCue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_groups: Vec<AudioGroup>,
@@ -82,13 +88,21 @@ pub(crate) struct EditorSupport {
     multi_video: bool,
     audio_playlist: bool,
     audio_groups: bool,
+    visual_cues_v1: bool,
+    visual_cues_v2: bool,
+    visual_cues_v3: bool,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
-        self.scene_version
-            .unwrap_or(1)
-            .clamp(1, if self.audio_groups { 4 } else { 3 })
+        let supported = match (self.audio_groups, self.visual_cues_v1) {
+            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
+            (true, true) if self.visual_cues_v2 => 6,
+            (true, true) => 5,
+            (true, false) => 4,
+            (false, _) => 3,
+        };
+        self.scene_version.unwrap_or(1).clamp(1, supported)
     }
 
     /// Older version 3 editors cannot preserve more than one video or
@@ -262,11 +276,17 @@ fn check_name(name: &str) -> Result<(), String> {
 /// Validate the layout independently of source availability. A GM can
 /// always save a draft with missing or private items for later repair.
 pub fn validate(scene: &Scene) -> Result<(), String> {
+    validate_layout(scene)?;
+    visual::validate_cues(scene)
+}
+
+/// The feature picker must also work on a draft before a cue has a target.
+pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
     if !scene.id.is_empty() {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=4).contains(&scene.version) {
+    if !(1..=7).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     mix::validate_tracks(scene)?;
@@ -665,9 +685,14 @@ pub(crate) fn read_saved_scenes<'a>(
 /// Preserve future keys on the same layer even after a reorder. Recognised
 /// fields always come from the draft, never from another item's position.
 fn preserve_unknown(current: &mut yaml::Value, old: &yaml::Value) {
+    preserve_unknown_except(current, old, &[]);
+}
+
+// Recognised optional fields that have been cleared must stay absent.
+fn preserve_unknown_except(current: &mut yaml::Value, old: &yaml::Value, optional: &[&str]) {
     if let (Some(current), Some(old)) = (current.as_mapping_mut(), old.as_mapping()) {
         for (key, value) in old {
-            if !current.contains_key(key) {
+            if !current.contains_key(key) && !key.as_str().is_some_and(|k| optional.contains(&k)) {
                 current.insert(key.clone(), value.clone());
             }
         }
@@ -694,6 +719,7 @@ fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Res
         }
         preserve_unknown(&mut header, &old.header);
         mix::preserve_tracks(&mut header, &old.header, &scene, &old.scene);
+        visual::preserve_cues(&mut header, &old.header, &scene, &old.scene)?;
         for (index, item) in scene.items.iter().enumerate() {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];
@@ -847,7 +873,8 @@ fn list(
     let mut result = json!({
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
-        "audioGroups":version >= 4
+        "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
+        "visualCuesV3":version >= 7
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".
@@ -858,6 +885,7 @@ fn list(
         result["media"] = json!(media);
         if clip_host.is_some() {
             result["clips"] = json!(clips);
+            result["builtInSounds"] = json!(clips::built_in_sounds());
         }
         if !media_warnings.is_empty() {
             result["mediaWarnings"] = json!(media_warnings);
@@ -948,22 +976,9 @@ pub fn command_with_guard<G>(
     let output = match action {
         Action::Save { scene } => save(open, scene, editor)?,
         Action::SaveRecord { record } => records::save(root, record)?,
-        Action::Restore { id, revision } => {
-            if (version < 4 || !editor.multi_video || !editor.audio_playlist)
-                && find_in(root, trash::TRASH, &id)?
-                    .is_some_and(|x| !editor.supports_tracks(&x.scene))
-            {
-                return Err("Update the GM app before restoring this scene.".into());
-            }
-            trash::transfer(root, &id, &revision, true)?
-        }
+        Action::Restore { id, revision } => trash::transfer(root, &id, &revision, true, editor)?,
         Action::Delete { id, revision } => {
-            if (version < 4 || !editor.multi_video || !editor.audio_playlist)
-                && find(root, &id)?.is_some_and(|x| !editor.supports_tracks(&x.scene))
-            {
-                return Err("Update the GM app before deleting this scene.".into());
-            }
-            let moved = trash::transfer(root, &id, &revision, false)?;
+            let moved = trash::transfer(root, &id, &revision, false, editor)?;
             // Sync can restore an older version before the deletion event
             // arrives. Discard only layout hints, never element versions.
             let layouts = root.join(SCENES);

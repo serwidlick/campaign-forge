@@ -167,6 +167,10 @@
         bottom: 6vh;
         box-shadow: 0 4px 16px #0009;
       }
+      #visual {
+        position: fixed;
+        pointer-events: none;
+      }
       #pointer {
         position: fixed;
         top: 0;
@@ -381,6 +385,7 @@
       </article>
       <div id="film" aria-hidden="true" hidden></div>
       <div id="picture" hidden></div>
+      <div id="visual" aria-live="polite"></div>
       <button id="allowMedia" hidden>Enable scene sound</button>
       <div id="pointer" aria-hidden="true" hidden>
         <svg

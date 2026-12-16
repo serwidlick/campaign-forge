@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import type { createScreenController } from "@/features/table/screen-controller";
 import {
+  committedMediaTargets,
   hasLiveCopy,
   samePaint,
+  sameTarget,
   screenAudience,
   type ScreenReceipt,
 } from "@/features/table/screen-status";
@@ -62,17 +64,14 @@ export function useScreenReceipts(
         if (
           prior &&
           status?.cancelledRevision === prior.revision &&
-          prior.epoch === status.epoch &&
-          prior.target === status.target
+          sameTarget(prior, status)
         ) {
           setBase((receipt) => {
             if (
               !receipt ||
               receipt.epoch !== prior.epoch ||
               !receipt.targets.every((t) =>
-                prior.screens?.some(
-                  (s) => s.target === t.target && s.revision === t.revision,
-                ),
+                prior.screens?.some((s) => samePaint(s, t)),
               )
             )
               return receipt;
@@ -126,15 +125,9 @@ export function useScreenReceipts(
       if (proposal && status.epoch === pending.epoch) {
         if (status.screens.some((s) => s.pendingPlayback?.id === proposal))
           return;
-        const committed = status.screens.filter(
-          (s) =>
-            s.mediaShow === proposal &&
-            pending.targets.some(
-              (t) =>
-                s.target === t.target &&
-                s.pairingRevision === t.pairingRevision &&
-                s.revision === t.revision + 1,
-            ),
+        const committed = committedMediaTargets(
+          pending.targets,
+          status.screens,
         );
         setPending(
           committed.length

@@ -4,6 +4,7 @@ import type { ScreenStatus } from "@/lib/types";
 import { createLivePointer } from "./live-pointer";
 import { watchdog, type LiveTool, type ScreenSession } from "./screen-session";
 import {
+  commandStatus,
   hasLiveCopy,
   liveRestriction,
   sameDisplays,
@@ -43,12 +44,13 @@ export function createLiveEditing(
       previous.liveEdit?.pointer !== liveEdit?.pointer
     )
       pointer.move(null);
+    const addressed = status && commandStatus(status, liveEdit?.destination);
     pointer.bind(
-      liveEdit && status
+      liveEdit && addressed
         ? {
-            epoch: status.epoch,
-            target: status.target,
-            revision: status.revision,
+            epoch: addressed.epoch,
+            target: addressed.target,
+            revision: addressed.revision,
             proof: liveEdit.proof,
           }
         : null,
@@ -79,23 +81,28 @@ export function createLiveEditing(
   // The GM must explicitly enter live editing on a confirmed screen. Merely
   // opening the same scene from the library never grants a live link.
   async function startLive(
-    seen: ScreenStatus,
+    selected: ScreenStatus,
     prepare: PrepareLive,
     protect?: ScreenReceipt,
+    scope?: { target: number; signal?: AbortSignal },
   ) {
+    const destination = scope?.target;
+    const seen = commandStatus(selected, destination);
+    if (!seen || scope?.signal?.aborted) return;
     const ticket = session.generation;
-    function current() {
+    const current = () => {
       const { status, busy, uncertain, liveEdit } = state.getState();
+      const now = status && commandStatus(status, destination);
       return (
         ticket === session.generation &&
         !busy &&
         !liveEdit &&
         !uncertain &&
-        status?.display === "showing" &&
-        sameRevision(seen, status) &&
-        sameDisplays(seen, status)
+        now?.display === "showing" &&
+        sameRevision(seen, now) &&
+        sameDisplays(seen, now)
       );
-    }
+    };
     function checkCopy(status = state.getState().status) {
       if (protect && (!status || !hasLiveCopy(status, protect)))
         throw new LostLiveCopy();
@@ -114,6 +121,10 @@ export function createLiveEditing(
         resolve(undefined);
       };
     });
+    const cancel = () => {
+      if (!cancelled) cancelEntry?.();
+    };
+    scope?.signal?.addEventListener("abort", cancel);
     let timer: ReturnType<typeof watchdog> | undefined;
     try {
       const open = await Promise.race([prepare(), interrupted]);
@@ -163,6 +174,7 @@ export function createLiveEditing(
       invalidate();
       state.setState({
         liveEdit: {
+          destination,
           origin: reply.live,
           confirmed: reply.live,
           proof: reply.liveProof,
@@ -173,6 +185,7 @@ export function createLiveEditing(
       });
       return reply.live;
     } finally {
+      scope?.signal?.removeEventListener("abort", cancel);
       if (!cancelled) cancelEntry = undefined;
       timer?.stop();
     }
@@ -195,7 +208,8 @@ export function createLiveEditing(
   // movement immediately and the latest as soon as the TV confirms paint.
   // Never flush/blur the text input or trail a long drag with a frame backlog.
   async function updateLive(origin: Scene, scene: Scene, moving = false) {
-    const { liveEdit, status, busy, uncertain } = state.getState();
+    const { liveEdit, status: selected, busy, uncertain } = state.getState();
+    const status = selected && commandStatus(selected, liveEdit?.destination);
     if (!liveEdit || liveEdit.origin !== origin || !status || uncertain) return;
     if (scene.id !== origin.id) {
       stopLive(origin);
@@ -251,14 +265,21 @@ export function createLiveEditing(
         !liveProof
       )
         throw new Error("The screen did not confirm this edit. Check the TV.");
-      session.confirmed();
+      session.confirmed(target);
+      const selectedStatus = await session.forSelection(
+        next,
+        selected.target,
+        timer,
+      );
+      if (ticket !== session.generation) return;
       const latest = queued;
       queued = null;
       const active = state.getState().liveEdit;
       state.setState({
         busy: null,
-        ...screenSnapshot(state.getState(), next),
+        ...screenSnapshot(state.getState(), selectedStatus),
         liveEdit: {
+          destination: liveEdit.destination,
           origin,
           confirmed: outgoing,
           proof: liveProof,

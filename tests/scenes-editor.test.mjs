@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { act, Children, createElement } from "react";
+import { act, Children, createElement, StrictMode } from "react";
 
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
@@ -539,6 +539,7 @@ test("layout refreshes reuse media until an asset event, including a change mid-
     });
   const scans = [];
   let clips = [{ id: "music", revision: "first" }];
+  const builtInSounds = [{ id: "rain", revision: "bundled" }];
   let media = [{ id: "sun", revision: "first", approved: true }];
   let concurrentClipChange = false;
   await mount(
@@ -561,6 +562,7 @@ test("layout refreshes reuse media until an asset event, including a change mid-
           return {
             ...result,
             clips,
+            builtInSounds,
             media,
             mediaWarnings: ["asset"],
             warnings: ["layout", "asset"],
@@ -576,6 +578,8 @@ test("layout refreshes reuse media until an asset event, including a change mid-
   await act(() => changes(true));
   assert.deepEqual(scans, ["full", "layouts", "layouts"]);
   assert.equal(editor.library.clips, initial.clips);
+  assert.deepEqual(editor.library.builtInSounds, builtInSounds);
+  assert.equal(editor.library.builtInSounds, initial.builtInSounds);
   assert.equal(editor.library.media, initial.media);
   assert.deepEqual(editor.library.warnings, ["layout", "asset"]);
   concurrentClipChange = true;
@@ -722,12 +726,12 @@ test("staging a cue retires the previous output once and respects pending choice
     stopLive: () => calls.push("stop"),
     closePanel: () => calls.push("close"),
   };
-  let useScenes, useRunSession, SceneScreens, editor, session;
+  let useScenes, useSceneQueue, SceneScreens, editor, session;
   await mount(
     t,
     () => {
       editor = useScenes(scenes[0], false, controller);
-      session = useRunSession(editor, false, () => {});
+      session = useSceneQueue(editor, false, () => {});
     },
     async () => {
       mockIPC(
@@ -742,9 +746,9 @@ test("staging a cue retires the previous output once and respects pending choice
         },
         { shouldMockEvents: true },
       );
-      [{ useScenes }, { useRunSession }, { SceneScreens }] = await loadModule([
+      [{ useScenes }, { useSceneQueue }, { SceneScreens }] = await loadModule([
         "/src/features/scenes/use-scenes.ts",
-        "/src/features/scenes/use-run-session.ts",
+        "/src/features/scenes/use-scene-queue.ts",
         "/src/features/scenes/screen-context.ts",
       ]);
     },
@@ -783,6 +787,154 @@ test("staging a cue retires the previous output once and respects pending choice
   assert.deepEqual(calls, ["stop", "close", "save", "list"]);
   assert.equal(editor.scene.id, "inn");
   assert.equal(editor.library.scenes[1].revision, "two");
+});
+
+// Exercise the actual editor and queue hooks, including the development
+// mount/cleanup cycle. Only the library read is synthetic.
+async function queueEditor(t) {
+  const scenes = ["inn", "road"].map((id) => ({
+    ...newScene(),
+    id,
+    name: id,
+    revision: "one",
+  }));
+  const place = { playlistId: "tour", cueId: "return", sceneId: "inn" };
+  const playlist = {
+    id: place.playlistId,
+    revision: "one",
+    name: "Tour",
+    data: {
+      kind: "playlist",
+      cues: [
+        { id: "arrival", sceneId: "inn", note: "First visit" },
+        { id: place.cueId, sceneId: place.sceneId, note: "Second visit" },
+      ],
+    },
+  };
+  const library = { scenes, records: [playlist], media: [] };
+  let useScenes, useSceneQueue, store, editor, browser, hold;
+  const render = await mount(
+    t,
+    ({ modal, initial }) => {
+      editor = useScenes(initial, modal);
+      browser = useSceneQueue(editor, false, () => {});
+    },
+    async () => {
+      mockIPC(
+        async () => {
+          if (hold) await hold.promise;
+          return structuredClone(library);
+        },
+        { shouldMockEvents: true },
+      );
+      [{ useScenes }, { useSceneQueue }, { useSceneQueueStore: store }] =
+        await loadModule([
+          "/src/features/scenes/use-scenes.ts",
+          "/src/features/scenes/use-scene-queue.ts",
+          "/src/stores/scene-queue-store.ts",
+        ]);
+      store.setState({
+        active: place.playlistId,
+        inQueue: true,
+        privateCue: place,
+      });
+    },
+    (view) => createElement(StrictMode, null, view),
+  );
+  return {
+    get editor() {
+      return editor;
+    },
+    get browser() {
+      return browser;
+    },
+    render,
+    store,
+    playlist,
+    place,
+    scenes,
+    delay() {
+      hold = Promise.withResolvers();
+      return hold;
+    },
+    async request(request) {
+      await act(() => store.setState({ request }));
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+    },
+  };
+}
+
+test("opening a reassigned cue from Library protects dirty edits before replacing the scene", async (t) => {
+  const q = await queueEditor(t);
+  await act(() => q.browser.setInQueue(false));
+  await act(() => q.editor.patch({ name: "Private inn" }));
+  q.playlist.data.cues[1].sceneId = "road";
+  q.playlist.revision = "two";
+  await act(() => q.editor.refresh());
+  const wanted = { ...q.place, sceneId: "road" };
+  await q.request(wanted);
+  assert.equal(q.editor.prompt?.title, "Unsaved scene");
+  await act(() => q.editor.prompt.resolve("stay"));
+  assert.equal(q.editor.scene.name, "Private inn");
+  assert.equal(q.browser.inQueue, false);
+  assert.equal(q.browser.blocked, false);
+  await q.request(wanted);
+  await act(() => q.editor.prompt.resolve("discard"));
+  assert.equal(q.editor.scene.id, "road");
+  assert.equal(q.browser.current.cue.id, "return");
+  assert.equal(q.browser.inQueue, true);
+});
+
+test("returning through Media defers the private cue until close and respects an explicit initial draft", async (t) => {
+  const q = await queueEditor(t);
+  await q.render(null);
+  await q.render({ modal: true });
+  assert.equal(q.editor.scene.id, "");
+  assert.deepEqual(q.store.getState().privateCue, q.place);
+  await q.render({ modal: false });
+  assert.equal(q.editor.scene.id, "inn");
+  assert.equal(q.browser.current.cue.note, "Second visit");
+  await q.render(null);
+  const initial = { ...newScene(), name: "Explicit map" };
+  await q.render({ modal: true, initial });
+  await q.render({ modal: false, initial });
+  assert.equal(q.editor.scene.name, initial.name);
+});
+
+test("an Open in editor request belongs only to the receiving mount, including during a delayed read", async (t) => {
+  const q = await queueEditor(t);
+  await q.render(null);
+  const read = q.delay();
+  const request = { ...q.place, cueId: "arrival" };
+  q.store.setState({ request });
+  await q.render({});
+  assert.equal(q.editor.loaded, false);
+  await q.render(null);
+  read.resolve();
+  await q.render({});
+  await act(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal(q.browser.current?.cue.note, "Second visit");
+  await q.render(null);
+  q.store.setState({ request });
+  await q.render({});
+  await act(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal(q.browser.current?.cue.note, "First visit");
+});
+
+test("opening a live scene outside the playlist keeps the selected list and the usual private draft guard", async (t) => {
+  const q = await queueEditor(t);
+  await act(() => q.editor.patch({ name: "Private inn" }));
+  await q.request({ sceneId: "road" });
+  assert.equal(q.editor.prompt?.title, "Unsaved scene");
+  await act(() => q.editor.prompt.resolve("discard"));
+  assert.equal(q.editor.scene.id, "road");
+  assert.equal(q.browser.inQueue, false);
+  assert.equal(q.browser.active, "tour");
+  assert.equal(q.store.getState().privateCue, undefined);
+  await act(() => q.editor.patch({ name: "Private road" }));
+  await q.request({ sceneId: "road" });
+  assert.equal(q.editor.scene.name, "Private road");
+  assert.equal(q.editor.prompt, null);
 });
 
 test("saving a scene keeps the conflict banner hidden until the library catches up", async (t) => {

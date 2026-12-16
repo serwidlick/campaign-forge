@@ -22,6 +22,24 @@ const clip = { id: "rain", status: "ready", revision: "a", cuts: [cut] };
 const track = { clipId: clip.id, cutId: cut.id };
 const scene = { tracks: [track], items: [] };
 
+test("built-in sounds resolve by ID and use their own revision without becoming video sources", () => {
+  const audio = { ...cut, video: false };
+  const sound = { ...clip, cuts: [audio] };
+  const library = { clips: [], builtInSounds: [sound] };
+  assert.equal(trackCut(track, library), audio);
+  assert.equal(trackCut({ ...track, video: {} }, library), undefined);
+  assert.equal(trackCut({ ...track, cutId: "other" }, library), undefined);
+  assert.deepEqual(availableTakes(library, true), []);
+  const revision = previewRevision(scene, library);
+  assert.notEqual(revision, previewRevision(scene, { clips: [] }));
+  assert.notEqual(
+    revision,
+    previewRevision(scene, {
+      builtInSounds: [{ ...sound, cuts: [{ ...audio, revision: "next" }] }],
+    }),
+  );
+});
+
 test("audio and video picker eligibility follows usable copies", () => {
   const silent = { ...cut, audioTrack: null };
   const audio = { ...cut, video: false };

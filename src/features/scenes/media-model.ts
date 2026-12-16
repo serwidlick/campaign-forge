@@ -2,9 +2,9 @@ import type { Playback } from "@/lib/types";
 import { stepAudioTrack } from "./audio/track-order";
 
 import {
-  clipById,
   cutById,
   itemId,
+  playbackClip,
   videoTracks,
   type AudioGroup,
   type Clip,
@@ -121,7 +121,7 @@ export function availableTakes(
 }
 
 export function trackCut(track: SceneTrack, library: Library) {
-  const clip = clipById(library.clips, track.clipId);
+  const clip = playbackClip(library, track.clipId);
   const cut = cutById(clip?.cuts, track.cutId);
   if (!clip || !cut || !canUseCut(clip, cut, !!track.video)) return;
   if (track.video?.audio && cut.audioTrack == null) return;

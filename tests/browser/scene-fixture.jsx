@@ -78,6 +78,9 @@ if (params.has("media")) {
     board.render(
       <MediaButton open={() => board.render(<ScenesPanel openMedia />)} />,
     );
+  window.mediaSizes = {};
+  const fileName = (path) => path.split(/[\\/]/).pop();
+  const size = (name) => window.mediaSizes[name] ?? 11520;
   const clip = (name) => ({
     id: name.split(".")[0],
     name,
@@ -86,15 +89,36 @@ if (params.has("media")) {
     codec: name.endsWith(".mp4") ? "H.264 + AAC" : "MP3",
     audioTracks: name.endsWith(".mp4") ? 2 : 1,
     durationMs: name === "three-hours.mp4" ? 10_800_000 : 960,
-    size: 11520,
+    size: size(name),
     status: "ready",
   });
   const clips = (window.clips = [{ ...clip("lost.mp3"), status: "missing" }]);
+  if (params.has("sounds")) {
+    window.builtInSounds = ["Rain", "Waves", "Thunder"].map((name) => ({
+      ...clip(name),
+      codec: "AAC",
+      extension: "mp4",
+      durationMs: 30000,
+      cuts: [
+        {
+          id: name + "-loop",
+          revision: "built-in",
+          startMs: 0,
+          endMs: 30000,
+          video: false,
+          audioTrack: 0,
+          approved: true,
+          status: "ready",
+          size: 11520,
+        },
+      ],
+    }));
+  }
   window.pickedFiles = [];
   window.imports = [];
   window.preparations = [];
   window.youtubeRequests = [];
-  // Use the bundled click for playback. Video tests cover controls only.
+  // Most tests only need a click. The live preview test supplies a recorded clip.
   window.mediaUrl = (path, scheme) => {
     if (scheme !== "sceneclip" || !path.startsWith("fixture."))
       throw Error("Unexpected media URL");
@@ -114,6 +138,8 @@ if (params.has("media")) {
       return;
     }
     if (args.campaignId !== "fixture") throw Error("Wrong campaign");
+    if (command === "scene_import_size")
+      return args.paths.reduce((sum, path) => sum + size(fileName(path)), 0);
     if (command === "prepare_scene_clip") {
       window.preparations.push(args.request);
       const { id, revision, startMs, endMs, audioTrack } = args.request;
@@ -170,10 +196,16 @@ if (params.has("media")) {
     }
     let name;
     if (command === "import_youtube_media") {
-      window.youtubeRequests.push(args.request);
+      window.youtubeRequests.push(structuredClone(args.request));
       name = window.youtubeFile;
+      const total = window.youtubeTotal ?? size(name);
+      if (
+        (total === 0 || total >= 2 * 1024 ** 3) &&
+        args.request.confirmedDownloadBytes !== total
+      )
+        return { confirmDownload: total };
     } else if (command === "import_scene_media") {
-      name = args.path.split(/[\\/]/).pop();
+      name = fileName(args.path);
     } else throw Error(command);
     window.imports.push(name);
     if (name === "three-hours.mp4") {
@@ -231,6 +263,20 @@ if (params.has("limit")) {
     split.items.push({ ...newItem("text"), hidden: true, text: "Hidden " + i });
 }
 const scenes = [road, ferry, split];
+if (params.has("cueLibrary")) {
+  ferry.version = 5;
+  ferry.visualCues = [
+    {
+      id: "harbour",
+      name: "Arrival",
+      kind: "edge",
+      icon: "star",
+      color: "#ffae48",
+      durationMs: 2000,
+      cueEvent: "show",
+    },
+  ];
+}
 if (params.has("library")) {
   for (let i = 0; i < 100; i++)
     scenes.push({ ...road, id: "extra-" + i, name: "Road stop " + i });
@@ -375,13 +421,41 @@ const landscape = () => {
 window.actions = [];
 window.mapReads = 0;
 window.project = async (input) => {
+  if (input.action === "visualFeatures")
+    return { features: [{ id: "harbour", label: "Harbour", kind: "pin" }] };
+  if (input.action === "visualPreview") {
+    if (window.artChanged) throw Error("This source is no longer available.");
+    const cue = input.scene.visualCues.find((c) => c.id === input.cueId);
+    const { color, durationMs } = cue;
+    return {
+      effect:
+        cue.kind === "highlight"
+          ? {
+              kind: "focus",
+              center: [0.5, 0.5],
+              radius: cue.radius,
+              color,
+              durationMs,
+            }
+          : {
+              kind: cue.kind,
+              placement: cue.placement,
+              data: pixels,
+              color,
+              durationMs,
+            },
+    };
+  }
   if (input.action === "list") {
     if (window.holdList) {
       window.holdList = false;
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals") ? 7 : params.has("media") ? 4 : 2,
+      visualCuesV1: params.has("visuals"),
+      visualCuesV2: params.has("visuals"),
+      visualCuesV3: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
@@ -389,6 +463,7 @@ window.project = async (input) => {
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       media: window.pictureList ?? [],
       clips: window.clips,
+      builtInSounds: window.builtInSounds,
       records,
       trash: [],
     });
@@ -432,7 +507,12 @@ window.project = async (input) => {
   }
   if (input.action === "cameraRevision")
     return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
-  if (input.action === "layer" && fog && input.item.kind === "map")
+  if (
+    input.action === "layer" &&
+    fog &&
+    input.item.kind === "map" &&
+    input.item.sourceId === "map"
+  )
     return { data: pixels, mime: "image/png", width: 500, height: 250 };
   if (
     input.action === "layer" &&
@@ -471,7 +551,7 @@ window.project = async (input) => {
       ],
     ];
     return {
-      data: pixels,
+      data: fog && input.item.sourceId === "town" ? landscape().data : pixels,
       mime: "image/png",
       width: 500,
       height: 250,
@@ -541,6 +621,63 @@ let seats = Array.from(
 ).map((target) => ({
   target,
   tableMarks: true,
+  ...(params.has("visuals") && {
+    pairingRevision: target,
+    visualCuesV1: true,
+    visualCuesV2: true,
+    visualSeq: 0,
+    weatherSeq: 7,
+    ...(params.has("layered") && { weatherCues: [] }),
+    presentationId: "first",
+    visualCues: [
+      {
+        id: "cliff",
+        name: "Watch the cliff",
+        ...(params.has("linked") && {
+          trackId: "chime",
+          speaker: target === 1,
+        }),
+        kind: "focus",
+        color: "#ffae48",
+        center: [0.3, 0.4],
+        radius: 0.1,
+        durationMs: 4000,
+      },
+      ...(params.has("weather")
+        ? [
+            {
+              id: "rain",
+              kind: "rain",
+              name: "Rainfall",
+              trackId: "chime",
+              speaker: target === 1,
+              color: "#bfe3ff",
+              durationMs: 4000,
+            },
+            ...(params.has("layered")
+              ? [
+                  {
+                    id: "mist",
+                    name: "Sea fog",
+                    kind: "mist",
+                    color: "#eeeedd",
+                    durationMs: 4000,
+                    strength: 35,
+                  },
+                  {
+                    id: "thunder",
+                    name: "Lightning",
+                    kind: "thunder",
+                    color: "#ddeeff",
+                    durationMs: 4000,
+                    strength: 70,
+                  },
+                ]
+              : []),
+          ]
+        : []),
+    ],
+  }),
   fades: true,
   ...(params.has("media") && {
     mediaCapabilities: {
@@ -666,8 +803,62 @@ if (params.has("mix")) {
   if (params.has("idle")) {
     for (const screen of seats) delete screen.playback;
   }
+  if (params.has("videoPreview")) {
+    // The displayed copy has two videos. The saved one still has only text.
+    const tracks = [film, inset].map((track, index) => ({
+      ...track,
+      cutId: track.id,
+      manual: false,
+      loop: true,
+      delayMs: 0,
+      durationMs: 800,
+      video: {
+        rect: index ? [0.6, 0.1, 0.3, 0.3] : [0, 0, 1, 1],
+        fit: index ? "contain" : "cover",
+        rate: 1,
+        posterMs: 0,
+        end: "hold",
+        audio: false,
+        hidden: false,
+      },
+    }));
+    current = { ...road, version: 3, items: [], tracks };
+    if (params.has("items")) {
+      window.encounterFile.status = "running";
+      window.encounterFile.turn = 1;
+      current.items = [
+        {
+          ...newItem("map", "town", [0.23, 0.1, 0.68, 0.78]),
+          annotations: { pins: true, routes: true, territories: false },
+        },
+        newItem("map", "map", [0.71, 0.6, 0.24, 0.25]),
+        {
+          ...newItem("initiative", "encounter", [0.04, 0.1, 0.17, 0.67]),
+          transparent: true,
+        },
+        { ...newItem("text"), text: "Hidden clue", hidden: true },
+      ];
+      window.mixedScene = structuredClone(current);
+    }
+    for (const screen of seats) {
+      screen.presentationId = "movie-night";
+      Object.assign(screen.playback, {
+        sceneId: current.id,
+        name: current.name,
+        revision: current.revision,
+        videoPreview: { startMs: performance.now(), positionMs: 0 },
+        tracks: tracks.map(({ video, ...track }) => ({
+          ...track,
+          videoTiming: { revision: "approved", offsetMs: 0, triggerMs: null },
+        })),
+      });
+    }
+  }
 }
 const snapshot = (target = 1) => ({
+  ...((params.has("visuals") || params.has("videoPreview")) && {
+    nowMs: Math.floor(performance.now()),
+  }),
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
   epoch: "test",
@@ -680,10 +871,66 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (cmd.action === "triggerVisual" || cmd.action === "clearVisual") {
+      const channel = cmd.weather ? "weather" : "visual";
+      const seq = channel + "Seq";
+      seats = seats.map((s) => {
+        const selected = cmd.visualTargets.find((t) => t.target === s.target);
+        if (!selected) return s;
+        if (selected.seq !== s[seq] || s.presentationId !== cmd.presentationId)
+          throw Error("Stale visual");
+        const cue =
+          cmd.action === "triggerVisual" &&
+          s.visualCues.find((c) => c.id === cmd.cueId);
+        const waiting = params.has("lateVisual") && s.target === 2;
+        const active = cue
+          ? {
+              id: cue.id,
+              requestId: cmd.requestId,
+              painted: !waiting,
+              ...((!cmd.weather || cmd.weatherTimed) && {
+                remainingMs: cue.durationMs,
+              }),
+            }
+          : undefined;
+        const layers =
+          cmd.weather && s.weatherCues
+            ? s.weatherCues.filter((layer) =>
+                cue
+                  ? s.visualCues.find((entry) => entry.id === layer.id).kind !==
+                    cue.kind
+                  : cmd.cueId && layer.id !== cmd.cueId,
+              )
+            : undefined;
+        if (active) layers?.push(active);
+        return {
+          ...s,
+          [seq]: s[seq] + 1,
+          [channel + "Cue"]: layers ? layers.at(-1) : active,
+          ...(layers && { weatherCues: layers }),
+          [channel + "Result"]: {
+            requestId: cmd.requestId,
+            state: cue ? (waiting ? "pending" : "painted") : "cleared",
+          },
+        };
+      });
+    }
     if (window.delaySwitch && cmd.action === "status" && cmd.target === 2)
       await new Promise((resolve) => {
         window.finishSwitch = resolve;
       });
+    if (
+      cmd.action === "status" &&
+      window.holdVisualStatus &&
+      seats.some((s) => s.visualCue)
+    ) {
+      await new Promise((resolve) => {
+        window.finishVisualStatus = () => {
+          window.holdVisualStatus = false;
+          resolve();
+        };
+      });
+    }
     if (params.has("mix") && cmd.action === "stopAudio") {
       seats = seats.map((s) =>
         !s.playback
@@ -768,16 +1015,41 @@ const controller = (window.controller = createScreenController(
     }
     if (cmd.action === "readLive" && window.failReadLive)
       throw Error("Update the table host to read the live picture.");
+    if (
+      cmd.action === "readLive" &&
+      cmd.includeFrame &&
+      params.has("videoPreview")
+    ) {
+      const overlay = document.createElement("canvas");
+      overlay.width = 160;
+      overlay.height = 90;
+      overlay.getContext("2d").fillRect(0, 0, cmd.revision, 2);
+      return {
+        ...snapshot(cmd.target),
+        live: structuredClone(current),
+        liveFrame: {
+          data: overlay.toDataURL().split(",")[1],
+          poster: landscape().data,
+        },
+      };
+    }
     if (cmd.action === "readLive")
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
       const blank = cmd.action === "blank";
+      const previous = seats;
+      const previousScene = current;
       if (cmd.scene) current = cmd.scene;
       seats = seats.map((s) =>
         cmd.target && cmd.target !== s.target
           ? s
           : {
               ...s,
+              ...(params.has("visuals") && {
+                presentationId: blank ? undefined : "show-" + s.revision,
+                visualCues: blank ? [] : structuredClone(current.visualCues),
+                visualCue: undefined,
+              }),
               // A shown scene takes over the mix of the screens it reaches.
               ...(params.has("mix") &&
                 cmd.action === "show" &&
@@ -801,6 +1073,28 @@ const controller = (window.controller = createScreenController(
                   : null,
             },
       );
+      // A coordinated media Show keeps the prior playback until every
+      // recipient is ready, including on a repeat of the same scene.
+      if (cmd.action === "show" && window.bufferShow) {
+        const committed = seats;
+        current = previousScene;
+        seats = previous.map((screen, index) => {
+          const next = committed[index];
+          if (next === screen) return screen;
+          const { id, sceneId, name } = next.playback;
+          next.mediaShow = id;
+          return {
+            ...screen,
+            pendingPlayback: { id, sceneId, name, status: "buffering" },
+          };
+        });
+        window.commitShow = () => {
+          current = cmd.scene;
+          seats = committed;
+          window.bufferShow = false;
+          return controller.poll();
+        };
+      }
     }
     return {
       ...snapshot(cmd.target),
@@ -828,8 +1122,16 @@ window.setPlaying = (sceneId, ids = {}, poll = true) => {
   if (poll) return controller.poll();
 };
 window.refreshPicture = () => {
-  seats = seats.map((s) => ({ ...s, revision: s.revision + 1 }));
+  seats = seats.map((s) => ({
+    ...s,
+    revision: s.revision + 1,
+    visualCue: undefined,
+    visualResult: undefined,
+  }));
   return controller.poll();
+};
+window.changeVisualSeat = (target, patch) => {
+  seats = seats.map((s) => (s.target === target ? { ...s, ...patch } : s));
 };
 window.setScreenSizes = (sizes) => {
   seats = sizes.map((dimensions, i) => ({
@@ -843,19 +1145,30 @@ window.setScreenSizes = (sizes) => {
 // guards may refuse.
 window.scenesOpened = 0;
 function ClosedScenes() {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(null);
   return (
     <>
-      <NowPlaying
-        controller={controller}
-        openScenes={async () => {
-          window.scenesOpened++;
-          if (window.refuseScenes) return false;
-          setOpen(true);
-          return true;
-        }}
-      />
-      {open && <ScenesPanel />}
+      <button type="button" onClick={() => setOpen(open ? null : "scenes")}>
+        {open ? "Leave editor" : "Return to editor"}
+      </button>
+      {!open && (
+        <button type="button" onClick={() => setOpen("media")}>
+          Return via Media
+        </button>
+      )}
+      {open ? (
+        <ScenesPanel openMedia={open === "media"} />
+      ) : (
+        <NowPlaying
+          controller={controller}
+          openScenes={async () => {
+            window.scenesOpened++;
+            if (window.refuseScenes) return false;
+            setOpen("scenes");
+            return true;
+          }}
+        />
+      )}
     </>
   );
 }

@@ -108,6 +108,14 @@ type Entry = {
   result?: Layer;
 };
 
+// Share the host's render slots with scene previews and visual projections.
+// Permission and missing-source errors always return immediately.
+export function projectionRetryDelay(message: string, attempt: number) {
+  return attempt < 3 && message.includes("host is rendering two pictures")
+    ? 100 * 2 ** attempt
+    : 0;
+}
+
 // Only mounted layers keep a projection. Queueing a single read at a time
 // leaves the second host renderer available for Show and live editing.
 export function createLayerReader(read = project) {
@@ -129,14 +137,12 @@ export function createLayerReader(read = project) {
           break;
         } catch (error) {
           const message = errorMessage(error);
-          if (
-            !message.includes("host is rendering two pictures") ||
-            retry >= 3
-          ) {
+          const delay = projectionRetryDelay(message, retry);
+          if (!delay) {
             entry.result = { error: message };
             break;
           }
-          await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** retry));
+          await new Promise((resolve) => setTimeout(resolve, delay));
         }
       }
     } finally {

@@ -15,7 +15,7 @@ A scene is a reusable arrangement of content for a shared display. A GM can prep
 | Prepare **The Lantern Inn** and **Cellar** before hosting                                        | No connection needed                       | No connection needed |
 | Pair the displays and show **The Lantern Inn** on Screen 1                                       | Inn map with the innkeeper's portrait      | Blank                |
 | Preview and show the intercepted letter as a handout on Screen 2                                 | Inn and innkeeper                          | Letter               |
-| Reopen the inn in **Prepare**, select Screen 1, choose **Swap item** for the captain and preview | Inn and innkeeper                          | Letter               |
+| Reopen the inn in **Library**, select Screen 1, choose **Swap item** for the captain and preview | Inn and innkeeper                          | Letter               |
 | Choose **Show on Screen 1**                                                                      | Same map and framing, now with the captain | Letter               |
 | Save a copy of the inn if needed, then open **Cellar** privately                                 | Inn and captain                            | Letter               |
 | Preview **Cellar** for **All screens**, then show it                                             | Cellar entrance                            | Cellar entrance      |
@@ -31,7 +31,7 @@ A scene is a reusable arrangement of content for a shared display. A GM can prep
 6. Check the public picture in preview. A draft may retain missing or private sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a text-only display, leave a single **Text** clue of up to 2,000 characters or a public **Handout** visible and choose **Preview as pages**.
 7. Choose **Save scene** to keep the layout. Open **Scene actions** and choose **Duplicate scene** for a separate copy. Leaving with unsaved edits offers **Save**, **Discard** or **Stay**. A failed save or file conflict keeps the draft available.
 
-The wide editor shows the library on the left, the canvas in the centre and the inspector on the right. Narrow screens use **Library**, **Prepare** and **Inspector** tabs. Each Inspector section folds independently. Folding a section leaves the canvas, edit history and live output unchanged. The destination strip below the editor keeps its height as screens connect, disconnect or change selection. Until a destination is selected, **Private preview** leaves every display alone.
+The wide editor shows **Library** or **Queue** on the left, the canvas in the centre and the inspector on the right. Narrow screens offer **Library**, **Queue**, **Scene**, **Audio** where available and **Inspector**. Each Inspector section folds independently. Folding a section leaves the canvas, edit history and live output unchanged. The destination strip below the editor keeps its height as screens connect, disconnect or change selection. Until a destination is selected, **Private preview** leaves every display alone.
 
 Use **Picture focus** for image and portrait crops. Captions, handouts and turn boards share quick frame layouts. The host supplies the editor with the filtered turn labels and their measured width. The editor and public picture use the same board styles. Starting or advancing an encounter saves the source independently of the scene draft.
 
@@ -40,7 +40,7 @@ Use **Picture focus** for image and portrait crops. Captions, handouts and turn 
 Here the GM has selected a new portrait. Both TVs still show the last confirmed content.
 
 ```text
-Scenes             Prepare · The Lantern Inn           Selected item
+Library | Queue    The Lantern Inn · Scene | Audio     Selected item
                    +------------------+----------+
 > The Lantern Inn  |                  | Captain  |     Portrait
   Cellar           |     Inn map      |          |     [Swap item]
@@ -54,25 +54,25 @@ Destination   (x) Screen 1   ( ) Screen 2   ( ) All screens    [Add screen]
 
 ## Run and swap during play
 
-Choose how players should see the change. **Prepare** lets you check the finished result before sending it. **Edit live** sends visible changes as you type, drag or swap an item.
+Choose how players should see the change. Private preview lets you check the finished result before sending it. **Edit live** sends visible changes as you type, drag or swap an item.
 
-| Control                         | Result                                                                                                                                                                     |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Library entry or **Next scene** | Open the layout privately. Switching scenes ends live editing and leaves the displayed pictures in place.                                                                  |
-| **Preview for Screen 1**        | Check the public picture, destination and current content. Changing the draft, artwork or destination invalidates the preview.                                             |
-| **Show on Screen 1**            | Send the approved picture to that TV. Other screens and player spotlights stay unchanged.                                                                                  |
-| **Show on all screens**         | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
-| **Edit live**                   | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
-| **Swap item**                   | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
-| **Show pointer**                | Show a coloured cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.      |
-| **Stop live**                   | Leave the last confirmed picture on screen and return to **Prepare**. Preview later edits and choose **Update on Screen 1** if the same live version is still there.       |
-| **Blank** or **Blank all**      | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
+| Control                        | Result                                                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Library entry or **Open next** | Open the layout privately. Switching scenes ends live editing and leaves the displayed pictures in place.                                                                  |
+| **Preview for Screen 1**       | Check the public picture, destination and current content. Changing the draft, artwork or destination invalidates the preview.                                             |
+| **Show on Screen 1**           | Send the approved picture to that TV. Other screens and player spotlights stay unchanged.                                                                                  |
+| **Show on all screens**        | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
+| **Edit live**                  | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
+| **Swap item**                  | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
+| **Show pointer**               | Show a coloured cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.      |
+| **Stop live**                  | Leave the last confirmed picture on screen and return to private editing. Preview later edits and choose **Update on Screen 1** if the same live version is still there.   |
+| **Blank** or **Blank all**     | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
 
 **Live only** means the confirmed layout differs from the saved scene. It can be recovered through **Edit live** while still on a TV. Before replacing the last live copy in preview, use **Save as new scene** to preserve it. **Blank** acts immediately. The [recovery guard](scene-workflows.md#1a-protect-the-last-live-copy) checks the exact confirmed copy before switching. A TV still loading the picture cannot protect a draft. A whole-body handout permits private recovery without starting live edits.
 
 Saving a newer layout privately can make the displayed version the last copy of the original. The [screen controls](screen-mode.md#available-on-development) recheck the save-copy offer before **Show**, **Replace screen** and **Disconnect**. If the last copy changes after preview, preview again before showing the replacement. Wait for a second TV to confirm the picture before relying on it as a spare. Emergency **Blank** always takes priority.
 
-When entering **Edit live** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it in Prepare. A handout that would expose its entire body still requires private preview and an explicit **Show**.
+When entering **Edit live** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it open privately. A handout that would expose its entire body still requires private preview and an explicit **Show**.
 
 The controller sends one live update at a time and keeps the latest pending edit. The host waits for every selected TV to paint. A changed audience, a resized target or an unconfirmed update stops publication and leaves queued edits private. The receiver can smooth eligible moves and map changes between approved frames. Replacements and clears take effect in a single step.
 
@@ -130,4 +130,4 @@ All five milestones are available on development, including [last-copy protectio
 | 4. Live swaps      | Swap a portrait while the saved layout and second TV retain the original. Have a second GM edit the saved scene. Verify a stale live copy cannot overwrite it. Save a variant without publishing. Blank during slow rendering, revoke the GM or unshare a source. Verify no partial frame or stale acknowledgement can restore old content. Clear the only unsaved copy while another TV is loading and check that the draft survives. |
 | 5. Protected maps  | With [fog of war](map-fog-of-war.md), test an explicit reveal while two scenes use the same map with different framing. Verify every visible pixel and annotation, including thumbnails. Repeat with a private change, failed render and simultaneous Blank.                                                                                                                                                                           |
 
-[Run session](scene-workflows.md#phase-3-run-session) supports private cue navigation and [session beats](../sessions-and-journals.md). [Presentation](scene-workflows.md#phase-6-presentation) includes a brief optional fade from black. [Palette](command-palette.md) integration is future work. Interactive tabletop tokens stay outside the current scope.
+[Queue](scene-workflows.md#phase-3-scene-queue) supports private navigation and [session beats](../sessions-and-journals.md). **Now playing** follows the live position separately and offers **Show next** for the playing screens. [Presentation](scene-workflows.md#phase-6-presentation) includes a brief optional fade from black. [Palette](command-palette.md) integration is future work. Interactive tabletop tokens stay outside the current scope.

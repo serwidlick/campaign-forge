@@ -1,81 +1,108 @@
 import { useEffect, useState } from "react";
-import type { Scene } from "@/features/scenes/model";
+import { visibleVideos, type Scene } from "@/features/scenes/model";
 import { sceneCommand } from "@/lib/tauri";
-import type { ScreenStatus } from "@/lib/types";
+import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 import type { Controller } from "./use-playback";
 
-export type LivePicture = { key: string; data: string; scene: Scene };
+export type LivePicture = {
+  scene: Scene;
+  src: string;
+  poster?: string;
+};
 
-/**
- * What the players see now, live changes included: the scene on the first
- * of these screens, read back from the host (`readLive`, which changes
- * nothing), then rendered by the host's public renderer. It waits for the
- * screens to settle and for the controller to be idle, so it never holds up
- * a show, a live frame or Blank. It is kept in memory only while the dialog
- * is open; when it cannot be read the caller keeps the saved thumbnail.
- */
+const png = (data: string) => "data:image/png;base64," + data;
+
+async function readFrame(
+  controller: Controller,
+  status: ScreenStatus,
+  screen: ScreenSummary,
+  sceneId: string,
+) {
+  const { scene, frame } = await controller.readPicture(status, screen);
+  if (scene.id !== sceneId) return;
+  // Older hosts return only the layout. They can render a still, but
+  // rendering a moving scene gives us only its transparent foreground.
+  if (!frame && visibleVideos(scene).length) return;
+  const { data } =
+    frame ??
+    (await sceneCommand<{ data: string }>({ action: "render", scene }));
+  if (!data) return;
+  const src = png(data);
+  // Keep the last frame visible until its replacement can be painted.
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  return { scene, src, poster: frame?.poster && png(frame.poster) };
+}
+
+function paintKey(status: ScreenStatus | null, screen?: ScreenSummary) {
+  return screen?.phase === "connected" && screen.display === "showing"
+    ? JSON.stringify([
+        status?.epoch,
+        screen.target,
+        screen.pairingRevision,
+        screen.presentationId,
+        screen.revision,
+      ])
+    : "";
+}
+
+/** The dialog is keyed by presentation. Follow one representative TV, so
+ * an acknowledgement from another TV never reloads this picture. */
 export function useLivePicture(
   controller: Controller,
   status: ScreenStatus | null,
-  targets: number[] | undefined,
+  screen: ScreenSummary | undefined,
+  sceneId: string,
   paused: boolean,
 ) {
-  const screens = (status?.screens ?? []).filter((s) =>
-    targets?.includes(s.target),
-  );
-  // A new paint, pairing or display on any of these screens.
-  const key = screens.length
-    ? (status?.epoch ?? "") +
-      "|" +
-      screens
-        .map((s) =>
-          [s.target, s.revision, s.display, s.pairingRevision, s.variant].join(
-            ":",
-          ),
-        )
-        .join(",")
-    : "";
-  const first = screens[0]?.target;
-  const [picture, setPicture] = useState<LivePicture>();
+  const target = screen?.target;
+  const key = paintKey(status, screen);
+  const [picture, setPicture] = useState<LivePicture & { key: string }>();
+  const [failed, setFailed] = useState("");
+  const loaded = picture?.key;
   useEffect(() => {
-    if (!key || paused || first === undefined) return;
+    if (!key || paused || key === loaded) return;
     let active = true;
-    let timer = window.setTimeout(read, 300);
+    let attempts = 0;
+    let timer = window.setTimeout(read, 0);
     async function read() {
-      if (!active) return;
       const { status, busy, uncertain } = controller.state.getState();
+      const screen = status?.screens?.find((s) => s.target === target);
+      if (!active || !status || !screen || paintKey(status, screen) !== key)
+        return;
       if (busy || uncertain || document.hidden) {
-        timer = window.setTimeout(read, 600);
+        timer = window.setTimeout(read, 350);
         return;
       }
-      const screen = status?.screens?.find((s) => s.target === first);
-      if (
-        !status ||
-        screen?.phase !== "connected" ||
-        screen.display !== "showing"
-      )
-        return;
       try {
-        const scene = await controller.live(status, screen);
+        const next = await readFrame(controller, status, screen, sceneId);
         if (!active) return;
-        const { data } = await sceneCommand<{ data: string }>({
-          action: "render",
-          scene,
-        });
-        if (active && data) setPicture({ key, data, scene });
+        if (next) {
+          setPicture({ ...next, key });
+          setFailed("");
+          return;
+        }
       } catch {
-        // An older or busy host, or a picture that is not a scene: the
-        // caller keeps the saved thumbnail or the last picture read.
+        // A host may still be finishing a redraw. Retry only this paint.
+        if (!active) return;
+        if (++attempts < 3) {
+          timer = window.setTimeout(read, 500 * attempts);
+          if (loaded) return;
+        }
       }
+      setFailed(key);
     }
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [controller, key, paused, first]);
+  }, [controller, key, loaded, paused, target, sceneId]);
+  const visible = key || screen?.display === "sending";
+  const unavailable = !!key && failed === key;
   return {
-    picture: key ? picture : undefined,
-    /** The latest read matches what the screens show now. */
-    current: !!key && picture?.key === key,
+    picture: visible ? picture : undefined,
+    fallback: unavailable && !picture,
+    stale: unavailable && !!picture,
   };
 }

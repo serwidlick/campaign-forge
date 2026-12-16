@@ -30,14 +30,14 @@ The [host tests](../../src-tauri/src/table/server/live/tests/screens/playback/gr
 
 ## A session at the Lantern Inn
 
-| GM action                                                   | Screen 1                                          | Screen 2                                                  |
-| ----------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------- |
-| Show **The Lantern Inn** on **All screens**                 | Loop the fireplace video, music and crowd noise.  | Start the same video and mix in sync.                     |
-| Stage **The Cellar** with **Next** and preview it privately | Keep playing the inn.                             | Keep playing the inn.                                     |
-| Show **The Cellar** on Screen 2                             | Continue uninterrupted.                           | Fade into dripping water and show the cellar map.         |
-| Pan the map and trigger **Door creak** on Screen 2          | Keep playing the inn.                             | Keep the water loop in position and play the effect once. |
-| Show a cinematic on **All screens**                         | Start the clip and its soundtrack together.       | Join the same start, replacing the cellar.                |
-| Blank Screen 1 halfway through                              | Clear the picture and stop its sound immediately. | Finish the clip and hold its last frame.                  |
+| GM action                                                       | Screen 1                                          | Screen 2                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------- |
+| Show **The Lantern Inn** on **All screens**                     | Loop the fireplace video, music and crowd noise.  | Start the same video and mix in sync.                     |
+| Open **The Cellar** with **Open next** and preview it privately | Keep playing the inn.                             | Keep playing the inn.                                     |
+| Show **The Cellar** on Screen 2                                 | Continue uninterrupted.                           | Fade into dripping water and show the cellar map.         |
+| Pan the map and trigger **Door creak** on Screen 2              | Keep playing the inn.                             | Keep the water loop in position and play the effect once. |
+| Show a cinematic on **All screens**                             | Start the clip and its soundtrack together.       | Join the same start, replacing the cellar.                |
+| Blank Screen 1 halfway through                                  | Clear the picture and stop its sound immediately. | Finish the clip and hold its last frame.                  |
 
 ## What belongs where
 
@@ -111,7 +111,7 @@ On successful preparation, bind approval to the source digest, cut, selected str
 
 ### 3. Play one scene track on a chosen screen
 
-Use **Scenes → Audio** to add tracks and set level, loop, fade in and out, and **Start on Show** or **Manual**. Keep track records separate from the 16 visual layers. Make **Prepare** silent until the GM explicitly auditions the mix locally. Label the preview output. **Next**, editing, undo, save and duplicate leave live playback alone.
+Use **Scenes → Audio** to add tracks and set level, loop, fade in and out, and **Start on Show** or **Manual**. Keep track records separate from the 16 visual layers. Keep the editor silent until the GM explicitly auditions the mix locally. Label the preview output. **Open next**, editing, undo, save and duplicate leave live playback alone.
 
 Extend the [scene model](../../src/features/scenes/model.ts), [Rust validation](../../src-tauri/src/storage/scenes.rs) and [GM capability negotiation](../../src/lib/tauri.ts) together. Version media scenes, preserve unknown fields and prevent older editors from dropping media on save. Include authored audio in unsaved-change detection, undo, duplication, recovery, preview invalidation and deletion checks. Keep picture comparisons independent of mixer changes.
 

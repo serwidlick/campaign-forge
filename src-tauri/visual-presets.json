@@ -1,0 +1,71 @@
+{
+  "settings": {
+    "durationMs": {
+      "min": 1000,
+      "max": 30000,
+      "default": 4000
+    },
+    "radius": {
+      "min": 0.03,
+      "max": 0.5,
+      "default": 0.12
+    },
+    "strength": {
+      "min": 1,
+      "max": 100,
+      "default": 50
+    },
+    "weatherSettingsVersion": 7
+  },
+  "families": {
+    "focus": {
+      "focus": {
+        "label": "Focus",
+        "version": 5
+      }
+    },
+    "title": {
+      "title": {
+        "label": "Title",
+        "version": 5
+      }
+    },
+    "edge": {
+      "edge": {
+        "label": "Edge",
+        "version": 5
+      }
+    },
+    "highlight": {
+      "highlight": {
+        "label": "Map highlight",
+        "version": 6
+      }
+    },
+    "card": {
+      "image": {
+        "label": "Image card",
+        "version": 6
+      },
+      "portrait": {
+        "label": "Portrait card",
+        "version": 6
+      }
+    },
+    "weather": {
+      "rain": {
+        "label": "Rain",
+        "version": 6
+      },
+      "mist": {
+        "label": "Mist / fog",
+        "version": 6
+      },
+      "thunder": {
+        "label": "Thunder",
+        "version": 7,
+        "flash": true
+      }
+    }
+  }
+}

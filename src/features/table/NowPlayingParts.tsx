@@ -247,7 +247,13 @@ function ChannelCells({ live }: { live: SceneTarget }) {
 }
 
 /** Volumes for the playing scene: a cell per audio group, scene controls below. */
-export function SceneMix({ live }: { live: SceneTarget }) {
+export function SceneMix({
+  live,
+  compact,
+}: {
+  live: SceneTarget;
+  compact?: boolean;
+}) {
   const { state, mixes, send, playback } = live;
   if (!state) return null;
   const { grouped, stopped, paused, speakers } = state;
@@ -270,21 +276,23 @@ export function SceneMix({ live }: { live: SceneTarget }) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
-            {grouped ? (
-              sharedGroups(mixes).map(({ group, copies }) => (
-                <GroupCell
-                  key={group.id}
-                  live={live}
-                  group={group}
-                  copies={copies}
-                  disabled={paused || stopped}
-                />
-              ))
-            ) : (
-              <ChannelCells live={live} />
-            )}
-          </div>
+          {!compact && (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
+              {grouped ? (
+                sharedGroups(mixes).map(({ group, copies }) => (
+                  <GroupCell
+                    key={group.id}
+                    live={live}
+                    group={group}
+                    copies={copies}
+                    disabled={paused || stopped}
+                  />
+                ))
+              ) : (
+                <ChannelCells live={live} />
+              )}
+            </div>
+          )}
           <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
             <button
               type="button"
@@ -319,66 +327,62 @@ export function SceneMix({ live }: { live: SceneTarget }) {
 export function CueList({ live }: { live: SceneTarget }) {
   const { state, mixes, send, playback } = live;
   const id = useId();
-  if (!state) return null;
+  if (!state?.cues.length) return null;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
       <h3 id={id} className="flex items-baseline gap-2">
-        <span className="font-semibold text-ink-100">Cues</span>
+        <span className="font-semibold text-ink-100">Sounds</span>
         <span className="text-xs text-ink-300">Alt+1 to 9</span>
       </h3>
-      {!state.cues.length ? (
-        <p className="text-xs text-ink-300">No cues in this scene.</p>
-      ) : (
-        <fieldset
-          className="flex min-w-0 flex-col gap-2"
-          disabled={playback.blocked || playback.sending}
-        >
-          {state.cues.map((t, i) => {
-            const label = channelLabel(mixes[0]!, t);
-            const active = cueActive(mixes, t);
-            const disabled = t.groupId
-              ? state.paused || state.stopped || state.interrupted
-              : state.cueDisabled(t.kind);
-            return (
-              <div
-                key={t.id}
-                className={
-                  "flex min-h-10 min-w-0 items-center rounded-[9px] border bg-ink-850 " +
-                  (active ? "border-ember-400" : "border-ink-600")
-                }
+      <fieldset
+        className="flex min-w-0 flex-col gap-2"
+        disabled={playback.blocked || playback.sending}
+      >
+        {state.cues.map((t, i) => {
+          const label = channelLabel(mixes[0]!, t);
+          const active = cueActive(mixes, t);
+          const disabled = t.groupId
+            ? state.paused || state.stopped || state.interrupted
+            : state.cueDisabled(t.kind);
+          return (
+            <div
+              key={t.id}
+              className={
+                "flex min-h-10 min-w-0 items-center rounded-[9px] border bg-ink-850 " +
+                (active ? "border-ember-400" : "border-ink-600")
+              }
+            >
+              <button
+                type="button"
+                disabled={disabled}
+                className="flex min-h-10 min-w-0 flex-1 items-center justify-between gap-1.5 self-stretch rounded-[9px] px-3 text-left hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => send({ op: "trigger", trackId: t.id })}
               >
+                <span className="min-w-0 truncate" title={label}>
+                  {label}
+                </span>
+                {!active && i < 9 && (
+                  <kbd className="shrink-0 font-sans text-xs tabular-nums text-ink-300">
+                    <span className="sr-only">Alt+</span>
+                    {i + 1}
+                  </kbd>
+                )}
+              </button>
+              {active && (
                 <button
                   type="button"
-                  disabled={disabled}
-                  className="flex min-h-10 min-w-0 flex-1 items-center justify-between gap-1.5 self-stretch rounded-[9px] px-3 text-left hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-40"
-                  onClick={() => send({ op: "trigger", trackId: t.id })}
+                  className="mr-[7px] inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ember-300 hover:bg-ink-800"
+                  aria-label={"Stop " + label}
+                  title="Stop"
+                  onClick={() => send({ op: "stopCue", trackId: t.id })}
                 >
-                  <span className="min-w-0 truncate" title={label}>
-                    {label}
-                  </span>
-                  {!active && i < 9 && (
-                    <kbd className="shrink-0 font-sans text-xs tabular-nums text-ink-300">
-                      <span className="sr-only">Alt+</span>
-                      {i + 1}
-                    </kbd>
-                  )}
+                  <Square size={14} />
                 </button>
-                {active && (
-                  <button
-                    type="button"
-                    className="mr-[7px] inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ember-300 hover:bg-ink-800"
-                    aria-label={"Stop " + label}
-                    title="Stop"
-                    onClick={() => send({ op: "stopCue", trackId: t.id })}
-                  >
-                    <Square size={14} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </fieldset>
-      )}
+              )}
+            </div>
+          );
+        })}
+      </fieldset>
     </section>
   );
 }
@@ -399,6 +403,8 @@ function screenState(s: ScreenSummary): [keyof typeof tones, string] {
   if (p?.status === "buffering") return ["waiting", "Buffering"];
   if (p?.stopped && p.hasAudio !== false) return ["idle", "Audio stopped"];
   if (p) return p.paused ? ["idle", "Paused"] : ["playing", "Playing"];
+  if (s.display === "showing" && s.presentationId)
+    return ["playing", "Showing"];
   return ["idle", "Idle"];
 }
 
@@ -422,7 +428,8 @@ function ScreenRow({
     s.playback?.status === "blocked" && "Choose Enable sound on this screen.",
     pendingCue(s),
   ].filter(Boolean);
-  const text = label + (showScene && s.playback ? " · " + s.playback.name : "");
+  const sceneName = s.playback?.name || (s.presentationId && s.title);
+  const text = label + (showScene && sceneName ? " · " + sceneName : "");
   return (
     <li className="grid grid-cols-[8px_minmax(0,1fr)_20px_4rem_2rem_22px] items-center gap-x-2">
       <span aria-hidden className={"size-2 rounded-full " + tones[tone]} />

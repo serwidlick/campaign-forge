@@ -4,6 +4,7 @@
  */
 
 import type { Scene } from "@/features/scenes/model";
+import type { VisualKind } from "@/features/scenes/visual-presets";
 
 export interface CampaignMeta {
   id: string;
@@ -477,6 +478,8 @@ export interface Playback {
   id: string;
   seq: number;
   sceneId: string;
+  /** Host timeline origin, independent of the elapsed position in this poll. */
+  videoPreview?: { startMs: number; positionMs: number };
   revision?: string | null;
   name: string;
   status: string;
@@ -503,6 +506,13 @@ export interface Playback {
     name: string;
     /** Original layer number for a video with a duplicate name. */
     videoNumber?: number;
+    /** The prepared copy and timing actually playing on this screen. */
+    videoTiming?: {
+      revision: string;
+      triggerMs: number | null;
+      offsetMs: number;
+      lastSampleMs?: number;
+    };
     /** A visible video can have no audio channel on this particular screen. */
     hasAudio?: boolean;
     playlistStartMs?: number;
@@ -524,10 +534,54 @@ export type TableMark =
   | { kind: "ink"; path: [number, number][] }
   | { kind: "timer"; seconds: number };
 
+/** Private scene definition. Only the host builds the smaller public effect. */
+export interface VisualCue {
+  id: string;
+  name: string;
+  kind: VisualKind;
+  /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
+  strength?: number;
+  /** Thunder only. Reduced motion always suppresses the flash. */
+  flash?: boolean;
+  color: string;
+  durationMs: number;
+  text?: string;
+  placement?: "top" | "middle" | "bottom" | "left" | "right";
+  sourceId?: string;
+  layerId?: string;
+  featureId?: string;
+  center?: [number, number];
+  radius?: number;
+  icon?: "bell" | "alert" | "star";
+  trackId?: string | null;
+  cueEvent?: "show" | "turn" | null;
+}
+
+export type VisualCommand = {
+  /** Weather changes have a separate sequence from the foreground cue. */
+  weather?: boolean;
+  weatherTimed?: boolean;
+  epoch: string;
+  requestId: string;
+  presentationId: string;
+  acceptByMs: number;
+  visualTargets: {
+    target: number;
+    revision: number;
+    pairingRevision: number;
+    seq: number;
+  }[];
+} & (
+  | { action: "triggerVisual"; cueId: string; visualOnly?: boolean }
+  | { action: "clearVisual"; cueId?: string }
+);
+
 /** Target 0 addresses the approved set. A missing target is the first TV. */
 export type ScreenRequest = { target?: number } & (
+  | VisualCommand
   | {
       action: "playback";
+      presentationId?: string;
       epoch: string;
       revision: number;
       playback: PlaybackControl;
@@ -544,7 +598,7 @@ export type ScreenRequest = { target?: number } & (
       | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
       | { action: "editLive" }
-      | { action: "readLive" }
+      | { action: "readLive"; includeFrame?: boolean }
       | {
           action: "pointer";
           point: [number, number] | null;
@@ -557,6 +611,37 @@ export type ScreenRequest = { target?: number } & (
 );
 
 export interface ScreenSummary {
+  /** One committed Show, including the TVs without their own soundtrack. */
+  presentationId?: string;
+  visualCuesV1?: boolean;
+  visualCuesV2?: boolean;
+  visualBusy?: boolean;
+  visualSeq?: number;
+  weatherSeq?: number;
+  weatherCue?: {
+    id: string;
+    requestId: string;
+    painted: boolean;
+    remainingMs?: number;
+  };
+  /** Present, including when empty, on displays able to layer weather. */
+  weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
+  weatherResult?: ScreenSummary["visualResult"];
+  visualCues?: (VisualCue & {
+    speaker?: boolean;
+    unavailableSound?: string;
+    unavailableVisual?: string;
+  })[];
+  visualCue?: {
+    id: string;
+    requestId: string;
+    remainingMs: number;
+    painted: boolean;
+  };
+  visualResult?: {
+    requestId: string;
+    state: "pending" | "painted" | "missed" | "cleared";
+  };
   mediaShow?: string;
   playback?: Playback;
   pendingPlayback?: {
@@ -624,6 +709,7 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
+  nowMs?: number;
   groupRevision?: number;
   epoch: string;
   phrase: string | null;
@@ -641,6 +727,8 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
     current?: Record<number, string>;
   };
   live?: Scene;
+  /** The approved picture, plus a composited still for moving backgrounds. */
+  liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
   cancelledRevision?: number;

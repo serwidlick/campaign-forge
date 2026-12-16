@@ -10,7 +10,9 @@ import {
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
 import { sameLayout, type Library } from "../model";
 
-type Catalog = Pick<Library, "media" | "clips"> & { mediaWarnings?: string[] };
+type Catalog = Pick<Library, "media" | "clips" | "builtInSounds"> & {
+  mediaWarnings?: string[];
+};
 type LibraryResult = Omit<Library, "media"> & Partial<Catalog>;
 
 // Older hosts ignore layoutsOnly and return the entire library. An empty
@@ -101,8 +103,8 @@ export function useSceneLibrary(
         current,
         commit(next: Library & Catalog) {
           if (existing || !current()) return;
-          const { media, clips, mediaWarnings } = next;
-          catalog.current = { media, clips, mediaWarnings };
+          const { media, clips, builtInSounds, mediaWarnings } = next;
+          catalog.current = { media, clips, builtInSounds, mediaWarnings };
           dispatchLibrary(next);
           setLoaded(true);
         },

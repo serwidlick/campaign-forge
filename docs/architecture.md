@@ -23,7 +23,13 @@ The [draft hook](../src/features/scenes/editor/use-scene-draft.ts) applies edits
 
 [Navigation](../src/features/scenes/use-scenes.ts) checks the active draft again after a prompt, library read or live reply. A save can produce a new revision while the destination loads. Further edits, invalid dimensions or the loss of a confirmed live copy can invalidate the earlier decision. Closing the editor cancels an unanswered prompt.
 
+The [cue list](../src/features/scenes/cue-list.ts) resolves playlist entries and linked session beats for both Scenes and Now playing. The [queue store](../src/stores/scene-queue-store.ts) tracks the private selection separately from the confirmed occurrence on each display. Track a repeated scene by playlist, cue and scene ID together.
+
 When a [library read](../src/features/scenes/library/use-scene-library.ts) has established a media catalog, a layout-only save can reuse it. A clip edit can leave thumbnails unchanged while still requiring a full catalog scan. Keep the two change hints separate. A missing hint, focus change, manual refresh or reconnect triggers a full read. A layout refresh racing a media update must include the media update.
+
+### Visual cues and sound effects
+
+The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a preset, a control or a built-in sound.
 
 ### Taking a scene live
 
@@ -32,6 +38,8 @@ The GM selects one or more displays. The host prepares the public scene from its
 Private audition and TV playback have different device lifecycles. They should use the same timing rules for the same authored track. The host owns the shared start time, delays and channel membership. Keep Web Audio nodes, timers and decoder state local to the player that created them.
 
 The [GM controller](../src/features/table/screen-controller.ts) gives each workspace one [screen session](../src/features/table/screen-session.ts). It shares the selected destination, host status and command generation across [live edits](../src/features/table/screen-live.ts), [copy recovery](../src/features/table/screen-copies.ts) and [playback controls](../src/features/table/screen-playback.ts). Use the same session to reject stale replies when switching screens. The [presentation components](../src/features/scenes/presentation) render those controls in the editor.
+
+[Now playing](../src/features/table/use-show-cue.ts) follows the selected presentation. The [presentation command](../src/features/table/present-cue.ts) rechecks the saved cue and intended screens before dispatch. The host’s presentation ID groups TVs that share a picture, including those with no local channels. Only receivers with playback participate in the mixer.
 
 The [Rust profile definitions](../src-tauri/src/storage/scenes/clips/avc.rs) and [browser profile definitions](../src-tauri/web/video-profiles.js) use the same [codec fixtures](../tests/video-profiles.json). A group command checks a stream once per path, cut and revision. Each owner is still checked separately. Independent operations never reuse a prior validation result.
 

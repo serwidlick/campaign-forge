@@ -2,6 +2,7 @@ use super::*;
 mod encounter_save;
 mod fog;
 mod performance;
+mod visuals;
 use base64::prelude::*;
 use uuid::Uuid;
 
@@ -584,8 +585,10 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
         BASE64_STANDARD.encode(response.bytes().await.unwrap()),
         approved
     );
-    let edit = || command(s, json!({"action":"editLive","target":1}));
+    let edit = || command(s, json!({"action":"editLive","includeFrame":true}));
+    let preview = || command(s, json!({"action":"readLive","includeFrame":true}));
     assert!(edit().await.is_err());
+    assert!(preview().await.is_err());
     assert!(
         command(s, json!({"action":"readLive","target":1}))
             .await
@@ -600,13 +603,24 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
     let b2 = read(b2).await;
     assert_eq!((a2, b2), (a.clone(), b.clone()));
     let ready = edit().await.unwrap();
+    assert!(ready.get("liveFrame").is_none());
     assert_eq!(ready["liveEligibility"], "ready");
     assert_eq!(ready["lastPaint"]["revision"], a["revision"]);
     let recovered = command(s, json!({"action":"readLive","target":1}))
         .await
         .unwrap();
     assert!(recovered.get("liveProof").is_none());
+    assert!(recovered.get("liveFrame").is_none());
     assert_eq!(recovered["live"], ready["live"]);
+    // Reading the exact confirmed paint must not acquire a render slot.
+    {
+        let state = table.app.state::<AppState>();
+        let _busy = state.scene_renders.try_acquire_many(2).unwrap();
+        let snapshot = preview().await.unwrap();
+        assert_eq!(snapshot["liveFrame"], json!({"data":approved}));
+        assert_eq!(snapshot["live"], ready["live"]);
+        assert!(snapshot.get("liveProof").is_none());
+    }
     let mut live = ready["live"].clone();
     assert_eq!(live["notes"], scene["notes"]);
     live["items"][0]["text"] = json!("Meet at dusk");

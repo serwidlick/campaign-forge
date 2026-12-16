@@ -34,8 +34,12 @@ pub(super) fn media_tool(name: &str, setting: &str, missing: &str) -> Result<Com
 pub(crate) struct Preview {
     pub mime: &'static str,
     pub size: u64,
-    file: File,
-    index: Option<std::sync::Arc<fragments::PreviewIndex>>,
+    source: PreviewSource,
+}
+
+enum PreviewSource {
+    Campaign(File, Option<std::sync::Arc<fragments::PreviewIndex>>),
+    BuiltIn(&'static [u8]),
 }
 
 impl Preview {
@@ -46,8 +50,14 @@ impl Preview {
             return Err("Invalid media range.".into());
         }
         let len = (end.min(self.size - 1) - start + 1).min(CHUNK as u64);
+        let (file, index) = match &mut self.source {
+            PreviewSource::Campaign(file, index) => (file, index),
+            PreviewSource::BuiltIn(bytes) => {
+                return Ok(bytes[start as usize..(start + len) as usize].to_vec());
+            }
+        };
         let mut data = vec![0; len as usize];
-        if let Some(index) = &self.index {
+        if let Some(index) = index {
             // Translate both ends of the virtual range. The disk bytes on
             // either side of the inserted sidx are contiguous in the file.
             let skipped = |pos: u64| {
@@ -59,14 +69,12 @@ impl Preview {
             let before = index.offset.saturating_sub(start).min(len) as usize;
             let after = before + (right - left) as usize;
             data[before..after].copy_from_slice(&index.bytes[left as usize..right as usize]);
-            self.file
-                .seek(SeekFrom::Start(start - left))
-                .map_err(error)?;
-            self.file.read_exact(&mut data[..before]).map_err(error)?;
-            self.file.read_exact(&mut data[after..]).map_err(error)?;
+            file.seek(SeekFrom::Start(start - left)).map_err(error)?;
+            file.read_exact(&mut data[..before]).map_err(error)?;
+            file.read_exact(&mut data[after..]).map_err(error)?;
         } else {
-            self.file.seek(SeekFrom::Start(start)).map_err(error)?;
-            self.file.read_exact(&mut data).map_err(error)?;
+            file.seek(SeekFrom::Start(start)).map_err(error)?;
+            file.read_exact(&mut data).map_err(error)?;
         }
         Ok(data)
     }
@@ -76,7 +84,6 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
     let (campaign_id, rest) = key.split_once('.').ok_or(CONFLICT)?;
     let (id, expected) = rest.split_once('.').ok_or(CONFLICT)?;
     let root = campaign(state, campaign_id)?;
-    let item = media::original(&root, id)?;
     if let Some((cut_id, rest)) = expected.split_once('.') {
         let (revision, kind) = rest.split_once('.').ok_or(CONFLICT)?;
         let video = match kind {
@@ -84,6 +91,17 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
             "video" => true,
             _ => return Err(CONFLICT.into()),
         };
+        if let Some(sound) = builtin::resolve(id, cut_id, video)? {
+            if revision != sound.revision {
+                return Err(CONFLICT.into());
+            }
+            return Ok(Preview {
+                source: PreviewSource::BuiltIn(sound.audio),
+                size: sound.audio.len() as u64,
+                mime: "audio/mp4",
+            });
+        }
+        let item = media::original(&root, id)?;
         let data = prepared::load(state, &root, &item, cut_id, prepared::Mode::Deliver)?;
         let spec = &data.record.spec;
         let output = if video { &spec.video } else { &spec.audio }
@@ -105,12 +123,12 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
             return Err(CONFLICT.into());
         }
         return Ok(Preview {
-            file,
+            source: PreviewSource::Campaign(file, Some(index)),
             size,
-            index: Some(index),
             mime: if video { "video/mp4" } else { "audio/mp4" },
         });
     }
+    let item = media::original(&root, id)?;
     let current = stamp(&item.path)?;
     let info = metadata(&item)?;
     if revision(&item, current) != expected || source_status(state, &item, current)? != "ready" {
@@ -130,10 +148,9 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
         return Err(CONFLICT.into());
     }
     Ok(Preview {
-        file,
+        source: PreviewSource::Campaign(file, None),
         mime,
         size: info.size,
-        index: None,
     })
 }
 
@@ -267,6 +284,22 @@ fn duplicate(
 enum Input<'a> {
     Local { relink_id: Option<&'a str> },
     Download,
+}
+
+// Check the whole selection before staging the first file. Leave unreadable
+// paths to the normal per-file error handling so the other imports still run.
+pub(crate) fn import_size(
+    state: &AppState,
+    campaign_id: &str,
+    paths: &[String],
+) -> Result<u64, String> {
+    campaign(state, campaign_id)?;
+    Ok(paths
+        .iter()
+        .map(Path::new)
+        .filter(|path| path.is_absolute() && real_path(path, false).unwrap_or(false))
+        .filter_map(|path| fs::metadata(path).ok())
+        .fold(0u64, |total, file| total.saturating_add(file.len())))
 }
 
 pub(crate) fn import(

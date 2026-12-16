@@ -19,13 +19,18 @@ import { errorMessage } from "@/lib/tauri";
 import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
 import {
+  hasSceneMedia,
   hasSceneOutput,
   visibleVideos,
   type Library,
   type Scene,
 } from "./model";
 import { MediaDestinations, RoutingSummary } from "./MediaDestinations";
-import { auditionScene, singleScreenRoute } from "./playback-routing";
+import {
+  auditionScene,
+  defaultRoute,
+  singleScreenRoute,
+} from "./playback-routing";
 import { Audition } from "./MediaPreview";
 import { PreviewFrames } from "./presentation/PreviewFrames";
 import {
@@ -42,7 +47,9 @@ import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
 import { useLiveFrames } from "./use-live-frames";
 import { useScenePreview } from "./use-scene-preview";
 import { destinationKey, displayRows, type DisplayRow } from "./display-status";
-import type { CuePreview } from "./use-run-session";
+import type { CuePreview } from "./use-scene-queue";
+import { recordShownCue } from "@/stores/scene-queue-store";
+import type { QueueEntry } from "./cue-list";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
 import { LiveCopies } from "./LiveCopies";
@@ -52,6 +59,7 @@ const changedPicture =
   "The live picture changed. Reopen its live copy or save this version as a new scene before replacing it.";
 
 type Props = LiveDraft & {
+  cue?: QueueEntry;
   cuePreview?: CuePreview;
   clearCuePreview: () => void;
   moving: boolean;
@@ -74,6 +82,7 @@ export function SceneOutput(props: Props) {
 }
 
 function Output({
+  cue,
   cuePreview,
   clearCuePreview,
   moving,
@@ -113,13 +122,14 @@ function Output({
   });
   const {
     status,
-    liveEdit,
     busy,
     uncertain,
     error,
     checkPreviousScreen,
     previousTargets,
   } = state;
+  const liveEdit =
+    state.liveEdit?.destination === undefined ? state.liveEdit : null;
   const [opening, setOpening] = useState(false);
   const [routingFor, setRoutingFor] = useState<{
     scene: Scene;
@@ -163,7 +173,7 @@ function Output({
       routingFor.scene !== scene)
   )
     setRoutingFor(undefined);
-  const media = !!scene.tracks?.some((t) => !t.video?.hidden);
+  const media = hasSceneMedia(scene);
   const routing = approved?.source.scene ? approved.source.routing : undefined;
   const audition = useMemo(
     () => auditionScene(scene, routing),
@@ -217,11 +227,7 @@ function Output({
         setRoutingFor({
           scene,
           audience,
-          initial: previous ?? {
-            poster: false,
-            audioTarget: 0,
-            tracks: {},
-          },
+          initial: previous ?? defaultRoute(),
         });
       return;
     }
@@ -265,6 +271,12 @@ function Output({
         route: routing,
         videoIds: visibleVideos(scene).map((v) => v.id),
       });
+    if (next && !pages && cue?.cue.sceneId === scene.id && !cue.missing)
+      recordShownCue(
+        cue,
+        targets.map((t) => t.target),
+        next,
+      );
     presented(next, !!pages);
   }
 
@@ -285,7 +297,7 @@ function Output({
       setLiveError(
         !hasSceneOutput(scene)
           ? "This cue has no visible layers or audio to preview."
-          : "Cue staged. Check the selected screens and choose Preview when ready.",
+          : "Cue opened privately. Check the selected screens and choose Preview when ready.",
       );
       return;
     }
@@ -510,6 +522,7 @@ function Output({
               ) : (
                 frame.data && (
                   <PreviewFrames
+                    live={!!liveEdit}
                     scene={scene}
                     library={library}
                     data={frame.data}

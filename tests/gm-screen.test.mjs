@@ -55,6 +55,17 @@ test("screen and phone QR share the selected host, including HTTPS and non-stand
   );
 });
 
+const capabilities = {
+  sceneVersion: 7,
+  visualCuesV1: true,
+  visualCuesV2: true,
+  visualCuesV3: true,
+  mapAnnotationsV1: true,
+  multiVideo: true,
+  audioPlaylist: true,
+  audioGroups: true,
+};
+
 test("native host and remote GM route the same screen input to the host", async (t) => {
   const invoke = t.mock.fn(async () => connected);
   globalThis.window = { __TAURI_INTERNALS__: { invoke } };
@@ -76,19 +87,18 @@ test("native host and remote GM route the same screen input to the host", async 
     revision: 4,
   };
   await native.table.screen(live);
-  const capabilities = {
-    sceneVersion: 4,
-    mapAnnotationsV1: true,
-    multiVideo: true,
-    audioPlaylist: true,
-    audioGroups: true,
-  };
   assert.deepEqual(
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
       ["scene_command", { input: { ...list, ...capabilities } }],
-      ["table_screen", { input }],
-      ["table_gm_call", { command: "table_screen", args: { input } }],
+      ["table_screen", { input: { ...input, ...capabilities } }],
+      [
+        "table_gm_call",
+        {
+          command: "table_screen",
+          args: { input: { ...input, ...capabilities } },
+        },
+      ],
       [
         "table_gm_call",
         {
@@ -120,7 +130,7 @@ test("the GM browser uses the existing GM endpoint", async (t) => {
   assert.equal(init.method, "POST");
   assert.deepEqual(JSON.parse(init.body), {
     command: "table_screen",
-    args: { input },
+    args: { input: { ...input, ...capabilities } },
   });
 });
 

@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) struct Displays {
+    pub(super) visual_requests: visual::Recent,
     pub(super) slots: [Session; MAX_SCREENS],
     pub(super) stopped: bool,
     pub(super) layouts_checked_at: u64,
@@ -15,6 +16,7 @@ pub(super) struct Displays {
 impl Displays {
     pub(super) fn new(now: Instant) -> Self {
         Self {
+            visual_requests: Default::default(),
             slots: std::array::from_fn(|_| Session::new(now)),
             stopped: false,
             layouts_checked_at: 0,
@@ -58,6 +60,7 @@ impl Displays {
 
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
+            visual: Default::default(),
             playback: Default::default(),
             // Report each receiver separately, including older browsers.
             sound_test: None,
@@ -140,6 +143,7 @@ impl Displays {
             (slot.summary(target), slot.phrase.clone())
         };
         Status {
+            now_ms: playback::clock(),
             group_revision: self.group_revision(),
             epoch: epoch.to_owned(),
             current,
@@ -148,6 +152,7 @@ impl Displays {
             phrase,
             preview: None,
             live: None,
+            live_frame: None,
             live_proof: None,
             cancelled_revision: None,
         }

@@ -60,6 +60,18 @@ impl Campaign {
 }
 
 #[test]
+fn local_selection_size_is_read_before_staging_and_ignores_missing_files() {
+    let c = Campaign::new();
+    let paths = ["one.mp4", "missing.mp3", "two.wav"]
+        .map(|name| c.dir.path().join(name).to_str().unwrap().to_owned());
+    fs::write(&paths[0], b"one").unwrap();
+    fs::write(&paths[2], b"second").unwrap();
+    assert_eq!(import_size(&c.state, &c.campaign_id, &paths).unwrap(), 9);
+    assert!(import_size(&c.state, "other", &paths).is_err());
+    assert!(!c.root.join(ORIGINALS).exists());
+}
+
+#[test]
 fn converted_output_moves_once_and_cancellation_removes_staging() {
     let c = Campaign::new();
     let output = c.dir.path().join("converted.mp3");
@@ -180,7 +192,7 @@ fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
         import { createClient, download } from "HELPER";
         import { readFileSync } from "node:fs";
         const data = readFileSync(new URL("tone.m4a", import.meta.url));
-        const [id, mode, quality, limit] = process.argv.slice(2);
+        const [id, mode, quality, warnBytes, confirmed] = process.argv.slice(2);
         const client = await createClient(async () => new Response(data, {
             headers: { "content-length": String(data.length), "content-type": "audio/mp4" }
         }));
@@ -190,7 +202,7 @@ fn youtube_offline_import_is_private_cancellable_and_reuses_duplicates() {
             formats:[{client:"tv", container:"mp4", hasAudio:true, hasVideo:false, itag:140,
                 contentLength:data.length, url:"https://example.invalid/audio"}],
         });
-        process.exitCode = await download(client,id,mode,Number(quality),Number(limit),process.stdout);
+        process.exitCode = await download(client,id,mode,Number(quality),Number(warnBytes),process.stdout,Number(confirmed));
     "#.replace("HELPER",source.as_str())).unwrap();
     // Match Tauri resource_dir(), including the Windows verbatim path prefix.
     let script = script.canonicalize().unwrap();

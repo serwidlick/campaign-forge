@@ -43,8 +43,8 @@ import {
 import { addsDetails } from "./map-details";
 import { emptySlot, placeLayer } from "./placement";
 import { PlaylistEditor } from "./PlaylistEditor";
-import { RunBar, RunQueue } from "./RunSession";
-import { useRunSession } from "./use-run-session";
+import { SceneQueue, BrowserSwitch } from "./SceneQueue";
+import { useSceneQueue } from "./use-scene-queue";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
@@ -75,6 +75,7 @@ import { choice, field } from "./scene-style";
 import { SceneScreens } from "./screen-context";
 import { useScenes } from "./use-scenes";
 import { useSceneMap } from "./use-scene-map";
+import { useVisualCues } from "./use-visual-cues";
 
 type Modal =
   | "variant"
@@ -89,7 +90,7 @@ type Modal =
   | { replace: SceneTrack }
   | { audio: true; initialClip?: string }
   | { pageId: string };
-const tabs = ["Library", "Prepare", "Inspector"] as const;
+type CompactPanel = "Browse" | "Scene" | "Inspector";
 const mode =
   "rounded-[5px] px-2.5 py-[3px] text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-pressed:bg-ink-800 aria-pressed:text-ink-100";
 const noScreen = () => () => {};
@@ -140,7 +141,7 @@ export function ScenesPanel({
       const state = controller?.state.getState();
       return state?.busy === "select"
         ? "switching"
-        : state?.liveEdit
+        : state?.liveEdit && state.liveEdit.destination === undefined
           ? "live"
           : "idle";
     },
@@ -180,17 +181,18 @@ export function ScenesPanel({
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
+  const visual = useVisualCues(editor, broadcasting, sources);
   const properties = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (properties.current) properties.current.scrollTop = 0;
-  }, [selected]);
+  }, [selected, visual.editing]);
   const mediaEnabled = canManageMedia() && (library.sceneVersion ?? 1) >= 3;
   const trackEditing = mediaEnabled && !broadcasting && !offline;
   const videos = videoTracks(scene);
   const selectedVideo = videos.find((t) => t.id === selected);
   const canAddTrack = trackEditing && (scene.tracks?.length ?? 0) < maxTracks;
   const canAddVideo = canAddTrack && (!videos.length || library.multiVideo);
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Prepare");
+  const [tab, setTab] = useState<CompactPanel>("Scene");
   const [interacting, setInteracting] = useState(false);
   const [moving, setMoving] = useState(false);
   const [snap, setSnap] = useState(true);
@@ -220,24 +222,28 @@ export function ScenesPanel({
     !editor.saved;
 
   function changeWorkspace(sound: boolean) {
+    // On a compact screen Scene also expands the canvas from Inspector.
+    // Keep focus placement and private trials active across that transition.
+    if (sound) visual.close();
     editor.endBurst();
     setMixing(sound);
-    setTab("Prepare");
+    setTab("Scene");
   }
 
   function resetView() {
+    visual.close();
     setZoom(1);
     clearGroup();
     setInteracting(false);
-    setTab("Prepare");
+    setTab("Scene");
   }
 
-  const run = useRunSession(editor, screenMode === "switching", () => {
+  const browser = useSceneQueue(editor, screenMode === "switching", () => {
     setMixing(false);
     resetView();
   });
   function editPlaylist(fresh: boolean) {
-    run.stop();
+    browser.stop();
     editor.setError("");
     setModal(fresh ? "newPlaylist" : "playlist");
   }
@@ -245,6 +251,7 @@ export function ScenesPanel({
   async function open(nextScene: Scene, mode: "saved" | "new" = "saved") {
     setModal(undefined);
     if (await editor.navigate(nextScene, mode)) {
+      browser.openLibrary();
       if (mode === "new") setMixing(false);
       resetView();
     }
@@ -298,13 +305,14 @@ export function ScenesPanel({
     sources,
     (item) => {
       update(item);
-      setTab("Prepare");
+      setTab("Scene");
     },
     (pageId) => setModal({ pageId }),
     offline,
   );
 
   function changeMode(next: boolean) {
+    visual.close();
     clearGroup();
     navigation.select();
     if (next && !maps.some((item) => item.id === selected))
@@ -333,13 +341,14 @@ export function ScenesPanel({
       return;
     }
     void checkSource(result.item, () => {
+      visual.close();
       patch({ items: result.items });
       setInteracting(false);
       setSelected(result.item.id);
       setModal(undefined);
       editor.setError("");
       setMixing(false);
-      setTab(kind === "text" ? "Inspector" : "Prepare");
+      setTab(kind === "text" ? "Inspector" : "Scene");
     });
   }
 
@@ -381,11 +390,7 @@ export function ScenesPanel({
       }
     : undefined;
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
-  function chooseTrack(
-    track: SceneTrack,
-    groupId?: string,
-    place?: AudioTrackTarget,
-  ) {
+  function chooseTrack(track: SceneTrack, place?: AudioTrackTarget) {
     if (!trackEditing || pending || editor.loading) return;
     // Audio goes into the groups the Audio tab shows. Videos are layers.
     const target = track.video ? editor : audioEditor;
@@ -397,9 +402,14 @@ export function ScenesPanel({
       if (!canAddTrack || (track.video && !canAddVideo)) return;
       let change: Partial<Scene>;
       if (!track.video && mix.audioGroups?.length) {
-        if (!groupId || !mix.audioGroups.some((group) => group.id === groupId))
+        change = addToGroup(mix, track, place?.groupId);
+        if (!change.tracks) {
+          if (!place && track.kind === "ambience")
+            editor.setError(
+              "The group limit is reached. Drag the sound into a group or change one to Together.",
+            );
           return;
-        change = addToGroup(mix, track, groupId);
+        }
       } else change = appendTrack(mix, track);
       // A dragged recording lands where it was dropped, in one undo step.
       if (place?.anchorId)
@@ -411,6 +421,7 @@ export function ScenesPanel({
     }
     setModal(undefined);
     if (track.video) {
+      visual.close();
       setSelected(track.id);
       setInteracting(false);
       setMixing(false);
@@ -457,8 +468,8 @@ export function ScenesPanel({
     </button>
   );
   const canArrange = scene.items.length > 0 || !!scene.tracks?.length;
-  const sceneActions = !run.running && !!scene.id && !editor.conflict;
-  const playOrder = editor.index >= 0;
+  const sceneActions = !!scene.id && !editor.conflict;
+  const playOrder = editor.index >= 0 && !(browser.inQueue && browser.active);
   const options = (
     <>
       {canArrange && (
@@ -500,10 +511,10 @@ export function ScenesPanel({
           </MenuItem>
         </>
       )}
-      {!run.running && next && (
+      {!browser.inQueue && next && (
         <MenuItem onClick={() => void open(next)}>
           <ArrowRight size={14} aria-hidden />
-          <span className="min-w-0 truncate">Next scene · {next.name}</span>
+          <span className="min-w-0 truncate">Open next · {next.name}</span>
         </MenuItem>
       )}
       {sceneActions && (
@@ -530,60 +541,51 @@ export function ScenesPanel({
       <SceneHeader
         editor={editor}
         live={broadcasting}
-        running={run.running}
         compact={compact}
         workspace={workspace}
         canSave={canSave}
         options={options}
       />
-      {run.running && <RunBar run={run} edit={editPlaylist} rows={liveRows} />}
-      <div className="flex flex-wrap justify-center gap-1 border-b border-ink-800 py-1 @max-[23rem]:gap-0 @max-[23rem]:[&_button]:px-1 @min-[56rem]:hidden">
-        {tabs.map((name) =>
-          workspace && name === "Prepare" ? (
-            <WorkspaceTabs key={name} workspace={workspace} mobile />
-          ) : audio && name === "Inspector" ? (
-            <button
-              key={name}
-              type="button"
-              className={choice}
-              disabled={!editor.track || tab === "Library"}
-              onClick={() => {
-                flushSync(() => setTrackSettings(true));
-                trackInspector.current?.scrollIntoView({ block: "start" });
-              }}
-            >
-              Inspector
-            </button>
-          ) : (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={tab === name}
-              className={choice}
-              onClick={() => {
-                if (name === "Library")
-                  window.dispatchEvent(new Event("scene-audition"));
-                setTab(tab === name && name === "Inspector" ? "Prepare" : name);
-              }}
-            >
-              {run.running && name === "Library"
-                ? "Queue"
-                : run.running && name === "Prepare"
-                  ? "Stage"
-                  : name}
-            </button>
-          ),
-        )}
-        {!run.running && (
+      <div className="flex flex-wrap items-center justify-center gap-1 border-b border-ink-800 py-1 @max-[23rem]:gap-0 @max-[23rem]:[&_button]:px-1 @min-[56rem]:hidden">
+        <BrowserSwitch
+          active={tab === "Browse" ? browser.inQueue : undefined}
+          disabled={browser.loading}
+          choose={(queue) => {
+            window.dispatchEvent(new Event("scene-audition"));
+            browser.setInQueue(queue);
+            setTab("Browse");
+          }}
+        />
+        {workspace ? (
+          <WorkspaceTabs
+            workspace={workspace}
+            mobile
+            obscured={tab !== "Scene"}
+          />
+        ) : (
           <button
             type="button"
             className={choice}
-            disabled={editor.loading}
-            onClick={() => run.mode(true)}
+            aria-pressed={tab === "Scene"}
+            onClick={() => setTab("Scene")}
           >
-            Run session
+            Scene
           </button>
         )}
+        <button
+          type="button"
+          className={choice}
+          aria-pressed={audio ? undefined : tab === "Inspector"}
+          disabled={audio && (!editor.track || tab === "Browse")}
+          onClick={() => {
+            if (audio) {
+              flushSync(() => setTrackSettings(true));
+              trackInspector.current?.scrollIntoView({ block: "start" });
+            } else setTab(tab === "Inspector" ? "Scene" : "Inspector");
+          }}
+        >
+          Inspector
+        </button>
       </div>
       {offline && (
         <div
@@ -637,13 +639,20 @@ export function ScenesPanel({
       >
         <aside
           className={
-            (tab === "Library" ? "block" : "hidden") +
-            " w-full min-w-0 shrink-0 border-r border-ink-800 @min-[56rem]:block @min-[56rem]:w-[168px] @min-[70rem]:w-52"
+            (tab === "Browse" ? "flex" : "hidden") +
+            " min-h-0 w-full min-w-0 flex-col border-r border-ink-800 @max-[56rem]:flex-1 @min-[56rem]:flex @min-[56rem]:w-[168px] @min-[56rem]:shrink-0 @min-[70rem]:w-52"
           }
         >
-          {run.running ? (
-            <RunQueue
-              run={run}
+          <div className="hidden shrink-0 px-2 pt-2 @min-[56rem]:block">
+            <BrowserSwitch
+              active={browser.inQueue}
+              disabled={browser.loading}
+              choose={browser.setInQueue}
+            />
+          </div>
+          {browser.inQueue ? (
+            <SceneQueue
+              browser={browser}
               live={broadcasting}
               edit={editPlaylist}
               media={mediaEnabled ? () => setModal("pictures") : undefined}
@@ -653,7 +662,6 @@ export function ScenesPanel({
             />
           ) : (
             <SceneLibrary
-              run={() => run.mode(true)}
               editor={editor}
               sources={sources}
               live={liveRows}
@@ -671,7 +679,7 @@ export function ScenesPanel({
           role={workspace ? "tabpanel" : undefined}
           aria-label={workspace ? (audio ? "Audio" : "Scene") : undefined}
           className={
-            (tab === "Library" ? "hidden" : "flex") +
+            (tab === "Browse" ? "hidden" : "flex") +
             " min-h-0 min-w-0 flex-1 flex-col @min-[56rem]:flex @min-[56rem]:flex-row"
           }
         >
@@ -811,7 +819,9 @@ export function ScenesPanel({
                     marks={
                       controller && broadcasting ? (
                         <MarkSurface controller={controller} />
-                      ) : null
+                      ) : (
+                        visual.canvas
+                      )
                     }
                     notes={notesToggle}
                     group={group}
@@ -821,11 +831,15 @@ export function ScenesPanel({
                     zoom={zoom}
                     compact={compact}
                     selected={selected}
-                    select={setSelected}
+                    select={(id) => {
+                      visual.close();
+                      setSelected(id);
+                    }}
                     update={update}
                     add={() => pick()}
                     swap={pick}
                     editingText={(item) => {
+                      visual.close();
                       setSelected(item.id);
                       setTab("Inspector");
                       requestAnimationFrame(() => {
@@ -874,6 +888,7 @@ export function ScenesPanel({
                   sources={sources}
                   selected={selected}
                   select={(id) => {
+                    visual.close();
                     if (videos.some((track) => track.id === id))
                       setInteracting(false);
                     setSelected(id);
@@ -903,7 +918,9 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {!mediaEnabled &&
+                  {visual.inspector}
+                  {!visual.editing &&
+                    !mediaEnabled &&
                     !broadcasting &&
                     (library.sceneVersion ?? 1) >= 3 && (
                       <div className="mx-3.5 space-y-1 text-xs">
@@ -916,40 +933,42 @@ export function ScenesPanel({
                         <SaveMix editor={editor} open={(s) => void open(s)} />
                       </div>
                     )}
-                  <Inspector
-                    canvas={scene.canvas}
-                    offline={offline || pending || editor.loading}
-                    live={broadcasting}
-                    separateDetails={library.mapAnnotationsV1 === true}
-                    checkingMap={checkingMap}
-                    cancelCheck={cancelCheck}
-                    camera={(item) =>
-                      (library.sceneVersion ?? 1) >= 2 && !offline ? (
-                        <CameraBookmarks
-                          key={item.id + item.sourceId}
-                          editor={editor}
-                          item={item}
-                          live={broadcasting}
-                          update={update}
-                        />
-                      ) : null
-                    }
-                    modern={(library.sceneVersion ?? 1) >= 2}
-                    items={scene.items}
-                    navigation={navigation}
-                    interacting={explore}
-                    selected={selected}
-                    hasVideo={!!selectedVideo}
-                    select={setSelected}
-                    sources={sources}
-                    update={update}
-                    replace={pick}
-                    invalid={editor.setInvalid}
-                    inputRef={textInput}
-                    endBurst={editor.endBurst}
-                    arrange={(items) => patch({ items })}
-                  />
-                  {mediaEnabled && selectedVideo && (
+                  {!visual.editing && (
+                    <Inspector
+                      canvas={scene.canvas}
+                      offline={offline || pending || editor.loading}
+                      live={broadcasting}
+                      separateDetails={library.mapAnnotationsV1 === true}
+                      checkingMap={checkingMap}
+                      cancelCheck={cancelCheck}
+                      camera={(item) =>
+                        (library.sceneVersion ?? 1) >= 2 && !offline ? (
+                          <CameraBookmarks
+                            key={item.id + item.sourceId}
+                            editor={editor}
+                            item={item}
+                            live={broadcasting}
+                            update={update}
+                          />
+                        ) : null
+                      }
+                      modern={(library.sceneVersion ?? 1) >= 2}
+                      items={scene.items}
+                      navigation={navigation}
+                      interacting={explore}
+                      selected={selected}
+                      hasVideo={!!selectedVideo}
+                      select={setSelected}
+                      sources={sources}
+                      update={update}
+                      replace={pick}
+                      invalid={editor.setInvalid}
+                      inputRef={textInput}
+                      endBurst={editor.endBurst}
+                      arrange={(items) => patch({ items })}
+                    />
+                  )}
+                  {!visual.editing && mediaEnabled && selectedVideo && (
                     <TrackInspector
                       key={selectedVideo.id}
                       editor={editor}
@@ -973,12 +992,15 @@ export function ScenesPanel({
         </div>
       </div>
       <SceneOutput
-        cuePreview={run.preview}
-        clearCuePreview={run.clearPreview}
+        cue={browser.current}
+        cuePreview={browser.preview}
+        clearCuePreview={browser.clearPreview}
         moving={moving}
         scene={scene}
         compact={compact}
-        blocked={run.blocked || run.loading || pending || editor.invalid}
+        blocked={
+          browser.blocked || browser.loading || pending || editor.invalid
+        }
         pageSource={pagedSource(scene, sources)}
         library={library}
         liveBase={editor.live}
@@ -987,7 +1009,7 @@ export function ScenesPanel({
         liveOnly={editor.liveOnly}
         onEditLive={() =>
           editor.prepareLive((incoming) => {
-            run.openLive(incoming);
+            browser.openLive(incoming);
             setMixing(false);
             resetView();
           })
@@ -1008,10 +1030,10 @@ export function ScenesPanel({
       {(modal === "playlist" || modal === "newPlaylist") && (
         <PlaylistEditor
           editor={editor}
-          playlist={modal === "playlist" ? run.playlist : undefined}
+          playlist={modal === "playlist" ? browser.playlist : undefined}
           close={() => setModal(undefined)}
           done={(id) => {
-            run.select(id);
+            browser.select(id);
             setModal(undefined);
           }}
         />
@@ -1059,7 +1081,9 @@ export function ScenesPanel({
                 // The same rule as clicking a recording in Add tracks.
                 choose: (take) => {
                   const group = lastAudioGroup(audioEditor.scene);
-                  chooseTrack(newAudioTrack(take, group), group?.id);
+                  chooseTrack(newAudioTrack(take, group), {
+                    groupId: group?.id,
+                  });
                 },
               }
             : undefined,

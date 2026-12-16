@@ -3,13 +3,16 @@ import type { ScreenRequest, ScreenSource, ScreenStatus } from "@/lib/types";
 import { createLiveCopies } from "./screen-copies";
 import { createLiveEditing } from "./screen-live";
 import { createPlaybackControls } from "./screen-playback";
+import { createVisualControls, sampleHostClock } from "./screen-visuals";
 import {
   CommandTimeout,
   createScreenSession,
   watchdog,
   type Command,
+  type ShowScope,
 } from "./screen-session";
 import {
+  commandStatus,
   lastLiveCopies,
   sameDisplays,
   sameRevision,
@@ -52,21 +55,27 @@ type Intent =
 /** One controller per GM workspace. A user action supersedes older reads.
  * Blank can also interrupt a save, preview or presentation already in flight. */
 export function createScreenController(
-  send: (input: ScreenRequest) => Promise<ScreenStatus>,
+  request: (input: ScreenRequest) => Promise<ScreenStatus>,
   flush: () => Promise<boolean>,
 ) {
+  const { send, deadline, hostNow } = sampleHostClock(request);
   const session = createScreenSession(send, invalidate, (status) =>
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const { recoverable, live, preserve } = createLiveCopies(session, invalidate);
+  const { recoverable, live, readPicture, preserve } = createLiveCopies(
+    session,
+    invalidate,
+  );
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
+  let presentingTo: number | undefined;
 
   function invalidate() {
     session.advance();
     session.replaceOnClear(false);
     previewing = undefined;
+    presentingTo = undefined;
     editing.reset();
   }
 
@@ -105,10 +114,14 @@ export function createScreenController(
     state.setState({ preview: null });
   }
 
-  async function run(seen: ScreenStatus, intent: Intent) {
+  async function run(seen: ScreenStatus, intent: Intent, scope?: ShowScope) {
     const { status, preview, busy, uncertain } = state.getState();
     if (!status || !sameRevision(seen, status)) return;
     const { action } = intent;
+    if (scope && action !== "preview" && action !== "show") return;
+    const addressed = commandStatus(seen, scope?.target);
+    const current = commandStatus(status, scope?.target);
+    if (!addressed || !current || !sameRevision(addressed, current)) return;
     if (
       seen.target === 0 &&
       !["preview", "show", "blank", "testSound"].includes(action)
@@ -116,16 +129,17 @@ export function createScreenController(
       return;
     if (action !== "blank" && (busy || uncertain)) return;
     if (action === "testSound" && !soundTestSelection(status)?.canStart) return;
-    if (action === "show" && !preview) return;
+    if (action === "show" && (!preview || preview.scope !== scope)) return;
     invalidate();
     const ticket = session.generation;
     let timer = watchdog();
     const version = {
-      epoch: seen.epoch,
-      revision: seen.revision,
-      ...(seen.target !== undefined && { target: seen.target }),
+      epoch: addressed.epoch,
+      revision: addressed.revision,
+      ...(addressed.target !== undefined && { target: addressed.target }),
     };
     if (action === "preview") previewing = intent.source;
+    presentingTo = scope?.target;
     session.replaceOnClear(action === "disconnect" && !!intent.replace);
     state.setState({ busy: action, error: null, preview: null });
     try {
@@ -135,6 +149,10 @@ export function createScreenController(
           throw new Error("Save your edits or resolve any conflicts first.");
         }
         if (ticket !== session.generation) return;
+        if (scope && !scope.valid())
+          throw new Error(
+            "The scene or its screens changed. Choose Show again.",
+          );
         // A slow save must not consume the time allowed for the host command.
         timer.stop();
         timer = watchdog();
@@ -161,26 +179,36 @@ export function createScreenController(
       }
       const { preview: output, ...next } = await timer.wait(send(command));
       if (ticket !== session.generation) return;
-      previewing = undefined;
-      if (!sameTarget(next, seen) || next.revision < seen.revision) {
+      if (!sameTarget(next, addressed) || next.revision < addressed.revision) {
         throw new Error("The screen changed. Check its status and try again.");
       }
-      session.confirmed();
+      session.confirmed(addressed.target);
       if (
         action === "preview" &&
-        (!output || !sameRevision(seen, next) || !sameDisplays(seen, next))
+        (!output ||
+          !sameRevision(addressed, next) ||
+          !sameDisplays(addressed, next))
       ) {
         throw new Error("The screen changed. Preview again before showing.");
       }
+      const selected = await session.forSelection(
+        next,
+        seen.target,
+        timer,
+        action,
+      );
+      if (ticket !== session.generation) return;
+      previewing = undefined;
       state.setState({
-        ...screenSnapshot(state.getState(), next),
+        ...screenSnapshot(state.getState(), selected),
         busy: null,
-        uncertain: false,
+        uncertain: session.pending,
         preview:
           action === "preview" && output
-            ? { ...output, source: intent.source }
+            ? { ...output, source: intent.source, ...(scope && { scope }) }
             : null,
       });
+      if (session.pending) await poll();
       return next;
     } catch (err) {
       if (ticket !== session.generation) return;
@@ -193,21 +221,27 @@ export function createScreenController(
       state.setState({ busy: null, error: errorMessage(err), uncertain: true });
       await poll();
     } finally {
+      if (ticket === session.generation) presentingTo = undefined;
       timer.stop();
     }
   }
 
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
-    if (target === seen.target) return run(seen, { action: "blank" });
-    const revision =
-      target === 0
-        ? seen.groupRevision
-        : seen.screens?.find((s) => s.target === target)?.revision;
+    if (target === (seen.target ?? 1)) return run(seen, { action: "blank" });
+    const revision = commandStatus(seen, target)?.revision;
     if (revision === undefined || state.getState().status?.epoch !== seen.epoch)
       return;
     const timer = watchdog();
-    if (!target || seen.target === 0) {
+    const { liveEdit, preview } = state.getState();
+    const addressed =
+      presentingTo ?? liveEdit?.destination ?? preview?.scope?.target;
+    if (
+      !target ||
+      seen.target === 0 ||
+      addressed === 0 ||
+      addressed === target
+    ) {
       invalidate();
       state.setState({ busy: null, preview: null, uncertain: true });
     }
@@ -235,10 +269,13 @@ export function createScreenController(
     connect,
     run,
     live,
+    readPicture,
+    hostNow,
     ...editing.controls,
     preserve,
     blank,
     ...createPlaybackControls(session),
+    visual: createVisualControls(session, deadline),
     invalidate,
     dismissPreview,
     disconnected,

@@ -1,9 +1,109 @@
-import type { Scene } from "@/features/scenes/model";
-import type { ScreenStatus } from "@/lib/types";
-import { screenAudience } from "./screen-status";
+import type { ScreenStatus, ScreenSummary } from "@/lib/types";
+import { commandStatus, screenAudience } from "./screen-status";
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
+
+export function matchesTargets(screens: ScreenSummary[], targets: number[]) {
+  return sameTargets(
+    screens.map((s) => s.target),
+    targets,
+  );
+}
+
+export type CueAudience = {
+  sceneId: string;
+  playback?: string;
+  presentationId?: string;
+  targets: number[];
+};
+
+/** Group by the Show, never by a mutable library document. Older hosts
+ * stamp only media presentations, leaving their stills to pictureOnly. */
+export function presentationChoices(screens: ScreenSummary[], epoch?: string) {
+  const pictures = new Map<string, ScreenSummary[]>();
+  for (const s of screens) {
+    const media = s.playback?.id ?? s.mediaShow;
+    const key =
+      s.presentationId ??
+      (media && JSON.stringify([media, s.playback?.sceneId ?? s.sceneId]));
+    if (!key) continue;
+    const group = pictures.get(key);
+    if (group) group.push(s);
+    else pictures.set(key, [s]);
+  }
+  return Array.from(pictures, ([id, picture]) => {
+    const group = picture.filter((s) => s.playback);
+    const playback = group[0]?.playback;
+    const first = picture[0]!;
+    const name = playback?.name || first.title || "Untitled scene";
+    const targets = picture.map((s) => s.target);
+    return {
+      key: JSON.stringify([
+        epoch,
+        id,
+        picture.map((s) => [s.target, s.pairingRevision, s.playback?.id]),
+      ]),
+      label:
+        name +
+        (targets.length > 1 ? " · Screens " : " · Screen ") +
+        targets.join(", "),
+      group,
+      picture,
+      playback,
+      targets,
+      presentationId: first.presentationId,
+      sceneId: playback?.sceneId ?? first.sceneId ?? "",
+    };
+  }).filter(
+    (s) =>
+      s.playback ||
+      (s.presentationId &&
+        s.picture.some((t) => t.sceneId != null || t.visualCues?.length)),
+  );
+}
+
+// The host stamps a coordinated presentation even on a TV with no local
+// channels. A separate showing of the same scene has a different stamp.
+export function pictureTargets(
+  screens: ScreenSummary[],
+  playbackId: string,
+  sceneId: string,
+) {
+  return screens
+    .filter((s) =>
+      s.playback
+        ? s.playback.id === playbackId
+        : s.mediaShow === playbackId && s.sceneId === sceneId,
+    )
+    .map((s) => s.target);
+}
+
+export function stillPlaying(
+  status: ScreenStatus | null,
+  audience: CueAudience,
+) {
+  const { screens } = screenAudience(status);
+  const { playback, sceneId, targets } = audience;
+  if (audience.presentationId)
+    return matchesTargets(
+      screens.filter(
+        (s) =>
+          s.presentationId === audience.presentationId &&
+          s.display === "showing",
+      ),
+      targets,
+    );
+  return playback
+    ? sameTargets(pictureTargets(screens, playback, sceneId), targets)
+    : matchesTargets(
+        screens.filter(
+          (s) =>
+            !s.playback && s.sceneId === sceneId && s.display === "showing",
+        ),
+        targets,
+      );
+}
 
 /** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
 export function screenNames(targets: number[]) {
@@ -22,27 +122,42 @@ export function screenNames(targets: number[]) {
  * live on one screen or on every screen, never on a subset.
  */
 export function destinationFor(status: ScreenStatus, targets: number[]) {
+  if (!targets.length) return;
   const { screens, targets: selected } = screenAudience(status);
-  if (
-    sameTargets(
-      selected.map((s) => s.target),
-      targets,
-    )
-  )
-    return status.target ?? 1;
-  if (targets.length === 1) return targets[0]!;
-  if (
-    sameTargets(
-      screens.map((s) => s.target),
-      targets,
-    )
-  )
-    return 0;
+  if (matchesTargets(selected, targets)) return status.target ?? 1;
+  if (targets.length === 1)
+    return screens.find((s) => s.target === targets[0])?.target;
+  if (matchesTargets(screens, targets)) return 0;
 }
 
-/**
- * Live sessions Now playing started, by their origin. Any other live
- * session in this window belongs to the Scenes editor, which Now playing
- * never takes over.
- */
-export const nowPlayingSessions = new WeakSet<Scene>();
+/** Pin a Show to the same screens and playback through the host preview.
+ * A live layout's save status has no bearing on a Now playing switch. */
+export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
+  if (!status) return;
+  const destination = destinationFor(status, targets);
+  if (destination === undefined) return;
+  const addressed = commandStatus(status, destination);
+  if (!addressed) return;
+  const audience = screenAudience(addressed).targets.sort(
+    (a, b) => a.target - b.target,
+  );
+  const key = JSON.stringify([
+    status.epoch,
+    destination,
+    addressed.revision,
+    audience.map((s) => [
+      s.target,
+      s.pairingRevision,
+      s.revision,
+      s.dimensions,
+      s.display,
+      s.sceneId,
+      s.mediaShow,
+      s.playback?.id,
+      s.playback?.sceneId,
+      s.playback?.revision,
+      s.pendingPlayback?.id,
+    ]),
+  ]);
+  return { key, destination, audience };
+}

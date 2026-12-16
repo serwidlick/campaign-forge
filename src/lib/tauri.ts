@@ -184,7 +184,10 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 4,
+  sceneVersion: 7,
+  visualCuesV1: true,
+  visualCuesV2: true,
+  visualCuesV3: true,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,
@@ -226,11 +229,17 @@ export async function pickSceneMedia(): Promise<string[]> {
   );
 }
 
+export function sceneImportSize(campaignId: string, paths: string[]) {
+  requireMediaHost();
+  return ipc<number>("scene_import_size", { campaignId, paths });
+}
+
 export interface YouTubeImportRequest {
   url: string;
   mode: "video" | "silent" | "audio";
   quality: 360 | 720 | 1080;
   authorised: true;
+  confirmedDownloadBytes?: number;
 }
 
 // Mirrors storage/scenes/clips/youtube.rs. A zero byte total means the
@@ -281,7 +290,7 @@ export function importSceneMedia(
 ) {
   const local = typeof source === "string";
   return mediaTask<
-    { id: string; duplicate: boolean },
+    { id: string; duplicate: boolean } | { confirmDownload: number },
     number | YouTubeProgress
   >(
     local ? "import_scene_media" : "import_youtube_media",
@@ -671,11 +680,9 @@ export const table = {
     return call<HostStatus | null>("table_host_status");
   },
   screen(input: ScreenRequest) {
-    const versioned =
-      "scene" in input ||
-      ["editLive", "readLive", "pointer"].includes(input.action);
+    // Every screen response can include the GM's current visual buttons.
     return call<ScreenStatus>("table_screen", {
-      input: versioned ? { ...input, ...sceneCapabilities } : input,
+      input: { ...input, ...sceneCapabilities },
     });
   },
   /** The installed display talks only to the host's screen endpoints. */

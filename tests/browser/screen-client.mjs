@@ -21,6 +21,10 @@ export function screenClient({ origin, token, code }, sceneVersion) {
           input: {
             multiVideo: sceneVersion >= 3,
             audioPlaylist: sceneVersion >= 3,
+            audioGroups: sceneVersion >= 4,
+            visualCuesV1: sceneVersion >= 5,
+            visualCuesV2: sceneVersion >= 6,
+            visualCuesV3: sceneVersion >= 7,
             ...input,
             sceneVersion,
             mapAnnotationsV1: true,

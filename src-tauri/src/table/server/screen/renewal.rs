@@ -311,22 +311,12 @@ impl<'a> Renewal<'a> {
             return Ok(None);
         }
         self.hub.check_campaign(state)?;
-        let prior = copy.item.owner.as_ref();
-        // When a remote GM edits another GM's presentation, verify both.
-        // Both use the same host seat lock. Release it before the second
-        // file read, then recheck the original seat under the final guard.
-        if let (Some(_), Some(owner)) = (caller, prior) {
-            drop(owner.authorise(state, &self.hub.campaign)?);
-        }
-        let seats = caller
-            .or(prior)
-            .map(|owner| owner.authorise(state, &self.hub.campaign))
-            .transpose()?;
-        if let (Some(_), Some(owner), Some(seats)) = (caller, prior, &seats)
-            && !seats.get(&owner.token).is_some_and(|s| owner.holds_seat(s))
-        {
-            return Ok(None);
-        }
+        let _seats = Controller::authorise_presentation(
+            state,
+            &self.hub.campaign,
+            caller,
+            copy.item.owner.as_ref(),
+        )?;
         self.hub.change(|displays, now| {
             let session = &mut displays.slots[copy.slot];
             if displays.stopped
@@ -356,9 +346,13 @@ impl<'a> Renewal<'a> {
             } else {
                 item.picture = Some(picture.clone());
                 let deadline = session.render_due;
+                let manual_visual = session.visual.manual_active();
                 session.present(&item, false, now);
                 session.source_confirmed = true;
                 if *turn_changed {
+                    if !manual_visual {
+                        session.queue_visual(scenes::CueEvent::Turn);
+                    }
                     let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
                     if session.playback.trigger_turn(at) {
                         session.changed.send_replace(());

@@ -47,7 +47,7 @@ Define commands with stable IDs, labels, aliases, availability checks and callba
 | Toggle assistant                      | Call `toggleAgent` without sending a prompt.                                                                                        |
 | Switch theme                          | List `THEMES` and call `useThemeStore.setTheme` for this device.                                                                    |
 | Open screen controls                  | Open the authorised [screen controls](screen-mode.md#available-on-development) without changing a TV.                               |
-| Open scene                            | Find a saved [scene](scenes.md) by its private name and open it in **Prepare**. Preview and Show remain separate GM actions.        |
+| Open scene                            | Find a saved [scene](scenes.md) by its private name and open it privately in Scenes. Preview and Show remain separate GM actions.   |
 
 ## Protect unfinished work
 

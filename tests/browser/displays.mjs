@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { launchBrowser } from "./harness.mjs";
 import { checkSound } from "./screen-sound.mjs";
+import { checkVisualCues } from "./visual-cues.mjs";
 import { screenClient } from "./screen-client.mjs";
 
 if (process.stdin.isTTY)
@@ -105,6 +106,12 @@ try {
   assert.deepEqual(await centre(right), [16, 18, 24]);
   assert.deepEqual(await left.evaluate(() => window.framesShown), [1]);
   assert.deepEqual(await right.evaluate(() => window.framesShown), [0]);
+  await checkVisualCues(
+    left,
+    right,
+    scene,
+    screenClient({ origin, token, code }, 7),
+  );
 
   // Inspect actual flattened pixels from the two independently framed
   // displays. The road crosses (20, 7.5), and (10, 32.5) is inside Forest.

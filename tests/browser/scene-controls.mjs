@@ -167,7 +167,7 @@ export async function checkSceneControls({ page, open, button, canvas }) {
     window.finishThumbnail();
   });
   await ferry.waitFor();
-  await button("Run session").click();
+  await button("Queue").click();
   const cue = button(/2\. Last ferry/).locator("img");
   await cue.waitFor();
   await cue.evaluate((img) => {
@@ -184,7 +184,7 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   });
   await cue.waitFor({ state: "detached" });
   console.log(
-    "Only the saved scene rerenders its thumbnail. Source changes and reconnects clear old images in the library and run queue",
+    "Only the saved scene rerenders its thumbnail. Source changes and reconnects clear old images in the library and queue",
   );
 }
 
@@ -206,25 +206,29 @@ async function checkSafetyBar({ page, open, button }) {
     );
   for (const width of [390, 1280]) {
     await open(width, "liveMap&details&count=2", 770);
-    const prepare = await names();
-    assert.deepEqual(prepare, [
+    const initial = await names();
+    assert.deepEqual(initial, [
       "Now playing",
       "Stop all audio",
       "Blank Screen 1",
       "Blank a screen",
     ]);
+    assert.equal(await button("Blank Screen 1", safety).innerText(), "Blank 1");
     const where = await safety.boundingBox();
     await button("Edit live").click();
     await button("Stop live").waitFor();
-    assert.deepEqual(await names(), prepare, "Live reordered the safety group");
+    assert.deepEqual(await names(), initial, "Live reordered the safety group");
     assert.deepEqual(await safety.boundingBox(), where);
-    await button("Stop live").click();
     if (width > 1000) {
-      await button("Run session").click();
-      await page.getByRole("region", { name: "Run session" }).waitFor();
-      assert.deepEqual(await names(), prepare);
+      await button("Queue").click();
+      await page.getByRole("region", { name: "Queue" }).waitFor();
+      assert.deepEqual(await names(), initial);
+      assert.deepEqual(await safety.boundingBox(), where);
+      await button("Stop live").waitFor();
+      await button("Library").click();
       assert.deepEqual(await safety.boundingBox(), where);
     }
+    await button("Stop live").click();
   }
 
   // The first Tab stop is the scene's own, and Enter in the name field
@@ -283,6 +287,6 @@ async function checkSafetyBar({ page, open, button }) {
   );
   assert.equal(await blanks(), before + 1);
   console.log(
-    "The safety group keeps its order and place in prepare, live and run, and Blank needs a deliberate choice",
+    "The safety group keeps its order and place in both sidebars and during live editing, and Blank needs a deliberate choice",
   );
 }

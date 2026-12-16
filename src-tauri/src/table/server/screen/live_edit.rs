@@ -25,6 +25,11 @@ impl Picture {
 
 impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
+        let new_show = !updating
+            && self
+                .item
+                .as_ref()
+                .is_none_or(|old| old.occurrence != item.occurrence);
         // Only the next frame of this live edit may inherit the pointer.
         // Carry its absolute expiry too, so painting never keeps it alive.
         let previous = updating.then(|| (self.motion_to(item), self.pointer.cursor_only()));
@@ -43,6 +48,9 @@ impl Session {
             self.last_delivery = Some((now, 0));
         }
         self.item = Some(item.clone());
+        if new_show {
+            self.queue_visual(scenes::CueEvent::Show);
+        }
         self.render_due = Some(now + LEASE);
     }
 
@@ -99,19 +107,39 @@ impl ScreenHub {
                 .ok_or(STALE)?;
             Ok((item.clone(), proof))
         })?;
-        let valid = !editing
-            || snapshot
-                .picture
-                .as_ref()
-                .is_some_and(|picture| picture.valid(state, &snapshot.fingerprint));
+        let include_frame = matches!(cmd.action, Action::ReadLive) && cmd.include_frame;
+        let check_sources = editing || include_frame;
+        let valid = !check_sources || snapshot.verify_sources(state).is_ok();
+        // Now playing needs the exact painted PNG, including its transparent
+        // overlay for video. Encode once outside both locks. Recovery and
+        // live editing keep their lightweight responses.
+        let (frame, presenter) = if include_frame {
+            if !valid {
+                // A preview read must never interrupt a redraw on the TVs.
+                return Err(STALE.into());
+            }
+            let picture = snapshot.picture.as_ref().ok_or(STALE)?;
+            let moving = !picture.scene.still && picture.scene.visible_videos().next().is_some();
+            let frame = LiveFrame {
+                data: BASE64_STANDARD.encode(&picture.png),
+                poster: moving.then(|| {
+                    picture
+                        .video_poster
+                        .as_ref()
+                        .unwrap_or(&picture.thumbnail)
+                        .clone()
+                }),
+            };
+            (Some(frame), snapshot.owner.as_ref())
+        } else {
+            (None, None)
+        };
         self.check_campaign(state)?;
-        let _seat = owner
-            .map(|o| o.authorise(state, &self.campaign))
-            .transpose()?;
+        let _seat = Controller::authorise_presentation(state, &self.campaign, owner, presenter)?;
         self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, current) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if proof != current || (editing && state.version() != version) {
+            if proof != current || (check_sources && state.version() != version) {
                 return Err(STALE.into());
             }
             if !valid {
@@ -122,6 +150,7 @@ impl ScreenHub {
             }
             let mut status = displays.status(&self.epoch, target);
             status.live = Some(picture.scene.clone());
+            status.live_frame = frame;
             // Recovery includes whole-body handouts but never authorises a send.
             status.live_proof = editing.then_some(proof);
             Ok(status)

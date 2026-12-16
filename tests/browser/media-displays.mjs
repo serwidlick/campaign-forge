@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser } from "./harness.mjs";
 import { screenClient } from "./screen-client.mjs";
+import { checkLinkedVisuals } from "./visual-cues.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { scene, origin } = input;
@@ -93,6 +94,69 @@ async function colour(page) {
     ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
   });
+}
+
+async function checkBuiltInSounds(pages, show) {
+  // Keep this scenario independent of the size and ordering of the library.
+  const clips = ["Rain", "Waves", "Thunder"].map((name) => {
+    const clip = input.builtInSounds.find((sound) => sound.name === name);
+    assert.ok(clip, `Missing built-in sound: ${name}`);
+    return clip;
+  });
+  const mix = await gm("scene_command", {
+    action: "save",
+    scene: {
+      ...scene,
+      id: "",
+      revision: null,
+      name: "Storm coast",
+      tracks: clips.map((clip) => ({
+        ...scene.tracks[0],
+        id: randomUUID(),
+        name: clip.name,
+        kind: "ambience",
+        clipId: clip.id,
+        cutId: clip.cuts[0].id,
+        video: null,
+        loop: true,
+      })),
+    },
+  });
+  for (const page of pages) await page.evaluate(() => window.sounds.clear());
+  await show({ audioTarget: 0 }, mix);
+  await both("playing");
+  const waitForAll = (predicate) =>
+    Promise.all(pages.map((page) => page.waitForFunction(predicate)));
+  await waitForAll(() => {
+    const players = [...window.sounds];
+    if (
+      players.length !== 3 ||
+      players.some((p) => p.paused || p.currentTime < 0.2)
+    )
+      return false;
+    window.ambience = players;
+    return true;
+  });
+  // Seek near the shortest loop, then let all three reach their own end.
+  // Track the same decoders through the wrap, including on the second TV.
+  const firstEnd = Math.min(...clips.map((c) => c.durationMs));
+  await control("seek", firstEnd - 1550);
+  await waitForAll(() =>
+    window.ambience.every((p) => !p.paused && p.currentTime > 26),
+  );
+  await waitForAll(() =>
+    window.ambience.every(
+      (p) => !p.paused && p.currentTime > 0.1 && p.currentTime < 8,
+    ),
+  );
+  for (const page of pages)
+    assert.equal(await page.evaluate(() => window.sounds.size), 3);
+  await send("blank", 0);
+  await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  await waitForAll(() => window.ambience.every((p) => p.paused && !p.src));
+  console.log(
+    "Rain, Waves and Thunder each wrapped on both TVs with the same decoders.",
+  );
 }
 
 async function rapidTurns(pages, show, routing) {
@@ -595,6 +659,7 @@ try {
       [...window.movies].every((v) => v.paused && !v.src),
     );
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  await checkLinkedVisuals(pages, scene, screenClient(input, 7));
   for (const page of pages) await page.evaluate(() => window.sounds.clear());
   const playlist = await gm("scene_command", {
     action: "save",
@@ -658,6 +723,7 @@ try {
   await slowRedraw(a);
   await switchTabs(a);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
+  await checkBuiltInSounds(pages, show);
   assert.deepEqual(errors, []);
   console.log(
     "Two displays decoded H.264, routed AAC, updated maps, controlled playback, switched video layers, advanced a repeating playlist and kept playing through rapid turns. A simulated tab switch preserved playback and Blank stopped it while hidden.",

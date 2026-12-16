@@ -27,6 +27,7 @@ import {
   searchByName,
   sourceType,
   visibleVideos,
+  type Library,
   type Scene,
   type Sources,
   type Template,
@@ -46,7 +47,6 @@ import { MediaButton } from "./MediaJobStatus";
 import type { RenderMedia } from "./MediaLibrary";
 import { SceneDialog } from "./SceneDialog";
 import { availableTakes, cutLabel, newTrack } from "./media-model";
-import type { Library } from "./model";
 import type { useScenes } from "./use-scenes";
 
 export function NewScene({
@@ -307,7 +307,6 @@ export function SceneLibrary({
   open,
   pictures,
   organise,
-  run,
   insert,
   drag,
 }: {
@@ -318,7 +317,6 @@ export function SceneLibrary({
   open: (scene: Scene) => void;
   pictures: () => void;
   organise: () => void;
-  run: () => void;
   insert: (kind: keyof Sources, id: string) => void;
   drag: (source?: [keyof Sources, string]) => void;
 }) {
@@ -356,9 +354,9 @@ export function SceneLibrary({
     [kind, query, sources, sourcesOpen],
   );
   return (
-    <div className="flex h-full min-h-0 flex-col text-[13px]">
-      <header className="space-y-2 p-3 pb-1.5">
-        <div className="flex items-center gap-2">
+    <div className="flex min-h-0 flex-1 flex-col text-[13px]">
+      <header className="space-y-2 p-2 pb-1.5">
+        <div className="flex items-center gap-1">
           <div className="relative min-w-0 flex-1">
             <Search
               size={14}
@@ -368,7 +366,7 @@ export function SceneLibrary({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-[30px] w-full min-w-0 rounded-[7px] border border-ink-700 bg-transparent pr-2 pl-[26px] text-[13px] text-ink-100 placeholder:text-ink-400 focus:border-ember-400 focus:outline-none"
+              className="h-[30px] w-full min-w-0 rounded-[7px] border border-ink-700 bg-transparent pr-1 pl-[26px] text-xs text-ink-100 placeholder:text-ink-400 focus:border-ember-400 focus:outline-none"
               type="search"
               aria-label="Search scenes"
               placeholder="Scenes"
@@ -383,6 +381,36 @@ export function SceneLibrary({
           >
             <Plus size={14} aria-hidden />
           </button>
+          <SceneMenu
+            label="Collections, media and more"
+            align="start"
+            className={icon + " p-1"}
+            trigger={<MoreHorizontal size={17} aria-hidden />}
+          >
+            <MenuItem onClick={pictures}>
+              {canManageMedia() ? (
+                <>
+                  <Files size={14} aria-hidden /> Media ·{" "}
+                  {media.length + (clips?.length ?? 0)}
+                </>
+              ) : (
+                <>
+                  <Image size={14} aria-hidden /> Pictures · {media.length}
+                </>
+              )}
+            </MenuItem>
+            {modern && (
+              <MenuItem
+                onClick={organise}
+                title="Collections, templates and recently deleted"
+              >
+                <FolderOpen size={14} aria-hidden /> Organise scenes
+              </MenuItem>
+            )}
+            <MenuItem onClick={() => void editor.refresh()}>
+              <RefreshCw size={14} aria-hidden /> Refresh scenes
+            </MenuItem>
+          </SceneMenu>
         </div>
         {modern && (
           <select
@@ -475,10 +503,7 @@ export function SceneLibrary({
           }}
         >
           {(Object.keys(sources) as (keyof Sources)[])
-            .filter(
-              (k) =>
-                k !== "initiative" || (editor.library.sceneVersion ?? 1) >= 2,
-            )
+            .filter((k) => k !== "initiative" || modern)
             .map((k) => (
               <option key={k} value={k}>
                 {labels[k]}
@@ -517,50 +542,8 @@ export function SceneLibrary({
           </button>
         ))}
       </details>
-      <div className="shrink-0 border-t border-ink-800 px-3 pt-2.5 pb-3">
-        {/* Import and preparation progress stays in sight. */}
-        <div className="-mt-2 mb-2 empty:hidden">
-          <MediaButton open={pictures} />
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="hidden h-[30px] shrink-0 items-center rounded-[7px] border border-ink-700 px-3 text-ink-100 hover:bg-ink-800 @min-[56rem]:inline-flex"
-            onClick={run}
-          >
-            Run session
-          </button>
-          <SceneMenu
-            label="Collections, media and more"
-            align="start"
-            className={icon + " ml-auto p-1"}
-            trigger={<MoreHorizontal size={17} aria-hidden />}
-          >
-            <MenuItem onClick={pictures}>
-              {canManageMedia() ? (
-                <>
-                  <Files size={14} aria-hidden /> Media ·{" "}
-                  {media.length + (clips?.length ?? 0)}
-                </>
-              ) : (
-                <>
-                  <Image size={14} aria-hidden /> Pictures · {media.length}
-                </>
-              )}
-            </MenuItem>
-            {modern && (
-              <MenuItem
-                onClick={organise}
-                title="Collections, templates and recently deleted"
-              >
-                <FolderOpen size={14} aria-hidden /> Organise scenes
-              </MenuItem>
-            )}
-            <MenuItem onClick={() => void editor.refresh()}>
-              <RefreshCw size={14} aria-hidden /> Refresh scenes
-            </MenuItem>
-          </SceneMenu>
-        </div>
+      <div className="shrink-0 border-t border-ink-800 px-3 py-2 empty:hidden">
+        <MediaButton open={pictures} />
       </div>
     </div>
   );

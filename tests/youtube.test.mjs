@@ -190,7 +190,13 @@ test("imports choose a compatible picture within the cap and the original audio"
   assert.deepEqual(selectStreams([combined], "audio", 720), [combined]);
 });
 
-async function run({ details, formats = [picture, sound], limit = 1e6 } = {}) {
+const warnBytes = 2 * 1024 ** 3;
+async function run({
+  details,
+  formats = [picture, sound],
+  threshold = warnBytes,
+  confirmed,
+} = {}) {
   const requested = [];
   const written = [];
   const client = {
@@ -213,12 +219,20 @@ async function run({ details, formats = [picture, sound], limit = 1e6 } = {}) {
       done();
     },
   });
-  const result = await download(client, id, "video", 720, limit, output);
+  const result = await download(
+    client,
+    id,
+    "video",
+    720,
+    threshold,
+    output,
+    confirmed,
+  );
   return { result, requested, bytes: Buffer.concat(written) };
 }
 
 test("the helper streams bounded packets in video and audio order", async () => {
-  const { result, requested, bytes } = await run();
+  const { result, requested, bytes } = await run({ confirmed: 0 });
   assert.equal(result, 0);
   assert.deepEqual(requested, [picture, sound]);
   const lengths = [];
@@ -261,16 +275,20 @@ test("the CLI flushes every packet and exits despite lingering client handles", 
       }
     };`,
   );
-  function cli(videoId) {
+  function cli(videoId, ...confirmation) {
     const result = spawnSync(
       process.execPath,
-      [script, videoId, "silent", "720", String(size)],
+      [script, videoId, "silent", "720", String(size), ...confirmation],
       { windowsHide: true, timeout: 5000, maxBuffer: size + 65536 },
     );
     assert.ifError(result.error);
     return result;
   }
-  const { status, stdout } = cli(id);
+  const preflight = cli(id);
+  assert.equal(preflight.status, 0);
+  assert.equal(preflight.stdout.length, 4 + preflight.stdout.readUInt32BE(0));
+  assert.equal(JSON.parse(preflight.stdout.subarray(4)).total, size);
+  const { status, stdout } = cli(id, String(size));
   assert.equal(status, 0);
   let offset = 4 + stdout.readUInt32BE(0);
   const packets = [];
@@ -288,11 +306,11 @@ test("the CLI flushes every packet and exits despite lingering client handles", 
   assert.equal(unavailable.stdout.length, 0);
 });
 
-test("an MP4 with sound fits the cap without an extra audio download", async () => {
+test("an MP4 with sound below the threshold starts without an extra audio download", async () => {
   const combined = { ...picture, hasAudio: true, contentLength: 65537 };
   const { result, requested, bytes } = await run({
     formats: [combined, { ...sound, contentLength: 25 }],
-    limit: 65537,
+    threshold: 65538,
   });
   assert.equal(result, 0);
   assert.deepEqual(requested, [combined]);
@@ -305,55 +323,78 @@ test("an MP4 with sound fits the cap without an extra audio download", async () 
   });
 });
 
-test("a split pair one byte over budget falls back to a fitting 720p picture", async () => {
-  const oversized = { ...picture, bitrate: 4100000, contentLength: 65538 };
-  const fitting = { ...picture, bitrate: 2100000, contentLength: 65537 };
+test("warn before a large split download without silently lowering the quality", async () => {
+  const preferred = { ...picture, bitrate: 4100000, contentLength: 65537 };
+  const small = { ...picture, bitrate: 2100000, contentLength: 100 };
   const track = { ...sound, contentLength: 25 };
-  const { result, requested } = await run({
-    formats: [oversized, fitting, track],
-    limit: 65562,
-  });
+  const options = { formats: [preferred, small, track], threshold: 65562 };
+  for (const confirmed of [undefined, 0, 65561, 65563]) {
+    const { result, requested, bytes } = await run({ ...options, confirmed });
+    assert.equal(result, 0);
+    assert.deepEqual(requested, []);
+    assert.equal(bytes.length, 4 + bytes.readUInt32BE(0));
+    assert.equal(JSON.parse(bytes.subarray(4)).total, 65562);
+  }
+  const { result, requested } = await run({ ...options, confirmed: 65562 });
   assert.equal(result, 0);
-  assert.deepEqual(requested, [fitting, track]);
+  assert.deepEqual(requested, [preferred, track]);
 });
 
-test("selection tries smaller audio, combined MP4 and lower resolutions before failing", () => {
-  const video = { ...picture, contentLength: 80 };
-  const high = { ...sound, audioBitrate: 192, contentLength: 21 };
+test("large formats stay eligible for video, silent and audio-only imports", () => {
+  const video = { ...picture, contentLength: 5 * 1024 ** 3 };
+  const high = { ...sound, audioBitrate: 192, contentLength: warnBytes };
   const low = { ...sound, contentLength: 20 };
   const combined = { ...picture, hasAudio: true, contentLength: 98 };
   const small = { ...picture, height: 360, contentLength: 40 };
   const formats = [video, high, low, combined, small];
-  assert.deepEqual(selectStreams(formats, "video", 720, 100), [video, low]);
-  assert.deepEqual(selectStreams(formats, "video", 720, 99), [combined]);
-  assert.deepEqual(selectStreams(formats, "video", 720, 97), [small, high]);
-  assert.deepEqual(selectStreams(formats, "silent", 720, 79), [small]);
-  assert.deepEqual(selectStreams(formats, "audio", 720, 20), [low]);
+  assert.deepEqual(selectStreams(formats, "video", 720), [video, high]);
+  assert.deepEqual(selectStreams(formats, "video", 360), [small, high]);
+  assert.deepEqual(selectStreams(formats, "silent", 720), [video]);
+  assert.deepEqual(selectStreams(formats, "audio", 720), [high]);
 });
 
-test("oversized pairs are distinguished from missing compatible tracks before download", async () => {
-  const video = { ...picture, contentLength: 80 };
-  const track = { ...sound, contentLength: 21 };
-  for (const [formats, error] of [
-    [[video, track], 11],
-    [[{ ...picture, contentLength: 100 }, sound], 11],
-    [[video], 12],
+test("the helper reports exact multi-GiB totals or unknown size before downloading", async () => {
+  for (const [formats, total] of [
+    [
+      [
+        { ...picture, contentLength: warnBytes - 25 },
+        { ...sound, contentLength: 25 },
+      ],
+      warnBytes,
+    ],
+    [
+      [
+        { ...picture, contentLength: "5368709120" },
+        { ...sound, contentLength: 25 },
+      ],
+      5368709145,
+    ],
+    [[{ ...picture, contentLength: warnBytes }, sound], 0],
+    [[picture, sound], 0],
   ]) {
-    const { result, requested, bytes } = await run({ formats, limit: 100 });
-    assert.equal(result, error);
+    const { result, requested, bytes } = await run({ formats });
+    assert.equal(result, 0);
     assert.deepEqual(requested, []);
-    assert.equal(bytes.length, 0);
+    assert.equal(bytes.length, 4 + bytes.readUInt32BE(0));
+    assert.equal(JSON.parse(bytes.subarray(4)).total, total);
   }
+  assert.equal((await run({ formats: [picture] })).result, 12);
 });
 
-test("ineligible sources and declared oversize clips never start a download", async () => {
+test("ineligible sources and malformed lengths never start a download", async () => {
   for (const options of [
     { details: { id: "other" } },
     { details: { isLive: true } },
     { details: { isAgeRestricted: true } },
     { details: { isUpcoming: true } },
     { details: { lengthSeconds: 14401 } },
-    { formats: [{ ...picture, contentLength: 2000000 }, sound] },
+    { formats: [{ ...picture, contentLength: -1 }, sound] },
+    {
+      formats: [
+        { ...picture, contentLength: Number.MAX_SAFE_INTEGER },
+        { ...sound, contentLength: 10 },
+      ],
+    },
     { formats: [{ ...picture, isDrm: true }, sound] },
   ]) {
     const { result, requested, bytes } = await run(options);
@@ -363,11 +404,13 @@ test("ineligible sources and declared oversize clips never start a download", as
   }
 });
 
-test("a truncated stream or unknown length exceeding the byte cap fails", async () => {
-  assert.notEqual((await run({ limit: 65537 })).result, 0);
-  assert.notEqual(
-    (await run({ formats: [{ ...picture, contentLength: 70000 }, sound] }))
-      .result,
-    0,
-  );
+test("reject truncated or oversized streams even if the other length is unknown", async () => {
+  for (const contentLength of [65536, 70000]) {
+    const { result, requested } = await run({
+      formats: [{ ...picture, contentLength }, sound],
+      confirmed: 0,
+    });
+    assert.equal(result, 13);
+    assert.equal(requested.length, 1);
+  }
 });

@@ -128,7 +128,7 @@ export function useScenes(
       message:
         "Save changes to “" +
         (scene.name || "New scene") +
-        "” before leaving Prepare?",
+        "” before leaving this scene?",
       destructive: "Discard",
       save: true,
     });
@@ -177,7 +177,7 @@ export function useScenes(
         staging.current ||
         !canReplace(active, decision)
       ) {
-        setError("Prepare changed while loading. Choose Edit live again.");
+        setError("The draft changed while loading. Choose Edit live again.");
         return false;
       }
 
@@ -368,6 +368,8 @@ export function useScenes(
 
   return {
     ...controls,
+    hasInitial: !!initial,
+    modalOpen,
     prompt,
     navigate,
     stage,

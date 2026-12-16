@@ -16,6 +16,26 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
+            "import { createVisualCues } from \"./screen-cues.js\";",
+            include_str!("../../../../web/screen-cues.js"),
+        )
+        .replace(
+            "import { screenEffects } from \"./screen-effects.js\";",
+            include_str!("../../../../web/screen-effects.js"),
+        )
+        .replace(
+            r#"import visualCatalogue from "../visual-presets.json" with { type: "json" };"#,
+            concat!(
+                "const visualCatalogue = ",
+                include_str!("../../../../visual-presets.json"),
+                ";"
+            ),
+        )
+        .replace(
+            "import { weatherDrawings } from \"./screen-weather.js\";",
+            include_str!("../../../../web/screen-weather.js"),
+        )
+        .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",
             include_str!("../../../../web/screen-sound.js"),
         )
@@ -152,6 +172,14 @@ async fn pair<R: tauri::Runtime>(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Poll {
+    #[serde(default)]
+    pub(super) visual_v2: bool,
+    pub(super) weather_seq: Option<u64>,
+    pub(super) weather_painted: Option<u64>,
+    /// Present on receivers with independent per-kind weather layers.
+    pub(super) weather_layers: Option<Vec<u64>>,
+    pub(super) visual_seq: Option<u64>,
+    pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,
     pub(super) sound_test: Option<sound_test::Receipt>,
     #[serde(default)]
@@ -195,13 +223,17 @@ impl Session {
     ) -> Result<Duration, String> {
         // A command between polls has already sent its change notification.
         if !self.acknowledge(token, req, now)?
+            || self.visual_changed(req)
             || self
                 .playback
                 .needs_update(req.playback.as_ref(), req.background)
         {
             return Ok(Duration::ZERO);
         }
-        Ok(self.poll_wait(now).min(self.pointer_wait(req, now)))
+        Ok(self
+            .poll_wait(now)
+            .min(self.pointer_wait(req, now))
+            .min(self.visual.receipt_wait()))
     }
 
     // Acknowledge only a frame this display was actually sent. A Blank
@@ -232,6 +264,7 @@ impl Session {
         self.playback
             .observe(req.playback.as_ref(), req.ack.is_some());
         self.observe_sound(req);
+        self.observe_visual(req);
         self.can_scale = req.motion && req.inline_frame;
         self.fades = req.fades;
         self.table_marks = req.table_marks && req.pointer_seq.is_some();
@@ -377,6 +410,22 @@ impl Session {
     }
 }
 
+impl Presentation {
+    pub(super) fn verify_sources(&self, state: &AppState) -> Result<(), String> {
+        if let Some(picture) = &self.picture
+            && !picture.valid(state, &self.fingerprint)
+        {
+            return Err(STALE.into());
+        }
+        if let Some(id) = &self.source
+            && share::screen_handout(state, id)?.fingerprint != self.fingerprint
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+}
+
 impl ScreenHub {
     pub(super) fn with_tv<T>(
         &self,
@@ -393,16 +442,7 @@ impl ScreenHub {
         state: &AppState,
         item: &'a Presentation,
     ) -> Result<Option<SeatGuard<'a>>, String> {
-        if let Some(picture) = &item.picture
-            && !picture.valid(state, &item.fingerprint)
-        {
-            return Err(STALE.into());
-        }
-        if let Some(id) = &item.source
-            && share::screen_handout(state, id)?.fingerprint != item.fingerprint
-        {
-            return Err(STALE.into());
-        }
+        item.verify_sources(state)?;
         item.owner
             .as_ref()
             .map(|o| o.authorise(state, &self.campaign))
@@ -411,11 +451,29 @@ impl ScreenHub {
 
     // Let an in-flight save finish its permission checks. Keep the wait
     // inside one request budget, including any preceding long poll.
-    async fn wait_for_redraw(&self, token: &str, deadline: Instant) {
+    async fn wait_for_redraw(
+        &self,
+        token: &str,
+        deadline: Instant,
+        poll: Option<&Poll>,
+    ) -> Option<Value> {
         let deadline = tokio::time::Instant::from_std(deadline);
-        while let Ok(Some(mut done)) = self.with_tv(token, |s, _| {
-            Ok((s.revealing && s.token.as_deref() == Some(token)).then(|| s.changed.subscribe()))
+        while let Ok((reply, wait)) = self.with_tv(token, |s, now| {
+            // Only a clear can interrupt a redraw. Never send a positive
+            // effect here, including after a failed source verification.
+            let reply = poll
+                .filter(|_| s.revealing)
+                .and_then(|req| s.visual_reply(token, req, now));
+            let wait =
+                (s.revealing && s.token.as_deref() == Some(token)).then(|| s.changed.subscribe());
+            Ok((reply, wait))
         }) {
+            if reply.is_some() {
+                return reply;
+            }
+            let Some(mut done) = wait else {
+                break;
+            };
             if !matches!(
                 tokio::time::timeout_at(deadline, done.changed()).await,
                 Ok(Ok(()))
@@ -423,13 +481,21 @@ impl ScreenHub {
                 break;
             }
         }
+        None
     }
 
     // A conflict can mean Blank, lost access, or a newer redraw. Only a
     // continuing picture can name the last paint the TV may briefly keep.
     // This reply never grants a lease or confirms the abandoned frame.
-    async fn stale_picture(&self, token: &str, deadline: Instant) -> Result<Response, ApiError> {
-        self.wait_for_redraw(token, deadline).await;
+    async fn stale_picture(
+        &self,
+        token: &str,
+        deadline: Instant,
+        poll: Option<&Poll>,
+    ) -> Result<Response, ApiError> {
+        if let Some(clear) = self.wait_for_redraw(token, deadline, poll).await {
+            return Ok(private(clear));
+        }
         let revision = self.with_tv(token, |s, _| {
             if s.token.as_deref() != Some(token)
                 || s.revealing
@@ -473,21 +539,25 @@ impl ScreenHub {
         for _ in 0..3 {
             let checking = Instant::now();
             let version = state.version();
-            let (candidate, held) = self.with_tv(token, |s, _| {
+            let (candidate, held, visual) = self.with_tv(token, |s, _| {
                 if s.revealing {
                     return Err(STALE.into());
                 }
                 if s.token.as_deref() != Some(token) {
-                    return Ok((None, None));
+                    return Ok((None, None, s.visual.check()));
                 }
                 Ok((
                     s.item.as_ref().map(|item| (s.revision, item.clone())),
                     s.playback.held_video.clone(),
+                    s.visual.check(),
                 ))
             })?;
             // Revalidate the outgoing picture and film before taking the
             // incoming presentation's seat guard. Both may use the same lock.
             let held = held.filter(|h| h.valid(self, state, req.ack));
+            let visual_valid = candidate
+                .as_ref()
+                .is_some_and(|(_, item)| visual.valid(state, item));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -527,6 +597,7 @@ impl ScreenHub {
                 // Only attach a hint to the validated public frame, and only
                 // if this poll says the TV still displays its predecessor.
                 if frame.get("frame").is_some() {
+                    s.attach_visual(&mut frame, req, &visual, visual_valid, checking);
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
                     if req.inline_frame
@@ -600,14 +671,26 @@ async fn poll<R: tauri::Runtime>(
         }
     }
     let redraw_deadline = started + Duration::from_secs(5);
-    s.screen.wait_for_redraw(&token, redraw_deadline).await;
+    let visual = s
+        .screen
+        .wait_for_redraw(&token, redraw_deadline, Some(&req))
+        .await;
     if *s.closing.borrow() {
         return Err(ApiError(StatusCode::GONE, CLOSED_MESSAGE.into()));
     }
-    if req.pointer_seq.is_some()
-        && let Some(pointer) = s
+    if let Some(visual) = visual {
+        return Ok(private(visual));
+    }
+    if (req.pointer_seq.is_some() || req.visual_seq.is_some())
+        && let Some(overlay) = s
             .screen
             .with_tv(&token, |screen, now| {
+                if let Some(visual) = screen.visual_reply(&token, &req, now) {
+                    return Ok(Some(visual));
+                }
+                if screen.visual_changed(&req) {
+                    return Ok(None);
+                }
                 if !screen.playback.can_send_pointer(req.playback.as_ref()) {
                     return Ok(None);
                 }
@@ -615,12 +698,14 @@ async fn poll<R: tauri::Runtime>(
             })
             .map_err(unauthorized)?
     {
-        return Ok(private(pointer));
+        return Ok(private(overlay));
     }
     let screen = s.screen.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        s.screen
-            .refresh(&s.app.state::<AppState>(), &token, started, &req)
+    let (result, req) = tokio::task::spawn_blocking(move || {
+        let result = s
+            .screen
+            .refresh(&s.app.state::<AppState>(), &token, started, &req);
+        (result, req)
     })
     .await
     .map_err(|_| poisoned())?;
@@ -628,7 +713,7 @@ async fn poll<R: tauri::Runtime>(
         Ok((frame, png)) => Ok(poll_response(frame, png)),
         Err(e) if e == STALE => {
             screen
-                .stale_picture(bearer(&headers), redraw_deadline)
+                .stale_picture(bearer(&headers), redraw_deadline, Some(&req))
                 .await
         }
         Err(e) => Err(unauthorized(e)),
@@ -713,7 +798,7 @@ async fn frame<R: tauri::Runtime>(
         Ok(bytes) => Ok(png_response(bytes)),
         Err(e) if e == STALE => {
             screen
-                .stale_picture(bearer(&headers), redraw_deadline)
+                .stale_picture(bearer(&headers), redraw_deadline, None)
                 .await
         }
         Err(_) => Err(ApiError(StatusCode::CONFLICT, STALE.into())),

@@ -1,11 +1,12 @@
 import { createIdLookup } from "./library/by-id";
+import { sameVisualCue, visualCueVersion } from "./visual-presets";
 import { sameDetails, type MapAnnotations } from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
 import { mapLinks } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
-import type { ElementSummary, PagedScreenSource } from "@/lib/types";
+import type { ElementSummary, PagedScreenSource, VisualCue } from "@/lib/types";
 
 export type Rect = [number, number, number, number];
 export type Kind =
@@ -53,6 +54,7 @@ export interface Scene {
   canvas: [number, number];
   items: SceneItem[];
   notes: string;
+  visualCues?: VisualCue[];
   tracks?: SceneTrack[];
   audioGroups?: AudioGroup[];
   audioMode?: "together" | "playlist" | "repeatPlaylist";
@@ -144,12 +146,17 @@ export interface Library {
   scenes: Scene[];
   media: Media[];
   clips?: Clip[];
+  /** Bundled, ready-to-play loops, separate from the campaign's editable files. */
+  builtInSounds?: Clip[];
   warnings?: string[];
   sceneVersion?: number;
   mapAnnotationsV1?: boolean;
   multiVideo?: boolean;
   audioPlaylist?: boolean;
   audioGroups?: boolean;
+  visualCuesV1?: boolean;
+  visualCuesV2?: boolean;
+  visualCuesV3?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -250,6 +257,8 @@ export function newScene(
 
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
+  const trackIds = new Map(scene.tracks?.map((t) => [t.id, itemId()]));
+  const layerIds = new Map(scene.items.map((i) => [i.id, itemId()]));
   return {
     ...scene,
     id: "",
@@ -258,7 +267,19 @@ export function duplicate(scene: Scene, order: number): Scene {
       (Array.from(scene.name).slice(0, 153).join("") || "New scene") +
       " (copy)",
     order,
-    items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    items: scene.items.map((item) => ({ ...item, id: layerIds.get(item.id)! })),
+    ...(scene.visualCues && {
+      visualCues: scene.visualCues.map((cue) => ({
+        ...cue,
+        id: itemId(),
+        ...(cue.trackId && {
+          trackId: trackIds.get(cue.trackId) ?? cue.trackId,
+        }),
+        ...(cue.layerId && {
+          layerId: layerIds.get(cue.layerId) ?? cue.layerId,
+        }),
+      })),
+    }),
     ...(scene.audioGroups && {
       audioGroups: scene.audioGroups.map((group) => ({
         ...group,
@@ -268,7 +289,7 @@ export function duplicate(scene: Scene, order: number): Scene {
     ...(scene.tracks && {
       tracks: scene.tracks.map((track) => ({
         ...track,
-        id: itemId(),
+        id: trackIds.get(track.id)!,
         ...(track.groupId && { groupId: groupIds.get(track.groupId) }),
       })),
     }),
@@ -405,6 +426,10 @@ export const sourceById = createIdLookup<Source>();
 export const clipById = createIdLookup<Clip>();
 export const cutById = createIdLookup<Cut>();
 
+export function playbackClip(library: Library, id: string) {
+  return clipById(library.builtInSounds, id) ?? clipById(library.clips, id);
+}
+
 // The store replaces immutable summaries on save, even within one timestamp
 // second. Give each snapshot a local identity so layers also refresh after
 // edits to linked pages, without serializing the mask or every vertex.
@@ -492,7 +517,7 @@ export function pagedSource(
   scene: Scene,
   sources: Sources,
 ): PagedScreenSource | undefined {
-  if (scene.tracks?.length) return;
+  if (scene.tracks?.length || scene.visualCues?.length) return;
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
   if (visible.length !== 1 || !item) return;
@@ -535,15 +560,19 @@ export function placeholderAction(item: SceneItem) {
 export function references(scene: Scene, id: string) {
   return (
     !!scene.tracks?.some((t) => t.clipId === id) ||
+    !!scene.visualCues?.some(
+      (cue) => cue.kind === "image" && cue.sourceId === id,
+    ) ||
     scene.items.some((item) => item.kind === "image" && item.sourceId === id)
   );
 }
 
+export function hasSceneMedia(scene: Scene) {
+  return !!scene.tracks?.some((t) => !t.video?.hidden);
+}
+
 export function hasSceneOutput(scene: Scene) {
-  return (
-    scene.items.some((i) => !i.hidden) ||
-    !!scene.tracks?.some((t) => !t.video?.hidden)
-  );
+  return scene.items.some((i) => !i.hidden) || hasSceneMedia(scene);
 }
 
 // The folder watcher reports a library change for every scene write, including
@@ -552,11 +581,12 @@ export function previewRevision(scene: Scene, library: Library) {
   return JSON.stringify([
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
+    scene.visualCues,
     scene.audioMode ?? "together",
     scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
-      const clip = clipById(library.clips, track.clipId);
+      const clip = playbackClip(library, track.clipId);
       const cut = cutById(clip?.cuts, track.cutId);
       return [
         track,
@@ -567,8 +597,11 @@ export function previewRevision(scene: Scene, library: Library) {
         cut?.status,
       ];
     }),
-    ...scene.items
-      .filter((item) => !item.hidden && item.kind === "image")
+    ...[
+      ...scene.items.filter((item) => !item.hidden),
+      ...(scene.visualCues ?? []),
+    ]
+      .filter((item) => item.kind === "image")
       .map((item) => {
         const media = library.media.find((m) => m.id === item.sourceId);
         return media && [media.id, media.revision, media.approved];
@@ -723,6 +756,13 @@ export function samePicture(a: Scene, b: Scene) {
   return index === visible.length;
 }
 
+function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length && a.every((cue, i) => sameVisualCue(cue, b[i]!)))
+  );
+}
+
 /** Saved layout includes GM-only fields. Rust sends null for absent options. */
 export function sameLayout(a: Scene, b?: Scene) {
   if (!b || !a.id || !a.revision || a.id !== b.id || a.revision !== b.revision)
@@ -735,6 +775,7 @@ export function sameLayout(a: Scene, b?: Scene) {
       a.notes === b.notes &&
       sameCanvas(a, b) &&
       sameMix(a, b) &&
+      sameVisualCues(a.visualCues, b.visualCues) &&
       a.items.length === b.items.length &&
       a.items.every((item, i) => {
         const other = b.items[i]!;
@@ -765,6 +806,26 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
+function requiredVersion(patch: Partial<Scene>) {
+  if (patch.visualCues?.length)
+    return Math.max(...patch.visualCues.map(visualCueVersion));
+  if (patch.audioGroups?.length) return 4;
+  if (
+    patch.tracks ||
+    patch.audioMode != null ||
+    patch.master != null ||
+    patch.crossfadeMs != null
+  )
+    return 3;
+  if (
+    patch.items?.some(
+      (i) => i.frameLocked || i.style || i.kind === "initiative",
+    )
+  )
+    return 2;
+  return 1;
+}
+
 // Coalesce pointer streams. Commits start a new history,
 // so an undo can never reinstate an earlier file revision or a duplicate ID.
 export function edit(
@@ -783,21 +844,7 @@ export function edit(
     scene: {
       ...draft.scene,
       ...patch,
-      version:
-        draft.scene.version >= 4 || patch.audioGroups?.length
-          ? 4
-          : draft.scene.version >= 3 ||
-              patch.tracks ||
-              patch.audioMode != null ||
-              patch.master != null ||
-              patch.crossfadeMs != null
-            ? 3
-            : draft.scene.version === 2 ||
-                patch.items?.some(
-                  (i) => i.frameLocked || i.style || i.kind === "initiative",
-                )
-              ? 2
-              : 1,
+      version: Math.max(draft.scene.version, requiredVersion(patch)),
     },
     past:
       merge && draft.past.length

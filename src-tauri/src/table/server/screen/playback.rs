@@ -8,7 +8,7 @@ mod commands;
 mod groups;
 mod program;
 mod transition;
-pub(super) use commands::Control;
+pub(super) use commands::{Control, LinkedSound};
 use program::{Program, Voice};
 use transition::Pending;
 
@@ -282,6 +282,10 @@ impl HeldVideo {
 }
 
 impl Playback {
+    pub(super) fn switching(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Called once for a public turn change by the display owner. Pending
     /// proposals and crossfade tails never receive automatic triggers.
     pub(super) fn trigger_turn(&mut self, at: u64) -> bool {
