@@ -58,12 +58,6 @@ const withCamera = (scene: Scene, next: SceneItem): Scene => ({
   items: scene.items.map((i) => (i.id === next.id ? camera(i, next) : i)),
 });
 
-/** This window's live session, if Now playing started it. */
-function ownSession(controller: Controller) {
-  const { liveEdit } = controller.state.getState();
-  return liveEdit?.destination !== undefined ? liveEdit.origin : undefined;
-}
-
 /**
  * Moving the map on the screens from Now playing. It is Edit live, started
  * by the GM's first pan, zoom or link: `editLive` returns the scene on the
@@ -77,12 +71,15 @@ export function useLiveMap({
   targets,
   base,
   offline,
+  scope,
 }: {
   controller: Controller;
   targets: number[] | undefined;
   /** The scene the players see now, from the live picture. */
   base: Scene | undefined;
   offline: boolean;
+  /** Identity of the Show and paired TVs, independent of camera revisions. */
+  scope?: string;
 }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const elements = useCampaignStore((s) => s.elements);
@@ -103,6 +100,25 @@ export function useLiveMap({
   // A refusal holds for the rest of that drag or wheel turn.
   const refused = useRef(false);
   const lifetime = useRef<AbortController>(null);
+  const acquired = useRef<Scene | undefined>(undefined);
+
+  function ownSession() {
+    const { liveEdit, status } = controller.state.getState();
+    if (
+      !status ||
+      !targets ||
+      liveEdit?.destination === undefined ||
+      liveEdit.origin !== acquired.current
+    )
+      return;
+    const recipients = status.screens?.filter(
+      (s) =>
+        s.phase === "connected" &&
+        (liveEdit.destination === 0 || liveEdit.destination === s.target),
+    );
+    if (recipients && matchesTargets(recipients, targets))
+      return liveEdit.origin;
+  }
 
   const active = !!origin && liveEdit?.origin === origin;
   /** Scenes is editing live. Never run a second session or take it over. */
@@ -137,10 +153,11 @@ export function useLiveMap({
       setMoving(false);
       setLocal(undefined);
       setProblem(undefined);
-      const own = ownSession(controller);
+      const own = acquired.current;
+      acquired.current = undefined;
       if (own) controller.stopLive(own);
     };
-  }, [controller, targetKey]);
+  }, [controller, targetKey, scope]);
 
   useLiveFrames(controller, active ? origin : undefined, local ?? none, moving);
 
@@ -219,6 +236,7 @@ export function useLiveMap({
         if (!pending.current.size && !link.current) return false;
         return refuse(changed);
       }
+      acquired.current = live;
       setOrigin(live);
       let current = live;
       for (const next of pending.current.values())
@@ -233,7 +251,7 @@ export function useLiveMap({
 
   /** The live session, started once however many changes are waiting. */
   function ensure(signal: AbortSignal) {
-    if (ownSession(controller)) return Promise.resolve(true);
+    if (ownSession()) return Promise.resolve(true);
     if (!start.current) {
       setStarting(true);
       start.current = begin(signal).finally(() => {
@@ -263,7 +281,7 @@ export function useLiveMap({
     link.current = null;
     setProblem(undefined);
     if (next.sourceId === target.sourceId) {
-      if (!ownSession(controller)) pending.current.set(next.id, next);
+      if (!ownSession()) pending.current.set(next.id, next);
       apply(scene, next);
       void ensure(signal);
       return;
@@ -272,14 +290,12 @@ export function useLiveMap({
     // first, inside the live session, as Scenes does before a live swap.
     link.current = next;
     if (!(await ensure(signal)) || link.current !== next) return;
-    const own = ownSession(controller);
+    const own = ownSession();
     if (!own) return;
     const layer = movableMap(own, sources, next.id);
     if (!layer) return;
     const current = () =>
-      !signal.aborted &&
-      link.current === next &&
-      own === ownSession(controller);
+      !signal.aborted && link.current === next && own === ownSession();
     const linked = camera(layer, next);
     const { label, warning } = describe(linked, sources);
     if (warning) return void setProblem(label + " · " + warning);
@@ -318,6 +334,7 @@ export function useLiveMap({
     sources,
     navigation,
     starting,
+    active,
     foreign,
     problem,
     moving,

@@ -1,4 +1,7 @@
 import React from "react";
+import { installDisplay } from "./watch-fixture.mjs";
+import { startScreen } from "../../src-tauri/web/screen.js";
+import receiverDocument from "../../src-tauri/web/screen.html?raw";
 import "@/index.css";
 import { createRoot } from "react-dom/client";
 import click from "../../src-tauri/web/click.mp3?inline";
@@ -616,12 +619,14 @@ window.project = async (input) => {
   if (input.action === "render") return frame();
   throw Error(input.action);
 };
+const observing = params.has("watch");
 let seats = Array.from(
   { length: Number(params.get("count")) || 2 },
   (_, index) => index + 1,
 ).map((target) => ({
   target,
   tableMarks: true,
+  ...(observing && { pairingRevision: target, presentationId: "shared-show" }),
   ...(params.has("visuals") && {
     pairingRevision: target,
     visualCuesV1: true,
@@ -857,6 +862,7 @@ if (params.has("mix")) {
   }
 }
 const snapshot = (target = 1) => ({
+  ...(observing && { watchScreen: true, markOwnership: true }),
   ...((params.has("visuals") || params.has("videoPreview")) && {
     nowMs: Math.floor(performance.now()),
   }),
@@ -872,6 +878,29 @@ const snapshot = (target = 1) => ({
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (observing && cmd.action === "beginTool")
+      return {
+        ...snapshot(cmd.target),
+        toolProof: "tool-" + window.actions.length,
+      };
+    if (observing && cmd.action === "pointer" && cmd.sample?.op !== "renew") {
+      seats = seats.map((s) => {
+        if (cmd.target && cmd.target !== s.target) return s;
+        const seq = (s.pointer?.seq ?? 0) + 1;
+        const sample = {
+          seq,
+          point: cmd.point,
+          color: cmd.color,
+          remainingMs: 2000,
+          sampleId: cmd.sample?.id,
+        };
+        const pings =
+          cmd.mark?.kind === "ping"
+            ? [...(s.pointer?.pings ?? []), sample].slice(-12)
+            : undefined;
+        return { ...s, pointer: { ...sample, mark: cmd.mark, pings } };
+      });
+    }
     if (cmd.action === "triggerVisual" || cmd.action === "clearVisual") {
       const channel = cmd.weather ? "weather" : "visual";
       const seq = channel + "Seq";
@@ -988,7 +1017,10 @@ const controller = (window.controller = createScreenController(
         await new Promise((resolve) => {
           window.finishPreview = resolve;
         });
-      return { ...snapshot(cmd.target), preview: frame() };
+      return {
+        ...snapshot(cmd.target),
+        preview: window.previewFrame ?? frame(),
+      };
     }
     if (cmd.action === "editLive") {
       if (window.delayEntry)
@@ -1134,6 +1166,45 @@ window.refreshPicture = () => {
 window.changeVisualSeat = (target, patch) => {
   seats = seats.map((s) => (s.target === target ? { ...s, ...patch } : s));
 };
+if (observing) {
+  installDisplay(
+    (target) => seats.find((s) => s.target === target),
+    () => current,
+    () => landscape().data,
+  );
+  // The same receiver entry point and bundled markup used by the installed TV.
+  window.testReceiver = async (output, png) => {
+    const node = document.createElement("iframe");
+    node.title = "Test TV";
+    node.width = "960";
+    node.height = "540";
+    node.srcdoc = receiverDocument;
+    const loaded = new Promise((resolve) => (node.onload = resolve));
+    document.body.appendChild(node);
+    await loaded;
+    const view = node.contentWindow;
+    const stop = startScreen(view, async (action, body, signal) => {
+      if (action === "pair")
+        return Response.json({ target: 1, token: "local", phrase: "test" });
+      if (action === "frame")
+        return body.confirm ? new Response() : await fetch(png);
+      if (body.leave) return new Response();
+      if (body.ack === output.revision) {
+        window.testReceipt = body.ack;
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        );
+      }
+      return Response.json(output);
+    });
+    window.closeReceiver = () => {
+      stop();
+      node.remove();
+    };
+    view.document.getElementById("code").value = "123456";
+    view.document.querySelector("form").requestSubmit();
+  };
+}
 window.setScreenSizes = (sizes) => {
   seats = sizes.map((dimensions, i) => ({
     ...(seats[i] ?? seats[0]),

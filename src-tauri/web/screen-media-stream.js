@@ -66,11 +66,11 @@ export function fragmentQueue(window, post, clock) {
           if (transfer.signal.aborted) return;
           const received = window.performance.now();
           const time = response.headers.get("X-Screen-Time");
-          if (!/^\d+$/.test(time) || !Number.isSafeInteger(+time))
+          if (clock && (!/^\d+$/.test(time) || !Number.isSafeInteger(+time)))
             throw new Error("Missing clock sample");
           const bytes = await readFragment(response, transfer.signal);
           if (transfer.signal.aborted) return;
-          clock(+time, sent, received);
+          clock?.(+time, sent, received);
           resolve(bytes);
         } catch (error) {
           reject(error);

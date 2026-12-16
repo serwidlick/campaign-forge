@@ -1,12 +1,8 @@
-import { LoaderCircle, MousePointer2, Radio } from "lucide-react";
+import { LoaderCircle, Radio } from "lucide-react";
 import type { Ref } from "react";
 import { Button } from "@/components/Button";
-import type { createScreenController } from "@/features/table/screen-controller";
 import { liveRestriction } from "@/features/table/screen-status";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import { LiveTools } from "../LiveTools";
-
-type Controller = ReturnType<typeof createScreenController>;
 
 export function EditLiveButton({
   status,
@@ -112,37 +108,5 @@ export function LiveStatus({
         )}
       </span>
     </div>
-  );
-}
-
-export function LiveActions({
-  controller,
-  label,
-  marks,
-  pointer,
-}: {
-  controller: Controller;
-  label: string;
-  marks?: boolean;
-  pointer: boolean;
-}) {
-  return (
-    <>
-      {marks && <LiveTools controller={controller} />}
-      <Button
-        size="sm"
-        variant={pointer ? "primary" : "ghost"}
-        className="justify-center @min-[25rem]:min-w-30"
-        aria-pressed={pointer}
-        aria-label="Show pointer"
-        title={"Show your pointer over the scene on " + label}
-        onClick={controller.togglePointer}
-      >
-        <MousePointer2 size={14} />
-        <span className="@max-[25rem]:sr-only">
-          {pointer ? "Pointer on" : "Show pointer"}
-        </span>
-      </Button>
-    </>
   );
 }

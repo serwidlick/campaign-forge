@@ -156,6 +156,148 @@ async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
 }
 
 #[tokio::test]
+async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let track = video_track(&clips::test_video_clip(&state, [52, 26, 243]), 0., 1.);
+    let scene = json!({
+        "name":"Vista","version":3,"canvas":[16,9],"order":1,
+        "items":[], "tracks":[track]
+    });
+    let tv = connect(&table, 1).await;
+    let status = command(host, review(&table, &scene, 1, 1).await)
+        .await
+        .unwrap();
+    let address =
+        json!({"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]});
+    let observe = |input: Value| {
+        screen::watch_screen(
+            host.app.clone(),
+            host.screen.clone(),
+            None,
+            serde_json::from_value(input).unwrap(),
+        )
+    };
+    let waiting = poll(&table, &tv, Value::Null, Value::Null).await;
+    let pending = &waiting["playback"]["pending"];
+    let proposal = observe(address.clone()).await.unwrap();
+    assert_eq!(proposal["pending"], true);
+    assert_eq!(proposal["output"]["state"], "blank");
+    assert!(proposal["output"].get("playback").is_none());
+    let fetch_monitor = |revision: &Value, track: &Value, index: usize| {
+        let mut request = address.clone();
+        request["revision"] = revision.clone();
+        request["segment"] = json!({"playbackId":pending["id"],"trackId":track,"index":index});
+        screen::read_asset(host.app.clone(), host.screen.clone(), None, request)
+    };
+    assert!(
+        fetch_monitor(&waiting["revision"], &track["id"], 0)
+            .await
+            .is_err()
+    );
+    let frame = poll(&table, &tv, Value::Null, report(pending, "ready")).await;
+    let program = &frame["playback"]["current"];
+    assert_eq!(program["tracks"].as_array().unwrap().len(), 2);
+    let watched = observe(address.clone()).await.unwrap();
+    let active = &watched["output"]["playback"]["current"];
+    assert_eq!(active["startMs"], program["startMs"]);
+    assert_eq!(active["tracks"], json!([program["tracks"][0]]));
+    assert_eq!(active["volume"], 0.0);
+    assert!(!watched["output"].to_string().contains("Private cue"));
+    let mut known = address.clone();
+    known["playbackId"] = active["id"].clone();
+    let next = observe(known).await.unwrap();
+    assert!(
+        next["output"]["playback"]["current"]["tracks"][0]
+            .get("times")
+            .is_none()
+    );
+    for i in [0, 1] {
+        let media = fetch_monitor(&frame["revision"], &track["id"], i)
+            .await
+            .unwrap();
+        let tv_bytes = fetch(&table, &tv, program, i).await.bytes().await.unwrap();
+        assert_eq!(media, tv_bytes);
+    }
+    assert!(
+        fetch_monitor(&frame["revision"], &program["tracks"][1]["id"], 0)
+            .await
+            .is_err()
+    );
+    assert!(
+        fetch_monitor(&waiting["revision"], &track["id"], 0)
+            .await
+            .is_err()
+    );
+    // The TV's confirmed picture changes independently of the video
+    // program. An in-flight visual fragment remains valid across redraws.
+    let painted = |ack| poll_after_paint(&table, &tv, report(program, "playing"), Value::Null, ack);
+    painted(frame["revision"].clone()).await;
+    let live = command(host, json!({"action":"editLive","sceneVersion":3}))
+        .await
+        .unwrap();
+    // The initial observation validates video approval. Cursor-only
+    // snapshots do not rescan the prepared files, even with a real deck.
+    let confirmed = observe(address.clone()).await.unwrap();
+    let scans = clips::Checks::stream_checks(&state);
+    command(
+        host,
+        json!({"action":"pointer","sceneVersion":3,"proof":live["liveProof"],"point":[0.25,0.75]}),
+    )
+    .await
+    .unwrap();
+    let mut follow = address.clone();
+    follow["version"] = confirmed["version"].clone();
+    follow["playbackId"] = active["id"].clone();
+    let mark = observe(follow).await.unwrap();
+    assert_eq!(mark["output"]["pointer"]["point"], json!([0.25, 0.75]));
+    assert_eq!(mark["output"]["playback"]["current"]["id"], active["id"]);
+    assert_eq!(clips::Checks::stream_checks(&state), scans);
+    // A new observer and a binary read must each perform fresh checks.
+    observe(address.clone()).await.unwrap();
+    let fresh = clips::Checks::stream_checks(&state);
+    assert!(fresh > scans);
+    fetch_monitor(&frame["revision"], &track["id"], 1)
+        .await
+        .unwrap();
+    assert!(clips::Checks::stream_checks(&state) > fresh);
+    let mut draft = live["live"].clone();
+    draft["items"] = json!([{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Hello","rect":[0,0,1,1],"fit":"contain"}]);
+    let move_picture = command(
+        host,
+        json!({"action":"updateLive","sceneVersion":3,"scene":draft,"proof":live["liveProof"]}),
+    );
+    let receipt = async {
+        loop {
+            let changed = painted(frame["revision"].clone()).await;
+            if changed["revision"] != frame["revision"] {
+                painted(changed["revision"].clone()).await;
+                break;
+            }
+        }
+    };
+    let (moved, _) = tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::join!(move_picture, receipt)
+    })
+    .await
+    .unwrap();
+    assert_ne!(moved.unwrap()["revision"], frame["revision"]);
+    assert!(
+        fetch_monitor(&frame["revision"], &track["id"], 1)
+            .await
+            .is_ok()
+    );
+    command(host, json!({"action":"blank"})).await.unwrap();
+    assert!(
+        fetch_monitor(&frame["revision"], &track["id"], 0)
+            .await
+            .is_err()
+    );
+    table.close().await;
+}
+
+#[tokio::test]
 async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_independently() {
     let table = plain_table().await;
     let host = &table.served;

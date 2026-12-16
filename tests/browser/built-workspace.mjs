@@ -1,7 +1,7 @@
 // Smoke-test the production chunks after pnpm build. All requests are
 // intercepted locally and only synthetic campaign data reaches the app.
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { launchBrowser } from "./harness.mjs";
 
 // Exercise the production cascade without requiring a map image or a live TV.
@@ -12,28 +12,41 @@ async function checkPanelStyles(page) {
     const pane = document.createElement("div");
     pane.className = "leaflet-pane";
     map.append(pane);
-    const ping = document.createElement("span");
-    ping.className = "scene-ping";
-    document.body.append(map, ping);
+    document.body.append(map);
     const result = {
       mapOverflow: getComputedStyle(map).overflow,
       panePosition: getComputedStyle(pane).position,
-      pingPosition: getComputedStyle(ping).position,
-      pingEvents: getComputedStyle(ping).pointerEvents,
     };
     map.remove();
-    ping.remove();
     return result;
   });
   assert.deepEqual(styles, {
     mapOverflow: "hidden",
     panePosition: "absolute",
-    pingPosition: "absolute",
-    pingEvents: "none",
   });
 }
 
 const assets = new Set(await readdir("dist/assets"));
+// Marks are now rendered inside the same display document as a browser TV.
+// Verify the production bundle carries that document with its own styles.
+// scenes.mjs checks the computed styles in the actual editing surface.
+const bundled = await Promise.all(
+  Array.from(assets)
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => readFile("dist/assets/" + file, "utf8")),
+);
+assert.ok(
+  bundled.some((chunk) => {
+    const source = chunk.replaceAll("\\n", " ");
+    return (
+      /#pings > span\s*\{\s*position:\s*absolute/.test(source) &&
+      /#pings,\s*#drawing,\s*#countdown\s*\{[^}]*pointer-events:\s*none/.test(
+        source,
+      )
+    );
+  }),
+  "Missing display ping styles in the production bundle",
+);
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage();

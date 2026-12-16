@@ -91,6 +91,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Verify player display and GM previews
+        run: node tests/browser/display-parity.mjs
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm build

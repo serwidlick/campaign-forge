@@ -43,6 +43,16 @@ The [GM controller](../src/features/table/screen-controller.ts) gives each works
 
 The [Rust profile definitions](../src-tauri/src/storage/scenes/clips/avc.rs) and [browser profile definitions](../src-tauri/web/video-profiles.js) use the same [codec fixtures](../tests/video-profiles.json). A group command checks a stream once per path, cut and revision. Each owner is still checked separately. Independent operations never reuse a prior validation result.
 
+### Changing what players see
+
+Add player-visible behaviour to the [shared display](../src-tauri/web/screen-display.js) and its playback, visual or mark modules. The [TV](../src-tauri/web/screen.js) owns pairing, speakers and paint reports. [PlayerDisplay](../src/features/table/PlayerDisplay.tsx) mounts the same document and drawing code in the GM window. Its [observer](../src-tauri/web/screen-observer.js) accepts either a silent live snapshot or a private rehearsal. Resizing Now playing keeps the same display and video players. Edit keeps authoring guides, selection and GM-only artwork outside the player image.
+
+For new data, start with the [host output](../src-tauri/src/table/server/screen/observer.rs) and the existing sharing rules. Include changes in the output version. Send approved resource references separately from bytes and bind each read to the paired TV and current presentation. Keep GM-only hit areas, write permissions and receiver credentials out of the display. Watching a TV never confirms its picture. Rehearsals use local time and private assets without joining the live watch.
+
+The [shared tool controller](../src/features/table/screen-tools.ts) owns permission, colour, deadlines and cancellation for Edit live and Now playing. Map gestures use a separate live-edit proof. A GM can watch one TV, move a shared map on both TVs and send a ping only to the watched TV.
+
+Extend the [display fixture](../tests/fixtures/display-output.json) and [browser checks](../tests/browser/display-parity.mjs) with an expected visible result. Rust checks the fixture against the host output. The browser checks the receiver, both sizes of Now playing and the private player preview. The opt-in Rust test `browser_media_walkthrough` runs two receivers and a joined browser GM against a temporary table.
+
 ### Removing media
 
 The [editor inventory](../src/features/scenes/library/use-media-references.ts) identifies references in the open draft, saved files and Recently deleted. [Storage](../src-tauri/src/storage/scenes/references.rs) rechecks the files while holding the campaign lock. Picture confirmation names the saved and trashed revisions separately. Moving a scene between those lists requires a new review. A referenced playback copy cannot be removed until its tracks have been removed from recoverable scenes. The original clip and each playback copy are checked separately.

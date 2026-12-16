@@ -80,6 +80,8 @@ pub fn run() {
             table::table_stop_hosting,
             table::table_host_status,
             table::table_screen,
+            table::table_watch_screen,
+            table::table_watch_asset,
             table::scene_command,
             #[cfg(desktop)]
             scene_media::scene_import_size,

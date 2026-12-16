@@ -246,13 +246,15 @@ The first visual upgrades the scene to version 5. Cards, map highlights and orig
 
 Choose **Now playing** in Scenes, the world bible or the screen controls. The top bar says which screens are playing and has **Blank all** and **Stop all**. Below the scene’s name is a preview of what the players see, then a volume and transport for each audio group, **Pause scene** and **Live volume**. Each group also says what is playing: the current playlist track, the ambience sounds that are on, or **All muted**. These apply to every screen playing that scene. If your screens are playing different scenes, choose one first. If another GM splits or replaces the group, choose again; Now playing never moves your controls to another scene. The GM can work on a different scene in the editor while this one plays.
 
-Choose **Expand preview** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, cues and **Blank all** stay available. Choose **Restore preview** or press **Esc** to return without interrupting playback or ending a live map edit.
+Use **Viewing Screen** to inspect one TV at a time, including a handout, message or blank screen. Changing the viewed TV leaves the mixer and cue destinations alone. If a TV is paired again, select it again. The monitor follows the host’s approved output. The status beside each TV tells you whether that TV has actually confirmed the picture.
 
-The preview uses the editor’s **Interact** canvas with the scene confirmed by the screen, including live edits. You can keep editing a different draft privately. On the campaign computer, video follows the scene’s playback clock silently, including when paused. Sound stays on the selected speakers. A remote GM sees a still frame. If the host cannot provide the live picture, a saved preview is labelled as such when available.
+Choose **Expand preview** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues and **Blank all** stay available. **Restore preview** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the preview and closes the dialog, one step at a time.
+
+The monitor and private player previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. With an older host you may see only an approved still. Losing the live connection clears the picture. Your private draft stays in the editor.
 
 Drag any unlocked map in the preview to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
 
-Selecting a map leaves the screens unchanged. Moving it changes the players’ view and leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
+Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. A map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
 
 Switching scenes in **Now playing** replaces the live view without a save prompt. To keep it, choose **Manage screens** → **Save as new scene** before switching. The pencil beside the scene title opens the saved scene privately in **Scenes**, even when it’s outside the selected playlist.
 
@@ -341,14 +343,20 @@ If you have unsaved changes when you choose **Edit live**, **Discard** opens the
 
 ### Point, draw or start a timer
 
-During **Edit live**, use the toolbar below the canvas. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
+Use the same toolbar below the picture in **Edit live** and **Now playing**, including the expanded preview. You can open **Now playing** from another workspace and use the tools without starting a live edit. Choose a colour swatch or enter a six-digit hex colour and select **Apply**. The pointer, pings and drawings share that colour.
+
+In **Now playing**, check **Tools on Screen 1** before you point. It defaults to the TV you are watching. Choose **Tools on all screens** to mark every connected TV when they have confirmed the same Show and picture. Map movement and cues keep their own destinations. One GM can use tools on a given TV at a time. A second GM can still use a different TV.
+
+Tools need a confirmed scene, including an ordinary still picture or a scene without a map. Direct messages and pages, whole-body handouts, and first-frame-only video Shows are view-only. Wait for moving video to load before using the monitor tools.
+
+For keyboard control, select a tool and use **Tab** or **Shift+Tab** to focus the picture. Use the arrow keys to move, or hold **Shift** for larger steps. Press **Enter** to ping, or press it once to start a line and again to finish it.
 
 - **Show pointer** sends an arrow to the selected screen or **All screens**. Its tip follows your position inside the canvas. Moving outside hides the arrow. Choose **Pointer on** to turn it off.
 - **Ping** lets you click or tap several spots. Each ring keeps its original colour and disappears after two seconds. Up to 12 pings can overlap. Screens with reduced motion show static rings.
 - **Draw** lets you drag a temporary line over the scene. Select **Draw** or **Ping** again to stop that tool.
 - **Timer** offers one-tap presets of 30 seconds, 1 minute, 3 minutes and 5 minutes. For a custom countdown enter minutes and seconds, then select **Start timer**. Choose any duration from one second to one hour. The countdown replaces the timer button. Select it to stop early.
 
-Switching tools clears the previous tool. These controls are temporary and leave the saved scene unchanged.
+Switching tools clears the previous tool. Press **Esc** to dismiss a menu first, then stop a tool, restore an expanded preview and close the window, one press at a time. Expanding and restoring the preview keep the countdown running. Changing the destination, closing the view that started a tool, switching away from the app or preparing a new Show on that TV ends the tool, including any countdown. These controls are temporary and leave the saved scene unchanged.
 
 If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
 

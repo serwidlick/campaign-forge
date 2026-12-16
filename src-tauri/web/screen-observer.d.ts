@@ -1,0 +1,32 @@
+import type { WatchReply, DisplayAsset } from "../../src/lib/screen-watch";
+
+export type DisplayOutput = WatchReply["output"];
+export type DisplayReader = (
+  request: DisplayAsset,
+  signal: AbortSignal,
+  revision: number,
+) => Promise<ArrayBuffer>;
+export type DisplayStatus = "loading" | "ready" | "unavailable" | "blank";
+export type DisplayBounds = Pick<
+  DOMRectReadOnly,
+  "width" | "height" | "left" | "top"
+>;
+export type DisplayOptions = {
+  read?: DisplayReader;
+  onPages?: (count: number) => void;
+  localVideo?: (id: string) => { src: string; label: string };
+  now?: () => number | undefined;
+  status: (
+    state: DisplayStatus,
+    bounds?: DisplayBounds,
+    output?: DisplayOutput,
+  ) => void;
+};
+export function observeDisplay(
+  window: Window,
+  options: DisplayOptions,
+): {
+  update(output?: DisplayOutput, feedback?: unknown): void;
+  resize(): void;
+  dispose(): void;
+};

@@ -245,6 +245,22 @@ async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
         .await
         .unwrap();
     let both = poll(report(program, "paused"), Value::Null, ack.clone()).await;
+    let observe = || {
+        let input =
+            json!({"epoch":timed["epoch"],"target":1,"pairingRevision":timed["pairingRevision"]});
+        screen::watch_screen(
+            host.app.clone(),
+            host.screen.clone(),
+            None,
+            serde_json::from_value(input).unwrap(),
+        )
+    };
+    let initial = observe().await.unwrap();
+    assert_eq!(
+        initial["output"]["visual"]["weather"],
+        both["visual"]["weather"]
+    );
+    assert!(initial["output"].get("playback").is_none());
     let active = &both["playback"]["current"];
     assert_eq!(active["paused"], true);
     let tracks = active["tracks"].as_array().unwrap();
@@ -260,11 +276,20 @@ async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
         .unwrap();
     assert_eq!(cleared["weatherCues"].as_array().unwrap().len(), 1);
     let after = poll(report(active, "paused"), Value::Null, ack.clone()).await;
+    let monitor = observe().await.unwrap();
+    assert_eq!(
+        monitor["output"]["visual"]["weather"],
+        after["visual"]["weather"]
+    );
+    assert!(monitor["version"].as_u64() > initial["version"].as_u64());
     let remaining = &after["playback"]["current"];
     assert_eq!(remaining["tracks"].as_array().unwrap().len(), 3);
     assert_eq!(remaining["tracks"][2]["id"], tracks[3]["id"]);
     tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
     let expired = poll(report(remaining, "paused"), Value::Null, ack.clone()).await;
+    let clear = observe().await.unwrap();
+    assert_eq!(clear["output"]["visual"]["weather"]["layers"], json!([]));
+    assert!(clear["version"].as_u64() > monitor["version"].as_u64());
     let current = &expired["playback"]["current"];
     assert_eq!(current["tracks"].as_array().unwrap().len(), 2);
     assert_eq!(current["tracks"][1]["id"], tracks[1]["id"]);
