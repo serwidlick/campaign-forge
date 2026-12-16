@@ -23,11 +23,7 @@ export function MapControls({
   };
 
   return (
-    <InspectorSection
-      label="Map controls"
-      initiallyOpen
-      value={view.zoom.toFixed(1) + "×"}
-    >
+    <InspectorSection label="Map controls" value={view.zoom.toFixed(1) + "×"}>
       {modern && (
         <label className="flex items-start gap-2">
           <input

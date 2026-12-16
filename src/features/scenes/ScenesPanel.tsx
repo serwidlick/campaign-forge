@@ -1,10 +1,12 @@
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
+  Bookmark,
+  ChevronDown,
   ChevronRight,
   Copy,
-  Hand,
   LayoutTemplate,
-  MousePointer2,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -64,8 +66,8 @@ import { SceneAlert } from "./SceneAlert";
 import { SceneCanvas } from "./SceneCanvas";
 import { SceneDialog } from "./SceneDialog";
 import { SceneMapPage } from "./SceneMapPage";
-import { InspectorSection } from "./InspectorSection";
 import { Inspector, ItemPicker } from "./SceneItems";
+import { MenuItem, MenuNote } from "./SceneMenu";
 import { SceneLayers } from "./SceneLayers";
 import { NewScene, SceneLibrary } from "./SceneLibrary";
 import { SceneOutput } from "./SceneOutput";
@@ -88,6 +90,8 @@ type Modal =
   | { audio: true; initialClip?: string }
   | { pageId: string };
 const tabs = ["Library", "Prepare", "Inspector"] as const;
+const mode =
+  "rounded-[5px] px-2.5 py-[3px] text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-pressed:bg-ink-800 aria-pressed:text-ink-100";
 const noScreen = () => () => {};
 
 function useScenePointer(origin: Scene | null) {
@@ -376,16 +380,6 @@ export function ScenesPanel({
             : undefined,
       }
     : undefined;
-  const header = (
-    <SceneHeader
-      editor={editor}
-      live={broadcasting}
-      running={run.running}
-      compact={compact}
-      workspace={workspace}
-      canSave={canSave}
-    />
-  );
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
   function chooseTrack(
     track: SceneTrack,
@@ -439,12 +433,109 @@ export function ScenesPanel({
       />
     );
 
+  const notesToggle = (
+    <button
+      type="button"
+      className="flex min-w-0 shrink-0 items-center gap-1 rounded py-1 text-xs text-ink-300 hover:text-ink-100"
+      aria-label="GM notes · private"
+      aria-expanded={notesOpen}
+      title="Private GM notes · never shown to players"
+      onClick={() => setNotesOpen(!notesOpen)}
+    >
+      <ChevronRight
+        size={13}
+        aria-hidden
+        className={"shrink-0 " + (notesOpen ? "rotate-90" : "")}
+      />
+      GM notes
+      {scene.notes.trim() && !notesOpen && (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-ember-400"
+          title="Notes added"
+        />
+      )}
+    </button>
+  );
+  const canArrange = scene.items.length > 0 || !!scene.tracks?.length;
+  const sceneActions = !run.running && !!scene.id && !editor.conflict;
+  const playOrder = editor.index >= 0;
+  const options = (
+    <>
+      {canArrange && (
+        <MenuItem
+          disabled={offline || editor.invalid}
+          onClick={() => {
+            editor.setError("");
+            setModal("variant");
+          }}
+        >
+          <Bookmark size={14} aria-hidden /> Save variant
+        </MenuItem>
+      )}
+      {sceneActions && (
+        <MenuItem
+          disabled={offline || editor.invalid}
+          onClick={() => void editor.copy()}
+        >
+          <Copy size={14} aria-hidden /> Duplicate scene
+        </MenuItem>
+      )}
+      {playOrder && (
+        <>
+          <MenuItem
+            disabled={!editor.saved || editor.index === 0}
+            title={editor.saved ? undefined : "Save first to change play order"}
+            onClick={() => editor.reorder(-1)}
+          >
+            <ArrowUp size={14} aria-hidden /> Move scene earlier
+          </MenuItem>
+          <MenuItem
+            disabled={
+              !editor.saved || editor.index === library.scenes.length - 1
+            }
+            title={editor.saved ? undefined : "Save first to change play order"}
+            onClick={() => editor.reorder(1)}
+          >
+            <ArrowDown size={14} aria-hidden /> Move scene later
+          </MenuItem>
+        </>
+      )}
+      {!run.running && next && (
+        <MenuItem onClick={() => void open(next)}>
+          <ArrowRight size={14} aria-hidden />
+          <span className="min-w-0 truncate">Next scene · {next.name}</span>
+        </MenuItem>
+      )}
+      {sceneActions && (
+        <MenuItem
+          className="text-red-300"
+          disabled={offline || editor.invalid}
+          onClick={() => void editor.remove()}
+        >
+          <Trash2 size={14} aria-hidden /> Delete scene
+        </MenuItem>
+      )}
+      {!canArrange && !sceneActions && !playOrder && (
+        <MenuNote>Add an item or save the scene to see more options.</MenuNote>
+      )}
+    </>
+  );
+
   return (
     <section
       aria-label="Scenes"
       className="@container/scenes relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ink-950 text-ink-100"
       onKeyDown={shortcut}
     >
+      <SceneHeader
+        editor={editor}
+        live={broadcasting}
+        running={run.running}
+        compact={compact}
+        workspace={workspace}
+        canSave={canSave}
+        options={options}
+      />
       {run.running && <RunBar run={run} edit={editPlaylist} rows={liveRows} />}
       <div className="flex flex-wrap justify-center gap-1 border-b border-ink-800 py-1 @max-[23rem]:gap-0 @max-[23rem]:[&_button]:px-1 @min-[56rem]:hidden">
         {tabs.map((name) =>
@@ -547,7 +638,7 @@ export function ScenesPanel({
         <aside
           className={
             (tab === "Library" ? "block" : "hidden") +
-            " w-full min-w-0 shrink-0 border-r border-ink-800 bg-ink-900 @min-[56rem]:block @min-[56rem]:w-52 @min-[70rem]:w-60"
+            " w-full min-w-0 shrink-0 border-r border-ink-800 @min-[56rem]:block @min-[56rem]:w-[168px] @min-[70rem]:w-52"
           }
         >
           {run.running ? (
@@ -576,126 +667,112 @@ export function ScenesPanel({
           )}
         </aside>
         <div
+          id={panelId}
+          role={workspace ? "tabpanel" : undefined}
+          aria-label={workspace ? (audio ? "Audio" : "Scene") : undefined}
           className={
-            workspace
-              ? (tab === "Library" ? "hidden" : "flex") +
-                " min-h-0 min-w-0 flex-1 flex-col @min-[56rem]:flex"
-              : "contents"
+            (tab === "Library" ? "hidden" : "flex") +
+            " min-h-0 min-w-0 flex-1 flex-col @min-[56rem]:flex @min-[56rem]:flex-row"
           }
         >
-          {workspace && header}
-          <div
-            id={panelId}
-            role={workspace ? "tabpanel" : undefined}
-            aria-label={workspace ? (audio ? "Audio" : "Scene") : undefined}
-            className={
-              workspace
-                ? "flex min-h-0 min-w-0 flex-1 flex-col @min-[56rem]:flex-row"
-                : "contents"
-            }
-          >
-            {audio ? (
-              <AudioWorkspace
-                editor={audioEditor}
-                draft={editor}
-                inspector={trackInspector}
-                settings={trackSettings}
-                showSettings={setTrackSettings}
-                replace={replaceTrack}
-                add={chooseTrack}
-                open={(s) => void open(s)}
-                media={(initialClip) => setModal({ audio: true, initialClip })}
-                editVideo={(id) => {
-                  setSelected(id);
-                  setInteracting(false);
-                  setMixing(false);
-                  setTab("Inspector");
-                }}
-              />
-            ) : (
-              <>
+          {audio ? (
+            <AudioWorkspace
+              editor={audioEditor}
+              draft={editor}
+              inspector={trackInspector}
+              settings={trackSettings}
+              showSettings={setTrackSettings}
+              replace={replaceTrack}
+              add={chooseTrack}
+              open={(s) => void open(s)}
+              media={(initialClip) => setModal({ audio: true, initialClip })}
+              editVideo={(id) => {
+                setSelected(id);
+                setInteracting(false);
+                setMixing(false);
+                setTab("Inspector");
+              }}
+            />
+          ) : (
+            <>
+              <div
+                className={
+                  (compact
+                    ? "@max-[56rem]:h-[clamp(4rem,25%,14rem)] @max-[56rem]:flex-none "
+                    : "") +
+                  "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto px-[18px] pt-3 pb-1 @max-[28rem]:px-2"
+                }
+              >
                 <div
                   className={
-                    (tab === "Library" ? "hidden" : "flex") +
-                    (compact
-                      ? " @max-[56rem]:h-[clamp(4rem,25%,14rem)] @max-[56rem]:flex-none"
-                      : "") +
-                    " min-h-0 min-w-0 flex-1 flex-col overflow-auto @min-[56rem]:flex"
+                    (compact ? "@max-[56rem]:hidden " : "") +
+                    "flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
                   }
                 >
-                  {!workspace && header}
-                  <div
-                    className={
-                      (compact ? "@max-[56rem]:hidden " : "") +
-                      "flex flex-wrap items-center gap-1.5 px-3 py-2"
-                    }
+                  <button
+                    type="button"
+                    aria-label="Add item"
+                    title="Add an item to the scene"
+                    className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-[11px] text-[13px] text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-500"
+                    disabled={full && !canAddVideo}
+                    onClick={() => pick()}
                   >
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="border border-ember-400/40 bg-ember-500/10 text-ember-300"
-                      disabled={full && !canAddVideo}
-                      onClick={() => pick()}
+                    <Plus size={13} aria-hidden />
+                    Add
+                  </button>
+                  {scene.items.some((item) => item.kind === "map") && (
+                    <div
+                      role="group"
+                      aria-label="Canvas mode"
+                      className="flex shrink-0 items-center rounded-lg border border-ink-700 p-[3px] text-[13px]"
                     >
-                      <Plus size={14} />
-                      Add item
-                    </Button>
-                    {scene.items.some((item) => item.kind === "map") && (
-                      <div
-                        role="group"
-                        aria-label="Canvas mode"
-                        className="flex shrink-0 items-center rounded-lg border border-ink-700 bg-ink-900 p-0.5"
+                      <button
+                        type="button"
+                        className={mode}
+                        aria-pressed={!explore}
+                        title="Move and resize scene layers"
+                        onClick={() => changeMode(false)}
                       >
-                        <button
-                          type="button"
-                          className={choice}
-                          aria-pressed={!explore}
-                          title="Move and resize scene layers"
-                          onClick={() => changeMode(false)}
-                        >
-                          <MousePointer2
-                            size={13}
-                            className="@max-[28rem]:hidden"
-                          />{" "}
-                          Arrange
-                        </button>
-                        <button
-                          type="button"
-                          className={choice}
-                          aria-pressed={explore}
-                          title={
-                            maps.length
-                              ? "Pan, zoom and follow map links"
-                              : "Add or unlock a visible map to interact"
-                          }
-                          disabled={!maps.length}
-                          onClick={() => changeMode(true)}
-                        >
-                          <Hand size={13} className="@max-[28rem]:hidden" />{" "}
-                          Interact
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      className={choice + " @min-[56rem]:hidden"}
-                      aria-label="New from template"
-                      title="Start with a template"
-                      onClick={() => setModal("create")}
-                    >
-                      <LayoutTemplate size={14} />
-                      <span className="hidden @min-[36rem]:inline">
-                        New from template
-                      </span>
-                    </button>
-                    <WorkspaceTools
-                      zoom={zoom}
-                      setZoom={setZoom}
-                      snap={snap}
-                      setSnap={setSnap}
-                    />
+                        Arrange
+                      </button>
+                      <button
+                        type="button"
+                        className={mode}
+                        aria-pressed={explore}
+                        title={
+                          maps.length
+                            ? "Pan, zoom and follow map links"
+                            : "Add or unlock a visible map to interact"
+                        }
+                        disabled={!maps.length}
+                        onClick={() => changeMode(true)}
+                      >
+                        Interact
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    className={choice + " @min-[56rem]:hidden"}
+                    aria-label="New from template"
+                    title="Start with a template"
+                    onClick={() => setModal("create")}
+                  >
+                    <LayoutTemplate size={14} />
+                    <span className="hidden @min-[36rem]:inline">
+                      New from template
+                    </span>
+                  </button>
+                  <WorkspaceTools
+                    zoom={zoom}
+                    setZoom={setZoom}
+                    snap={snap}
+                    setSnap={setSnap}
+                  />
+                  <label className="relative flex shrink-0 items-center text-[13px] text-ink-300 hover:text-ink-100">
                     <select
-                      className="ml-auto min-w-0 rounded bg-ink-900 px-1.5 py-1 text-xs text-ink-200"
+                      className="appearance-none rounded bg-transparent py-1 pr-4 pl-1 focus-visible:outline-2 focus-visible:outline-ember-400"
                       aria-label="Canvas orientation"
+                      title="Canvas orientation"
                       value={portrait ? "portrait" : "landscape"}
                       onChange={(event) =>
                         patch({
@@ -706,276 +783,193 @@ export function ScenesPanel({
                         })
                       }
                     >
-                      <option value="landscape">Landscape</option>
-                      <option value="portrait">Portrait</option>
+                      <option value="landscape">16:9</option>
+                      <option value="portrait">9:16</option>
                     </select>
-                  </div>
-                  <div
-                    className={
-                      (compact ? "@max-[56rem]:min-h-0 " : "") +
-                      "flex min-h-52 flex-1 flex-col px-3"
-                    }
-                  >
-                    <SceneCanvas
-                      scene={scene}
-                      library={library}
-                      player={player}
-                      videoEditing={trackEditing}
-                      navigation={navigation}
-                      interacting={explore}
-                      onPoint={point}
-                      onMoving={setMoving}
-                      marks={
-                        controller && broadcasting ? (
-                          <MarkSurface controller={controller} />
-                        ) : null
-                      }
-                      group={group}
-                      toggle={toggle}
-                      moveFrames={(items, merge) => patch({ items }, merge)}
-                      snap={snap}
-                      zoom={zoom}
-                      compact={compact}
-                      selected={selected}
-                      select={setSelected}
-                      update={update}
-                      add={() => pick()}
-                      swap={pick}
-                      editingText={(item) => {
-                        setSelected(item.id);
-                        setTab("Inspector");
-                        requestAnimationFrame(() => {
-                          const input = textInput.current;
-                          const section = input?.closest("details");
-                          if (section) section.open = true;
-                          input?.focus();
-                        });
-                      }}
-                      dragging={dragging?.[0]}
-                      drop={(x, y) => {
-                        if (dragging)
-                          place(dragging[0], dragging[1], undefined, [x, y]);
-                        setDragging(undefined);
-                      }}
-                      sources={sources}
+                    <ChevronDown
+                      size={12}
+                      aria-hidden
+                      className="pointer-events-none absolute right-0"
                     />
-                  </div>
-                  <div
-                    className={
-                      (compact ? "@max-[56rem]:hidden " : "") +
-                      "@container/footer shrink-0 border-t border-ink-800 px-3 py-1 text-xs text-ink-300"
-                    }
-                  >
-                    <div className="flex min-h-7 items-center gap-1">
-                      <button
-                        type="button"
-                        className="mr-auto flex min-w-0 items-center gap-1 rounded py-1 hover:text-ink-100"
-                        aria-label="GM notes · private"
-                        aria-expanded={notesOpen}
-                        onClick={() => setNotesOpen(!notesOpen)}
-                      >
-                        <ChevronRight
-                          size={13}
-                          className={notesOpen ? "rotate-90" : ""}
-                        />
-                        <span className="truncate">
-                          GM notes
-                          <span className="@max-[24rem]/footer:hidden">
-                            {" "}
-                            · private
-                          </span>
-                        </span>
-                        {scene.notes.trim() && !notesOpen && (
-                          <span
-                            className="size-1.5 shrink-0 rounded-full bg-ember-400"
-                            title="Notes added"
-                          />
-                        )}
-                      </button>
-                      {(scene.items.length > 0 || !!scene.tracks?.length) && (
-                        <Button
-                          className="shrink-0"
-                          size="sm"
-                          disabled={offline || editor.invalid}
-                          variant="ghost"
-                          onClick={() => {
-                            editor.setError("");
-                            setModal("variant");
-                          }}
-                        >
-                          Save variant
-                        </Button>
-                      )}
-                      {!run.running && next && (
-                        <Button
-                          size="sm"
-                          className="shrink-0"
-                          variant="ghost"
-                          onClick={() => void open(next)}
-                        >
-                          Next scene
-                          <ArrowRight size={14} />
-                        </Button>
-                      )}
-                    </div>
-                    {notesOpen && (
-                      <textarea
-                        aria-label="Private GM notes"
-                        rows={4}
-                        className={field + " mt-2"}
-                        value={scene.notes}
-                        onBlur={editor.endBurst}
-                        onChange={(event) =>
-                          patch({ notes: event.target.value }, "notes")
-                        }
-                      />
-                    )}
-                  </div>
+                  </label>
                 </div>
-                <aside
-                  aria-label="Scene inspector"
+                <div
                   className={
-                    (tab === "Inspector" ? "flex" : "hidden") +
-                    " w-full min-h-0 min-w-0 flex-1 flex-col overflow-auto [container-type:size] border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:flex @min-[56rem]:w-56 @min-[70rem]:w-64"
+                    (compact ? "@max-[56rem]:min-h-0 " : "") +
+                    "flex min-h-52 flex-1 flex-col"
                   }
                 >
-                  <SceneLayers
-                    items={scene.items}
-                    videos={mediaEnabled ? videos : []}
-                    sources={sources}
-                    selected={selected}
-                    select={(id) => {
-                      if (videos.some((track) => track.id === id))
-                        setInteracting(false);
-                      setSelected(id);
-                    }}
+                  <SceneCanvas
+                    scene={scene}
+                    library={library}
+                    player={player}
+                    videoEditing={trackEditing}
+                    navigation={navigation}
+                    interacting={explore}
+                    onPoint={point}
+                    onMoving={setMoving}
+                    marks={
+                      controller && broadcasting ? (
+                        <MarkSurface controller={controller} />
+                      ) : null
+                    }
+                    notes={notesToggle}
                     group={group}
                     toggle={toggle}
-                    interacting={explore}
-                    live={broadcasting}
+                    moveFrames={(items, merge) => patch({ items }, merge)}
+                    snap={snap}
+                    zoom={zoom}
+                    compact={compact}
+                    selected={selected}
+                    select={setSelected}
                     update={update}
-                    updateVideo={
-                      trackEditing
-                        ? (track, key) => {
-                            const video = track.video;
-                            if (track === selectedVideo && !video[key])
-                              player.current?.pause();
-                            patch(
-                              withTrack(scene, {
-                                ...track,
-                                video: { ...video, [key]: !video[key] },
-                              }),
-                            );
-                          }
-                        : undefined
+                    add={() => pick()}
+                    swap={pick}
+                    editingText={(item) => {
+                      setSelected(item.id);
+                      setTab("Inspector");
+                      requestAnimationFrame(() => {
+                        const input = textInput.current;
+                        const section = input?.closest("details");
+                        if (section) section.open = true;
+                        input?.focus();
+                      });
+                    }}
+                    dragging={dragging?.[0]}
+                    drop={(x, y) => {
+                      if (dragging)
+                        place(dragging[0], dragging[1], undefined, [x, y]);
+                      setDragging(undefined);
+                    }}
+                    sources={sources}
+                  />
+                </div>
+                {notesOpen && (
+                  <textarea
+                    aria-label="Private GM notes"
+                    rows={4}
+                    className={
+                      (compact ? "@max-[56rem]:hidden " : "") +
+                      field +
+                      " shrink-0"
+                    }
+                    value={scene.notes}
+                    onBlur={editor.endBurst}
+                    onChange={(event) =>
+                      patch({ notes: event.target.value }, "notes")
                     }
                   />
-                  <div
-                    ref={properties}
-                    className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
-                  >
-                    {!mediaEnabled &&
-                      !broadcasting &&
-                      (library.sceneVersion ?? 1) >= 3 && (
-                        <div className="mx-3 space-y-1 text-xs">
-                          {!!scene.tracks?.length && (
-                            <p className="py-2 text-ink-300">
-                              Audio & video · {scene.tracks.length}. Edit
-                              playback copies on the campaign computer.
-                            </p>
-                          )}
-                          <SaveMix editor={editor} open={(s) => void open(s)} />
-                        </div>
-                      )}
-                    <Inspector
-                      canvas={scene.canvas}
-                      offline={offline || pending || editor.loading}
-                      live={broadcasting}
-                      separateDetails={library.mapAnnotationsV1 === true}
-                      checkingMap={checkingMap}
-                      cancelCheck={cancelCheck}
-                      camera={(item) =>
-                        (library.sceneVersion ?? 1) >= 2 && !offline ? (
-                          <CameraBookmarks
-                            key={item.id + item.sourceId}
-                            editor={editor}
-                            item={item}
-                            live={broadcasting}
-                            update={update}
-                          />
-                        ) : null
-                      }
-                      modern={(library.sceneVersion ?? 1) >= 2}
-                      items={scene.items}
-                      navigation={navigation}
-                      interacting={explore}
-                      selected={selected}
-                      select={setSelected}
-                      sources={sources}
-                      update={update}
-                      replace={pick}
-                      invalid={editor.setInvalid}
-                      inputRef={textInput}
-                      endBurst={editor.endBurst}
-                      arrange={(items) => patch({ items })}
-                    />
-                    {mediaEnabled && selectedVideo && (
-                      <TrackInspector
-                        key={selectedVideo.id}
-                        editor={editor}
-                        track={selectedVideo}
-                        replace={replaceTrack}
-                        visual={{
-                          live: broadcasting,
-                          player,
-                          editSoundtrack: () => {
-                            editor.selectTrack(selectedVideo.id);
-                            setTrackSettings(true);
-                            changeWorkspace(true);
-                          },
-                        }}
-                      />
-                    )}
-                    {!run.running && scene.id && !editor.conflict && (
-                      <div className="mx-3 border-t border-ink-800 py-1 text-xs">
-                        <InspectorSection
-                          label="Scene actions"
-                          value={scene.name}
-                        >
-                          <p
-                            className="truncate text-ink-300"
-                            title={scene.name}
-                          >
-                            {scene.name}
+                )}
+              </div>
+              <aside
+                aria-label="Scene inspector"
+                className={
+                  (tab === "Inspector" ? "flex" : "hidden") +
+                  " w-full min-h-0 min-w-0 flex-1 flex-col overflow-auto [container-type:size] border-l border-ink-800 bg-ink-900 @min-[56rem]:flex-none @min-[56rem]:flex @min-[56rem]:w-[232px] @min-[70rem]:w-64"
+                }
+              >
+                <SceneLayers
+                  items={scene.items}
+                  videos={mediaEnabled ? videos : []}
+                  sources={sources}
+                  selected={selected}
+                  select={(id) => {
+                    if (videos.some((track) => track.id === id))
+                      setInteracting(false);
+                    setSelected(id);
+                  }}
+                  group={group}
+                  toggle={toggle}
+                  interacting={explore}
+                  live={broadcasting}
+                  update={update}
+                  updateVideo={
+                    trackEditing
+                      ? (track, key) => {
+                          const video = track.video;
+                          if (track === selectedVideo && !video[key])
+                            player.current?.pause();
+                          patch(
+                            withTrack(scene, {
+                              ...track,
+                              video: { ...video, [key]: !video[key] },
+                            }),
+                          );
+                        }
+                      : undefined
+                  }
+                />
+                <div
+                  ref={properties}
+                  className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
+                >
+                  {!mediaEnabled &&
+                    !broadcasting &&
+                    (library.sceneVersion ?? 1) >= 3 && (
+                      <div className="mx-3.5 space-y-1 text-xs">
+                        {!!scene.tracks?.length && (
+                          <p className="py-2 text-ink-300">
+                            Audio & video · {scene.tracks.length}. Edit playback
+                            copies on the campaign computer.
                           </p>
-                          <div className="flex flex-wrap items-center gap-1">
-                            <Button
-                              size="sm"
-                              disabled={offline || editor.invalid}
-                              variant="ghost"
-                              onClick={() => void editor.copy()}
-                            >
-                              <Copy size={14} />
-                              Duplicate scene
-                            </Button>
-                            <Button
-                              size="sm"
-                              disabled={offline || editor.invalid}
-                              variant="danger"
-                              onClick={() => void editor.remove()}
-                            >
-                              <Trash2 size={14} />
-                              Delete scene
-                            </Button>
-                          </div>
-                        </InspectorSection>
+                        )}
+                        <SaveMix editor={editor} open={(s) => void open(s)} />
                       </div>
                     )}
-                  </div>
-                </aside>
-              </>
-            )}
-          </div>
+                  <Inspector
+                    canvas={scene.canvas}
+                    offline={offline || pending || editor.loading}
+                    live={broadcasting}
+                    separateDetails={library.mapAnnotationsV1 === true}
+                    checkingMap={checkingMap}
+                    cancelCheck={cancelCheck}
+                    camera={(item) =>
+                      (library.sceneVersion ?? 1) >= 2 && !offline ? (
+                        <CameraBookmarks
+                          key={item.id + item.sourceId}
+                          editor={editor}
+                          item={item}
+                          live={broadcasting}
+                          update={update}
+                        />
+                      ) : null
+                    }
+                    modern={(library.sceneVersion ?? 1) >= 2}
+                    items={scene.items}
+                    navigation={navigation}
+                    interacting={explore}
+                    selected={selected}
+                    hasVideo={!!selectedVideo}
+                    select={setSelected}
+                    sources={sources}
+                    update={update}
+                    replace={pick}
+                    invalid={editor.setInvalid}
+                    inputRef={textInput}
+                    endBurst={editor.endBurst}
+                    arrange={(items) => patch({ items })}
+                  />
+                  {mediaEnabled && selectedVideo && (
+                    <TrackInspector
+                      key={selectedVideo.id}
+                      editor={editor}
+                      track={selectedVideo}
+                      replace={replaceTrack}
+                      visual={{
+                        live: broadcasting,
+                        player,
+                        editSoundtrack: () => {
+                          editor.selectTrack(selectedVideo.id);
+                          setTrackSettings(true);
+                          changeWorkspace(true);
+                        },
+                      }}
+                    />
+                  )}
+                </div>
+              </aside>
+            </>
+          )}
         </div>
       </div>
       <SceneOutput

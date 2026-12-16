@@ -71,6 +71,8 @@ interface Props {
   drop: (x: number, y: number) => void;
   onMoving: (active: boolean) => void;
   marks?: ReactNode;
+  /** The GM notes toggle, first in the row under the canvas. */
+  notes?: ReactNode;
   onPoint?: (point: [number, number] | null) => void;
 }
 
@@ -99,6 +101,7 @@ export function SceneCanvas({
   onPoint,
   onMoving,
   marks,
+  notes,
 }: Props) {
   const [guides, setGuides] = useState<Guides>({});
   const gesture = useRef<Gesture | null>(null);
@@ -649,30 +652,33 @@ export function SceneCanvas({
       <div
         className={
           (compact ? "@max-[56rem]:hidden " : "") +
-          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-1.5 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
+          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-3 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
         }
       >
-        {activeMap ? (
-          <SceneMapControls
-            item={activeMap}
-            update={update}
-            navigation={navigation}
-          />
-        ) : visible.some(({ warning }) => warning) ? (
-          <span className="text-amber-300">
-            Choose, relink or hide unavailable items before preview.
-          </span>
-        ) : interacting ? (
-          "Select a map to explore."
-        ) : group.length > 1 ? (
-          group.length + " selected · Drag or use arrows to move together."
-        ) : selectedVideo ? (
-          "Drag to move · Alt + arrows to resize."
-        ) : selected ? (
-          "Drag to move · Shift-click to group · Alt + arrows to resize."
-        ) : (
-          "Select a layer to move or resize it."
-        )}
+        {notes}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right">
+          {activeMap ? (
+            <SceneMapControls
+              item={activeMap}
+              update={update}
+              navigation={navigation}
+            />
+          ) : visible.some(({ warning }) => warning) ? (
+            <span className="text-amber-300">
+              Choose, relink or hide unavailable items before preview.
+            </span>
+          ) : interacting ? (
+            "Select a map to explore."
+          ) : group.length > 1 ? (
+            group.length + " selected · Drag or use arrows to move together."
+          ) : selectedVideo ? (
+            "Drag to move · Alt + arrows to resize."
+          ) : selected ? (
+            "Drag to move · Shift-click to group · Alt + arrows to resize."
+          ) : (
+            "Select a layer to move or resize it."
+          )}
+        </div>
       </div>
     </>
   );

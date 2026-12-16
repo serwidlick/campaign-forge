@@ -83,7 +83,6 @@ export function LayerBackground({
   return (
     <InspectorSection
       label="Background"
-      initiallyOpen
       value={value ? "Transparent" : "Solid"}
     >
       <div className="flex gap-1.5">

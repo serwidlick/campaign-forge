@@ -5,6 +5,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     name: "Scene inspector",
   });
   const dialog = page.getByRole("dialog");
+  const summary = (hasText) => inspector.locator("summary").filter({ hasText });
   const select = async (kind, name) => {
     await button("Add item").click();
     await button(kind, dialog).click();
@@ -22,10 +23,8 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     await button("Side panel", inspector).getAttribute("aria-pressed"),
     "true",
   );
-  assert.equal(
-    await button("Transparent", inspector).getAttribute("aria-pressed"),
-    "true",
-  );
+  // Folded, Background still says the turn board is transparent.
+  assert.match(await summary(/^Background/).innerText(), /Transparent/);
   await button("Start encounter", inspector).click();
   await inspector.getByText(/Now .*Mira/).waitFor();
   assert.ok(await button("Previous turn", inspector).isDisabled());
@@ -97,6 +96,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
 
   await open(1280, "picture");
   await button(/^Last ferry/).click();
+  await summary(/^Picture focus/).click();
   const slider = inspector.getByRole("slider", { name: /Zoom/ });
   await slider.press("End");
   const focus = button("Picture focus", inspector);
@@ -111,6 +111,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   assert.equal(await slider.inputValue(), "1");
   assert.ok(await focus.isDisabled());
   await select("Portrait", "Guide");
+  await summary(/^Picture focus/).click();
   await slider.press("ArrowRight");
   assert.equal(await slider.inputValue(), "1.1");
   console.log(

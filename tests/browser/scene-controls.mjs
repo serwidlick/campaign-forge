@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 
 export async function checkSceneControls({ page, open, button, canvas }) {
+  await checkSafetyBar({ page, open, button });
   const tools = page.getByLabel("Live table tools");
   const footer = page.getByRole("region", { name: "On screen" });
   const pointer = button("Show pointer");
   const stop = button("Stop live");
+  // Blank is last: it stays in the safety group at the top, not this line.
   const controls = [
     canvas,
     footer,
     tools,
     pointer,
-    button("Blank Screen 1"),
     stop,
+    button(
+      "Blank Screen 1",
+      page.getByRole("group", { name: "Screen safety" }),
+    ),
   ];
   const geometry = () =>
     Promise.all(controls.map((node) => node.boundingBox()));
@@ -25,8 +30,12 @@ export async function checkSceneControls({ page, open, button, canvas }) {
     await tools.waitFor();
     const before = await geometry();
     assert.ok(before.every(Boolean));
+    assert.ok(
+      before[5].y + before[5].height <= before[0].y,
+      "Blank should stay above the canvas at " + width,
+    );
     if (width >= 895) {
-      for (const rect of before.slice(2))
+      for (const rect of before.slice(2, 5))
         assert.ok(
           Math.abs(
             rect.y + rect.height / 2 - before[2].y - before[2].height / 2,
@@ -176,5 +185,104 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   await cue.waitFor({ state: "detached" });
   console.log(
     "Only the saved scene rerenders its thumbnail. Source changes and reconnects clear old images in the library and run queue",
+  );
+}
+
+// The safety group keeps Now playing, Stop all audio and Blank in one
+// place and order in every mode, and no first Enter can reach them.
+async function checkSafetyBar({ page, open, button }) {
+  const safety = page.getByRole("group", { name: "Screen safety" });
+  const names = () =>
+    safety
+      .getByRole("button")
+      .evaluateAll((nodes) =>
+        nodes.map(
+          (node) => node.getAttribute("aria-label") ?? node.textContent,
+        ),
+      );
+  const blanks = () =>
+    page.evaluate(
+      () => window.actions.filter((c) => c.action === "blank").length,
+    );
+  for (const width of [390, 1280]) {
+    await open(width, "liveMap&details&count=2", 770);
+    const prepare = await names();
+    assert.deepEqual(prepare, [
+      "Now playing",
+      "Stop all audio",
+      "Blank Screen 1",
+      "Blank a screen",
+    ]);
+    const where = await safety.boundingBox();
+    await button("Edit live").click();
+    await button("Stop live").waitFor();
+    assert.deepEqual(await names(), prepare, "Live reordered the safety group");
+    assert.deepEqual(await safety.boundingBox(), where);
+    await button("Stop live").click();
+    if (width > 1000) {
+      await button("Run session").click();
+      await page.getByRole("region", { name: "Run session" }).waitFor();
+      assert.deepEqual(await names(), prepare);
+      assert.deepEqual(await safety.boundingBox(), where);
+    }
+  }
+
+  // The first Tab stop is the scene's own, and Enter in the name field
+  // never reaches Blank or Stop all audio.
+  await open(1280, "liveMap&details&count=2", 770);
+  const before = await blanks();
+  await page.keyboard.press("Tab");
+  const first = await page.evaluate(
+    () =>
+      document.activeElement.getAttribute("aria-label") ??
+      document.activeElement.textContent,
+  );
+  assert.doesNotMatch(first, /Blank|Stop all audio|Now playing/);
+  await page.getByLabel("Scene name · GM only").press("Enter");
+  assert.equal(await blanks(), before);
+  // The Blank arrow opens its list with the list focused, not an item, so
+  // a second Enter clears nothing. Escape returns to the arrow.
+  const arrow = button("Blank a screen", safety);
+  await arrow.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Blank a screen" });
+  await menu.waitFor();
+  // The toggle event moves focus a task after the list appears.
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute("role") === "menu",
+  );
+  assert.equal(
+    await menu.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), [
+    "Blank Screen 1",
+    "Blank Screen 2",
+    "Blank all",
+  ]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  assert.equal(await blanks(), before);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(
+    await arrow.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  // Arrow keys then pick a screen deliberately.
+  await page.keyboard.press("Enter");
+  await menu.waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute("role") === "menu",
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() =>
+    window.actions.some((c) => c.action === "blank" && c.target === 2),
+  );
+  assert.equal(await blanks(), before + 1);
+  console.log(
+    "The safety group keeps its order and place in prepare, live and run, and Blank needs a deliberate choice",
   );
 }

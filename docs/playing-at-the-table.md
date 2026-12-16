@@ -81,7 +81,7 @@ Before the session, open **Now playing**. Each TV under **Screens** has a mute a
 
 1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.
 2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
-3. Choose **Preview** to see the scene as a picture. For a **Text only** TV or a long handout, make the clue or handout the only visible item and choose **Preview as pages**. A text clue can have up to 2,000 characters. Use plain text without links or file paths.
+3. Choose **Preview** to see the scene as a picture. For a **Text only** TV or a long handout, make the clue or handout the only visible item, open the arrow beside **Preview** and choose **Preview as pages**. A text clue can have up to 2,000 characters. Use plain text without links or file paths.
 4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
 5. To turn pages, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
 
@@ -93,7 +93,7 @@ The paged handout shows plain text from the public section of the saved page. **
 2. Use **Arrange** to move and resize layers. In the Inspector, expand **Image fit** and choose **Fit** to see the whole image or **Fill · crop** to fill the frame. Switch to **Interact** above the canvas to explore a map without moving its frame.
 3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
 
-Select any Inspector heading to fold or reopen its controls. For example, collapse **Background** and **Position & size** to make room for the map controls. Folding sections keeps your edits and leaves live screens alone.
+The Inspector puts the selected layer's main choice first: for a map, **Choose map** and then a layout. The other sections start folded and show their current value beside the heading, such as **Background · Solid** or **Position and size · 100 × 100%**. Select a heading to open or fold it. Folding sections keeps your edits and leaves live screens alone.
 
 For loose artwork, choose **Scenes → Media → Import files**. A remote GM can use **Pictures → Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
 
@@ -190,7 +190,7 @@ Choose **Scene → Add item → Video** for each looping video you want to add. 
 
 Videos play together behind the maps, pictures and text. In **Layers**, select a video and use **Bring video forward** or **Send video backward** to change which video appears on top. Give each a distinct **Track name** to help you find its channel in **Audio**. Each screen receives the full visible clips, so keep private details out of the recordings even where another layer covers them.
 
-Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, set the start and speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position & size** control framing.
+Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, set the start and speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position and size** control framing.
 
 If the copy has sound, turn on **Include soundtrack**. Choose the audio icon beside it to adjust its mix in **Audio**. The video and its soundtrack share one track. The eye in **Layers** hides both from the next presentation. Independent tracks keep their settings.
 
@@ -258,6 +258,14 @@ Open **Scenes** in the GM workspace, even before hosting. Choose **New scene** a
 
 On the desktop campaign computer, use **Scene** for visual layers and video framing and **Audio** for the [soundtrack](#build-a-soundtrack). Switching tabs keeps the same draft, undo history and screen selection. **Save scene** saves both the picture and the mix.
 
+The editor keeps the same places in every mode:
+
+- **Top bar:** the scene name, **Scene** and **Audio**, the save status, undo, redo, **Save scene** and **⋯ Scene options** (save variant, duplicate, move in the library, next scene and delete). On the right, **Now playing**, **Stop all audio** and **Blank** stay in the same order while you prepare and while you edit live. The arrow beside **Blank** lists each screen and **Blank all**. Opening it with the keyboard focuses the list, not an item, so a second Enter clears nothing.
+- **Left:** search, the filter, **+** for a new scene and the saved scenes. **Run session** and **⋯** (media, **Organise scenes** and **Refresh scenes**) sit at the bottom.
+- **Centre:** **Add**, **Arrange** or **Interact**, the snap, zoom and **Fit** buttons and the canvas orientation. **GM notes** opens under the canvas.
+- **Right:** **Layers**, then the selected layer. **⋯ Layer options** beside its name holds **Bring forward**, **Send backward**, **Swap item** and **Remove item**.
+- **Bottom:** the screens, **+** to add one, **Edit live** and **Preview**.
+
 Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
 
 The **Layers** list stays above the settings as you scroll. Select a frame on the canvas to bring its row into view. Use the eye and padlock on any row, including a video, to hide or lock that layer without changing selection.
@@ -265,7 +273,7 @@ The **Layers** list stays above the settings as you scroll. Select a frame on th
 Use **Hide private** in **Add item** or **Swap item** to narrow your search. The host still checks the selected source before displaying it.
 
 - For **Image** and **Portrait**, zoom in and drag the focus rectangle in **Picture focus**. Arrow keys move the crop, Enter centres it and **Reset** restores the full picture.
-- For **Text**, **Handout** and **Turn order**, choose **Side panel**, **Bottom strip**, **Card** or **Full frame** under **Layout**. You can still move and resize the frame afterwards. **Public text** shows which words a handout includes.
+- For **Text**, **Handout** and **Turn order**, choose **Side panel**, **Bottom strip**, **Card** or **Full frame** under the layer's main choice. You can still move and resize the frame afterwards. **Public text** shows which words a handout includes.
 - A [turn board](encounters.md#turn-order-on-a-tv) added over a scene starts with a transparent background on the right, or at the bottom in portrait orientation. The current public name is highlighted. The inspector's turn controls save the encounter immediately and update every screen using it. Use **Stop live** first if editing the layout live.
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
@@ -281,7 +289,7 @@ If you have unsaved changes when you choose **Edit live**, **Discard** opens the
 
 ### Point, draw or start a timer
 
-During **Edit live**, use the toolbar beside **Blank**. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
+During **Edit live**, use the toolbar below the canvas. The colour swatch sets one colour for the pointer, pings and drawings. Choose a swatch or enter a six-digit hex colour and select **Apply**.
 
 - **Show pointer** sends an arrow to the selected screen or **All screens**. Its tip follows your position inside the canvas. Moving outside hides the arrow. Choose **Pointer on** to turn it off.
 - **Ping** lets you click or tap several spots. Each ring keeps its original colour and disappears after two seconds. Up to 12 pings can overlap. Screens with reduced motion show static rings.
@@ -302,9 +310,9 @@ Saving a private revision can leave the original on just one TV. If a **Live onl
 
 ### Organise and recover scenes
 
-- Star a saved scene to find it under **Favourites**. Open the folder beside the filter for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
-- **Save variant** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
-- In **Prepare**, expand **Scene actions** in the Inspector for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
+- Star a saved scene to find it under **Favourites**. Choose **⋯** at the bottom of the scene list for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
+- **Save variant** in **⋯ Scene options** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
+- Open **⋯ Scene options** in the top bar for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
 
 ### Run a session
 
@@ -319,7 +327,7 @@ If the remote GM loses contact with the host, keep the editor open. The unsent d
 
 In the installed app, press a direction on the remote, tap the display or move the mouse to reveal **Leave screen**. This clears that display and releases its place at the table. Use Back to choose another table. A display uses a separate approval each time and never takes a player seat.
 
-**Blank** clears the selected screen and keeps the pairing. **Blank all** clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
+**Blank** in the top bar clears the selected screen and keeps the pairing. Its arrow lists each screen and **Blank all**, which clears every approved screen. In **Manage screens**, select an individual screen. Choose **Disconnect** to remove it, or choose **Replace screen** and keep the panel open while the old screen clears. A reload or a new hosting session requires fresh approval.
 
 If you switch tabs or minimise the paired screen app, the GM sees **In background** for a scene. The current scene keeps playing while the browser or app can still reach the host. **Blank** still stops it. When you return, the screen checks the latest picture and turn order before showing them. If the device suspends the app or freezes the tab, bring it back to the foreground and use **Retry playback** if offered.
 

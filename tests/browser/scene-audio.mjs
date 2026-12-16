@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fromLibraryMenu } from "./scene-media.mjs";
 
 // The sidebar shows the recordings to add or the selected track's settings.
 const tool = (mixer, name) =>
@@ -490,7 +491,7 @@ async function loadLegacyMix(page, button, track) {
       }),
     );
   }, track);
-  await button("Refresh scenes").click();
+  await fromLibraryMenu(page, "Refresh scenes");
   await button("Reload").click();
   await page.getByText("The saved scene has changed").waitFor({
     state: "detached",
