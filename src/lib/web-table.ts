@@ -266,6 +266,17 @@ export const web = {
     return (await request(`/api/assets/${path}`)).arrayBuffer();
   },
 
+  async moveToken(
+    encounter: string,
+    combatant: string,
+    cell: [number, number],
+  ): Promise<void> {
+    await request(
+      `/api/encounters/${encodeURIComponent(encounter)}/tokens/${encodeURIComponent(combatant)}`,
+      { ...postJson({ cell }), method: "PUT" },
+    );
+  },
+
   updateSheet(
     id: string,
     sheet: unknown,

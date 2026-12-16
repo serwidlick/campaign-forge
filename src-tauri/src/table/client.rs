@@ -297,6 +297,30 @@ impl Session {
         resp.json().await.map_err(|e| e.to_string())
     }
 
+    /// Moves this player's own token to a cell of the battle map.
+    pub async fn move_token(
+        &self,
+        encounter: &str,
+        combatant: &str,
+        cell: [i64; 2],
+    ) -> Result<(), String> {
+        let resp = self
+            .http
+            .put(format!(
+                "{}/api/encounters/{encounter}/tokens/{combatant}",
+                self.base
+            ))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "cell": cell }))
+            .send()
+            .await
+            .map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        Ok(())
+    }
+
     // ---- Notes ------------------------------------------------------------
 
     /// Sends a JSON body and reads the element the table answers with.

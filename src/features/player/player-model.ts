@@ -39,6 +39,12 @@ export interface PlayerSource {
     sheet: unknown,
     baseVersion: string,
   ): Promise<Element>;
+  /** Moves this player's own token to a cell of an encounter's battle map. */
+  moveToken?(
+    encounter: string,
+    combatant: string,
+    cell: [number, number],
+  ): Promise<void>;
   /** Writes a new note, as this player, into the GM's campaign folder. */
   createNote?(input: NoteInput): Promise<Element>;
   /** Changes or shares a note this player wrote. */
@@ -107,6 +113,8 @@ export function remoteSource(
     players,
     updateSheet: (id, sheet, baseVersion) =>
       table.updateSheet(id, sheet, baseVersion),
+    moveToken: (encounter, combatant, cell) =>
+      table.moveToken(encounter, combatant, cell),
     createNote: (input) => table.createNote(input),
     updateNote: (id, input) => table.updateNote(id, input),
     deleteNote: (id) => table.deleteNote(id),

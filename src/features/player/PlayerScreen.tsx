@@ -47,6 +47,7 @@ import {
   readEncounter,
 } from "@/features/encounters/encounter-model";
 import { EncounterOrderView } from "@/features/encounters/EncounterOrderView";
+import { PlayerBoard } from "@/features/battle/PlayerBoard";
 import { readSheet5e, sheetSummary } from "@/features/templates/dnd5e-model";
 import { PdfViewer } from "@/features/documents/PdfViewer";
 
@@ -824,8 +825,18 @@ function PlayerElementView({
     element.type === "character" ? readSheet5e(element.sheet) : null;
   const statblock =
     element.type === "creature" ? readStatBlock5e(element.statblock) : null;
-  const encounter =
-    element.type === "encounter" ? readEncounter(element) : null;
+  const encounter = useMemo(
+    () => (element.type === "encounter" ? readEncounter(element) : null),
+    [element],
+  );
+  // The table sends no turn when it is a hidden combatant's.
+  const encounterShown = useMemo(
+    () =>
+      encounter && element.turn === null
+        ? { ...encounter, turn: -1 }
+        : encounter,
+    [encounter, element.turn],
+  );
   const saveSheet = source.updateSheet;
   const myNote =
     ownsNote(element, source.playerName, source.playerId) &&
@@ -885,11 +896,18 @@ function PlayerElementView({
       <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
         <div className="mx-auto max-w-3xl space-y-6">
           {statblock && <StatBlockView name={element.name} sb={statblock} />}
-          {encounter && (
+          {encounterShown && (
+            <PlayerBoard
+              encounterId={element.id}
+              data={encounterShown}
+              board={element.board}
+              byId={byId}
+              source={source}
+            />
+          )}
+          {encounterShown && (
             <EncounterOrderView
-              data={
-                element.turn === null ? { ...encounter, turn: -1 } : encounter
-              }
+              data={encounterShown}
               byId={byId}
               onOpen={onOpen}
             />

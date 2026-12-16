@@ -128,6 +128,12 @@ async function webCommand(
         args.sheet,
         args.baseVersion as string,
       );
+    case "table_move_token":
+      return web.moveToken(
+        args.encounter as string,
+        args.combatant as string,
+        args.cell as [number, number],
+      );
     case "table_create_note":
       return web.createNote(args.input as NoteInput);
     case "table_update_note":
@@ -760,6 +766,10 @@ export const table = {
   /** Player: save the sheet of the character the GM assigned to you. */
   updateSheet(id: string, sheet: unknown, baseVersion: string) {
     return ipc<Element>("table_update_sheet", { id, sheet, baseVersion });
+  },
+  /** Player: move your own character's token on an encounter's battle map. */
+  moveToken(encounter: string, combatant: string, cell: [number, number]) {
+    return ipc<void>("table_move_token", { encounter, combatant, cell });
   },
   /** Player: write a note into the GM's campaign folder, as yours. */
   createNote(input: NoteInput) {

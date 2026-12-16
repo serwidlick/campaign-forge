@@ -165,7 +165,7 @@ export function BattleSection({
               }
             >
               <BattleMap
-                map={map}
+                board={map}
                 tokens={tokens}
                 readAsset={storage.readAsset}
                 scope="local"

@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub mod battle;
 pub(crate) mod fog;
 mod handout;
 mod map;
@@ -177,6 +178,7 @@ pub(super) fn shared_versions(
     capable: bool,
 ) -> Result<Vec<(ElementSummary, String)>, StorageError> {
     let entries = state.table_entries()?;
+    let boards = battle::boards(&entries);
     let mut originals = fog::Originals::default();
     let mut masks = HashMap::new();
     let mut visible = HashSet::new();
@@ -228,7 +230,10 @@ pub(super) fn shared_versions(
         if !viewer.is_some_and(|v| is_own_note(&summary.meta.kind, &summary.meta.extra, v)) {
             summary.links = entry.player_links;
         }
-        summaries.push((sanitize_summary(summary, &visible), entry.version));
+        let played_on = battle::map_of(&summary.meta.kind, &summary.meta.extra);
+        let mut summary = sanitize_summary(summary, &visible);
+        battle::project(&mut summary.meta.extra, played_on.as_deref(), &boards);
+        summaries.push((summary, entry.version));
     }
     summaries.sort_by(|(a, _), (b, _)| {
         (&a.meta.kind, &a.meta.name, &a.meta.id).cmp(&(&b.meta.kind, &b.meta.name, &b.meta.id))
@@ -530,6 +535,68 @@ pub fn update_sheet(
     Ok(Some(sanitize_element(saved, &visible, false)))
 }
 
+/// Moves a combatant's token on behalf of a player. Only the token's place
+/// changes; the rest of the encounter stays exactly as the GM has it.
+pub fn move_token(
+    state: &AppState,
+    id: &str,
+    viewer: &Viewer<'_>,
+    combatant: &str,
+    cell: [i64; 2],
+) -> Result<Result<(), battle::Refusal>, StorageError> {
+    state.refresh_table()?;
+    // The player's own copy says whether they can see the encounter at all
+    // and which board, if any, they are playing on.
+    let Some((shared, version)) = shared_versions(state, Some(viewer), true)?
+        .into_iter()
+        .find(|(summary, _)| summary.meta.id == id && summary.meta.kind == "encounter")
+    else {
+        return Ok(Err(battle::Refusal::NotShared));
+    };
+    let element = match state.read_element(id) {
+        Ok(e) if e.meta.id == id && e.version == version => e,
+        Ok(_) | Err(StorageError::ElementNotFound(_)) => {
+            return Ok(Err(battle::Refusal::NotShared));
+        }
+        Err(e) => return Err(e),
+    };
+    let owns = |page: &str| {
+        state
+            .read_element(page)
+            .is_ok_and(|e| e.meta.id == page && can_edit_sheet(&e, viewer))
+    };
+    let index = match battle::check_move(
+        &element.meta.extra,
+        shared.meta.extra.get(battle::BOARD),
+        combatant,
+        cell,
+        owns,
+    ) {
+        Ok(index) => index,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut extra = element.meta.extra.clone();
+    if let Some(row) = extra
+        .get_mut("combatants")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+        .and_then(Value::as_object_mut)
+    {
+        row.insert("pos".to_owned(), json!(cell));
+    }
+    // The version read above is the base: a GM edit in between wins and the
+    // player's client reports the conflict.
+    state.save_element_unseen(SaveElementInput {
+        id: element.meta.id.clone(),
+        name: element.meta.name.clone(),
+        tags: element.meta.tags.clone(),
+        body: element.body.clone(),
+        extra: Some(extra),
+        base_version: Some(element.version.clone()),
+    })?;
+    Ok(Ok(()))
+}
+
 /// Relative asset paths players may fetch: the images of shared maps, the
 /// portraits of shared elements and the PDFs of shared documents.
 pub fn shared_asset_paths(
@@ -550,6 +617,9 @@ pub fn shared_asset_paths(
             && let Some(file) = e.meta.extra.get("file").and_then(Value::as_str)
         {
             out.insert(file.to_owned());
+        }
+        if let Some(board) = battle::image(&e.meta.kind, &e.meta.extra) {
+            out.insert(board.to_owned());
         }
     }
     Ok(out)
@@ -680,6 +750,9 @@ fn player_order(extra: &mut Extra, visible: &HashSet<String>) {
 fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
     // Kind changes retain the private frontmatter on disk.
     extra.remove("beats");
+    // The map a fight is played on is the GM's reference. Players are given
+    // a board instead (`battle::project`).
+    extra.remove("battle");
     if kind != "encounter" {
         extra.remove("combatants");
     }

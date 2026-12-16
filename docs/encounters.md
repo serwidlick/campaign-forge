@@ -45,11 +45,21 @@ An encounter can be played on a grid. Under **Battle map** in the encounter pane
 
 Positions save with the encounter, in each combatant's `pos` (column and row). Choosing a different map takes every token off the board, because squares on one map mean nothing on another.
 
-For now the board is the GM's view only: players and TVs do not see it yet.
+### Players on the board
+
+Share the encounter and seated players see the board above the turn order, live. The map itself does not need to be shared: players get its picture and grid through the encounter, and none of its pins, routes or territories.
+
+- A player can drag the token of their own character, the one whose sheet names them as owner, while the encounter is running and it is their turn. Characters tied on initiative with whoever's turn it is can move too.
+- Their table refuses anything else, and the token snaps back with the reason: not their token, not their turn, or a square off the map.
+- You can move any token at any time, including while the encounter is still planned.
+- Tokens of hidden combatants are never sent to players.
+- A map with fog of war cannot be a battle map for players yet; they see the turn order only.
+
+Moving tokens needs the Campaign Forge app, on desktop or Android. Players who joined from a web browser see the board and every move, but cannot drag. TVs do not show the board yet.
 
 ## What players see
 
-An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
+An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
 
 ## Turn order on a TV
 

@@ -826,6 +826,18 @@ pub async fn table_update_sheet(
 }
 
 #[tauri::command]
+pub async fn table_move_token(
+    table: State<'_, TableState>,
+    encounter: String,
+    combatant: String,
+    cell: [i64; 2],
+) -> CommandResult<()> {
+    session(&table)?
+        .move_token(&encounter, &combatant, cell)
+        .await
+}
+
+#[tauri::command]
 pub async fn table_create_note(
     table: State<'_, TableState>,
     input: share::NoteInput,

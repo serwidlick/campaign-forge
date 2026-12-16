@@ -579,6 +579,34 @@
         box-shadow: 0 0 0 2px rgba(var(--ember-rgb), 0.45);
         cursor: pointer;
       }
+      .map .grid {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .map .token {
+        position: absolute;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 999px;
+        border: 2px solid #ef6b6b;
+        background: var(--ink-950);
+        color: #e8e6e1;
+        font-weight: 600;
+        line-height: 1;
+        transform: scale(0.84);
+      }
+      .map .token.party {
+        border-color: #5aa9e6;
+      }
+      .map .token.down {
+        opacity: 0.45;
+      }
+      .map .token.acting {
+        box-shadow: 0 0 0 2px #f2c14e;
+      }
       .map .pin-label {
         position: absolute;
         transform: translate(-50%, -140%);
@@ -2667,6 +2695,8 @@
           if (el.type === "map" && el.image && el.width && el.height) {
             renderMap(el, r);
           }
+          var board = el.type === "encounter" ? boardOf(el) : null;
+          if (board) renderMap(board, r);
           if (!myNote && el.body && el.body.trim()) {
             var body = document.createElement("div");
             body.className = "body";
@@ -4080,6 +4110,54 @@
             });
         });
 
+        // The battle map of a shared encounter, to look at: the picture, its
+        // grid and a token for every combatant the table shows this player.
+        // Moving a token needs the Campaign Forge app.
+        function boardOf(el) {
+          var b = el.board;
+          var g = b && b.grid;
+          if (!b || !b.image || !(b.width > 0) || !(b.height > 0)) return null;
+          if (!g || !(g.size >= 8)) return null;
+          var rows = Array.isArray(el.combatants) ? el.combatants : [];
+          var current =
+            el.status === "running" && typeof el.turn === "number"
+              ? rows[el.turn]
+              : null;
+          var tokens = [];
+          rows.forEach(function (c) {
+            var pos = c && c.pos;
+            if (
+              !Array.isArray(pos) ||
+              pos.length !== 2 ||
+              !Number.isInteger(pos[0]) ||
+              !Number.isInteger(pos[1])
+            )
+              return;
+            var page = c.element ? byId(c.element) : null;
+            var tied =
+              current &&
+              c.down !== true &&
+              typeof c.initiative === "number" &&
+              c.initiative === current.initiative;
+            tokens.push({
+              x: (g.offsetX || 0) + pos[0] * g.size,
+              y: (g.offsetY || 0) + pos[1] * g.size,
+              name: typeof c.name === "string" ? c.name : "",
+              party: !!page && page.type === "character",
+              down: c.down === true,
+              acting: !!current && (c === current || tied),
+            });
+          });
+          return {
+            image: b.image,
+            width: b.width,
+            height: b.height,
+            pins: [],
+            grid: g,
+            tokens: tokens,
+          };
+        }
+
         function renderMap(el, reader) {
           var wrap = document.createElement("div");
           wrap.className = "map scroll-gutter";
@@ -4130,8 +4208,64 @@
             if (!ready) return;
             img.style.width = el.width * scale + "px";
             img.style.height = el.height * scale + "px";
-            inner.querySelectorAll(".pin, .pin-label").forEach(function (n) {
-              n.remove();
+            inner
+              .querySelectorAll(".pin, .pin-label, .grid, .token")
+              .forEach(function (n) {
+                n.remove();
+              });
+            if (el.grid && (el.width + el.height) / el.grid.size <= 1000) {
+              var ns = "http://www.w3.org/2000/svg";
+              var svg = document.createElementNS(ns, "svg");
+              svg.setAttribute("class", "grid");
+              svg.setAttribute("viewBox", "0 0 " + el.width + " " + el.height);
+              svg.setAttribute("preserveAspectRatio", "none");
+              svg.style.width = el.width * scale + "px";
+              svg.style.height = el.height * scale + "px";
+              var d = "";
+              for (
+                var gx = el.grid.offsetX || 0;
+                gx <= el.width;
+                gx += el.grid.size
+              )
+                d += "M" + gx + " 0V" + el.height;
+              for (
+                var gy = el.grid.offsetY || 0;
+                gy <= el.height;
+                gy += el.grid.size
+              )
+                d += "M0 " + gy + "H" + el.width;
+              var lines = document.createElementNS(ns, "path");
+              lines.setAttribute("d", d);
+              lines.setAttribute("fill", "none");
+              lines.setAttribute(
+                "stroke",
+                /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(el.grid.color || "")
+                  ? el.grid.color
+                  : "#000000",
+              );
+              lines.setAttribute("stroke-opacity", "0.55");
+              lines.setAttribute("stroke-width", "1");
+              lines.setAttribute("vector-effect", "non-scaling-stroke");
+              svg.appendChild(lines);
+              inner.appendChild(svg);
+            }
+            (el.tokens || []).forEach(function (token) {
+              var side = el.grid.size * scale;
+              var disc = document.createElement("span");
+              disc.className =
+                "token" +
+                (token.party ? " party" : "") +
+                (token.down ? " down" : "") +
+                (token.acting ? " acting" : "");
+              disc.style.left = token.x * scale + "px";
+              disc.style.top = token.y * scale + "px";
+              disc.style.width = side + "px";
+              disc.style.height = side + "px";
+              disc.style.fontSize = Math.max(8, side * 0.42) + "px";
+              disc.title = token.name;
+              var letter = /[\p{L}\p{N}]/u.exec(token.name);
+              disc.textContent = letter ? letter[0].toUpperCase() : "?";
+              inner.appendChild(disc);
             });
             (el.pins || []).forEach(function (pin) {
               var dot = document.createElement("span");

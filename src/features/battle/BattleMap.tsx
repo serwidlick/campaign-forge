@@ -103,7 +103,7 @@ function nameLabel(text: string) {
  * release. Who may move what is decided by the caller.
  */
 export function BattleMap({
-  map,
+  board,
   tokens,
   readAsset,
   scope,
@@ -111,7 +111,9 @@ export function BattleMap({
   onDropToken,
   height = 480,
 }: {
-  map: ElementSummary;
+  /** A map page, or the board a table serves with an encounter: anything
+   * with the image, size and grid of a map. */
+  board: Record<string, unknown>;
   tokens: Token[];
   readAsset: AssetLoader;
   scope: "local" | "player";
@@ -122,8 +124,8 @@ export function BattleMap({
 }) {
   // World-map marks have no place on a battle board.
   const data = useMemo(
-    () => ({ ...readMap(map), pins: [], routes: [], territories: [] }),
-    [map],
+    () => ({ ...readMap(board), pins: [], routes: [], territories: [] }),
+    [board],
   );
   const view = useMapView(data, { elements: NO_PAGES, readAsset, scope });
   const { containerRef, mapRef, toLatLng, fromLatLng, imageUrl } = view;
@@ -137,11 +139,11 @@ export function BattleMap({
 
   const [layer] = useState(() => L.layerGroup());
   useEffect(() => {
-    const board = mapRef.current;
-    if (!board) return;
-    if (!board.getPane(TOKEN_PANE))
-      board.createPane(TOKEN_PANE).style.zIndex = "620";
-    layer.addTo(board);
+    const leaflet = mapRef.current;
+    if (!leaflet) return;
+    if (!leaflet.getPane(TOKEN_PANE))
+      leaflet.createPane(TOKEN_PANE).style.zIndex = "620";
+    layer.addTo(leaflet);
     return () => {
       layer.remove();
     };
@@ -151,9 +153,9 @@ export function BattleMap({
   const ready = !!imageUrl && !!grid && !!width && !!imageHeight;
 
   useEffect(() => {
-    const board = mapRef.current;
+    const leaflet = mapRef.current;
     layer.clearLayers();
-    if (!board || !ready || !grid || !width || !imageHeight) return;
+    if (!leaflet || !ready || !grid || !width || !imageHeight) return;
 
     const boundsAt = (corner: Point) =>
       L.latLngBounds(
@@ -183,20 +185,20 @@ export function BattleMap({
       let grab: { pointer: Point; corner: Point } | null = null;
       let corner = home;
       const pointAt = (e: PointerEvent) =>
-        fromLatLng(board.mouseEventToLatLng(e));
+        fromLatLng(leaflet.mouseEventToLatLng(e));
       const release = (e: PointerEvent) => {
         grab = null;
         art.style.cursor = "grab";
         if (art.hasPointerCapture(e.pointerId))
           art.releasePointerCapture(e.pointerId);
-        board.dragging.enable();
+        leaflet.dragging.enable();
       };
       art.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
         art.setPointerCapture(e.pointerId);
-        board.dragging.disable();
+        leaflet.dragging.disable();
         overlay.closeTooltip();
         art.style.cursor = "grabbing";
         grab = { pointer: pointAt(e), corner };
@@ -244,11 +246,11 @@ export function BattleMap({
   ]);
 
   function cellUnder(e: React.DragEvent): Cell | null {
-    const board = mapRef.current;
-    if (!board || !grid || !width || !imageHeight) return null;
+    const leaflet = mapRef.current;
+    if (!leaflet || !grid || !width || !imageHeight) return null;
     const cell = cellAt(
       grid,
-      fromLatLng(board.mouseEventToLatLng(e.nativeEvent)),
+      fromLatLng(leaflet.mouseEventToLatLng(e.nativeEvent)),
     );
     return cellOnMap(grid, width, imageHeight, cell) ? cell : null;
   }

@@ -855,6 +855,7 @@ pub async fn start(
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
         .route("/api/elements/{id}/sheet", put(update_sheet))
+        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
         .route("/api/notes", post(create_note))
         .route("/api/notes/{id}", put(update_note).delete(delete_note))
         .route("/api/assets/{*path}", get(asset))
@@ -1899,6 +1900,34 @@ async fn update_sheet<R: tauri::Runtime>(
         None => Err(ApiError(
             StatusCode::FORBIDDEN,
             "this character is not yours to edit".to_owned(),
+        )),
+    }
+}
+
+/// Where a player wants their token: a grid cell, column then row.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenMove {
+    cell: [i64; 2],
+}
+
+/// A player moving their own character's token on the battle map. The new
+/// place reaches every client the way any encounter change does.
+async fn move_token<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    headers: HeaderMap,
+    Path((id, combatant)): Path<(String, String)>,
+    Json(input): Json<TokenMove>,
+) -> Result<StatusCode, ApiError> {
+    let who = authed(&s, &headers)?;
+    let state = s.app.state::<AppState>();
+    match share::move_token(&state, &id, &who.viewer(), &combatant, input.cell)
+        .map_err(storage_error)?
+    {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(refusal) => Err(ApiError(
+            StatusCode::FORBIDDEN,
+            refusal.message().to_owned(),
         )),
     }
 }

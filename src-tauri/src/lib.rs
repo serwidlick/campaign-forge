@@ -111,6 +111,7 @@ pub fn run() {
             table::table_fetch_element,
             table::table_fetch_asset,
             table::table_update_sheet,
+            table::table_move_token,
             table::table_create_note,
             table::table_update_note,
             table::table_delete_note,
