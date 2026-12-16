@@ -477,6 +477,8 @@ export interface Playback {
   id: string;
   seq: number;
   sceneId: string;
+  /** Host timeline origin, independent of the elapsed position in this poll. */
+  videoPreview?: { startMs: number; positionMs: number };
   revision?: string | null;
   name: string;
   status: string;
@@ -503,6 +505,13 @@ export interface Playback {
     name: string;
     /** Original layer number for a video with a duplicate name. */
     videoNumber?: number;
+    /** The prepared copy and timing actually playing on this screen. */
+    videoTiming?: {
+      revision: string;
+      triggerMs: number | null;
+      offsetMs: number;
+      lastSampleMs?: number;
+    };
     /** A visible video can have no audio channel on this particular screen. */
     hasAudio?: boolean;
     playlistStartMs?: number;
@@ -528,11 +537,22 @@ export type TableMark =
 export interface VisualCue {
   id: string;
   name: string;
-  kind: "title" | "focus" | "edge";
+  kind:
+    | "title"
+    | "focus"
+    | "edge"
+    | "image"
+    | "portrait"
+    | "highlight"
+    | "rain"
+    | "mist";
   color: string;
   durationMs: number;
   text?: string;
-  placement?: "top" | "middle" | "bottom";
+  placement?: "top" | "middle" | "bottom" | "left" | "right";
+  sourceId?: string;
+  layerId?: string;
+  featureId?: string;
   center?: [number, number];
   radius?: number;
   icon?: "bell" | "alert" | "star";
@@ -541,6 +561,8 @@ export interface VisualCue {
 }
 
 export type VisualCommand = {
+  /** The sustained atmosphere uses its own receipt and sequence. */
+  weather?: boolean;
   epoch: string;
   requestId: string;
   presentationId: string;
@@ -578,7 +600,7 @@ export type ScreenRequest = { target?: number } & (
       | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
       | { action: "editLive" }
-      | { action: "readLive" }
+      | { action: "readLive"; includeFrame?: boolean }
       | {
           action: "pointer";
           point: [number, number] | null;
@@ -594,9 +616,21 @@ export interface ScreenSummary {
   /** One committed Show, including the TVs without their own soundtrack. */
   presentationId?: string;
   visualCuesV1?: boolean;
+  visualCuesV2?: boolean;
   visualBusy?: boolean;
   visualSeq?: number;
-  visualCues?: (VisualCue & { speaker?: boolean; unavailableSound?: string })[];
+  weatherSeq?: number;
+  weatherCue?: {
+    id: string;
+    requestId: string;
+    painted: boolean;
+  };
+  weatherResult?: ScreenSummary["visualResult"];
+  visualCues?: (VisualCue & {
+    speaker?: boolean;
+    unavailableSound?: string;
+    unavailableVisual?: string;
+  })[];
   visualCue?: {
     id: string;
     requestId: string;
@@ -692,6 +726,8 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
     current?: Record<number, string>;
   };
   live?: Scene;
+  /** The approved picture, plus a composited still for moving backgrounds. */
+  liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
   cancelledRevision?: number;

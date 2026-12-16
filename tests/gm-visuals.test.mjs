@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const [
   { createScreenController },
   { presentationChoices, stillPlaying },
-  { visualBlock, visualSound, sampleHostClock },
+  { visualBlock, visualIssue, visualSound, sampleHostClock },
 ] = await loadModule([
   "/src/features/table/screen-controller.ts",
   "/src/features/table/now-playing-screens.ts",
@@ -57,6 +57,24 @@ function host(screens) {
   return { controller, sent };
 }
 
+test("a mixed audience only blocks unsupported effects, and explains revoked artwork", () => {
+  const modern = { ...seat(1), visualCuesV2: true };
+  const old = seat(2);
+  const rain = { ...bell, id: "rain", kind: "rain" };
+  modern.visualCues.push(rain);
+  old.visualCues.push(rain);
+  assert.equal(visualIssue([modern, old], "bell"), undefined);
+  assert.match(visualIssue([modern, old], "rain"), /Screen 2/);
+  assert.equal(visualIssue([modern], "rain"), undefined);
+  modern.visualCues.push({
+    ...rain,
+    id: "card",
+    kind: "image",
+    unavailableVisual: "Approve the picture.",
+  });
+  assert.match(visualIssue([modern], "card"), /Screen 1.*Approve the picture/);
+});
+
 test("same still twice, silent TVs and a live pan use the confirmed picture audience", () => {
   const screens = [seat(1), seat(2), seat(3, "show-B")];
   const [joint, other] = presentationChoices(screens, "table");
@@ -78,6 +96,55 @@ test("same still twice, silent TVs and a live pan use the confirmed picture audi
     1,
     "An unsaved version can still have visual cues",
   );
+});
+
+test("sustained weather is silent, separately ordered, and clears only the selected display", async () => {
+  const screens = [seat(1), seat(2)].map((screen) => ({
+    ...screen,
+    visualCuesV2: true,
+    weatherSeq: 7,
+    visualCues: [
+      ...screen.visualCues,
+      { ...bell, id: "rain", kind: "rain", speaker: false },
+    ],
+  }));
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const keep = (group, id = "rain") =>
+    controller.visual("table", group, "start", { cueId: id }, "weather");
+  const stop = (group) =>
+    controller.visual("table", group, "stop", undefined, "weather");
+  await keep(screens);
+  assert.equal(sent[0].weather, true);
+  assert.equal(sent[0].visualOnly, true, "Keep never plays linked audio");
+  assert.deepEqual(
+    sent[0].visualTargets.map(({ seq }) => seq),
+    [7, 7],
+  );
+  await assert.rejects(keep(screens, "bell"), /Only rain and mist/);
+  await assert.rejects(
+    keep([screens[0], { ...screens[1], weatherSeq: undefined }]),
+    /Screen 2/,
+  );
+  await assert.rejects(stop([{ ...screens[0], weatherSeq: 6 }]), /changed/);
+  await assert.rejects(keep([{ ...screens[0], weatherSeq: 6 }]), /changed/);
+  await assert.rejects(stop([{ ...screens[0], revision: 10 }]), /changed/);
+  assert.equal(sent.length, 1);
+  // The other channel's sequence may have advanced in the meantime.
+  await stop([{ ...screens[1], visualSeq: 1 }]);
+  assert.equal(sent[1].weather, true);
+  assert.equal(sent[1].action, "clearVisual");
+  assert.deepEqual(sent[1].visualTargets, [
+    { target: 2, revision: 11, pairingRevision: 6, seq: 7 },
+  ]);
+  await controller.visual(
+    "table",
+    [{ ...screens[0], weatherSeq: 6 }],
+    "normal",
+    { cueId: "bell" },
+  );
+  assert.equal(sent[2].weather, undefined);
+  assert.equal(sent[2].visualTargets[0].seq, 3);
 });
 
 test("a late response from a previous host cannot reset the current visual clock", async () => {

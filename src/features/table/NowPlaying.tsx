@@ -1,10 +1,17 @@
-import { AudioLines, LoaderCircle, Pencil, TriangleAlert } from "lucide-react";
+import {
+  AudioLines,
+  Expand,
+  LoaderCircle,
+  Pencil,
+  Shrink,
+  TriangleAlert,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { ChannelsView } from "./ChannelsView";
-import { CueList, SceneMix, ScreenList } from "./NowPlayingParts";
+import { CueList, SceneMix, ScreenList, toolButton } from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { screenNames } from "./now-playing-screens";
@@ -71,6 +78,7 @@ export function NowPlayingDialog({
     close,
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
+  const [large, setLarge] = useState(false);
   // Changing the playing scene can take the GM from a mixer to a still.
   // Show the picture and its controls instead of an empty channel picker.
   if (view === "channels" && cue.silent) setView("scene");
@@ -99,7 +107,7 @@ export function NowPlayingDialog({
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
   // A scene without audio or video has no playback. Show it all the same,
-  // by the name its screens report and the saved scene's picture.
+  // using the name and live picture its screens report.
   const shown = cue.silent
     ? (status.screens ?? []).filter((s) => cue.targets!.includes(s.target))
     : [];
@@ -113,17 +121,28 @@ export function NowPlayingDialog({
       }
     : undefined;
   const current = playing ?? still;
+  const expanded = large && view === "scene" && !!current;
   const onScreens = current && cue.targets;
   return (
     <SceneDialog
       title="Now playing"
       flush
-      width="now-playing w-[min(calc(100vw-2rem),70rem)] min-[48rem]:h-[min(90dvh,40rem)]"
+      tall={expanded}
+      width={
+        expanded
+          ? "now-playing w-[calc(100vw-2rem)] h-[calc(100dvh-2rem)]"
+          : "now-playing w-[min(calc(100vw-2rem),70rem)] min-[48rem]:h-[min(90dvh,40rem)]"
+      }
       headerClassName="min-h-[46px] gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-x-3 sm:px-4"
       close={close}
       // Alt+1 to 9 anywhere in the dialog, in either view: the cues listed
       // on the right, for every screen playing the scene.
       onKeyDown={(event) => {
+        if (expanded && event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          setLarge(false);
+          return;
+        }
         if (!event.defaultPrevented) live.shortcut(event);
       }}
       lead={
@@ -158,14 +177,22 @@ export function NowPlayingDialog({
       <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
         <div
           className={
-            "grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem]" +
-            (order.queue
-              ? " @min-[46rem]/now:grid-rows-[auto_minmax(12rem,1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-[minmax(16rem,1fr)]"
-              : "")
+            expanded
+              ? "grid h-full grid-cols-1 grid-rows-[minmax(17rem,1fr)_auto] @min-[60rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[60rem]/now:grid-rows-[minmax(17rem,1fr)]"
+              : "grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem]" +
+                (order.queue
+                  ? " @min-[46rem]/now:grid-rows-[auto_minmax(12rem,1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-[minmax(16rem,1fr)]"
+                  : "")
           }
         >
-          <PlayOrderRail {...controls} />
-          <div className="flex min-w-0 flex-col gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto">
+          {!expanded && <PlayOrderRail {...controls} />}
+          <div
+            className={
+              expanded
+                ? "flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto p-2 sm:p-3"
+                : "flex min-w-0 flex-col gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto"
+            }
+          >
             {error && (
               <p role="alert" className="text-red-300">
                 {error}
@@ -208,6 +235,18 @@ export function NowPlayingDialog({
                       <Pencil size={14} aria-hidden />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className={toolButton + " ml-auto text-xs"}
+                    aria-expanded={expanded}
+                    title={
+                      expanded ? "Restore preview (Esc)" : "Expand preview"
+                    }
+                    onClick={() => setLarge(!expanded)}
+                  >
+                    {expanded ? <Shrink size={14} /> : <Expand size={14} />}
+                    {expanded ? "Restore preview" : "Expand preview"}
+                  </button>
                 </div>
                 <ScenePreview
                   key={target?.key ?? current.sceneId}
@@ -218,13 +257,15 @@ export function NowPlayingDialog({
                   targets={cue.targets}
                 />
                 {playing ? (
-                  <SceneMix live={live} />
+                  <SceneMix live={live} compact={expanded} />
                 ) : (
-                  <p className="text-xs text-ink-400">
-                    This scene has no audio or video to mix.
-                    {hasSpeakers &&
-                      " You can still adjust each screen’s speaker settings."}
-                  </p>
+                  !expanded && (
+                    <p className="text-xs text-ink-400">
+                      This scene has no audio or video to mix.
+                      {hasSpeakers &&
+                        " You can still adjust each screen’s speaker settings."}
+                    </p>
+                  )
                 )}
               </>
             ) : (

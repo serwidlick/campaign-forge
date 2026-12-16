@@ -44,6 +44,7 @@ pub(super) mod raster;
 #[cfg(test)]
 mod tests;
 mod text;
+pub(crate) mod visual;
 
 pub(crate) use geometry::{Geometry, movement};
 
@@ -871,21 +872,40 @@ impl Sources {
         hash: &mut Sha256,
         reads: &mut FrameReads,
     ) -> Result<Picture<'a>, String> {
-        let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+        self.artwork(
+            state,
+            &item.kind,
+            item.source_id.as_deref().ok_or(PRIVATE)?,
+            item.annotations,
+            hash,
+            reads,
+        )
+    }
+
+    // Visual cards and scene layers use the same approval and alias policy.
+    fn artwork<'a>(
+        &'a self,
+        state: &AppState,
+        kind: &str,
+        id: &str,
+        settings: MapAnnotations,
+        hash: &mut Sha256,
+        reads: &mut FrameReads,
+    ) -> Result<Picture<'a>, String> {
         let mut key = Sha256::new();
-        bind(&mut key, &(&self.campaign, &item.kind, id))?;
+        bind(&mut key, &(&self.campaign, kind, id))?;
         let owner = key.finalize().into();
         let mut read = || -> Result<_, String> {
             let mut mask = None;
             let mut annotations = Ok(Annotations::default());
-            let CheckedImage { bytes, digest } = if item.kind == "image" {
+            let CheckedImage { bytes, digest } = if kind == "image" {
                 reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
             } else {
                 let version = self.public_version(id)?.ok_or(PRIVATE)?;
                 let element = self.selected.get(id).ok_or(PRIVATE)?;
                 let page = &element.meta.extra;
                 if protected(page) {
-                    if item.kind != "map" {
+                    if kind != "map" {
                         return Err(PRIVATE.into());
                     }
                     mask = Some((
@@ -895,17 +915,13 @@ impl Sources {
                     ));
                 }
                 bind(hash, &(id, version))?;
-                let field = if item.kind == "map" {
+                let field = if kind == "map" {
                     if element.meta.kind != "map" {
                         return Err("Choose a map for this frame.".into());
                     }
-                    if item.annotations.any() {
-                        annotations = self.annotations(
-                            page,
-                            mask.as_ref().map(|m| &m.1),
-                            item.annotations,
-                            hash,
-                        );
+                    if settings.any() {
+                        annotations =
+                            self.annotations(page, mask.as_ref().map(|m| &m.1), settings, hash);
                     }
                     "image"
                 } else {

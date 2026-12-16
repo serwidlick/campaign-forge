@@ -3,10 +3,12 @@ import type { VisualCue } from "@/lib/types";
 import { supportsTurnCue } from "./audio/audition-plan";
 import { ColorPalette } from "./ColorPalette";
 import { InspectorSection } from "./InspectorSection";
-import type { Scene } from "./model";
+import type { Scene, Sources } from "./model";
 import { choice, field } from "./scene-style";
 import { Seconds } from "./track-controls";
-import { changePreset, cueProblem, linkableSounds } from "./visual-cues";
+import type { VisualFeature } from "./use-visual-features";
+import { changePreset, linkableSounds, usesVisualSource } from "./visual-cues";
+import { CardSource, HighlightSource } from "./VisualCueSource";
 
 type Change = (cue: VisualCue, merge?: string) => void;
 
@@ -62,31 +64,39 @@ function Trigger({
       (other) => other.id !== cue.id && other.cueEvent === when,
     );
   const turns = supportsTurnCue(scene);
+  const manual = usesVisualSource(cue.kind);
   return (
     <>
-      <label className="block space-y-1">
-        <span>Trigger</span>
-        <select
-          className={field}
-          value={cue.cueEvent ?? ""}
-          disabled={!!cue.trackId}
-          onChange={(e) =>
-            change({
-              ...cue,
-              cueEvent: (e.target.value || undefined) as VisualCue["cueEvent"],
-            })
-          }
-        >
-          <option value="">Manual</option>
-          <option disabled={taken("show")} value="show">
-            On Show{taken("show") && " · used"}
-          </option>
-          <option disabled={!turns || taken("turn")} value="turn">
-            Public turn change{taken("turn") && " · used"}
-          </option>
-        </select>
-      </label>
-      {!turns && !cue.trackId && (
+      {manual ? (
+        <p className="text-ink-400">
+          Manual trigger · Checks sharing each time you play.
+        </p>
+      ) : (
+        <label className="block space-y-1">
+          <span>Trigger</span>
+          <select
+            className={field}
+            value={cue.cueEvent ?? ""}
+            disabled={!!cue.trackId}
+            onChange={(e) =>
+              change({
+                ...cue,
+                cueEvent: (e.target.value ||
+                  undefined) as VisualCue["cueEvent"],
+              })
+            }
+          >
+            <option value="">Manual</option>
+            <option disabled={taken("show")} value="show">
+              On Show{taken("show") && " · used"}
+            </option>
+            <option disabled={!turns || taken("turn")} value="turn">
+              Public turn change{taken("turn") && " · used"}
+            </option>
+          </select>
+        </label>
+      )}
+      {!manual && !turns && !cue.trackId && (
         <p className="text-ink-400">Turn cues need one visible turn order.</p>
       )}
       {!cue.cueEvent && (
@@ -120,9 +130,11 @@ function Trigger({
           Visual only.
         </p>
       ) : cue.trackId ? (
-        <p className="text-ink-400">
-          Remove the sound to use an automatic trigger.
-        </p>
+        !manual && (
+          <p className="text-ink-400">
+            Remove the sound to use an automatic trigger.
+          </p>
+        )
       ) : (
         !cue.cueEvent && (
           <p className="text-ink-400">
@@ -136,6 +148,10 @@ function Trigger({
 
 export function VisualCueSettings({
   scene,
+  sources,
+  rich,
+  features,
+  problem,
   cue,
   change,
   finish,
@@ -143,13 +159,16 @@ export function VisualCueSettings({
   place,
 }: {
   scene: Scene;
+  sources: Sources;
+  rich: boolean;
+  features?: VisualFeature[];
+  problem?: string;
   cue: VisualCue;
   change: Change;
   finish: () => void;
   placing: boolean;
   place: () => void;
 }) {
-  const problem = cueProblem(cue);
   const point = cue.center ?? [0.5, 0.5];
   return (
     <div className="min-w-0 space-y-2.5 text-ink-300">
@@ -175,8 +194,29 @@ export function VisualCueSettings({
           <option value="focus">Focus</option>
           <option value="title">Title</option>
           <option value="edge">Edge</option>
+          {rich && (
+            <>
+              <option value="highlight">Map highlight</option>
+              <option value="image">Image card</option>
+              <option value="portrait">Portrait card</option>
+              <option value="rain">Rain</option>
+              <option value="mist">Mist</option>
+            </>
+          )}
         </select>
       </label>
+      {(cue.kind === "image" || cue.kind === "portrait") && (
+        <CardSource cue={cue} sources={sources} change={change} />
+      )}
+      {cue.kind === "highlight" && (
+        <HighlightSource
+          scene={scene}
+          features={features}
+          cue={cue}
+          sources={sources}
+          change={change}
+        />
+      )}
       {cue.kind === "title" && (
         <>
           <label className="block space-y-1">
@@ -253,6 +293,10 @@ export function VisualCueSettings({
             change={(y) => change({ ...cue, center: [point[0], y] }, "top")}
             finish={finish}
           />
+        </>
+      )}
+      {(cue.kind === "focus" || cue.kind === "highlight") && (
+        <>
           <Percent
             label="Radius"
             value={cue.radius ?? 0.12}
@@ -262,7 +306,9 @@ export function VisualCueSettings({
             finish={finish}
           />
           <p className="text-ink-400">
-            Fixed to the picture. Moving the map clears the ring.
+            {cue.kind === "focus"
+              ? "Fixed to the picture. Moving the map clears the ring."
+              : "Each trigger finds the detail in the current map view."}
           </p>
         </>
       )}

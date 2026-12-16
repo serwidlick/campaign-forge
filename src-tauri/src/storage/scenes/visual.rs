@@ -21,21 +21,46 @@ pub struct VisualCue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cue_event: Option<CueEvent>,
 }
 
 impl VisualCue {
-    fn valid_effect(&self) -> bool {
-        let title = self.text.is_some() || self.placement.is_some();
-        let ring = self.center.is_some() || self.radius.is_some();
-        let edge = self.icon.is_some();
+    pub(crate) fn card(&self) -> bool {
+        matches!(self.kind.as_str(), "image" | "portrait")
+    }
+
+    fn valid_effect(&self, version: u32) -> bool {
+        let title = self.kind == "title";
+        let focus = self.kind == "focus";
+        let highlight = self.kind == "highlight";
+        let edge = self.kind == "edge";
+        let card = self.card();
+        // No stale player text, IDs or geometry can survive a preset switch.
+        if (version < 6 && !title && !focus && !edge)
+            || self.text.is_some() != title
+            || self.placement.is_some() != (title || card)
+            || self.center.is_some() != focus
+            || self.radius.is_some() != (focus || highlight)
+            || self.icon.is_some() != edge
+            || self.source_id.is_some() != (card || highlight)
+            || self.layer_id.is_some() != highlight
+            || self.feature_id.is_some() != highlight
+            || self.radius.is_some_and(|r| !(0.03..=0.5).contains(&r))
+            || ((card || highlight) && self.cue_event.is_some())
+        {
+            return false;
+        }
         match self.kind.as_str() {
             "title" => {
-                !ring
-                    && !edge
-                    && matches!(self.placement.as_deref(), Some("top" | "middle" | "bottom"))
+                matches!(self.placement.as_deref(), Some("top" | "middle" | "bottom"))
                     && self.text.as_ref().is_some_and(|s| {
                         !s.trim().is_empty()
                             && s.chars().count() <= 100
@@ -46,20 +71,26 @@ impl VisualCue {
                             })
                     })
             }
-            "focus" => {
-                !title
-                    && !edge
-                    && self
-                        .center
-                        .is_some_and(|p| p.iter().all(|x| (0.0..=1.).contains(x)))
-                    && self.radius.is_some_and(|r| (0.03..=0.5).contains(&r))
+            "focus" => self
+                .center
+                .is_some_and(|p| p.iter().all(|x| (0.0..=1.).contains(x))),
+            "edge" => matches!(self.icon.as_deref(), Some("bell" | "alert" | "star")),
+            "image" | "portrait" => {
+                matches!(self.placement.as_deref(), Some("left" | "middle" | "right"))
             }
-            "edge" => {
-                !title && !ring && matches!(self.icon.as_deref(), Some("bell" | "alert" | "star"))
-            }
+            "highlight" | "rain" | "mist" => true,
             _ => false,
         }
     }
+}
+
+// Element IDs and map row IDs may predate UUIDs. Never turn a path, an
+// empty ID or a list index into a fallback reference.
+pub(crate) fn reference_id(id: &str) -> bool {
+    !id.trim().is_empty()
+        && id.len() <= 256
+        && !id.contains(['/', '\\'])
+        && !id.contains(char::is_control)
 }
 
 pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
@@ -67,7 +98,7 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         return Ok(());
     }
     if scene.version < 5 || scene.visual_cues.len() > 12 {
-        return Err("Use scene version 5 and at most 12 visual cues.".into());
+        return Err("Use scene version 5 or later and at most 12 visual cues.".into());
     }
     let mut ids: HashSet<_> = scene
         .items
@@ -91,8 +122,24 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         {
             return Err("Use a six-digit hex colour and a visual duration of 1–30 seconds.".into());
         }
-        if !cue.valid_effect() {
-            return Err("Check visual cue settings. Titles need player text up to 100 characters on one or two lines.".into());
+        if !cue.valid_effect(scene.version) {
+            return Err("Check visual cue settings. Cards, map highlights and weather need scene version 6. Cards and map highlights must be triggered manually.".into());
+        }
+        if let Some(id) = &cue.layer_id {
+            check_id(id)?;
+        }
+        if let Some(id) = &cue.source_id
+            && cue.kind == "image"
+        {
+            check_id(id)?;
+        }
+        if cue
+            .source_id
+            .iter()
+            .chain(&cue.feature_id)
+            .any(|id| !reference_id(id))
+        {
+            return Err("Choose a campaign source and map feature by ID.".into());
         }
         if let Some(event) = cue.cue_event
             && (cue.track_id.is_some()
@@ -140,6 +187,9 @@ pub(super) fn preserve_cues(
                     "center",
                     "radius",
                     "icon",
+                    "sourceId",
+                    "layerId",
+                    "featureId",
                     "trackId",
                     "cueEvent",
                 ],

@@ -1,0 +1,299 @@
+//! Only the current public effect may reach a TV. Bind a card to the
+//! specific reviewed source. A changed or revoked card leaves the base frame
+//! usable. Map anchors use the same authorised marks as the rendered picture.
+use super::*;
+use scenes::VisualCue;
+use std::collections::BTreeMap;
+
+const CHANGED: &str = "This card has changed or is no longer shared. Preview the scene again.";
+const MISSING: &str = "Choose a visible, shared map detail in this view.";
+
+pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
+    let mut effect = json!({"kind":cue.kind,"durationMs":cue.duration_ms,"color":cue.color});
+    match cue.kind.as_str() {
+        "title" => {
+            effect["text"] = json!(cue.text);
+            effect["placement"] = json!(cue.placement);
+        }
+        "focus" => {
+            effect["center"] = json!(cue.center);
+            effect["radius"] = json!(cue.radius);
+        }
+        "edge" => effect["icon"] = json!(cue.icon),
+        "rain" | "mist" => {}
+        _ => return None,
+    }
+    Some(effect)
+}
+
+fn card<'a>(
+    state: &AppState,
+    sources: &'a Sources,
+    cue: &VisualCue,
+    reads: &mut FrameReads,
+) -> Result<(Picture<'a>, String), String> {
+    if !cue.card() {
+        return Err(CHANGED.into());
+    }
+    let mut hash = Sha256::new();
+    bind(&mut hash, &(&sources.campaign, &cue.kind, &cue.source_id))?;
+    let picture = sources.artwork(
+        state,
+        &cue.kind,
+        cue.source_id.as_deref().ok_or(CHANGED)?,
+        MapAnnotations::All(false),
+        &mut hash,
+        reads,
+    )?;
+    Ok((picture, format!("{:x}", hash.finalize())))
+}
+
+// Resolve all cards in one scan when a scene is reviewed. On a TV poll
+// recheck just the active card, without decoding, resizing or encoding it.
+fn approvals<'a>(
+    state: &AppState,
+    cues: impl Iterator<Item = &'a VisualCue>,
+) -> BTreeMap<String, String> {
+    let cards: Vec<_> = cues.filter(|cue| cue.card()).collect();
+    if cards.is_empty() {
+        return BTreeMap::new();
+    }
+    let selected = cards
+        .iter()
+        .filter_map(|c| c.source_id.as_deref())
+        .collect();
+    let Ok(sources) = Sources::read(state, None, &selected) else {
+        return BTreeMap::new();
+    };
+    let mut reads = FrameReads::default();
+    let mut approved = BTreeMap::new();
+    for cue in cards {
+        let Ok((picture, proof)) = card(state, &sources, cue, &mut reads) else {
+            continue;
+        };
+        if sources
+            .check_aliases(state, &[picture.bytes.len()], None, |d| d == picture.digest)
+            .is_ok()
+        {
+            approved.insert(cue.id.clone(), proof);
+        }
+    }
+    if state.version() != sources.epoch {
+        approved.clear();
+    }
+    approved
+}
+
+pub(crate) fn visual_approvals(state: &AppState, scene: &Scene) -> BTreeMap<String, String> {
+    // A silent scene reaches this stage before the picture renderer has
+    // enforced the cue count and source-ID limits.
+    if scene.visual_cues.is_empty() || scenes::validate(scene).is_err() {
+        return BTreeMap::new();
+    }
+    approvals(state, scene.visual_cues.iter())
+}
+
+pub(crate) fn visual_approval(
+    state: &AppState,
+    scene: &Scene,
+    cue: &VisualCue,
+) -> Result<String, String> {
+    approvals(state, scene.visual_cues.iter().filter(|c| *c == cue))
+        .remove(&cue.id)
+        .ok_or_else(|| CHANGED.into())
+}
+
+fn project_card(
+    state: &AppState,
+    cue: &VisualCue,
+    expected: Option<&str>,
+) -> Result<Value, String> {
+    let id = cue.source_id.as_deref().ok_or(CHANGED)?;
+    let sources = Sources::read(state, None, &HashSet::from([id]))?;
+    let (picture, proof) = card(state, &sources, cue, &mut FrameReads::default())?;
+    if expected.is_some_and(|approved| approved != proof) {
+        return Err(CHANGED.into());
+    }
+    let pixels = picture.decode(&sources, state)?;
+    let png = raster::card(&pixels)?;
+    if png.len() > 1_100_000 || state.version() != sources.epoch {
+        return Err(CHANGED.into());
+    }
+    Ok(
+        json!({"kind":cue.kind, "color":cue.color, "durationMs":cue.duration_ms,
+              "placement":cue.placement, "data":BASE64_STANDARD.encode(png)}),
+    )
+}
+
+#[derive(Serialize)]
+struct Feature {
+    id: String,
+    kind: Kind,
+    label: String,
+    #[serde(skip)]
+    center: Point,
+}
+
+// A duplicate ID is ambiguous even when its other copy is private, currently
+// covered by fog, or in a category disabled on this layer.
+fn duplicate_ids(extra: &Extra) -> HashSet<&str> {
+    let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for kind in Kind::ALL {
+        if let Some(items) = extra.get(kind.key()).and_then(Value::as_array) {
+            for item in items {
+                if let Some(id) = item.get("id").and_then(Value::as_str)
+                    && !seen.insert(id)
+                {
+                    duplicates.insert(id);
+                }
+            }
+        }
+    }
+    duplicates
+}
+
+fn features(
+    state: &AppState,
+    scene: &Scene,
+    layer_id: &str,
+    expected: Option<&str>,
+) -> Result<Vec<Feature>, String> {
+    let index = scene
+        .items
+        .iter()
+        .position(|item| item.id == layer_id)
+        .ok_or(MISSING)?;
+    let item = &scene.items[index];
+    let id = item.source_id.as_deref().ok_or(MISSING)?;
+    if item.hidden
+        || item.kind != "map"
+        || !item.annotations.any()
+        || expected.is_some_and(|source| source != id)
+    {
+        return Err(MISSING.into());
+    }
+    let sources = Sources::read(state, None, &HashSet::from([id]))?;
+    let picture = sources.picture(state, item, &mut Sha256::new(), &mut FrameReads::default())?;
+    let pixels = picture.decode(&sources, state)?;
+    let duplicate = duplicate_ids(&sources.selected.get(id).ok_or(MISSING)?.meta.extra);
+    let annotations = picture.annotations?;
+    let mut result = Vec::new();
+    for (kind, marks, name) in [
+        (Kind::Pin, annotations.pins, "Pin"),
+        (Kind::Route, annotations.routes, "Route"),
+        (Kind::Territory, annotations.territories, "Territory"),
+    ] {
+        let mut count = 0;
+        for mark in marks {
+            let Some(key) = mark
+                .source
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| scenes::valid_visual_reference(id) && !duplicate.contains(*id))
+            else {
+                continue;
+            };
+            let Some((center, point)) =
+                raster::feature_anchor(scene.canvas, item, &pixels, kind, mark.points)
+            else {
+                continue;
+            };
+            // Treat any covering layer conservatively, including transparent
+            // artwork which may still be opaque at the anchor.
+            if picture
+                .mask
+                .as_ref()
+                .is_some_and(|(_, mask, _)| !mask.covers(&[point], false))
+                || scene.items[index + 1..].iter().any(|other| {
+                    let [x, y, w, h] = other.rect;
+                    !other.hidden
+                        && (x..x + w).contains(&center[0])
+                        && (y..y + h).contains(&center[1])
+                })
+            {
+                continue;
+            }
+            count += 1;
+            let label = mark.label.or_else(|| {
+                if kind != Kind::Route {
+                    return None;
+                }
+                mark.source
+                    .get("name")?
+                    .as_str()
+                    .filter(|s| text::valid_caption(s))
+            });
+            result.push(Feature {
+                id: key.to_string(),
+                kind,
+                center,
+                label: label.map_or_else(|| format!("{name} {count}"), str::to_owned),
+            });
+        }
+    }
+    if state.version() != sources.epoch {
+        return Err(MISSING.into());
+    }
+    Ok(result)
+}
+
+/// Only the GM gets labels and IDs. A trial or trigger resolves them afresh.
+pub(crate) fn visual_features(
+    state: &AppState,
+    scene: &Scene,
+    layer_id: &str,
+) -> Result<Value, String> {
+    scenes::validate_layout(scene)?;
+    Ok(json!(features(state, scene, layer_id, None)?))
+}
+
+fn project(
+    state: &AppState,
+    scene: &Scene,
+    cue: &VisualCue,
+    expected: Option<&str>,
+) -> Result<Value, String> {
+    if cue.card() {
+        return project_card(state, cue, expected);
+    }
+    if cue.kind == "highlight" {
+        let layer = cue.layer_id.as_deref().ok_or(MISSING)?;
+        let key = cue.feature_id.as_deref().ok_or(MISSING)?;
+        let feature = features(state, scene, layer, cue.source_id.as_deref())?
+            .into_iter()
+            .find(|feature| feature.id == key)
+            .ok_or(MISSING)?;
+        return Ok(
+            json!({"kind":"focus","center":feature.center,"radius":cue.radius,
+            "durationMs":cue.duration_ms,"color":cue.color}),
+        );
+    }
+    simple_visual(cue).ok_or_else(|| "Unknown visual preset.".into())
+}
+
+/// A private trial may run while another cue is still incomplete.
+pub(crate) fn project_visual(
+    state: &AppState,
+    scene: &Scene,
+    cue: &VisualCue,
+) -> Result<Value, String> {
+    let mut trial = scene.clone();
+    trial.visual_cues = vec![cue.clone()];
+    scenes::validate(&trial)?;
+    project(state, &trial, cue, None)
+}
+
+/// Only a prepared cue on this exact presentation may be triggered. A card
+/// without a matching preview proof must wait for the next approved Show.
+pub(crate) fn project_visual_verified(
+    state: &AppState,
+    scene: &Scene,
+    cue: &VisualCue,
+    expected: Option<&str>,
+) -> Result<Value, String> {
+    if !scene.visual_cues.contains(cue) || (cue.card() && expected.is_none()) {
+        return Err(CHANGED.into());
+    }
+    project(state, scene, cue, expected)
+}

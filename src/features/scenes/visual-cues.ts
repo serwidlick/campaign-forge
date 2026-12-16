@@ -1,9 +1,15 @@
 import { defaultToolColor } from "@/features/table/live-pointer";
 import type { VisualCue } from "@/lib/types";
 import { trackStart } from "./audio/audition-plan";
-import { itemId, type Scene } from "./model";
+import { itemId, sourceById, type Scene, type Sources } from "./model";
 
 export const maxVisualCues = 12;
+
+// These presets must be resolved against the current public projection
+// before every trial or delivery. They can only be triggered manually.
+export function usesVisualSource(kind: VisualCue["kind"]) {
+  return kind === "image" || kind === "portrait" || kind === "highlight";
+}
 
 // The live buttons normally show only the GM label. Keep generated names
 // distinct after a removal or repeated copy without renaming existing cues.
@@ -50,10 +56,24 @@ export function changePreset(
       return { ...common, kind, center: [0.5, 0.5], radius: 0.12 };
     case "edge":
       return { ...common, kind, icon: "bell" };
+    case "image":
+    case "portrait":
+      return { ...common, kind, cueEvent: undefined, placement: "middle" };
+    case "highlight":
+      return { ...common, kind, cueEvent: undefined, radius: 0.12 };
+    case "rain":
+    case "mist":
+      return { ...common, kind };
   }
 }
 
-export function cueProblem(cue: VisualCue) {
+export function highlightLayers(scene: Scene) {
+  return scene.items.filter(
+    (layer) => layer.kind === "map" && layer.sourceId && !layer.hidden,
+  );
+}
+
+export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
   if (!cue.name.trim()) return "Give this cue a GM name.";
   if (/\p{Cc}/u.test(cue.name))
     return "Remove control characters from the GM name.";
@@ -66,6 +86,27 @@ export function cueProblem(cue: VisualCue) {
       Array.from(text).length > 100
     )
       return "Use up to 100 characters on one or two lines.";
+  }
+  if (cue.kind === "image" || cue.kind === "portrait") {
+    if (!cue.sourceId)
+      return cue.kind === "image"
+        ? "Choose an approved picture."
+        : "Choose a shared portrait.";
+    if (sources && !sourceById(sources[cue.kind], cue.sourceId)?.available)
+      return "This card is unavailable. Choose a new source.";
+  }
+  if (cue.kind === "highlight") {
+    if (!cue.layerId || !cue.sourceId) return "Choose a visible map layer.";
+    if (
+      (scene &&
+        !highlightLayers(scene).some(
+          (layer) =>
+            layer.id === cue.layerId && layer.sourceId === cue.sourceId,
+        )) ||
+      (sources && !sourceById(sources.map, cue.sourceId)?.available)
+    )
+      return "This map is unavailable. Choose a visible map layer.";
+    if (!cue.featureId) return "Choose a shared map detail.";
   }
 }
 
@@ -88,10 +129,24 @@ export function copyVisualCue(
   cue: VisualCue,
   mode: "duplicate" | "import" = "duplicate",
   existing: VisualCue[] = [],
+  destination?: Scene,
 ): VisualCue {
   const useSource = mode === "duplicate";
+  // Layer IDs belong to one scene. Only keep a feature link when exactly
+  // one visible layer in the destination shows the same map.
+  const maps =
+    !useSource && destination && cue.kind === "highlight"
+      ? highlightLayers(destination).filter(
+          (item) => item.sourceId === cue.sourceId,
+        )
+      : [];
   return {
     ...cue,
+    ...(!useSource &&
+      cue.kind === "highlight" &&
+      (maps.length === 1
+        ? { layerId: maps[0]!.id }
+        : { layerId: undefined, sourceId: undefined, featureId: undefined })),
     id: itemId(),
     name: nextName(existing, cue.name, mode === "import"),
     trackId: useSource ? cue.trackId : undefined,

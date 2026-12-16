@@ -268,20 +268,32 @@ impl Program {
                         }));
                     }
                 }
-                // Only the GM sees the layer number. Count hidden videos too,
-                // so duplicate names match the editor even on a filtered mix.
-                if v.visual
-                    && scene
+                if v.visual {
+                    // The GM previews the same prepared cut and clock as the
+                    // receiver, even when the soundtrack has a different end.
+                    let mut timing = json!({
+                        "revision": v.stream.revision,
+                        "triggerMs": v.trigger,
+                        "offsetMs": v.offset,
+                    });
+                    if let Some((last, _)) = v.stream.sample_bounds_ms {
+                        timing["lastSampleMs"] = json!(last);
+                    }
+                    track["videoTiming"] = timing;
+                    // Count hidden videos too, so duplicate names match the
+                    // editor even on a filtered mix.
+                    if scene
                         .tracks
                         .iter()
                         .any(|other| other.id != t.id && other.name == t.name)
-                    && let Some(index) = scene
-                        .tracks
-                        .iter()
-                        .filter(|other| other.video.is_some())
-                        .position(|other| other.id == t.id)
-                {
-                    track["videoNumber"] = json!(index + 1);
+                        && let Some(index) = scene
+                            .tracks
+                            .iter()
+                            .filter(|other| other.video.is_some())
+                            .position(|other| other.id == t.id)
+                    {
+                        track["videoNumber"] = json!(index + 1);
+                    }
                 }
                 track
             })
@@ -291,6 +303,11 @@ impl Program {
             "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
             "positionMs":elapsed,"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
             "controller":self.controller.as_ref().map(|c|&c.player)});
+        if self.has_video() {
+            // Unlike the elapsed position above, these anchors stay stable
+            // across polls and include scheduled starts and seeks.
+            summary["videoPreview"] = json!({"startMs":self.start,"positionMs":self.position});
+        }
         if !self.audio_groups.is_empty() {
             summary["audioGroups"] = json!(self.group_summary(elapsed));
         } else if let Some(playlist) = self.voices.iter().find_map(|v| v.playlist) {

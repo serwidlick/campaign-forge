@@ -1,8 +1,8 @@
 # Visual cues for scenes
 
-**Implemented through automatic triggers · 16 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+**Implemented through phase 4 · 16 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
 
-The [GM walkthrough](../playing-at-the-table.md#prepare-and-use-visual-cues) covers authoring, private trials and Now playing. Phases 1–3 and the Show and public-turn triggers from phase 4 are implemented. The two-browser walkthroughs run on loopback. Physical Wi-Fi, Android TV and timing measurements are still outstanding. The remaining phase 4 effects are follow-up work.
+The [GM walkthrough](../playing-at-the-table.md#prepare-and-use-visual-cues) covers authoring, private trials, supported triggers, sustained weather and Now playing. The two-browser walkthroughs run on loopback. Physical Wi-Fi and Android TV measurements remain outstanding.
 
 Give the GM a row of prepared visual effects in **Now playing**. One press shows something briefly over the current picture. It clears itself, the scene stays in place and the soundtrack keeps playing. A GM can do this while preparing a different scene, running an encounter or using a remote GM browser.
 
@@ -65,7 +65,7 @@ Start with three built-in presets and one active visual per TV. The defaults sti
 | Focus  | One ring with a centre and radius on the fitted scene canvas. Use the existing colour picker and a single gentle pulse. | Static outline           |
 | Edge   | A coloured edge and a built-in symbol, such as a bell or exclamation mark. Keep the centre unobstructed.                | Static border and symbol |
 
-Offer **2 s**, **4 s**, **8 s** and a custom duration of 1–30 seconds. Limit a scene to 12 cues initially. No strobing, external URLs, scripts, custom CSS or new media decoder. Short effects expire on host time even if audio is paused. Anchor to the fitted scene rectangle, excluding letterbox bars. A focus ring is fixed to the picture. If the map moves, clear the ring. Following a particular map feature requires the later map work.
+Offer **2 s**, **4 s**, **8 s** and a custom duration of 1–30 seconds. Limit a scene to 12 cues initially. No strobing, external URLs, scripts, custom CSS or new media decoder. Short effects expire on host time even if audio is paused. Anchor to the fitted scene rectangle, excluding letterbox bars. A focus ring is fixed to the picture. If the map moves, clear the ring. Use a [map highlight](#cards-map-highlights-and-weather) to locate a specific feature each time the GM triggers the cue.
 
 ## Delivery plan
 
@@ -107,13 +107,13 @@ The automatic triggers below are implemented. Each waits for the matching TV to 
 
 - **On Show** runs once after a successful presentation is confirmed. **Public turn change** uses the [existing public turn comparison](../../src-tauri/src/table/server/screen/renewal.rs). Hidden turns, label edits, redraws and reconnects cannot fire it. Keep trigger ownership on one action to avoid double sounds. A manual effect takes priority over an automatic one. Drop a missed trigger.
 
-#### Later effects
+#### Cards, map highlights and weather
 
-These are independent follow-ups to the temporary effects in the first release. A visual cue currently contains no image bytes, media references for display or private map geometry.
+The five additional presets use scene version 6 and require `visualCuesV2` on the GM editor. Each TV advertises support independently. An older TV can still show the base picture and any supported effects. A mixed group cannot start a cue that would miss one of its screens.
 
-- **Image and portrait cards** use [host-approved public rendering](../../src-tauri/src/table/share.rs), the existing image library and reference checks. Revalidate at trigger and delivery. Never preload hidden content on the TV. Revoke the card immediately when its approval expires.
-- **Map highlights** follow an approved public feature by ID through the shared map projection. A hidden, fogged, missing or ambiguous feature produces no highlight. **Reveal layer** is a separate live picture change requiring a fresh authorised render, with the normal preview and live-copy protections.
-- **Atmospheric effects** such as rain or mist need separate performance tests, reduced-motion alternatives and an explicit stop for sustained effects. Keep persistent ambience outside the one-shot slot.
+- **Image and portrait cards** use the [public scene projection](../../src-tauri/src/table/share/scene/visual.rs). Store a source ID and position. Bind the source approvals to Preview and Show separately from the base picture. Recheck the active card at trigger and delivery. Only addressed displays receive the bounded PNG. Revoking an import clears its card while leaving unrelated layers and sound alone.
+- **Map highlights** store the layer, map and feature IDs. Resolve a visible anchor using the shared public map and current camera at each manual trigger. A hidden, fogged, missing, obscured or ambiguous feature produces no highlight. The TV receives only the public ring. Moving a map clears the previous ring. **Reveal live** remains a separate authorised picture change in Layers.
+- **Rain and mist** can play for a fixed duration or stay on behind the timed visual. **Keep on** and **Stop weather** use a separate sequence and paint receipt for each TV. Sustained weather starts silently, ends on picture change or loss, and never replaces a timed cue. Both modes respect reduced motion. No automatic trigger starts sustained weather.
 
 ## Release checks
 
@@ -129,3 +129,14 @@ These are independent follow-ups to the temporary effects in the first release. 
 | 390 px GM view, desktop, portrait TV, 720p and 1080p                   | Labels fit, timer stays reachable, ring lands at the same canvas point, reduced motion is static and Blank remains accessible.                                   |
 
 [Host ordering and projection tests](../../src-tauri/src/table/server/screen/visual/control/tests.rs), [receiver timing tests](../../tests/table-screen.test.mjs), [editor and control checks](../../tests/browser/scene-visuals.mjs) and [two-display checks](../../tests/browser/visual-cues.mjs) cover the main paths. On a browser TV and Android TV, record click-to-first-paint, skew between displays, dropped frames and sound interruptions over 30 triggers. Proposed LAN targets are 95% painted within 500 ms and 95% of paired starts within 100 ms of each other. Treat these as targets until measured. Require zero unintended shows, stale replays or audio restarts.
+
+### Local measurements · 16 December 2026
+
+Two browser displays and the host ran on one Windows machine. Each run sent 30 weather cues. The test estimates paint time using the first animation frame after the browser inserts the effect. Physical display latency and Wi-Fi remain unmeasured.
+
+| Picture                      | Dispatch to frame, p95 | Gap between displays, p95 | Frame intervals over 34 ms |
+| ---------------------------- | ---------------------- | ------------------------- | -------------------------- |
+| Still                        | 112 ms                 | 1 ms                      | 2 of 486                   |
+| Video with sound on Screen 1 | 115 ms                 | 30 ms                     | 4 of 469                   |
+
+During the video run, each browser dropped 4 of 224 video frames. The soundtrack continued without interruption.

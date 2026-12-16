@@ -208,23 +208,35 @@ If the copy has sound, turn on **Include soundtrack**. Choose the audio icon bes
 
 Open **Scene → Visual cues → Add cue**. Choose **Title** for one or two lines of player text, **Focus** to ring a spot on the canvas, or **Edge** to show a coloured border with a symbol. Give the button a GM name. Only **Player text** appears in a title. Use **Place on canvas** or the position sliders to set a focus ring. Moving the map clears the ring.
 
+- **Map highlight** links a ring to a shared pin, route or territory. Choose the map layer and detail, then adjust the radius. Each press finds that detail again in the current map view. If the camera moves, press the button again to highlight its new position. A hidden, fogged, covered, off-screen or ambiguous detail cannot be highlighted.
+- **Image card** uses a picture approved for screens. **Portrait card** uses a portrait shared with everyone. Choose left, centre or right. Check the card with **Try here**. If you change the artwork, preview and show the scene again before using that card. Revoking a card removes it without interrupting the underlying scene.
+- **Rain** and **Mist** use the chosen colour. Displays with reduced motion show a static pattern.
+
 Choose a colour and a duration of 1–30 seconds. **Try here** is silent and stays on your canvas, including in **Preview**. Each scene can hold 12 cues. **Copy from…** reuses a visual from another saved scene with a fresh ID and no sound or automatic trigger. Leave **Edit live** before changing cue definitions. Save to keep them, then use **Preview** and **Show** to update a presentation. Saving a draft alone leaves the current buttons unchanged.
 
 In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it, press again to restart it or choose another to replace it. **Clear visual** removes the effect and leaves the map, soundtrack, pointer and timer alone. **Blank all** clears the displays. A TV that needs an update can still show the underlying scene. Select a supported TV to send it a visual separately.
+
+Press a weather cue for a timed burst, or choose **Keep on** beside it for silent weather behind other effects. **Stop weather** clears just that weather on the named screens. **Clear visual** leaves it running. A new picture, including a live map move, clears both effects. A screen that loses the picture will not replay missed cues when it reconnects.
 
 For a bell with sound, add a manual sound cue that plays once with zero delay in **Audio**, then choose it under **Play sound with this cue**. Only the selected TVs already routed to play that sound can play it. **Play visual only** is available when the sound cannot play. Untick **Include linked sounds** to run the visuals silently. The **Sounds** buttons and **Alt+1–9** continue to trigger just the audio.
 
 For automatic visuals, choose **On Show** or **Public turn change** under **Trigger**. Each trigger accepts one visual. Turn changes need a single visible turn order. The visual starts after the TV confirms the new picture. Hidden turns, reconnection and label edits do not trigger it. A manual visual takes priority. Use a manual trigger to pair a visual with sound.
 
-Adding a visual upgrades the scene to version 5. Removing the last cue keeps that version. Update older GM apps before editing or restoring those scenes.
+Cards and map highlights always use a manual trigger. To uncover a hidden layer permanently in a live copy, use **Edit live → Layers → Reveal live**. Check the layer before revealing it. Save the live copy if you want to keep the change.
+
+The first visual upgrades the scene to version 5. Cards, map highlights and weather require version 6. Removing cues keeps the current version. Update older GM apps before editing or restoring these scenes.
 
 ### Control live sound and video
 
 Choose **Now playing** in Scenes, the world bible or the screen controls. The top bar says which screens are playing and has **Blank all** and **Stop all**. Below the scene’s name is a preview of what the players see, then a volume and transport for each audio group, **Pause scene** and **Live volume**. Each group also says what is playing: the current playlist track, the ambience sounds that are on, or **All muted**. These apply to every screen playing that scene. If your screens are playing different scenes, choose one first. If another GM splits or replaces the group, choose again; Now playing never moves your controls to another scene. The GM can work on a different scene in the editor while this one plays.
 
-The preview shows what the players see now, live changes included. It starts with the library thumbnail of the saved scene and keeps it if the table host cannot read the screens back; without either, the frame shows the scene name.
+Choose **Expand preview** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, cues and **Blank all** stay available. Choose **Restore preview** or press **Esc** to return without interrupting playback or ending a live map edit.
 
-If the scene has a map, you can move it from the preview and the players' screens follow straight away: drag it, use the mouse wheel or **+** and **−** to zoom, and **Fit** to see it whole. With the preview focused, the arrow keys move it too. Choose a pin, area or route, then its button on the preview, to focus on that place or go into the map it links to; **Back** returns. Only places the players can see are offered, and the host draws every frame the way it draws **Show**, so hidden pins, fog and notes stay private. Selecting a map leaves the screens unchanged. Moving it changes the players’ view and leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
+The preview uses the editor’s **Interact** canvas with the scene confirmed by the screen, including live edits. You can keep editing a different draft privately. On the campaign computer, video follows the scene’s playback clock silently, including when paused. Sound stays on the selected speakers. A remote GM sees a still frame. If the host cannot provide the live picture, a saved preview is labelled as such when available.
+
+Drag any unlocked map in the preview to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
+
+Selecting a map leaves the screens unchanged. Moving it changes the players’ view and leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
 
 Switching scenes in **Now playing** replaces the live view without a save prompt. To keep it, choose **Manage screens** → **Save as new scene** before switching. The pencil beside the scene title opens the saved scene privately in **Scenes**, even when it’s outside the selected playlist.
 

@@ -29,10 +29,15 @@ pub(super) fn check_picture_references(
     let mut saved = vec![];
     let mut trash = vec![];
     scan(root, |scene, deleted| {
+        let uses = |kind: &str, source: Option<&str>| kind == "image" && source == Some(id);
         if scene
             .items
             .iter()
-            .any(|item| item.kind == "image" && item.source_id.as_deref() == Some(id))
+            .any(|item| uses(&item.kind, item.source_id.as_deref()))
+            || scene
+                .visual_cues
+                .iter()
+                .any(|cue| uses(&cue.kind, cue.source_id.as_deref()))
         {
             let group = if deleted { &mut trash } else { &mut saved };
             group.push((scene.id, scene.revision.ok_or(CONFLICT)?));

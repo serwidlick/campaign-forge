@@ -68,6 +68,8 @@ enum Action {
 pub struct Command {
     #[serde(rename = "presentationId")]
     presentation_id: Option<String>,
+    #[serde(default, rename = "includeFrame")]
+    include_frame: bool,
     #[serde(flatten)]
     visual: visual::Request,
     #[serde(flatten)]
@@ -119,9 +121,18 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<Scene>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    live_frame: Option<LiveFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     live_proof: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_revision: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct LiveFrame {
+    data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -252,6 +263,9 @@ impl Controller {
 #[derive(Clone)]
 struct Presentation {
     occurrence: String,
+    // Bind card pixels to Preview → Show independently of the main picture.
+    // Redraws and live gestures must never silently approve replacement art.
+    card_approvals: Arc<std::collections::BTreeMap<String, String>>,
     picture: Option<Arc<Picture>>,
     source: Option<String>,
     fingerprint: String,
@@ -758,6 +772,13 @@ impl ScreenHub {
         };
         let mut picture = None;
         let mut data = None;
+        let card_approvals = Arc::new(
+            cmd.scene
+                .as_ref()
+                .filter(|_| !updating)
+                .map(|scene| share::scene::visual::visual_approvals(state, scene))
+                .unwrap_or_default(),
+        );
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
             (None, None, Some(scene)) => {
                 let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
@@ -838,6 +859,7 @@ impl ScreenHub {
                     owner.as_ref().map(|o| (&o.token, o.epoch, &o.player)),
                     &cmd.id,
                     &fingerprint,
+                    card_approvals.as_ref(),
                     plan.as_ref().map(|plan| &plan.proof),
                 ))
                 .map_err(|e| e.to_string())?;
@@ -874,6 +896,7 @@ impl ScreenHub {
             }
             let item = Presentation {
                 occurrence: Uuid::new_v4().to_string(),
+                card_approvals,
                 picture,
                 source: cmd.id.clone(),
                 fingerprint,
@@ -897,6 +920,12 @@ impl ScreenHub {
                     // A shared Edit live may update independent Shows. Keep
                     // each audience separate even if their pixels now agree.
                     item.occurrence = displays.live_occurrence(i, target)?;
+                    item.card_approvals = displays.slots[i]
+                        .item
+                        .as_ref()
+                        .ok_or(STALE)?
+                        .card_approvals
+                        .clone();
                 }
                 displays.slots[i].present(&item, updating, now);
                 displays.slots[i].fade = fade;
@@ -947,11 +976,17 @@ pub(super) async fn remote<R: tauri::Runtime>(
     args: Value,
 ) -> Result<Json<Value>, ApiError> {
     let owner = Controller::remote(&s, headers, who)?;
-    let input = serde_json::from_value(args["input"].clone())
+    let input: Command = serde_json::from_value(args["input"].clone())
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid screen command.".into()))?;
-    let status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
+    let legacy = input.editor.version() < 6;
+    let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    if legacy {
+        for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
+            summary.visual.retain_legacy_buttons();
+        }
+    }
     Ok(Json(json!(status)))
 }
 

@@ -156,6 +156,10 @@ async fn pair<R: tauri::Runtime>(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Poll {
+    #[serde(default)]
+    pub(super) visual_v2: bool,
+    pub(super) weather_seq: Option<u64>,
+    pub(super) weather_painted: Option<u64>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,
@@ -517,21 +521,25 @@ impl ScreenHub {
         for _ in 0..3 {
             let checking = Instant::now();
             let version = state.version();
-            let (candidate, held) = self.with_tv(token, |s, _| {
+            let (candidate, held, visual) = self.with_tv(token, |s, _| {
                 if s.revealing {
                     return Err(STALE.into());
                 }
                 if s.token.as_deref() != Some(token) {
-                    return Ok((None, None));
+                    return Ok((None, None, s.visual.check()));
                 }
                 Ok((
                     s.item.as_ref().map(|item| (s.revision, item.clone())),
                     s.playback.held_video.clone(),
+                    s.visual.check(),
                 ))
             })?;
             // Revalidate the outgoing picture and film before taking the
             // incoming presentation's seat guard. Both may use the same lock.
             let held = held.filter(|h| h.valid(self, state, req.ack));
+            let visual_valid = candidate
+                .as_ref()
+                .is_some_and(|(_, item)| visual.valid(state, item));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -571,7 +579,7 @@ impl ScreenHub {
                 // Only attach a hint to the validated public frame, and only
                 // if this poll says the TV still displays its predecessor.
                 if frame.get("frame").is_some() {
-                    s.attach_visual(&mut frame, req);
+                    s.attach_visual(&mut frame, req, &visual, visual_valid, checking);
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
                     if req.inline_frame
@@ -661,6 +669,9 @@ async fn poll<R: tauri::Runtime>(
             .with_tv(&token, |screen, now| {
                 if let Some(visual) = screen.visual_reply(&token, &req, now) {
                     return Ok(Some(visual));
+                }
+                if screen.visual_changed(&req) {
+                    return Ok(None);
                 }
                 if !screen.playback.can_send_pointer(req.playback.as_ref()) {
                     return Ok(None);

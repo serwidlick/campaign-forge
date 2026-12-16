@@ -143,6 +143,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.equal(new Set(saved.visualCues.map((c) => c.id)).size, 3);
   assert.ok(saved.visualCues[2].center.every((n) => Math.abs(n - 0.25) < 0.01));
   assert.equal((await triggers()).length, 0);
+  await checkRichVisuals({ open, page, button, canvas, panel, triggers });
+  await checkWeather({ open, page, button, panel, triggers });
   await open(1320, "media&mix&visuals");
   await page.evaluate(async () => {
     window.changeVisualSeat(2, {
@@ -230,5 +232,188 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
   console.log(
     "Visual cues · private trials, separate and joint stills, mobile and desktop",
+  );
+}
+
+async function checkWeather({ open, page, button, panel, triggers }) {
+  await open(1320, "visuals&weather");
+  await button("Now playing").click();
+  await button("Keep Rainfall on", panel).click();
+  await button("Stop weather on Screen 1 and 2", panel).waitFor();
+  const [start] = await triggers();
+  assert.equal(start.weather, true);
+  assert.equal(start.visualOnly, true);
+  assert.deepEqual(
+    start.visualTargets.map(({ seq }) => seq),
+    [7, 7],
+  );
+  await button("Watch the cliff", panel).click();
+  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await button(/Visuals · 2/, panel).click();
+  await button("Clear visual on Screen 1 and 2", panel).click();
+  await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
+  await button("Stop weather on Screen 1 and 2", panel).waitFor();
+  await panel.getByLabel("Visual destination").selectOption("2");
+  await button("Stop weather on Screen 2", panel).click();
+  await panel.getByText("Stop weather sent to Screen 2").waitFor();
+  const stop = (await triggers()).at(-1);
+  assert.equal(stop.action, "clearVisual");
+  assert.equal(stop.weather, true);
+  assert.deepEqual(
+    stop.visualTargets.map(({ target, seq }) => [target, seq]),
+    [[2, 8]],
+  );
+  await panel.getByLabel("Visual destination").selectOption("0");
+  await button("Stop weather on Screen 1", panel).waitFor();
+  await page.evaluate(async () => {
+    window.changeVisualSeat(2, { weatherSeq: undefined });
+    await window.controller.poll();
+  });
+  await button(/Visuals · 2/, panel).click();
+  await panel.getByText(/Update Screen 2 to keep weather on/).waitFor();
+  assert.ok(await button("Keep Rainfall on", panel).isDisabled());
+  await button(/^Rainfall/, panel).click();
+  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  assert.ok(!(await triggers()).at(-1).visualOnly);
+  await button("Stop weather on Screen 1", panel).click();
+  await panel.getByText("Stop weather sent to Screen 1").waitFor();
+  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await open(390, "visuals&weather");
+  await button("Now playing").tap();
+  await button(/Visuals · 2/, panel).tap();
+  await button("Keep Rainfall on", panel).tap();
+  await button("Watch the cliff", panel).tap();
+  await button(/Visuals · 2/, panel).tap();
+  assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+  await button("Stop weather on Screen 1 and 2", panel).tap();
+  await button("Clear visual on Screen 1 and 2", panel).tap();
+  console.log(
+    "Now playing can hold silent rain while independently showing and clearing timed cues",
+  );
+}
+
+async function checkRichVisuals({
+  open,
+  page,
+  button,
+  canvas,
+  panel,
+  triggers,
+}) {
+  await open(1320, "visuals&liveMap&details&picture");
+  const type = page.getByLabel("Visual type");
+  const choose = (name) => page.getByRole("combobox", { name, exact: true });
+  const card = (node) => node.locator("[data-visual-trial] img").first();
+  const add = async (kind) => {
+    await button("Add cue").click();
+    await type.selectOption(kind);
+  };
+  await page
+    .getByText(/^Visual cues/)
+    .first()
+    .click();
+  await add("image");
+  assert.ok(await button("Try here").isDisabled());
+  await choose("Picture").selectOption("pic");
+  await choose("Card position").selectOption("right");
+  await button("Try here").click();
+  await card(canvas).waitFor();
+  const box = await canvas.boundingBox();
+  assert.ok((await card(canvas).boundingBox()).x > box.x + box.width / 2);
+  await button("Stop trial").click();
+  await page.evaluate(() => {
+    window.artChanged = true;
+  });
+  await button("Try here").click();
+  await page.getByText("This source is no longer available.").waitFor();
+  assert.equal(await card(canvas).count(), 0);
+  await page.evaluate(() => {
+    window.artChanged = false;
+    const project = window.project;
+    window.project = async (input) => {
+      if (input.action === "visualPreview") {
+        window.project = project;
+        await new Promise((resolve) => {
+          window.finishCard = resolve;
+        });
+      }
+      return project(input);
+    };
+  });
+  await button("Try here").click();
+  await page.waitForFunction(() => !!window.finishCard);
+  await button("Stop trial").click();
+  await button("Done").click();
+  await add("portrait");
+  await choose("Portrait").selectOption("npc");
+  assert.equal(
+    await choose("Trigger").count(),
+    0,
+    "Cards require a manual trigger",
+  );
+  await page.evaluate(() => window.finishCard());
+  await button("Done").click();
+  await add("highlight");
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = async (input) => {
+      if (input.action !== "visualFeatures") return project(input);
+      window.project = project;
+      throw Error("The host is rendering two pictures. Try again in a moment.");
+    };
+  });
+  await choose("Map layer").selectOption({ index: 1 });
+  await choose("Map detail").selectOption("harbour");
+  await button("Try here").click();
+  await canvas.locator('[data-visual-trial="focus"] > span').waitFor();
+  assert.equal(
+    await card(canvas).count(),
+    0,
+    "A delayed card cannot replace a newer trial",
+  );
+  await button("Done").click();
+  // The stored ID stays intact if the source becomes hidden. The selector
+  // must never fall back to the first remaining feature.
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = async (input) => {
+      if (input.action !== "visualFeatures") return project(input);
+      window.project = project;
+      return { features: [{ id: "other", label: "Old mill", kind: "pin" }] };
+    };
+  });
+  await button(/^Cue 3/).click();
+  await page.getByText(/That detail is no longer visible/).waitFor();
+  assert.equal(await choose("Map detail").inputValue(), "");
+  assert.ok(await button("Try here").isDisabled());
+  await button("Done").click();
+  for (const kind of ["rain", "mist"]) {
+    await add(kind);
+    if (kind === "rain") await choose("Trigger").selectOption("show");
+    await button("Try here").click();
+    await canvas.locator('[data-visual-trial="' + kind + '"] > span').waitFor();
+    await button("Done").click();
+  }
+  await button("Save scene").click();
+  await page.waitForFunction(() => !!window.lastSavedScene);
+  const saved = await page.evaluate(() => window.lastSavedScene);
+  assert.equal(saved.version, 6);
+  const [picture, portrait, highlight, rain, mist] = saved.visualCues;
+  assert.equal(picture.placement, "right");
+  assert.equal(picture.sourceId, "pic");
+  assert.equal(portrait.sourceId, "npc");
+  assert.equal(highlight.layerId, saved.items[0].id);
+  assert.equal(highlight.featureId, "harbour");
+  assert.equal(highlight.sourceId, saved.items[0].sourceId);
+  assert.equal(rain.cueEvent, "show");
+  assert.equal(mist.kind, "mist");
+  assert.doesNotMatch(JSON.stringify(saved.visualCues), /iVBOR|Harbour/);
+  await button("Preview for Screen 1").click();
+  await button(/Cue 2.*Try here/, panel).click();
+  await card(panel).waitFor();
+  assert.equal((await triggers()).length, 0, "Rich trials remain private");
+  await button("Back to scene", panel).click();
+  console.log(
+    "Visual cards, weather and map highlights retain approved references, support private trials and reject revoked artwork",
   );
 }

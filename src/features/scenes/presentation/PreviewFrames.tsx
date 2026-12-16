@@ -1,7 +1,7 @@
-import { useState } from "react";
-import type { ScreenSummary, VisualCue } from "@/lib/types";
+import type { ScreenSummary } from "@/lib/types";
 import { MediaPreview } from "../MediaPreview";
 import { VisualCueTrial } from "../VisualCueTrial";
+import { useVisualTrial } from "../use-visual-trial";
 import type { Library, Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
@@ -41,7 +41,7 @@ export function PreviewFrames({
   targets?: ScreenSummary[];
   live?: boolean;
 }) {
-  const [trial, setTrial] = useState<VisualCue | null>(null);
+  const trial = useVisualTrial(scene, live ? null : undefined);
   const aspect = scene.canvas[0] / scene.canvas[1];
   const src = "data:image/png;base64," + data;
   const captions = targets && targets.length > 1;
@@ -76,8 +76,8 @@ export function PreviewFrames({
                       : "Public frame at " + ratio
                 }
               />
-              {!live && trial && (
-                <VisualCueTrial cue={trial} onFinish={() => setTrial(null)} />
+              {!live && trial.effect && (
+                <VisualCueTrial cue={trial.effect} onFinish={trial.stop} />
               )}
             </div>
           </div>
@@ -93,13 +93,18 @@ export function PreviewFrames({
           <p className="text-xs text-ink-300">
             Visual cues · Try here is private and silent
           </p>
+          {trial.problem && (
+            <p role="alert" className="text-xs text-amber-300">
+              {trial.problem}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             {scene.visualCues.map((cue) => (
               <button
                 type="button"
                 key={cue.id}
                 disabled={live}
-                onClick={() => setTrial({ ...cue })}
+                onClick={() => void trial.start({ ...cue })}
                 className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 disabled:opacity-50"
               >
                 {cue.name}

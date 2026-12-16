@@ -1,3 +1,4 @@
+mod visuals;
 use std::fs;
 
 use image::{ImageEncoder, Rgba, RgbaImage, codecs::png::PngEncoder};

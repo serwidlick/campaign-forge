@@ -84,7 +84,7 @@ fn intersection(a: Point, b: Point, axis: usize, boundary: f64) -> Point {
     result
 }
 
-fn segment(mut a: Point, mut b: Point, size: Point) -> Option<(Point, Point)> {
+pub(super) fn segment(mut a: Point, mut b: Point, size: Point) -> Option<(Point, Point)> {
     for (axis, limit) in size.into_iter().enumerate() {
         for edge in [0., limit] {
             let outside = |p: Point| {

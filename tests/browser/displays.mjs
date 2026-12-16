@@ -110,7 +110,7 @@ try {
     left,
     right,
     scene,
-    screenClient({ origin, token, code }, 5),
+    screenClient({ origin, token, code }, 6),
   );
 
   // Inspect actual flattened pixels from the two independently framed

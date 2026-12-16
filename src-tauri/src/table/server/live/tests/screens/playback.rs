@@ -101,6 +101,52 @@ async fn poll_multi_video(table: &Table, tv: &str, current: Value, pending: Valu
 }
 
 #[tokio::test]
+async fn now_playing_returns_a_composed_poster_only_for_a_moving_video_overlay() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let track = video_track(&clips::test_video_clip(&state, [255, 0, 0]), 0., 1.);
+    let scene = json!({
+        "name":"Vista","version":3,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
+    });
+    let tv = connect(&table, 1).await;
+    for still in [true, false] {
+        let mut input = json!({"action":"preview","sceneVersion":3,"scene":scene,
+            "target":1,"routing":{"poster":still}});
+        let preview = command(host, input.clone()).await.unwrap();
+        input["action"] = json!("show");
+        input["proof"] = preview["preview"]["proof"].clone();
+        command(host, input).await.unwrap();
+        let mut sent = poll(&table, &tv, Value::Null, Value::Null).await;
+        if !still {
+            let ready = report(&sent["playback"]["pending"], "ready");
+            sent = poll(&table, &tv, Value::Null, ready).await;
+        }
+        let current = if still {
+            Value::Null
+        } else {
+            report(&sent["playback"]["current"], "playing")
+        };
+        poll_after_paint(&table, &tv, current, Value::Null, sent["revision"].clone()).await;
+        let snapshot = command(
+            host,
+            json!({"action":"readLive","sceneVersion":3,"target":1,"includeFrame":true}),
+        )
+        .await
+        .unwrap();
+        let frame = &snapshot["liveFrame"];
+        assert_eq!(frame["data"], preview["preview"]["data"]);
+        if still {
+            assert!(frame.get("poster").is_none());
+        } else {
+            assert!(frame["poster"].is_string());
+            assert_ne!(frame["poster"], frame["data"]);
+        }
+    }
+    table.close().await;
+}
+
+#[tokio::test]
 async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_independently() {
     let table = plain_table().await;
     let host = &table.served;
@@ -198,6 +244,18 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert_eq!(mix["tracks"][0]["hasAudio"], false);
     assert_eq!(mix["tracks"][1]["hasAudio"], true);
     assert_eq!(mix["tracks"][1]["level"], 0.25);
+    assert_eq!(mix["videoPreview"]["startMs"], current["startMs"]);
+    assert_eq!(mix["videoPreview"]["positionMs"], current["positionMs"]);
+    for (i, revision) in [&first.2, &second.2].into_iter().enumerate() {
+        let timing = &mix["tracks"][i]["videoTiming"];
+        assert_eq!(timing["revision"], revision.as_str());
+        assert_eq!(timing["triggerMs"], Value::Null);
+        assert_eq!(timing["offsetMs"], current["tracks"][i]["offsetMs"]);
+        assert_eq!(timing["lastSampleMs"], current["tracks"][i]["lastSampleMs"]);
+        assert!(!active.to_string().contains(revision.as_str()));
+    }
+    assert!(current.get("videoPreview").is_none());
+    assert!(current["tracks"][0].get("videoTiming").is_none());
     let solo = command(host, adjust("solo", right_id, &mix["seq"]))
         .await
         .unwrap();
@@ -212,6 +270,36 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     let legacy = poll(&table, &tv, report(current, "playing"), Value::Null).await;
     assert!(legacy["playback"]["current"].is_null());
     assert!(!fetch(&table, &tv, current, 1).await.status().is_success());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn gm_video_preview_follows_a_manual_trigger_and_seek_without_a_speaker() {
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let mut track = video_track(&clips::test_video_clip(&state, [45, 56, 67]), 0., 1.);
+    track["manual"] = json!(true);
+    track["video"]["audio"] = json!(false);
+    let scene = json!({
+        "name":"Reveal","version":3,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
+    });
+    let tv = connect(&table, 1).await;
+    let mut current = begin(&table, &tv, &scene, 1).await;
+    for op in ["trigger", "pause", "seek"] {
+        let input = json!({"action":"playback","target":1,"playback":{
+            "op":op,"id":current["id"],"seq":current["seq"],"trackId":track["id"],"value":100
+        }});
+        let result = command(&table.served, input).await.unwrap();
+        let mix = &result["playback"];
+        let frame = poll(&table, &tv, report(&current, "playing"), Value::Null).await;
+        current = frame["playback"]["current"].clone();
+        assert_eq!(mix["videoPreview"]["startMs"], current["startMs"]);
+        assert_eq!(mix["videoPreview"]["positionMs"], current["positionMs"]);
+        assert_eq!(mix["paused"], current["paused"]);
+        let trigger = &mix["tracks"][0]["videoTiming"]["triggerMs"];
+        assert_eq!(trigger, &current["tracks"][0]["triggerMs"]);
+        assert_eq!(trigger.is_u64(), op != "seek");
+    }
     table.close().await;
 }
 
@@ -467,7 +555,9 @@ async fn separate_shows_of_the_same_scene_never_share_transport_or_seek_sequence
     assert_ne!(first["id"], second["id"]);
     assert!(!fetch(&table, &a, &second, 0).await.status().is_success());
     let seek = json!({"action":"playback","target":1,"playback":{"op":"seek","id":first["id"],"seq":first["seq"],"value":100}});
-    command(s, seek.clone()).await.unwrap();
+    let audio = command(s, seek.clone()).await.unwrap();
+    assert!(audio["playback"].get("videoPreview").is_none());
+    assert!(audio["playback"]["tracks"][0].get("videoTiming").is_none());
     assert!(command(s, seek).await.is_err());
     let moved = poll(&table, &a, report(&first, "playing"), Value::Null).await;
     assert_eq!(moved["playback"]["current"]["positionMs"], 100);

@@ -337,13 +337,16 @@ test("a map edit stays addressed to the playing screens across frames and pollin
   }
 });
 
-async function mountMap(t, { liveScene, checkLayer } = {}) {
-  const { controller, commands } = table(1, { liveScene });
+async function mountMap(
+  t,
+  { base = scene, liveScene = base, before, checkLayer } = {},
+) {
+  const { controller, commands } = table(1, { liveScene, before });
   let useLiveMap, view;
   await mount(
     t,
     () => {
-      view = useLiveMap({ controller, targets: [1, 2], base: scene });
+      view = useLiveMap({ controller, targets: [1, 2], base });
     },
     async () => {
       mockIPC(
@@ -368,8 +371,13 @@ async function mountMap(t, { liveScene, checkLayer } = {}) {
     },
   );
   return {
-    change: (next) => view.change(next),
+    change: (next, continuing) => view.change(next, continuing),
+    select: (id) => view.select(id),
     map: () => view.item,
+    scene: () => view.scene,
+    entries: () => commands.filter((c) => c.action === "editLive").length,
+    updates: () =>
+      commands.filter((c) => c.action === "updateLive").map((c) => c.scene),
     frames: () =>
       commands
         .filter((c) => c.action === "updateLive")
@@ -379,6 +387,102 @@ async function mountMap(t, { liveScene, checkLayer } = {}) {
 }
 
 const zoom = { ...map, view: { zoom: 2, center: [0.5, 0.5] } };
+const hill = { ...map, id: "second", sourceId: "hill", rect: [0.5, 0, 0.5, 1] };
+const split = { ...scene, items: [map, hill] };
+
+test("a first drag on another map and subsequent gestures share one delayed live entry", async (t) => {
+  const started = Promise.withResolvers();
+  const enter = Promise.withResolvers();
+  const hidden = { ...map, id: "hidden", hidden: true };
+  const lockedFrame = { ...map, frameLocked: true };
+  const liveScene = {
+    ...split,
+    notes: "host",
+    items: [lockedFrame, hidden, hill],
+  };
+  const view = await mountMap(t, {
+    base: split,
+    liveScene,
+    before(cmd) {
+      if (cmd.action === "editLive") {
+        started.resolve();
+        return enter.promise;
+      }
+    },
+  });
+  assert.equal(view.map(), hill);
+  await act(async () => {
+    view.select(map.id);
+    await view.change(zoom);
+    await started.promise;
+  });
+  assert.equal(view.map().view, zoom.view);
+  const latest = { zoom: 3, center: [0.25, 0.25] };
+  await act(() => view.change({ ...map, view: latest }, true));
+  await act(async () => {
+    view.select(hill.id);
+    await view.change({ ...hill, view: zoom.view });
+  });
+  await act(async () => enter.resolve());
+  assert.equal(view.entries(), 1);
+  assert.equal(view.live().origin, liveScene);
+  assert.deepEqual(view.updates(), [
+    {
+      ...liveScene,
+      items: [
+        { ...lockedFrame, view: latest },
+        hidden,
+        { ...hill, view: zoom.view },
+      ],
+    },
+  ]);
+  assert.equal(view.scene().items[1], hidden);
+  assert.equal(view.map().view, zoom.view);
+  await act(() => view.change({ ...hill, view: latest }, true));
+  assert.equal(view.updates().at(-1).items[2].view, latest);
+  assert.equal(view.entries(), 1);
+});
+
+for (const [reason, changed] of [
+  ["lock", { ...map, locked: true }],
+  ["changed ID", { ...map, id: "replacement" }],
+]) {
+  test(`a second movable map cannot mask a ${reason} on the dragged map`, async (t) => {
+    const view = await mountMap(t, {
+      base: split,
+      liveScene: { ...split, items: [changed, hill] },
+    });
+    await act(() => view.change(zoom));
+    assert.deepEqual(view.updates(), []);
+    assert.equal(view.live(), null);
+  });
+}
+
+test("switching the selected map cancels a delayed link without moving either map", async (t) => {
+  const started = Promise.withResolvers();
+  const check = Promise.withResolvers();
+  const view = await mountMap(t, {
+    base: split,
+    checkLayer() {
+      started.resolve();
+      return check.promise;
+    },
+  });
+  let pending;
+  await act(async () => {
+    pending = view.change({ ...hill, sourceId: "road" });
+    await started.promise;
+  });
+  await act(() => view.select(map.id));
+  await act(async () => {
+    check.resolve({ wholeBody: false });
+    await pending;
+  });
+  assert.equal(view.map(), map);
+  assert.deepEqual(view.updates(), []);
+  await act(() => view.select());
+  assert.equal(view.map(), undefined);
+});
 
 test("a stale map preview cannot undo a GM hiding that layer", async (t) => {
   const { change, live, frames } = await mountMap(t, {

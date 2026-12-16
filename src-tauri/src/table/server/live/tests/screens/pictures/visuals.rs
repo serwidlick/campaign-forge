@@ -1,5 +1,77 @@
 use super::*;
 
+#[tokio::test]
+async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let token = pair_display(host, &table.http, &table.origin).await;
+    let poll = async |ack: Value, seq: u64| {
+        read(request(&table.http, &table.origin, "poll", &token,
+            json!({"ack":ack,"dimensions":[1280,720],"pages":1,"visualV2":true,"visualSeq":seq,"pointerSeq":999})
+        ).await).await
+    };
+    poll(Value::Null, 0).await;
+    let gm = |input| screen::library(host.app.clone(), Some(host.screen.clone()), None, input);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(32, 32)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let image = gm(json!({"action":"import","name":"Private.jpg","data":BASE64_STANDARD.encode(bytes.get_ref())})).await.unwrap();
+    let mut scene = sample();
+    let id = Uuid::new_v4().to_string();
+    scene["version"] = json!(6);
+    scene["visualCues"] = json!([{
+        "id":id, "kind":"image", "sourceId":image["id"], "placement":"left",
+        "durationMs":8000, "name":"Secret notes", "color":"#00AAAA"
+    }]);
+    let preview = json!({"action":"preview","scene":scene,"sceneVersion":6,"audioGroups":true,"visualCuesV1":true,"visualCuesV2":true});
+    let mut show = preview.clone();
+    show["action"] = json!("show");
+    show["proof"] = command(host, preview.clone()).await.unwrap()["preview"]["proof"].clone();
+    let approved = gm(
+        json!({"action":"approve","id":image["id"],"approved":true,"revision":image["revision"]}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        command(host, show.clone()).await.is_err(),
+        "changing a card needs a fresh review"
+    );
+    show["proof"] = command(host, preview).await.unwrap()["preview"]["proof"].clone();
+    command(host, show).await.unwrap();
+    let base = poll(Value::Null, 0).await;
+    let revision = &base["revision"];
+    assert!(base["visual"].get("cue").is_none());
+    poll(revision.clone(), 0).await;
+    let trigger = async || {
+        let status = command(host, json!({"action":"status"})).await.unwrap();
+        let screen = &status["screens"][0];
+        command(host,json!({"action":"triggerVisual","cueId":id,"requestId":Uuid::new_v4().to_string(),
+            "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+3000,
+            "visualTargets":[{"target":1,"seq":screen["visualSeq"],"pairingRevision":screen["pairingRevision"],"revision":revision}]
+        })).await
+    };
+    trigger().await.unwrap();
+    let card = poll(revision.clone(), 0).await;
+    assert_eq!(&card["revision"], revision);
+    let payload = &card["visual"]["cue"];
+    assert_eq!(payload["kind"], "image");
+    assert!(payload["data"].as_str().unwrap().starts_with("iVBOR"));
+    for private in ["name", "id", "sourceId", "trackId"] {
+        assert!(payload.get(private).is_none());
+    }
+    let seq = card["visual"]["seq"].as_u64().unwrap();
+    gm(json!({"action":"approve","id":image["id"],"approved":false,"revision":approved["revision"]})).await.unwrap();
+    let clear = poll(revision.clone(), seq).await;
+    assert_eq!(clear["state"], "visual");
+    assert!(clear["visual"].get("cue").is_none());
+    assert!(trigger().await.is_err());
+    let after = command(host, json!({"action":"status"})).await.unwrap();
+    assert_eq!(after["display"], "showing");
+    assert_eq!(&after["revision"], revision);
+    table.close().await;
+}
+
 async fn visual_poll(table: &Table, token: &str, ack: Value, seq: u64) -> Value {
     read(
         request(

@@ -674,10 +674,21 @@ body {
     color 0s;
 }
 
-.now-playing :is(button, select, input):disabled {
+.now-playing :is(button, select, input):disabled:not([data-playing-layer]) {
   transition:
     opacity 120ms 400ms,
     color 120ms 400ms;
+}
+
+/* The confirmed screen frame and the Interact layers occupy the same
+   canvas. Swap them together so transparent layers never paint twice.
+   Video elements remain mounted underneath throughout. */
+[data-playing-canvas]:is([data-frame-only], :has([data-layer-pending]))
+  > [data-playing-layer],
+[data-playing-canvas]:not([data-frame-only], :has([data-layer-pending]))
+  > img[data-source="live"] {
+  opacity: 0;
+  transition: none;
 }
 
 .mix-range:focus-visible {
