@@ -9,6 +9,7 @@ import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
+import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
@@ -254,6 +255,7 @@ try {
   await checkSceneInspector({ page, open, button, canvas });
   await checkSceneItems({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
+  await checkNowPlayingPreview({ page, open, button });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();

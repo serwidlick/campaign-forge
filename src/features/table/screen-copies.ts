@@ -42,15 +42,23 @@ export function createLiveCopies(
     }
   }
 
-  async function live(seen: ScreenStatus, screen: ScreenSummary) {
+  async function read(
+    seen: ScreenStatus,
+    screen: ScreenSummary,
+    includeFrame = false,
+  ) {
     const timer = watchdog();
     try {
       const reply = await timer.wait(
         send({
           // Old hosts have only a combined read/edit command. Ignore every
           // returned proof on that path and never bind it to the editor.
-          action:
-            screen.liveEligibility === undefined ? "editLive" : "readLive",
+          ...(screen.liveEligibility === undefined
+            ? { action: "editLive" as const }
+            : {
+                action: "readLive" as const,
+                ...(includeFrame && { includeFrame }),
+              }),
           epoch: seen.epoch,
           target: screen.target,
           revision: screen.revision,
@@ -73,10 +81,18 @@ export function createLiveCopies(
         throw new Error(
           "The live picture changed. Check the screen and try again.",
         );
-      return reply.live;
+      return { scene: reply.live, frame: reply.liveFrame };
     } finally {
       timer.stop();
     }
+  }
+
+  async function live(seen: ScreenStatus, screen: ScreenSummary) {
+    return (await read(seen, screen)).scene;
+  }
+
+  function readPicture(seen: ScreenStatus, screen: ScreenSummary) {
+    return read(seen, screen, true);
   }
 
   // The scene editor and screen controls can both replace this frame.
@@ -118,5 +134,5 @@ export function createLiveCopies(
     }
   }
 
-  return { recoverable, live, preserve };
+  return { recoverable, live, readPicture, preserve };
 }

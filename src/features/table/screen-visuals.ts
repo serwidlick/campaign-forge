@@ -4,10 +4,12 @@ import type {
   ScreenSummary,
   VisualCommand,
 } from "@/lib/types";
+import { visualCueVersion } from "@/features/scenes/model";
 import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
 type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
+export type VisualChannel = "visual" | "weather";
 
 /** Keep the host clock outside React state. Even identical poll replies
  * refresh the sample, without making every still scene render again. */
@@ -37,20 +39,20 @@ export function sampleHostClock(request: Send) {
       };
     return status;
   }
+  function hostNow(epoch: string, maxAge = Infinity) {
+    if (!sample || sample.epoch !== epoch) return;
+    const age = performance.now() - sample.received;
+    if (age <= maxAge) return sample.host + Math.floor(age);
+  }
   function deadline(epoch: string) {
-    const elapsed = sample && performance.now() - sample.received;
-    if (
-      !sample ||
-      epoch !== sample.epoch ||
-      elapsed === undefined ||
-      elapsed > 5000
-    )
+    const now = hostNow(epoch, 5000);
+    if (now === undefined)
       throw new Error(
         "Waiting for a fresh screen status. Try again in a moment.",
       );
-    return sample.host + Math.floor(elapsed) + 3000;
+    return now + 3000;
   }
-  return { send, deadline };
+  return { send, deadline, hostNow };
 }
 
 export function visualBlock(screens: ScreenSummary[]) {
@@ -67,6 +69,28 @@ export function visualBlock(screens: ScreenSummary[]) {
       s.visualBusy
     )
       return `Waiting for Screen ${s.target} to confirm the picture.`;
+  }
+}
+
+/** A mixed audience can still use its original title, focus and edge cues. */
+export function visualIssue(
+  screens: ScreenSummary[],
+  id: string,
+  channel: VisualChannel = "visual",
+) {
+  for (const screen of screens) {
+    const cue = screen.visualCues?.find((c) => c.id === id);
+    if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
+    if (cue.unavailableVisual)
+      return `Screen ${screen.target} · ${cue.unavailableVisual}`;
+    if (!screen.visualCuesV2 && visualCueVersion(cue.kind) > 5)
+      return `Update Screen ${screen.target} for this effect.`;
+    if (channel === "weather") {
+      if (cue.kind !== "rain" && cue.kind !== "mist")
+        return "Only rain and mist can stay on.";
+      if (screen.weatherSeq == null)
+        return `Update Screen ${screen.target} to keep weather on.`;
+    }
   }
 }
 
@@ -91,6 +115,7 @@ export function createVisualControls(
     screens: ScreenSummary[],
     requestId: string,
     trigger?: { cueId: string; visualOnly?: boolean },
+    channel: VisualChannel = "visual",
   ) {
     const { status, uncertain } = state.getState();
     const presentationId = screens[0]?.presentationId;
@@ -108,16 +133,28 @@ export function createVisualControls(
         throw new Error(
           "Check the playing scene and select its screens again.",
         );
+      const weather = channel === "weather";
+      const sequence = weather ? "weatherSeq" : "visualSeq";
+      if (trigger) {
+        const reason =
+          visualBlock(screens) ||
+          visualIssue(screens, trigger.cueId, channel) ||
+          (!weather &&
+            !trigger.visualOnly &&
+            visualSound(screens, trigger.cueId));
+        if (reason) throw new Error(reason);
+      }
       const visualTargets = screens.map((s) => {
         const current = status.screens?.find((t) => s.target === t.target);
+        const seq = s[sequence];
         if (
           !current ||
           !samePaint(current, s) ||
           s.presentationId !== presentationId ||
           current.presentationId !== presentationId ||
           s.pairingRevision == null ||
-          s.visualSeq == null ||
-          current.visualSeq !== s.visualSeq
+          seq == null ||
+          current[sequence] !== seq
         )
           throw new Error(
             "The picture or visual changed. Check the screens and try again.",
@@ -126,23 +163,22 @@ export function createVisualControls(
           target: s.target,
           revision: s.revision,
           pairingRevision: s.pairingRevision,
-          seq: s.visualSeq,
+          seq,
         };
       });
-      if (trigger) {
-        const reason =
-          visualBlock(screens) ||
-          (!trigger.visualOnly && visualSound(screens, trigger.cueId));
-        if (reason) throw new Error(reason);
-      }
       const command: VisualCommand = {
         epoch,
         requestId,
         presentationId,
         visualTargets,
         acceptByMs: deadline(epoch),
+        ...(weather && { weather: true }),
         ...(trigger
-          ? { action: "triggerVisual", ...trigger }
+          ? {
+              action: "triggerVisual",
+              ...trigger,
+              ...(weather && { visualOnly: true }),
+            }
           : { action: "clearVisual" }),
       };
       await timer.wait(send(command));

@@ -41,6 +41,94 @@ test("visual cues opt in to v5 on first edit, undo and redo, then stay v5 when r
   );
 });
 
+test("rich presets require v6, reset incompatible choices and retain manual sounds", () => {
+  for (const kind of ["image", "portrait", "highlight", "rain", "mist"]) {
+    const cue = cues.changePreset({ ...title, cueEvent: "show" }, kind);
+    const withCue = model.edit(model.openDraft(original), {
+      visualCues: [ring, cue],
+    });
+    assert.equal(withCue.scene.version, 6);
+    assert.equal(model.undo(withCue).scene, original);
+    assert.equal(model.edit(withCue, { visualCues: [title] }).scene.version, 6);
+    assert.equal(cue.text, undefined);
+    const manual = !["rain", "mist"].includes(kind);
+    assert.equal(cue.cueEvent, manual ? undefined : "show");
+    assert.equal(!!cues.cueProblem(cue), manual);
+    assert.equal(
+      cues.changePreset({ ...ring, trackId: "bell" }, kind).trackId,
+      "bell",
+    );
+    assert.equal(
+      cues.changePreset({ ...cue, sourceId: "picture" }, "edge").sourceId,
+      undefined,
+    );
+  }
+});
+
+test("card approvals and media deletion checks include cue-only pictures", async () => {
+  const { changesPreview } = await loadModule(
+    "/src/features/scenes/use-scene-preview.ts",
+  );
+  const image = { ...cues.changePreset(ring, "image"), sourceId: "pic" };
+  const portrait = { ...cues.changePreset(title, "portrait"), sourceId: "npc" };
+  const scene = { ...original, version: 6, visualCues: [image, portrait] };
+  const media = { id: "pic", approved: true, revision: "a" };
+  const revision = (item) =>
+    model.previewRevision(scene, { scenes: [scene], media: [item] });
+  assert.equal(model.references(scene, "pic"), true);
+  assert.equal(model.references(scene, "npc"), false);
+  assert.notEqual(revision(media), revision({ ...media, approved: false }));
+  assert.notEqual(revision(media), revision({ ...media, revision: "b" }));
+  assert.ok(changesPreview({ elementIds: ["npc"] }, scene));
+  assert.ok(!changesPreview({ elementIds: ["other"] }, scene));
+  assert.ok(
+    cues.cueProblem(image, scene, { image: [{ id: "pic", available: false }] }),
+  );
+  assert.equal(
+    cues.cueProblem(image, scene, { image: [{ id: "pic", available: true }] }),
+    undefined,
+  );
+});
+
+test("a highlight is bound to one visible layer, source and stable feature through copies", () => {
+  const layer = model.newItem("map", "island");
+  const cue = {
+    ...cues.changePreset(ring, "highlight"),
+    sourceId: "island",
+    layerId: layer.id,
+    featureId: "main-pier",
+  };
+  const scene = { ...original, version: 6, items: [layer], visualCues: [cue] };
+  assert.equal(cues.cueProblem(cue, scene), undefined);
+  for (const key of ["sourceId", "layerId", "featureId"]) {
+    const changed = { ...scene, visualCues: [{ ...cue, [key]: "other" }] };
+    assert.equal(model.sameLayout(scene, changed), false);
+    assert.equal(model.samePicture(scene, changed), true);
+    assert.ok(cues.cueProblem({ ...cue, [key]: undefined }, scene));
+  }
+  const copy = model.duplicate(scene, 25);
+  const highlight = copy.visualCues[0];
+  assert.notEqual(highlight.layerId, layer.id);
+  assert.equal(highlight.layerId, copy.items[0].id);
+  assert.equal(highlight.featureId, cue.featureId);
+  assert.equal(
+    cues.copyVisualCue(cue, "import", [], copy).layerId,
+    highlight.layerId,
+  );
+  const ambiguous = { ...copy, items: [layer, ...copy.items] };
+  for (const target of [original, ambiguous]) {
+    const imported = cues.copyVisualCue(cue, "import", [], target);
+    assert.equal(imported.layerId, undefined);
+    assert.equal(imported.featureId, undefined);
+  }
+  for (const items of [
+    [],
+    [{ ...layer, hidden: true }],
+    [{ ...layer, sourceId: "elsewhere" }],
+  ])
+    assert.ok(cues.cueProblem(cue, { ...scene, items }));
+});
+
 test("cue order and private settings change the approved layout without changing the base picture", () => {
   const scene = { ...original, version: 5, visualCues: [ring, title] };
   const library = { scenes: [scene] };

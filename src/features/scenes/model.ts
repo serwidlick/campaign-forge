@@ -152,6 +152,7 @@ export interface Library {
   audioPlaylist?: boolean;
   audioGroups?: boolean;
   visualCuesV1?: boolean;
+  visualCuesV2?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -253,6 +254,7 @@ export function newScene(
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
   const trackIds = new Map(scene.tracks?.map((t) => [t.id, itemId()]));
+  const layerIds = new Map(scene.items.map((i) => [i.id, itemId()]));
   return {
     ...scene,
     id: "",
@@ -261,13 +263,16 @@ export function duplicate(scene: Scene, order: number): Scene {
       (Array.from(scene.name).slice(0, 153).join("") || "New scene") +
       " (copy)",
     order,
-    items: scene.items.map((item) => ({ ...item, id: itemId() })),
+    items: scene.items.map((item) => ({ ...item, id: layerIds.get(item.id)! })),
     ...(scene.visualCues && {
       visualCues: scene.visualCues.map((cue) => ({
         ...cue,
         id: itemId(),
         ...(cue.trackId && {
           trackId: trackIds.get(cue.trackId) ?? cue.trackId,
+        }),
+        ...(cue.layerId && {
+          layerId: layerIds.get(cue.layerId) ?? cue.layerId,
         }),
       })),
     }),
@@ -547,6 +552,9 @@ export function placeholderAction(item: SceneItem) {
 export function references(scene: Scene, id: string) {
   return (
     !!scene.tracks?.some((t) => t.clipId === id) ||
+    !!scene.visualCues?.some(
+      (cue) => cue.kind === "image" && cue.sourceId === id,
+    ) ||
     scene.items.some((item) => item.kind === "image" && item.sourceId === id)
   );
 }
@@ -581,8 +589,11 @@ export function previewRevision(scene: Scene, library: Library) {
         cut?.status,
       ];
     }),
-    ...scene.items
-      .filter((item) => !item.hidden && item.kind === "image")
+    ...[
+      ...scene.items.filter((item) => !item.hidden),
+      ...(scene.visualCues ?? []),
+    ]
+      .filter((item) => item.kind === "image")
       .map((item) => {
         const media = library.media.find((m) => m.id === item.sourceId);
         return media && [media.id, media.revision, media.approved];
@@ -753,6 +764,9 @@ function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
           cue.placement === other.placement &&
           cue.icon === other.icon &&
           cue.radius === other.radius &&
+          (cue.sourceId ?? null) === (other.sourceId ?? null) &&
+          (cue.layerId ?? null) === (other.layerId ?? null) &&
+          (cue.featureId ?? null) === (other.featureId ?? null) &&
           cue.center?.[0] === other.center?.[0] &&
           cue.center?.[1] === other.center?.[1] &&
           (cue.trackId ?? null) === (other.trackId ?? null) &&
@@ -805,8 +819,15 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
+export function visualCueVersion(kind: VisualCue["kind"]) {
+  return kind === "focus" || kind === "edge" || kind === "title" ? 5 : 6;
+}
+
 function requiredVersion(patch: Partial<Scene>) {
-  if (patch.visualCues?.length) return 5;
+  if (patch.visualCues?.length)
+    return Math.max(
+      ...patch.visualCues.map((cue) => visualCueVersion(cue.kind)),
+    );
   if (patch.audioGroups?.length) return 4;
   if (
     patch.tracks ||

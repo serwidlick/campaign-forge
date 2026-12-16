@@ -20,6 +20,7 @@ mod tests;
 mod trash;
 mod visual;
 pub use visual::VisualCue;
+pub(crate) use visual::reference_id as valid_visual_reference;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -87,11 +88,13 @@ pub(crate) struct EditorSupport {
     audio_playlist: bool,
     audio_groups: bool,
     visual_cues_v1: bool,
+    visual_cues_v2: bool,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
         let supported = match (self.audio_groups, self.visual_cues_v1) {
+            (true, true) if self.visual_cues_v2 => 6,
             (true, true) => 5,
             (true, false) => 4,
             (false, _) => 3,
@@ -270,15 +273,20 @@ fn check_name(name: &str) -> Result<(), String> {
 /// Validate the layout independently of source availability. A GM can
 /// always save a draft with missing or private items for later repair.
 pub fn validate(scene: &Scene) -> Result<(), String> {
+    validate_layout(scene)?;
+    visual::validate_cues(scene)
+}
+
+/// The feature picker must also work on a draft before a cue has a target.
+pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
     if !scene.id.is_empty() {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=5).contains(&scene.version) {
+    if !(1..=6).contains(&scene.version) {
         return Err("Unsupported scene version.".into());
     }
     mix::validate_tracks(scene)?;
-    visual::validate_cues(scene)?;
     let [width, height] = scene.canvas;
     if !(1..=8192).contains(&width)
         || !(1..=8192).contains(&height)
@@ -862,7 +870,7 @@ fn list(
     let mut result = json!({
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
-        "audioGroups":version >= 4, "visualCuesV1":version >= 5
+        "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".

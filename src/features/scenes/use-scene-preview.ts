@@ -30,6 +30,12 @@ export function changesPreview(changes: DiskChanges, scene: Scene) {
   return (
     changes.listChanged ||
     changes.campaignChanged ||
+    !!scene.visualCues?.some(
+      (cue) =>
+        cue.kind === "portrait" &&
+        cue.sourceId &&
+        changes.elementIds.includes(cue.sourceId),
+    ) ||
     scene.items.some(
       (i) =>
         !i.hidden &&

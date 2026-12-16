@@ -94,7 +94,7 @@ if (params.has("media")) {
   window.imports = [];
   window.preparations = [];
   window.youtubeRequests = [];
-  // Use the bundled click for playback. Video tests cover controls only.
+  // Most tests only need a click. The live preview test supplies a recorded clip.
   window.mediaUrl = (path, scheme) => {
     if (scheme !== "sceneclip" || !path.startsWith("fixture."))
       throw Error("Unexpected media URL");
@@ -389,14 +389,40 @@ const landscape = () => {
 window.actions = [];
 window.mapReads = 0;
 window.project = async (input) => {
+  if (input.action === "visualFeatures")
+    return { features: [{ id: "harbour", label: "Harbour", kind: "pin" }] };
+  if (input.action === "visualPreview") {
+    if (window.artChanged) throw Error("This source is no longer available.");
+    const cue = input.scene.visualCues.find((c) => c.id === input.cueId);
+    const { color, durationMs } = cue;
+    return {
+      effect:
+        cue.kind === "highlight"
+          ? {
+              kind: "focus",
+              center: [0.5, 0.5],
+              radius: cue.radius,
+              color,
+              durationMs,
+            }
+          : {
+              kind: cue.kind,
+              placement: cue.placement,
+              data: pixels,
+              color,
+              durationMs,
+            },
+    };
+  }
   if (input.action === "list") {
     if (window.holdList) {
       window.holdList = false;
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("visuals") ? 5 : params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals") ? 6 : params.has("media") ? 4 : 2,
       visualCuesV1: params.has("visuals"),
+      visualCuesV2: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
@@ -447,7 +473,12 @@ window.project = async (input) => {
   }
   if (input.action === "cameraRevision")
     return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
-  if (input.action === "layer" && fog && input.item.kind === "map")
+  if (
+    input.action === "layer" &&
+    fog &&
+    input.item.kind === "map" &&
+    input.item.sourceId === "map"
+  )
     return { data: pixels, mime: "image/png", width: 500, height: 250 };
   if (
     input.action === "layer" &&
@@ -486,7 +517,7 @@ window.project = async (input) => {
       ],
     ];
     return {
-      data: pixels,
+      data: fog && input.item.sourceId === "town" ? landscape().data : pixels,
       mime: "image/png",
       width: 500,
       height: 250,
@@ -559,7 +590,9 @@ let seats = Array.from(
   ...(params.has("visuals") && {
     pairingRevision: target,
     visualCuesV1: true,
+    visualCuesV2: true,
     visualSeq: 0,
+    weatherSeq: 7,
     presentationId: "first",
     visualCues: [
       {
@@ -575,6 +608,19 @@ let seats = Array.from(
         radius: 0.1,
         durationMs: 4000,
       },
+      ...(params.has("weather")
+        ? [
+            {
+              id: "rain",
+              kind: "rain",
+              name: "Rainfall",
+              trackId: "chime",
+              speaker: target === 1,
+              color: "#bfe3ff",
+              durationMs: 4000,
+            },
+          ]
+        : []),
     ],
   }),
   fades: true,
@@ -702,9 +748,62 @@ if (params.has("mix")) {
   if (params.has("idle")) {
     for (const screen of seats) delete screen.playback;
   }
+  if (params.has("videoPreview")) {
+    // The displayed copy has two videos. The saved one still has only text.
+    const tracks = [film, inset].map((track, index) => ({
+      ...track,
+      cutId: track.id,
+      manual: false,
+      loop: true,
+      delayMs: 0,
+      durationMs: 800,
+      video: {
+        rect: index ? [0.6, 0.1, 0.3, 0.3] : [0, 0, 1, 1],
+        fit: index ? "contain" : "cover",
+        rate: 1,
+        posterMs: 0,
+        end: "hold",
+        audio: false,
+        hidden: false,
+      },
+    }));
+    current = { ...road, version: 3, items: [], tracks };
+    if (params.has("items")) {
+      window.encounterFile.status = "running";
+      window.encounterFile.turn = 1;
+      current.items = [
+        {
+          ...newItem("map", "town", [0.23, 0.1, 0.68, 0.78]),
+          annotations: { pins: true, routes: true, territories: false },
+        },
+        newItem("map", "map", [0.71, 0.6, 0.24, 0.25]),
+        {
+          ...newItem("initiative", "encounter", [0.04, 0.1, 0.17, 0.67]),
+          transparent: true,
+        },
+        { ...newItem("text"), text: "Hidden clue", hidden: true },
+      ];
+      window.mixedScene = structuredClone(current);
+    }
+    for (const screen of seats) {
+      screen.presentationId = "movie-night";
+      Object.assign(screen.playback, {
+        sceneId: current.id,
+        name: current.name,
+        revision: current.revision,
+        videoPreview: { startMs: performance.now(), positionMs: 0 },
+        tracks: tracks.map(({ video, ...track }) => ({
+          ...track,
+          videoTiming: { revision: "approved", offsetMs: 0, triggerMs: null },
+        })),
+      });
+    }
+  }
 }
 const snapshot = (target = 1) => ({
-  ...(params.has("visuals") && { nowMs: Math.floor(performance.now()) }),
+  ...((params.has("visuals") || params.has("videoPreview")) && {
+    nowMs: Math.floor(performance.now()),
+  }),
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
   epoch: "test",
@@ -718,26 +817,25 @@ const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
     if (cmd.action === "triggerVisual" || cmd.action === "clearVisual") {
+      const channel = cmd.weather ? "weather" : "visual";
+      const seq = channel + "Seq";
       seats = seats.map((s) => {
         const selected = cmd.visualTargets.find((t) => t.target === s.target);
         if (!selected) return s;
-        if (
-          selected.seq !== s.visualSeq ||
-          s.presentationId !== cmd.presentationId
-        )
+        if (selected.seq !== s[seq] || s.presentationId !== cmd.presentationId)
           throw Error("Stale visual");
         const cue = s.visualCues.find((c) => c.id === cmd.cueId);
         const waiting = params.has("lateVisual") && s.target === 2;
         return {
           ...s,
-          visualSeq: s.visualSeq + 1,
-          visualCue: cue && {
+          [seq]: s[seq] + 1,
+          [channel + "Cue"]: cue && {
             id: cue.id,
             requestId: cmd.requestId,
             painted: !waiting,
             remainingMs: cue.durationMs,
           },
-          visualResult: {
+          [channel + "Result"]: {
             requestId: cmd.requestId,
             state: cue ? (waiting ? "pending" : "painted") : "cleared",
           },
@@ -844,6 +942,24 @@ const controller = (window.controller = createScreenController(
     }
     if (cmd.action === "readLive" && window.failReadLive)
       throw Error("Update the table host to read the live picture.");
+    if (
+      cmd.action === "readLive" &&
+      cmd.includeFrame &&
+      params.has("videoPreview")
+    ) {
+      const overlay = document.createElement("canvas");
+      overlay.width = 160;
+      overlay.height = 90;
+      overlay.getContext("2d").fillRect(0, 0, cmd.revision, 2);
+      return {
+        ...snapshot(cmd.target),
+        live: structuredClone(current),
+        liveFrame: {
+          data: overlay.toDataURL().split(",")[1],
+          poster: landscape().data,
+        },
+      };
+    }
     if (cmd.action === "readLive")
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {

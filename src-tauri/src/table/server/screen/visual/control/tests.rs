@@ -50,6 +50,100 @@ fn dispatch(d: &mut Displays, cmd: &Command) -> Result<(), String> {
 }
 
 #[test]
+fn sustained_weather_and_timed_visuals_have_independent_receipts_and_stops() {
+    let mut d = confirmed(Instant::now());
+    let s = &mut d.slots[0];
+    let mut item = picture_fixture();
+    let mut rain = title();
+    rain.id = "rain".into();
+    rain.kind = "rain".into();
+    rain.text = None;
+    rain.placement = None;
+    Arc::get_mut(item.picture.as_mut().unwrap())
+        .unwrap()
+        .scene
+        .visual_cues = vec![title(), rain];
+    s.item = Some(item);
+    s.visual.enhanced = true;
+    s.visual.weather.supported = true;
+    let mut invalid = command(&d, &[1]);
+    invalid.visual.weather = true;
+    assert!(dispatch(&mut d, &invalid).is_err());
+    let mut start = command(&d, &[1]);
+    start.visual.weather = true;
+    start.visual.cue_id = Some("rain".into());
+    dispatch(&mut d, &start).unwrap();
+    let title = command(&d, &[1]);
+    dispatch(&mut d, &title).unwrap();
+    let mut stop = command(&d, &[1]);
+    stop.visual.weather = true;
+    stop.action = Action::ClearVisual;
+    let s = &mut d.slots[0];
+    assert_eq!(s.visual.wire(None)["weather"]["cue"]["kind"], "rain");
+    assert_eq!(s.visual.wire(None)["cue"]["kind"], "title");
+    s.visual.weather.observe(
+        &Poll {
+            weather_seq: Some(1),
+            weather_painted: Some(1),
+            ..Default::default()
+        },
+        u64::MAX,
+    );
+    assert!(!s.visual.weather.waiting());
+    assert!(!s.visual.painted());
+    dispatch(&mut d, &stop).unwrap();
+    let s = &mut d.slots[0];
+    assert!(!s.visual.weather.running());
+    assert_eq!(s.visual.seq, 1);
+    assert_eq!(s.visual.wire(None)["cue"]["kind"], "title");
+    let mut restart = command(&d, &[1]);
+    restart.visual.weather = true;
+    restart.visual.cue_id = Some("rain".into());
+    restart.visual.visual_targets[0].seq = 2;
+    dispatch(&mut d, &restart).unwrap();
+    dispatch(&mut d, &stop).unwrap();
+    assert!(d.slots[0].visual.weather.running());
+    d.slots[0].visual.expire(u64::MAX);
+    assert!(
+        !d.slots[0].visual.weather.running(),
+        "a missed start cannot play on reconnect"
+    );
+}
+
+#[test]
+fn weather_requires_support_from_every_recipient() {
+    let mut d = confirmed(Instant::now());
+    for s in &mut d.slots[..2] {
+        let mut item = picture_fixture();
+        let mut rain = title();
+        rain.kind = "rain".into();
+        rain.text = None;
+        rain.placement = None;
+        Arc::get_mut(item.picture.as_mut().unwrap())
+            .unwrap()
+            .scene
+            .visual_cues
+            .push(rain);
+        s.item = Some(item);
+    }
+    d.slots[0].visual.enhanced = true;
+    let trigger = command(&d, &[1, 2]);
+    assert!(dispatch(&mut d, &trigger).is_err());
+    assert!(d.slots[0].visual.active.is_none());
+    d.slots[1].visual.enhanced = true;
+    dispatch(&mut d, &trigger).unwrap();
+    let packet = d.slots[0].visual.wire(None);
+    assert_eq!(packet["cue"]["kind"], "rain");
+    assert!(packet["cue"].get("name").is_none());
+    d.slots[0].observe_visual(&Poll {
+        visual_seq: Some(1),
+        ..Default::default()
+    });
+    assert!(d.slots[0].visual.active.is_none());
+    assert!(d.slots[1].visual.active.is_some());
+}
+
+#[test]
 fn exact_group_excludes_independent_show_and_invalidates_after_split() {
     let mut displays = confirmed(Instant::now());
     let trigger = command(&displays, &[1, 2]);
@@ -146,7 +240,7 @@ fn automatic_effect_waits_for_paint_and_cannot_replay_on_retry() {
     assert!(s.visual.painted());
     s.observe_visual(&poll);
     assert!(s.visual.active.is_none());
-    s.visual.start(title(), "next".into(), 0, true);
+    s.visual.start(title(), "next".into(), 0, true, None);
     s.visual.expire(u64::MAX);
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Missed);
     s.observe_visual(&poll);

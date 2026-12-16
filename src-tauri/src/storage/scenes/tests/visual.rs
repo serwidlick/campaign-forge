@@ -1,4 +1,7 @@
 use super::*;
+use crate::table::share::scene::visual::{
+    project_visual_verified, visual_approval, visual_approvals,
+};
 
 fn with_cues() -> Value {
     let mut scene = draft();
@@ -138,4 +141,114 @@ fn invalid_effects_and_ambiguous_triggers_are_refused() {
         full["visualCues"].as_array_mut().unwrap().push(other);
     }
     assert!(edit_scene(&state, json!({"action":"save","scene":full}), true).is_err());
+}
+
+fn rich(state: &AppState, mut input: Value) -> Result<Value, String> {
+    input["sceneVersion"] = json!(6);
+    input["audioGroups"] = json!(true);
+    input["visualCuesV1"] = json!(true);
+    input["visualCuesV2"] = json!(true);
+    command(state, input)
+}
+
+fn enhanced(image: &str) -> Value {
+    let mut scene = draft();
+    scene["version"] = json!(6);
+    let cue = |kind: &str| {
+        json!({
+            "id":Uuid::new_v4().to_string(), "name":"GM label", "color":"#44bb22",
+            "kind":kind, "durationMs":3000
+        })
+    };
+    let mut card = cue("image");
+    card["sourceId"] = json!(image);
+    card["placement"] = json!("left");
+    let mut map = cue("highlight");
+    map["sourceId"] = scene["items"][0]["sourceId"].clone();
+    map["layerId"] = scene["items"][0]["id"].clone();
+    map["featureId"] = json!("9db30e91");
+    map["radius"] = json!(0.2);
+    scene["visualCues"] = json!([card, map, cue("rain"), cue("mist")]);
+    scene
+}
+
+#[test]
+fn rich_visuals_require_editor_support_and_only_keep_current_preset_fields() {
+    let (_dir, state, _) = setup();
+    let save = |scene: &Value| rich(&state, json!({"action":"save","scene":scene}));
+    let scene = enhanced(&Uuid::new_v4().to_string());
+    for (index, field, value) in [
+        (0, "sourceId", json!("secret.png")),
+        (0, "placement", json!("bottom")),
+        (0, "cueEvent", json!("show")),
+        (1, "cueEvent", json!("turn")),
+        (1, "sourceId", Value::Null),
+        (1, "layerId", json!("a")),
+        (1, "featureId", json!(" ")),
+        (1, "radius", json!(0.99)),
+        (2, "sourceId", json!("mist")),
+        (3, "text", json!("hidden text")),
+    ] {
+        let mut invalid = scene.clone();
+        invalid["visualCues"][index][field] = value;
+        assert!(save(&invalid).is_err(), "{index} {field}");
+    }
+    let mut invalid = scene.clone();
+    invalid["version"] = json!(5);
+    assert!(save(&invalid).is_err());
+    let mut saved = save(&scene).unwrap();
+    let mut old = json!({"action":"list","sceneVersion":6,"audioGroups":true,"visualCuesV1":true});
+    let v5 = command(&state, old.clone()).unwrap();
+    assert_eq!(v5["sceneVersion"], 5);
+    assert_eq!(v5["scenes"], json!([]));
+    old["visualCuesV2"] = json!(true);
+    let v6 = command(&state, old).unwrap();
+    assert_eq!(v6["visualCuesV2"], true);
+    assert_eq!(v6["scenes"][0], saved);
+    assert!(edit_scene(&state, json!({"action":"save","scene":saved}), true).is_err());
+    for action in ["delete", "restore"] {
+        let input = json!({"action":action, "id":saved["id"], "revision":saved["revision"]});
+        assert!(edit_scene(&state, input.clone(), true).is_err());
+        assert_eq!(rich(&state, input).unwrap(), saved);
+    }
+    let cue = &mut saved["visualCues"][1];
+    *cue = json!({"id":cue["id"], "kind":"rain", "cueEvent":"show", "name":"Rain",
+                  "color":"#0000ff","durationMs":3000});
+    let once = save(&saved).unwrap();
+    let listed = rich(&state, json!({"action":"list"})).unwrap();
+    assert_eq!(listed["scenes"][0], once);
+    let mut empty = once;
+    empty["visualCues"] = json!([]);
+    assert_eq!(save(&empty).unwrap()["version"], 6);
+}
+
+#[test]
+fn picture_cards_recheck_active_and_recoverable_references_and_revoke_without_hiding_the_scene() {
+    let (_dir, state, _) = setup();
+    let image = approve(&state, &import(&state, &picture(52)), true).unwrap();
+    let draft = enhanced(image["id"].as_str().unwrap());
+    let saved = rich(&state, json!({"action":"save","scene":draft})).unwrap();
+    let scene: Scene = serde_json::from_value(saved.clone()).unwrap();
+    let cue = &scene.visual_cues[0];
+    let proof = visual_approval(&state, &scene, cue).unwrap();
+    assert_eq!(visual_approvals(&state, &scene).len(), 1);
+    assert!(project_visual_verified(&state, &scene, cue, Some(&proof)).is_ok());
+    let record = approve(&state, &image, false).unwrap();
+    assert!(visual_approvals(&state, &scene).is_empty());
+    assert!(project_visual_verified(&state, &scene, cue, Some(&proof)).is_err());
+    assert_eq!(
+        rich(&state, json!({"action":"list"})).unwrap()["scenes"][0],
+        saved
+    );
+    let mut remove =
+        json!({"action":"remove","id":image["id"],"revision":record["revision"],"references":[]});
+    assert!(command(&state, remove.clone()).is_err());
+    rich(
+        &state,
+        json!({"action":"delete","id":saved["id"],"revision":saved["revision"]}),
+    )
+    .unwrap();
+    assert!(command(&state, remove.clone()).is_err());
+    remove["trashReferences"] = json!([[saved["id"], saved["revision"]]]);
+    command(&state, remove).unwrap();
 }

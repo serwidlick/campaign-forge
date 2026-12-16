@@ -47,62 +47,69 @@ import {
   type Sources,
 } from "./model";
 
-interface Props {
+interface CanvasProps {
   scene: Scene;
+  navigation: MapNavigation;
+  sources: Sources;
+  selected?: string;
+  select: (id?: string) => void;
+  update: (item: SceneItem, merge?: boolean) => void;
+  onMoving: (active: boolean) => void;
+}
+
+interface EditorProps extends CanvasProps {
+  monitor?: never;
   library: Library;
   player: RefObject<HTMLVideoElement | null>;
   videoEditing: boolean;
-  navigation: MapNavigation;
   interacting: boolean;
-  sources: Sources;
-  selected?: string;
   group: string[];
   toggle: (id: string) => void;
   moveFrames: (items: SceneItem[], merge: boolean) => void;
   snap: boolean;
   zoom: number;
   compact: boolean;
-  select: (id?: string) => void;
-  update: (item: SceneItem, merge?: boolean) => void;
   add: () => void;
   swap: (item: SceneItem) => void;
   editingText: (item: SceneItem) => void;
   dragging?: keyof Sources;
   drop: (x: number, y: number) => void;
-  onMoving: (active: boolean) => void;
   marks?: ReactNode;
   /** The GM notes toggle, first in the row under the canvas. */
   notes?: ReactNode;
   onPoint?: (point: [number, number] | null) => void;
 }
 
-export function SceneCanvas({
-  scene,
-  library,
-  player,
-  videoEditing,
-  navigation,
-  interacting,
-  sources,
-  selected,
-  group = [],
-  toggle,
-  moveFrames,
-  snap,
-  zoom = 1,
-  compact,
-  select,
-  update,
-  add,
-  swap,
-  editingText,
-  dragging,
-  drop,
-  onPoint,
-  onMoving,
-  marks,
-  notes,
-}: Props) {
+// Now playing gets the editor's Interact canvas without any authoring
+// callbacks. Its host frame provides moving video and an exact fallback.
+interface MonitorProps extends CanvasProps {
+  monitor: { frame: ReactNode; disabled: boolean; frameOnly: boolean };
+  interacting: true;
+}
+
+export function SceneCanvas(props: EditorProps | MonitorProps) {
+  const {
+    scene,
+    navigation,
+    interacting,
+    sources,
+    selected,
+    select,
+    update,
+    onMoving,
+    monitor,
+  } = props;
+  const editor = props.monitor ? undefined : props;
+  const {
+    group = [],
+    zoom = 1,
+    onPoint,
+    videoEditing,
+    compact,
+    notes,
+    marks,
+    dragging,
+  } = editor ?? {};
   const [guides, setGuides] = useState<Guides>({});
   const gesture = useRef<Gesture | null>(null);
   const moving = useRef(onMoving);
@@ -114,7 +121,7 @@ export function SceneCanvas({
     null,
   );
   const canvas = useRef<HTMLDivElement>(null);
-  const backgrounds = visibleVideos(scene).map((video) => {
+  const backgrounds = (monitor ? [] : visibleVideos(scene)).map((video) => {
     const item = backgroundFrame(video, video.video);
     if (!videoEditing) item.locked = true;
     return {
@@ -122,7 +129,7 @@ export function SceneCanvas({
       video,
       label: channelLabel(scene, video),
       warning:
-        videoEditing && !trackCut(video, library)
+        editor && videoEditing && !trackCut(video, editor.library)
           ? "Check video in Media"
           : null,
       source: undefined,
@@ -140,6 +147,7 @@ export function SceneCanvas({
   const activeLayer = visible.find(
     ({ item, warning }) =>
       interacting &&
+      !monitor?.disabled &&
       item.id === selected &&
       item.kind === "map" &&
       !item.locked &&
@@ -186,18 +194,28 @@ export function SceneCanvas({
     if (!g) return;
     // Only carry a gesture across our own edits. Undo, a lock, navigation
     // or a different layer selection must retire any queued pointer sample.
-    if (selected !== g.item.id) return cancelDrag();
+    if (monitor?.disabled || selected !== g.item.id) return cancelDrag();
     if (g.scene === scene) return;
+    const rebased =
+      monitor && scene.items.find((item) => item.id === g.latest.id);
     const ownEdit =
       g.scene.id === scene.id &&
-      g.scene.revision === scene.revision &&
-      ((!g.scene.items.includes(g.latest) && scene.items.includes(g.latest)) ||
+      (monitor || g.scene.revision === scene.revision) &&
+      ((rebased &&
+        g.mode === "pan" &&
+        !rebased.locked &&
+        !rebased.hidden &&
+        rebased.sourceId === g.latest.sourceId &&
+        rebased.fit === g.latest.fit &&
+        rebased.rect.every((n, i) => n === g.latest.rect[i]) &&
+        rebased.view === g.latest.view) ||
+        (!g.scene.items.includes(g.latest) && scene.items.includes(g.latest)) ||
         (selectedVideo?.video.rect === g.latest.rect &&
           !selectedVideo.video.locked &&
           videoEditing));
     if (!ownEdit) return cancelDrag();
     g.scene = scene;
-  }, [cancelDrag, scene, selected, selectedVideo, videoEditing]);
+  }, [cancelDrag, scene, selected, selectedVideo, videoEditing, monitor]);
 
   function point(event: PointerEvent<HTMLDivElement>) {
     if (!onPoint || !event.isPrimary) return;
@@ -219,14 +237,15 @@ export function SceneCanvas({
     navigable: boolean,
     source?: Source,
   ) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || (monitor && !navigable))
+      return;
     cancelDrag();
     dragged.current = false;
     pressedMark.current = null;
     if (!navigable && (event.shiftKey || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       dragged.current = true;
-      toggle(item.id);
+      editor?.toggle(item.id);
       return;
     }
     select(item.id);
@@ -293,12 +312,13 @@ export function SceneCanvas({
     if (!started && Math.abs(dx) + Math.abs(dy) < 0.004) return;
     dragged.current = true;
     if (g.mode !== "pan") {
-      const result = dragFrames(g, snap);
+      if (!editor) return;
+      const result = dragFrames(g, editor.snap);
       if (!result) return;
       if (gesture.current === g) setGuides(result.guides);
       if (!result.changed) return;
       g.latest = result.active;
-      if (g.group.length > 1) moveFrames(result.items, started);
+      if (g.group.length > 1) editor.moveFrames(result.items, started);
       else update(result.active, started);
       return;
     }
@@ -336,10 +356,17 @@ export function SceneCanvas({
 
   return (
     <>
-      <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-ink-950 [container-type:size]">
+      <div
+        className={
+          "relative flex-1 overflow-auto overscroll-contain bg-ink-950 [container-type:size] " +
+          (monitor ? "min-h-40 @max-[46rem]/now:aspect-video" : "min-h-0")
+        }
+      >
         <div
           ref={canvas}
-          data-scene-canvas
+          data-scene-canvas={monitor ? undefined : true}
+          data-playing-canvas={monitor ? true : undefined}
+          data-frame-only={monitor?.frameOnly || undefined}
           className="relative overflow-hidden rounded-sm bg-[#101218] shadow-lg ring-1 ring-ink-600"
           style={{
             height:
@@ -378,25 +405,27 @@ export function SceneCanvas({
           onPointerLeave={() => onPoint?.(null)}
           onPointerCancel={() => onPoint?.(null)}
           onDragOver={(event) => {
-            if (event.dataTransfer.types.includes(sourceType)) {
+            if (editor && event.dataTransfer.types.includes(sourceType)) {
               event.preventDefault();
               event.dataTransfer.dropEffect = "copy";
             }
           }}
           onDrop={(event) => {
             event.preventDefault();
-            if (!event.dataTransfer.types.includes(sourceType)) return;
+            if (!editor || !event.dataTransfer.types.includes(sourceType))
+              return;
             const bounds = event.currentTarget.getBoundingClientRect();
-            drop(
+            editor.drop(
               (event.clientX - bounds.left) / bounds.width,
               (event.clientY - bounds.top) / bounds.height,
             );
           }}
         >
-          {!visible.length && (
+          {monitor?.frame}
+          {editor && !visible.length && (
             <button
               type="button"
-              onClick={add}
+              onClick={editor.add}
               className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-ink-900 text-xs text-ink-300 hover:text-ember-300"
             >
               <Plus
@@ -414,7 +443,11 @@ export function SceneCanvas({
             const included =
               active || (!interacting && group.includes(item.id));
             const navigable =
-              interacting && item.kind === "map" && !item.locked && !warning;
+              interacting &&
+              !monitor?.disabled &&
+              item.kind === "map" &&
+              !item.locked &&
+              !warning;
             const choose = !item.locked && placeholderAction(item);
             return (
               <button
@@ -424,7 +457,13 @@ export function SceneCanvas({
                 disabled={
                   (interacting && !navigable) || (!!video && !videoEditing)
                 }
-                aria-label={choose || label}
+                aria-label={
+                  monitor && item.kind === "map"
+                    ? "Map · " + label
+                    : choose || label
+                }
+                data-playing-layer={monitor ? item.id : undefined}
+                data-layer-pending={monitor && warning ? true : undefined}
                 aria-pressed={included}
                 title={
                   navigable
@@ -462,12 +501,12 @@ export function SceneCanvas({
                     );
                   }
                   if (choose && (event.detail === 0 || !dragged.current))
-                    swap(item);
+                    editor?.swap(item);
                 }}
                 onDoubleClick={(event) => {
                   if (video || item.locked || choose || dragged.current) return;
-                  if (item.kind === "text") return editingText(item);
-                  if (!navigable) return swap(item);
+                  if (item.kind === "text") return editor?.editingText(item);
+                  if (!navigable) return editor?.swap(item);
                   if (pressedMark.current) {
                     // A file refresh can assign this index to a different link.
                     const pressed = pressedMark.current;
@@ -511,7 +550,7 @@ export function SceneCanvas({
                     (event.ctrlKey || event.metaKey)
                   ) {
                     event.preventDefault();
-                    toggle(item.id);
+                    editor?.toggle(item.id);
                     return;
                   }
                   if (!delta || item.locked || (!navigable && !movable(item)))
@@ -530,7 +569,7 @@ export function SceneCanvas({
                     if (
                       result.items.some((i, index) => i !== scene.items[index])
                     )
-                      moveFrames(result.items, event.repeat);
+                      editor?.moveFrames(result.items, event.repeat);
                     return;
                   }
                   const next = move(
@@ -546,12 +585,12 @@ export function SceneCanvas({
                   if (next) update(next, event.repeat);
                 }}
               >
-                {video ? (
+                {video && editor ? (
                   <VideoPoster
                     key={video.cutId}
                     track={video}
-                    library={library}
-                    playerRef={active ? player : undefined}
+                    library={editor.library}
+                    playerRef={active ? editor.player : undefined}
                   />
                 ) : choose ? (
                   <span className="flex max-w-full items-center gap-1 rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-ember-300">
@@ -561,12 +600,13 @@ export function SceneCanvas({
                 ) : campaignId && source && item.kind !== "text" && !warning ? (
                   <SceneLayer
                     campaignId={campaignId}
+                    monitor={!!monitor}
                     kind={item.kind}
                     source={source}
                     reader={navigation.reader}
                     interactive={navigable}
                     gmArtwork={
-                      active && item.kind === "map"
+                      !monitor && active && item.kind === "map"
                         ? navigation.gmView?.artwork
                         : undefined
                     }
@@ -649,37 +689,44 @@ export function SceneCanvas({
           )}
         </div>
       </div>
-      <div
-        className={
-          (compact ? "@max-[56rem]:hidden " : "") +
-          "@container flex min-h-8 min-w-0 shrink-0 items-center gap-3 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
-        }
-      >
-        {notes}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right">
-          {activeMap ? (
-            <SceneMapControls
-              item={activeMap}
-              update={update}
-              navigation={navigation}
-            />
-          ) : visible.some(({ warning }) => warning) ? (
-            <span className="text-amber-300">
-              Choose, relink or hide unavailable items before preview.
-            </span>
-          ) : interacting ? (
-            "Select a map to explore."
-          ) : group.length > 1 ? (
-            group.length + " selected · Drag or use arrows to move together."
-          ) : selectedVideo ? (
-            "Drag to move · Alt + arrows to resize."
-          ) : selected ? (
-            "Drag to move · Shift-click to group · Alt + arrows to resize."
-          ) : (
-            "Select a layer to move or resize it."
-          )}
+      {(!monitor ||
+        (!monitor.disabled &&
+          visible.some(({ item }) => item.kind === "map" && !item.locked))) && (
+        <div
+          className={
+            (compact ? "@max-[56rem]:hidden " : "") +
+            "@container flex min-h-8 min-w-0 shrink-0 items-center gap-3 py-0.5 text-[11px] text-ink-400 @max-[23rem]:min-h-12"
+          }
+        >
+          {notes}
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-right">
+            {activeMap ? (
+              <SceneMapControls
+                item={activeMap}
+                update={update}
+                navigation={navigation}
+                live={!!monitor}
+              />
+            ) : monitor ? (
+              "Select a map to explore."
+            ) : visible.some(({ warning }) => warning) ? (
+              <span className="text-amber-300">
+                Choose, relink or hide unavailable items before preview.
+              </span>
+            ) : interacting ? (
+              "Select a map to explore."
+            ) : group.length > 1 ? (
+              group.length + " selected · Drag or use arrows to move together."
+            ) : selectedVideo ? (
+              "Drag to move · Alt + arrows to resize."
+            ) : selected ? (
+              "Drag to move · Shift-click to group · Alt + arrows to resize."
+            ) : (
+              "Select a layer to move or resize it."
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

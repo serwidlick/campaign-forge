@@ -7,10 +7,11 @@ import {
 } from "react";
 import type { VisualCue } from "@/lib/types";
 import { renderVisualCue } from "../../../src-tauri/web/screen-cues.js";
+import type { TrialEffect } from "./use-visual-trial";
 
 type Point = [number, number];
 
-function Effect({ cue, guide = false }: { cue: VisualCue; guide?: boolean }) {
+function Effect({ cue, guide = false }: { cue: TrialEffect; guide?: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
   useLayoutEffect(
     () => renderVisualCue(layer.current!, cue, guide || undefined),
@@ -20,6 +21,7 @@ function Effect({ cue, guide = false }: { cue: VisualCue; guide?: boolean }) {
     <div
       ref={layer}
       aria-hidden
+      data-visual-trial={cue.kind}
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
     />
   );
@@ -31,7 +33,7 @@ export function VisualCueTrial({
   cue,
   onFinish,
 }: {
-  cue: VisualCue | null;
+  cue: TrialEffect | null;
   onFinish: () => void;
 }) {
   const finish = useEffectEvent(onFinish);

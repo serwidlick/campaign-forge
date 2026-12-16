@@ -184,8 +184,9 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 5,
+  sceneVersion: 6,
   visualCuesV1: true,
+  visualCuesV2: true,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,
@@ -672,11 +673,9 @@ export const table = {
     return call<HostStatus | null>("table_host_status");
   },
   screen(input: ScreenRequest) {
-    const versioned =
-      "scene" in input ||
-      ["editLive", "readLive", "pointer"].includes(input.action);
+    // Every screen response can include the GM's current visual buttons.
     return call<ScreenStatus>("table_screen", {
-      input: versioned ? { ...input, ...sceneCapabilities } : input,
+      input: { ...input, ...sceneCapabilities },
     });
   },
   /** The installed display talks only to the host's screen endpoints. */

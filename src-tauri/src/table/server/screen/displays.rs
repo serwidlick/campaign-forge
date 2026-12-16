@@ -152,6 +152,7 @@ impl Displays {
             phrase,
             preview: None,
             live: None,
+            live_frame: None,
             live_proof: None,
             cancelled_revision: None,
         }

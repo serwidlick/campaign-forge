@@ -58,12 +58,15 @@ export function createScreenController(
   request: (input: ScreenRequest) => Promise<ScreenStatus>,
   flush: () => Promise<boolean>,
 ) {
-  const { send, deadline } = sampleHostClock(request);
+  const { send, deadline, hostNow } = sampleHostClock(request);
   const session = createScreenSession(send, invalidate, (status) =>
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const { recoverable, live, preserve } = createLiveCopies(session, invalidate);
+  const { recoverable, live, readPicture, preserve } = createLiveCopies(
+    session,
+    invalidate,
+  );
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
   let presentingTo: number | undefined;
@@ -266,6 +269,8 @@ export function createScreenController(
     connect,
     run,
     live,
+    readPicture,
+    hostNow,
     ...editing.controls,
     preserve,
     blank,

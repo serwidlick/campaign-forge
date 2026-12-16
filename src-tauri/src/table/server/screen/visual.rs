@@ -4,10 +4,13 @@ use super::*;
 use scenes::{CueEvent, VisualCue};
 
 mod control;
+mod weather;
 pub(super) use control::{Recent, Request};
 
 struct Active {
     cue: VisualCue,
+    // A single immutable public projection is shared by the entire audience.
+    projected: Option<Arc<Value>>,
     start: u64,
     end: u64,
     manual: bool,
@@ -40,6 +43,8 @@ struct CueSummary {
     speaker: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_sound: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_visual: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -48,12 +53,15 @@ struct ActiveSummary {
     id: String,
     request_id: String,
     painted: bool,
-    remaining_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remaining_ms: Option<u64>,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) supported: bool,
+    enhanced: bool,
+    weather: weather::Weather,
     seq: u64,
     pending: Option<(VisualCue, u64)>,
     active: Option<Active>,
@@ -67,6 +75,13 @@ pub(super) struct Summary {
     presentation_id: Option<String>,
     visual_seq: u64,
     visual_cues_v1: bool,
+    visual_cues_v2: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weather_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weather_cue: Option<ActiveSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weather_result: Option<ResultSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     visual_cues: Vec<CueSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,18 +92,49 @@ pub(super) struct Summary {
     visual_busy: bool,
 }
 
+fn needs_enhanced(cue: &VisualCue) -> bool {
+    !matches!(cue.kind.as_str(), "title" | "focus" | "edge")
+}
+
+impl Summary {
+    // Previous GM clients look up icons by preset name. Never send an
+    // unknown button to one, even in the status of a different screen.
+    pub(super) fn retain_legacy_buttons(&mut self) {
+        self.visual_cues.retain(|c| !needs_enhanced(&c.cue));
+    }
+}
+
 impl State {
+    pub(super) fn check(&self) -> VisualCheck {
+        VisualCheck {
+            seq: self.seq,
+            card: self
+                .active
+                .as_ref()
+                .filter(|a| a.cue.card())
+                .map(|a| a.cue.clone()),
+        }
+    }
+
     pub(super) fn manual_active(&self) -> bool {
         self.active.as_ref().is_some_and(|a| a.manual)
     }
 
-    fn start(&mut self, cue: VisualCue, request_id: String, start: u64, manual: bool) {
+    fn start(
+        &mut self,
+        cue: VisualCue,
+        request_id: String,
+        start: u64,
+        manual: bool,
+        projected: Option<Arc<Value>>,
+    ) {
         self.pending = None;
         self.seq += 1;
         self.active = Some(Active {
             end: start + u64::from(cue.duration_ms),
             start,
             cue,
+            projected,
             manual,
         });
         self.last = Some(ResultSummary {
@@ -107,6 +153,7 @@ impl State {
     }
 
     pub(super) fn advance_picture(&mut self) {
+        self.weather.reset();
         if self.active.is_some() || self.pending.is_some() {
             self.stop();
         }
@@ -114,6 +161,7 @@ impl State {
     }
 
     pub(super) fn expire(&mut self, now: u64) {
+        self.weather.expire(now);
         if self.active.as_ref().is_some_and(|a| now >= a.end) {
             self.active = None;
             if let Some(last) = &mut self.last
@@ -133,45 +181,102 @@ impl State {
     }
 
     pub(super) fn receipt_wait(&self) -> Duration {
-        if self.active.is_some() && !self.painted() {
+        if self.weather.waiting() || (self.active.is_some() && !self.painted()) {
             Duration::from_millis(100)
+        } else if self.active.as_ref().is_some_and(|a| a.cue.card()) {
+            // Check a portrait or import even if the base picture is idle.
+            Duration::from_secs(1)
         } else {
             POLL
         }
     }
 
-    fn wire(&self) -> Value {
+    fn wire(&self, received: Option<u64>) -> Value {
         let now = playback::clock();
         let mut packet = json!({"seq":self.seq,"nowMs":now});
+        if self.weather.supported {
+            packet["weather"] = self.weather.wire();
+        }
         if let Some(active) = &self.active
             && now < active.end
         {
             packet["startMs"] = json!(active.start);
             packet["endMs"] = json!(active.end);
             let cue = &active.cue;
-            // Explicit allow-list. New editor fields must never appear here
-            // accidentally, even on a TV that can also play the linked sound.
-            let mut effect =
-                json!({"kind":cue.kind,"durationMs":cue.duration_ms,"color":cue.color});
-            match cue.kind.as_str() {
-                "title" => {
-                    effect["text"] = json!(cue.text);
-                    effect["placement"] = json!(cue.placement);
-                }
-                "focus" => {
-                    effect["center"] = json!(cue.center);
-                    effect["radius"] = json!(cue.radius);
-                }
-                "edge" => effect["icon"] = json!(cue.icon),
-                _ => return packet,
+            if let Some(projected) = &active.projected {
+                // Acknowledged cards need only the clock on subsequent polls.
+                packet["cue"] = if cue.card() && received == Some(self.seq) {
+                    json!({"kind":cue.kind})
+                } else {
+                    projected.as_ref().clone()
+                };
+                return packet;
             }
-            packet["cue"] = effect;
+            if let Some(effect) = share::scene::visual::simple_visual(cue) {
+                packet["cue"] = effect;
+            }
         }
         packet
     }
 }
 
+// The visual sequence can change without the base picture changing. Check
+// that exact occurrence off-lock, then ignore it if another cue won the race.
+pub(super) struct VisualCheck {
+    seq: u64,
+    card: Option<VisualCue>,
+}
+
+impl VisualCheck {
+    pub(super) fn valid(&self, state: &AppState, item: &Presentation) -> bool {
+        let Some(cue) = &self.card else { return true };
+        let Some(picture) = &item.picture else {
+            return false;
+        };
+        item.card_approvals.get(&cue.id).is_some_and(|approval| {
+            share::scene::visual::visual_approval(state, &picture.scene, cue)
+                .is_ok_and(|proof| &proof == approval)
+        })
+    }
+}
+
 impl Session {
+    pub(super) fn revoke_card(&mut self, kind: &str, id: &str) {
+        if let Some(item) = &mut self.item
+            && let Some(pic) = &item.picture
+        {
+            for cue in &pic.scene.visual_cues {
+                if cue.kind == kind && cue.source_id.as_deref() == Some(id) {
+                    Arc::make_mut(&mut item.card_approvals).remove(&cue.id);
+                }
+            }
+        }
+        if self
+            .visual
+            .active
+            .as_ref()
+            .is_some_and(|a| a.cue.kind == kind && a.cue.source_id.as_deref() == Some(id))
+        {
+            self.visual.stop();
+            self.changed.send_replace(());
+        }
+    }
+
+    fn unavailable_visual(&self, cue: &VisualCue) -> Option<&'static str> {
+        if needs_enhanced(cue) && !self.visual.enhanced {
+            return Some("Update this display for this effect.");
+        }
+        if cue.card()
+            && !self
+                .item
+                .as_ref()
+                .is_some_and(|p| p.card_approvals.contains_key(&cue.id))
+        {
+            return Some("Approve the picture and show the scene again.");
+        }
+        None
+    }
+
     fn visual_busy(&self) -> bool {
         self.revealing || self.playback.switching()
     }
@@ -191,6 +296,7 @@ impl Session {
                     cue: cue.clone(),
                     speaker: speaker.unwrap_or(false),
                     unavailable_sound: speaker.err(),
+                    unavailable_visual: self.unavailable_visual(cue),
                 }
             })
             .collect();
@@ -202,10 +308,11 @@ impl Session {
                 id: a.cue.id.clone(),
                 request_id: last.request_id.clone(),
                 painted: current.painted(),
-                remaining_ms: a
-                    .end
-                    .saturating_sub(playback::clock())
-                    .min(u64::from(a.cue.duration_ms)),
+                remaining_ms: Some(
+                    a.end
+                        .saturating_sub(playback::clock())
+                        .min(u64::from(a.cue.duration_ms)),
+                ),
             });
         Summary {
             presentation_id: self
@@ -214,6 +321,10 @@ impl Session {
                 .filter(|i| i.picture.is_some())
                 .map(|i| i.occurrence.clone()),
             visual_cues_v1: current.supported,
+            visual_cues_v2: current.enhanced,
+            weather_seq: current.weather.supported.then_some(current.weather.seq),
+            weather_cue: current.weather.summary(),
+            weather_result: current.weather.last.clone(),
             visual_seq: current.seq,
             visual_cues,
             visual_cue,
@@ -236,6 +347,7 @@ impl Session {
                         .iter()
                         .find(|cue| cue.cue_event == Some(event))
                 })
+            && self.unavailable_visual(cue).is_none()
         {
             self.visual.pending = Some((cue.clone(), playback::clock() + 5000));
         }
@@ -243,9 +355,27 @@ impl Session {
 
     pub(super) fn observe_visual(&mut self, req: &Poll) {
         self.visual.supported = req.visual_seq.is_some();
-        if req.background || !self.visual.supported || (req.ack.is_none() && self.sent.is_some()) {
-            if self.visual.active.is_some() || self.visual.pending.is_some() {
-                self.visual.stop();
+        self.visual.enhanced = self.visual.supported && req.visual_v2;
+        self.visual.weather.supported = self.visual.enhanced && req.weather_seq.is_some();
+        if !self.visual.weather.supported {
+            self.visual.weather.reset();
+        }
+        let lost_support = !self.visual.enhanced
+            && self
+                .visual
+                .active
+                .as_ref()
+                .is_some_and(|a| needs_enhanced(&a.cue));
+        if req.background
+            || !self.visual.supported
+            || lost_support
+            || (req.ack.is_none() && self.sent.is_some())
+        {
+            if self.visual.active.is_some()
+                || self.visual.pending.is_some()
+                || self.visual.weather.running()
+            {
+                self.visual.advance_picture();
                 self.changed.send_replace(());
             }
             return;
@@ -255,16 +385,19 @@ impl Session {
             return;
         }
         let now = playback::clock();
+        self.visual.weather.observe(req, now);
         if let Some((cue, deadline)) = self.visual.pending.take()
             && now < deadline
             && !self.visual_busy()
             && !self.visual.manual_active()
+            && self.unavailable_visual(&cue).is_none()
         {
             self.visual.start(
                 cue,
                 Uuid::new_v4().to_string(),
                 now + playback::LEAD_MS,
                 false,
+                None,
             );
         }
         if req.visual_seq == Some(self.visual.seq)
@@ -290,7 +423,10 @@ impl Session {
     }
 
     pub(super) fn visual_changed(&self, req: &Poll) -> bool {
-        self.can_receive_visual(req) && req.visual_seq != Some(self.visual.seq)
+        self.can_receive_visual(req)
+            && (req.visual_seq != Some(self.visual.seq)
+                || (self.visual.weather.supported
+                    && req.weather_seq != Some(self.visual.weather.seq)))
     }
 
     pub(super) fn visual_reply(&self, token: &str, req: &Poll, now: Instant) -> Option<Value> {
@@ -303,28 +439,69 @@ impl Session {
         // A TV needs one more poll after the scheduled paint to return its
         // receipt. Don't rescan a campaign every 100 ms waiting for that poll.
         // Let changed pointer and playback sequences through first.
-        if req.visual_seq == Some(self.visual.seq)
-            && (self.visual.active.is_none()
-                || self.visual.painted()
+        if !self.visual_changed(req)
+            && ((!self.visual.weather.waiting()
+                && (self.visual.active.is_none() || self.visual.painted()))
                 || self.pointer_wait(req, now).is_zero())
         {
             return None;
         }
         // A clear must get through even while waiting for a redraw, a media
         // switch or the next file check. A new effect must never bypass one.
-        if self.visual.active.is_some()
+        let visual_changed = req.visual_seq != Some(self.visual.seq);
+        let weather_changed =
+            self.visual.weather.supported && req.weather_seq != Some(self.visual.weather.seq);
+        let clear_only = (visual_changed || weather_changed)
+            && (!visual_changed || self.visual.active.is_none())
+            && (!weather_changed || !self.visual.weather.running());
+        if !clear_only
             && (self.visual_busy()
                 || now >= self.next_check?
                 || !self.playback.can_send_pointer(req.playback.as_ref()))
         {
             return None;
         }
-        Some(json!({"state":"visual","revision":self.revision,"visual":self.visual.wire()}))
+        // Resolve new source-backed effects only on the checked delivery path.
+        if req.visual_seq != Some(self.visual.seq)
+            && self
+                .visual
+                .active
+                .as_ref()
+                .is_some_and(|a| a.projected.is_some())
+        {
+            return None;
+        }
+        Some(
+            json!({"state":"visual","revision":self.revision,"visual":self.visual.wire(req.visual_seq)}),
+        )
     }
 
-    pub(super) fn attach_visual(&self, frame: &mut Value, req: &Poll) {
-        if req.visual_seq.is_some() && frame.get("frame").is_some() && !req.background {
-            frame["visual"] = self.visual.wire();
+    pub(super) fn attach_visual(
+        &mut self,
+        frame: &mut Value,
+        req: &Poll,
+        check: &VisualCheck,
+        valid: bool,
+        checking: Instant,
+    ) {
+        if req.visual_seq.is_none() || req.background {
+            return;
         }
+        if self.visual.seq != check.seq && self.visual.active.is_some() {
+            // The next poll immediately sees the new sequence.
+            return;
+        }
+        if self.visual.seq == check.seq
+            && let Some(card) = &check.card
+        {
+            if !valid {
+                if let Some(id) = &card.source_id {
+                    self.revoke_card(&card.kind, id);
+                }
+            } else {
+                self.next_check = Some(checking + Duration::from_secs(1));
+            }
+        }
+        frame["visual"] = self.visual.wire(req.visual_seq);
     }
 }

@@ -4,9 +4,12 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 
+pub(super) const BUSY: &str = "The host is rendering two pictures. Try again in a moment.";
+
 pub(super) struct Picture {
     pub active_turn: Option<usize>,
     pub thumbnail: String,
+    pub video_poster: Option<String>,
     pub motion_frame: bool,
     pub whole_body: bool,
     pub scene: Scene,
@@ -68,7 +71,6 @@ fn render(
 ) -> Result<share::scene::Rendered, String> {
     // A committed source edit cannot be retried by the caller. Queue behind
     // a busy preview on the blocking worker, without extending a TV lease.
-    const BUSY: &str = "The host is rendering two pictures. Try again in a moment.";
     let _permit = if mode == RenderMode::Redraw {
         tokio::runtime::Handle::current()
             .block_on(tokio::time::timeout(POLL, state.scene_renders.acquire()))
@@ -163,6 +165,7 @@ impl Picture {
                 geometry: output.geometry,
                 whole_body: output.whole_body,
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
+                video_poster: output.video_poster.map(|p| BASE64_STANDARD.encode(p)),
                 saved: AtomicBool::new(saved),
                 digest,
                 approved_sources: output.fingerprint.clone(),
@@ -299,6 +302,7 @@ impl ScreenHub {
     fn clear_media(&self, id: &str) -> Result<(), String> {
         self.change(|displays, _| {
             for slot in &mut displays.slots {
+                slot.revoke_card("image", id);
                 if let Some(pic) = slot.item.as_ref().and_then(|item| item.picture.as_ref()) {
                     let affected = pic.scene.items.iter().any(|i| {
                         !i.hidden && i.kind == "image" && i.source_id.as_deref() == Some(id)
@@ -440,12 +444,28 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             output
         } else if action == "layerFont" {
             json!({"data": BASE64_STANDARD.encode(epaint_default_fonts::UBUNTU_LIGHT)})
+        } else if matches!(action.as_str(), "visualFeatures" | "visualPreview") {
+            let scene: Scene =
+                serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
+            if editor.version() < 6 || !editor.supports_tracks(&scene) {
+                return Err("Update the GM app before preparing this visual.".into());
+            }
+            let _permit = state.scene_renders.try_acquire().map_err(|_| BUSY)?;
+            if action == "visualFeatures" {
+                let layer = input["layerId"].as_str().ok_or("Choose a map layer.")?;
+                json!({"features":share::scene::visual::visual_features(&state, &scene, layer)?})
+            } else {
+                let id = input["cueId"].as_str().ok_or("Choose a visual cue.")?;
+                let cue = scene
+                    .visual_cues
+                    .iter()
+                    .find(|c| c.id == id)
+                    .ok_or("This cue is no longer available.")?;
+                json!({"effect":share::scene::visual::project_visual(&state, &scene, cue)?})
+            }
         } else if matches!(action.as_str(), "layer" | "checkLayer" | "cameraRevision") {
             let item = serde_json::from_value(input["item"].take()).map_err(|e| e.to_string())?;
-            let _permit = state
-                .scene_renders
-                .try_acquire()
-                .map_err(|_| "The host is rendering two pictures. Try again in a moment.")?;
+            let _permit = state.scene_renders.try_acquire().map_err(|_| BUSY)?;
             if action == "cameraRevision" {
                 share::scene::camera_revision(&state, &item)?
             } else {

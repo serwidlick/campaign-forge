@@ -47,13 +47,18 @@ pub(super) fn canvas(size: [u32; 2]) -> Result<Pixmap, String> {
     canvas_at(size, 1.)
 }
 
-pub(super) fn canvas_at([w, h]: [u32; 2], fraction: f64) -> Result<Pixmap, String> {
+pub(super) fn canvas_at(size: [u32; 2], fraction: f64) -> Result<Pixmap, String> {
+    let [w, h] = canvas_size(size, fraction);
+    matte(w, h)
+}
+
+fn canvas_size([w, h]: [u32; 2], fraction: f64) -> [u32; 2] {
     // Fit a landscape or portrait canvas inside full HD, preserving aspect.
     let scale = fraction * (1920.0 / w.max(h) as f64).min(1080.0 / w.min(h) as f64);
-    matte(
+    [
         (w as f64 * scale).round() as u32,
         (h as f64 * scale).round() as u32,
-    )
+    ]
 }
 
 /// A small comparison for GM previews. Sample only the completed public frame.
@@ -81,6 +86,30 @@ pub(super) fn thumbnail(
         None,
     );
     encode(small)
+}
+
+/// Card pixels never include the original file, metadata or transparent RGB.
+/// Bound both axes, including for a 1-pixel-wide portrait.
+pub(super) fn card(source: &Pixmap) -> Result<Vec<u8>, String> {
+    let scale = (512. / source.width().max(source.height()) as f32).min(1.);
+    let size = |n| ((n as f32 * scale).round() as u32).max(1);
+    let (w, h) = (size(source.width()), size(source.height()));
+    let mut image = matte(w, h)?;
+    image.draw_pixmap(
+        0,
+        0,
+        source.as_ref(),
+        &PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..Default::default()
+        },
+        Transform::from_scale(
+            w as f32 / source.width() as f32,
+            h as f32 / source.height() as f32,
+        ),
+        None,
+    );
+    encode(image)
 }
 
 /// A video background is approved for standalone viewing. Only the same
@@ -129,14 +158,18 @@ pub(super) struct Tile {
     y: u32,
 }
 
-pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
+fn bounds([w, h]: [u32; 2], item: &SceneItem) -> [u32; 4] {
     let [left, top, width, height] = item.rect;
     // Round each edge once so adjacent tiles meet at exactly the same pixel.
-    let x = |n: f64| (n * canvas.width() as f64).round() as u32;
-    let y = |n: f64| (n * canvas.height() as f64).round() as u32;
+    let x = |n: f64| (n * w as f64).round() as u32;
+    let y = |n: f64| (n * h as f64).round() as u32;
     let (right, bottom) = (x(left + width), y(top + height));
     let (x, y) = (x(left), y(top));
-    let (w, h) = (right - x, bottom - y);
+    [x, y, right - x, bottom - y]
+}
+
+pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
+    let [x, y, w, h] = bounds([canvas.width(), canvas.height()], item);
     let image = if item.transparent {
         // Blend glyphs and image alpha directly over the public pixels
         // already drawn beneath this layer. The tile stays opaque.
@@ -196,7 +229,7 @@ impl Tile {
         source: &Pixmap,
         annotations: Annotations<'_>,
     ) -> Result<[f64; 3], String> {
-        let frame = Viewport::new(item, source, &self.image);
+        let frame = Viewport::new(item, source, [self.image.width(), self.image.height()]);
         frame.paint(&mut self.image, source)?;
         frame.annotate(&mut self.image, annotations);
         Ok([frame.x, frame.y, frame.scale])
@@ -213,9 +246,9 @@ struct Viewport {
 }
 
 impl Viewport {
-    fn new(item: &SceneItem, source: &Pixmap, tile: &Pixmap) -> Self {
+    fn new(item: &SceneItem, source: &Pixmap, [w, h]: [u32; 2]) -> Self {
         let (width, height) = (source.width() as f64, source.height() as f64);
-        let (w, h) = (tile.width() as f64, tile.height() as f64);
+        let (w, h) = (w as f64, h as f64);
         let ([cx, cy], zoom) = item
             .view
             .as_ref()
@@ -394,6 +427,62 @@ impl Viewport {
             }
         }
     }
+}
+
+/// Project an already shared mark using the exact tile edges and camera used
+/// for the screen. Return both the ring position and the source point so a
+/// concave territory's centre can be checked against the fog mask as well.
+pub(super) fn feature_anchor(
+    canvas: [u32; 2],
+    item: &SceneItem,
+    source: &Pixmap,
+    kind: Kind,
+    points: Vec<Point>,
+) -> Option<(Point, Point)> {
+    let size = canvas_size(canvas, 1.);
+    let [left, top, width, height] = bounds(size, item);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let tile = [f64::from(width), f64::from(height)];
+    let view = Viewport::new(item, source, [width, height]);
+    let project = |point| {
+        let (x, y) = view.project(point);
+        [f64::from(x), f64::from(y)]
+    };
+    let [x, y] = match kind {
+        Kind::Pin => {
+            let (x, y) = view.pin(points[0])?;
+            [f64::from(x), f64::from(y)]
+        }
+        Kind::Territory => {
+            let shape = Shape::prepare(points, [view.width, view.height], true).ok()?;
+            let projected = shape.points.into_iter().map(project).collect();
+            centroid(&Shape::prepare(projected, tile, true).ok()?.points)?
+        }
+        Kind::Route => {
+            // Pick a point on a visible stroke. The centre of the bounding
+            // box could instead land in fog or between disjoint segments.
+            let route = Shape::prepare(points, [view.width, view.height], false).ok()?;
+            let strokes = route.strokes.unwrap_or_else(|| vec![route.points]);
+            let ([ax, ay], [bx, by]) = strokes
+                .iter()
+                .flat_map(|path| path.windows(2))
+                .filter_map(|edge| super::paths::segment(project(edge[0]), project(edge[1]), tile))
+                .max_by_key(|([x, y], [u, v])| ((u - x).hypot(v - y) * 1000.) as u64)?;
+            [(ax + bx) / 2., (ay + by) / 2.]
+        }
+    };
+    if !(0.0..tile[0]).contains(&x) || !(0.0..tile[1]).contains(&y) {
+        return None;
+    }
+    Some((
+        [
+            (f64::from(left) + x) / f64::from(size[0]),
+            (f64::from(top) + y) / f64::from(size[1]),
+        ],
+        [(x - view.x) / view.scale, (y - view.y) / view.scale],
+    ))
 }
 
 pub(super) fn rounded_rect(

@@ -23,6 +23,7 @@ pub(in super::super) struct Request {
     visual_targets: Vec<Target>,
     accept_by_ms: u64,
     visual_only: bool,
+    weather: bool,
 }
 
 // Only IDs within the acceptance window need retaining. A retransmission
@@ -40,6 +41,7 @@ impl Recent {
 }
 
 struct ActionPlan {
+    projected: Option<Arc<Value>>,
     slots: Vec<usize>,
     cue: Option<VisualCue>,
     picture: Presentation,
@@ -102,14 +104,19 @@ impl Displays {
                 || s.phase != Phase::Connected
                 || s.approved_at != target.pairing_revision
                 || target.revision != s.revision
-                || target.seq != s.visual.seq
+                || target.seq
+                    != if request.weather {
+                        s.visual.weather.seq
+                    } else {
+                        s.visual.seq
+                    }
                 || &item.occurrence != occurrence
             {
                 return Err(STALE.into());
             }
             let (first, fingerprint) = shared.get_or_insert((picture, &item.fingerprint));
             if trigger {
-                if !s.visual.supported {
+                if !s.visual.supported || (request.weather && !s.visual.weather.supported) {
                     return Err(format!(
                         "Update Screen {} or choose a supported screen.",
                         target.target
@@ -154,7 +161,30 @@ impl Displays {
             None
         };
         let picture = self.slots[slots[0]].item.clone().ok_or(STALE)?;
+        if let Some(cue) = &cue {
+            if request.weather && !matches!(cue.kind.as_str(), "rain" | "mist") {
+                return Err("Only rain or mist can stay on.".into());
+            }
+            for &i in &slots {
+                let screen = &self.slots[i];
+                if let Some(reason) = screen.unavailable_visual(cue) {
+                    return Err(format!("Screen {}. {reason}", i + 1));
+                }
+                if cue.card()
+                    && screen
+                        .item
+                        .as_ref()
+                        .and_then(|p| p.card_approvals.get(&cue.id))
+                        != picture.card_approvals.get(&cue.id)
+                {
+                    return Err(
+                        "Show the same approved picture to the selected screens first.".into(),
+                    );
+                }
+            }
+        }
         Ok(Some(ActionPlan {
+            projected: None,
             slots,
             cue,
             picture,
@@ -181,9 +211,18 @@ impl Displays {
         };
         for i in plan.slots {
             let s = &mut self.slots[i];
-            if let Some(cue) = &plan.cue {
+            if request.weather {
                 s.visual
-                    .start(cue.clone(), request.request_id.clone(), at, true);
+                    .weather
+                    .change(plan.cue.clone(), at, request.request_id.clone());
+            } else if let Some(cue) = &plan.cue {
+                s.visual.start(
+                    cue.clone(),
+                    request.request_id.clone(),
+                    at,
+                    true,
+                    plan.projected.clone(),
+                );
             } else {
                 s.visual.stop();
                 s.visual.last = Some(ResultSummary {
@@ -213,20 +252,34 @@ impl ScreenHub {
                     return Ok(None);
                 };
                 let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
-                    Some(id) if !cmd.visual.visual_only => {
+                    Some(id) if !cmd.visual.visual_only && !cmd.visual.weather => {
                         Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
                     }
                     _ => None,
                 };
-                Ok(Some((plan.picture, sound)))
+                Ok(Some((plan.picture, plan.cue, sound)))
             })?
         } else {
             None
         };
-        let (approved, sound) = match snapshot {
-            Some((item, link)) => (Some(item), link),
-            None => (None, None),
+        let (approved, cue, sound) = match snapshot {
+            Some((item, cue, link)) => (Some(item), cue, link),
+            None => (None, None, None),
         };
+        let mut projected = None;
+        if let (Some(item), Some(cue)) = (&approved, &cue)
+            && (cue.card() || cue.kind == "highlight")
+        {
+            let _permit = state.scene_renders.try_acquire().map_err(|_| media::BUSY)?;
+            let picture = item.picture.as_ref().ok_or(STALE)?;
+            let proof = item.card_approvals.get(&cue.id).map(String::as_str);
+            projected = Some(Arc::new(share::scene::visual::project_visual_verified(
+                state,
+                &picture.scene,
+                cue,
+                proof,
+            )?));
+        }
         if let Some(item) = &approved {
             item.verify_sources(state)?;
         }
@@ -237,12 +290,17 @@ impl ScreenHub {
         let presenter = approved.as_ref().and_then(|item| item.owner.as_ref());
         let _seats = Controller::authorise_presentation(state, &self.campaign, owner, presenter)?;
         self.change(|displays, _| {
-            if let Some(plan) = displays.visual_plan(&self.epoch, cmd)? {
+            if let Some(mut plan) = displays.visual_plan(&self.epoch, cmd)? {
                 if plan.cue.is_some() {
                     let old = approved.as_ref().ok_or(STALE)?;
-                    if version != state.version() || old.fingerprint != plan.picture.fingerprint {
+                    if version != state.version()
+                        || old.fingerprint != plan.picture.fingerprint
+                        || old.card_approvals != plan.picture.card_approvals
+                        || plan.cue != cue
+                    {
                         return Err(STALE.into());
                     }
+                    plan.projected = projected;
                 }
                 displays.commit_visual(plan, &cmd.visual, owner, sound)?;
             }

@@ -44,6 +44,7 @@ pub(super) mod raster;
 #[cfg(test)]
 mod tests;
 mod text;
+pub(crate) mod visual;
 
 pub(crate) use geometry::{Geometry, movement};
 
@@ -52,6 +53,8 @@ pub(crate) struct Rendered {
     pub active_turn: Option<usize>,
     pub(crate) geometry: Geometry,
     pub thumbnail: Vec<u8>,
+    /// The approved video backdrop before interactive layers are painted.
+    pub video_poster: Option<Vec<u8>>,
     pub png: Vec<u8>,
     pub fingerprint: String,
     pub whole_body: bool,
@@ -463,11 +466,15 @@ pub(crate) fn render_at(
         );
         std::time::Instant::now()
     };
+    let mut video_poster = None;
     let thumbnail = raster::thumbnail(&canvas, 8, |small| {
-        // Keep the actual overlay transparent. Only the GM's small comparison
-        // picture needs the video frames beneath it.
         if overlay {
             posters(state, scene, Some(small), None)?;
+            // Capture exactly the checked frames. Reuse the comparison image
+            // for video-only scenes and never reopen a cut on a preview read.
+            if scene.items.iter().any(|item| !item.hidden) {
+                video_poster = Some(raster::encode(small.clone())?);
+            }
         }
         Ok(())
     })?;
@@ -485,6 +492,7 @@ pub(crate) fn render_at(
         active_turn,
         geometry,
         thumbnail,
+        video_poster,
         png,
         fingerprint,
         whole_body,
@@ -871,21 +879,40 @@ impl Sources {
         hash: &mut Sha256,
         reads: &mut FrameReads,
     ) -> Result<Picture<'a>, String> {
-        let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+        self.artwork(
+            state,
+            &item.kind,
+            item.source_id.as_deref().ok_or(PRIVATE)?,
+            item.annotations,
+            hash,
+            reads,
+        )
+    }
+
+    // Visual cards and scene layers use the same approval and alias policy.
+    fn artwork<'a>(
+        &'a self,
+        state: &AppState,
+        kind: &str,
+        id: &str,
+        settings: MapAnnotations,
+        hash: &mut Sha256,
+        reads: &mut FrameReads,
+    ) -> Result<Picture<'a>, String> {
         let mut key = Sha256::new();
-        bind(&mut key, &(&self.campaign, &item.kind, id))?;
+        bind(&mut key, &(&self.campaign, kind, id))?;
         let owner = key.finalize().into();
         let mut read = || -> Result<_, String> {
             let mut mask = None;
             let mut annotations = Ok(Annotations::default());
-            let CheckedImage { bytes, digest } = if item.kind == "image" {
+            let CheckedImage { bytes, digest } = if kind == "image" {
                 reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
             } else {
                 let version = self.public_version(id)?.ok_or(PRIVATE)?;
                 let element = self.selected.get(id).ok_or(PRIVATE)?;
                 let page = &element.meta.extra;
                 if protected(page) {
-                    if item.kind != "map" {
+                    if kind != "map" {
                         return Err(PRIVATE.into());
                     }
                     mask = Some((
@@ -895,17 +922,13 @@ impl Sources {
                     ));
                 }
                 bind(hash, &(id, version))?;
-                let field = if item.kind == "map" {
+                let field = if kind == "map" {
                     if element.meta.kind != "map" {
                         return Err("Choose a map for this frame.".into());
                     }
-                    if item.annotations.any() {
-                        annotations = self.annotations(
-                            page,
-                            mask.as_ref().map(|m| &m.1),
-                            item.annotations,
-                            hash,
-                        );
+                    if settings.any() {
+                        annotations =
+                            self.annotations(page, mask.as_ref().map(|m| &m.1), settings, hash);
                     }
                     "image"
                 } else {

@@ -419,6 +419,7 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
     screen.token = Some("tv".into());
     screen.item = Some(Presentation {
         occurrence: "message".into(),
+        card_approvals: Default::default(),
         picture: None,
         source: None,
         fingerprint: "one".into(),
@@ -468,12 +469,14 @@ fn lost_receipts_cannot_renew_forever_or_shortcut_a_later_lease() {
 pub(super) fn picture_fixture() -> Presentation {
     Presentation {
         occurrence: "test".into(),
+        card_approvals: Default::default(),
         picture: Some(Arc::new(Picture {
             active_turn: None,
             motion_frame: false,
             geometry: share::scene::Geometry::default(),
             whole_body: false,
             thumbnail: String::new(),
+            video_poster: None,
             scene: serde_json::from_value(json!({
                 "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
             }))

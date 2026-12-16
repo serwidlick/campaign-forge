@@ -10,10 +10,12 @@ export function SceneMapControls({
   item,
   update,
   navigation,
+  live = false,
 }: {
   item: SceneItem;
   update: Update;
   navigation: MapNavigation;
+  live?: boolean;
 }) {
   const zoom = item.view?.zoom ?? 1;
   const { selected, parent } = navigation;
@@ -59,7 +61,11 @@ export function SceneMapControls({
         </div>
       ) : (
         !parent && (
-          <span className="min-w-0 truncate">Drag to pan · Scroll to zoom</span>
+          <span className="min-w-0 truncate">
+            {live
+              ? "Drag to move the map for players"
+              : "Drag to pan · Scroll to zoom"}
+          </span>
         )
       )}
       <button

@@ -247,7 +247,13 @@ function ChannelCells({ live }: { live: SceneTarget }) {
 }
 
 /** Volumes for the playing scene: a cell per audio group, scene controls below. */
-export function SceneMix({ live }: { live: SceneTarget }) {
+export function SceneMix({
+  live,
+  compact,
+}: {
+  live: SceneTarget;
+  compact?: boolean;
+}) {
   const { state, mixes, send, playback } = live;
   if (!state) return null;
   const { grouped, stopped, paused, speakers } = state;
@@ -270,21 +276,23 @@ export function SceneMix({ live }: { live: SceneTarget }) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
-            {grouped ? (
-              sharedGroups(mixes).map(({ group, copies }) => (
-                <GroupCell
-                  key={group.id}
-                  live={live}
-                  group={group}
-                  copies={copies}
-                  disabled={paused || stopped}
-                />
-              ))
-            ) : (
-              <ChannelCells live={live} />
-            )}
-          </div>
+          {!compact && (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
+              {grouped ? (
+                sharedGroups(mixes).map(({ group, copies }) => (
+                  <GroupCell
+                    key={group.id}
+                    live={live}
+                    group={group}
+                    copies={copies}
+                    disabled={paused || stopped}
+                  />
+                ))
+              ) : (
+                <ChannelCells live={live} />
+              )}
+            </div>
+          )}
           <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
             <button
               type="button"

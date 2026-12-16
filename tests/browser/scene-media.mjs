@@ -2716,6 +2716,24 @@ async function checkLiveMap({ page, open, button }) {
   await panel.locator('img[data-source="live"]').waitFor();
   await panel.getByText("Drag to move the map for players").waitFor();
   assert.deepEqual(await sent(live), [], "Opening starts nothing");
+  // A second TV confirming a paint shouldn't make the map pop over the
+  // other layers or cause another read from the first screen.
+  const reads = async () => (await sent(["readLive"])).length;
+  const beforeRefresh = await reads();
+  await map.locator("img").evaluate((node) => node.decode());
+  const art = await map.locator("img").elementHandle();
+  await page.evaluate(() => {
+    window.changeVisualSeat(2, { revision: 12 });
+    return window.controller.poll();
+  });
+  assert.equal(
+    await map.evaluate((node) => getComputedStyle(node).opacity),
+    "1",
+  );
+  await page.waitForTimeout(340);
+  assert.equal(await reads(), beforeRefresh);
+  assert.ok(await art.evaluate((node) => node.isConnected));
+  const initialSize = await map.boundingBox();
   // Only the host's public marks can be chosen; its hidden ones never arrive.
   assert.deepEqual(
     await map
@@ -2740,22 +2758,34 @@ async function checkLiveMap({ page, open, button }) {
   const unsaved = panel.getByText(/not saved as a scene|unsaved live copy/);
   assert.equal(await unsaved.count(), 0);
   await button("Open in Scenes", panel).waitFor();
+  assert.equal(
+    (await map.boundingBox()).height,
+    initialSize.height,
+    "Moving the map leaves the preview the same size",
+  );
+  await button("Expand preview", panel).click();
+  assert.ok((await map.boundingBox()).width > initialSize.width);
+  await button("Restore preview", panel).click();
+  assert.ok(
+    await page.evaluate(() => !!window.controller.state.getState().liveEdit),
+    "Resizing retains the active map session",
+  );
   if (shots) await page.screenshot({ path: shots + "/after-pan.png" });
   // Zoom and Fit.
   let count = await frames();
-  await button("Zoom in the map", panel).click();
+  await button("Zoom in", panel).click();
   await settled(count);
   let last = (await sent(["updateLive"])).at(-1);
   assert.equal(last.scene.items[0].view.zoom, 1.25);
   count = await frames();
-  await button("Fit the map", panel).click();
+  await button("Reset view", panel).click();
   await settled(count);
   last = (await sent(["updateLive"])).at(-1);
   assert.equal(last.scene.items[0].view, null);
   assert.equal(await sent(["editLive"]).then((a) => a.length), 1);
   // Following a public link: the host checks that map first.
   await map.locator('[data-map-mark="pin:0"]').click();
-  await button("Open map · Harbour", panel).click();
+  await button("Open map", panel).click();
   await page.waitForFunction(() =>
     window.actions.some(
       (a) => a.action === "updateLive" && a.scene.items[0].sourceId === "town",
@@ -2820,7 +2850,7 @@ async function checkLiveMap({ page, open, button }) {
   await button("Show previous · Hill road", panel).click();
   await map.waitFor();
   count = await frames();
-  await button("Zoom in the map", panel).click();
+  await button("Zoom in", panel).click();
   await settled(count);
   assert.ok(
     await page.evaluate(() => !!window.controller.state.getState().liveEdit),
@@ -2839,7 +2869,7 @@ async function checkLiveMap({ page, open, button }) {
   await button("Now playing").click();
   await panel.getByText("Editing live in Scenes").waitFor();
   assert.ok(await map.isDisabled());
-  assert.equal(await button("Zoom in the map", panel).count(), 0);
+  assert.equal(await button("Zoom in", panel).count(), 0);
   await map.dispatchEvent("pointerdown", { button: 0, pointerId: 1 });
   await page.waitForTimeout(300);
   assert.equal((await sent(live)).length, editor, "View-only sends nothing");

@@ -1,17 +1,16 @@
-import { Bell, Circle, Copy, Plus, Type } from "lucide-react";
+import { Copy, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { VisualCue } from "@/lib/types";
 import { InspectorSection } from "./InspectorSection";
-import type { Scene } from "./model";
+import type { Scene, Sources } from "./model";
 import { choice, field } from "./scene-style";
+import { visualCueIcons } from "./visual-cue-icons";
 import {
   copyVisualCue,
   cueProblem,
   maxVisualCues,
   newVisualCue,
 } from "./visual-cues";
-
-const glyph = { title: Type, edge: Bell, focus: Circle };
 
 function NewCue({
   scene,
@@ -70,7 +69,9 @@ function NewCue({
                 .find((s) => s.id === sceneId)
                 ?.visualCues?.find((item) => item.id === cueId);
               if (source)
-                insert(copyVisualCue(source, "import", scene.visualCues));
+                insert(
+                  copyVisualCue(source, "import", scene.visualCues, scene),
+                );
             }}
           >
             <option value="" disabled>
@@ -94,27 +95,30 @@ function NewCue({
 
 export function VisualCueList({
   scene,
+  sources,
   scenes,
   insert,
   open,
 }: {
   scene: Scene;
+  sources: Sources;
   scenes: Scene[];
   insert: (cue: VisualCue) => void;
   open: (id: string) => void;
 }) {
   const cues = scene.visualCues ?? [];
+  const problems = cues.map((cue) => cueProblem(cue, scene, sources));
   return (
     <InspectorSection
       label="Visual cues"
       value={String(cues.length)}
       initiallyOpen={!!cues.length}
-      notice={cues.some(cueProblem) ? "Check cues" : undefined}
+      notice={problems.some(Boolean) ? "Check cues" : undefined}
     >
       <div className="max-h-40 overflow-auto">
-        {cues.map((item) => {
-          const Icon = glyph[item.kind];
-          const problem = cueProblem(item);
+        {cues.map((item, i) => {
+          const Icon = visualCueIcons[item.kind];
+          const problem = problems[i];
           return (
             <button
               key={item.id}
