@@ -3,6 +3,8 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/Button";
 import { kindById, type ElementSummary } from "@/lib/types";
 import {
+  GRID_COLORS,
+  MIN_GRID_SIZE,
   PIN_LINK_KIND_ORDER,
   PIN_COLORS,
   ROUTE_COLORS,
@@ -15,6 +17,7 @@ import {
   territoryName,
   toArea,
   toDistance,
+  type MapGrid,
   type MapPin as Pin,
   type MapRoute,
   type MapScale,
@@ -538,6 +541,130 @@ export function TerritoryEditor({
         <Trash2 size={14} />
       </Button>
     </div>
+  );
+}
+
+/**
+ * Cell size, offset and colour of the grid drawn over a battle map. The map
+ * shows every valid change at once; nothing is written until Save.
+ */
+export function GridEditor({
+  grid,
+  saved,
+  onPreview,
+  onSave,
+  onCancel,
+}: {
+  grid: MapGrid;
+  /** The map already has a grid on disk, so it can be removed. */
+  saved: boolean;
+  onPreview: (grid: MapGrid) => void;
+  onSave: (grid: MapGrid | null) => void;
+  onCancel: () => void;
+}) {
+  // Text, so a field can be empty while it is being retyped.
+  const [text, setText] = useState({
+    size: String(grid.size),
+    offsetX: String(grid.offsetX),
+    offsetY: String(grid.offsetY),
+  });
+  const valid = (next: typeof text): MapGrid | null => {
+    const size = Number(next.size);
+    const offsetX = Number(next.offsetX || 0);
+    const offsetY = Number(next.offsetY || 0);
+    return Number.isFinite(size) &&
+      size >= MIN_GRID_SIZE &&
+      Number.isFinite(offsetX) &&
+      Number.isFinite(offsetY)
+      ? { size, offsetX, offsetY, color: grid.color }
+      : null;
+  };
+  const edit = (patch: Partial<typeof text>) => {
+    const next = { ...text, ...patch };
+    setText(next);
+    const draft = valid(next);
+    if (draft) onPreview(draft);
+  };
+  const ready = valid(text);
+  const field =
+    "mt-1 block w-24 rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm outline-none focus:border-ember-500";
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onSave(ready);
+      }}
+      className="flex flex-wrap items-end gap-3 border-t border-ink-800 px-3 py-2"
+    >
+      <label className="text-[11px] text-ink-400">
+        Cell size (px)
+        <input
+          autoFocus
+          type="number"
+          min={MIN_GRID_SIZE}
+          step="any"
+          value={text.size}
+          onChange={(e) => edit({ size: e.target.value })}
+          className={field}
+        />
+      </label>
+      <label className="text-[11px] text-ink-400">
+        Offset right (px)
+        <input
+          type="number"
+          step="any"
+          value={text.offsetX}
+          onChange={(e) => edit({ offsetX: e.target.value })}
+          className={field}
+        />
+      </label>
+      <label className="text-[11px] text-ink-400">
+        Offset down (px)
+        <input
+          type="number"
+          step="any"
+          value={text.offsetY}
+          onChange={(e) => edit({ offsetY: e.target.value })}
+          className={field}
+        />
+      </label>
+      <div className="text-[11px] text-ink-400">
+        Line colour
+        <div className="mt-1.5 flex gap-1 pb-1">
+          {GRID_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => onPreview({ ...(ready ?? grid), color: c })}
+              aria-label={`Use colour ${c}`}
+              aria-pressed={c === grid.color}
+              className={`h-5 w-5 rounded-full border-2 ${
+                c === grid.color ? "border-ember-400" : "border-ink-600"
+              }`}
+              style={{ background: c }}
+            />
+          ))}
+        </div>
+      </div>
+      {!ready && (
+        <span className="pb-1.5 text-[11px] text-red-300">
+          Cells must be at least {MIN_GRID_SIZE} px.
+        </span>
+      )}
+      <span className="flex-1" />
+      <Button size="sm" type="submit" disabled={!ready}>
+        Save grid
+      </Button>
+      {saved && (
+        <Button size="sm" variant="ghost" onClick={() => onSave(null)}>
+          Remove grid
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </form>
   );
 }
 

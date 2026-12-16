@@ -16,6 +16,7 @@ export {
  *   height: 3072
  *   fit:    contain        (how the image is framed when opened)
  *   scale:  { pixels: 512, distance: 100, unit: miles }
+ *   grid:   { size: 70, offsetX: 0, offsetY: 0, color: "#000000" }   (square cells, in image pixels)
  *   pins:   [{ id, x, y, label, element, shared, icon, color }]   (x, y in image pixels, top-left origin)
  *   routes: [{ id, name, color, points: [{ x, y }], shared }]
  *   territories: [{ id, name, color, element, points: [{ x, y }], shared }]
@@ -73,6 +74,28 @@ export interface MapScale {
   unit: string;
 }
 
+/** A square grid drawn over the image, for battle maps. */
+export interface MapGrid {
+  /** Side of one cell, in image pixels. */
+  size: number;
+  /** Where the first full cell starts, in image pixels from the top left. */
+  offsetX: number;
+  offsetY: number;
+  /** CSS colour of the lines. */
+  color: string;
+}
+
+export const DEFAULT_GRID: MapGrid = {
+  size: 70,
+  offsetX: 0,
+  offsetY: 0,
+  color: "#000000",
+};
+export const GRID_COLORS = ["#000000", "#ffffff", "#e69a57", "#5aa9e6"];
+/** Smaller cells are a typing mistake, not a battle map. */
+export const MIN_GRID_SIZE = 8;
+const MAX_GRID_LINES = 1000;
+
 export type FitMode = "contain" | "cover" | "width" | "height" | "actual";
 
 export const FIT_MODES: { id: FitMode; label: string }[] = [
@@ -90,6 +113,7 @@ export interface MapData {
   height: number | null;
   fit: FitMode;
   scale: MapScale | null;
+  grid: MapGrid | null;
   pins: MapPin[];
   routes: MapRoute[];
   territories: MapTerritory[];
@@ -243,6 +267,35 @@ function readPath(
   };
 }
 
+/** An offset is only meaningful within one cell. */
+function gridOffset(value: number, size: number) {
+  return ((value % size) + size) % size;
+}
+
+export function readGrid(value: unknown): MapGrid | null {
+  if (!isRow(value)) return null;
+  const size = num(value.size);
+  if (size === null || size < MIN_GRID_SIZE) return null;
+  return {
+    size,
+    offsetX: gridOffset(num(value.offsetX) ?? 0, size),
+    offsetY: gridOffset(num(value.offsetY) ?? 0, size),
+    color: mapColor(str(value.color) ?? "", DEFAULT_GRID.color),
+  };
+}
+
+/** Where the grid lines cross the image, or null when there are too many
+ * to be a usable grid (a tiny cell size on a huge image). */
+export function gridLines(grid: MapGrid, width: number, height: number) {
+  if ((width + height) / grid.size > MAX_GRID_LINES) return null;
+  const along = (offset: number, length: number) => {
+    const out: number[] = [];
+    for (let at = offset; at <= length; at += grid.size) out.push(at);
+    return out;
+  };
+  return { xs: along(grid.offsetX, width), ys: along(grid.offsetY, height) };
+}
+
 export function readMap(e: Record<string, unknown>): MapData {
   const scaleRaw =
     e.scale && typeof e.scale === "object"
@@ -299,6 +352,7 @@ export function readMap(e: Record<string, unknown>): MapData {
     height: num(e.height),
     fit,
     scale,
+    grid: readGrid(e.grid),
     pins,
     routes,
     territories,

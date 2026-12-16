@@ -2,6 +2,7 @@ import L from "leaflet";
 import {
   CloudFog,
   Footprints,
+  Grid3x3,
   Hand,
   ImagePlus,
   LandPlot,
@@ -26,6 +27,7 @@ import { errorMessage, storage } from "@/lib/tauri";
 import { type Element } from "@/lib/types";
 import { shownElement, useCampaignStore } from "@/stores/campaign-store";
 import {
+  DEFAULT_GRID,
   FIT_MODES,
   editMark,
   type MarkEdit,
@@ -46,6 +48,7 @@ import {
   toArea,
   toDistance,
   type FitMode,
+  type MapGrid,
   type MapPin as Pin,
   type MapRoute,
   type MapScale,
@@ -57,6 +60,7 @@ import { useMapAnnotations } from "./leaflet-annotations";
 import { TravelSettingsPanel } from "./TravelSettings";
 import { formatTravelTime, travelOf } from "./travel-model";
 import {
+  GridEditor,
   LinkSelect,
   RoutesList,
   RouteEditor,
@@ -139,7 +143,14 @@ export function MapPanel({ element }: { element: Element }) {
     [campaign?.id, element.id, saveElement, setError],
   );
 
-  const view = useMapView(data, {
+  // The grid being adjusted is drawn before it is saved.
+  const [gridDraft, setGridDraft] = useState<MapGrid | null>(null);
+  const shown = useMemo(
+    () => (gridDraft ? { ...data, grid: gridDraft } : data),
+    [data, gridDraft],
+  );
+
+  const view = useMapView(shown, {
     elements,
     locked,
     readAsset: storage.readAsset,
@@ -512,6 +523,18 @@ export function MapPanel({ element }: { element: Element }) {
           <Scaling size={14} />
         </ToolButton>
 
+        <ToolButton
+          active={!!gridDraft}
+          onClick={() => {
+            cancelTool();
+            setGridDraft(gridDraft ? null : (data.grid ?? DEFAULT_GRID));
+          }}
+          label="Grid"
+          disabled={!data.image}
+        >
+          <Grid3x3 size={14} />
+        </ToolButton>
+
         <span className="mx-1 h-4 w-px bg-ink-800" />
 
         <ToolButton
@@ -638,6 +661,19 @@ export function MapPanel({ element }: { element: Element }) {
           </div>
         )}
       </div>
+
+      {gridDraft && (
+        <GridEditor
+          grid={gridDraft}
+          saved={!!data.grid}
+          onPreview={setGridDraft}
+          onSave={(grid) => {
+            persist({ grid });
+            setGridDraft(null);
+          }}
+          onCancel={() => setGridDraft(null)}
+        />
+      )}
 
       {/* Travel paces (campaign setting) */}
       {pacesOpen && (
