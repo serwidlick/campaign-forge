@@ -40,8 +40,8 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-weather.js"),
         )
         .replace(
-            "import { createWater } from \"./screen-water.js\";",
-            include_str!("../../../../web/screen-water.js"),
+            "import { createWeatherCanvas } from \"./screen-shaders.js\";",
+            include_str!("../../../../web/screen-shaders.js"),
         )
         .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",

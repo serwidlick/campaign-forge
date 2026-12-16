@@ -60,12 +60,14 @@
       },
       "mist": {
         "label": "Mist / fog",
-        "version": 6
+        "version": 6,
+        "color": "#c6d0d8"
       },
       "thunder": {
         "label": "Thunder",
         "version": 7,
-        "flash": true
+        "flash": true,
+        "color": "#b9ccff"
       },
       "waves": {
         "label": "Waves",
