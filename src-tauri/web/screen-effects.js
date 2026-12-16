@@ -21,9 +21,11 @@ const maxVisualBytes = 1_100_000;
 const cardEffect = {
   valid: ({ placement, data }) =>
     ["left", "middle", "right"].includes(placement) &&
-    typeof data === "string" &&
-    data.length <= 4 * Math.ceil(maxVisualBytes / 3) &&
-    data.startsWith("iVBORw0KGgoAAAANSUhEUg"),
+    (data instanceof Uint8Array
+      ? data.length <= maxVisualBytes
+      : typeof data === "string" &&
+        data.length <= 4 * Math.ceil(maxVisualBytes / 3) &&
+        data.startsWith("iVBORw0KGgoAAAANSUhEUg")),
   decode: decodeVisualCard,
   draw: visualCard,
 };
@@ -96,6 +98,7 @@ function prepareVisualEffect(cue) {
         reducedMotion,
         image,
         weather: receipt?.weather,
+        elapsed: receipt?.elapsed?.() ?? 0,
       });
       receipt?.drawn();
       return remove;
@@ -258,19 +261,35 @@ function visualCard(element, { color, kind, placement }, { image }) {
 
 // Screen CSP permits blob images only. Never treat a cue field as a URL.
 // Bound the allocation before giving even a valid-looking PNG to a decoder.
-function visualPng(data) {
+function decodePng(data) {
   const raw = atob(data);
   if (raw.length > maxVisualBytes || raw.length < 33) return;
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
-  const header = new DataView(bytes.buffer);
+  return bytes;
+}
+function visualPng(data) {
+  const bytes = data instanceof Uint8Array ? data : decodePng(data);
+  if (!bytes || bytes.length < 33 || bytes.length > maxVisualBytes) return;
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (
+    header.getUint32(0) !== 0x89504e47 ||
+    header.getUint32(4) !== 0x0d0a1a0a ||
+    header.getUint32(12) !== 0x49484452
+  )
+    return;
   for (const dimension of [header.getUint32(16), header.getUint32(20)]) {
     if (dimension < 1 || dimension > 512) return;
   }
   return new Blob([bytes], { type: "image/png" });
 }
 
-function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
+function mountVisual(
+  container,
+  cue,
+  draw,
+  { reducedMotion, image, weather, elapsed },
+) {
   const doc = container.ownerDocument;
   const layer = doc.createElement("span");
   Object.assign(layer.style, {
@@ -280,6 +299,7 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
     overflow: "hidden",
     containerType: "size",
   });
+  layer.setAttribute("data-effect", cue.kind);
   const effect = doc.createElement("span");
   const { setStrength, measure, animate, dispose } =
     draw(effect, cue, { layer, image }) ?? {};
@@ -294,9 +314,12 @@ function mountVisual(container, cue, draw, { reducedMotion, image, weather }) {
     doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   if (!reduce && effect.animate) {
     try {
-      if (animate) animate();
+      if (animate) animate(elapsed);
       else
         effect.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 150 });
+      if (elapsed > 0)
+        for (const a of layer.getAnimations?.({ subtree: true }) ?? [])
+          a.currentTime = elapsed;
     } catch {
       // Retain the static effect on older WebViews.
     }

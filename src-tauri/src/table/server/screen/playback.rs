@@ -190,7 +190,7 @@ pub(super) struct Receipt {
 pub(super) struct Segment {
     playback_id: String,
     track_id: String,
-    index: usize,
+    pub(super) index: usize,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -238,6 +238,7 @@ pub(super) struct Summary {
 
 #[derive(Default)]
 pub(super) struct Playback {
+    first_revision: u64,
     media_show: Option<String>,
     capabilities: Option<Capabilities>,
     calibration: Calibration,
@@ -285,6 +286,57 @@ impl HeldVideo {
 }
 
 impl Playback {
+    pub(super) fn output_key(&self) -> (u64, Option<u64>, bool) {
+        (
+            self.generation,
+            self.current.as_ref().map(|p| p.seq),
+            self.current.as_ref().is_some_and(|p| p.interrupted),
+        )
+    }
+
+    pub(super) fn pending_id(&self) -> Option<&str> {
+        self.pending.as_ref().map(|p| p.program.id.as_str())
+    }
+
+    pub(super) fn failed_switch(&self) -> bool {
+        self.error.is_some()
+    }
+
+    // Unlike receiver delivery, an observer may only read the current
+    // visual tracks. Never prepare the next Show or revive a crossfade.
+    fn visible(&self) -> Option<&Program> {
+        self.current
+            .as_ref()
+            .filter(|p| !p.interrupted && p.has_video())
+    }
+
+    pub(super) fn video(&self) -> Option<Video> {
+        self.visible().cloned().map(Video)
+    }
+
+    pub(super) fn has_video(&self) -> bool {
+        self.visible().is_some()
+    }
+
+    pub(super) fn visual_stream(
+        &self,
+        request: &Segment,
+        revision: u64,
+    ) -> Option<Arc<clips::Stream>> {
+        if revision < self.first_revision {
+            return None;
+        }
+        let p = self.visible().filter(|p| p.id == request.playback_id)?;
+        p.voices
+            .iter()
+            .find(|v| v.visual && v.id == request.track_id)
+            .map(|v| v.stream.clone())
+    }
+
+    pub(super) fn video_owner(&self) -> Option<&Controller> {
+        self.visible()?.owner.as_ref()
+    }
+
     pub(super) fn switching(&self) -> bool {
         self.pending.is_some()
     }
@@ -473,6 +525,46 @@ impl Playback {
                     .map(|(p, _)| p),
             )
             .find(|p| p.id == id && !p.interrupted && p.compatible(caps))
+    }
+}
+
+/// Build large immutable seek indexes outside the display lock. This never
+/// sets issued or participates in a receiver's Ready vote.
+pub(super) struct Video(Program);
+
+impl Video {
+    pub(super) fn manifest(&self, known: Option<&str>) -> Value {
+        self.0.project(
+            Calibration {
+                muted: true,
+                ..Default::default()
+            },
+            known != Some(&self.0.id),
+            true,
+        )
+    }
+
+    pub(super) fn matches(&self, playback: &Playback) -> bool {
+        playback
+            .visible()
+            .is_some_and(|p| p.id == self.0.id && p.seq == self.0.seq)
+    }
+
+    pub(super) fn check(
+        &self,
+        state: &AppState,
+        campaign: &(String, String),
+        check_streams: bool,
+    ) -> Result<(), String> {
+        if let Some(owner) = &self.0.owner {
+            drop(owner.authorise(state, campaign)?);
+        }
+        if check_streams {
+            for voice in self.0.voices.iter().filter(|v| v.visual) {
+                voice.stream.check(state)?;
+            }
+        }
+        Ok(())
     }
 }
 

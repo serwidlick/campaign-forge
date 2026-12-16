@@ -319,11 +319,21 @@ export const web = {
 
   // ---- A GM's browser -------------------------------------------------------
 
-  gmCall<T>(command: string, args: unknown): Promise<T> {
+  gmCall<T>(command: string, args: unknown, signal?: AbortSignal): Promise<T> {
     const request = postJson({ command, args });
+    if (signal) request.signal = signal;
     if (command === "scene_command")
       request.signal = AbortSignal.timeout(30000);
     return json("/api/gm/call", request);
+  },
+
+  async gmScreenAsset(
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<ArrayBuffer> {
+    return (
+      await request("/api/gm/screen-asset", { ...postJson(input), signal })
+    ).arrayBuffer();
   },
 
   async gmAsset(path: string): Promise<ArrayBuffer> {

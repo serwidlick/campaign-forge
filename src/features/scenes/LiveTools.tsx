@@ -1,7 +1,24 @@
-import { ChevronDown, Pencil, Radio, Square, Timer } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  MousePointer2,
+  Pencil,
+  Radio,
+  Square,
+  Timer,
+} from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useStore } from "zustand";
-import type { createScreenController } from "@/features/table/screen-controller";
+import type {
+  createScreenController,
+  LiveTool,
+} from "@/features/table/screen-controller";
 import { ColorPalette } from "./ColorPalette";
 import { Button } from "@/components/Button";
 import { field } from "./scene-style";
@@ -25,6 +42,7 @@ function ToolMenu({
   const id = useId();
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   function position() {
     if (!anchor.current || !panel.current) return;
     const rect = anchor.current.getBoundingClientRect();
@@ -43,9 +61,10 @@ function ToolMenu({
     box.style.maxHeight = Math.max(60, rect.top - 16) + "px";
   }
   useEffect(() => {
+    if (!open) return;
     window.addEventListener("resize", position);
     return () => window.removeEventListener("resize", position);
-  }, []);
+  }, [open]);
   return (
     <>
       <button
@@ -55,6 +74,16 @@ function ToolMenu({
         title={label}
         className={toolButton + " " + className}
         popoverTarget={id}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Escape" &&
+            panel.current?.matches(":popover-open")
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            panel.current.hidePopover();
+          }
+        }}
       >
         {trigger} <ChevronDown size={12} />
       </button>
@@ -64,7 +93,10 @@ function ToolMenu({
         popover="auto"
         role="dialog"
         aria-label={label}
-        onBeforeToggle={position}
+        onBeforeToggle={(event) => {
+          setOpen(event.newState === "open");
+          position();
+        }}
         onKeyDown={(event) => event.stopPropagation()}
         className="fixed inset-auto m-0 overflow-auto overscroll-contain rounded-xl border border-ink-700 bg-ink-900 p-3 text-sm text-ink-100 shadow-xl"
       >
@@ -172,104 +204,168 @@ function Countdown({ start }: { start: (seconds: number) => void }) {
   );
 }
 
-export function LiveTools({ controller }: { controller: Controller }) {
-  const tool = useStore(controller.state, (s) => s.liveEdit?.tool);
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    if (!tool) return;
-    const stop = () => {
-      if (controller.state.getState().liveEdit?.tool === tool)
-        controller.setTool();
-    };
-    const tick = () => {
+export function LiveTools({
+  controller,
+  label,
+  marks = true,
+  monitorTarget,
+}: {
+  controller: Controller;
+  label: string;
+  marks?: boolean;
+  monitorTarget?: number;
+}) {
+  const source = monitorTarget === undefined ? "edit" : "monitor";
+  const active = useStore(controller.state, (s) =>
+    s.activeTool?.source === source ? s.activeTool : undefined,
+  );
+  const error = useStore(controller.state, (s) =>
+    s.toolError?.source === source ? s.toolError.message : undefined,
+  );
+  const bar = useRef<HTMLDivElement>(null);
+  const tool = active?.tool;
+  const ownsInput = !!active;
+  const seconds = active?.seconds ?? 0;
+  const choose = (next?: LiveTool) => controller.setTool(next, monitorTarget);
+  useLayoutEffect(() => {
+    if (!ownsInput) return;
+    const stop = () => controller.stopTool(source);
+    const cancel = (event: Event) => {
+      const group = bar.current;
+      if (!group) return;
+      const dialog = group.closest("dialog");
+      if (event.type === "cancel" && event.target !== dialog) return;
       if (
-        tool.kind !== "timer" ||
-        controller.state.getState().liveEdit?.tool !== tool
+        event.target instanceof Element &&
+        event.target.closest("dialog") !== dialog
       )
         return;
-      const left = Math.ceil((tool.until - performance.now()) / 1000);
-      if (left <= 0 || document.hidden) return stop();
-      setSeconds(left);
-      controller.point([0.5, 0], { kind: "timer", seconds: left });
+      const menu = group.querySelector<HTMLElement>("[popover]:popover-open");
+      if (!menu && controller.state.getState().activeTool?.source !== source)
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu) menu.hidePopover();
+      else stop();
     };
-    const timer =
-      tool.kind === "timer" ? window.setInterval(tick, 500) : undefined;
-    tick();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancel(event);
+    };
+    document.addEventListener("keydown", escape, true);
+    document.addEventListener("cancel", cancel, true);
     document.addEventListener("visibilitychange", stop);
     window.addEventListener("blur", stop);
     return () => {
+      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("cancel", cancel, true);
       document.removeEventListener("visibilitychange", stop);
       window.removeEventListener("blur", stop);
-      window.clearInterval(timer);
       stop();
     };
-  }, [controller, tool]);
+  }, [controller, source, monitorTarget, ownsInput]);
 
   return (
-    <div
-      role="group"
-      aria-label="Live table tools"
-      className="flex shrink-0 items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900 px-0.5"
-    >
-      <ToolColor controller={controller} />
-      <span className="mx-0.5 h-4 w-px bg-ink-700" />
-      {(
-        [
-          ["ping", "Ping", "Stop ping", Radio],
-          ["ink", "Draw", "Stop drawing", Pencil],
-        ] as const
-      ).map(([kind, label, stop, Icon]) => {
-        const active = tool?.kind === kind;
-        return (
-          <button
-            key={kind}
-            type="button"
-            aria-label={active ? stop : label}
-            aria-pressed={active}
-            title={
-              active ? stop : kind === "ping" ? "Ping a spot" : "Draw briefly"
-            }
-            className={toolButton + " w-8 @min-[65rem]:w-17"}
-            onClick={() => controller.setTool(active ? undefined : { kind })}
-          >
-            <Icon size={15} />
-            <span className="@max-[65rem]:sr-only">{label}</span>
-          </button>
-        );
-      })}
-      {tool?.kind === "timer" ? (
+    <>
+      <div
+        ref={bar}
+        aria-busy={active && !active.ready}
+        role="group"
+        aria-label="Live table tools"
+        className="flex shrink-0 items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900 px-0.5"
+      >
         <button
           type="button"
-          className={toolButton + " w-21 tabular-nums"}
-          aria-label="Stop timer"
-          title="Stop timer"
-          aria-pressed="true"
-          onClick={() => controller.setTool()}
-        >
-          <Square size={12} fill="currentColor" />
-          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
-        </button>
-      ) : (
-        <ToolMenu
-          label="Timer"
-          className="w-21"
-          trigger={
-            <>
-              <Timer size={15} /> Timer
-            </>
+          className={toolButton + " w-8 @min-[65rem]:w-20"}
+          aria-pressed={tool?.kind === "pointer"}
+          aria-label="Show pointer"
+          title={"Show your pointer over the scene on " + label}
+          onClick={() =>
+            choose(tool?.kind === "pointer" ? undefined : { kind: "pointer" })
           }
         >
-          <Countdown
-            start={(duration) => {
-              setSeconds(duration);
-              controller.setTool({
-                kind: "timer",
-                until: performance.now() + duration * 1000,
-              });
-            }}
-          />
-        </ToolMenu>
+          <MousePointer2 size={15} />
+          <span className="@max-[65rem]:sr-only">
+            {tool?.kind === "pointer" ? "Pointer on" : "Pointer"}
+          </span>
+        </button>
+        {marks && (
+          <>
+            <ToolColor controller={controller} />
+            <span className="mx-0.5 h-4 w-px bg-ink-700" />
+            {(
+              [
+                ["ping", "Ping", "Stop ping", Radio],
+                ["ink", "Draw", "Stop drawing", Pencil],
+              ] as const
+            ).map(([kind, label, stop, Icon]) => {
+              const active = tool?.kind === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-label={active ? stop : label}
+                  aria-pressed={active}
+                  title={
+                    active
+                      ? stop
+                      : kind === "ping"
+                        ? "Ping a spot"
+                        : "Draw briefly"
+                  }
+                  className={toolButton + " w-8 @min-[65rem]:w-17"}
+                  onClick={() => choose(active ? undefined : { kind })}
+                >
+                  <Icon size={15} />
+                  <span className="@max-[65rem]:sr-only">{label}</span>
+                </button>
+              );
+            })}
+            {tool?.kind === "timer" ? (
+              <button
+                type="button"
+                className={toolButton + " w-21 tabular-nums"}
+                aria-label="Stop timer"
+                title="Stop timer"
+                aria-pressed="true"
+                onClick={() => choose()}
+              >
+                <Square size={12} fill="currentColor" />
+                {Math.floor(seconds / 60)}:
+                {String(seconds % 60).padStart(2, "0")}
+              </button>
+            ) : (
+              <ToolMenu
+                label="Timer"
+                className="w-21"
+                trigger={
+                  <>
+                    <Timer size={15} /> Timer
+                  </>
+                }
+              >
+                <Countdown
+                  start={(duration) => {
+                    choose({
+                      kind: "timer",
+                      until: performance.now() + duration * 1000,
+                    });
+                  }}
+                />
+              </ToolMenu>
+            )}
+          </>
+        )}
+      </div>
+      {error && (
+        <span role="alert" className="max-w-56 text-xs text-amber-300">
+          {error}
+        </span>
       )}
-    </div>
+      {active && !active.ready && (
+        <span role="status" className="sr-only">
+          Starting tool…
+        </span>
+      )}
+    </>
   );
 }

@@ -1,21 +1,44 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import { useStore } from "zustand";
-import { markLifetime, maxPings } from "@/features/table/live-pointer";
-import "./live-tools.css";
-import type { createScreenController } from "@/features/table/screen-controller";
+import { PlayerMarks } from "@/features/table/PlayerDisplay";
+import type { Controller } from "@/features/table/use-playback";
+import type { ToolSource } from "@/features/table/screen-session";
 
-type Controller = ReturnType<typeof createScreenController>;
 type Point = [number, number];
-type Ping = { id: number; point: Point; color: string };
 
-// These marks belong to one confirmed picture. Remounting on a new proof
-// clears both in-progress strokes and the previous picture's ping timers.
-export function MarkSurface({ controller }: { controller: Controller }) {
-  const tool = useStore(controller.state, (s) => s.liveEdit?.tool);
-  const proof = useStore(controller.state, (s) => s.liveEdit?.proof);
-  if (!tool || tool.kind === "timer") return null;
+export function MarkSurface({
+  controller,
+  source = "edit",
+}: {
+  controller: Controller;
+  source?: ToolSource;
+}) {
+  const active = useStore(controller.state, (s) =>
+    s.activeTool?.source === source ? s.activeTool : undefined,
+  );
+  const feedback = useStore(controller.toolFeedback, (s) =>
+    active && source === "edit" ? s : undefined,
+  );
+  if (!active) return null;
+  const kind = active.tool.kind;
+  // Pointer moves in Edit are observed by the canvas so layout gestures
+  // can continue under the arrow. Monitor gestures belong to the tool.
   return (
-    <Drawing key={proof + tool.kind} controller={controller} kind={tool.kind} />
+    <>
+      {source === "edit" && <PlayerMarks feedback={feedback} />}
+      {!active.ready && !(source === "edit" && kind === "pointer") ? (
+        <div className="absolute inset-0 z-20 cursor-wait" />
+      ) : (
+        kind !== "timer" && (
+          <Drawing
+            key={kind}
+            controller={controller}
+            kind={kind}
+            hover={source === "edit" && kind === "pointer"}
+          />
+        )
+      )}
+    </>
   );
 }
 
@@ -32,20 +55,18 @@ function position(event: PointerEvent<HTMLDivElement>): Point {
 function Drawing({
   controller,
   kind,
+  hover,
 }: {
   controller: Controller;
-  kind: "ink" | "ping";
+  kind: "pointer" | "ink" | "ping";
+  hover: boolean;
 }) {
   const capture = useRef<number | undefined>(undefined);
   const stroke = useRef<Point[]>([]);
-  const [ink, setInk] = useState<{ path: Point[]; color: string }>();
-  const [pings, setPings] = useState<Ping[]>([]);
-  const serial = useRef(0);
-  const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timeout.current), []);
+  const [cursor, setCursor] = useState<Point>();
+  const keyboardInk = useRef(false);
 
-  function draw(event: PointerEvent<HTMLDivElement>) {
-    const point = position(event);
+  function draw(point: Point) {
     const path = stroke.current;
     // Preserve the start of a long stroke within the host's 48-point limit.
     stroke.current = [
@@ -53,105 +74,125 @@ function Drawing({
       point,
     ];
     controller.point(point, { kind: "ink", path: stroke.current });
-    setInk({
-      path: stroke.current,
-      color: controller.state.getState().toolColor,
-    });
-    clearTimeout(timeout.current);
-    timeout.current = setTimeout(() => setInk(undefined), markLifetime);
+  }
+
+  function cancel() {
+    if (capture.current !== undefined || kind === "pointer")
+      controller.point(null);
+    capture.current = undefined;
   }
 
   return (
     <div
-      className="absolute inset-0 z-20 touch-none cursor-crosshair overflow-hidden"
-      aria-label={kind === "ink" ? "Draw on screen" : "Ping screen"}
+      tabIndex={0}
+      role="group"
+      aria-description="Move with arrow keys. Press Enter to place a mark or start and finish a line."
+      className={
+        "absolute inset-0 z-20 touch-none cursor-crosshair overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember-300" +
+        (hover ? " pointer-events-none" : "")
+      }
+      aria-label={
+        kind === "ink"
+          ? "Draw on screen"
+          : kind === "ping"
+            ? "Ping screen"
+            : "Point at screen"
+      }
+      onKeyDown={(event) => {
+        const place = event.key === "Enter" || event.key === " ";
+        if (
+          !place &&
+          !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+            event.key,
+          )
+        )
+          return;
+        event.stopPropagation();
+        event.preventDefault();
+        if (capture.current !== undefined || (event.repeat && place)) return;
+        const [x, y] = cursor ?? [0.5, 0.5];
+        const step = event.shiftKey ? 0.1 : 0.02;
+        const next: Point = [
+          Math.min(
+            1,
+            Math.max(
+              0,
+              x +
+                (event.key === "ArrowRight"
+                  ? step
+                  : event.key === "ArrowLeft"
+                    ? -step
+                    : 0),
+            ),
+          ),
+          Math.min(
+            1,
+            Math.max(
+              0,
+              y +
+                (event.key === "ArrowDown"
+                  ? step
+                  : event.key === "ArrowUp"
+                    ? -step
+                    : 0),
+            ),
+          ),
+        ];
+        setCursor(next);
+        if (kind === "pointer") controller.point(next);
+        else if (kind === "ping" && place)
+          controller.point(next, { kind: "ping" });
+        else if (kind === "ink") {
+          if (place) {
+            keyboardInk.current = !keyboardInk.current;
+            stroke.current = [];
+          }
+          if (keyboardInk.current) draw(next);
+        }
+      }}
+      onBlur={() => {
+        if (cursor && kind === "pointer") controller.point(null);
+        setCursor(undefined);
+        keyboardInk.current = false;
+      }}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         event.stopPropagation();
-        if (kind === "ping") {
-          const point = position(event);
-          const ping = {
-            id: ++serial.current,
-            point,
-            color: controller.state.getState().toolColor,
-          };
-          setPings((current) => [...current, ping].slice(-maxPings));
-          controller.point(point, { kind: "ping" });
-          return;
-        }
+        setCursor(undefined);
+        keyboardInk.current = false;
+        if (kind === "pointer") return controller.point(position(event));
+        if (kind === "ping")
+          return controller.point(position(event), { kind: "ping" });
         event.currentTarget.setPointerCapture(event.pointerId);
         stroke.current = [];
         capture.current = event.pointerId;
-        draw(event);
+        draw(position(event));
       }}
       onPointerMove={(event) => {
-        if (event.pointerId === capture.current) draw(event);
+        if (kind === "pointer" && event.isPrimary)
+          controller.point(position(event));
+        else if (event.pointerId === capture.current) draw(position(event));
       }}
-      onPointerCancel={(event) => {
-        if (capture.current !== event.pointerId) return;
-        controller.point(null);
-        capture.current = undefined;
-        setInk(undefined);
+      onPointerUp={(event) => {
+        if (kind === "pointer" && event.pointerType === "touch")
+          controller.point(null);
+        if (event.pointerId === capture.current) capture.current = undefined;
       }}
+      onPointerLeave={() => {
+        if (kind === "pointer") controller.point(null);
+      }}
+      onPointerCancel={cancel}
       onLostPointerCapture={() => {
-        capture.current = undefined;
+        if (capture.current !== undefined) cancel();
       }}
     >
-      {ink && (
-        <svg
-          className="pointer-events-none h-full w-full drop-shadow-[0_1px_2px_#000]"
-          viewBox="0 0 1000 1000"
-          preserveAspectRatio="none"
-        >
-          <polyline
-            fill="none"
-            stroke={ink.color}
-            strokeWidth={4}
-            vectorEffect="non-scaling-stroke"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={ink.path
-              .map(([x, y]) => [x * 1000, y * 1000].join(","))
-              .join(" ")}
-          />
-          <circle
-            fill={ink.color}
-            r={6}
-            cx={ink.path.at(-1)![0] * 1000}
-            cy={ink.path.at(-1)![1] * 1000}
-          />
-        </svg>
+      {cursor && kind !== "pointer" && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 border-white ring-1 ring-black"
+          style={{ left: cursor[0] * 100 + "%", top: cursor[1] * 100 + "%" }}
+        />
       )}
-      {pings.map((ping) => (
-        <PingEffect key={ping.id} ping={ping} update={setPings} />
-      ))}
     </div>
-  );
-}
-
-function PingEffect({
-  ping,
-  update,
-}: {
-  ping: Ping;
-  update: React.Dispatch<React.SetStateAction<Ping[]>>;
-}) {
-  useEffect(() => {
-    const timeout = setTimeout(
-      () => update((current) => current.filter((p) => p.id !== ping.id)),
-      markLifetime,
-    );
-    return () => clearTimeout(timeout);
-  }, [ping, update]);
-  return (
-    <span
-      aria-hidden="true"
-      className="scene-ping"
-      style={{
-        left: ping.point[0] * 100 + "%",
-        top: ping.point[1] * 100 + "%",
-        color: ping.color,
-      }}
-    />
   );
 }

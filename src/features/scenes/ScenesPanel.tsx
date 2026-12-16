@@ -97,27 +97,15 @@ const noScreen = () => () => {};
 
 function useScenePointer(origin: Scene | null) {
   const controller = useContext(SceneScreens)?.controller;
-  const point = useSyncExternalStore(
-    controller?.state.subscribe ?? noScreen,
-    () => {
-      const live = controller?.state.getState().liveEdit;
-      return live?.pointer && live.origin === origin
-        ? controller?.point
-        : undefined;
-    },
-  );
-  useLayoutEffect(() => {
-    if (!point) return;
-    const hide = () => point(null);
-    window.addEventListener("blur", hide);
-    document.addEventListener("visibilitychange", hide);
-    return () => {
-      window.removeEventListener("blur", hide);
-      document.removeEventListener("visibilitychange", hide);
-      hide();
-    };
-  }, [point]);
-  return point;
+  return useSyncExternalStore(controller?.state.subscribe ?? noScreen, () => {
+    const state = controller?.state.getState();
+    const active = state?.activeTool;
+    return active?.source === "edit" &&
+      active.tool.kind === "pointer" &&
+      state?.liveEdit?.origin === origin
+      ? controller?.point
+      : undefined;
+  });
 }
 
 export function ScenesPanel({
@@ -148,8 +136,7 @@ export function ScenesPanel({
   );
   const broadcasting = screenMode === "live";
   useLayoutEffect(() => {
-    if ((modal || editor.prompt) && controller?.state.getState().liveEdit?.tool)
-      controller.setTool();
+    if (modal || editor.prompt) controller?.stopTool("edit");
   }, [controller, modal, editor.prompt]);
   const point = useScenePointer(
     modal || editor.prompt ? null : editor.liveOrigin,

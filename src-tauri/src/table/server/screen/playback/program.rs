@@ -349,12 +349,15 @@ impl Program {
         Ok(())
     }
     pub fn manifest(&self, calibration: Calibration, include_index: bool) -> Value {
+        self.project(calibration, include_index, false)
+    }
+    pub fn project(&self, calibration: Calibration, include_index: bool, silent: bool) -> Value {
         let scene = &self.scene.scene;
         let solo = self.voices.iter().any(|v| !v.visual && v.solo);
         let tracks: Vec<_> = self
             .voices
             .iter()
-            .filter(|v| !self.stopped || v.visual)
+            .filter(|v| v.visual || (!self.stopped && !silent))
             .map(|v| v.manifest(self, solo, include_index))
             .collect();
         json!({"id":self.id,"seq":self.seq,"canvas":scene.canvas,"startMs":self.start,"positionMs":self.position,

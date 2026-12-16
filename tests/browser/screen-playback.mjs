@@ -92,6 +92,12 @@ const documentText = readFileSync("src-tauri/web/screen.html", "utf8");
 const modules = new Map(
   [
     "screen-playback.js",
+    "screen-display.js",
+    "screen-observer.js",
+    "screen-cues.js",
+    "screen-effects.js",
+    "screen-weather.js",
+    "screen-water.js",
     "screen-media-stream.js",
     "playback-gain.js",
     "video-profiles.js",
@@ -111,6 +117,11 @@ await page.route("**/*", async (route) => {
   if (url.origin !== "http://127.0.0.1") return route.abort();
   if (url.pathname === "/")
     return route.fulfill({ contentType: "text/html", body: documentText });
+  if (url.pathname === "/visual-presets.json")
+    return route.fulfill({
+      contentType: "application/json",
+      body: readFileSync("src-tauri/visual-presets.json"),
+    });
   if (modules.has(url.pathname))
     return route.fulfill({
       contentType: "application/javascript",
@@ -562,6 +573,143 @@ async function checkLongGroups() {
   await seek(900, 0, 11);
   assert.deepEqual(received(), [0, 1, 2, 3, 4, 5, 1, 2]);
   await page.evaluate(() => sync(null, null));
+}
+
+// The observer supplies only current approved fragments. A shared decoder
+// must stay in place through a redraw even if the old read was refused.
+async function checkMonitor() {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(
+    async ({ segments, marker }) => {
+      const { observeDisplay } = await import("/screen-observer.js");
+      const overlay = document.createElement("canvas");
+      overlay.width = 1600;
+      overlay.height = 900;
+      const ctx = overlay.getContext("2d");
+      ctx.fillStyle = "#00ff00";
+      ctx.fillRect(marker[0] - 8, marker[1] - 8, 16, 16);
+      const foreground = await new Promise((r) => overlay.toBlob(r));
+      window.reads = [];
+      window.startPlayers = players.length;
+      window.monitor = observeDisplay(window, {
+        now: Date.now,
+        status(state) {
+          window.monitorStatus = state;
+        },
+        async read(request, signal, revision) {
+          reads.push({ request, revision });
+          if (request.frame) return foreground.arrayBuffer();
+          if (request.poster) return foreground.arrayBuffer();
+          const { index } = request.segment;
+          if (index === 0 && revision === 10) {
+            await new Promise((resolve) => {
+              window.refuse = resolve;
+            });
+            throw Error("Revision changed");
+          }
+          return Uint8Array.from(atob(segments[index]), (c) => c.charCodeAt(0))
+            .buffer;
+        },
+      });
+      const current = {
+        ...program,
+        id: "watch",
+        tracks: [filmTrack, { kind: "music", id: "audio" }],
+        positionMs: 600,
+        startMs: Date.now(),
+        paused: true,
+      };
+      window.watched = {
+        state: "present",
+        frame: "first",
+        revision: 10,
+        playback: {
+          current,
+          pending: { ...current, id: "future" },
+          nowMs: Date.now(),
+        },
+      };
+      monitor.update(watched);
+    },
+    {
+      segments: sources.video.data.map((d) => d.toString("base64")),
+      marker: markers.cover,
+    },
+  );
+  await page.waitForFunction(
+    () => !!window.refuse && !!document.querySelector("#film video"),
+  );
+  await page.evaluate(() => {
+    window.watchedVideo = document.querySelector("#film video");
+    watched = { ...watched, frame: "next", revision: 11 };
+    monitor.update(watched);
+    refuse();
+  });
+  await page.waitForFunction(
+    () =>
+      monitorStatus === "ready" &&
+      watchedVideo?.readyState >= 2 &&
+      !watchedVideo.seeking,
+  );
+  await verifyOverlay("cover", "red");
+  await page.evaluate(() => {
+    const p = watched.playback;
+    watched = {
+      ...watched,
+      playback: {
+        ...p,
+        current: { ...p.current, seq: p.current.seq + 1, positionMs: 10600 },
+      },
+    };
+    monitor.update(watched);
+    monitor.update({ ...watched, pointer: { seq: 1, point: [0.8, 0.8] } });
+  });
+  await page.waitForFunction(
+    () =>
+      monitorStatus === "ready" &&
+      !watchedVideo.seeking &&
+      watchedVideo.currentTime > 10,
+  );
+  await verifyOverlay("cover", "cyan");
+  const result = await page.evaluate(() => ({
+    count: players.length - startPlayers,
+    reused: watchedVideo === document.querySelector("#film video"),
+    silent: watchedVideo.muted && !watchedVideo.volume,
+    frames: reads.filter((r) => r.request.frame).map((r) => r.request.frame),
+    segments: reads.filter((r) => r.request.segment),
+    pointer: !document.getElementById("pointer").hidden,
+  }));
+  assert.deepEqual(result.frames, ["first", "next"]);
+  assert.equal(result.count, 1);
+  assert.ok(result.reused && result.silent && result.pointer);
+  assert.ok(
+    result.segments.every(
+      (r) =>
+        r.request.segment.playbackId === "watch" &&
+        r.request.segment.trackId === "film",
+    ),
+  );
+  assert.deepEqual(
+    result.segments
+      .filter((r) => r.request.segment.index === 0)
+      .map((r) => r.revision),
+    [10, 11],
+  );
+  await page.evaluate(() => {
+    monitor.update({ state: "blank", revision: 12 });
+    monitor.dispose();
+  });
+  assert.ok(
+    await page.evaluate(
+      () =>
+        !watchedVideo.src &&
+        document.querySelector("#picture").hidden &&
+        document.querySelector("#film").hidden,
+    ),
+  );
+  console.log(
+    "Silent GM observer retained the current H.264 decoder and overlays through revision changes and seeks",
+  );
 }
 
 async function checkVideo() {
@@ -1298,6 +1446,7 @@ try {
     ),
   );
   await checkVideo();
+  await checkMonitor();
   assert.deepEqual(errors, []);
   console.log(
     "Audio playlists and overlapping H.264 layers, bounded seek, long GOPs at 2×, deferred switch, crossfade, stop, silent film, interruption, blocked autoplay, overlapping cues, short loops, 720p/1080p/portrait fit and crop, all video endings and media withdrawal passed",
@@ -1307,6 +1456,8 @@ try {
     await page.evaluate(() => ({
       status: window.receiver?.report(),
       players: window.playersInfo?.(),
+      monitorStatus: window.monitorStatus,
+      recentReads: window.reads?.slice(-5),
     })),
     fetches.slice(-12),
     errors,

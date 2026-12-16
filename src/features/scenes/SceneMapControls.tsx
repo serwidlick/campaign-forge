@@ -61,7 +61,11 @@ export function SceneMapControls({
         </div>
       ) : (
         !parent && (
-          <span className="min-w-0 truncate">
+          <span
+            className={
+              "min-w-0 truncate" + (live ? " @max-[23rem]:sr-only" : "")
+            }
+          >
             {live
               ? "Drag to move the map for players"
               : "Drag to pan · Scroll to zoom"}

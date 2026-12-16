@@ -12,7 +12,7 @@ export function renderVisualCue(container, cue, reducedMotion, receipt) {
 // Each slot has its own sequence, start, clear and paint receipt. Consume a
 // sequence even when the picture cannot be painted, so a stale poll after
 // a disconnect or redraw cannot bring back the old effect.
-function createVisualSlot(window, container, pictureReady, weather) {
+function createVisualSlot(window, container, pictureReady, weather, observer) {
   const { performance, document } = window;
   let seq = 0,
     active;
@@ -51,7 +51,12 @@ function createVisualSlot(window, container, pictureReady, weather) {
       return;
     // The host abandons a weather start if it cannot be confirmed in
     // five seconds. A delayed first packet must not flash a missed start.
-    const run = { endMs: sustained ? startMs + 5000 : endMs, schedule };
+    // A monitor can join weather already confirmed by the TV. Only the
+    // receiver is subject to the five-second first-paint requirement.
+    const run = {
+      endMs: sustained ? (observer ? Infinity : startMs + 5000) : endMs,
+      schedule,
+    };
     active = run;
     const now = () => performance.now() + run.offset;
     const expired = () =>
@@ -61,6 +66,7 @@ function createVisualSlot(window, container, pictureReady, weather) {
       if (expired()) return clear();
       run.remove = mount(container, undefined, {
         weather,
+        elapsed: () => Math.max(0, now() - startMs),
         current: () => active === run && !expired(),
         drawn,
       });
@@ -147,7 +153,7 @@ function weatherSnapshot(state) {
   return layers;
 }
 
-function createWeatherSlots(window, container, pictureReady) {
+function createWeatherSlots(window, container, pictureReady, observer) {
   const slots = new Map();
   let seq = 0,
     legacy = false;
@@ -177,7 +183,7 @@ function createWeatherSlots(window, container, pictureReady) {
         if (layer.seq > seq)
           slots.set(
             layer.seq,
-            createVisualSlot(window, container, pictureReady, true),
+            createVisualSlot(window, container, pictureReady, true, observer),
           );
         slots.get(layer.seq)?.receive(layer, hostNow, offset, confirmed);
       }
@@ -199,12 +205,17 @@ function createWeatherSlots(window, container, pictureReady) {
   };
 }
 
-export function createVisualCues(window, container, pictureReady) {
+export function createVisualCues(
+  window,
+  container,
+  pictureReady,
+  observer = false,
+) {
   // Some older TV WebViews can paint the base image but cannot place
   // canvas-relative effects. Keep those TVs eligible for ordinary Shows.
   const supported = window.CSS?.supports?.("width", "1cqmin") === true;
   const timed = createVisualSlot(window, container, pictureReady, false);
-  const weather = createWeatherSlots(window, container, pictureReady);
+  const weather = createWeatherSlots(window, container, pictureReady, observer);
   let offset = -Infinity,
     recentBest = -Infinity,
     windowStart,
@@ -232,6 +243,7 @@ export function createVisualCues(window, container, pictureReady) {
 
   return {
     clear,
+    clearForeground: timed.clear,
     reset() {
       timed.reset();
       weather.reset();

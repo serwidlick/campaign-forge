@@ -23,6 +23,7 @@
 //! POST /api/gm/call {command, args}     a GM's device: run any storage command
 //! GET  /api/gm/assets/{*path}           a GM's device: any asset
 //! POST /api/gm/preview-asset            a GM's device: an asset as seen by a player
+//! POST /api/gm/screen-asset             a GM's device: one current display resource
 //! POST /api/gm/upload/{kind}?id&name    a GM's device: import a file's bytes
 //! ```
 //!
@@ -1811,6 +1812,9 @@ async fn gm_call(
     who.require_gm()?;
     if req.command == "table_screen" {
         return screen::remote(s, &headers, who, req.args).await;
+    }
+    if req.command == "table_watch_screen" {
+        return screen::remote_watch(s, &headers, who, req.args).await;
     }
     if req.command == "scene_command" {
         return screen::remote_library(s, &headers, who, req.args).await;

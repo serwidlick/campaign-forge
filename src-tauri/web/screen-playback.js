@@ -168,16 +168,18 @@ function output(player, context) {
   };
 }
 
-function createChannel(window, program, track, load, context, fail) {
+function createChannel(window, program, track, load, context, fail, openLocal) {
   const video = track.kind === "video";
   const playbackId = program.id;
   const trackId = track.id;
-  const stream = openStream(
-    window,
-    track,
-    (index, signal) => load({ playbackId, trackId, index }, signal),
-    fail,
-  );
+  const stream = openLocal
+    ? openLocal(track, fail)
+    : openStream(
+        window,
+        track,
+        (index, signal) => load({ playbackId, trackId, index }, signal),
+        fail,
+      );
   const { player } = stream;
   let mixer;
   try {
@@ -356,11 +358,25 @@ function mixStatus(statuses, program, priming) {
   return "finished";
 }
 
-export function createPlayback(window, post) {
+export function fitViewport(window, width, height) {
+  const scale = Math.min(
+    window.innerWidth / width,
+    window.innerHeight / height,
+  );
+  return {
+    width: width * scale,
+    height: height * scale,
+    left: (window.innerWidth - width * scale) / 2,
+    top: (window.innerHeight - height * scale) / 2,
+  };
+}
+export function createPlayback(window, post, observer) {
   const { document, performance, MediaSource, URL } = window;
   const now = () => performance.now();
   const film = document.getElementById("film");
-  const enable = document.getElementById("allowMedia");
+  const enable = observer
+    ? { hidden: true }
+    : document.getElementById("allowMedia");
   const supported = (type) =>
     !!(URL?.createObjectURL && MediaSource?.isTypeSupported?.(type));
   const audio = supported('audio/mp4; codecs="mp4a.40.2"');
@@ -379,15 +395,21 @@ export function createPlayback(window, post) {
     expiryTimer,
     deadline = 0;
 
-  const queue = fragmentQueue(window, post, (remote, sent, received) => {
-    const roundTrip = received - sent;
-    if (roundTrip <= bestRoundTrip || received - measuredAt > 30000) {
-      bestRoundTrip = roundTrip;
-      measuredAt = received;
-      clock = remote - (received + sent) / 2;
-    }
-  });
-  const hostNow = () => now() + clock;
+  const queue = fragmentQueue(
+    window,
+    post,
+    observer
+      ? undefined
+      : (remote, sent, received) => {
+          const roundTrip = received - sent;
+          if (roundTrip <= bestRoundTrip || received - measuredAt > 30000) {
+            bestRoundTrip = roundTrip;
+            measuredAt = received;
+            clock = remote - (received + sent) / 2;
+          }
+        },
+  );
+  const hostNow = () => observer?.now?.() ?? now() + clock;
 
   // Freeze the visible stack under the old picture's lease. A layer that
   // ended blank must stay blank. Audio can still crossfade independently.
@@ -421,16 +443,12 @@ export function createPlayback(window, post) {
   }
   function positionVideo() {
     if (!visible || !canvas) return;
-    const [width, height] = canvas;
-    const scale = Math.min(
-      window.innerWidth / width,
-      window.innerHeight / height,
-    );
+    const { width, height, left, top } = fitViewport(window, ...canvas);
     Object.assign(film.style, {
-      width: width * scale + "px",
-      height: height * scale + "px",
-      left: (window.innerWidth - width * scale) / 2 + "px",
-      top: (window.innerHeight - height * scale) / 2 + "px",
+      width: width + "px",
+      height: height + "px",
+      left: left + "px",
+      top: top + "px",
     });
   }
   function showVideo(deck) {
@@ -524,8 +542,8 @@ export function createPlayback(window, post) {
         )
           continue;
         if (
-          !track.times?.length ||
-          !supported(track.mime) ||
+          (!observer?.openLocal &&
+            (!track.times?.length || !supported(track.mime))) ||
           !(track.durationMs > 0)
         )
           throw new Error("Unsupported playback track");
@@ -539,6 +557,7 @@ export function createPlayback(window, post) {
             (body, signal) => queue(key, body, signal),
             context,
             () => close(deck, "failed"),
+            observer?.openLocal,
           ),
         );
       }
@@ -607,12 +626,14 @@ export function createPlayback(window, post) {
     update(current, !current?.painted, progress);
     update(pending, true, 0);
     const blocked = [pending, current].some((d) => d?.status === "blocked");
-    if (blocked) needsGesture = true;
+    if (observer) observer.onVideo?.(current?.status);
+    else if (blocked) needsGesture = true;
     if (needsGesture && enable.hidden) {
       enable.hidden = false;
       enable.focus();
     } else if (!needsGesture) enable.hidden = true;
-    tickTimer = window.setTimeout(tick, 40);
+    // Observer callbacks can synchronously tear down an unusable decoder.
+    if (current || pending || tail) tickTimer = window.setTimeout(tick, 40);
   }
 
   // Pairing is a direct gesture in both entry points. Some TVs require
@@ -630,7 +651,7 @@ export function createPlayback(window, post) {
     for (const deck of [pending, current])
       for (const channel of deck?.channels.values() ?? []) channel.unlock();
   }
-  enable.addEventListener("click", unlock);
+  if (!observer) enable.addEventListener("click", unlock);
   function reset() {
     interrupt();
     awaitingPicture = false;
@@ -670,7 +691,7 @@ export function createPlayback(window, post) {
     reset,
     dispose() {
       reset();
-      enable.removeEventListener("click", unlock);
+      if (!observer) enable.removeEventListener("click", unlock);
     },
     report() {
       if (!available) return undefined;
@@ -690,6 +711,16 @@ export function createPlayback(window, post) {
     sync(data, credential, until) {
       if (data.state === "pointer") return;
       let state = data.playback;
+      if (observer) {
+        // A display-only mount cannot open a speaker, tail or future program.
+        const program = state?.current;
+        const tracks = program?.tracks?.filter(
+          (t) => t.kind === "video" && t.video,
+        );
+        state = tracks?.length
+          ? { nowMs: state.nowMs, current: { ...program, tracks } }
+          : undefined;
+      }
       if (document.hidden) {
         const continuing =
           awaitingPicture &&
@@ -777,7 +808,11 @@ export function createPlayback(window, post) {
       pending = receive(pending, state.pending);
       if (current?.painted) showVideo(current);
       else if (!held || current?.ended) hideVideo();
-      expiryTimer = window.setTimeout(interrupt, Math.max(0, deadline - now()));
+      if (Number.isFinite(deadline))
+        expiryTimer = window.setTimeout(
+          interrupt,
+          Math.max(0, deadline - now()),
+        );
       tick();
     },
     async beforePaint(signal) {

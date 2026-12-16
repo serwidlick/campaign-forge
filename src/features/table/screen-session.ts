@@ -29,6 +29,7 @@ export type Command = Exclude<
       | "status"
       | "cancelShow"
       | "pointer"
+      | "beginTool"
       | "playback"
       | "stopAudio"
       | "triggerVisual"
@@ -37,18 +38,25 @@ export type Command = Exclude<
 >;
 
 export type LiveTool =
-  { kind: "ink" | "ping" } | { kind: "timer"; until: number };
+  { kind: "pointer" | "ink" | "ping" } | { kind: "timer"; until: number };
+
+export type ToolSource = "edit" | "monitor";
 
 interface ScreenState extends ScreenSnapshot {
   toolColor: string;
+  activeTool?: {
+    source: ToolSource;
+    tool: LiveTool;
+    ready: boolean;
+    seconds?: number;
+  };
+  toolError?: { source: ToolSource; message: string };
   liveEdit: {
     /** A map in Now playing owns its destination independently of Scenes. */
     destination?: number;
     origin: Scene;
     confirmed: Scene;
     proof: string;
-    pointer: boolean;
-    tool?: LiveTool;
   } | null;
   preview: Preview | null;
   busy: Command["action"] | "select" | "preserve" | null;

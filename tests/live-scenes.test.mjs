@@ -610,7 +610,7 @@ test("pointer is opt-in for the current live edit and uses the latest group proo
   assert.equal(samples().at(-1).point, null);
   const count = samples().length;
   await open();
-  assert.equal(controller.state.getState().liveEdit.pointer, false);
+  assert.equal(controller.state.getState().activeTool, undefined);
   controller.point([1, 0]);
   assert.equal(samples().length, count);
   assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
@@ -658,11 +658,11 @@ test("one live colour applies to the stationary pointer, pings and ink while tim
   assert.equal("color" in samples().at(-1), false);
   paint();
   await sending;
-  assert.equal(controller.state.getState().liveEdit.tool, timer);
+  assert.equal(controller.state.getState().activeTool?.tool, timer);
   assert.equal(controller.state.getState().toolColor, "#09B3ee");
   controller.stopLive();
   await open();
-  assert.equal(controller.state.getState().liveEdit.tool, undefined);
+  assert.equal(controller.state.getState().activeTool?.tool, undefined);
   assert.equal(controller.state.getState().toolColor, "#09B3ee");
 });
 

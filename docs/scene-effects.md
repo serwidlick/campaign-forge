@@ -7,14 +7,14 @@ A **cue** is a saved instruction with a GM name, timing, colour and optional sou
 1. Add a stable ID under `families.weather` in [visual-presets.json](../src-tauri/visual-presets.json). Give it a label and minimum scene version. Set `flash` to `true` only if the renderer supports an optional screen flash. Set `color` if the usual amber would look wrong, as it does for water. A colour the GM has chosen is kept. The editor lists families and presets in file order. Add an icon in [VisualCueIcon.tsx](../src/features/scenes/VisualCueIcon.tsx). TypeScript checks coverage.
 2. Decide which displays understand the effect. A new public effect needs a new negotiated capability before release. An older display that supports layered weather may still lack the new drawing code. Update [editor support](../src-tauri/src/storage/scenes.rs), [GM version checks](../src/features/scenes/visual-presets.ts), [screen checks](../src/features/table/screen-visuals.ts), [host support](../src-tauri/src/table/server/screen/visual.rs) and the [receiver report](../src-tauri/web/screen-cues.js) together. Keep existing versions for presets that reuse an existing public representation.
 3. Add the ID and drawing function to `weatherDrawings` in [screen-weather.js](../src-tauri/web/screen-weather.js). Follow `visualMist` for an animated layer. The [renderer](../src-tauri/web/screen-effects.js) updates an active layer in place when its strength changes. The [public weather types](../src-tauri/web/screen-cues.d.ts) derive the IDs from the catalogue.
-4. Draw the static appearance first. Return any hooks the effect needs. The shared renderer mounts the layer, respects reduced motion and cancels its animations on removal. The receiver handles start times, expiry, replacement and paint receipts. Both the TV and **Try here** use this renderer.
+4. Draw the static appearance first. Return any hooks the effect needs. The shared renderer mounts the layer, respects reduced motion and cancels its animations on removal. The TV, Now playing, private previews and **Try here** use the same drawing functions. Only the TV sends paint receipts.
 
-| Hook                   | When to use it                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `setStrength(percent)` | Update the existing nodes on first draw and slider changes. Keep the animation running.                                 |
-| `measure()`            | Read layout after mounting, for example to fit a title.                                                                 |
-| `animate()`            | Start optional motion on the layer or its descendants. Keep any flash inside this hook so reduced motion suppresses it. |
-| `dispose()`            | Release anything that outlives the layer, such as a WebGL context or a frame callback.                                  |
+| Hook                   | When to use it                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `setStrength(percent)` | Update the existing nodes on first draw and slider changes. Keep the animation running.                                       |
+| `measure()`            | Read layout after mounting, for example to fit a title.                                                                       |
+| `animate(elapsed)`     | Start motion at the elapsed time in milliseconds when joining an effect. Keep flashes here so reduced motion suppresses them. |
+| `dispose()`            | Release anything that outlives the layer, such as a WebGL context or a frame callback.                                        |
 
 ## Change the water effects
 
