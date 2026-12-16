@@ -223,6 +223,97 @@ fn rich_visuals_require_editor_support_and_only_keep_current_preset_fields() {
 }
 
 #[test]
+fn weather_strength_and_thunder_need_v7_and_round_trip_without_private_fields_on_screen() {
+    let (_dir, state, _) = setup();
+    let edit = |mut input: Value| {
+        input["sceneVersion"] = json!(7);
+        input["audioGroups"] = json!(true);
+        input["visualCuesV1"] = json!(true);
+        input["visualCuesV2"] = json!(true);
+        input["visualCuesV3"] = json!(true);
+        command(&state, input)
+    };
+    let save = |scene: &Value| edit(json!({"action":"save","scene":scene}));
+    let mut scene = draft();
+    scene["version"] = json!(6);
+    let cue = |kind: &str| {
+        json!({
+            "id":Uuid::new_v4().to_string(), "name":"Private label", "color":"#123456",
+            "kind":kind, "durationMs":4000
+        })
+    };
+    scene["visualCues"] = json!([cue("rain"), cue("mist")]);
+    let original = save(&scene).unwrap();
+    assert_eq!(original["version"], 6);
+    assert!(original["visualCues"][0].get("strength").is_none());
+    scene = original;
+    scene["visualCues"][0]["strength"] = json!(1);
+    assert!(save(&scene).is_err());
+    scene["visualCues"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("strength");
+    scene["visualCues"]
+        .as_array_mut()
+        .unwrap()
+        .push(cue("thunder"));
+    assert!(save(&scene).is_err());
+    scene["visualCues"][0]["strength"] = json!(1);
+    scene["visualCues"][1]["strength"] = json!(100);
+    scene["visualCues"][2]["strength"] = json!(73);
+    scene["visualCues"][2]["flash"] = json!(false);
+    scene["visualCues"][2]["trackId"] = json!(Uuid::new_v4().to_string());
+    scene["version"] = json!(7);
+    for strength in [json!(0), json!(101), json!(50.1), json!(-1)] {
+        let mut bad = scene.clone();
+        bad["visualCues"][0]["strength"] = strength;
+        assert!(save(&bad).is_err());
+    }
+    let mut bad = scene.clone();
+    bad["visualCues"][0]["flash"] = json!(true);
+    assert!(save(&bad).is_err());
+    bad["visualCues"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("flash");
+    bad["visualCues"][0]["kind"] = json!("edge");
+    bad["visualCues"][0]["icon"] = json!("bell");
+    assert!(save(&bad).is_err());
+    assert!(rich(&state, json!({"action":"save","scene":scene})).is_err());
+    let saved = save(&scene).unwrap();
+    let old = rich(&state, json!({"action":"list"})).unwrap();
+    assert_eq!(old["visualCuesV3"], false);
+    assert_eq!(old["scenes"], json!([]));
+    let latest = edit(json!({"action":"list"})).unwrap();
+    assert_eq!(latest["visualCuesV3"], true);
+    assert_eq!(latest["scenes"][0], saved);
+    let layout: Scene = serde_json::from_value(saved.clone()).unwrap();
+    let effect = project_visual_verified(&state, &layout, &layout.visual_cues[2], None).unwrap();
+    assert_eq!(
+        effect,
+        json!({"kind":"thunder","color":"#123456","durationMs":4000,"strength":73,"flash":false})
+    );
+    let mut changed = saved;
+    let rain = &mut changed["visualCues"][0];
+    rain["kind"] = json!("edge");
+    rain["icon"] = json!("star");
+    rain.as_object_mut().unwrap().remove("strength");
+    // Enabling the default flash again removes the explicit opt-out.
+    changed["visualCues"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("flash");
+    save(&changed).unwrap();
+    let listed = edit(json!({"action":"list"})).unwrap();
+    assert!(listed["scenes"][0]["visualCues"][2].get("flash").is_none());
+    assert!(
+        listed["scenes"][0]["visualCues"][0]
+            .get("strength")
+            .is_none()
+    );
+}
+
+#[test]
 fn picture_cards_recheck_active_and_recoverable_references_and_revoke_without_hiding_the_scene() {
     let (_dir, state, _) = setup();
     let image = approve(&state, &import(&state, &picture(52)), true).unwrap();

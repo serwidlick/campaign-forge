@@ -978,13 +978,13 @@ pub(super) async fn remote<R: tauri::Runtime>(
     let owner = Controller::remote(&s, headers, who)?;
     let input: Command = serde_json::from_value(args["input"].clone())
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid screen command.".into()))?;
-    let legacy = input.editor.version() < 6;
+    let version = input.editor.version();
     let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    if legacy {
+    if version < 7 {
         for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
-            summary.visual.retain_legacy_buttons();
+            summary.visual.retain_legacy_buttons(version);
         }
     }
     Ok(Json(json!(status)))

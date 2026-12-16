@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Music2, Plus, Search } from "lucide-react";
+import { Film, FolderOpen, Music2, Plus, Repeat, Search } from "lucide-react";
 import {
   useLayoutEffect,
   useMemo,
@@ -11,15 +11,18 @@ import { Button } from "@/components/Button";
 import {
   availableTakes,
   canPrepareClip,
+  clock,
   cutLabel,
   newTrack,
   replaceTake,
   type Take,
 } from "./media-model";
-import { newAudioTrack } from "./audio/groups";
+import { ambienceGroup, newAudioTrack } from "./audio/groups";
 import type { AudioTrackTarget } from "./audio/track-order";
 import type { RenderMedia } from "./MediaLibrary";
 import {
+  clipById,
+  maxTracks,
   searchByName,
   type AudioGroup,
   type Library,
@@ -30,11 +33,15 @@ import { choice, field } from "./scene-style";
 
 const takeKey = (take: Take) => take.clip.id + ":" + take.cut.id;
 
-function useRecordings({ clips }: Library, video: boolean) {
+function useRecordings({ clips, builtInSounds }: Library, video: boolean) {
   const [query, setQuery] = useState("");
   return useMemo(() => {
     const matches = searchByName(clips ?? [], query);
     const takes = availableTakes({ clips: matches }, video);
+    const hasSounds = !video && !!builtInSounds?.length;
+    const sounds = hasSounds
+      ? availableTakes({ clips: searchByName(builtInSounds, query) }, false)
+      : [];
     // Private originals can be found by name, but only Media can enable them.
     const ready = new Set(takes.map(({ clip }) => clip.id));
     const originals = query.trim()
@@ -45,64 +52,110 @@ function useRecordings({ clips }: Library, video: boolean) {
     const first = query.trim()
       ? (takes[0]?.clip.id ?? originals[0]?.id)
       : undefined;
-    return { takes, originals, first, video, query, setQuery };
-  }, [clips, query, video]);
+    return {
+      takes,
+      sounds,
+      hasSounds,
+      originals,
+      first,
+      video,
+      query,
+      setQuery,
+    };
+  }, [clips, builtInSounds, query, video]);
 }
 
 function RecordingList({
-  recordings: { takes, originals, query, video },
+  recordings: { takes, sounds, hasSounds, originals, query, video },
   choose,
   media,
   replace,
   adding,
+  soundHint,
+  recordingHint,
   disabled,
 }: {
   recordings: ReturnType<typeof useRecordings>;
-  choose: (take: Take) => void;
+  choose: (take: Take, builtIn: boolean) => void;
   media: (id: string) => void;
   replace?: SceneTrack;
   // In the mix sidebar a recording is added straight away, or dragged into place.
   adding?: boolean;
+  soundHint?: string;
+  recordingHint?: string;
   disabled?: boolean;
 }) {
+  function row(take: Take, builtIn: boolean) {
+    const label = builtIn
+      ? "Loop · " + clock(take.clip.durationMs)
+      : (!video && take.cut.video ? "Video sound · " : "") +
+        cutLabel(take.cut, take.clip.durationMs);
+    const action = adding ? "Add " + take.clip.name : take.clip.name;
+    const Icon = builtIn ? Repeat : take.cut.video ? Film : Music2;
+    return (
+      <button
+        key={takeKey(take)}
+        type="button"
+        data-drag-source={adding ? takeKey(take) : undefined}
+        className="group flex w-full min-w-0 items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 enabled:hover:bg-ink-800 disabled:opacity-50 data-drag-source:select-none"
+        disabled={disabled}
+        aria-label={adding ? action + " · " + label : undefined}
+        title={
+          action + " · " + label + (adding ? " · Click or drag to add" : "")
+        }
+        onClick={() => choose(take, builtIn)}
+      >
+        <Icon
+          size={16}
+          className="shrink-0 text-ink-300 group-hover:text-ember-300"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{take.clip.name}</span>
+          {!builtIn && (
+            <span className="block text-xs text-ink-300">{label}</span>
+          )}
+        </span>
+        {builtIn && (
+          <span className="text-xs tabular-nums text-ink-300">
+            {clock(take.clip.durationMs)}
+          </span>
+        )}
+        {adding && <Plus size={15} className="shrink-0 text-ember-300" />}
+        {replace?.cutId === take.cut.id && (
+          <span className="text-xs text-ember-300">Current</span>
+        )}
+      </button>
+    );
+  }
   return (
     <>
-      {takes.map((take) => {
-        const label =
-          (!video && take.cut.video ? "Video sound · " : "") +
-          cutLabel(take.cut, take.clip.durationMs);
-        const action = adding ? "Add " + take.clip.name : take.clip.name;
-        const Icon = take.cut.video ? Film : Music2;
-        return (
-          <button
-            key={takeKey(take)}
-            type="button"
-            data-drag-source={adding ? takeKey(take) : undefined}
-            className="group flex w-full min-w-0 items-center gap-2 border-b border-ink-800 px-3 py-2 text-left last:border-0 enabled:hover:bg-ink-800 disabled:opacity-50 data-drag-source:select-none"
-            disabled={disabled}
-            aria-label={adding ? action + " · " + label : undefined}
-            title={
-              action + " · " + label + (adding ? " · Click or drag to add" : "")
-            }
-            onClick={() => choose(take)}
-          >
-            <Icon
-              size={16}
-              className="shrink-0 text-ink-300 group-hover:text-ember-300"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">
-                {take.clip.name}
-              </span>
-              <span className="block text-xs text-ink-300">{label}</span>
-            </span>
-            {adding && <Plus size={15} className="shrink-0 text-ember-300" />}
-            {replace?.cutId === take.cut.id && (
-              <span className="text-xs text-ember-300">Current</span>
-            )}
-          </button>
-        );
-      })}
+      {!!sounds.length && (
+        <section
+          aria-label="Built-in sounds"
+          className="border-b border-ink-700"
+        >
+          <h3 className="px-3 pt-2 font-semibold text-ink-100">
+            Built-in sounds
+          </h3>
+          {soundHint && (
+            <p className="truncate px-3 text-xs text-ink-300" title={soundHint}>
+              {soundHint}
+            </p>
+          )}
+          {sounds.map((take) => row(take, true))}
+        </section>
+      )}
+      {hasSounds && !!takes.length && (
+        <div className="px-3 pt-2">
+          <h3 className="font-semibold text-ink-100">Campaign recordings</h3>
+          {recordingHint && (
+            <p className="truncate text-xs text-ink-300" title={recordingHint}>
+              {recordingHint}
+            </p>
+          )}
+        </div>
+      )}
+      {takes.map((take) => row(take, false))}
       {!!originals.length && (
         <div className="bg-ink-950">
           <p className="px-3 pt-2 text-xs text-ink-300">
@@ -126,7 +179,7 @@ function RecordingList({
           ))}
         </div>
       )}
-      {!takes.length && !originals.length && (
+      {!sounds.length && !takes.length && !originals.length && (
         <div className="p-4 text-center text-xs text-ink-300">
           {query.trim()
             ? "No matches"
@@ -153,7 +206,7 @@ export function AvailableTracks({
   library: Library;
   playlist: boolean;
   groups: AudioGroup[];
-  // Where a clicked recording goes: the bottom group, if there are groups.
+  // Clicked campaign recordings go into the bottom group.
   target?: AudioGroup;
   disabled: boolean;
   full: boolean;
@@ -165,6 +218,14 @@ export function AvailableTracks({
   media: (initialClip?: string) => void;
 }) {
   const recordings = useRecordings(library, false);
+  const ambience = ambienceGroup(groups);
+  const soundHint = ambience
+    ? "Loops in " + ambience.name
+    : groups.length >= maxTracks
+      ? "Drag into an existing group"
+      : groups.length
+        ? "Creates a looping Ambience group"
+        : "Loops on Show";
   const hint = target
     ? "Adds to " + target.name
     : playlist
@@ -176,7 +237,9 @@ export function AvailableTracks({
   useLayoutEffect(() => {
     actions.current = { choose, media, target };
     dropRef.current = (dropped, place) => {
-      const take = recordings.takes.find((t) => takeKey(t) === dropped);
+      const take = [...recordings.sounds, ...recordings.takes].find(
+        (t) => takeKey(t) === dropped,
+      );
       const group = groups.find((g) => g.id === place.groupId);
       if (take) choose(newAudioTrack(take, group), place);
     };
@@ -186,14 +249,18 @@ export function AvailableTracks({
       <RecordingList
         recordings={recordings}
         adding
+        soundHint={full ? undefined : soundHint}
+        recordingHint={full ? undefined : hint}
         disabled={full}
         media={(id) => actions.current.media(id)}
-        choose={(take) =>
-          actions.current.choose(newAudioTrack(take, actions.current.target))
-        }
+        choose={(take, builtIn) => {
+          const { choose, target } = actions.current;
+          if (builtIn) choose(newTrack(take, "ambience"));
+          else choose(newAudioTrack(take, target), { groupId: target?.id });
+        }}
       />
     ),
-    [recordings, full],
+    [recordings, full, soundHint, hint],
   );
   return (
     <section
@@ -224,9 +291,11 @@ export function AvailableTracks({
             Track limit reached. Remove a track or video to add another.
           </p>
         ) : (
-          <p className="truncate text-ink-300" title={hint}>
-            {hint}
-          </p>
+          !recordings.hasSounds && (
+            <p className="truncate text-ink-300" title={hint}>
+              {hint}
+            </p>
+          )
         )}
       </fieldset>
       <fieldset
@@ -313,7 +382,7 @@ export function TrackPicker({
             setLibraryView({
               initialClip: recordings.query.trim()
                 ? recordings.first
-                : replace?.clipId,
+                : clipById(library.clips, replace?.clipId)?.id,
             })
           }
         >

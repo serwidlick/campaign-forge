@@ -5,7 +5,14 @@ import { loadModule } from "./load-module.mjs";
 const [
   { createScreenController },
   { presentationChoices, stillPlaying },
-  { visualBlock, visualIssue, visualSound, sampleHostClock },
+  {
+    activeWeather,
+    layeredWeather,
+    visualBlock,
+    visualIssue,
+    visualSound,
+    sampleHostClock,
+  },
 ] = await loadModule([
   "/src/features/table/screen-controller.ts",
   "/src/features/table/now-playing-screens.ts",
@@ -121,7 +128,7 @@ test("sustained weather is silent, separately ordered, and clears only the selec
     sent[0].visualTargets.map(({ seq }) => seq),
     [7, 7],
   );
-  await assert.rejects(keep(screens, "bell"), /Only rain and mist/);
+  await assert.rejects(keep(screens, "bell"), /Only rain, mist and thunder/);
   await assert.rejects(
     keep([screens[0], { ...screens[1], weatherSeq: undefined }]),
     /Screen 2/,
@@ -145,6 +152,146 @@ test("sustained weather is silent, separately ordered, and clears only the selec
   );
   assert.equal(sent[2].weather, undefined);
   assert.equal(sent[2].visualTargets[0].seq, 3);
+});
+
+function weatherSeat(target) {
+  const screen = seat(target);
+  return {
+    ...screen,
+    visualCuesV2: true,
+    weatherSeq: 27,
+    weatherCues: [
+      { id: "rain", requestId: "start-rain", painted: true },
+      { id: "fog", requestId: "start-fog", painted: true, remainingMs: 3000 },
+    ],
+    visualCues: [
+      ...screen.visualCues,
+      { ...bell, id: "rain", kind: "rain", trackId: undefined },
+      { ...bell, id: "fog", kind: "mist", trackId: undefined, strength: 80 },
+      { ...bell, id: "storm", kind: "thunder", speaker: target === 1 },
+    ],
+  };
+}
+
+test("layered weather can stop one cue or the whole stack without touching the foreground", async () => {
+  const screens = [weatherSeat(1), weatherSeat(2)];
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const stop = (group, stopCueId) =>
+    controller.visual(
+      "table",
+      group,
+      "stop",
+      stopCueId ? { stopCueId } : undefined,
+      "weather",
+    );
+  const second = screens[1];
+  await stop([{ ...second, visualSeq: 1 }], "fog");
+  assert.equal(sent[0].action, "clearVisual");
+  assert.equal(sent[0].weather, true);
+  assert.equal(sent[0].cueId, "fog");
+  assert.deepEqual(sent[0].visualTargets, [
+    { target: 2, revision: 11, pairingRevision: 6, seq: 27 },
+  ]);
+  await stop(screens);
+  assert.equal(sent[1].action, "clearVisual");
+  assert.equal(sent[1].weather, true);
+  assert.ok(!("cueId" in sent[1]));
+  assert.deepEqual(
+    sent[1].visualTargets.map((t) => t.target),
+    [1, 2],
+  );
+  await assert.rejects(stop(screens, "storm"), /changed/);
+  await assert.rejects(stop([{ ...second, weatherSeq: 26 }], "fog"), /changed/);
+  await assert.rejects(
+    stop([{ ...second, weatherCues: undefined }], "fog"),
+    /layered weather/,
+  );
+  assert.equal(sent.length, 2);
+});
+
+test("timed thunder respects linked speakers and Keep on always remains silent", async () => {
+  const screens = [weatherSeat(1), weatherSeat(2)];
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const timed = { cueId: "storm", weatherTimed: true };
+  await controller.visual("table", screens, "storm-1", timed, "weather");
+  assert.equal(sent[0].weatherTimed, true);
+  assert.equal(sent[0].weather, true);
+  assert.ok(!sent[0].visualOnly);
+  assert.equal(sent[0].cueId, "storm");
+  assert.deepEqual(
+    sent[0].visualTargets.map((t) => t.seq),
+    [27, 27],
+  );
+  await assert.rejects(
+    controller.visual("table", [screens[1]], "storm-2", timed, "weather"),
+    /No linked speaker/,
+  );
+  await controller.visual(
+    "table",
+    [screens[1]],
+    "storm-3",
+    { ...timed, visualOnly: true },
+    "weather",
+  );
+  assert.equal(sent[1].visualOnly, true);
+  await controller.visual(
+    "table",
+    [screens[1]],
+    "storm-4",
+    { cueId: "storm" },
+    "weather",
+  );
+  assert.equal(sent[2].visualOnly, true);
+  assert.ok(!sent[2].weatherTimed);
+  assert.equal(sent.length, 3);
+});
+
+test("mixed displays never drop a layer, while a legacy screen can still play ordinary rain", async () => {
+  const modern = weatherSeat(1);
+  const legacy = {
+    ...weatherSeat(2),
+    weatherCues: undefined,
+    weatherCue: modern.weatherCues[0],
+  };
+  const screens = [modern, legacy];
+  assert.equal(layeredWeather([modern]), true);
+  assert.equal(layeredWeather(screens), false);
+  assert.deepEqual(activeWeather(legacy), [legacy.weatherCue]);
+  assert.deepEqual(activeWeather({ ...legacy, weatherCues: [] }), []);
+  for (const id of ["rain", "fog", "storm"]) {
+    assert.match(visualIssue(screens, id), /Screen 2/);
+    assert.match(visualIssue(screens, id, "weather"), /Screen 2/);
+    assert.equal(visualIssue([modern], id, "weather"), undefined);
+  }
+  assert.equal(visualIssue(screens, "bell"), undefined);
+  assert.match(visualIssue([legacy], "fog"), /Screen 2/);
+  assert.match(visualIssue([legacy], "storm"), /Screen 2/);
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const rain = { cueId: "rain" };
+  await assert.rejects(
+    controller.visual("table", screens, "mixed", rain),
+    /Screen 2/,
+  );
+  await controller.visual("table", [legacy], "timed", rain);
+  assert.equal(sent[0].weather, undefined);
+  assert.equal(sent[0].visualTargets[0].seq, 3);
+  await controller.visual("table", [legacy], "held", rain, "weather");
+  assert.equal(sent[1].weather, true);
+  assert.equal(sent[1].visualTargets[0].seq, 27);
+  await assert.rejects(
+    controller.visual(
+      "table",
+      [legacy],
+      "invalid",
+      { ...rain, weatherTimed: true },
+      "weather",
+    ),
+    /layered weather/,
+  );
+  assert.equal(sent.length, 2);
 });
 
 test("a late response from a previous host cannot reset the current visual clock", async () => {

@@ -160,6 +160,8 @@ pub(super) struct Poll {
     pub(super) visual_v2: bool,
     pub(super) weather_seq: Option<u64>,
     pub(super) weather_painted: Option<u64>,
+    /// Present on receivers with independent per-kind weather layers.
+    pub(super) weather_layers: Option<Vec<u64>>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,

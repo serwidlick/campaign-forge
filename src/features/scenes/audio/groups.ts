@@ -82,15 +82,49 @@ export function withPendingGroups(
     : change;
 }
 
+/** Clicked built-in loops use the most recently added Together group.
+ * Dropping into an explicit group always takes precedence. */
+export function ambienceGroup(groups: AudioGroup[]) {
+  return groups.filter((g) => g.mode === "together").at(-1);
+}
+
+function unusedGroupName(groups: AudioGroup[], base: string) {
+  let name = base;
+  for (let index = 2; groups.some((g) => g.name === name); index++) {
+    const suffix = " (" + index + ")";
+    name =
+      Array.from(base)
+        .slice(0, 160 - suffix.length)
+        .join("") + suffix;
+  }
+  return name;
+}
+
 export function addToGroup(
   scene: Scene,
   track: SceneTrack,
-  groupId: string,
+  groupId?: string,
 ): Partial<Scene> {
-  const group = scene.audioGroups?.find((g) => g.id === groupId);
-  if (!group || track.video || (scene.tracks?.length ?? 0) >= maxTracks)
-    return {};
-  return { tracks: [...(scene.tracks ?? []), { ...track, groupId }] };
+  const groups = scene.audioGroups ?? [];
+  const tracks = scene.tracks ?? [];
+  if (!groups.length || track.video || tracks.length >= maxTracks) return {};
+  if (groupId === undefined && track.kind === "ambience") {
+    const target = ambienceGroup(groups);
+    if (!target) {
+      if (groups.length >= maxTracks) return {};
+      const group = newAudioGroup(
+        "together",
+        unusedGroupName(groups, names.together),
+      );
+      return {
+        audioGroups: [...groups, group],
+        tracks: [...tracks, { ...track, groupId: group.id }],
+      };
+    }
+    groupId = target.id;
+  }
+  if (!groups.some((group) => group.id === groupId)) return {};
+  return { tracks: [...tracks, { ...track, groupId }] };
 }
 
 // The saved kind only sets defaults now. A new recording takes the one that
@@ -145,14 +179,7 @@ export function copyAudioGroup(
   )
     return {};
   const id = itemId();
-  let name = group.name;
-  for (let index = 2; groups.some((g) => g.name === name); index++) {
-    const suffix = " (" + index + ")";
-    name =
-      Array.from(group.name)
-        .slice(0, 160 - suffix.length)
-        .join("") + suffix;
-  }
+  const name = unusedGroupName(groups, group.name);
   return {
     audioGroups: [...groups, { ...group, id, name }],
     tracks: [

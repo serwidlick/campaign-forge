@@ -20,7 +20,14 @@ pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
             effect["radius"] = json!(cue.radius);
         }
         "edge" => effect["icon"] = json!(cue.icon),
-        "rain" | "mist" => {}
+        _ if cue.weather() => {
+            if let Some(strength) = cue.strength {
+                effect["strength"] = json!(strength);
+            }
+            if let Some(flash) = cue.flash {
+                effect["flash"] = json!(flash);
+            }
+        }
         _ => return None,
     }
     Some(effect)

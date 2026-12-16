@@ -36,6 +36,8 @@ export function useVisualCues(
   const enabled =
     !broadcasting && !!library.visualCuesV1 && (library.sceneVersion ?? 1) >= 5;
   const rich = !!library.visualCuesV2 && (library.sceneVersion ?? 1) >= 6;
+  const weatherSettings =
+    !!library.visualCuesV3 && (library.sceneVersion ?? 1) >= 7;
   const index = enabled ? cues.findIndex(({ id }) => id === selection?.id) : -1;
   const cue = cues[index];
   if (selection && !cue) select(undefined);
@@ -79,7 +81,11 @@ export function useVisualCues(
     (placing ? (
       <PlaceFocus cue={cue} onPlace={(center) => change({ ...cue, center })} />
     ) : (
-      <VisualCueTrial cue={trial.effect} onFinish={trial.stop} />
+      <VisualCueTrial
+        cue={trial.effect}
+        strength={trial.strength}
+        onFinish={trial.stop}
+      />
     ));
   const inspector = enabled && (
     <div className="mx-3.5 min-w-0 border-t border-ink-800 py-1.5 text-xs">
@@ -162,6 +168,7 @@ export function useVisualCues(
           <VisualCueSettings
             scene={scene}
             rich={rich}
+            weatherSettings={weatherSettings}
             features={details.features}
             problem={details.loading ? undefined : problem}
             sources={sources}

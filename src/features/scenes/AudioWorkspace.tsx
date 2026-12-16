@@ -79,11 +79,7 @@ export function AudioWorkspace(
     showSettings: (on: boolean) => void;
     open: (s: Scene) => void;
     // A place puts the new track at that point in the mix, not at the end.
-    add: (
-      track: SceneTrack,
-      groupId?: string,
-      place?: AudioTrackTarget,
-    ) => void;
+    add: (track: SceneTrack, place?: AudioTrackTarget) => void;
     media: (initialClip?: string) => void;
     editVideo: (id: string) => void;
   },
@@ -419,7 +415,7 @@ export function AudioWorkspace(
             dropRef={dropRecording}
             choose={(t, place) => {
               showSettings(false);
-              add(t, place ? place.groupId : target?.id, place);
+              add(t, place);
             }}
             media={media}
           />

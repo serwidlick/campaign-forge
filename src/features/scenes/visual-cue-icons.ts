@@ -3,6 +3,7 @@ import {
   CircleDot,
   CloudFog,
   CloudRain,
+  CloudLightning,
   Image,
   MapPin,
   Type,
@@ -18,4 +19,5 @@ export const visualCueIcons = {
   highlight: MapPin,
   rain: CloudRain,
   mist: CloudFog,
+  thunder: CloudLightning,
 };

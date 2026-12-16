@@ -24,6 +24,7 @@ pub(in super::super) struct Request {
     accept_by_ms: u64,
     visual_only: bool,
     weather: bool,
+    weather_timed: bool,
 }
 
 // Only IDs within the acceptance window need retaining. A retransmission
@@ -92,6 +93,9 @@ impl Displays {
             );
         }
         let trigger = matches!(cmd.action, Action::TriggerVisual);
+        if request.weather_timed && (!request.weather || !trigger) {
+            return Err(STALE.into());
+        }
         let occurrence = cmd.presentation_id.as_ref().ok_or(STALE)?;
         let mut slots = Vec::with_capacity(request.visual_targets.len());
         let mut shared = None;
@@ -115,6 +119,25 @@ impl Displays {
                 return Err(STALE.into());
             }
             let (first, fingerprint) = shared.get_or_insert((picture, &item.fingerprint));
+            if request.weather {
+                let weather = &s.visual.weather;
+                if cmd.editor.version() < 7 && (weather.multiple() || request.weather_timed) {
+                    return Err("Update this GM app to control layered weather.".into());
+                }
+                if request.weather_timed && !weather.layered {
+                    return Err(format!(
+                        "Update Screen {} for layered weather.",
+                        target.target
+                    ));
+                }
+                if !trigger
+                    && cmd.editor.version() >= 7
+                    && let Some(id) = request.cue_id.as_deref()
+                    && (!weather.layered || !weather.contains(id))
+                {
+                    return Err(STALE.into());
+                }
+            }
             if trigger {
                 if !s.visual.supported || (request.weather && !s.visual.weather.supported) {
                     return Err(format!(
@@ -162,8 +185,8 @@ impl Displays {
         };
         let picture = self.slots[slots[0]].item.clone().ok_or(STALE)?;
         if let Some(cue) = &cue {
-            if request.weather && !matches!(cue.kind.as_str(), "rain" | "mist") {
-                return Err("Only rain or mist can stay on.".into());
+            if request.weather && !cue.weather() {
+                return Err("Choose a rain, mist or thunder cue.".into());
             }
             for &i in &slots {
                 let screen = &self.slots[i];
@@ -194,10 +217,11 @@ impl Displays {
     fn commit_visual(
         &mut self,
         plan: ActionPlan,
-        request: &Request,
+        cmd: &Command,
         owner: Option<&Controller>,
         sound: Option<playback::LinkedSound>,
     ) -> Result<(), String> {
+        let request = &cmd.visual;
         let now = playback::clock();
         if now > request.accept_by_ms {
             return Err("The visual request expired.".into());
@@ -209,12 +233,25 @@ impl Displays {
             // Small coalescing window for a common start on silent displays.
             now + 75
         };
+        let mode = if request.weather_timed {
+            weather::Mode::Timed
+        } else if cmd.editor.version() < 7 {
+            weather::Mode::Legacy
+        } else {
+            weather::Mode::Held
+        };
         for i in plan.slots {
             let s = &mut self.slots[i];
             if request.weather {
-                s.visual
-                    .weather
-                    .change(plan.cue.clone(), at, request.request_id.clone());
+                if let Some(cue) = &plan.cue {
+                    s.visual
+                        .weather
+                        .start(cue.clone(), at, request.request_id.clone(), mode);
+                } else {
+                    s.visual
+                        .weather
+                        .stop(request.cue_id.as_deref(), request.request_id.clone());
+                }
             } else if let Some(cue) = &plan.cue {
                 s.visual.start(
                     cue.clone(),
@@ -252,7 +289,10 @@ impl ScreenHub {
                     return Ok(None);
                 };
                 let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
-                    Some(id) if !cmd.visual.visual_only && !cmd.visual.weather => {
+                    Some(id)
+                        if !cmd.visual.visual_only
+                            && (!cmd.visual.weather || cmd.visual.weather_timed) =>
+                    {
                         Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
                     }
                     _ => None,
@@ -302,7 +342,7 @@ impl ScreenHub {
                     }
                     plan.projected = projected;
                 }
-                displays.commit_visual(plan, &cmd.visual, owner, sound)?;
+                displays.commit_visual(plan, cmd, owner, sound)?;
             }
             Ok(displays.status(&self.epoch, target))
         })

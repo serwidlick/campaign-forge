@@ -9,7 +9,8 @@ export type PublicVisualEffect = Pick<VisualCue, "color" | "durationMs"> &
         placement: "left" | "middle" | "right";
       }
     | { kind: "focus"; center: [number, number]; radius: number }
-    | { kind: "rain" | "mist" }
+    | { kind: "rain" | "mist"; strength?: number }
+    | { kind: "thunder"; strength?: number; flash?: boolean }
     | { kind: "title"; text: string; placement: "top" | "middle" | "bottom" }
     | { kind: "edge"; icon: "bell" | "alert" | "star" }
   );
@@ -19,4 +20,4 @@ export function renderVisualCue(
   container: HTMLElement,
   cue: VisualCue | PublicVisualEffect,
   reducedMotion?: boolean,
-): () => void;
+): (() => void) & { setStrength?(strength: number): void };

@@ -81,6 +81,8 @@ pub(super) struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     weather_cue: Option<ActiveSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    weather_cues: Option<Vec<ActiveSummary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     weather_result: Option<ResultSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     visual_cues: Vec<CueSummary>,
@@ -92,19 +94,34 @@ pub(super) struct Summary {
     visual_busy: bool,
 }
 
-fn needs_enhanced(cue: &VisualCue) -> bool {
-    !matches!(cue.kind.as_str(), "title" | "focus" | "edge")
-}
-
 impl Summary {
     // Previous GM clients look up icons by preset name. Never send an
     // unknown button to one, even in the status of a different screen.
-    pub(super) fn retain_legacy_buttons(&mut self) {
-        self.visual_cues.retain(|c| !needs_enhanced(&c.cue));
+    pub(super) fn retain_legacy_buttons(&mut self, version: u32) {
+        self.visual_cues
+            .retain(|c| c.cue.version() <= version.max(5));
+        // A single Stop button must never accidentally clear several layers.
+        if self
+            .weather_cues
+            .take()
+            .is_some_and(|layers| layers.len() > 1)
+        {
+            self.weather_seq = None;
+            self.weather_cue = None;
+            self.weather_result = None;
+        }
     }
 }
 
 impl State {
+    fn supports(&self, cue: &VisualCue) -> bool {
+        match cue.version() {
+            5 => self.supported,
+            6 => self.enhanced,
+            _ => self.weather.layered,
+        }
+    }
+
     pub(super) fn check(&self) -> VisualCheck {
         VisualCheck {
             seq: self.seq,
@@ -195,7 +212,7 @@ impl State {
         let now = playback::clock();
         let mut packet = json!({"seq":self.seq,"nowMs":now});
         if self.weather.supported {
-            packet["weather"] = self.weather.wire();
+            packet["weather"] = self.weather.wire(now);
         }
         if let Some(active) = &self.active
             && now < active.end
@@ -263,7 +280,7 @@ impl Session {
     }
 
     fn unavailable_visual(&self, cue: &VisualCue) -> Option<&'static str> {
-        if needs_enhanced(cue) && !self.visual.enhanced {
+        if !self.visual.supports(cue) {
             return Some("Update this display for this effect.");
         }
         if cue.card()
@@ -282,6 +299,7 @@ impl Session {
     }
 
     pub(super) fn visual_summary(&self) -> Summary {
+        let now = playback::clock();
         let picture = self.item.as_ref().and_then(|i| i.picture.as_ref());
         let current = &self.visual;
         let visual_cues = picture
@@ -308,11 +326,7 @@ impl Session {
                 id: a.cue.id.clone(),
                 request_id: last.request_id.clone(),
                 painted: current.painted(),
-                remaining_ms: Some(
-                    a.end
-                        .saturating_sub(playback::clock())
-                        .min(u64::from(a.cue.duration_ms)),
-                ),
+                remaining_ms: Some(a.end.saturating_sub(now).min(u64::from(a.cue.duration_ms))),
             });
         Summary {
             presentation_id: self
@@ -323,7 +337,8 @@ impl Session {
             visual_cues_v1: current.supported,
             visual_cues_v2: current.enhanced,
             weather_seq: current.weather.supported.then_some(current.weather.seq),
-            weather_cue: current.weather.summary(),
+            weather_cue: current.weather.summary(now),
+            weather_cues: current.weather.layers(now),
             weather_result: current.weather.last.clone(),
             visual_seq: current.seq,
             visual_cues,
@@ -356,16 +371,12 @@ impl Session {
     pub(super) fn observe_visual(&mut self, req: &Poll) {
         self.visual.supported = req.visual_seq.is_some();
         self.visual.enhanced = self.visual.supported && req.visual_v2;
-        self.visual.weather.supported = self.visual.enhanced && req.weather_seq.is_some();
-        if !self.visual.weather.supported {
-            self.visual.weather.reset();
-        }
-        let lost_support = !self.visual.enhanced
-            && self
-                .visual
-                .active
-                .as_ref()
-                .is_some_and(|a| needs_enhanced(&a.cue));
+        self.visual.weather.configure(self.visual.enhanced, req);
+        let lost_support = self
+            .visual
+            .active
+            .as_ref()
+            .is_some_and(|a| !self.visual.supports(&a.cue));
         if req.background
             || !self.visual.supported
             || lost_support
@@ -392,13 +403,13 @@ impl Session {
             && !self.visual.manual_active()
             && self.unavailable_visual(&cue).is_none()
         {
-            self.visual.start(
-                cue,
-                Uuid::new_v4().to_string(),
-                now + playback::LEAD_MS,
-                false,
-                None,
-            );
+            let at = now + playback::LEAD_MS;
+            let id = Uuid::new_v4().to_string();
+            if cue.weather() && self.visual.weather.layered {
+                self.visual.weather.start(cue, at, id, weather::Mode::Timed);
+            } else {
+                self.visual.start(cue, id, at, false, None);
+            }
         }
         if req.visual_seq == Some(self.visual.seq)
             && req.visual_painted == req.visual_seq

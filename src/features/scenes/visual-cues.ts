@@ -5,6 +5,19 @@ import { itemId, sourceById, type Scene, type Sources } from "./model";
 
 export const maxVisualCues = 12;
 
+export const defaultWeatherStrength = 50;
+export const weatherLabels = {
+  rain: "Rain",
+  mist: "Mist / fog",
+  thunder: "Thunder",
+} as const;
+
+export function isWeather(
+  kind: VisualCue["kind"],
+): kind is keyof typeof weatherLabels {
+  return Object.hasOwn(weatherLabels, kind);
+}
+
 // These presets must be resolved against the current public projection
 // before every trial or delivery. They can only be triggered manually.
 export function usesVisualSource(kind: VisualCue["kind"]) {
@@ -63,6 +76,7 @@ export function changePreset(
       return { ...common, kind, cueEvent: undefined, radius: 0.12 };
     case "rain":
     case "mist":
+    case "thunder":
       return { ...common, kind };
   }
 }
@@ -77,6 +91,19 @@ export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
   if (!cue.name.trim()) return "Give this cue a GM name.";
   if (/\p{Cc}/u.test(cue.name))
     return "Remove control characters from the GM name.";
+  if (
+    cue.flash !== undefined &&
+    (cue.kind !== "thunder" || typeof cue.flash !== "boolean")
+  )
+    return "Only thunder supports a screen flash.";
+  if (
+    cue.strength !== undefined &&
+    (!isWeather(cue.kind) ||
+      !Number.isInteger(cue.strength) ||
+      cue.strength < 1 ||
+      cue.strength > 100)
+  )
+    return "Only weather cues support strength. Choose 1–100%.";
   if (cue.kind === "title") {
     const text = cue.text ?? "";
     if (!text.trim()) return "Enter the title players will see.";

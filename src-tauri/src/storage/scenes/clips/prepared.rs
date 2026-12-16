@@ -566,13 +566,26 @@ pub(crate) struct Stream {
     pub times: Vec<u64>,
     pub revision: String,
     root: PathBuf,
-    spec: Arc<Spec>,
+    data: StreamData,
+}
+
+#[derive(Clone, Debug)]
+enum StreamData {
+    Campaign(Arc<CampaignStream>),
+    BuiltIn(&'static builtin::Sound),
+}
+
+#[derive(Debug)]
+struct CampaignStream {
+    spec: Spec,
     source: PathBuf,
     source_record: PathBuf,
     path: PathBuf,
     size: u64,
-    index: Arc<fragments::Index>,
+    index: fragments::Index,
 }
+
+const AUDIO_MIME: &str = r#"audio/mp4; codecs="mp4a.40.2""#;
 
 pub(crate) fn resolve(
     state: &AppState,
@@ -581,6 +594,17 @@ pub(crate) fn resolve(
     video: bool,
 ) -> Result<Stream, String> {
     let root = state.root().map_err(error)?;
+    if let Some(sound) = builtin::resolve(clip_id, cut_id, video)? {
+        return Ok(Stream {
+            mime: AUDIO_MIME.into(),
+            duration_ms: sound.bounds_ms.1,
+            sample_bounds_ms: Some(sound.bounds_ms),
+            times: vec![0],
+            revision: sound.revision.clone(),
+            root,
+            data: StreamData::BuiltIn(sound),
+        });
+    }
     let item = media::original(&root, clip_id)?;
     let data = load(state, &root, &item, cut_id, Mode::Deliver)?;
     if !data.cut.approved {
@@ -598,7 +622,7 @@ pub(crate) fn resolve(
     let mime = if video {
         AvcProfile::cut_mime(data.cut.video_codec)
     } else {
-        r#"audio/mp4; codecs="mp4a.40.2""#.to_owned()
+        AUDIO_MIME.to_owned()
     };
     Ok(Stream {
         mime,
@@ -611,12 +635,14 @@ pub(crate) fn resolve(
         times: index.times(),
         revision: data.cut.revision,
         root,
-        source: item.path,
-        source_record: item.record_path,
-        path: data.files.media(video),
-        size: output.media.size,
-        spec: Arc::new(data.record.spec),
-        index: Arc::new(index),
+        data: StreamData::Campaign(Arc::new(CampaignStream {
+            source: item.path,
+            source_record: item.record_path,
+            path: data.files.media(video),
+            size: output.media.size,
+            spec: data.record.spec,
+            index,
+        })),
     })
 }
 
@@ -644,7 +670,11 @@ impl Stream {
     // the source path in the key so identical copies in different campaign
     // folders cannot share a result.
     pub(crate) fn validation_key(&self) -> impl std::hash::Hash + Eq + '_ {
-        (&self.source, &self.spec.id, &self.revision)
+        let (source, id) = match &self.data {
+            StreamData::Campaign(file) => (&file.source, file.spec.id.as_str()),
+            StreamData::BuiltIn(sound) => (&self.root, sound.cut_id),
+        };
+        (source, id, &self.revision)
     }
 
     pub fn check(&self, state: &AppState) -> Result<(), String> {
@@ -656,15 +686,20 @@ impl Stream {
         if state.root().map_err(error)? != self.root {
             return Err(CHANGED.into());
         }
+        // Bundled bytes are immutable and selected by an exact ID pair at
+        // resolution. Only campaign files need their approvals rechecked.
+        let StreamData::Campaign(file) = &self.data else {
+            return Ok(());
+        };
         // Re-check parent directories for links, including both originals.
-        let files = Files::new(&self.root, &self.spec.clip_id, &self.spec.id, false)?;
-        let source_revision = digest(&bytes(&self.source_record, MAX_DOCUMENT)?);
+        let files = Files::new(&self.root, &file.spec.clip_id, &file.spec.id, false)?;
+        let source_revision = digest(&bytes(&file.source_record, MAX_DOCUMENT)?);
         let raw = bytes(&files.record, MAX_DOCUMENT)?;
         let data = verify(
             state,
-            &self.source,
+            &file.source,
             &files,
-            &self.spec,
+            &file.spec,
             Mode::Deliver,
             &source_revision,
             &raw,
@@ -677,7 +712,10 @@ impl Stream {
 
     pub fn segment(&self, state: &AppState, index: usize) -> Result<Vec<u8>, String> {
         self.check(state)?;
-        let bytes = self.index.read(&self.path, self.size, index)?;
+        let bytes = match &self.data {
+            StreamData::Campaign(file) => file.index.read(&file.path, file.size, index)?,
+            StreamData::BuiltIn(sound) => sound.segment(index)?,
+        };
         self.check(state)?;
         Ok(bytes)
     }

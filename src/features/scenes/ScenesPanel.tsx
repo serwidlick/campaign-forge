@@ -390,11 +390,7 @@ export function ScenesPanel({
       }
     : undefined;
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
-  function chooseTrack(
-    track: SceneTrack,
-    groupId?: string,
-    place?: AudioTrackTarget,
-  ) {
+  function chooseTrack(track: SceneTrack, place?: AudioTrackTarget) {
     if (!trackEditing || pending || editor.loading) return;
     // Audio goes into the groups the Audio tab shows. Videos are layers.
     const target = track.video ? editor : audioEditor;
@@ -406,9 +402,14 @@ export function ScenesPanel({
       if (!canAddTrack || (track.video && !canAddVideo)) return;
       let change: Partial<Scene>;
       if (!track.video && mix.audioGroups?.length) {
-        if (!groupId || !mix.audioGroups.some((group) => group.id === groupId))
+        change = addToGroup(mix, track, place?.groupId);
+        if (!change.tracks) {
+          if (!place && track.kind === "ambience")
+            editor.setError(
+              "The group limit is reached. Drag the sound into a group or change one to Together.",
+            );
           return;
-        change = addToGroup(mix, track, groupId);
+        }
       } else change = appendTrack(mix, track);
       // A dragged recording lands where it was dropped, in one undo step.
       if (place?.anchorId)
@@ -1080,7 +1081,9 @@ export function ScenesPanel({
                 // The same rule as clicking a recording in Add tracks.
                 choose: (take) => {
                   const group = lastAudioGroup(audioEditor.scene);
-                  chooseTrack(newAudioTrack(take, group), group?.id);
+                  chooseTrack(newAudioTrack(take, group), {
+                    groupId: group?.id,
+                  });
                 },
               }
             : undefined,

@@ -18,6 +18,11 @@ pub struct VisualCue {
     pub center: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
+    /// Weather intensity in percent. Omit for the original rain and mist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,19 +38,32 @@ pub struct VisualCue {
 }
 
 impl VisualCue {
+    pub(crate) fn weather(&self) -> bool {
+        matches!(self.kind.as_str(), "rain" | "mist" | "thunder")
+    }
+
+    pub(crate) fn version(&self) -> u32 {
+        match self.kind.as_str() {
+            "thunder" => 7,
+            _ if self.strength.is_some() => 7,
+            "title" | "focus" | "edge" => 5,
+            _ => 6,
+        }
+    }
+
     pub(crate) fn card(&self) -> bool {
         matches!(self.kind.as_str(), "image" | "portrait")
     }
 
-    fn valid_effect(&self, version: u32) -> bool {
+    fn valid_effect(&self) -> bool {
         let title = self.kind == "title";
         let focus = self.kind == "focus";
         let highlight = self.kind == "highlight";
         let edge = self.kind == "edge";
         let card = self.card();
         // No stale player text, IDs or geometry can survive a preset switch.
-        if (version < 6 && !title && !focus && !edge)
-            || self.text.is_some() != title
+        if self.text.is_some() != title
+            || (self.flash.is_some() && self.kind != "thunder")
             || self.placement.is_some() != (title || card)
             || self.center.is_some() != focus
             || self.radius.is_some() != (focus || highlight)
@@ -78,8 +96,8 @@ impl VisualCue {
             "image" | "portrait" => {
                 matches!(self.placement.as_deref(), Some("left" | "middle" | "right"))
             }
-            "highlight" | "rain" | "mist" => true,
-            _ => false,
+            "highlight" => true,
+            _ => self.weather(),
         }
     }
 }
@@ -122,8 +140,23 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         {
             return Err("Use a six-digit hex colour and a visual duration of 1–30 seconds.".into());
         }
-        if !cue.valid_effect(scene.version) {
-            return Err("Check visual cue settings. Cards, map highlights and weather need scene version 6. Cards and map highlights must be triggered manually.".into());
+        if scene.version < cue.version() {
+            return Err(format!(
+                "This visual cue needs scene version {}.",
+                cue.version()
+            ));
+        }
+        if cue
+            .strength
+            .is_some_and(|n| !cue.weather() || !(1..=100).contains(&n))
+        {
+            return Err("Only weather cues support strength. Choose 1–100%.".into());
+        }
+        if !cue.valid_effect() {
+            return Err(
+                "Check visual cue settings. Cards and map highlights must be triggered manually."
+                    .into(),
+            );
         }
         if let Some(id) = &cue.layer_id {
             check_id(id)?;
@@ -186,6 +219,8 @@ pub(super) fn preserve_cues(
                     "placement",
                     "center",
                     "radius",
+                    "strength",
+                    "flash",
                     "icon",
                     "sourceId",
                     "layerId",

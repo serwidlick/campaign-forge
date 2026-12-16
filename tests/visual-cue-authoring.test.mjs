@@ -65,6 +65,106 @@ test("rich presets require v6, reset incompatible choices and retain manual soun
   }
 });
 
+test("weather strength and thunder opt into v7, survive copies and clear on preset switches", () => {
+  const legacy = cues.changePreset(ring, "mist");
+  assert.equal(legacy.strength, undefined);
+  assert.equal(cues.defaultWeatherStrength, 50);
+  const draft = model.edit(model.openDraft(original), { visualCues: [legacy] });
+  assert.equal(draft.scene.version, 6);
+  for (const kind of ["rain", "mist", "thunder"]) {
+    const cue = cues.changePreset({ ...ring, trackId: "sound" }, kind);
+    assert.equal(cues.isWeather(kind), true);
+    assert.equal(cue.trackId, "sound");
+    assert.equal(model.visualCueVersion(kind), kind === "thunder" ? 7 : 6);
+    for (const strength of [0, 12.5, -1, 101, NaN])
+      assert.ok(cues.cueProblem({ ...cue, strength }));
+    for (const strength of [1, 50, 100]) {
+      const next = { ...cue, strength };
+      assert.equal(cues.cueProblem(next), undefined);
+      const change = model.edit(draft, { visualCues: [next] });
+      assert.equal(change.scene.version, 7);
+      assert.equal(model.undo(change).scene, draft.scene);
+      assert.equal(
+        model.duplicate(change.scene, 12).visualCues[0].strength,
+        strength,
+      );
+      assert.equal(cues.copyVisualCue(next).strength, strength);
+      assert.equal(cues.copyVisualCue(next, "import").strength, strength);
+      assert.equal(cues.changePreset(next, "focus").strength, undefined);
+      const changed = model.edit(change, {
+        visualCues: [{ ...next, strength: 42 }],
+      });
+      assert.equal(model.sameLayout(change.scene, changed.scene), false);
+      assert.equal(model.samePicture(change.scene, changed.scene), true);
+    }
+  }
+  assert.ok(cues.cueProblem({ ...ring, strength: 50 }));
+  assert.ok(cues.cueProblem({ ...legacy, flash: true }));
+  const bolt = { ...cues.changePreset(ring, "thunder"), flash: false };
+  assert.equal(cues.copyVisualCue(bolt).flash, false);
+  assert.equal(cues.changePreset(bolt, "mist").flash, undefined);
+  const thunder = model.edit(draft, { visualCues: [bolt] });
+  const flash = model.edit(thunder, { visualCues: [{ ...bolt, flash: true }] });
+  assert.equal(model.sameLayout(thunder.scene, flash.scene), false);
+  assert.equal(model.undo(flash).scene.visualCues[0].flash, false);
+});
+
+test("the strength slider updates a trial without retriggering its animation", async (t) => {
+  const { useVisualTrial } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const cue = cues.changePreset(ring, "thunder");
+  const scene = { ...original, version: 7, visualCues: [cue] };
+  let trial;
+  const render = await mount(t, ({ draft = scene }) => {
+    trial = useVisualTrial(draft, draft.visualCues[0]);
+  });
+  await act(() => trial.start(cue));
+  assert.equal(trial.strength, 50);
+  const apply = (patch) =>
+    render({ draft: { ...scene, visualCues: [{ ...cue, ...patch }] } });
+  for (const strength of [25, 100, 61]) {
+    await apply({ strength });
+    assert.equal(trial.effect, cue);
+    assert.equal(trial.strength, strength);
+  }
+  await apply({ kind: "rain" });
+  assert.equal(trial.effect, null);
+});
+
+test("Preview can combine weather with a foreground and stop or replace just one layer", async (t) => {
+  const { usePreviewTrials } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const rain = cues.changePreset(ring, "rain");
+  const mist = cues.changePreset(cues.newVisualCue(), "mist");
+  const thunder = cues.changePreset(cues.newVisualCue(), "thunder");
+  const heavy = { ...cues.copyVisualCue(rain), strength: 100 };
+  const scene = {
+    ...original,
+    version: 7,
+    visualCues: [rain, mist, thunder, heavy, title],
+  };
+  let trials;
+  const render = await mount(t, ({ live = false }) => {
+    trials = usePreviewTrials(scene, live);
+  });
+  const toggle = (cue) => act(() => trials.toggle(cue));
+  for (const cue of [rain, title, mist, thunder]) await toggle(cue);
+  assert.deepEqual(trials.weather, [thunder, mist, rain]);
+  assert.equal(trials.foreground.effect.id, title.id);
+  await toggle(heavy);
+  await act(() => trials.stopWeather(rain));
+  assert.deepEqual(trials.weather, [heavy, thunder, mist]);
+  await toggle(mist);
+  await act(() => trials.stopWeather(thunder));
+  assert.deepEqual(trials.weather, [heavy]);
+  assert.equal(trials.foreground.effect.id, title.id);
+  await render({ live: true });
+  assert.deepEqual(trials.weather, []);
+  assert.equal(trials.foreground.effect, null);
+});
+
 test("card approvals and media deletion checks include cue-only pictures", async () => {
   const { changesPreview } = await loadModule(
     "/src/features/scenes/use-scene-preview.ts",

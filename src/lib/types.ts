@@ -545,7 +545,12 @@ export interface VisualCue {
     | "portrait"
     | "highlight"
     | "rain"
-    | "mist";
+    | "mist"
+    | "thunder";
+  /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
+  strength?: number;
+  /** Thunder only. Reduced motion always suppresses the flash. */
+  flash?: boolean;
   color: string;
   durationMs: number;
   text?: string;
@@ -561,8 +566,9 @@ export interface VisualCue {
 }
 
 export type VisualCommand = {
-  /** The sustained atmosphere uses its own receipt and sequence. */
+  /** Weather changes have a separate sequence from the foreground cue. */
   weather?: boolean;
+  weatherTimed?: boolean;
   epoch: string;
   requestId: string;
   presentationId: string;
@@ -575,7 +581,7 @@ export type VisualCommand = {
   }[];
 } & (
   | { action: "triggerVisual"; cueId: string; visualOnly?: boolean }
-  | { action: "clearVisual" }
+  | { action: "clearVisual"; cueId?: string }
 );
 
 /** Target 0 addresses the approved set. A missing target is the first TV. */
@@ -624,7 +630,10 @@ export interface ScreenSummary {
     id: string;
     requestId: string;
     painted: boolean;
+    remainingMs?: number;
   };
+  /** Present, including when empty, on displays able to layer weather. */
+  weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
   weatherResult?: ScreenSummary["visualResult"];
   visualCues?: (VisualCue & {
     speaker?: boolean;

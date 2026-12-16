@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { startScreen } from "../src-tauri/web/screen.js";
+import { renderVisualCue } from "../src-tauri/web/screen-cues.js";
 import { loadModule } from "./load-module.mjs";
 
 const html = readFileSync(
@@ -71,8 +72,10 @@ function television(media = false, reduced = false, send, audio) {
           ownerDocument: document,
           children: [],
           append: elements.visual.append,
-          animate() {
+          setAttribute: elements.visual.setAttribute,
+          animate(keyframes, options) {
             this.animated = true;
+            this.animation = { keyframes, options };
           },
         };
       assert.equal(tag, "canvas");
@@ -906,6 +909,19 @@ function withWeather(packet, seq, kind, startMs = packet.visual.nowMs) {
   return { ...packet, visual: { ...packet.visual, weather } };
 }
 
+function weatherLayer(seq, kind, strength, startMs = 5000, endMs) {
+  return {
+    seq,
+    startMs,
+    endMs,
+    cue: { kind, durationMs: 1000, color: "#aaccee", strength },
+  };
+}
+
+function layeredWeather(seq, layers, packet = visualPacket(1, 5000)) {
+  return { ...packet, visual: { ...packet.visual, weather: { seq, layers } } };
+}
+
 test("older WebViews can still present pictures when canvas-relative cues are unavailable", async () => {
   for (const CSS of [undefined, { supports: () => false }]) {
     const tv = television(true, false, undefined, { CSS });
@@ -913,6 +929,7 @@ test("older WebViews can still present pictures when canvas-relative cues are un
     assert.equal(tv.calls.at(-1).body.visualSeq, undefined);
     assert.equal(tv.calls.at(-1).body.visualV2, undefined);
     assert.equal(tv.calls.at(-1).body.weatherSeq, undefined);
+    assert.equal(tv.calls.at(-1).body.weatherLayers, undefined);
     await tv.pictureFrame(picture);
     assert.equal(tv.calls.at(-1).body.ack, picture.revision);
     assert.equal(tv.picture.hidden, false);
@@ -928,6 +945,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   await tv.pictureFrame(picture);
   const seq = Number.MAX_SAFE_INTEGER;
   assert.equal(tv.calls.at(-1).body.weatherSeq, 0);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
   const signal = withWeather(visualPacket(seq, 5000), seq, "rain");
   await tv.receive(signal);
   await tv.receive(signal);
@@ -943,6 +961,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
   const receipt = { id: "a".repeat(36), seq, status: "interrupted" };
   const request = {
     ...body,
+    weatherLayers: [seq - 2, seq - 1, seq],
     ack: seq,
     pointerSeq: seq,
     dimensions: [32768, 32768],
@@ -1227,12 +1246,12 @@ test("malformed cards cannot fetch external artwork, decode oversized rasters or
   }
 });
 
-test("rain and mist use one fitted surface with a static reduced-motion version", async () => {
+test("rain, rolling mist and thunder animate unless the display prefers reduced motion", async () => {
   for (const reduced of [true, false]) {
     const tv = television(true, reduced);
     await tv.pair();
     await tv.pictureFrame(picture);
-    for (const [i, kind] of ["rain", "mist"].entries()) {
+    for (const [i, kind] of ["rain", "mist", "thunder"].entries()) {
       const now = 5000 + 1000 * i;
       const packet = visualPacket(i + 1, now, now, {
         kind,
@@ -1245,16 +1264,231 @@ test("rain and mist use one fitted surface with a static reduced-motion version"
       assert.equal(tv.visual.children.length, 1);
       const layer = tv.visual.children[0];
       assert.equal(layer.style.pointerEvents, "none");
-      assert.equal(layer.children.length, 1);
+      assert.equal(
+        layer.children.length,
+        kind === "thunder" && !reduced ? 2 : 1,
+      );
       const surface = layer.children[0];
       assert.match(
         surface.style.backgroundImage ?? surface.style.background,
         /radial-gradient/,
       );
       assert.equal(!!surface.animated, !reduced);
+      if (kind === "mist") {
+        const [wisps] = surface.children;
+        assert.match(wisps.style.backgroundImage, /radial-gradient/);
+        assert.equal(!!wisps.animated, !reduced);
+        if (!reduced) {
+          assert.notEqual(
+            wisps.animation.options.duration,
+            surface.animation.options.duration,
+          );
+          assert.match(wisps.animation.keyframes[1].transform, /scaleY/);
+        }
+      }
+      if (kind === "thunder") {
+        const [bolt] = surface.children;
+        assert.equal(bolt.viewBox, "0 0 120 160");
+        assert.ok(bolt.children.length >= 2);
+        if (!reduced) assert.ok(surface.animation.options.duration >= 4000);
+      }
       tv.advance(1000);
       assert.equal(tv.visual.children.length, 0);
     }
+  }
+});
+
+test("thunder has one bounded scene flash per strike and can animate the bolt alone", () => {
+  const { visual } = television(true);
+  const cue = weatherLayer(1, "thunder").cue;
+  const stop = renderVisualCue(visual, cue);
+  const [layer] = visual.children;
+  const [bolt, wash] = layer.children;
+  assert.equal(wash["data-weather-flash"], "");
+  assert.equal(wash.style.inset, "0");
+  assert.equal(wash.style.opacity, "0");
+  assert.deepEqual(wash.animation.options, bolt.animation.options);
+  const { keyframes, options } = wash.animation;
+  assert.ok(keyframes.every((k) => k.opacity >= 0 && k.opacity <= 0.14));
+  const flashes = keyframes.filter((k) => k.opacity > 0);
+  assert.deepEqual(
+    flashes.map((k) => k.offset),
+    bolt.animation.keyframes
+      .filter((k) => k.opacity === 1)
+      .map((k) => k.offset),
+  );
+  assert.equal(flashes.length, 2);
+  assert.ok((flashes[1].offset - flashes[0].offset) * options.duration >= 4000);
+  const dim = Number(layer.style.opacity);
+  stop.setStrength(100);
+  assert.ok(
+    Number(layer.style.opacity) > dim && Number(layer.style.opacity) <= 1,
+  );
+  assert.equal(wash.animation.keyframes, keyframes);
+  stop();
+  const noFlash = renderVisualCue(visual, { ...cue, flash: false });
+  assert.equal(visual.children[0].children.length, 1);
+  assert.deepEqual(visual.children[0].children[0].animation, bolt.animation);
+  noFlash();
+  const reduced = renderVisualCue(visual, { ...cue, flash: true }, true);
+  assert.equal(visual.children[0].children.length, 1);
+  assert.equal(visual.children[0].children[0].animation, undefined);
+  reduced();
+  renderVisualCue(visual, { ...cue, flash: "false" });
+  assert.equal(visual.children.length, 0);
+});
+
+test("repeated snapshots and independent weather changes cannot retrigger a thunder flash", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const thunder = weatherLayer(1, "thunder", 60);
+  const rain = weatherLayer(2, "rain");
+  const first = layeredWeather(1, [thunder]);
+  await tv.receive(first);
+  const [bolt] = tv.visual.children;
+  const animation = bolt.children[1].animation;
+  await tv.receive(first);
+  await tv.receive(layeredWeather(2, [thunder, rain]));
+  assert.equal(tv.visual.children[1].children[1].animation, animation);
+  await tv.receive(layeredWeather(3, [rain]));
+  await tv.receive(first);
+  assert.ok(!tv.visual.children.includes(bolt));
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [2]);
+});
+
+test("private weather strength changes preserve the animation, default to 50 and reject invalid levels", () => {
+  const { visual } = television(true);
+  for (const kind of ["rain", "mist", "thunder"]) {
+    const cue = weatherLayer(1, kind).cue;
+    const remove = renderVisualCue(visual, cue);
+    const [layer] = visual.children;
+    const [surface] = layer.children;
+    const { animation } = surface;
+    const values = () => [
+      surface.style.backgroundImage,
+      surface.style.backgroundSize,
+      surface.style.inset,
+      surface.style.height,
+      layer.style.opacity,
+    ];
+    const normal = values();
+    remove.setStrength(50);
+    assert.deepEqual(values(), normal);
+    remove.setStrength(1);
+    const light = values();
+    remove.setStrength(100);
+    const heavy = values();
+    assert.notDeepEqual(light, normal);
+    assert.notDeepEqual(heavy, normal);
+    assert.notDeepEqual(light, heavy);
+    assert.equal(visual.children[0], layer);
+    assert.equal(layer.children[0], surface);
+    assert.equal(surface.animation, animation);
+    remove();
+    for (const strength of [0, 101, -1, 25.5, "90", null]) {
+      renderVisualCue(visual, { ...cue, strength });
+      assert.equal(visual.children.length, 0);
+    }
+  }
+});
+
+test("three weather layers start, confirm, change and expire independently under a foreground cue", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const signal = visualPacket(1, 5000, 5000, { ...focus, durationMs: 8000 });
+  const rain = weatherLayer(1, "rain", 80);
+  const mist = weatherLayer(2, "mist", 30);
+  const thunder = weatherLayer(3, "thunder", 70, 5250, 6250);
+  const start = layeredWeather(3, [rain, mist, thunder], signal);
+  await tv.receive(start);
+  const [fog, drops, ring] = tv.visual.children;
+  assert.equal(tv.visual.children.length, 3);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2]);
+  assert.equal(tv.calls.at(-1).body.weatherPainted, undefined);
+  tv.tick(250);
+  const [lightning] = tv.visual.children;
+  assert.deepEqual(tv.visual.children, [lightning, fog, drops, ring]);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2]);
+  await tv.receive(start);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [1, 2, 3]);
+  assert.equal(tv.calls.at(-1).body.weatherSeq, 3);
+  const drizzle = weatherLayer(4, "rain", 15, 5250);
+  const update = layeredWeather(4, [mist, thunder, drizzle], signal);
+  await tv.receive(update);
+  const [light] = tv.visual.children;
+  assert.notEqual(light, drops);
+  assert.notEqual(
+    light.children[0].style.backgroundSize,
+    drops.children[0].style.backgroundSize,
+  );
+  assert.deepEqual(tv.visual.children, [light, lightning, fog, ring]);
+  await tv.receive(layeredWeather(5, [thunder, drizzle], signal));
+  assert.deepEqual(tv.visual.children, [light, lightning, ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [3, 4]);
+  tv.advance(1000);
+  await tv.receive(update); // older snapshot cannot restore fog or the expired strike
+  assert.deepEqual(tv.visual.children, [light, ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, [4]);
+  await tv.receive(layeredWeather(6, [], signal));
+  assert.deepEqual(tv.visual.children, [ring]);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+  assert.equal(tv.calls.at(-1).body.visualPainted, 1);
+});
+
+test("layered weather never replays after hiding or accepts a delayed start from a previous picture", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const rain = weatherLayer(1, "rain");
+  const fog = weatherLayer(2, "mist");
+  const bolt = weatherLayer(3, "thunder", 40, 5500);
+  const first = layeredWeather(3, [rain, fog, bolt]);
+  await tv.receive(first);
+  assert.equal(tv.visual.children.length, 3);
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  tv.advance(500);
+  assert.equal(tv.visual.children.length, 0);
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  await tv.pictureFrame({ ...picture, revision: 6, visual: first.visual });
+  await tv.receive({ ...first, revision: 6 });
+  const retained = layeredWeather(4, [rain, fog]);
+  await tv.receive({ ...retained, revision: 6 });
+  assert.equal(tv.visual.children.length, 0);
+  assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
+});
+
+test("invalid layer snapshots cannot paint extra weather, non-weather effects or invalid durations", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  const signal = {
+    state: "visual",
+    revision: picture.revision,
+    visual: { seq: 0, nowMs: 5000 },
+  };
+  const rain = weatherLayer(1, "rain");
+  const bad = [
+    [rain, weatherLayer(2, "rain")],
+    [weatherLayer(4, "mist"), weatherLayer(4, "rain")],
+    [{ ...weatherLayer(5, "rain"), cue: focus }],
+    [weatherLayer(6, "thunder", 101)],
+    [weatherLayer(7, "mist", 20, 5000, 5200)],
+    [weatherLayer(8, "rain", 50, 5000, 37000)],
+    [weatherLayer(9, "mist", 60, 0)],
+    [weatherLayer(11, "rain")],
+    [null],
+    "rain",
+  ];
+  for (const [i, layers] of bad.entries()) {
+    await tv.receive(layeredWeather(i + 3, layers, signal));
+    assert.equal(tv.visual.children.length, 0, "invalid snapshot " + i);
+    assert.deepEqual(tv.calls.at(-1).body.weatherLayers, []);
   }
 });
 

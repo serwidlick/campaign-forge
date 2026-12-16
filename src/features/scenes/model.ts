@@ -145,6 +145,8 @@ export interface Library {
   scenes: Scene[];
   media: Media[];
   clips?: Clip[];
+  /** Bundled, ready-to-play loops, separate from the campaign's editable files. */
+  builtInSounds?: Clip[];
   warnings?: string[];
   sceneVersion?: number;
   mapAnnotationsV1?: boolean;
@@ -153,6 +155,7 @@ export interface Library {
   audioGroups?: boolean;
   visualCuesV1?: boolean;
   visualCuesV2?: boolean;
+  visualCuesV3?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -422,6 +425,10 @@ export const sourceById = createIdLookup<Source>();
 export const clipById = createIdLookup<Clip>();
 export const cutById = createIdLookup<Cut>();
 
+export function playbackClip(library: Library, id: string) {
+  return clipById(library.builtInSounds, id) ?? clipById(library.clips, id);
+}
+
 // The store replaces immutable summaries on save, even within one timestamp
 // second. Give each snapshot a local identity so layers also refresh after
 // edits to linked pages, without serializing the mask or every vertex.
@@ -578,7 +585,7 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
-      const clip = clipById(library.clips, track.clipId);
+      const clip = playbackClip(library, track.clipId);
       const cut = cutById(clip?.cuts, track.cutId);
       return [
         track,
@@ -764,6 +771,8 @@ function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
           cue.placement === other.placement &&
           cue.icon === other.icon &&
           cue.radius === other.radius &&
+          cue.strength === other.strength &&
+          cue.flash === other.flash &&
           (cue.sourceId ?? null) === (other.sourceId ?? null) &&
           (cue.layerId ?? null) === (other.layerId ?? null) &&
           (cue.featureId ?? null) === (other.featureId ?? null) &&
@@ -819,14 +828,17 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
-export function visualCueVersion(kind: VisualCue["kind"]) {
+export function visualCueVersion(kind: VisualCue["kind"], strength?: number) {
+  if (kind === "thunder" || strength !== undefined) return 7;
   return kind === "focus" || kind === "edge" || kind === "title" ? 5 : 6;
 }
 
 function requiredVersion(patch: Partial<Scene>) {
   if (patch.visualCues?.length)
     return Math.max(
-      ...patch.visualCues.map((cue) => visualCueVersion(cue.kind)),
+      ...patch.visualCues.map((cue) =>
+        visualCueVersion(cue.kind, cue.strength),
+      ),
     );
   if (patch.audioGroups?.length) return 4;
   if (

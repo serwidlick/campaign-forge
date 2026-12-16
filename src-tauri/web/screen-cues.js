@@ -8,9 +8,19 @@ const visualSymbols = {
 
 // The host sends a scaled, metadata-free PNG only for an active card.
 const maxVisualBytes = 1_100_000;
+const weatherKinds = ["mist", "rain", "thunder"];
+
+function validStrength(strength) {
+  return Number.isInteger(strength) && strength >= 1 && strength <= 100;
+}
 
 function validVisualCue(cue) {
   if (typeof cue?.color !== "string" || !/^#[0-9a-f]{6}$/i.test(cue.color))
+    return false;
+  if (
+    cue.flash !== undefined &&
+    (cue.kind !== "thunder" || typeof cue.flash !== "boolean")
+  )
     return false;
   switch (cue.kind) {
     case "title":
@@ -34,9 +44,6 @@ function validVisualCue(cue) {
       return (
         typeof cue.icon === "string" && Object.hasOwn(visualSymbols, cue.icon)
       );
-    case "rain":
-    case "mist":
-      return true;
     case "image":
     case "portrait":
       return (
@@ -46,7 +53,10 @@ function validVisualCue(cue) {
         cue.data.startsWith("iVBORw0KGgoAAAANSUhEUg")
       );
     default:
-      return false;
+      return (
+        weatherKinds.includes(cue.kind) &&
+        (cue.strength === undefined || validStrength(cue.strength))
+      );
   }
 }
 
@@ -149,21 +159,13 @@ function visualEdge(element, { color, icon }) {
   });
 }
 
-// Weather uses a single moving texture. Translate the pre-painted surface
-// rather than updating particles or repainting a gradient on every frame.
-function visualWeather(element, { kind, color }) {
-  if (kind === "mist") {
-    Object.assign(element.style, {
-      position: "absolute",
-      inset: "12% -18% 0",
-      background: [
-        `radial-gradient(ellipse 41% 45% at 23% 82%, ${color}66, transparent)`,
-        `radial-gradient(ellipse 36% 55% at 76% 90%, ${color}80, transparent)`,
-        `linear-gradient(transparent 35%, ${color}55)`,
-      ].join(","),
-    });
-    return;
-  }
+// Weather moves pre-painted textures. Only their transforms or opacity
+// change per frame. Old scenes use the original mid-strength values.
+function weatherTint(color, alpha) {
+  return color + Math.round(alpha).toString(16).padStart(2, "0");
+}
+
+function visualRain(element, { color }) {
   // Repeat a sparse tile. The animation travels exactly one tile height,
   // including the sideways drift, so the loop has no visible seam.
   const drops = [
@@ -184,14 +186,134 @@ function visualWeather(element, { kind, color }) {
     position: "absolute",
     inset: "0 -16cqh -26cqmin",
     transform: "skewX(-10deg)",
-    backgroundImage: drops
+  });
+  return (strength) => {
+    const tint = weatherTint(color, 130 + strength * 1.18);
+    const scale = 0.6 + strength / 125;
+    element.style.backgroundImage = drops
       .map(
         ([x, y, length]) =>
-          `radial-gradient(ellipse max(0.14cqmin, 1px) ${length}cqmin at ${x}% ${y}%, ${color}bd, transparent)`,
+          `radial-gradient(ellipse max(0.14cqmin, 1px) ${length * scale}cqmin at ${x}% ${y}%, ${tint}, transparent)`,
       )
-      .join(","),
-    backgroundSize: "32cqmin 26cqmin",
+      .join(",");
+    element.style.backgroundSize = `${32 / (0.5 + strength / 100)}cqmin 26cqmin`;
+  };
+}
+
+function visualMist(element, { color }) {
+  // A drifting low bank and a separately rolling band of smaller wisps.
+  // Their different periods avoid a visible seam or a single sliding sheet.
+  element.style.position = "absolute";
+  const wisps = element.ownerDocument.createElement("span");
+  Object.assign(wisps.style, { position: "absolute", inset: "0" });
+  element.append(wisps);
+  return (strength) => {
+    const tint = (alpha) =>
+      weatherTint(color, alpha * (0.3 + strength * 0.014));
+    element.style.inset = `${37 - strength / 2}% -18% 0`;
+    element.style.backgroundImage = [
+      `radial-gradient(ellipse 41% 45% at 23% 82%, ${tint(102)}, transparent)`,
+      `radial-gradient(ellipse 36% 55% at 76% 90%, ${tint(128)}, transparent)`,
+      `linear-gradient(transparent 35%, ${tint(85)})`,
+    ].join(",");
+    wisps.style.backgroundImage = [
+      `radial-gradient(ellipse 26% 11% at 28% 53%, ${tint(52)}, transparent)`,
+      `radial-gradient(ellipse 20% 18% at 49% 64%, ${tint(62)}, transparent)`,
+      `radial-gradient(ellipse 21% 10% at 68% 42%, ${tint(44)}, transparent)`,
+      `radial-gradient(ellipse 22% 15% at 81% 46%, ${tint(56)}, transparent)`,
+    ].join(",");
+  };
+}
+
+function visualThunder(element, { color }, layer) {
+  // The fork is also the complete static illustration in reduced motion.
+  const doc = element.ownerDocument;
+  const ns = "http://www.w3.org/2000/svg";
+  const bolt = doc.createElementNS(ns, "svg");
+  bolt.setAttribute("viewBox", "0 0 120 160");
+  Object.assign(bolt.style, {
+    display: "block",
+    width: "100%",
+    height: "100%",
+    filter: `drop-shadow(0 0 0.65cqmin ${color})`,
   });
+  const stroke = (d, weight, shade) => {
+    const path = doc.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", shade);
+    path.setAttribute("stroke-width", String(weight));
+    path.setAttribute("stroke-linejoin", "round");
+    bolt.append(path);
+  };
+  const trunk =
+    "M70 -2 59 21 62 24 49 39 53 43 42 59 53 55 46 71 49 74 40 90 45 87 33 111 35 117 21 151";
+  stroke(
+    "M59 21 73 29 75 37 89 51 88 58 106 72 M89 51 102 55 108 63 M49 39 34 47 33 53 13 67 M46 71 55 80 54 84 68 102 69 109 85 126 M33 111 19 122 15 132",
+    0.85,
+    color,
+  );
+  stroke(trunk, 2.25, color);
+  stroke(trunk, 0.9, "#fff");
+  element.append(bolt);
+  Object.assign(element.style, {
+    position: "absolute",
+    top: "0",
+    left: "30%",
+    aspectRatio: "3 / 4",
+    transform: "translateX(-50%)",
+    backgroundImage: `radial-gradient(ellipse 48% 77% at 50% 8%, ${color}aa, transparent)`,
+  });
+  return (strength) => {
+    element.style.height = `${45 + strength * 0.4}%`;
+    layer.style.opacity = String(0.4 + strength * 0.006);
+  };
+}
+
+function animateThunder(effect, layer, { flash = true }) {
+  // Alternate sides while the bolt is invisible. The glow and the much
+  // shorter light across the scene peak together after a quarter second.
+  const strikes = [
+    { offset: 0, transform: "translateX(-50%)" },
+    { offset: 0.5, transform: "translateX(calc(40cqw - 50%)) scaleX(-1)" },
+  ];
+  const peak = 0.03;
+  const timing = { duration: 8200, iterations: Infinity };
+  effect.animate(
+    [
+      ...strikes.flatMap(({ offset, transform }) => [
+        { transform, opacity: 0, offset, easing: "ease-out" },
+        { transform, opacity: 1, offset: offset + peak, easing: "ease-in" },
+        { transform, opacity: 0.44, offset: offset + 0.11, easing: "ease-out" },
+        { transform, opacity: 0, offset: offset + 0.42 },
+      ]),
+      { transform: strikes[0].transform, opacity: 0, offset: 1 },
+    ],
+    timing,
+  );
+  if (!flash) return;
+  // The parent layer controls strength for both elements. Limit the wash
+  // to 14% even at full power and leave it invisible without animation.
+  const wash = layer.ownerDocument.createElement("span");
+  wash.setAttribute("data-weather-flash", "");
+  Object.assign(wash.style, {
+    position: "absolute",
+    inset: "0",
+    opacity: "0",
+    background: "linear-gradient(#f4f9ff, #cbdeff)",
+  });
+  layer.append(wash);
+  wash.animate(
+    [
+      ...strikes.flatMap(({ offset }) => [
+        { offset, opacity: 0, easing: "ease-out" },
+        { offset: offset + peak, opacity: 0.14, easing: "ease-out" },
+        { offset: offset + 0.085, opacity: 0 },
+      ]),
+      { offset: 1, opacity: 0 },
+    ],
+    timing,
+  );
 }
 
 function visualCard(element, { color, kind, placement }, image) {
@@ -244,15 +366,18 @@ function mountVisual(container, cue, reducedMotion, image, weather) {
     containerType: "size",
   });
   const effect = doc.createElement("span");
+  let setStrength;
   if (cue.kind === "title") visualTitle(effect, cue);
   else if (cue.kind === "focus") visualRing(effect, cue);
   else if (image) visualCard(effect, cue, image);
-  else if (cue.kind === "rain" || cue.kind === "mist")
-    visualWeather(effect, cue);
+  else if (cue.kind === "rain") setStrength = visualRain(effect, cue);
+  else if (cue.kind === "mist") setStrength = visualMist(effect, cue);
+  else if (cue.kind === "thunder")
+    setStrength = visualThunder(effect, cue, layer);
   else visualEdge(effect, cue);
+  setStrength?.(cue.strength ?? 50);
   layer.append(effect);
-  // One sustained weather layer stays beneath every timed visual, even
-  // when the GM starts or replaces weather while a card is on screen.
+  // Adding weather must never cover an existing foreground cue.
   if (weather) container.prepend(layer);
   else container.append(layer);
   if (cue.kind === "title") fitVisualTitle(effect);
@@ -275,7 +400,7 @@ function mountVisual(container, cue, reducedMotion, image, weather) {
           })),
           { duration: 470, iterations: Infinity },
         );
-      else if (cue.kind === "mist")
+      else if (cue.kind === "mist") {
         effect.animate(
           [{ transform: "translateX(-10%)" }, { transform: "translateX(10%)" }],
           {
@@ -285,16 +410,36 @@ function mountVisual(container, cue, reducedMotion, image, weather) {
             easing: "ease-in-out",
           },
         );
+        effect.children[0].animate(
+          [
+            { transform: "translate(13%, 6%) scaleY(0.82)", opacity: 0.65 },
+            { transform: "translate(1%, -4%) scaleY(1.16)", opacity: 1 },
+            { transform: "translate(-12%, 3%) scaleY(0.98)", opacity: 0.78 },
+          ],
+          {
+            duration: 9100,
+            iterations: Infinity,
+            direction: "alternate",
+            easing: "ease-in-out",
+          },
+        );
+      } else if (cue.kind === "thunder") animateThunder(effect, layer, cue);
       else
         effect.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 150 });
     } catch {
       // Retain the static effect on older WebViews.
     }
   }
-  return () => {
-    for (const animation of effect.getAnimations?.() ?? []) animation.cancel();
+  const remove = () => {
+    for (const animation of layer.getAnimations?.({ subtree: true }) ?? [])
+      animation.cancel();
     layer.remove();
   };
+  if (setStrength)
+    remove.setStrength = (strength) => {
+      if (validStrength(strength)) setStrength(strength);
+    };
+  return remove;
 }
 
 // Private trials and TV cues share the renderer. A cancelled or expired
@@ -369,22 +514,22 @@ function createVisualSlot(window, container, pictureReady, weather) {
     }
     clear();
     seq = state.seq;
+    const sustained = weather && endMs === undefined;
     if (
       !confirmed ||
       !validVisualCue(cue) ||
       !Number.isSafeInteger(startMs) ||
       startMs < 0 ||
       startMs - hostNow > 1000 ||
-      (weather
-        ? !["rain", "mist"].includes(cue.kind)
-        : !Number.isSafeInteger(endMs) ||
+      (!sustained &&
+        (!Number.isSafeInteger(endMs) ||
           endMs - startMs < 1000 ||
-          endMs - startMs > 30000)
+          endMs - startMs > 30000))
     )
       return;
     // The host abandons a weather start if it cannot be confirmed in
     // five seconds. A delayed first packet must not flash a missed start.
-    const run = { endMs: weather ? startMs + 5000 : endMs, schedule };
+    const run = { endMs: sustained ? startMs + 5000 : endMs, schedule };
     active = run;
     const now = () => performance.now() + run.offset;
     const expired = () =>
@@ -406,7 +551,7 @@ function createVisualSlot(window, container, pictureReady, weather) {
           if (active !== run) return;
           if (expired()) return clear();
           run.painted = seq;
-          if (weather) {
+          if (sustained) {
             window.clearTimeout(run.expiry);
             run.endMs = Infinity;
           }
@@ -456,12 +601,87 @@ function createVisualSlot(window, container, pictureReady, weather) {
   };
 }
 
+// The original protocol sent a single held effect directly on weather.
+// New hosts send a complete snapshot with one occurrence per weather kind.
+function weatherSnapshot(state) {
+  const layers =
+    state.layers === undefined ? (state.cue ? [state] : []) : state.layers;
+  if (!Array.isArray(layers) || layers.length > weatherKinds.length) return [];
+  for (const layer of layers) {
+    if (
+      !weatherKinds.includes(layer?.cue?.kind) ||
+      !Number.isSafeInteger(layer.seq) ||
+      layer.seq <= 0 ||
+      layer.seq > state.seq
+    )
+      return [];
+  }
+  if (
+    new Set(layers.map((l) => l.seq)).size !== layers.length ||
+    new Set(layers.map((l) => l.cue.kind)).size !== layers.length
+  )
+    return [];
+  return layers;
+}
+
+function createWeatherSlots(window, container, pictureReady) {
+  const slots = new Map();
+  let seq = 0,
+    legacy = false;
+  function clear() {
+    for (const slot of slots.values()) slot.clear();
+    slots.clear();
+  }
+  return {
+    clear,
+    reset() {
+      clear();
+      seq = 0;
+      legacy = false;
+    },
+    receive(state, hostNow, offset, confirmed) {
+      if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
+      const layers = weatherSnapshot(state);
+      for (const [id, slot] of slots) {
+        if (!layers.some((l) => l.seq === id)) {
+          slot.clear();
+          slots.delete(id);
+        }
+      }
+      for (const layer of layers) {
+        // Retained layers only take clock corrections. After a local clear
+        // even a newer snapshot must never re-create an older occurrence.
+        if (layer.seq > seq)
+          slots.set(
+            layer.seq,
+            createVisualSlot(window, container, pictureReady, true),
+          );
+        slots.get(layer.seq)?.receive(layer, hostNow, offset, confirmed);
+      }
+      seq = state.seq;
+      legacy = state.layers === undefined;
+    },
+    report() {
+      const painted = [];
+      for (const slot of slots.values()) {
+        const id = slot.painted;
+        if (id !== undefined) painted.push(id);
+      }
+      return {
+        weatherSeq: seq,
+        weatherPainted: legacy ? painted[0] : undefined,
+        weatherLayers: legacy ? [] : painted,
+      };
+    },
+  };
+}
+
 export function createVisualCues(window, container, pictureReady) {
   // Some older TV WebViews can paint the base image but cannot place
   // canvas-relative effects. Keep those TVs eligible for ordinary Shows.
   const supported = window.CSS?.supports?.("width", "1cqmin") === true;
   const timed = createVisualSlot(window, container, pictureReady, false);
-  const weather = createVisualSlot(window, container, pictureReady, true);
+  const weather = createWeatherSlots(window, container, pictureReady);
   let offset = -Infinity,
     recentBest = -Infinity,
     windowStart;
@@ -509,8 +729,7 @@ export function createVisualCues(window, container, pictureReady) {
         visualSeq: timed.seq,
         visualPainted: timed.painted,
         visualV2: true,
-        weatherSeq: weather.seq,
-        weatherPainted: weather.painted,
+        ...weather.report(),
       };
     },
   };

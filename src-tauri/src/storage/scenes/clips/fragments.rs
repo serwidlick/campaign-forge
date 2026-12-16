@@ -14,6 +14,26 @@ pub(super) const INVALID: &str = "Invalid playback fragments. Prepare the clip a
 pub(super) const TOO_LARGE: &str =
     "A playback segment exceeds 2 MiB. Reduce the source resolution.";
 
+// The bundled loops each fit in a single media fragment. Keep it resident
+// across loop boundaries, with the global seek index for desktop auditions.
+pub(super) fn single_audio(data: &[u8]) -> Option<(usize, (u64, u64))> {
+    let init = [b"ftyp", b"moov", b"sidx"]
+        .into_iter()
+        .try_fold(0, |offset, kind| {
+            let rest = data.get(offset..)?;
+            (rest.get(4..8)? == kind).then_some(offset + 8 + child(rest, kind)?.len())
+        })?;
+    let media = data.get(init..)?;
+    let moof = child(media, b"moof")?;
+    let mdat = child(media, b"mdat")?;
+    if moof.len() + mdat.len() + 16 != media.len() || media.len() as u64 > MAX_FRAGMENT {
+        return None;
+    }
+    let traf = child(moof, b"traf")?;
+    let timing = timing::tail(traf, timing::timescale(data)?)?;
+    (timing::start(traf)? == 0).then_some((init, timing.bounds_ms()))
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct Fragment {
     offset: u64,

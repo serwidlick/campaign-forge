@@ -7,7 +7,14 @@ import type { Scene, Sources } from "./model";
 import { choice, field } from "./scene-style";
 import { Seconds } from "./track-controls";
 import type { VisualFeature } from "./use-visual-features";
-import { changePreset, linkableSounds, usesVisualSource } from "./visual-cues";
+import {
+  changePreset,
+  defaultWeatherStrength,
+  isWeather,
+  linkableSounds,
+  usesVisualSource,
+  weatherLabels,
+} from "./visual-cues";
 import { CardSource, HighlightSource } from "./VisualCueSource";
 
 type Change = (cue: VisualCue, merge?: string) => void;
@@ -33,6 +40,7 @@ function Percent({
       {label}
       <input
         aria-label={label}
+        aria-valuetext={percent + "%"}
         type="range"
         className="min-w-0 flex-1"
         min={min}
@@ -44,6 +52,73 @@ function Percent({
       />
       <span className="w-10 text-right tabular-nums">{percent}%</span>
     </label>
+  );
+}
+
+const strengths = [
+  ["Light", 25],
+  ["Normal", defaultWeatherStrength],
+  ["Heavy", 100],
+] as const;
+
+function WeatherStrength({
+  cue,
+  change,
+  finish,
+}: {
+  cue: VisualCue;
+  change: Change;
+  finish: () => void;
+}) {
+  const strength = cue.strength ?? defaultWeatherStrength;
+  return (
+    <div className="space-y-1.5">
+      <Percent
+        label="Strength"
+        min={1}
+        value={strength / 100}
+        change={(value) =>
+          change({ ...cue, strength: Math.round(value * 100) }, "strength")
+        }
+        finish={finish}
+      />
+      <div className="flex gap-1">
+        {strengths.map(([label, value]) => (
+          <button
+            key={label}
+            className={choice + " flex-1 bg-ink-800"}
+            aria-pressed={strength === value}
+            onClick={() => {
+              if (strength !== value) change({ ...cue, strength: value });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {cue.kind === "thunder" && (
+        <>
+          <label className="flex min-h-8 items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={cue.flash ?? true}
+              onChange={(event) =>
+                change({
+                  ...cue,
+                  flash: event.target.checked ? undefined : false,
+                })
+              }
+            />
+            Screen flash
+          </label>
+          <p className="text-ink-400">
+            Reduced motion skips the flash. Link a sound to a manual cue for the
+            rumble.
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -150,6 +225,7 @@ export function VisualCueSettings({
   scene,
   sources,
   rich,
+  weatherSettings,
   features,
   problem,
   cue,
@@ -161,6 +237,7 @@ export function VisualCueSettings({
   scene: Scene;
   sources: Sources;
   rich: boolean;
+  weatherSettings: boolean;
   features?: VisualFeature[];
   problem?: string;
   cue: VisualCue;
@@ -199,12 +276,18 @@ export function VisualCueSettings({
               <option value="highlight">Map highlight</option>
               <option value="image">Image card</option>
               <option value="portrait">Portrait card</option>
-              <option value="rain">Rain</option>
-              <option value="mist">Mist</option>
+              <option value="rain">{weatherLabels.rain}</option>
+              <option value="mist">{weatherLabels.mist}</option>
+              {weatherSettings && (
+                <option value="thunder">{weatherLabels.thunder}</option>
+              )}
             </>
           )}
         </select>
       </label>
+      {weatherSettings && isWeather(cue.kind) && (
+        <WeatherStrength cue={cue} change={change} finish={finish} />
+      )}
       {(cue.kind === "image" || cue.kind === "portrait") && (
         <CardSource cue={cue} sources={sources} change={change} />
       )}

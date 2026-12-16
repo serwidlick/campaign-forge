@@ -2,6 +2,76 @@ use super::*;
 
 const CLICK: &[u8] = include_bytes!("../../../../web/click.mp3");
 
+#[test]
+fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media() {
+    let (_temp, state, root) = setup();
+    let campaign = state.current_campaign().unwrap().id;
+    let catalog = command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let sounds = catalog["builtInSounds"].as_array().unwrap();
+    assert_eq!(sounds.len(), 3);
+    assert_eq!(catalog["clips"], json!([]));
+    let mut scene = draft();
+    scene["version"] = json!(3);
+    let mut tracks = Vec::new();
+    for (clip, (name, duration)) in
+        sounds
+            .iter()
+            .zip([("Rain", 29056), ("Waves", 31104), ("Thunder", 34048)])
+    {
+        let id = clip["id"].as_str().unwrap();
+        let cut = &clip["cuts"][0];
+        let cut_id = cut["id"].as_str().unwrap();
+        let rev = cut["revision"].as_str().unwrap();
+        assert_eq!(clip["name"], name);
+        assert_eq!(clip["durationMs"], duration);
+        assert_eq!(cut["endMs"], duration);
+        assert_eq!(cut["approved"], true);
+        assert_eq!(cut["video"], false);
+        assert_eq!(cut["audioTrack"], 0);
+        let key = format!("{campaign}.{id}.{cut_id}.{rev}.audio");
+        let mut preview = clips::preview(&state, &key).unwrap();
+        assert_eq!(preview.mime, "audio/mp4");
+        let stream = clips::resolve(&state, id, cut_id, false).unwrap();
+        assert_eq!(stream.times, [0]);
+        assert_eq!(stream.duration_ms, duration);
+        assert_eq!(stream.revision, rev);
+        let init = stream.segment(&state, 0).unwrap();
+        let audio = stream.segment(&state, 1).unwrap();
+        assert_eq!(&init[4..8], b"ftyp");
+        assert_eq!(&audio[4..8], b"moof");
+        let bytes = [init, audio].concat();
+        assert_eq!(digest(&bytes), rev);
+        assert_eq!(preview.read(0, preview.size - 1).unwrap(), bytes);
+        assert_eq!(preview.read(680, 820).unwrap(), bytes[680..=820]);
+        assert!(stream.segment(&state, 2).is_err());
+        assert!(clips::resolve(&state, id, cut_id, true).is_err());
+        assert!(clips::resolve(&state, id, id, false).is_err());
+        assert!(clips::preview(&state, &key.replace(rev, "old")).is_err());
+        assert!(clips::preview(&state, &key.replace(".audio", ".video")).is_err());
+        assert!(clips::preview(&state, &key.replace(&campaign, "other")).is_err());
+        tracks.push(json!({
+            "id":Uuid::new_v4().to_string(), "clipId":id, "cutId":cut_id, "name":name,
+            "kind":"ambience","loop":true,"manual":false,"muted":false,
+            "level":0.8,"pan":0,"fadeInMs":0,"fadeOutMs":0,"delayMs":0
+        }));
+    }
+    scene["tracks"] = json!(tracks);
+    let saved = command(
+        &state,
+        json!({"action":"save","sceneVersion":3,"scene":scene}),
+    )
+    .unwrap();
+    let reopened = command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    assert_eq!(reopened["scenes"][0], saved);
+    assert_eq!(reopened["builtInSounds"], catalog["builtInSounds"]);
+    for dir in [RECORDS, ORIGINALS] {
+        let path = root.join(dir);
+        assert!(!path.exists() || fs::read_dir(path).unwrap().next().is_none());
+    }
+    let (_dir, other, _) = setup();
+    assert_eq!(library(&other)["builtInSounds"], catalog["builtInSounds"]);
+}
+
 // Exercise the actual Tauri URL converter, app media policy and WebView2
 // range requests. This needs an interactive Windows desktop, unlike CI.
 #[cfg(windows)]
@@ -23,6 +93,20 @@ fn native_clip_preview_seeks_in_webview2() {
         clip["revision"].as_str().unwrap()
     );
     let mut tracks = vec![("audio", key, None)];
+    let campaign = state.current_campaign().unwrap().id;
+    for sound in library(&state)["builtInSounds"].as_array().unwrap() {
+        let cut = &sound["cuts"][0];
+        tracks.push((
+            "audio",
+            format!(
+                "{campaign}.{}.{}.{}.audio",
+                sound["id"].as_str().unwrap(),
+                cut["id"].as_str().unwrap(),
+                cut["revision"].as_str().unwrap()
+            ),
+            sound["durationMs"].as_u64(),
+        ));
+    }
     // Exercise both prepared stream timebases in the same WebView2 event
     // loop. Some FFmpeg distributions don't include the required encoders.
     let can_prepare = clips::test_ffmpeg().is_ok_and(|mut cmd| {
