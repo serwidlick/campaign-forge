@@ -89,7 +89,11 @@ async function checkSustainedWeather([left, right], action, weather, title) {
           (layer) => layer !== window.heldRain && !layer.textContent,
         );
         window.heldFog = fog;
-        const animations = fog.getAnimations({ subtree: true });
+        // Fog draws its own frames. Without WebGL it is two CSS animations.
+        const canvas = fog.querySelector("canvas");
+        const moving = canvas
+          ? canvas.dataset.moving === "true"
+          : fog.getAnimations({ subtree: true }).length >= 2;
         const reduced = window.matchMedia(
           "(prefers-reduced-motion: reduce)",
         ).matches;
@@ -97,7 +101,7 @@ async function checkSustainedWeather([left, right], action, weather, title) {
           root.children.length === 3 &&
           window.heldRain.isConnected &&
           root.lastChild.textContent &&
-          (reduced ? !animations.length : animations.length >= 2)
+          moving === !reduced
         );
       }),
     );
@@ -105,9 +109,16 @@ async function checkSustainedWeather([left, right], action, weather, title) {
   await action(weather[2].id, [1, 2], { ...hold, weatherTimed: true });
   for (const page of [left, right]) {
     assert.equal(await page.locator("#visual > span").count(), 4);
+    const strike = await page.evaluate(() => {
+      const [layer] = document.querySelector("#visual").children;
+      const canvas = layer.querySelector("canvas");
+      return canvas
+        ? canvas.dataset.moving === "true"
+        : !!layer.querySelector("[data-weather-flash]");
+    });
     assert.equal(
-      await page.locator("#visual [data-weather-flash]").count(),
-      page === left ? 1 : 0,
+      strike,
+      page === left,
       "Only the display with motion enabled should flash",
     );
     assert.equal(await page.locator("#visual").textContent(), title.text);
@@ -588,11 +599,16 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
   await speaker.waitForFunction(hasSounds, 2);
   assert.ok(await silent.evaluate(hasSounds, 0));
   for (const page of pages) {
-    assert.equal(await page.locator("#visual svg").count(), 3);
-    const moving = await page
-      .locator("#visual svg")
+    // One canvas, or three sheets of water without WebGL.
+    const water = page.locator("#visual canvas, #visual svg");
+    assert.ok([1, 3].includes(await water.count()));
+    const moving = await water
       .first()
-      .evaluate((swell) => swell.getAnimations().length > 0);
+      .evaluate((drawn) =>
+        drawn.localName === "canvas"
+          ? drawn.dataset.moving === "true"
+          : drawn.getAnimations().length > 0,
+      );
     assert.equal(
       moving,
       await page.evaluate(

@@ -9,7 +9,14 @@ const cue = { kind: "waves", color: "#8fc4d6", durationMs: 4000, strength: 60 };
 
 // Just enough of a browser to follow the canvas through its whole life.
 function display({ webgl = true, linked = true, compiled = true } = {}) {
-  const state = { linked, compiled, released: 0, times: [], counts: [] };
+  const state = {
+    linked,
+    compiled,
+    released: 0,
+    times: [],
+    counts: [],
+    flashes: [],
+  };
   const frames = new Map();
   const canvases = [];
   let frameId = 0;
@@ -22,6 +29,7 @@ function display({ webgl = true, linked = true, compiled = true } = {}) {
       getUniformLocation: (_, name) => name,
       uniform1f(name, value) {
         if (name === "time") state.times.push(value);
+        if (name === "flash") state.flashes.push(value);
       },
       drawArrays: (_mode, _first, count) => state.counts.push(count),
       getExtension: (name) =>
@@ -101,7 +109,7 @@ function display({ webgl = true, linked = true, compiled = true } = {}) {
 const isCss = ({ children }) =>
   children.length === 3 && children.every((c) => c.tag === "svg");
 
-test("a splash plays from its beginning once its shaders are ready", () => {
+test("a wave plays from its beginning once its shaders are ready", () => {
   const tv = display({ compiled: false });
   const stop = renderVisualCue(tv.container, cue, false);
   tv.frame(1000);
@@ -118,7 +126,7 @@ test("a splash plays from its beginning once its shaders are ready", () => {
   assert.equal(tv.container.children.length, 0);
 });
 
-test("reduced motion shows one still splash and redraws it only when changed", () => {
+test("reduced motion shows one still wave and redraws it only when changed", () => {
   const tv = display();
   const stop = renderVisualCue(tv.container, cue, true);
   tv.frame(1000);
@@ -133,7 +141,7 @@ test("reduced motion shows one still splash and redraws it only when changed", (
   stop();
 });
 
-test("a TV prepares the waves once, after its first picture and out of sight", () => {
+test("a TV prepares the slow shaders once, after its first picture and out of sight", () => {
   const tv = display();
   const window = Object.assign(tv.document.defaultView, {
     document: tv.document,
@@ -145,18 +153,21 @@ test("a TV prepares the waves once, after its first picture and out of sight", (
   assert.equal(tv.canvases.length, 0);
   cues.receive(undefined, 0, true);
   cues.receive(undefined, 1, true);
-  assert.equal(tv.canvases.length, 1);
+  const prepared = tv.canvases.length;
+  assert.ok(prepared > 0);
   tv.frame(1000);
-  assert.equal(tv.released, 1);
+  cues.receive(undefined, 2, true);
+  assert.equal(tv.canvases.length, prepared);
+  assert.equal(tv.released, prepared);
   assert.equal(tv.frames.size, 0);
   assert.equal(tv.container.children.length, 0);
 });
 
-test("displays without working WebGL use the simpler splatter", () => {
+test("displays without working WebGL use the simpler waves", () => {
   const none = display({ webgl: false });
   renderVisualCue(none.container, cue, false);
   assert.ok(isCss(none.surface()));
-  assert.ok(none.surface().children.every((burst) => burst.animated));
+  assert.ok(none.surface().children.every((sheet) => sheet.animated));
 
   const broken = display({ linked: false });
   renderVisualCue(broken.container, cue, false);
@@ -174,11 +185,12 @@ test("a lost context keeps the current strength and the motion preference", () =
     tv.canvases[0].emit("webglcontextlost");
     const surface = tv.surface();
     assert.ok(isCss(surface));
-    assert.equal(surface.style.opacity, "1");
+    const top = () => Math.round(parseFloat(surface.style.inset));
+    assert.equal(top(), 10);
     assert.ok(surface.children.every((c) => !!c.animated === !reduced));
     assert.equal(tv.frames.size, 0);
     stop.setStrength(50);
-    assert.equal(surface.style.opacity, "0.65");
+    assert.equal(top(), 37);
     stop();
     assert.equal(tv.container.children.length, 0);
   }
@@ -199,4 +211,32 @@ test("a slow display draws fewer pixels, then falls back if that is not enough",
   assert.ok(canvas.width < width);
   for (let i = 0; i < 100; ++i) tv.frame((now += 80));
   assert.ok(isCss(tv.surface()));
+});
+
+test("only moving thunder with Screen flash on lights the whole scene", () => {
+  const strike = { ...cue, kind: "thunder" };
+  for (const [flash, reduced, expected] of [
+    [undefined, false, 1],
+    [true, false, 1],
+    [false, false, 0],
+    [true, true, 0],
+  ]) {
+    const tv = display();
+    const stop = renderVisualCue(tv.container, { ...strike, flash }, reduced);
+    tv.frame(1000);
+    assert.deepEqual([...new Set(tv.flashes)], [expected]);
+    stop();
+  }
+});
+
+test("every weather effect draws on a canvas and returns it", () => {
+  for (const kind of ["rain", "mist", "thunder", "waves"]) {
+    const tv = display();
+    const stop = renderVisualCue(tv.container, { ...cue, kind }, false);
+    tv.frame(1000);
+    assert.equal(tv.canvases.length, 1, kind);
+    assert.ok(tv.counts.length > 0, kind);
+    stop();
+    assert.equal(tv.released, 1, kind);
+  }
 });

@@ -16,14 +16,22 @@ A **cue** is a saved instruction with a GM name, timing, colour and optional sou
 | `animate()`            | Start optional motion on the layer or its descendants. Keep any flash inside this hook so reduced motion suppresses it. |
 | `dispose()`            | Release anything that outlives the layer, such as a WebGL context or a frame callback.                                  |
 
-## Change the water effects
+## Change the weather effects
 
-Rain and waves are WebGL shaders in [screen-water.js](../src-tauri/web/screen-water.js). Rain is falling streaks, distant curtains and beads that run down the glass. Waves shows only the water a wave throws at the screen, never the wave itself. Splats land together with a burst of spray, then drip, slide and leave running drops. A new one hits every 6.6 seconds. Each effect lists its passes, the moment shown for reduced motion and the most pixels it may draw.
+Weather is drawn by WebGL shaders in [screen-shaders.js](../src-tauri/web/screen-shaders.js). Each effect lists its passes, the moment shown for reduced motion and the most pixels it may draw.
 
-- Work out each drop from its index and the time. There is no simulation state, so two TVs that start together show the same splash.
-- Keep a light and a dark edge on anything small. White rain alone disappears on a parchment map.
-- Shaders compile in the background where the browser supports it. A TV compiles the waves once its first picture is up, so the first one strikes on time. A first **Try here** can start up to a second late. The clock starts with the first drawn frame, so the splash still plays from its beginning.
-- A display that stays under 25 frames a second draws fewer pixels. If WebGL is missing, fails, or is still too slow, `withWater` in [screen-weather.js](../src-tauri/web/screen-weather.js) switches to the CSS drawing at the same strength. Keep both working.
+- **Rain** is falling streaks, distant curtains and small drops on the glass. A heavy drop darts down and leaves a few beads behind. Avoid a solid tail, which looks like a blob on a string.
+- **Waves** is surf seen from above. A wave washes up from the bottom edge, slows, and drains back with foam left behind while a smaller one follows it in. Keep the spray and spatter light. The cycle is 8 seconds.
+- **Mist** is three depths of fog that drift at different speeds and curl as they move.
+- **Thunder** gathers cloud along the top and strikes every 4.1 seconds, starting at once so it meets a linked sound. The scene may brighten once per strike. Never add a flicker: fast flashes can cause seizures. Reduced motion and **Screen flash** off both remove the flash.
+
+When you change them:
+
+- Work out everything from the time and an index. There is no simulation state, so two TVs that start together show the same wave and the same bolt.
+- Keep a light and a dark edge on anything small. White alone disappears on a parchment map.
+- Noise that bends other noise must stay gentle, or foam and fog smear into streaks.
+- Shaders compile in the background where the browser supports it. A TV compiles the slow ones once its first picture is up, so the first cue starts on time. A first **Try here** can start up to a second late. The clock starts with the first drawn frame, so the effect still plays from its beginning.
+- A display that stays under 25 frames a second draws fewer pixels. If WebGL is missing, fails, or is still too slow, `withCanvas` in [screen-weather.js](../src-tauri/web/screen-weather.js) switches to the CSS drawing at the same strength. Keep both working.
 
 ## Add a control or family
 
