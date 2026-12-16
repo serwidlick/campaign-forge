@@ -46,9 +46,11 @@ fn same_publication(previous: &Element, saved: &Element) -> bool {
     matches!(a.kind.as_str(), "map" | "encounter")
         && a.kind == b.kind
         && a.id == b.id
-        && ["image", "portrait", "file", "fog", "shared", "audience"]
-            .iter()
-            .all(|&key| a.extra.get(key) == b.extra.get(key))
+        && [
+            "image", "portrait", "file", "fog", "shared", "audience", "battle",
+        ]
+        .iter()
+        .all(|&key| a.extra.get(key) == b.extra.get(key))
 }
 
 fn save_source(

@@ -1749,3 +1749,118 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     assert!(print(&canvas) / 800 < 150 && print(&canvas) % 800 < 200);
     assert!(movement(&geometry, &moved).is_none());
 }
+
+#[test]
+fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":true,"image":path,"width":100,"height":50,"grid":{"size":25}}),
+    );
+    let secret = page(&state, "creature", json!({}));
+    let fight = |moved: [i64; 2]| {
+        json!({
+            "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},
+            "combatants":[
+                {"id":"a","name":"Ayla","showOnScreen":true,"initiative":15,"pos":[0,0]},
+                {"id":"b","name":"Bram","initiative":9,"pos":moved},
+                {"id":"h","name":"Lurker","hidden":true,"pos":[1,1]},
+                {"id":"p","name":"Spy","element":secret.meta.id,"pos":[2,0]},
+                {"id":"o","name":"Off the map","pos":[9,9]}
+            ]
+        })
+    };
+    let encounter = page(&state, "encounter", fight([3, 1]));
+    let board = item("battle", &encounter.meta.id);
+    let mut scene = layout(vec![board.clone()]);
+    scene.version = 2;
+
+    let rendered = render(&state, &scene).unwrap();
+    let picture = image::load_from_memory(&rendered.png).unwrap().to_rgba8();
+    let (w, h) = (picture.width() as f64, picture.height() as f64);
+    let scale = (w / 100.).min(h / 50.);
+    let (left, top) = ((w - 100. * scale) / 2., (h - 50. * scale) / 2.);
+    let at = |col: f64, row: f64| {
+        let pixel = picture.get_pixel(
+            (left + (col + 0.5) * 25. * scale) as u32,
+            (top + (row + 0.5) * 25. * scale) as u32,
+        );
+        [pixel[0], pixel[1], pixel[2]]
+    };
+    let (red, blue, ink) = ([255, 0, 0], [0, 0, 255], [14, 15, 19]);
+    assert_eq!(at(3., 1.), ink, "a public combatant has a token");
+    assert_eq!(at(1., 1.), red, "a hidden combatant has none");
+    assert_eq!(at(2., 0.), blue, "nor has one linked to a private page");
+    assert_eq!(at(1., 0.), red, "an empty square shows the map");
+    // Only the combatant ticked Show on screen gets a letter in its token.
+    assert_ne!(at(0., 0.), red);
+    let lettered = |col: f64| {
+        (-8..=8).any(|dx| {
+            (-8..=8).any(|dy| {
+                let pixel = picture.get_pixel(
+                    (left + (col + 0.5) * 25. * scale + f64::from(dx) * scale * 0.6) as u32,
+                    (top + 12.5 * scale + f64::from(dy) * scale * 0.6) as u32,
+                );
+                pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200
+            })
+        })
+    };
+    assert!(lettered(0.), "Ayla's token carries her initial");
+
+    // The editor is shown the same board, drawn by the host over the map.
+    let preview = layer(&state, &board).unwrap();
+    assert_eq!(
+        (&preview["width"], &preview["height"]),
+        (&json!(100), &json!(50))
+    );
+    assert_eq!(preview["mime"], "image/png");
+
+    // A move changes the proof, so a screen never keeps a stale board.
+    let before = fingerprint(&state, &scene).unwrap();
+    assert_eq!(before, rendered.fingerprint);
+    let saved = state
+        .save_element(SaveElementInput {
+            id: encounter.meta.id.clone(),
+            name: encounter.meta.name.clone(),
+            tags: encounter.meta.tags.clone(),
+            body: encounter.body.clone(),
+            extra: Some(serde_json::from_value(fight([1, 0])).unwrap()),
+            base_version: Some(encounter.version.clone()),
+        })
+        .unwrap();
+    assert_ne!(fingerprint(&state, &scene).unwrap(), before);
+    assert!(prior_to_source_edit(
+        &state,
+        &scene,
+        &encounter,
+        &saved.version,
+        &before
+    ));
+    let moved = image::load_from_memory(&render(&state, &scene).unwrap().png)
+        .unwrap()
+        .to_rgba8();
+    let centre = moved.get_pixel(
+        (left + 1.5 * 25. * scale) as u32,
+        (top + 0.5 * 25. * scale) as u32,
+    );
+    assert_eq!([centre[0], centre[1], centre[2]], ink);
+
+    // A screen needs the map itself to be public; a player does not.
+    let mut private = map.meta.extra.clone();
+    private.insert("shared".into(), json!(false));
+    state
+        .save_element(SaveElementInput {
+            id: map.meta.id.clone(),
+            name: map.meta.name.clone(),
+            tags: map.meta.tags.clone(),
+            body: map.body.clone(),
+            extra: Some(private),
+            base_version: Some(map.version.clone()),
+        })
+        .unwrap();
+    assert!(render(&state, &scene).is_err_and(|e| e.contains("battle map")));
+    assert!(fingerprint(&state, &scene).is_err());
+}

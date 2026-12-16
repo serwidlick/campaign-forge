@@ -4,6 +4,7 @@ import {
   Film,
   Image,
   ListOrdered,
+  Swords,
   Lock,
   Map,
   TriangleAlert,
@@ -28,6 +29,7 @@ const icons: Record<Kind | "video", LucideIcon> = {
   portrait: UserRound,
   handout: FileText,
   initiative: ListOrdered,
+  battle: Swords,
   text: Type,
   video: Film,
 };

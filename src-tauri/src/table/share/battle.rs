@@ -51,7 +51,7 @@ fn number(value: Option<&Value>) -> Option<f64> {
 /// The board a map makes, or `None` when it cannot be one: no picture, no
 /// size, no usable grid, a fogged map (its picture is protected) or a picture
 /// kept for screens only.
-fn board_of(map: &Extra) -> Option<Value> {
+pub(super) fn board_of(map: &Extra) -> Option<Value> {
     if map.contains_key("fog") {
         return None;
     }
@@ -131,7 +131,7 @@ pub(super) fn image<'a>(kind: &str, extra: &'a Extra) -> Option<&'a str> {
 }
 
 /// A token may stand on any cell whose centre is on the picture.
-fn on_map(board: &Value, [col, row]: [i64; 2]) -> bool {
+pub(super) fn on_map(board: &Value, [col, row]: [i64; 2]) -> bool {
     let Some(grid) = board.get("grid") else {
         return false;
     };
@@ -165,6 +165,18 @@ fn initiative(row: &Value) -> Option<i64> {
 
 fn down(row: &Value) -> bool {
     row.get("down") == Some(&Value::Bool(true))
+}
+
+/// Whether the combatant at `index` acts now: it is their turn, or they are
+/// standing and tied on initiative with whoever's turn it is.
+pub(super) fn shares_turn(rows: &[Value], turn: usize, index: usize) -> bool {
+    let Some(row) = rows.get(index) else {
+        return false;
+    };
+    index == turn
+        || rows.get(turn).is_some_and(|current| {
+            !down(row) && initiative(current).is_some() && initiative(current) == initiative(row)
+        })
 }
 
 /// Decides a player's move. `encounter` is the GM's copy, `board` the one
@@ -202,10 +214,7 @@ pub(super) fn check_move(
         return Err(Refusal::NotYours);
     }
     let turn = encounter.get("turn").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let shares_turn = rows.get(turn).is_some_and(|current| {
-        !down(row) && initiative(current).is_some() && initiative(current) == initiative(row)
-    });
-    if index != turn && !shares_turn {
+    if !shares_turn(rows, turn, index) {
         return Err(Refusal::NotYourTurn);
     }
     let board = board.ok_or(Refusal::NoBoard)?;

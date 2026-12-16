@@ -34,6 +34,7 @@ pub(crate) mod timings {
         [&SCANS, &RENDER, &ENCODE].map(|c| c.swap(0, Ordering::Relaxed))
     }
 }
+mod battle;
 mod board;
 mod geometry;
 mod initiative;
@@ -73,6 +74,7 @@ pub(crate) fn protected(extra: &Extra) -> bool {
 struct PublicLink {
     name: Option<String>,
     is_map: bool,
+    is_character: bool,
 }
 
 /// None denotes a duplicate ID. Keep only the metadata needed for permission
@@ -168,7 +170,15 @@ impl Sources {
                     let name =
                         (meta.name.len() <= text::MAX_CAPTION_BYTES).then(|| meta.name.clone());
                     let is_map = meta.kind == "map";
-                    public_links.insert(id.clone(), PublicLink { name, is_map });
+                    let is_character = meta.kind == "character";
+                    public_links.insert(
+                        id.clone(),
+                        PublicLink {
+                            name,
+                            is_map,
+                            is_character,
+                        },
+                    );
                 }
                 pages
                     .entry(id.clone())
@@ -600,8 +610,20 @@ fn resolve_sources(
     let sources = if visible().all(|item| item.kind == "text") {
         Sources::literal(state)?
     } else {
+        // A battle layer also needs the map its encounter is played on.
+        let maps: Vec<String> = visible()
+            .filter(|item| item.kind == "battle")
+            .filter_map(|item| item.source_id.as_deref())
+            .flat_map(|id| {
+                let before = previous
+                    .filter(|(old, _)| old.meta.id == id)
+                    .and_then(|(old, _)| super::battle::map_of(&old.meta.kind, &old.meta.extra));
+                battle::map_hint(state, id).into_iter().chain(before)
+            })
+            .collect();
         let selected = visible()
             .filter_map(|item| item.source_id.as_deref())
+            .chain(maps.iter().map(String::as_str))
             .collect();
         Sources::read_for_source_edit(state, None, &selected, previous)?
     };
@@ -651,6 +673,28 @@ fn resolve_sources(
                     text_layout = Some(board::draw(&mut t.image, &roster, item.style.as_ref())?);
                     Ok(())
                 })
+            }
+            "battle" => {
+                let (map, board) = sources.battle(id, &mut hash)?;
+                sources
+                    .artwork(
+                        state,
+                        "map",
+                        map,
+                        MapAnnotations::default(),
+                        &mut hash,
+                        &mut reads,
+                    )
+                    .and_then(|picture| {
+                        if let Some(t) = tile.as_mut() {
+                            let source = picture.decode(&sources, state)?;
+                            let transform = t.picture(item, &source, Annotations::default())?;
+                            battle::draw(&mut t.image, &board, transform);
+                        } else {
+                            inputs.insert(picture.digest, picture.bytes.len());
+                        }
+                        Ok(())
+                    })
             }
             "handout" => {
                 let page = sources.handout(id)?;
@@ -998,8 +1042,36 @@ pub(crate) fn inspect_layer(
     if item.hidden || id.is_empty() || id.len() > 256 || id.contains(['/', '\\', '\0']) {
         return Err("Choose a visible layer with a campaign source.".into());
     }
-    let sources = Sources::read(state, None, &HashSet::from([id]))?;
+    let map = (item.kind == "battle")
+        .then(|| battle::map_hint(state, id))
+        .flatten();
+    let selected = std::iter::once(id).chain(map.as_deref()).collect();
+    let sources = Sources::read(state, None, &selected)?;
     let output = match item.kind.as_str() {
+        "battle" => {
+            let (map, board) = sources.battle(id, &mut Sha256::new())?;
+            let picture = sources.artwork(
+                state,
+                "map",
+                map,
+                MapAnnotations::default(),
+                &mut Sha256::new(),
+                &mut FrameReads::default(),
+            )?;
+            let source = picture.decode(&sources, state)?;
+            if check_only {
+                json!({"wholeBody":false})
+            } else {
+                // The editor shows exactly what a screen would: the board is
+                // drawn here, over the whole map, by the same code.
+                let mut image = source.as_ref().clone();
+                battle::draw(&mut image, &board, [0.0, 0.0, 1.0]);
+                json!({
+                    "width":image.width(), "height":image.height(), "mime":"image/png",
+                    "data":BASE64_STANDARD.encode(raster::encode(image)?),
+                })
+            }
+        }
         "initiative" => {
             let roster = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
             if check_only {

@@ -216,7 +216,7 @@ impl<'a> Renewal<'a> {
                 if !picture.scene.items.iter().any(|layer| {
                     matches!(
                         layer.kind.as_str(),
-                        "map" | "initiative" | "handout" | "portrait"
+                        "map" | "initiative" | "battle" | "handout" | "portrait"
                     ) && !layer.hidden
                         && layer.source_id.as_deref() == Some(id)
                 }) {

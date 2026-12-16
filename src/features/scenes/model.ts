@@ -18,7 +18,7 @@ import type {
 
 export type Rect = [number, number, number, number];
 export type Kind =
-  "map" | "portrait" | "image" | "handout" | "initiative" | "text";
+  "map" | "portrait" | "image" | "handout" | "initiative" | "battle" | "text";
 export type Template = "blank" | "full" | "side" | "split" | "introduction";
 
 export interface FrameStyle {
@@ -175,6 +175,7 @@ export const labels: Record<Kind, string> = {
   portrait: "Portrait",
   handout: "Handout",
   initiative: "Turn order",
+  battle: "Battle map",
   text: "Text",
 };
 export const maxItems = 16;
@@ -457,6 +458,7 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
     portrait: [],
     handout: [],
     initiative: [],
+    battle: [],
     image: media.map(({ id, name, approved, revision }) => ({
       id,
       name,
@@ -508,6 +510,11 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
           )
         : [];
       sources.initiative.push(linked(links));
+      // The board is the encounter's map with a token per combatant, so it
+      // goes stale when the map, the encounter or a linked page changes.
+      const battle = element.battle as { map?: unknown } | undefined;
+      if (typeof battle?.map === "string" && battle.map)
+        sources.battle.push(linked([...links, battle.map]));
     }
     sources.handout.push(linked(element.links));
   }
@@ -844,7 +851,11 @@ function requiredVersion(patch: Partial<Scene>) {
     return 3;
   if (
     patch.items?.some(
-      (i) => i.frameLocked || i.style || i.kind === "initiative",
+      (i) =>
+        i.frameLocked ||
+        i.style ||
+        i.kind === "initiative" ||
+        i.kind === "battle",
     )
   )
     return 2;

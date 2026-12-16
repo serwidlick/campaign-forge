@@ -89,7 +89,11 @@ export function instantiate(
   return {
     ...newScene("blank", name, order),
     canvas,
-    version: slots.some((s) => s.style || s.kind === "initiative") ? 2 : 1,
+    version: slots.some(
+      (s) => s.style || s.kind === "initiative" || s.kind === "battle",
+    )
+      ? 2
+      : 1,
     items: slots.map(
       ({ kind, rect, fit, transparent, annotations, style }) => ({
         ...newItem(kind, undefined, [...rect]),

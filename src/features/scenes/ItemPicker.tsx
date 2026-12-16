@@ -43,6 +43,17 @@ const sourceInfo = {
       </>
     ),
   },
+  battle: {
+    heading: "Encounters with a battle map",
+    hint: (
+      <>
+        In <strong>Encounters → Battle map</strong>, choose a map with a grid
+        and place the tokens. Share the encounter and its map with everyone. A
+        token shows a letter only for names ticked{" "}
+        <strong>Show on screen</strong>.
+      </>
+    ),
+  },
 };
 
 export function ItemPicker({
@@ -100,7 +111,8 @@ export function ItemPicker({
           >
             {!videoOnly &&
               (Object.keys(labels) as Kind[]).map((type) => {
-                if (type === "initiative" && !modern) return null;
+                if ((type === "initiative" || type === "battle") && !modern)
+                  return null;
                 return (
                   <button
                     type="button"

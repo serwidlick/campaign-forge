@@ -46,6 +46,7 @@ export function changesPreview(changes: DiskChanges, scene: Scene) {
           (changes.elementIds.length > 0 &&
             (i.kind === "handout" ||
               i.kind === "initiative" ||
+              i.kind === "battle" ||
               (i.kind === "map" && anyDetails(i.annotations))))),
     )
   );

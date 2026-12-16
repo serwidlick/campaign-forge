@@ -509,7 +509,7 @@ export function SceneLibrary({
           }}
         >
           {(Object.keys(sources) as (keyof Sources)[])
-            .filter((k) => k !== "initiative" || modern)
+            .filter((k) => (k !== "initiative" && k !== "battle") || modern)
             .map((k) => (
               <option key={k} value={k}>
                 {labels[k]}

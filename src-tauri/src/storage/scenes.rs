@@ -320,13 +320,15 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         }
         if !matches!(
             item.kind.as_str(),
-            "map" | "portrait" | "image" | "text" | "handout" | "initiative"
+            "map" | "portrait" | "image" | "text" | "handout" | "initiative" | "battle"
         ) || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
         }
         if scene.version == 1
-            && (item.kind == "initiative" || item.frame_locked || item.style.is_some())
+            && (matches!(item.kind.as_str(), "initiative" | "battle")
+                || item.frame_locked
+                || item.style.is_some())
         {
             return Err("This layout needs scene version 2.".into());
         }

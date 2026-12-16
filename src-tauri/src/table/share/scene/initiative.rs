@@ -26,7 +26,7 @@ impl Roster<'_> {
 
 /// Before the checkbox existed, only a non-empty alias opted a row in.
 /// Ignore malformed preferences rather than disclosing a name by mistake.
-fn display_name(row: &Value) -> Option<&str> {
+pub(super) fn display_name(row: &Value) -> Option<&str> {
     let alias = match row.get("screenName") {
         Some(Value::String(name)) => name.trim(),
         None => "",
