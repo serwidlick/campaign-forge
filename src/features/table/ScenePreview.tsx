@@ -344,7 +344,7 @@ export function ScenePreview({
   name: string;
   /** The screens playing this scene. */
   targets?: number[];
-  /** Opens this scene in Scenes, where a live copy can be saved. */
+  /** Opens the saved scene privately, without starting a live edit. */
   openInScenes?: () => void;
 }) {
   const offline = !!useContext(SceneScreens)?.offline;
@@ -397,6 +397,7 @@ export function ScenePreview({
   const open = openInScenes && (
     <button
       type="button"
+      title="Open the saved scene privately"
       className="shrink-0 rounded text-ink-200 underline-offset-2 hover:text-ink-100 hover:underline"
       onClick={openInScenes}
     >
@@ -404,7 +405,7 @@ export function ScenePreview({
     </button>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+    <div className="flex flex-1 flex-col gap-1.5">
       {/* The frame keeps its place without a preview, so the controls never jump. */}
       <div
         className="relative flex aspect-video min-h-40 flex-1 items-center justify-center overflow-hidden rounded-lg border border-ink-700 bg-ink-900 @min-[46rem]/now:aspect-auto"
@@ -466,7 +467,7 @@ export function ScenePreview({
             Players see {item ? "a moved map" : "a live copy"} · not saved as a
             scene
           </span>
-          {open}
+          {open ?? <span>Use Manage screens to save this live copy.</span>}
         </p>
       )}
     </div>

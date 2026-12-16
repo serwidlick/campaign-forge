@@ -4,17 +4,24 @@ import type { Scene } from "@/features/scenes/model";
 import type { ScreenRequest, ScreenSource, ScreenStatus } from "@/lib/types";
 import { defaultToolColor } from "./live-pointer";
 import {
+  commandStatus,
+  committedMediaTargets,
   nextScreen,
   pairingScreen,
   sameDisplays,
   sameRevision,
   sameSnapshot,
   sameTarget,
+  screenAudience,
   screenSnapshot,
   type ScreenSnapshot,
 } from "./screen-status";
 
-type Preview = NonNullable<ScreenStatus["preview"]> & { source: ScreenSource };
+export type ShowScope = { target: number; valid: () => boolean };
+type Preview = NonNullable<ScreenStatus["preview"]> & {
+  source: ScreenSource;
+  scope?: ShowScope;
+};
 export type Command = Exclude<
   ScreenRequest,
   { action: "status" | "cancelShow" | "pointer" | "playback" | "stopAudio" }
@@ -26,6 +33,8 @@ export type LiveTool =
 interface ScreenState extends ScreenSnapshot {
   toolColor: string;
   liveEdit: {
+    /** A map in Now playing owns its destination independently of Scenes. */
+    destination?: number;
     origin: Scene;
     confirmed: Scene;
     proof: string;
@@ -59,7 +68,19 @@ export function watchdog(
 type Cancellation = Extract<ScreenRequest, { action: "cancelShow" }>;
 export type ScreenSession = ReturnType<typeof createScreenSession>;
 
-// All commands use the same selected audience and generation. A live frame
+// A pending Show can commit during the status read for the editor's
+// selection. The group revision counts the advances of every member.
+function showCommitted(reply: ScreenStatus, current: ScreenStatus) {
+  const { targets } = screenAudience(reply);
+  return (
+    targets.length > 0 &&
+    current.revision === reply.revision + targets.length &&
+    committedMediaTargets(targets, screenAudience(current).targets).length ===
+      targets.length
+  );
+}
+
+// All commands share one generation, even across destinations. A live frame
 // supersedes a poll without tearing down its own live link. A new selection
 // invalidates the entire previous interaction before it requests a pairing.
 export function createScreenSession(
@@ -83,6 +104,32 @@ export function createScreenSession(
   let polling = false;
   let replacing = false;
   let cancelShow: Cancellation | null = null;
+
+  // An addressed reply carries fresh summaries for all connected screens.
+  // Keep the editor pointed at its own screen. If it needs a pairing phrase
+  // or the aggregate for All screens, only the host can supply those.
+  async function forSelection(
+    reply: ScreenStatus,
+    target: number | undefined,
+    timer: ReturnType<typeof watchdog>,
+    action?: Command["action"],
+  ) {
+    if ((reply.target ?? 1) === (target ?? 1)) return reply;
+    const selected = target !== 0 && commandStatus(reply, target ?? 1);
+    if (selected) return selected;
+    const status = await timer.wait(send({ action: "status", target }));
+    if ((status.target ?? 1) !== (target ?? 1) || status.epoch !== reply.epoch)
+      throw new Error("Screen selection changed.");
+    const addressed = commandStatus(status, reply.target ?? 1);
+    if (
+      !addressed ||
+      !sameDisplays(addressed, reply) ||
+      (!sameRevision(addressed, reply) &&
+        !(action === "show" && showCommitted(reply, addressed)))
+    )
+      throw new Error("The screen changed. Check its status and try again.");
+    return status;
+  }
 
   async function select(seen: ScreenStatus, choice: number | "add") {
     const { status, busy, uncertain } = state.getState();
@@ -118,7 +165,7 @@ export function createScreenSession(
       // A status read can overtake a delayed Show or sound test. Retry
       // cancellation until the host has retired that revision.
       const recovering = cancelShow;
-      const status = await timer.wait(
+      const reply = await timer.wait(
         send(
           recovering ?? {
             action: "status",
@@ -128,28 +175,37 @@ export function createScreenSession(
       );
       if (ticket !== generation) return;
       if (
-        (status.target ?? 1) !== (target ?? 1) ||
-        (selection && status.epoch !== previous?.epoch)
+        (reply.target ?? 1) !== (recovering?.target ?? target ?? 1) ||
+        (selection && reply.epoch !== previous?.epoch)
       )
         throw new Error("Screen selection changed.");
       if (
         recovering &&
-        status.epoch === recovering.epoch &&
-        status.revision <= recovering.revision
+        reply.epoch === recovering.epoch &&
+        reply.revision <= recovering.revision
       )
         throw new Error("The pending presentation has not been cancelled.");
       cancelShow = null;
+      const status = recovering
+        ? await forSelection(reply, target, timer)
+        : reply;
+      if (ticket !== generation) return;
       const current = state.getState();
       const last = current.status;
       if (last && sameTarget(last, status) && last.revision > status.revision)
         throw new Error("Screen status is out of date.");
+      const destination =
+        current.liveEdit?.destination ?? current.preview?.scope?.target;
+      const before = last && commandStatus(last, destination);
+      const now = commandStatus(status, destination);
       const changed =
-        !last ||
-        !sameRevision(last, status) ||
+        !before ||
+        !now ||
+        !sameRevision(before, now) ||
         ((!!current.preview || !!current.liveEdit) &&
-          !sameDisplays(last, status));
+          !sameDisplays(before, now));
       const lostLink =
-        current.liveEdit && (changed || status.display !== "showing");
+        current.liveEdit && (changed || now?.display !== "showing");
       // Only reopen for the immediately following clear or expiry. A new
       // session, another GM's action or a failed poll cancels replacement.
       const reopen =
@@ -234,6 +290,7 @@ export function createScreenSession(
     state,
     send,
     poll,
+    forSelection,
     select,
     connect,
     get generation() {
@@ -251,8 +308,11 @@ export function createScreenSession(
     trackPending(version: Omit<Cancellation, "action">) {
       cancelShow = { action: "cancelShow", ...version };
     },
-    confirmed() {
-      cancelShow = null;
+    get pending() {
+      return !!cancelShow;
+    },
+    confirmed(target: number | undefined) {
+      if ((cancelShow?.target ?? 1) === (target ?? 1)) cancelShow = null;
     },
   };
 }

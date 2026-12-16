@@ -1,6 +1,6 @@
 import type { ElementSummary } from "@/lib/types";
-import type { Scene } from "./model";
-import type { Cue, RecordOf } from "./records";
+import type { Library, Scene } from "./model";
+import { recordsOf, type Cue, type RecordOf } from "./records";
 
 // readSession generates temporary IDs for old notes. Only persisted,
 // unambiguous IDs are safe for links in a second file.
@@ -48,6 +48,22 @@ export function stableBeats(session?: ElementSummary) {
   return stored.filter((b) => !repeated.has(b.id));
 }
 
+function linkedBeat(cue: Cue, sessions: ElementSummary[]) {
+  const session = cue.sessionId
+    ? sessions.find((s) => s.type === "session" && s.id === cue.sessionId)
+    : undefined;
+  const beat = cue.beatId
+    ? stableBeats(session).find((b) => b.id === cue.beatId)
+    : undefined;
+  const missing =
+    cue.sessionId && !session
+      ? "Missing session"
+      : cue.beatId && !beat
+        ? "Missing beat"
+        : undefined;
+  return { session: session?.name, beat: beat?.title, missing };
+}
+
 export function cueList(
   scenes: Scene[],
   playlist?: RecordOf<"playlist">,
@@ -59,26 +75,41 @@ export function cueList(
     : scenes.map((s) => ({ id: s.id, sceneId: s.id, note: "" }));
   return cues.map((cue) => {
     const scene = byId.get(cue.sceneId);
-    const session = sessions.find(
-      (s) => s.type === "session" && s.id === cue.sessionId,
-    );
-    const beat = stableBeats(session).find((b) => b.id === cue.beatId);
-    const missing = !scene
-      ? "Missing scene"
-      : cue.sessionId && !session
-        ? "Missing session"
-        : cue.beatId && !beat
-          ? "Missing beat"
-          : undefined;
+    const link = linkedBeat(cue, sessions);
     return {
+      playlistId: playlist?.id ?? "",
+      playlistRevision: playlist?.revision,
       cue,
       scene,
-      missing,
+      missing: scene ? link.missing : "Missing scene",
       name: scene?.name ?? "Missing scene",
-      session: session?.name,
-      beat: beat?.title,
+      session: link.session,
+      beat: link.beat,
     };
   });
+}
+
+export type QueueEntry = ReturnType<typeof cueList>[number];
+
+// Both opening a draft and quick presentation can wait on another save.
+// Recheck the cue against the fresh library before using its destination.
+export function cueStillAvailable(
+  entry: QueueEntry,
+  library: Library,
+  elements: ElementSummary[],
+) {
+  if (!entry.playlistId) return true;
+  const saved = recordsOf(library.records, "playlist").find(
+    (p) => p.id === entry.playlistId,
+  );
+  if (!saved || saved.revision !== entry.playlistRevision) return false;
+  const cue = saved.data.cues.find((c) => c.id === entry.cue.id);
+  return (
+    !!cue &&
+    cue.sceneId === entry.cue.sceneId &&
+    library.scenes.some((s) => s.id === cue.sceneId) &&
+    !linkedBeat(cue, elements).missing
+  );
 }
 
 export function moveCue(cues: Cue[], id: string, next: number) {

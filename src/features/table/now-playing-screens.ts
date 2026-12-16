@@ -1,6 +1,10 @@
-import type { Scene } from "@/features/scenes/model";
 import type { ScreenStatus } from "@/lib/types";
-import { screenAudience } from "./screen-status";
+import {
+  commandStatus,
+  lastLiveCopies,
+  screenAudience,
+  type ScreenSnapshot,
+} from "./screen-status";
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
@@ -41,8 +45,50 @@ export function destinationFor(status: ScreenStatus, targets: number[]) {
 }
 
 /**
- * Live sessions Now playing started, by their origin. Any other live
- * session in this window belongs to the Scenes editor, which Now playing
- * never takes over.
+ * What a Show would replace. Approval covers only these pairings, pictures,
+ * playback and last copies. A spare can disappear on a different screen,
+ * even while every targeted screen keeps the same revision.
  */
-export const nowPlayingSessions = new WeakSet<Scene>();
+export function replacementFor(
+  { status, preserved }: Pick<ScreenSnapshot, "status" | "preserved">,
+  targets: number[],
+) {
+  if (!status) return;
+  const destination = destinationFor(status, targets);
+  if (destination === undefined) return;
+  const addressed = commandStatus(status, destination);
+  if (!addressed) return;
+  const audience = screenAudience(addressed).targets.sort(
+    (a, b) => a.target - b.target,
+  );
+  if (
+    !sameTargets(
+      audience.map((s) => s.target),
+      targets,
+    )
+  )
+    return;
+  const copies = lastLiveCopies(addressed).filter(
+    (s) => s.variant && !preserved.includes(s.variant),
+  );
+  const key = JSON.stringify([
+    status.epoch,
+    destination,
+    addressed.revision,
+    audience.map((s) => [
+      s.target,
+      s.pairingRevision,
+      s.revision,
+      s.dimensions,
+      s.display,
+      s.sceneId,
+      s.variant,
+      s.playback?.id,
+      s.playback?.sceneId,
+      s.playback?.revision,
+      s.pendingPlayback?.id,
+    ]),
+    copies.map((s) => s.variant).sort(),
+  ]);
+  return { key, destination, copies, audience };
+}

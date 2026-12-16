@@ -1,6 +1,6 @@
 # Scenes from preparation to play
 
-**Implemented on development · Device checks open · 14 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
+**Workflow update · Device checks open · 16 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
 
 A GM should be able to prepare the next scene while two displays show different pictures, change one display deliberately and recover the previous layout if a connection fails. Start with the risk of losing the only unsaved copy. Keep the existing editor and host.
 
@@ -12,7 +12,7 @@ Follow the [table guide](../playing-at-the-table.md#prepare-and-switch-scenes) f
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Reliability    | Live drafts require a confirmed copy. Recovery is separate from broadcasting. Caption entry, slot placement, source checks, undo and numeric bounds protect the current picture. | [Controller tests](../../tests/live-scenes.test.mjs), [host scenarios](../../src-tauri/src/table/server/live/tests/screens/pictures.rs) and [browser interactions](../../tests/browser/scenes.mjs). |
 | 2. Editor         | On-demand thumbnails, responsive workspace, multi-selection, independent map locks, favourites, templates, collections and recoverable deletion.                                 | [Editor tests](../../tests/scenes-editor.test.mjs), [storage tests](../../src-tauri/src/storage/scenes/tests.rs) and the browser suite at 390, 895, 897 and 1400 pixels.                            |
-| 3. Run session    | Private play order and named playlists, repeated cues, GM notes, beat links, repair and per-display status.                                                                      | Run the [playlist walkthrough](../playing-at-the-table.md#run-a-session). Browser tests cover conflicting saves and repeated cues.                                                                  |
+| 3. Scene queue    | Private play order and named playlists, repeated cues, GM notes, beat links, repair and per-display status.                                                                      | Run the [playlist walkthrough](../playing-at-the-table.md#run-a-session) and [browser checks](../../tests/browser/queue-isolation.mjs) for repeated cues and independent destinations.              |
 | 4. Performance    | Bounded decoded-image cache, one outstanding edit, smaller frames during eligible pans and a full-size final picture.                                                            | [Measurements and reproduction](scene-performance.md) for one, two and eight loopback receivers.                                                                                                    |
 | 5. Tabletop tools | Variants, camera bookmarks, reveals, temporary marks, timers, opt-in [turn order](../encounters.md#turn-order-on-a-tv) and [fog of war](map-fog-of-war.md).                      | [Fog editor checks](../../tests/browser/maps.mjs) and [two-display tests](../../src-tauri/src/table/server/live/tests/screens/pictures/fog.rs).                                                     |
 | 6. Presentation   | Character introductions, borders and text positioning, optional fade from black on Show, cuts for reduced motion and explicit paged text.                                        | Check the [TV receiver](../../src-tauri/web/screen.js) with mixed capabilities and interrupt Show with Blank.                                                                                       |
@@ -35,14 +35,14 @@ These phases extend the [original delivery milestones](scenes.md#delivery-and-ac
 | -------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
 | [1. Reliability](#phase-1-reliability)       | Keep the only copy and prevent unintended live edits.    | Start here.                                                    |
 | [2. Editor](#phase-2-editor)                 | Compose and recover layouts with fewer surprises.        | Use Phase 1 draft and history rules.                           |
-| [3. Run session](#phase-3-run-session)       | Prepare a sequence and control each display during play. | Requires Phase 1. Can start alongside Phase 2.                 |
+| [3. Scene queue](#phase-3-scene-queue)       | Prepare a sequence and control each display during play. | Requires Phase 1. Can start alongside Phase 2.                 |
 | [4. Performance](#phase-4-performance)       | See responsive edits and know when each TV catches up.   | Measure early. Optimise after Phase 1 protects correctness.    |
 | [5. Tabletop tools](#phase-5-tabletop-tools) | Reveal information deliberately as the party explores.   | Use Phase 3 cues. Protected maps have a separate prerequisite. |
 | [6. Presentation](#phase-6-presentation)     | Add optional polish on compatible screens.               | Requires measured performance and reliable interruption.       |
 
 ## Rules across phases
 
-- **Prepare** is private. **Run session** stages the next picture privately. Only **Edit live** broadcasts eligible changes immediately. Keep device pairing and replacement in **Manage screens**. Do not reintroduce a separate message composer there.
+- **Library** and **Queue** share the editor. Opening a scene is private. **Now playing** presents saved cues with **Show next**. **Edit live** broadcasts eligible editor changes immediately. Keep pairing and replacement in **Manage screens**.
 - Distinguish the saved file, the private draft, the preview for a specific audience and the last picture each TV confirmed. Saving does not publish. A display is confirmed only when the host accepts that TV's paint receipt for the current revision. Host approval after decode is a separate step. A timeout or reconnect does not imply success.
 - Use the [public content rules](README.md#public-content-rules) for every output, including thumbnails. Retain host-side authorisation, fresh source checks and flattened public pixels or approved paged text. A preview for one TV cannot authorise another audience. Never send scene records, GM notes, hidden layers, source paths or reusable approvals to receivers.
 - Follow [screen recovery](screen-mode.md#failure-and-recovery). **Blank** and **Blank all** interrupt pending work without waiting for a save, animation or dialog. Invalidate stale replies, hide the pointer and distinguish unconfirmed clearing from confirmed blank. Revocation or expiry clears affected content even if that was the only copy. Keep an emergency action inside modal prompts where the background is inert. Test touch and keyboard blanking during a pending Show, caption entry and a last-copy warning. It must never approve a change or discard the private draft.
@@ -84,7 +84,7 @@ Repeat with close and library navigation, a private save, a group change and ano
 
 ### 1C. Explain what can be shown
 
-- In Prepare, allow incomplete drafts. Separate visible blockers, handouts that need whole-body approval and hidden reminders. Name each affected layer privately and offer **Relink**, **Hide** or **Remove**.
+- In the editor, allow incomplete drafts. Separate visible blockers, handouts that need whole-body approval and hidden reminders. Name each affected layer privately and offer **Relink**, **Hide** or **Remove**.
 - While live, block known-invalid visible swaps, drops and reveals before changing the draft. Keep private preparation available. If a visible handout requires whole-body review, explain why **Edit live** is unavailable and direct the GM to **Preview** then **Show**.
 - Use `readLive` to retrieve a copy privately and `editLive` to start live editing. Expose a GM-only reason tied to the confirmed frame, recheck eligibility on the [host](../../src-tauri/src/table/server/screen.rs) at entry and on updates, and allow authorised read-only retrieval for **Save as new scene** without granting a live update token. With an older host, use an existing authorised recovery route if safe, keep unknown eligibility out of live mode and explain any upgrade requirement.
 - **Acceptance.** Try an unavailable portrait, an unapproved picture and a handout without a public section. A cancelled or locally rejected operation leaves the live link intact. Revoke permission after the picker opens and verify the host refuses publication, clears affected output and retains the private draft. Present a map with a whole-body handout, reopen on a second authorised GM and check that the restriction is explained and the confirmed copy can still be saved privately.
@@ -97,7 +97,7 @@ Repeat with close and library navigation, a private save, a group change and ano
 
 ### 1E. Share display status
 
-Give the library and Run session one GM-only status model. Derive it from the [controller](../../src/features/table/screen-controller.ts) and [per-display summaries](../../src-tauri/src/table/server/screen.rs). Key each result by hosting session, paired destination and revision. Keep the last confirmed picture distinct from the proposed change. Do not infer a saved match from the scene ID alone.
+Give Library and Queue one GM-only status model. Derive it from the [controller](../../src/features/table/screen-controller.ts) and [per-display summaries](../../src-tauri/src/table/server/screen.rs). Key each result by hosting session, paired destination and revision. Keep the last confirmed picture distinct from the proposed change. Do not infer a saved match from the scene ID alone.
 
 **Acceptance.** Present the same scene on two displays, edit only one and save a different private revision. Show the correct saved or live-only state on each TV's row. While a new picture is sending, keep the last confirmation visible. Pairing another device in the same numbered slot must discard the old receipt.
 
@@ -123,7 +123,7 @@ Start with visibility and recovery. Ship larger editing tools independently.
 - [ ] Move a mixed locked and unlocked selection and undo once. Pan a frame-locked map without moving its rectangle. Reopen an older locked map and verify it cannot be manipulated.
 - [ ] Reopen a backup containing a template and a trashed scene after a rename. Instantiate the template twice with fresh IDs. Restore the scene. Repeat with two live variants, a concurrent GM edit after confirmation, missing media, an ID collision and a failed move. Keep the original recoverable in every failure case.
 
-## Phase 3. Run session
+## Phase 3. Scene queue
 
 A GM prepares **Hill road**, **Last ferry** and **Sealed note**. The projector shows the road while the table TV shows a live variant. The GM selects the ferry, writes a caption and shows it only on the projector. The table TV keeps its variant until the GM explicitly replaces it.
 
@@ -131,10 +131,12 @@ A GM prepares **Hill road**, **Last ferry** and **Sealed note**. The projector s
 
 Store playlists under `scenes/playlists/` with optional session and beat IDs. Never add private cue metadata to shared session fields. The [session reader](../../src/features/sessions/session-model.ts) can generate temporary IDs for older beats. Save stable beat IDs before linking. If that save fails, leave the cue unlinked. Renaming a scene preserves links, and a deleted scene or beat must never resolve by title.
 
-- Add **Run session** alongside Prepare. Support the existing play order, named playlists, drag ordering, repeat appearances and optional [session beat](../sessions-and-journals.md) links. Give each occurrence its own ID and reference scenes by ID. Keep the global library order independent. Missing entries remain visible for repair.
-- Show named **Previous** and **Next** cues, a private preview, readiness issues and a short GM note. Disable navigation at either end. Library filters do not change the queue. Stop at a broken cue with **Repair** or **Skip**. Navigation, search, [palette](command-palette.md) actions and beat links never publish. Apply **Save**, **Discard** or **Stay** before changing a dirty draft. Load the destination successfully before discarding anything.
+- Offer **Queue** alongside **Library** in Scenes. Support the existing play order, named playlists, drag ordering, repeat appearances and optional [session beat](../sessions-and-journals.md) links. Give each occurrence its own ID and reference scenes by ID. Keep the global library order independent. Missing entries remain visible for repair.
+- Show named **Open previous** and **Open next** cues, a private preview, readiness issues and a short GM note. Disable navigation at either end. Library filters do not change the queue. Stop at a broken cue with **Repair** or **Skip**. Navigation, search, [palette](command-palette.md) actions and beat links never publish. Apply **Save**, **Discard** or **Stay** before changing a dirty draft. Load the destination successfully before discarding anything.
 - Show each screen's name or number, confirmed scene, saved or live-only state, pending update and last acknowledgement. Use text as well as colour. Support one TV or all paired TVs. Keep the target visible during **Edit live**, with explicit sending, confirmed and disconnected states.
-- Before staging changes or opening another cue, cancel pending live entry, end broadcasting, drop queued sends and hide the pointer. Do this even for consecutive cues with the same scene ID. Treat an in-flight frame as unconfirmed until reconciled. On timeout keep unsent edits private and dirty. Block delivery to uncertain targets until status is fresh and the GM approves again.
+- **Now playing** follows the chosen playing group. **Show previous**, **Show next** and row actions send only saved scenes after the host checks them. **Up next** and **Open in editor** stay private. The narrow layout provides the full queue on demand.
+- Keep the selected playlist and separate private and per-screen cue IDs in memory across GM pages. Resolve notes by occurrence ID, even when two cues reference the same scene. Clear this state on campaign change. A live map gesture or quick show leaves the editor’s destination and safety bar alone.
+- Before opening another cue, cancel pending live entry, end broadcasting, drop queued sends and hide the pointer. Do this even for consecutive cues with the same scene ID. Treat an in-flight frame as unconfirmed until reconciled. On timeout keep unsent edits private and dirty. Block delivery to uncertain targets until status is fresh and the GM approves again.
 - Changing the draft, a source, a destination or its membership invalidates review. Use **Show** for the exact reviewed targets and offer to preserve a last copy before replacement. Never resume live publication implicitly.
 
 ### Acceptance walkthrough
@@ -142,6 +144,9 @@ Store playlists under `scenes/playlists/` with optional session and beat IDs. Ne
 Run the ferry example on the desktop and from an authorised remote GM.
 
 - [ ] Reorder the playlist with repeated entries, rename a scene and remove a dependency. Private navigation never sends a Show or starts a live edit.
+- [ ] With the editor targeting Screen 1, advance both screens from Now playing and move a live map. Confirm **Blank 1** still addresses Screen 1. Switch the playing group during an unsaved-copy warning and verify that a new decision is required.
+- [ ] Show the third cue of an A–B–A playlist. Leave Scenes, open Now playing from another page and check the final cue and its private notes. Repeat on a narrow display.
+- [ ] Repeat a media cue on two TVs with audio routed to just one. Check that both TVs keep the new queue position and that the mixer controls the new playback after buffering.
 - [ ] Pair a new device between Preview and Show, replace a device in the same slot and drop one group acknowledgement. Verify results per screen. Retry requires a fresh preview and sends nothing to unselected TVs.
 - [ ] Try a single clue on a text-only TV and an unsupported picture on a mixed group. Only the approved pages reach the text-only display.
 - [ ] Stop live mid-drag, stage a change, let the pending receipt time out and try to leave. Verify the save prompt, private reopening and rejection of late receipts and delayed live starts.
@@ -160,7 +165,7 @@ Measure before changing transport. Keep one live update in flight, the latest pe
 
 ## Phase 5. Tabletop tools
 
-- **Cues and navigation.** Start with camera bookmarks tied to a map ID and image revision, scene variants and explicit reveals of approved layers. Stage changes in Prepare or Run session. A live reveal must pass the same source checks as a swap. Never reopen a hidden layer on a receiver without a fresh authorised render.
+- **Cues and navigation.** Start with camera bookmarks tied to a map ID and image revision, scene variants and explicit reveals of approved layers. Open changes privately in Scenes. A live reveal must pass the same source checks as a swap. Never reopen a hidden layer on a receiver without a fresh authorised render.
 - **Table information.** Evaluate temporary pings and drawings, GM-controlled timers and a public initiative layer separately. Reuse the pointer's destination and expiry rules for transient marks. Define a minimal public turn order before implementation. Exclude private participants, HP, hidden effects and GM notes. Treat character tokens as a separate scope decision. Keep tactical token movement and grid combat outside the [current scope](../../ROADMAP.md#outside-the-current-scope).
 - **Protected maps.** Follow [map tool separation](../../ROADMAP.md#foundations) and the [fog plan](map-fog-of-war.md#delivery-and-acceptance) first. Keep protected maps blocked on unsupported paths. Only explicit **Apply to map** can update an existing reveal under the [renewal rules](screen-mode.md#failure-and-recovery). Preserve each screen's framing and exclude unrelated private edits.
 

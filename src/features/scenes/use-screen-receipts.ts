@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import type { createScreenController } from "@/features/table/screen-controller";
 import {
+  committedMediaTargets,
   hasLiveCopy,
   samePaint,
   screenAudience,
@@ -126,15 +127,9 @@ export function useScreenReceipts(
       if (proposal && status.epoch === pending.epoch) {
         if (status.screens.some((s) => s.pendingPlayback?.id === proposal))
           return;
-        const committed = status.screens.filter(
-          (s) =>
-            s.mediaShow === proposal &&
-            pending.targets.some(
-              (t) =>
-                s.target === t.target &&
-                s.pairingRevision === t.pairingRevision &&
-                s.revision === t.revision + 1,
-            ),
+        const committed = committedMediaTargets(
+          pending.targets,
+          status.screens,
         );
         setPending(
           committed.length

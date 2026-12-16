@@ -92,6 +92,71 @@ export function screenAudience(status: ScreenStatus | null) {
   return { screens, targets };
 }
 
+// The host stamps every member of a coordinated cut, including receivers
+// with no media channels. Only receivers with channels also have playback.
+export function committedMediaId(screen: ScreenSummary) {
+  return screen.mediaShow ?? screen.playback?.id;
+}
+
+export function presentedMediaId(screen: ScreenSummary) {
+  return screen.pendingPlayback?.id ?? committedMediaId(screen);
+}
+
+/** After buffering, the host advances each member exactly one revision.
+ * A playback channel alone is not proof that the picture switched. */
+export function committedMediaTargets(
+  pending: ScreenSummary[],
+  current: ScreenSummary[],
+) {
+  const proposal = pending[0]?.pendingPlayback?.id;
+  if (!proposal) return [];
+  return current.filter(
+    (screen) =>
+      screen.mediaShow === proposal &&
+      pending.some(
+        (before) =>
+          before.pendingPlayback?.id === proposal &&
+          screen.target === before.target &&
+          screen.pairingRevision === before.pairingRevision &&
+          screen.revision === before.revision + 1,
+      ),
+  );
+}
+
+// Commands in Now playing have their own destination. Use the host's
+// revision for that audience without changing the editor's selection.
+export function commandStatus(
+  status: ScreenStatus,
+  target = status.target,
+): ScreenStatus | undefined {
+  if ((target ?? 1) === (status.target ?? 1)) return status;
+  if (target === 0 && status.groupRevision !== undefined) {
+    const connected = screenAudience(status).screens;
+    if (!connected.length) return;
+    // Only the host can identify a common picture. This projection is
+    // for addressing commands; editLive checks the common picture itself.
+    return {
+      ...status,
+      target,
+      revision: status.groupRevision,
+      display: connected.every((s) => s.display === "showing")
+        ? "showing"
+        : "mixed",
+      motionFrame: connected.some((s) => s.motionFrame),
+    };
+  }
+  const screen = status.screens?.find((s) => s.target === target);
+  if (screen?.phase !== "connected") return;
+  return {
+    ...screen,
+    epoch: status.epoch,
+    groupRevision: status.groupRevision,
+    screens: status.screens,
+    expiredTargets: status.expiredTargets,
+    phrase: null,
+  };
+}
+
 export function soundTestRunning(screen: ScreenSummary) {
   return screen.soundTest === "buffering" || screen.soundTest === "playing";
 }

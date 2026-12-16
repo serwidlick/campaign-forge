@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import {
   catalog,
@@ -13,11 +13,10 @@ import { errorMessage, sceneCommand } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   destinationFor,
-  nowPlayingSessions,
   sameTargets,
   screenNames,
 } from "./now-playing-screens";
-import { liveRestriction, screenAudience } from "./screen-status";
+import { liveRestriction } from "./screen-status";
 import type { Controller } from "./use-playback";
 
 const none = newScene("blank", "");
@@ -45,8 +44,8 @@ const withItem = (scene: Scene, item: SceneItem): Scene => ({
 
 /** This window's live session, if Now playing started it. */
 function ownSession(controller: Controller) {
-  const origin = controller.state.getState().liveEdit?.origin;
-  return origin && nowPlayingSessions.has(origin) ? origin : undefined;
+  const { liveEdit } = controller.state.getState();
+  return liveEdit?.destination !== undefined ? liveEdit.origin : undefined;
 }
 
 /**
@@ -83,11 +82,11 @@ export function useLiveMap({
   const pending = useRef<SceneItem | null>(null);
   // A refusal holds for the rest of that drag or wheel turn.
   const refused = useRef(false);
-  const alive = useRef(true);
+  const lifetime = useRef<AbortController>(null);
 
   const active = !!origin && liveEdit?.origin === origin;
   /** Scenes is editing live. Never run a second session or take it over. */
-  const foreign = !!liveEdit && !nowPlayingSessions.has(liveEdit.origin);
+  const foreign = !!liveEdit && liveEdit.destination === undefined;
   // Stopped, lost or replaced: drop the local copy and show the host's.
   if (origin && !active && !starting) {
     setOrigin(undefined);
@@ -98,14 +97,21 @@ export function useLiveMap({
   }
   const scene = local ?? base;
   const item = movableMap(scene, sources);
-  const targetKey = targets?.join(",") ?? "";
+  const targetKey = [...(targets ?? [])].sort((a, b) => a - b).join(",");
 
   // Release only this dialog's session: on close and when the screens it
   // addresses change. The screens keep what they show; nothing is reverted.
-  useEffect(() => {
-    alive.current = true;
+  useLayoutEffect(() => {
+    const current = new AbortController();
+    lifetime.current = current;
     return () => {
-      alive.current = false;
+      current.abort();
+      start.current = null;
+      pending.current = null;
+      setStarting(false);
+      setMoving(false);
+      setLocal(undefined);
+      setProblem(undefined);
       const own = ownSession(controller);
       if (own) controller.stopLive(own);
     };
@@ -115,16 +121,14 @@ export function useLiveMap({
 
   function refuse(reason: string) {
     refused.current = true;
-    if (alive.current) {
-      pending.current = null;
-      setProblem(reason);
-      setLocal(undefined);
-      setMoving(false);
-    }
+    pending.current = null;
+    setProblem(reason);
+    setLocal(undefined);
+    setMoving(false);
     return false;
   }
 
-  async function begin(): Promise<boolean> {
+  async function begin(signal: AbortSignal): Promise<boolean> {
     const changed =
       "The screens showing this scene changed. The map did not move.";
     const state = controller.state.getState();
@@ -146,35 +150,24 @@ export function useLiveMap({
       );
     const restricted = liveRestriction({ ...seen, target: destination });
     if (restricted) return refuse(restricted);
-    let current = seen;
-    if (destination !== (seen.target ?? 1)) {
-      await controller.select(seen, destination);
-      const after = controller.state.getState().status;
-      if (!after || (after.target ?? 1) !== destination) return refuse(changed);
-      current = after;
-    }
-    if (
-      !alive.current ||
-      !sameTargets(
-        screenAudience(current).targets.map((s) => s.target),
-        targets,
-      )
-    )
-      return refuse(changed);
     try {
-      const live = await controller.startLive(current, async () => (scene) => {
-        if (!alive.current) return false;
-        nowPlayingSessions.add(scene);
-        return true;
-      });
-      if (!live)
-        return refuse(
-          "The screens changed before the map could move. Try again.",
-        );
-      if (!alive.current) {
-        controller.stopLive(live);
+      const live = await controller.startLive(
+        seen,
+        async () => (scene, receipt) =>
+          !signal.aborted &&
+          scene.id === base?.id &&
+          sameTargets(
+            receipt.targets.map((s) => s.target),
+            targets,
+          ),
+        undefined,
+        { target: destination, signal },
+      );
+      if (signal.aborted) {
+        if (live) controller.stopLive(live);
         return false;
       }
+      if (!live) return refuse(changed);
       setOrigin(live);
       const next = pending.current;
       setLocal(
@@ -184,18 +177,19 @@ export function useLiveMap({
       );
       return true;
     } catch (err) {
-      return refuse(errorMessage(err));
+      return !signal.aborted && refuse(errorMessage(err));
     }
   }
 
   /** The live session, started once however many changes are waiting. */
-  function ensure() {
+  function ensure(signal: AbortSignal) {
     if (ownSession(controller)) return Promise.resolve(true);
     if (!start.current) {
       setStarting(true);
-      start.current = begin().finally(() => {
+      start.current = begin(signal).finally(() => {
+        if (signal.aborted) return;
         start.current = null;
-        if (alive.current) setStarting(false);
+        setStarting(false);
       });
     }
     return start.current;
@@ -208,18 +202,21 @@ export function useLiveMap({
 
   /** A pan, zoom or link. `continuing` is a later step of the same drag. */
   async function change(next: SceneItem, continuing = false) {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted) return;
     if (foreign || offline || !scene || !item || next.id !== item.id) return;
     if (continuing && refused.current) return;
     refused.current = false;
     setProblem(undefined);
     if (next.sourceId === item.sourceId) {
       apply(scene, next);
-      void ensure();
+      void ensure(signal);
       return;
     }
     // Following a link shows another map. The host checks that layer
     // first, inside the live session, as Scenes does before a live swap.
-    if (!(await ensure())) return;
+    if (!(await ensure(signal)) || signal.aborted) return;
+    const own = ownSession(controller);
     const { label, warning } = describe(next, sources);
     if (warning) return void setProblem(label + " · " + warning);
     try {
@@ -228,15 +225,16 @@ export function useLiveMap({
         campaignId,
         item: next,
       });
+      if (signal.aborted) return;
       if (page.wholeBody !== false)
         return void setProblem(
           "The host could not check that map. Open it in Scenes to show it.",
         );
     } catch (err) {
+      if (signal.aborted) return;
       return void setProblem(errorMessage(err));
     }
-    const own = ownSession(controller);
-    if (alive.current && own) apply(own, next);
+    if (own && own === ownSession(controller)) apply(own, next);
   }
 
   const navigation = useSceneMap(

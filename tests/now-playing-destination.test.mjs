@@ -1,0 +1,372 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadModule } from "./load-module.mjs";
+
+const { createScreenController } = await loadModule(
+  "/src/features/table/screen-controller.ts",
+);
+const { replacementFor } = await loadModule(
+  "/src/features/table/now-playing-screens.ts",
+);
+
+const map = { kind: "map", sourceId: "road", rect: [0, 0, 1, 1] };
+const scene = { id: "road", name: "High road", items: [map], canvas: [16, 9] };
+const preview = { action: "preview", source: { scene } };
+const show = { action: "show" };
+
+function table(
+  selected = 1,
+  { before, flush = async () => true, afterMediaCommit } = {},
+) {
+  const commands = [];
+  const screens = [1, 2].map((target) => ({
+    target,
+    revision: target * 3,
+    pairingRevision: target,
+    phase: "connected",
+    display: "showing",
+    dimensions: [1280, 720],
+    liveEligibility: "ready",
+    sceneId: scene.id,
+    playback: { id: "playing", sceneId: scene.id, seq: 1 },
+  }));
+  function snapshot(target = selected) {
+    const groupRevision = screens.reduce((sum, s) => sum + s.revision, 0);
+    return globalThis.structuredClone({
+      ...(screens[target - 1] ?? screens[0]),
+      epoch: "test",
+      target,
+      screens,
+      groupRevision,
+      revision: target ? screens[target - 1].revision : groupRevision,
+    });
+  }
+  const controller = createScreenController(async (cmd) => {
+    commands.push(cmd);
+    await before?.(cmd);
+    const { action, target } = cmd;
+    if (action === "preview")
+      return { ...snapshot(target), preview: { proof: "approved" } };
+    if (action === "editLive")
+      return { ...snapshot(target), live: scene, liveProof: "start" };
+    if (action === "show" && afterMediaCommit) {
+      // The reply captures the proposal. The next status read sees the cut.
+      const group = screens.filter(
+        (s) => s.phase === "connected" && (!target || s.target === target),
+      );
+      for (const tv of group)
+        tv.pendingPlayback = { id: "next", sceneId: scene.id };
+      const reply = snapshot(target);
+      for (const tv of group) {
+        delete tv.pendingPlayback;
+        tv.mediaShow = "next";
+        tv.playback = { ...tv.playback, id: "next" };
+        tv.revision++;
+      }
+      afterMediaCommit(group);
+      return reply;
+    }
+    if (action !== "status" && cmd.revision === snapshot(target).revision) {
+      for (const s of screens)
+        if (!target || s.target === target) {
+          s.revision++;
+          if (action === "blank") s.display = "blank";
+        }
+    }
+    return action === "updateLive"
+      ? { ...snapshot(target), liveProof: "next" }
+      : snapshot(target);
+  }, flush);
+  const { state } = controller;
+  state.setState({ status: snapshot() });
+  const selections = [];
+  state.subscribe(({ status }) => selections.push(status.target));
+  const status = () => state.getState().status;
+  const run = (intent, scope) => controller.run(status(), intent, scope);
+  function checkSelection() {
+    assert.deepEqual([...new Set(selections)], [selected]);
+    assert.equal(status().target, selected);
+    assert.equal(status().revision, snapshot().revision);
+    assert.equal(state.getState().uncertain, false);
+  }
+  return {
+    controller,
+    commands,
+    status,
+    run,
+    checkSelection,
+    screens,
+    snapshot,
+  };
+}
+
+test("quick Show keeps the editor selection and Blank audience, even between commands", async () => {
+  for (const [selected, target] of [
+    [1, 0],
+    [1, 2],
+    [0, 2],
+  ]) {
+    const { run, controller, status, commands, checkSelection, snapshot } =
+      table(selected);
+    const scope = { target, valid: () => true };
+    const revision = snapshot(target).revision;
+    await run(preview, scope);
+    await controller.poll();
+    assert.equal(
+      await run(show),
+      undefined,
+      "editor cannot consume scoped proof",
+    );
+    assert.equal(
+      await run(show, { ...scope }),
+      undefined,
+      "only the original request can use it",
+    );
+    const shown = await run(show, scope);
+    assert.equal(shown.target, target);
+    await controller.blank(status(), selected);
+    checkSelection();
+    const sent = commands.filter((cmd) => cmd.action !== "status");
+    assert.deepEqual(
+      sent.map((cmd) => [cmd.action, cmd.target]),
+      [
+        ["preview", target],
+        ["show", target],
+        ["blank", selected],
+      ],
+    );
+    assert.equal(sent[0].revision, revision);
+    assert.equal(sent[1].revision, revision);
+    assert.equal(sent[1].proof, "approved");
+  }
+});
+
+test("a scoped media Show may commit while restoring All screens, but only for the proposed cut", async () => {
+  for (const [scenario, change] of [
+    ["matching commit", undefined],
+    ["other show", { mediaShow: "someone-else" }],
+    ["reused slot", { pairingRevision: 3 }],
+    ["another revision", { revision: 8 }],
+    ["resized", { dimensions: [800, 600] }],
+  ]) {
+    const { run, status, checkSelection } = table(0, {
+      afterMediaCommit: ([tv]) => Object.assign(tv, change),
+    });
+    const scope = { target: 2, valid: () => true };
+    await run(preview, scope);
+    const reply = await run(show, scope);
+    assert.equal(!!reply, !change, scenario);
+    if (!change) {
+      assert.equal(reply.screens[1].pendingPlayback.id, "next");
+      assert.equal(status().screens[1].mediaShow, "next");
+    }
+    checkSelection();
+  }
+});
+
+test("restoring a pairing slot requires every member to commit the same group Show", async () => {
+  for (const partial of [false, true]) {
+    const { run, controller, screens, snapshot, checkSelection } = table(1, {
+      afterMediaCommit([speaker, silent]) {
+        assert.deepEqual([speaker.target, silent.target], [2, 3]);
+        delete silent.playback;
+        if (partial) delete silent.mediaShow;
+      },
+    });
+    screens[0].phase = "pairing";
+    screens.push({ ...screens[1], target: 3 });
+    controller.state.setState({ status: snapshot() });
+    const scope = { target: 0, valid: () => true };
+    await run(preview, scope);
+    const reply = await run(show, scope);
+    assert.equal(!!reply, !partial);
+    checkSelection();
+  }
+});
+
+test("recovery retires only the failed Show's original revision and restores editor status", async () => {
+  for (const [selected, target] of [
+    [1, 0],
+    [1, 2],
+    [0, 2],
+  ]) {
+    const { run, commands, checkSelection } = table(selected, {
+      before(cmd) {
+        if (cmd.action === "show") throw Error("connection lost");
+      },
+    });
+    const scope = { target, valid: () => true };
+    await run(preview, scope);
+    assert.equal(await run(show, scope), undefined);
+    checkSelection();
+    const attempted = commands.find((c) => c.action === "show");
+    const retired = commands.find((c) => c.action === "cancelShow");
+    assert.equal(retired.target, target);
+    assert.equal(retired.revision, attempted.revision);
+  }
+});
+
+test("a scoped Show checks approval again after the save and Blank interrupts it immediately", async () => {
+  for (const blank of [false, true]) {
+    const save = Promise.withResolvers();
+    let saved = false;
+    const { run, controller, status, commands, checkSelection } = table(1, {
+      flush: async () => (saved ? save.promise : (saved = true)),
+    });
+    let approved = true;
+    const scope = { target: 2, valid: () => approved };
+    await run(preview, scope);
+    const pending = run(show, scope);
+    if (blank) await controller.blank(status(), 2);
+    else approved = false;
+    save.resolve(true);
+    assert.equal(await pending, undefined);
+    assert.ok(!commands.some((c) => c.action === "show"));
+    checkSelection();
+  }
+});
+
+test("Blank on the selected screen retires a delayed Show on its own audience", async () => {
+  const sent = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const { run, controller, status, commands, checkSelection } = table(1, {
+    before(cmd) {
+      if (cmd.action === "show") {
+        sent.resolve();
+        return delayed.promise;
+      }
+    },
+  });
+  const scope = { target: 2, valid: () => true };
+  await run(preview, scope);
+  const pending = run(show, scope);
+  await sent.promise;
+  await controller.blank(status(), 1);
+  delayed.resolve();
+  assert.equal(await pending, undefined);
+  assert.deepEqual(
+    commands.slice(-2).map((cmd) => [cmd.action, cmd.target]),
+    [
+      ["blank", 1],
+      ["cancelShow", 2],
+    ],
+  );
+  assert.equal(status().display, "blank");
+  checkSelection();
+});
+
+test("closing a map during live entry frees the editor and discards the late reply", async () => {
+  const sent = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const { controller, status, checkSelection } = table(1, {
+    before(cmd) {
+      if (cmd.action === "editLive" && cmd.target === 0) {
+        sent.resolve();
+        return delayed.promise;
+      }
+    },
+  });
+  const dialog = new globalThis.AbortController();
+  const pending = controller.startLive(
+    status(),
+    async () => () => assert.fail("closed map must not become live"),
+    undefined,
+    { target: 0, signal: dialog.signal },
+  );
+  await sent.promise;
+  dialog.abort();
+  const editor = await controller.startLive(status(), async () => () => true);
+  assert.equal(editor, scene);
+  delayed.resolve();
+  assert.equal(await pending, undefined);
+  assert.equal(controller.state.getState().liveEdit.destination, undefined);
+  checkSelection();
+});
+
+test("a map edit stays addressed to the playing screens across frames and polling", async () => {
+  for (const [selected, target] of [
+    [1, 0],
+    [1, 2],
+    [0, 2],
+  ]) {
+    const { controller, status, commands, checkSelection, snapshot, screens } =
+      table(selected);
+    const revision = snapshot(target).revision;
+    const origin = await controller.startLive(
+      status(),
+      async () => () => true,
+      undefined,
+      { target },
+    );
+    assert.equal(origin, scene);
+    for (const zoom of [1.25, 1.5]) {
+      await controller.updateLive(origin, {
+        ...scene,
+        items: [{ ...map, view: { zoom, center: [0.5, 0.5] } }],
+      });
+      await controller.poll();
+      assert.equal(controller.state.getState().liveEdit?.origin, origin);
+    }
+    checkSelection();
+    assert.deepEqual(
+      commands
+        .filter((cmd) => cmd.action !== "status")
+        .map((cmd) => [cmd.action, cmd.target, cmd.revision]),
+      [
+        ["editLive", target, revision],
+        ["updateLive", target, revision],
+        ["updateLive", target, revision + (target === 0 ? 2 : 1)],
+      ],
+    );
+    screens[1].revision++;
+    await controller.poll();
+    assert.equal(
+      controller.state.getState().liveEdit,
+      null,
+      "a changed recipient invalidates the link",
+    );
+    checkSelection();
+  }
+});
+
+test("Show anyway covers all distinct last copies, tied to playback, pairings and revisions", () => {
+  const { snapshot, screens } = table();
+  const receipt = (targets = [1, 2], preserved = []) =>
+    replacementFor({ status: snapshot(), preserved }, targets);
+  screens[0].variant = "one";
+  screens[1].variant = "two";
+  const before = receipt();
+  assert.deepEqual(
+    before.copies.map((s) => s.variant),
+    ["one", "two"],
+  );
+  assert.deepEqual(
+    receipt([1, 2], ["two"]).copies.map((s) => s.variant),
+    ["one"],
+  );
+  screens[1].playback.seq++;
+  assert.equal(
+    receipt([2, 1]).key,
+    before.key,
+    "volume or summary order is independent",
+  );
+  assert.notEqual(receipt([1]).key, before.key);
+  for (const patch of [
+    { revision: 9 },
+    { pairingRevision: 12 },
+    { playback: { id: "another" } },
+    { variant: "replacement" },
+    { pendingPlayback: { id: "waiting" } },
+  ]) {
+    const old = screens[0];
+    screens[0] = { ...old, ...patch };
+    assert.notEqual(receipt().key, before.key);
+    screens[0] = old;
+  }
+  screens[1].variant = "one";
+  const spare = receipt([1]);
+  assert.equal(spare.copies.length, 0);
+  screens[1].display = "sending";
+  assert.equal(receipt([1]).copies.length, 1);
+  assert.notEqual(receipt([1]).key, spare.key);
+});

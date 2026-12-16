@@ -65,7 +65,7 @@ export function SaveMix({
     return (
       <div className="space-y-1">
         <p className="text-ink-300">
-          To reuse a live mix, open its saved scene in Prepare.
+          To reuse a live mix, open its saved scene in the editor.
         </p>
         {destinations.map((file) => (
           <Button
@@ -128,7 +128,7 @@ export function SaveMix({
             editor.patch(patch);
             setSelection(undefined);
             setMessage(
-              "Applied to Prepare. Save the scene to keep these defaults.",
+              "Applied to this draft. Save the scene to keep these defaults.",
             );
           } catch (error) {
             setMessage(errorMessage(error));

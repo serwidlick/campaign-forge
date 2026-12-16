@@ -5,7 +5,7 @@ import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { ChannelsView } from "./ChannelsView";
 import { CueList, SceneMix, ScreenList } from "./NowPlayingParts";
-import { PlayOrderNav, PlayOrderRail } from "./PlayOrder";
+import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { usePlayOrder } from "./use-play-order";
 import {
@@ -16,15 +16,21 @@ import {
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
 import { screenNames, useShowCue } from "./use-show-cue";
 
-function SceneChoice({ live }: { live: SceneTarget }) {
-  const { scenes, blocked, sending } = live.playback;
+function SceneChoice({
+  live,
+  disabled,
+}: {
+  live: SceneTarget;
+  disabled: boolean;
+}) {
+  const { scenes } = live.playback;
   return (
     <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-ink-300">
       Playing scene
       <select
         className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm text-ink-100"
         value={live.target?.key ?? ""}
-        disabled={blocked || sending}
+        disabled={disabled}
         onChange={(e) => live.choose(e.target.value)}
       >
         {!live.target && (
@@ -57,6 +63,8 @@ export function NowPlayingDialog({
   const cue = useShowCue(live);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
+    targets: cue.targets,
+    status: playback.status,
     openScenes,
     close,
   });
@@ -78,21 +86,11 @@ export function NowPlayingDialog({
   if (!status) return null;
   const { target } = live;
   const playing = target?.group[0]!.playback;
-  // Scenes, on the scene the screens show: staged through Run session when
-  // it is in the play order, otherwise Scenes as it is.
-  const entry = order.queue?.find(
-    (e) => e.cue.sceneId === cue.sceneId && !e.missing,
-  );
-  const openScene = entry
-    ? () => order.openInScenes(entry)
-    : openScenes
-      ? () => {
-          close();
-          void openScenes();
-        }
-      : order.queue
-        ? close
-        : undefined;
+  const controls = {
+    order,
+    cue,
+    disabled: playback.blocked || playback.sending || !!cue.showing,
+  };
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
   // A scene without audio or video has no playback. Show it all the same,
@@ -100,7 +98,7 @@ export function NowPlayingDialog({
   const shown = cue.silent
     ? (status.screens ?? []).filter((s) => cue.targets!.includes(s.target))
     : [];
-  const saved = order.queue?.find((e) => e.cue.sceneId === cue.sceneId)?.scene;
+  const saved = order.playingScene;
   const still = shown.length
     ? {
         sceneId: cue.sceneId!,
@@ -109,14 +107,14 @@ export function NowPlayingDialog({
         revision: shown.some((s) => s.variant) ? undefined : saved?.revision,
       }
     : undefined;
-  const onScreens = target
-    ? target.group.map((s) => s.target)
-    : still && cue.targets;
+  const current = playing ?? still;
+  const onScreens = current && cue.targets;
   return (
     <SceneDialog
       title="Now playing"
       flush
-      width="now-playing w-[min(calc(100vw-2rem),64rem)] min-[48rem]:h-[min(90dvh,40rem)]"
+      width="now-playing w-[min(calc(100vw-2rem),70rem)] min-[48rem]:h-[min(90dvh,40rem)]"
+      headerClassName="min-h-[46px] gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-x-3 sm:px-4"
       close={close}
       // Alt+1 to 9 anywhere in the dialog, in either view: the cues listed
       // on the right, for every screen playing the scene.
@@ -124,25 +122,23 @@ export function NowPlayingDialog({
         if (!event.defaultPrevented) live.shortcut(event);
       }}
       lead={
-        <PlayOrderNav
-          order={order}
-          cue={cue}
-          disabled={playback.blocked || playback.sending}
-        />
-      }
-      emergency={
-        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap min-[60rem]:order-none min-[60rem]:basis-0 min-[60rem]:grow">
+          <PlayOrderNav {...controls} />
           {notice ? (
-            <p role="status" className="text-xs text-amber-200">
+            <p role="status" className="ml-auto text-xs text-amber-200">
               {notice}
             </p>
           ) : (
             onScreens && (
-              <p className="text-xs text-emerald-300">
+              <p className="ml-auto text-xs text-emerald-300">
                 {"On " + screenNames(onScreens)}
               </p>
             )
           )}
+        </div>
+      }
+      emergency={
+        <div className="ml-auto flex flex-wrap items-center gap-x-1.5 gap-y-1.5 sm:gap-x-4">
           <button
             type="button"
             className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-200 hover:bg-ink-800"
@@ -154,63 +150,31 @@ export function NowPlayingDialog({
         </div>
       }
     >
-      <div className="@container/now min-h-0 flex-1 [overflow-y:auto]">
-        <div className="grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-cols-[8rem_minmax(0,1fr)_19.75rem]">
-          {/* Narrower dialogs keep Previous and Next in the top bar only. */}
-          <div className="hidden min-h-0 @min-[58rem]/now:grid">
-            <PlayOrderRail
-              order={order}
-              cue={cue}
-              disabled={playback.blocked || playback.sending}
-            />
-          </div>
+      <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
+        <div
+          className={
+            "grid @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem]" +
+            (order.queue
+              ? " @min-[46rem]/now:grid-rows-[auto_minmax(12rem,1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-[minmax(16rem,1fr)]"
+              : "")
+          }
+        >
+          <PlayOrderRail {...controls} />
           <div className="flex min-w-0 flex-col gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5 @min-[46rem]/now:min-h-0 @min-[46rem]/now:overflow-y-auto">
             {error && (
               <p role="alert" className="text-red-300">
                 {error}
               </p>
             )}
-            {cue.refused && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200"
-              >
-                <p className="min-w-0 flex-1 basis-60">{cue.refused.reason}</p>
-                {cue.refused.confirm && (
-                  <>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
-                      onClick={() => void cue.show(cue.refused!.entry, true)}
-                    >
-                      Show anyway
-                    </button>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
-                      onClick={cue.dismiss}
-                    >
-                      Cancel
-                    </button>
-                  </>
-                )}
-                {order.queue && (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-100 hover:bg-ink-800"
-                    onClick={() => order.openInScenes(cue.refused!.entry)}
-                  >
-                    Open in Scenes
-                  </button>
-                )}
-              </div>
-            )}
+            <CueWarning {...controls} />
             {order.error && (
               <p className="text-xs text-amber-200">
                 Play order unavailable · {order.error}
               </p>
             )}
-            {choosing && <SceneChoice live={live} />}
+            {choosing && (
+              <SceneChoice live={live} disabled={controls.disabled} />
+            )}
             {view === "channels" ? (
               <ChannelsView
                 key={target?.key}
@@ -218,41 +182,29 @@ export function NowPlayingDialog({
                 back={() => show("scene")}
                 backRef={back}
               />
-            ) : playing ? (
+            ) : current ? (
               <>
                 <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
-                  {playing.name}
+                  {current.name}
                 </h3>
                 <ScenePreview
-                  key={target!.key}
+                  key={target?.key ?? current.sceneId}
                   controller={controller}
-                  sceneId={playing.sceneId}
-                  revision={playing.revision}
-                  name={playing.name}
+                  sceneId={current.sceneId}
+                  revision={current.revision}
+                  name={current.name}
                   targets={cue.targets}
-                  openInScenes={openScene}
+                  openInScenes={order.openPlaying}
                 />
-                <SceneMix live={live} />
-              </>
-            ) : still ? (
-              <>
-                <h3 className="min-w-0 break-words font-serif text-lg font-bold leading-tight text-ink-100">
-                  {still.name}
-                </h3>
-                <ScenePreview
-                  key={still.sceneId}
-                  controller={controller}
-                  sceneId={still.sceneId}
-                  revision={still.revision}
-                  name={still.name}
-                  targets={cue.targets}
-                  openInScenes={openScene}
-                />
-                <p className="text-xs text-ink-400">
-                  This scene has no audio or video to mix.
-                  {hasSpeakers &&
-                    " You can still adjust each screen’s speaker settings."}
-                </p>
+                {playing ? (
+                  <SceneMix live={live} />
+                ) : (
+                  <p className="text-xs text-ink-400">
+                    This scene has no audio or video to mix.
+                    {hasSpeakers &&
+                      " You can still adjust each screen’s speaker settings."}
+                  </p>
+                )}
               </>
             ) : (
               !choosing &&
@@ -314,8 +266,16 @@ export function NowPlaying({
   const playback = usePlayback(controller);
   const [open, setOpen] = useState(false);
   const { status, pending, failed, playing, hasSpeakers, setError } = playback;
-  const idle = !playing.length && !hasSpeakers && !pending && !failed;
-  if (!persistent && (!status || (idle && !open))) return null;
+  const presenting =
+    playing.length > 0 ||
+    playback.screens.some((s) => s.sceneId && s.display === "showing");
+  const idle = !presenting && !hasSpeakers && !pending && !failed;
+  if (
+    !persistent &&
+    (!status ||
+      (idle && !open && !playback.screens.some((s) => s.phase === "connected")))
+  )
+    return null;
   const indicator = !status
     ? "Host a table to play scenes on screens"
     : failed
@@ -324,7 +284,7 @@ export function NowPlaying({
         ? "Buffering…"
         : idle
           ? "Nothing is playing on a screen"
-          : "Live mix and speaker settings";
+          : "Scene queue, live mix and speaker settings";
   const icon = failed ? (
     <TriangleAlert size={14} className="text-amber-300" />
   ) : pending ? (
@@ -333,10 +293,7 @@ export function NowPlaying({
       className="text-amber-300 motion-safe:animate-spin"
     />
   ) : (
-    <AudioLines
-      size={14}
-      className={playing.length ? "text-emerald-300" : ""}
-    />
+    <AudioLines size={14} className={presenting ? "text-emerald-300" : ""} />
   );
   const show = () => {
     setError("");

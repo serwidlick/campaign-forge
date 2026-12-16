@@ -772,6 +772,8 @@ const controller = (window.controller = createScreenController(
       return { ...snapshot(cmd.target), live: structuredClone(current) };
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
       const blank = cmd.action === "blank";
+      const previous = seats;
+      const previousScene = current;
       if (cmd.scene) current = cmd.scene;
       seats = seats.map((s) =>
         cmd.target && cmd.target !== s.target
@@ -801,6 +803,28 @@ const controller = (window.controller = createScreenController(
                   : null,
             },
       );
+      // A coordinated media Show keeps the prior playback until every
+      // recipient is ready, including on a repeat of the same scene.
+      if (cmd.action === "show" && window.bufferShow) {
+        const committed = seats;
+        current = previousScene;
+        seats = previous.map((screen, index) => {
+          const next = committed[index];
+          if (next === screen) return screen;
+          const { id, sceneId, name } = next.playback;
+          next.mediaShow = id;
+          return {
+            ...screen,
+            pendingPlayback: { id, sceneId, name, status: "buffering" },
+          };
+        });
+        window.commitShow = () => {
+          current = cmd.scene;
+          seats = committed;
+          window.bufferShow = false;
+          return controller.poll();
+        };
+      }
     }
     return {
       ...snapshot(cmd.target),
@@ -843,19 +867,30 @@ window.setScreenSizes = (sizes) => {
 // guards may refuse.
 window.scenesOpened = 0;
 function ClosedScenes() {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(null);
   return (
     <>
-      <NowPlaying
-        controller={controller}
-        openScenes={async () => {
-          window.scenesOpened++;
-          if (window.refuseScenes) return false;
-          setOpen(true);
-          return true;
-        }}
-      />
-      {open && <ScenesPanel />}
+      <button type="button" onClick={() => setOpen(open ? null : "scenes")}>
+        {open ? "Leave editor" : "Return to editor"}
+      </button>
+      {!open && (
+        <button type="button" onClick={() => setOpen("media")}>
+          Return via Media
+        </button>
+      )}
+      {open ? (
+        <ScenesPanel openMedia={open === "media"} />
+      ) : (
+        <NowPlaying
+          controller={controller}
+          openScenes={async () => {
+            window.scenesOpened++;
+            if (window.refuseScenes) return false;
+            setOpen("scenes");
+            return true;
+          }}
+        />
+      )}
     </>
   );
 }

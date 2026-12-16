@@ -299,11 +299,11 @@ try {
     .waitFor();
   await button("Keep this if the ferry disappears", canvas).waitFor();
   await open(1400);
-  await button("Run session").click();
+  await button("Queue").click();
   await page.evaluate(() => (window.holdList = true));
-  await button(/Next · Last ferry/).click();
+  await button(/Open next · Last ferry/).click();
   await page.waitForFunction(() => !!window.finishList);
-  assert.equal(await button("Prepare").isDisabled(), true);
+  assert.equal(await button("Library").isDisabled(), true);
   assert.equal(await button("New playlist").isDisabled(), true);
   await page.evaluate(() => {
     window.offline(true);
@@ -654,7 +654,7 @@ try {
     "Frame style, optional fade and temporary tools without scene writes",
   );
   await open(1400);
-  await button("Run session").click();
+  await button("Queue").click();
   await button("New playlist").click();
   const playlist = page.getByRole("dialog");
   await playlist.getByLabel("Playlist name").fill("The crossing");
@@ -668,14 +668,22 @@ try {
   await button("Stop live").waitFor();
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({ path: "src-tauri/target/running.png" });
-  await button(/Next · Hill road/).click();
+  await button(/Open next · Hill road/).click();
   await button("Edit live").waitFor();
-  await page.getByText(/GM only · Keep this secret/).waitFor();
+  const note = page.getByText(/GM only · Keep this secret/);
+  await note.press("Enter");
+  const cueNotes = page
+    .getByRole("region", { name: "Queue" })
+    .locator("details[open] p");
+  assert.equal(await cueNotes.innerText(), "Keep this secret");
+  await button("Library").click();
+  await button("Queue").click();
+  await note.waitFor();
   assert.equal(
     await page.evaluate(() => window.controller.state.getState().liveEdit),
     null,
   );
-  await button(/Next · Last ferry/).click();
+  await button(/Open next · Last ferry/).click();
   await button("The ferry", canvas).waitFor();
   assert.deepEqual(
     await page.evaluate(() =>
@@ -684,7 +692,7 @@ try {
     [],
   );
   await page.getByLabel("Visible text").fill("Private version");
-  await button(/Previous · Hill road/).click();
+  await button(/Open previous · Hill road/).click();
   await button("Stay", playlist).click();
   await button("Private version", canvas).waitFor();
   await button("Preview for Screen 1").click();

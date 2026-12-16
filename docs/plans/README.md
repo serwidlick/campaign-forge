@@ -22,7 +22,7 @@ The [project structure plan](project-structure.md) tracks work on playback consi
 ## Delivery order
 
 1. **Verify current presentation.** Begin with [scene reliability](scene-workflows.md#phase-1-reliability). Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.
-2. **Protect drafts before adding shortcuts.** Check failed reads, pane changes and unsaved work. The palette can then open [screen controls](screen-mode.md#available-on-development) or a saved scene in **Prepare** without publishing anything.
+2. **Protect drafts before adding shortcuts.** Check failed reads, pane changes and unsaved work. The palette can then open [screen controls](screen-mode.md#available-on-development) or a saved scene in the editor without publishing anything.
 3. **Reuse the public renderer for exports.** Start with handouts, comparing private previews to the public output with hosting turned off. This work can proceed independently of the palette.
 4. **Keep protected maps private across versions.** [Map tools](../../ROADMAP.md#foundations) and [host-rendered fog](map-fog-of-war.md) are in this checkout. Repeat the legacy-host checks on release builds and verify each new output before enabling it.
 
