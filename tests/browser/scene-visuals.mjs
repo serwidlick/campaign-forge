@@ -228,6 +228,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.deepEqual(await fields(), manual);
   await checkRichVisuals({ open, page, button, canvas, panel, triggers });
   await checkWeather({ open, page, button, panel, triggers });
+  await checkCueReplacements({ open, page, button, panel, triggers });
   await open(1320, "media&mix&visuals");
   await page.evaluate(async () => {
     window.changeVisualSeat(2, {
@@ -322,6 +323,141 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   );
 }
 
+async function checkCueReplacements({ open, page, button, panel, triggers }) {
+  const controls = panel.getByRole("region", { name: "Visual cues" });
+  const target = controls.getByLabel("Visual destination");
+  const bell = button("Ring the bell", controls);
+  const lanterns = button(/^Flickering forest lanterns/, controls);
+  const embers = button("Campfire embers", controls);
+  const layout = () =>
+    cueLayout(panel, [
+      button(/Visuals · 5/, controls),
+      target,
+      button("Watch the cliff", controls),
+      bell,
+      lanterns,
+      embers,
+      button("Lightning", controls),
+      panel.getByRole("heading", { name: /Sounds/ }),
+      button("More for Screen 1", panel),
+    ]);
+  for (const width of [1320, 390]) {
+    await open(width, "media&mix&visuals&layered&weather");
+    await page.evaluate(async () => {
+      for (const screen of window.controller.state.getState().status.screens) {
+        const [focus, rain, mist, lightning] = screen.visualCues;
+        // Like a live screen summary, send recipe levels without the artwork.
+        window.changeVisualSeat(screen.target, {
+          recipeLevel: 3,
+          visualCues: [
+            focus,
+            { ...focus, id: "bell", kind: "edge", name: "Ring the bell" },
+            {
+              ...rain,
+              id: "lanterns",
+              kind: "atmosphere",
+              recipeLevel: 2,
+              durationMs: 24000,
+              name: "Flickering forest lanterns",
+            },
+            {
+              ...mist,
+              id: "embers",
+              kind: "atmosphere",
+              recipeLevel: 1,
+              name: "Campfire embers",
+            },
+            lightning,
+          ],
+        });
+      }
+      await window.controller.poll();
+    });
+    await button("Now playing").click();
+    if (width === 390) await button(/Visuals · 5/, controls).tap();
+    const idle = await layout();
+    await button("Watch the cliff", controls).click();
+    await bell.getByText("Replaces Watch the cliff").waitFor();
+    await button("Keep Flickering forest lanterns on", controls).click();
+    const replacement = "Replaces Flickering forest lanterns";
+    await embers.getByText(replacement).waitFor();
+    assert.ok(
+      (await embers.getAttribute("aria-description")).includes(replacement),
+    );
+    assert.ok((await embers.getAttribute("title")).includes(replacement));
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Replacement hints stay in the detail line",
+    );
+
+    await target.selectOption("2");
+    await embers.click();
+    await button("Stop Campfire embers on Screen 2", controls).waitFor();
+    await target.selectOption("0");
+    await button(
+      "Turn off Flickering forest lanterns on Screen 1",
+      controls,
+    ).waitFor();
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Split timers and holds stay in their cue",
+    );
+
+    await target.selectOption("1");
+    await embers.click();
+    await button("Stop Campfire embers on Screen 1", controls).waitFor();
+    await target.selectOption("0");
+    await button("Stop Campfire embers by screen", controls).click();
+    await controls
+      .getByRole("menuitem", { name: "Stop Campfire embers on Screen 2" })
+      .click();
+    assert.deepEqual(
+      (await triggers()).at(-1).visualTargets.map((s) => s.target),
+      [2],
+    );
+    const stop = button("Stop Campfire embers on Screen 1", controls);
+    await stop.waitFor();
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Stopping one start leaves its peer in place",
+    );
+
+    await page.evaluate(async () => {
+      window.changeVisualSeat(2, {
+        weatherFailure: { id: "embers", requestId: "failed" },
+        recipeLevel: 0,
+      });
+      await window.controller.poll();
+    });
+    await panel
+      .getByRole("alert")
+      .getByText(/Screen 2 couldn’t display Campfire embers/)
+      .waitFor();
+    assert.ok(await embers.isDisabled());
+    assert.ok(await stop.isEnabled());
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Display failures and compatibility warnings don't add rows",
+    );
+    await button("Dismiss visual warning", panel).click();
+    await stop.click();
+    await stop.waitFor({ state: "hidden" });
+    assert.equal(await panel.getByRole("alert").count(), 0);
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Clearing the last timer keeps the cue list still",
+    );
+  }
+  console.log(
+    "Now playing keeps replacement hints, split stops and display failures in place",
+  );
+}
+
 async function checkWeather({ open, page, button, panel, triggers }) {
   await open(1320, "visuals&weather");
   await button("Now playing").click();
@@ -337,9 +473,21 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   await button("Watch the cliff", panel).click();
   await button("Clear visual on Screen 1 and 2", panel).waitFor();
   await button(/Visuals · 2/, panel).click();
+  const folded = () =>
+    cueLayout(panel, [
+      panel.getByLabel("Visual destination"),
+      button("Turn off Rainfall on Screen 1 and 2", panel),
+      button("More for Screen 1", panel),
+    ]);
+  const both = await folded();
   await button("Clear visual on Screen 1 and 2", panel).click();
   await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
   await button("Turn off Rainfall on Screen 1 and 2", panel).waitFor();
+  assert.deepEqual(
+    await folded(),
+    both,
+    "Clearing the foreground leaves the folded weather stop in place",
+  );
   await panel.getByLabel("Visual destination").selectOption("2");
   await button("Turn off Rainfall on Screen 2", panel).click();
   await panel.getByText("Stop weather sent to Screen 2").waitFor();
@@ -371,9 +519,23 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   await button("Keep Rainfall on", panel).tap();
   await button("Watch the cliff", panel).tap();
   await button(/Visuals · 2/, panel).tap();
+  const compact = () =>
+    cueLayout(panel, [
+      panel.getByLabel("Visual destination"),
+      button("More for Screen 1", panel),
+    ]);
+  const playing = await compact();
   assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
   await button("Turn off Rainfall on Screen 1 and 2", panel).tap();
   await button("Clear visual on Screen 1 and 2", panel).tap();
+  await button("Clear visual on Screen 1 and 2", panel).waitFor({
+    state: "hidden",
+  });
+  assert.deepEqual(
+    await compact(),
+    playing,
+    "Folded visuals stay put after the last cue ends",
+  );
   console.log(
     "Now playing can hold rain with sound while independently showing and clearing timed cues",
   );

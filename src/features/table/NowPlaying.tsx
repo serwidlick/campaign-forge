@@ -90,6 +90,7 @@ export function NowPlayingDialog({
     close,
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
+  const [alerts, setAlerts] = useState<HTMLDivElement | null>(null);
   const [large, setLarge] = useState(false);
   const [watched, watch] = useState(() => {
     const first =
@@ -193,20 +194,21 @@ export function NowPlayingDialog({
         </div>
       }
     >
-      {(error || cue.refused) && (
-        <div className="relative z-20 h-0 shrink-0">
-          <div className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain">
-            {error && (
-              <SceneAlert
-                inline
-                message={error}
-                dismiss={() => playback.setError("")}
-              />
-            )}
-            <CueWarning {...controls} />
-          </div>
+      <div className="relative z-20 h-0 shrink-0">
+        <div
+          ref={setAlerts}
+          className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain"
+        >
+          {error && (
+            <SceneAlert
+              inline
+              message={error}
+              dismiss={() => playback.setError("")}
+            />
+          )}
+          <CueWarning {...controls} />
         </div>
-      )}
+      </div>
       <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
         <div
           className={
@@ -353,6 +355,7 @@ export function NowPlayingDialog({
           >
             <VisualCueControls
               key={status.epoch}
+              alerts={alerts}
               live={live}
               switching={!!cue.showing}
             />
