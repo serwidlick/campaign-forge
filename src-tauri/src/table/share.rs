@@ -535,15 +535,17 @@ pub fn update_sheet(
     Ok(Some(sanitize_element(saved, &visible, false)))
 }
 
-/// Moves a combatant's token on behalf of a player. Only the token's place
-/// changes; the rest of the encounter stays exactly as the GM has it.
-pub fn move_token(
+/// Checks a player's token move and prepares the save that makes it. Only
+/// the token's place changes; the rest of the encounter stays exactly as the
+/// GM has it. The caller saves the result the way a GM edit is saved, so a
+/// screen showing this encounter is redrawn instead of withdrawn.
+pub fn token_move(
     state: &AppState,
     id: &str,
     viewer: &Viewer<'_>,
     combatant: &str,
     cell: [i64; 2],
-) -> Result<Result<(), battle::Refusal>, StorageError> {
+) -> Result<Result<SaveElementInput, battle::Refusal>, StorageError> {
     state.refresh_table()?;
     // The player's own copy says whether they can see the encounter at all
     // and which board, if any, they are playing on.
@@ -586,15 +588,14 @@ pub fn move_token(
     }
     // The version read above is the base: a GM edit in between wins and the
     // player's client reports the conflict.
-    state.save_element_unseen(SaveElementInput {
-        id: element.meta.id.clone(),
-        name: element.meta.name.clone(),
-        tags: element.meta.tags.clone(),
-        body: element.body.clone(),
+    Ok(Ok(SaveElementInput {
+        id: element.meta.id,
+        name: element.meta.name,
+        tags: element.meta.tags,
+        body: element.body,
         extra: Some(extra),
-        base_version: Some(element.version.clone()),
-    })?;
-    Ok(Ok(()))
+        base_version: Some(element.version),
+    }))
 }
 
 /// Relative asset paths players may fetch: the images of shared maps, the

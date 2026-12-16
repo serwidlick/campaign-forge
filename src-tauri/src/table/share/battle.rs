@@ -217,7 +217,7 @@ pub(super) fn check_move(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Viewer, move_token, shared_asset_paths, shared_summaries};
+    use super::super::{Viewer, shared_asset_paths, shared_summaries, token_move};
     use super::*;
     use crate::storage::{AppState, SaveElementInput};
 
@@ -422,6 +422,22 @@ mod tests {
             )
             .unwrap();
         (folder, state, fight.meta.id, cellar.meta.id)
+    }
+
+    /// A player's move as the table applies it: checked, then saved.
+    fn move_token(
+        state: &AppState,
+        encounter: &str,
+        viewer: &Viewer<'_>,
+        combatant: &str,
+        cell: [i64; 2],
+    ) -> Result<Result<(), Refusal>, crate::storage::StorageError> {
+        Ok(
+            match token_move(state, encounter, viewer, combatant, cell)? {
+                Ok(input) => state.save_element(input).map(|_| Ok(()))?,
+                Err(refusal) => Err(refusal),
+            },
+        )
     }
 
     const MIRA: Viewer<'static> = Viewer {

@@ -1921,15 +1921,21 @@ async fn move_token<R: tauri::Runtime>(
 ) -> Result<StatusCode, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    match share::move_token(&state, &id, &who.viewer(), &combatant, input.cell)
+    let checked = share::token_move(&state, &id, &who.viewer(), &combatant, input.cell)
         .map_err(storage_error)?
-    {
-        Ok(()) => Ok(StatusCode::NO_CONTENT),
-        Err(refusal) => Err(ApiError(
-            StatusCode::FORBIDDEN,
-            refusal.message().to_owned(),
-        )),
-    }
+        .map_err(|refusal| ApiError(StatusCode::FORBIDDEN, refusal.message().to_owned()))?;
+    // Saved as the GM's own encounter edits are: a screen showing this
+    // encounter is redrawn from the new file, not withdrawn for changing
+    // underneath its approved picture.
+    use tauri::Emitter as _;
+    let saved = screen::save_scene_source(s.app.clone(), s.screen.clone(), None, checked)
+        .await
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    let _ = s.app.emit(
+        crate::watcher::FILES_CHANGED_EVENT,
+        DiskChanges::element(&saved.meta.id, &saved.version),
+    );
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A player writing a note: a new file in the GM's campaign folder, theirs
