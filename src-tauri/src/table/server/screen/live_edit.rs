@@ -122,7 +122,13 @@ impl ScreenHub {
             let moving = !picture.scene.still && picture.scene.visible_videos().next().is_some();
             let frame = LiveFrame {
                 data: BASE64_STANDARD.encode(&picture.png),
-                poster: moving.then(|| picture.thumbnail.clone()),
+                poster: moving.then(|| {
+                    picture
+                        .video_poster
+                        .as_ref()
+                        .unwrap_or(&picture.thumbnail)
+                        .clone()
+                }),
             };
             (Some(frame), snapshot.owner.as_ref())
         } else {

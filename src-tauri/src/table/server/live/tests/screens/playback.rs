@@ -3,6 +3,7 @@
 //! the GM's preview, excluding only its virtual desktop seek table.
 use super::*;
 use crate::storage::scenes::{self, clips};
+use base64::prelude::*;
 use uuid::Uuid;
 
 mod groups;
@@ -101,13 +102,15 @@ async fn poll_multi_video(table: &Table, tv: &str, current: Value, pending: Valu
 }
 
 #[tokio::test]
-async fn now_playing_returns_a_composed_poster_only_for_a_moving_video_overlay() {
+async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
     let table = plain_table().await;
     let host = &table.served;
     let state = table.app.state::<AppState>();
     let track = video_track(&clips::test_video_clip(&state, [255, 0, 0]), 0., 1.);
     let scene = json!({
-        "name":"Vista","version":3,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
+        "name":"Vista","version":3,"canvas":[16,9],"order":1,
+        "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain"}],
+        "tracks":[track]
     });
     let tv = connect(&table, 1).await;
     for still in [true, false] {
@@ -139,8 +142,14 @@ async fn now_playing_returns_a_composed_poster_only_for_a_moving_video_overlay()
         if still {
             assert!(frame.get("poster").is_none());
         } else {
-            assert!(frame["poster"].is_string());
-            assert_ne!(frame["poster"], frame["data"]);
+            let png = BASE64_STANDARD
+                .decode(frame["poster"].as_str().unwrap())
+                .unwrap();
+            let background = image::load_from_memory(&png).unwrap().to_rgb8();
+            // The opaque text layer covers the red video on the TV but
+            // must not appear twice on the GM's interactive canvas.
+            let pixel = background.get_pixel(background.width() / 4, background.height() / 2);
+            assert!(pixel[0] > 240 && pixel[1] < 15 && pixel[2] < 15);
         }
     }
     table.close().await;

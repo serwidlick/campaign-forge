@@ -9,6 +9,7 @@ pub(super) const BUSY: &str = "The host is rendering two pictures. Try again in 
 pub(super) struct Picture {
     pub active_turn: Option<usize>,
     pub thumbnail: String,
+    pub video_poster: Option<String>,
     pub motion_frame: bool,
     pub whole_body: bool,
     pub scene: Scene,
@@ -164,6 +165,7 @@ impl Picture {
                 geometry: output.geometry,
                 whole_body: output.whole_body,
                 thumbnail: BASE64_STANDARD.encode(output.thumbnail),
+                video_poster: output.video_poster.map(|p| BASE64_STANDARD.encode(p)),
                 saved: AtomicBool::new(saved),
                 digest,
                 approved_sources: output.fingerprint.clone(),

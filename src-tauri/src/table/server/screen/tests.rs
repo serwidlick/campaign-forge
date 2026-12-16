@@ -476,6 +476,7 @@ pub(super) fn picture_fixture() -> Presentation {
             geometry: share::scene::Geometry::default(),
             whole_body: false,
             thumbnail: String::new(),
+            video_poster: None,
             scene: serde_json::from_value(json!({
                 "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
             }))

@@ -53,6 +53,8 @@ pub(crate) struct Rendered {
     pub active_turn: Option<usize>,
     pub(crate) geometry: Geometry,
     pub thumbnail: Vec<u8>,
+    /// The approved video backdrop before interactive layers are painted.
+    pub video_poster: Option<Vec<u8>>,
     pub png: Vec<u8>,
     pub fingerprint: String,
     pub whole_body: bool,
@@ -464,11 +466,15 @@ pub(crate) fn render_at(
         );
         std::time::Instant::now()
     };
+    let mut video_poster = None;
     let thumbnail = raster::thumbnail(&canvas, 8, |small| {
-        // Keep the actual overlay transparent. Only the GM's small comparison
-        // picture needs the video frames beneath it.
         if overlay {
             posters(state, scene, Some(small), None)?;
+            // Capture exactly the checked frames. Reuse the comparison image
+            // for video-only scenes and never reopen a cut on a preview read.
+            if scene.items.iter().any(|item| !item.hidden) {
+                video_poster = Some(raster::encode(small.clone())?);
+            }
         }
         Ok(())
     })?;
@@ -486,6 +492,7 @@ pub(crate) fn render_at(
         active_turn,
         geometry,
         thumbnail,
+        video_poster,
         png,
         fingerprint,
         whole_body,

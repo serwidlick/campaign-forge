@@ -170,26 +170,34 @@ function FrameImage({
   name,
   saved,
   note,
-  composite,
+  poster,
 }: {
   src: string;
   name: string;
   saved?: boolean;
   note?: string;
-  composite?: boolean;
+  poster?: string;
 }) {
   return (
     <>
+      {poster && (
+        <img
+          className="pointer-events-none absolute inset-0 size-full object-contain"
+          alt=""
+          data-video-poster
+          draggable={false}
+          src={poster}
+        />
+      )}
       <img
         className="pointer-events-none absolute inset-0 size-full object-contain"
         alt={"Preview of " + name}
         data-source={saved ? "saved" : "live"}
-        data-layer-pending={composite || note ? true : undefined}
         draggable={false}
         src={src}
       />
       {note && (
-        <span className="pointer-events-none absolute top-2 left-2 rounded bg-ink-950/90 px-2 py-1 text-xs text-ink-200">
+        <span className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-ink-950/90 px-2 py-1 text-xs text-ink-200">
           {note}
         </span>
       )}
@@ -199,9 +207,8 @@ function FrameImage({
 
 const unavailable = "Video preview unavailable · still frame";
 
-/** A moving scene has a transparent foreground. Keep the composited poster
- * over the videos until every layer has a frame. Readiness belongs to this
- * set of mounted decoders, never to an earlier playback or a stopped one. */
+/** The poster replaces only the video backdrop while the decoders start.
+ * The interactive foreground stays visible even if a video cannot play. */
 function MovingFrame({
   layers,
   program,
@@ -219,7 +226,9 @@ function MovingFrame({
 }) {
   const [decoded, setDecoded] = useState<Record<string, DecodeState>>({});
   if (layers.some((v) => decoded[v.track.id] === "failed"))
-    return <FrameImage name={name} src={poster} note={unavailable} />;
+    return (
+      <FrameImage name={name} src={src} poster={poster} note={unavailable} />
+    );
   const ready = layers.every((v) => decoded[v.track.id] === "ready");
   return (
     <>
@@ -234,7 +243,7 @@ function MovingFrame({
           }
         />
       ))}
-      <FrameImage name={name} src={ready ? src : poster} composite={!ready} />
+      <FrameImage name={name} src={src} poster={ready ? undefined : poster} />
     </>
   );
 }
@@ -287,7 +296,8 @@ export function LiveSceneFrame({
   return (
     <FrameImage
       name={name}
-      src={poster}
+      src={src}
+      poster={poster}
       note={
         local ? unavailable : "Still frame · video on the campaign computer"
       }

@@ -141,12 +141,12 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     window.previewMovies.every((v) => !v.isConnected && v.paused),
   );
 
-  // A remote GM sees the approved composite, never the empty overlay.
+  // A remote GM sees the approved video background underneath the overlay.
   await open(390, "mix&film&videoPreview&count=1");
   await button("Now playing").tap();
   await layer.waitFor();
   assert.equal(
-    await layer.evaluate(async (img) => {
+    await panel.locator("[data-video-poster]").evaluate(async (img) => {
       await img.decode();
       return img.naturalWidth;
     }),
@@ -161,6 +161,43 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     "Now playing keeps muted videos in place through resizing and redraws and shows the approved still remotely",
   );
   await checkPlayingLayers({ open, page, button, panel, shots });
+  await checkRemoteMapDrag({ open, page, button, panel });
+}
+
+async function checkRemoteMapDrag({ open, page, button, panel }) {
+  await open(1360, "mix&film&videoPreview&count=1&items&details&linkMap&fog");
+  await button("Now playing").click();
+  const canvas = panel.locator("[data-playing-canvas]");
+  const town = button("Map · Harbour town", canvas);
+  const map = town.locator("img").first();
+  const poster = canvas.locator("[data-video-poster]");
+  await poster.waitFor();
+  await map.waitFor();
+  const box = await town.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const before = await map.evaluate((el) => el.style.transform);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - box.width * 0.08, y, { steps: 5 });
+  try {
+    // Check before pointer-up, while refreshes of the host frame are paused.
+    await page.waitForFunction(
+      ({ image, before }) =>
+        image.style.transform !== before &&
+        getComputedStyle(image.closest("[data-playing-layer]")).opacity === "1",
+      { image: await map.elementHandle(), before },
+    );
+    assert.equal(
+      await poster.evaluate((el) => getComputedStyle(el).opacity),
+      "1",
+    );
+    assert.equal(await canvas.locator("video").count(), 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await button("Close", panel).click();
+  console.log("Remote GMs see the map move during a drag over a video still");
 }
 
 // The saved draft is just text. The host's live copy has two maps, a
