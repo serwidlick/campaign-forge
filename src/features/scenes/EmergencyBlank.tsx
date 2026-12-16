@@ -127,7 +127,7 @@ export function BlankControl({ controller }: Props) {
     >
       <button
         type="button"
-        className="rounded-l-[6px] pr-1.5 pl-[10px] enabled:hover:bg-red-500/10 disabled:cursor-not-allowed"
+        className="w-15 rounded-l-[6px] pl-1 whitespace-nowrap tabular-nums enabled:hover:bg-red-500/10 disabled:cursor-not-allowed"
         aria-label={single ? "Blank Screen " + single.target : "Blank all"}
         title={
           none

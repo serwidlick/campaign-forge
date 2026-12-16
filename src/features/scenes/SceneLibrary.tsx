@@ -2,6 +2,7 @@ import {
   Columns2,
   Files,
   Image,
+  Monitor,
   MoreHorizontal,
   Star,
   FolderOpen,
@@ -275,24 +276,29 @@ const SceneSummary = memo(function SceneSummary({
         revision={revision}
         size="hidden h-[22px] w-10 @min-[70rem]/scenes:flex"
       />
-      <span className="min-w-0 flex-1" title={s.name + " · " + contents}>
-        <span className="block truncate">{s.name}</span>
-        {/* Only a state worth seeing earns a second line. */}
-        {(onScreen || issue) && (
-          <span className="mt-0.5 flex items-center gap-1 text-[11px] font-normal text-ink-300">
-            {issue && (
-              <TriangleAlert
-                size={12}
-                aria-label="Check references"
-                className="shrink-0 text-amber-300"
-              />
-            )}
-            {onScreen ? (
-              <span className="truncate text-green-300">{onScreen}</span>
-            ) : (
-              <span className="truncate">{contents}</span>
-            )}
-          </span>
+      <span
+        className="flex min-w-0 flex-1 items-center gap-1"
+        title={[s.name, contents, issue && "Check references", onScreen]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <span className="truncate">{s.name}</span>
+        {issue && (
+          <TriangleAlert
+            size={13}
+            aria-label="Check references"
+            className="shrink-0 text-amber-300"
+          />
+        )}
+        {onScreen && (
+          <>
+            <Monitor
+              size={13}
+              aria-hidden
+              className="shrink-0 text-emerald-300"
+            />
+            <span className="sr-only">{onScreen}</span>
+          </>
         )}
       </span>
     </>
@@ -488,7 +494,7 @@ export function SceneLibrary({
       </div>
       <details
         onToggle={(event) => setSourcesOpen(event.currentTarget.open)}
-        className="max-h-[45%] shrink-0 space-y-2 overflow-auto border-t border-ink-800 px-3 py-2 text-xs text-ink-300"
+        className="shrink-0 space-y-2 overflow-auto border-t border-ink-800 px-3 py-2 text-xs text-ink-300 open:h-[45%] open:[scrollbar-gutter:stable]"
       >
         <summary className="cursor-pointer py-0.5 font-medium hover:text-ink-100">
           Campaign sources

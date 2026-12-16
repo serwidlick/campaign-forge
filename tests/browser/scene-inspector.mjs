@@ -115,7 +115,13 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   await open(897, "liveMap&fog");
   await background.waitFor();
   await summary(/^Frame style/).click();
-  await summary(/^Image fit/).click();
+  const fit = summary(/^Image fit/);
+  const fitBeforeStyle = await fit.boundingBox();
+  await inspector.getByLabel("Border", { exact: true }).selectOption("gold");
+  assert.deepEqual(await fit.boundingBox(), fitBeforeStyle);
+  await button("Reset style", inspector).click();
+  assert.deepEqual(await fit.boundingBox(), fitBeforeStyle);
+  await fit.click();
   await summary(/^Camera bookmarks/).click();
   assert.equal(
     await inspector.evaluate((node) => node.scrollWidth - node.clientWidth),
@@ -152,6 +158,38 @@ export async function checkSceneInspector({ page, open, button, canvas }) {
   console.log(
     "Inspector sections fold independently, preserve edits and leave the canvas in place",
   );
+
+  await open(897, "", 960);
+  const hide = button("Hide Old road", inspector);
+  const reveal = button("Reveal Old road", inspector);
+  const toggleBox = await hide.boundingBox();
+  await hide.click();
+  assert.deepEqual(await reveal.boundingBox(), toggleBox);
+  await reveal.click();
+  const presetBox = await presets.boundingBox();
+  await caption.fill("");
+  assert.deepEqual(await presets.boundingBox(), presetBox);
+  await caption.fill("Old road");
+  await position.click();
+  const alignment = button("Align top", inspector);
+  const origin = await alignment.boundingBox();
+  await width.fill("110");
+  assert.equal(await width.getAttribute("aria-invalid"), "true");
+  assert.deepEqual(await alignment.boundingBox(), origin);
+  await width.press("Escape");
+  assert.deepEqual(await alignment.boundingBox(), origin);
+
+  await open(897, "liveMap&fog", 720);
+  await summary(/^Map controls/).click();
+  const lock = inspector.getByRole("checkbox", { name: /Lock frame/ });
+  await lock.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const lockBox = await lock.boundingBox();
+  await lock.check();
+  assert.ok(await button("Card", presets).isDisabled());
+  assert.deepEqual(await lock.boundingBox(), lockBox);
+  await lock.uncheck();
+  assert.ok(await button("Card", presets).isEnabled());
+  assert.deepEqual(await lock.boundingBox(), lockBox);
 
   await open(897, "template&limit", 600);
   const layers = inspector.getByRole("group", { name: "Scene layers" });

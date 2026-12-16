@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import type { ReactNode } from "react";
 
 // Warnings and errors float beside the controls that raised them. Keep the
 // artboard and any pointer capture in place while the GM reads the message.
@@ -9,7 +10,7 @@ export function SceneAlert({
   tone = "error",
   inline = false,
 }: {
-  message: string;
+  message: ReactNode;
   dismiss: () => void;
   dismissLabel?: string;
   tone?: "error" | "warning";

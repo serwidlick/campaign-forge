@@ -29,6 +29,7 @@ import {
 } from "./model";
 import { audioTracks } from "./playback-routing";
 import { SaveMix } from "./SaveMix";
+import { SceneAlert } from "./SceneAlert";
 import { choice } from "./scene-style";
 import { MixerRange, Seconds } from "./track-controls";
 import { TrackInspector, type TrackProps } from "./TrackInspector";
@@ -226,11 +227,22 @@ export function AudioWorkspace(
           <AudioLines size={17} className="text-ember-300" />
           Scene audio
         </h2>
-        {!offline && <AuditionButton preview={preview} />}
+        {/* A manual cue can be auditioned even when the full mix is silent.
+            Its Stop action must not push the volume slider or tracks away. */}
+        {tracks.length > 0 && <AuditionButton preview={preview} />}
+        {preview.error && (
+          <div className="absolute top-full left-3 right-3 mt-1 w-fit max-w-[calc(100%-1.5rem)]">
+            <SceneAlert
+              inline
+              message={preview.error}
+              dismiss={() => preview.stop()}
+            />
+          </div>
+        )}
         {tracks.length > 0 && (
           <fieldset
             disabled={offline}
-            className="flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-x-4 gap-y-2 disabled:opacity-60"
+            className="flex min-w-0 flex-[1_1_11rem] flex-wrap items-center gap-x-4 gap-y-2 disabled:opacity-60"
           >
             {audioTracks(scene, false).length > 0 && (
               <div className="min-w-40 max-w-80 flex-1">
@@ -261,9 +273,11 @@ export function AudioWorkspace(
             size="sm"
             variant="ghost"
             className="ml-auto border border-ink-700 @min-[56rem]/scenes:hidden"
+            title="Tracks"
             onClick={() => reveal(false)}
           >
-            <ListMusic size={14} /> Tracks
+            <ListMusic size={14} />{" "}
+            <span className="@max-[22rem]/mixer:sr-only">Tracks</span>
           </Button>
         )}
       </div>

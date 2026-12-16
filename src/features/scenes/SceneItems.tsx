@@ -75,9 +75,10 @@ export function Position({
     text: string;
     error: boolean;
   }>();
-  // Undo can keep this field mounted. Keep its validation until the value
-  // is corrected, or the inspector actually removes the field.
-  useLayoutEffect(() => () => invalid?.(false), [invalid]);
+  // Keep partial entries through undo. Locking the frame disables the
+  // inputs in place, so discard any unfinished entry as on unmount.
+  if (item.frameLocked && typing) setTyping(undefined);
+  useLayoutEffect(() => () => invalid?.(false), [invalid, item.frameLocked]);
   return (
     <InspectorSection
       label="Position and size"
@@ -91,14 +92,29 @@ export function Position({
           const minimum = index < 2 ? 0 : 1;
           const bad = typing?.index === index && typing.error;
           return (
-            <label key={name} className="space-y-1 text-xs text-ink-300">
-              {name} %
+            <label
+              key={name}
+              className="flex min-w-0 flex-col gap-1 text-xs text-ink-300"
+            >
+              {bad ? (
+                <span
+                  role="alert"
+                  className="truncate text-[11px] leading-4 text-amber-300"
+                >
+                  {name} {minimum}–{limit}%
+                  <span className="sr-only">. Escape resets.</span>
+                </span>
+              ) : (
+                <span>{name} %</span>
+              )}
               <input
                 type="number"
-                className={field + " h-7 py-1!"}
+                className={field + " h-7 py-1! aria-invalid:border-amber-300!"}
                 aria-invalid={!!bad}
                 aria-label={name + " %"}
-                title={minimum + "–" + limit + "%"}
+                title={
+                  minimum + "–" + limit + "%" + (bad ? ". Escape resets." : "")
+                }
                 min={minimum}
                 max={limit}
                 step="any"
@@ -137,11 +153,6 @@ export function Position({
                   );
                 }}
               />
-              {bad && (
-                <span role="alert" className="block text-amber-300">
-                  Enter {minimum}–{limit}%. Escape resets.
-                </span>
-              )}
             </label>
           );
         })}
@@ -178,13 +189,13 @@ function Caption({
 }) {
   const [empty, setEmpty] = useState<string>();
   return (
-    <>
+    <div className="relative">
       <textarea
         ref={inputRef}
         aria-label="Visible text"
-        className={field}
+        className={field + " block"}
         value={empty ?? item.text ?? ""}
-        placeholder="Visible on screen"
+        placeholder={empty === undefined ? "Visible on screen" : undefined}
         rows={3}
         maxLength={4096}
         onBlur={() => {
@@ -202,12 +213,14 @@ function Caption({
         }}
       />
       {empty !== undefined && (
-        <p className="text-amber-300">
-          The previous caption stays on screen. Hide or remove the layer to
-          clear it.
+        <p
+          role="status"
+          className="pointer-events-none absolute inset-2 overflow-hidden text-amber-300"
+        >
+          Previous caption kept. Hide or remove this layer to clear it.
         </p>
       )}
-    </>
+    </div>
   );
 }
 
@@ -364,8 +377,13 @@ export function Inspector({
                     : "Choose " + labels[item.kind].toLowerCase())}
               </button>
             )}
-            {!interacting && !item.frameLocked && (
-              <LayoutChoice item={item} change={change} />
+            {!interacting && (
+              <fieldset
+                disabled={item.frameLocked}
+                className="min-w-0 disabled:opacity-60"
+              >
+                <LayoutChoice item={item} change={change} />
+              </fieldset>
             )}
           </fieldset>
           {navigation.gmView && <GmMapControls view={navigation.gmView} />}
@@ -432,14 +450,19 @@ export function Inspector({
                 change={change}
               />
             )}
-            {!interacting && !item.frameLocked && (
-              <Position
-                key={"position-" + item.id}
-                item={item}
-                change={change}
-                invalid={invalid}
-                endBurst={endBurst}
-              />
+            {!interacting && (
+              <fieldset
+                disabled={item.frameLocked}
+                className="min-w-0 disabled:opacity-60"
+              >
+                <Position
+                  key={"position-" + item.id}
+                  item={item}
+                  change={change}
+                  invalid={invalid}
+                  endBurst={endBurst}
+                />
+              </fieldset>
             )}
           </fieldset>
         </div>

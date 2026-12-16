@@ -43,7 +43,7 @@ export function WorkspaceTools({
       </button>
       <button
         type="button"
-        className="min-w-9 rounded px-1 py-1 tabular-nums hover:text-ink-100"
+        className="w-11 rounded py-1 tabular-nums hover:text-ink-100"
         title="Fit canvas to workspace"
         aria-label="Fit canvas"
         onClick={() => setZoom(1)}

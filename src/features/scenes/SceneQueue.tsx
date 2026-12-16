@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Monitor,
   Plus,
+  Radio,
   ScanEye,
   Settings2,
 } from "lucide-react";
@@ -68,6 +69,10 @@ function QueueNavigation({ browser, edit }: Props) {
   const notes = [current?.session, current?.beat, current?.cue.note].filter(
     Boolean,
   );
+  // Keep the list in place when only some cues have private notes.
+  const hasNotes = queue.some(
+    (entry) => entry.session || entry.beat || entry.cue.note,
+  );
   return (
     <>
       <div className="flex shrink-0 items-center justify-between">
@@ -125,21 +130,21 @@ function QueueNavigation({ browser, edit }: Props) {
             </Button>
           )}
         </div>
+      ) : notes.length > 0 ? (
+        <details className="group/cue shrink-0 text-ink-300">
+          <summary className="cursor-pointer truncate">
+            GM only
+            <span className="group-open/cue:hidden">
+              {" "}
+              · {notes.join(" · ")}
+            </span>
+          </summary>
+          <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words">
+            {notes.join("\n")}
+          </p>
+        </details>
       ) : (
-        notes.length > 0 && (
-          <details className="group/cue shrink-0 text-ink-300">
-            <summary className="cursor-pointer truncate">
-              GM only
-              <span className="group-open/cue:hidden">
-                {" "}
-                · {notes.join(" · ")}
-              </span>
-            </summary>
-            <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words">
-              {notes.join("\n")}
-            </p>
-          </details>
-        )
+        hasNotes && <div aria-hidden className="h-4 shrink-0" />
       )}
     </>
   );
@@ -258,7 +263,7 @@ export function SceneQueue({
               key={entry.cue.id}
               aria-current={selected ? "step" : undefined}
               className={
-                "flex min-w-0 items-center rounded-md pr-1 " +
+                "flex min-w-0 items-center rounded-md " +
                 (selected
                   ? "bg-ember-500/15 text-ember-300"
                   : "hover:bg-ink-800")
@@ -269,14 +274,14 @@ export function SceneQueue({
                 disabled={loading}
                 aria-pressed={selected}
                 title={"Open privately · " + entry.name}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1.5 pl-1.5 text-left"
+                className="flex min-h-[34px] min-w-0 flex-1 items-center gap-1 rounded-md py-1.5 pl-1 text-left"
                 onClick={() => void stage(n)}
               >
                 {entry.scene && (
                   <SceneThumbnail
                     scene={entry.scene}
                     revision={revision}
-                    size="hidden h-[22px] w-10 @min-[70rem]/scenes:flex"
+                    size="hidden h-[18px] w-8 @min-[70rem]/scenes:flex"
                   />
                 )}
                 <span className="min-w-0 flex-1">
@@ -294,29 +299,29 @@ export function SceneQueue({
                       {note}
                     </span>
                   )}
-                  {(editing || screens) && (
-                    <span className="flex flex-wrap items-center gap-x-2 text-[11px]">
-                      {editing &&
-                        (live ? (
-                          <span className="text-red-200">Live</span>
-                        ) : (
-                          <span>Editing privately</span>
-                        ))}
-                      {screens && (
-                        <span
-                          className="flex min-w-0 items-center gap-1 text-emerald-300"
-                          title={onScreens(screens, entry.cue.sceneId)}
-                        >
-                          <Monitor size={12} className="shrink-0" />
-                          <span className="sr-only">On screen </span>
-                          <span className="truncate">
-                            {screens.map((s) => s.target).join(", ")}
-                          </span>
-                        </span>
-                      )}
-                    </span>
-                  )}
                 </span>
+                {editing &&
+                  (live ? (
+                    <Radio
+                      size={13}
+                      aria-label="Live"
+                      className="shrink-0 text-red-200"
+                    />
+                  ) : (
+                    <span className="sr-only">Editing privately</span>
+                  ))}
+                {screens && (
+                  <span
+                    className="flex max-w-1/2 shrink-0 items-center gap-0.5 text-[11px] text-emerald-300 @min-[56rem]/scenes:max-w-10"
+                    title={onScreens(screens, entry.cue.sceneId)}
+                  >
+                    <Monitor size={12} className="shrink-0" />
+                    <span className="sr-only">On screen </span>
+                    <span className="truncate">
+                      {screens.map((s) => s.target).join(", ")}
+                    </span>
+                  </span>
+                )}
               </button>
               {!entry.missing && (
                 <button
@@ -344,48 +349,69 @@ export function SceneQueue({
           <p className="col-span-full text-ink-400">No paired screens</p>
         )}
         {rows.map((row) => (
-          <div
-            key={row.key}
-            className="rounded-md bg-ink-950 p-2"
-            title={
-              row.revision !== undefined
-                ? "Last confirmed · " + row.revision
-                : undefined
-            }
-          >
-            <div className="flex flex-wrap justify-between gap-1">
-              <strong className={row.selected ? "text-ember-300" : ""}>
-                {row.label}
-              </strong>
-              <span
-                className={row.active ? "text-emerald-300" : "text-ink-300"}
-              >
-                {row.status}
-              </span>
-            </div>
-            <p className="break-words">
-              {row.confirmed}
-              {row.state ? " · " + row.state : ""}
-            </p>
-            {!row.active && row.revision !== undefined && (
-              <p className="text-[11px] text-ink-400">
-                Last confirmed · {row.revision}
-              </p>
-            )}
-            {row.proposal && (
-              <p className="break-words text-amber-200">
-                Sending {row.proposal}
-              </p>
-            )}
-            {row.pendingCue && (
-              <p role="status" className="break-words text-amber-200">
-                {row.pendingCue}
-              </p>
-            )}
-          </div>
+          <QueueDisplay key={row.key} row={row} />
         ))}
       </div>
       {media && <MediaButton open={media} />}
     </section>
+  );
+}
+
+function QueueDisplay({ row }: { row: DisplayRow }) {
+  const confirmed = row.confirmed + (row.state ? " · " + row.state : "");
+  const revision =
+    row.revision !== undefined ? "Last confirmed · " + row.revision : undefined;
+  const pending = [row.pendingCue, row.proposal && "Sending " + row.proposal]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div
+      className="@container/display min-w-0 rounded-md bg-ink-950 p-1"
+      title={[row.label, row.status, confirmed, revision, pending]
+        .filter(Boolean)
+        .join("\n")}
+    >
+      <div className="flex justify-between gap-1 @max-[9rem]/display:text-[11px] @max-[9rem]/display:leading-4">
+        <strong
+          className={"shrink-0 " + (row.selected ? "text-ember-300" : "")}
+        >
+          <span className="@max-[9rem]/display:sr-only">{row.label}</span>
+          <span
+            aria-hidden
+            className="hidden items-center gap-1 @max-[9rem]/display:flex"
+          >
+            <Monitor size={12} /> {row.target}
+          </span>
+        </strong>
+        <span
+          className={
+            "truncate " + (row.active ? "text-emerald-300" : "text-ink-300")
+          }
+        >
+          {row.status}
+        </span>
+      </div>
+      <div className="h-8">
+        <p
+          className={
+            pending || (!row.active && revision)
+              ? "truncate"
+              : "line-clamp-2 break-words"
+          }
+        >
+          {confirmed}
+        </p>
+        {!row.active && revision && (
+          <p className={pending ? "sr-only" : "truncate text-ink-400"}>
+            {revision}
+          </p>
+        )}
+        {pending && (
+          <p role="status" className="truncate text-amber-200">
+            {pending}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }

@@ -14,7 +14,7 @@ import { VisualCueList } from "./VisualCueList";
 import { addCueTrack } from "./audio/groups";
 import type { Take } from "./media-model";
 import type { Scene, Sources } from "./model";
-import { choice, icon } from "./scene-style";
+import { icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 import { copyVisualCue, cueProblem, maxVisualCues } from "./visual-cues";
 import { VisualCueSettings } from "./VisualCueSettings";
@@ -112,13 +112,15 @@ export function useVisualCues(
     <div className="mx-3.5 min-w-0 border-t border-ink-800 py-1.5 text-xs">
       {cue ? (
         <div key={cue.id} className="space-y-2 pb-2">
-          <button className={choice} onClick={close}>
-            <ArrowLeft size={14} /> Back to layers
-          </button>
           <div className="flex items-center gap-1">
-            <span className="mr-auto text-xs text-ink-300 tabular-nums">
-              Cue {index + 1}/{cues.length}
-            </span>
+            <button
+              className={icon + " mr-auto"}
+              onClick={close}
+              title="Back to layers"
+              aria-label="Back to layers"
+            >
+              <ArrowLeft size={15} />
+            </button>
             <button
               className={icon}
               aria-label="Move cue up"
@@ -158,53 +160,69 @@ export function useVisualCues(
               <Trash2 size={14} />
             </button>
           </div>
-          <div className="sticky top-0 z-10 flex items-center gap-1 bg-ink-900 py-1">
-            <Button
-              size="sm"
-              className="flex-1 justify-center"
-              title={
-                cue.trackId && trackEditing
-                  ? "Try the effect and linked sound on this device"
-                  : undefined
-              }
-              disabled={!ready}
-              onClick={() => {
-                select({ id: cue.id });
-                if (trial.active) trial.stop();
-                else void trial.start(cue);
-              }}
-            >
-              {trial.active ? <Square size={13} /> : <Play size={13} />}
-              {trial.active ? "Stop trial" : "Try here"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={close}>
-              Done
-            </Button>
+          <div className="sticky top-0 z-10 bg-ink-900 pb-1">
+            {/* Trial and validation messages replace the cue name in place. */}
+            <div className="flex h-8 items-center">
+              <div className="min-w-0 max-h-full overflow-auto break-words">
+                {trackEditing && trial.playingCue?.trackId && (
+                  <TrialSound
+                    cue={trial.playingCue}
+                    scene={scene}
+                    library={library}
+                  />
+                )}
+                {trial.problem ? (
+                  <p role="alert" className="text-amber-300">
+                    {trial.problem}
+                  </p>
+                ) : details.loading ? (
+                  <p role="status" className="text-ink-400">
+                    Finding shared details…
+                  </p>
+                ) : problem ? (
+                  <p role="status" className="text-amber-300">
+                    {problem}
+                  </p>
+                ) : (
+                  <p
+                    className="hidden truncate text-ink-300 tabular-nums only:block"
+                    title={cue.name}
+                  >
+                    {index + 1}/{cues.length} · {cue.name}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                className="flex-1 justify-center"
+                title={
+                  cue.trackId && trackEditing
+                    ? "Try the effect and linked sound on this device"
+                    : undefined
+                }
+                disabled={!ready}
+                onClick={() => {
+                  select({ id: cue.id });
+                  if (trial.active) trial.stop();
+                  else void trial.start(cue);
+                }}
+              >
+                {trial.active ? <Square size={13} /> : <Play size={13} />}
+                {trial.active ? "Stop trial" : "Try here"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={close}>
+                Done
+              </Button>
+            </div>
           </div>
-          {trackEditing && trial.playingCue?.trackId && (
-            <TrialSound
-              cue={trial.playingCue}
-              scene={scene}
-              library={library}
-            />
-          )}
-          {trial.problem && (
-            <p role="alert" className="text-amber-300">
-              {trial.problem}
-            </p>
-          )}
-          {details.loading && (
-            <p role="status" className="text-ink-400">
-              Finding shared details…
-            </p>
-          )}
           <VisualCueSettings
             scene={scene}
             builtInSounds={trackEditing ? library.builtInSounds : undefined}
             addSound={addSound}
             version={version}
             features={details.features}
-            problem={details.loading ? undefined : problem}
             sources={sources}
             cue={cue}
             change={change}
