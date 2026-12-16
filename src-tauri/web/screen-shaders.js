@@ -718,7 +718,8 @@ export function createWeatherCanvas(
     frame,
     start,
     previous,
-    slow = 0;
+    slow = 0,
+    stalled = false;
 
   function ready() {
     if (uniforms) return true;
@@ -773,9 +774,12 @@ export function createWeatherCanvas(
   }
 
   // A slow TV gets a softer picture before it gets a jerky one. Ignore the
-  // single long gap left by a hidden tab or by another effect starting.
+  // single long gap left by a hidden tab or by another effect starting, but
+  // not a run of them.
   function pace(gap) {
-    if (gap >= 500) return;
+    const first = gap >= 500 && !stalled;
+    stalled = gap >= 500;
+    if (first) return;
     slow = gap > 40 ? slow + gap : Math.max(0, slow - gap);
     if (slow < 800) return;
     slow = 0;

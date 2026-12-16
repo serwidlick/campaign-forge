@@ -213,6 +213,19 @@ test("a slow display draws fewer pixels, then falls back if that is not enough",
   assert.ok(isCss(tv.surface()));
 });
 
+test("a display that stalls on every frame still gets a lighter picture", () => {
+  const tv = display();
+  renderVisualCue(tv.container, cue, false);
+  let now = 1000;
+  tv.frame(now);
+  const [canvas] = tv.canvases;
+  const { width } = canvas;
+  for (let i = 0; i < 4; ++i) tv.frame((now += 700));
+  assert.ok(canvas.width < width);
+  for (let i = 0; i < 12; ++i) tv.frame((now += 700));
+  assert.ok(isCss(tv.surface()));
+});
+
 test("only moving thunder with Screen flash on lights the whole scene", () => {
   const strike = { ...cue, kind: "thunder" };
   for (const [flash, reduced, expected] of [
