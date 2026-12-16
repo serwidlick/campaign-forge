@@ -239,7 +239,7 @@ export function createDisplayMarks(
   };
 }
 
-export function createDisplay(window, post, allowed, observer) {
+export function createDisplay(window, post, allowed, observer, artwork) {
   const { document, performance, Image, URL } = window;
   const byId = (id) => document.getElementById(id);
   const display = byId("display");
@@ -252,6 +252,7 @@ export function createDisplay(window, post, allowed, observer) {
     visual,
     () => !picture.hidden && allowed(),
     !!observer,
+    artwork,
   );
   let visibleUrl, pendingUrl, backdropUrl;
 

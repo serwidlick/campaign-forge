@@ -8,6 +8,9 @@ export function launchBrowser() {
   const systemBrowser = process.platform === "win32" ? "msedge" : "chrome";
   return chromium.launch({
     headless: true,
+    // Chromium headless shell uses software rendering by default. Opt in
+    // for the paired display measurements on machines with a local GPU.
+    args: process.env.SCENE_BROWSER_GPU === "1" ? ["--enable-gpu"] : [],
     executablePath,
     channel: executablePath ? undefined : systemBrowser,
   });

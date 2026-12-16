@@ -863,7 +863,7 @@ try {
   await checkLinkedVisuals(
     pages,
     scene,
-    { ...screenClient(input, 8), control, monitor },
+    { ...screenClient(input, 11), control, monitor },
     input.builtInSounds.find((clip) => clip.name === "Waves"),
   );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());

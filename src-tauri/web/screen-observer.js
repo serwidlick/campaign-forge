@@ -60,6 +60,8 @@ export function observeDisplay(
           }
         : undefined,
     },
+    async (artworkSeq, signal) =>
+      new Uint8Array(await read({ artworkSeq }, signal, output.revision)),
   );
   const { playback, visuals, marks } = display;
   async function segment(action, segment, signal) {

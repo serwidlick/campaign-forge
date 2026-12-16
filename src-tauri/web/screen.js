@@ -17,6 +17,8 @@ export function startScreen(window, send, onView) {
     window,
     post,
     () => performance.now() < leaseUntil,
+    undefined,
+    readArtwork,
   );
   const { playback, visuals, marks, canAnimate, supportsFade } = display;
   const requestLimit = 7000;
@@ -161,6 +163,25 @@ export function startScreen(window, send, onView) {
     }
   }
 
+  async function readArtwork(artworkSeq, signal) {
+    const { token } = session;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const frame = session.frame;
+      const response = await post(
+        "frame",
+        { ...frame, artworkSeq },
+        signal,
+        token,
+      );
+      if (signal.aborted || token !== session?.token) break;
+      if (session.frame !== frame) continue;
+      if (!response.ok || response.headers?.get("Content-Type") !== "image/png")
+        break;
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    throw Error("This artwork is unavailable.");
+  }
+
   function post(action, body, signal, token) {
     if (send) return send(action, body, signal, token);
     const headers = { "Content-Type": "application/json" };
@@ -300,6 +321,7 @@ export function startScreen(window, send, onView) {
     endRedraw();
     session.retryPaint = null;
     display.paint(image, data, session.ack);
+    session.frame = { frame, revision };
     session.pages = 1;
     show("picture");
     renew(started);

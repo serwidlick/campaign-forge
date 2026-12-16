@@ -18,6 +18,7 @@ export type DisplayAsset =
   | { frame: string }
   | { segment: { playbackId: string; trackId: string; index: number } }
   | { visualSeq: number }
+  | { artworkSeq: number }
   | { poster: true };
 
 interface VideoProgram {

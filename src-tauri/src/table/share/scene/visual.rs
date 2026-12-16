@@ -9,6 +9,13 @@ const CHANGED: &str = "This card has changed or is no longer shared. Preview the
 const MISSING: &str = "Choose a visible, shared map detail in this view.";
 
 pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
+    if cue.shows_artwork() {
+        return None;
+    }
+    drawing(cue)
+}
+
+fn drawing(cue: &VisualCue) -> Option<Value> {
     let mut effect = json!({"kind":cue.kind,"durationMs":cue.duration_ms,"color":cue.color});
     match cue.family()? {
         VisualFamily::Title => {
@@ -21,6 +28,9 @@ pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
         }
         VisualFamily::Edge => effect["icon"] = json!(cue.icon),
         VisualFamily::Weather => {
+            if cue.kind == "atmosphere" {
+                effect["recipe"] = cue.recipe.as_ref()?.project()?;
+            }
             if let Some(strength) = cue.strength {
                 effect["strength"] = json!(strength);
             }
@@ -39,14 +49,18 @@ fn card<'a>(
     cue: &VisualCue,
     reads: &mut FrameReads,
 ) -> Result<(Picture<'a>, String), String> {
-    if !cue.card() {
+    if !cue.card() && !cue.shows_artwork() {
         return Err(CHANGED.into());
     }
     let mut hash = Sha256::new();
     bind(&mut hash, &(&sources.campaign, &cue.kind, &cue.source_id))?;
     let picture = sources.artwork(
         state,
-        &cue.kind,
+        if cue.shows_artwork() {
+            "image"
+        } else {
+            &cue.kind
+        },
         cue.source_id.as_deref().ok_or(CHANGED)?,
         MapAnnotations::All(false),
         &mut hash,
@@ -61,7 +75,9 @@ fn approvals<'a>(
     state: &AppState,
     cues: impl Iterator<Item = &'a VisualCue>,
 ) -> BTreeMap<String, String> {
-    let cards: Vec<_> = cues.filter(|cue| cue.card()).collect();
+    let cards: Vec<_> = cues
+        .filter(|cue| cue.card() || cue.shows_artwork())
+        .collect();
     if cards.is_empty() {
         return BTreeMap::new();
     }
@@ -122,14 +138,28 @@ fn project_card(
         return Err(CHANGED.into());
     }
     let pixels = picture.decode(&sources, state)?;
-    let png = raster::card(&pixels)?;
+    let png = if cue.shows_artwork() {
+        let format = "Choose a still transparent PNG for the artwork layer.";
+        let decoder =
+            image::codecs::png::PngDecoder::new(std::io::Cursor::new(picture.bytes.as_slice()))
+                .map_err(|_| format)?;
+        if decoder.is_apng().map_err(|_| format)? {
+            return Err(format.into());
+        }
+        raster::artwork(&pixels)?
+    } else {
+        raster::card(&pixels)?
+    };
     if png.len() > 1_100_000 || state.version() != sources.epoch {
         return Err(CHANGED.into());
     }
-    Ok(
-        json!({"kind":cue.kind, "color":cue.color, "durationMs":cue.duration_ms,
-              "placement":cue.placement, "data":BASE64_STANDARD.encode(png)}),
-    )
+    let mut effect = if cue.shows_artwork() {
+        drawing(cue).ok_or(CHANGED)?
+    } else {
+        json!({"kind":cue.kind, "color":cue.color, "durationMs":cue.duration_ms,"placement":cue.placement})
+    };
+    effect["data"] = json!(BASE64_STANDARD.encode(png));
+    Ok(effect)
 }
 
 #[derive(Serialize)]
@@ -316,7 +346,7 @@ fn project(
     cue: &VisualCue,
     expected: Option<&str>,
 ) -> Result<Value, String> {
-    if cue.card() {
+    if cue.card() || cue.shows_artwork() {
         return project_card(state, cue, expected);
     }
     if cue.family() == Some(VisualFamily::Highlight) {
@@ -351,7 +381,9 @@ pub(crate) fn project_visual_verified(
     cue: &VisualCue,
     expected: Option<&str>,
 ) -> Result<Value, String> {
-    if !scene.visual_cues.contains(cue) || (cue.card() && expected.is_none()) {
+    if !scene.visual_cues.contains(cue)
+        || ((cue.card() || cue.shows_artwork()) && expected.is_none())
+    {
         return Err(CHANGED.into());
     }
     project(state, scene, cue, expected)

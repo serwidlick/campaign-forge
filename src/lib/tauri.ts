@@ -185,7 +185,9 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 const sceneCapabilities = {
-  sceneVersion: 8,
+  sceneVersion: 11,
+  effectLibrary: true,
+  recipeLevel: 3,
   visualCuesV1: true,
   visualCuesV2: true,
   visualCuesV3: true,
@@ -689,9 +691,12 @@ export const table = {
   },
   watchScreen(input: WatchRequest, signal: AbortSignal) {
     signal.throwIfAborted();
+    const request = {
+      input: { ...input, recipeLevel: sceneCapabilities.recipeLevel },
+    };
     return inTauri
-      ? call<WatchReply>("table_watch_screen", { input })
-      : web.gmCall<WatchReply>("table_watch_screen", { input }, signal);
+      ? call<WatchReply>("table_watch_screen", request)
+      : web.gmCall<WatchReply>("table_watch_screen", request, signal);
   },
   async watchAsset(input: WatchAsset, signal: AbortSignal) {
     signal.throwIfAborted();

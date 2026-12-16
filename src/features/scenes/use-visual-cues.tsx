@@ -10,6 +10,8 @@ import {
 import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { VisualCue } from "@/lib/types";
+import { useCampaignStore } from "@/stores/campaign-store";
+import { EffectBrowser } from "./effects/EffectBrowser";
 import { VisualCueList } from "./VisualCueList";
 import { addCueTrack } from "./audio/groups";
 import type { Take } from "./media-model";
@@ -37,6 +39,13 @@ export function useVisualCues(
   const { scene, library, patch, endBurst } = editor;
   const cues = scene.visualCues ?? [];
   const [selection, select] = useState<Selection>();
+  const campaignId = useCampaignStore((s) => s.campaign?.id);
+  const [browser, setBrowser] = useState<{
+    scene: Scene;
+    current?: VisualCue;
+    campaignId?: string;
+    intent?: "layers" | "save";
+  }>();
   const version = editorVisualVersion(library);
   const enabled = !broadcasting && version > 0;
   const index = enabled ? cues.findIndex(({ id }) => id === selection?.id) : -1;
@@ -48,13 +57,32 @@ export function useVisualCues(
   const details = useVisualFeatures(scene, sources, cue, editor.artVersion);
   const problem = details.problem ?? (cue && cueProblem(cue, scene, sources));
   const ready = !details.loading && !problem;
-  const trial = useVisualTrial(scene, ready && cue ? cue : null);
+  const trial = useVisualTrial(
+    scene,
+    ready && cue ? cue : null,
+    editor.artVersion,
+  );
+  if (
+    browser &&
+    (!enabled ||
+      browser.campaignId !== campaignId ||
+      browser.scene !== scene ||
+      browser.current !== cue)
+  )
+    setBrowser(undefined);
+  function browse(intent?: "layers" | "save") {
+    endBurst();
+    trial.stop();
+    if (placing && cue) select({ id: cue.id });
+    setBrowser({ scene, campaignId, current: cue, intent });
+  }
 
   function open(id: string) {
     endBurst();
     select({ id });
   }
   function close() {
+    setBrowser(undefined);
     if (selection) select(undefined);
   }
   function change(
@@ -218,6 +246,8 @@ export function useVisualCues(
             </div>
           </div>
           <VisualCueSettings
+            browse={browse}
+            canSave={!!library.effectLibrary}
             scene={scene}
             builtInSounds={trackEditing ? library.builtInSounds : undefined}
             addSound={addSound}
@@ -238,12 +268,43 @@ export function useVisualCues(
         <VisualCueList
           scene={scene}
           sources={sources}
-          scenes={library.scenes}
-          insert={insert}
+          browse={() => browse()}
           open={open}
         />
       )}
     </div>
   );
-  return { canvas, inspector, editing: cue?.id, close };
+  const gallery = browser && enabled && (
+    <EffectBrowser
+      destination={{
+        scene,
+        sources,
+        version,
+        current: cue,
+        artVersion: editor.artVersion,
+        conflict:
+          editor.pending || editor.loading || editor.conflict || editor.offline,
+        apply(next) {
+          if (
+            !browser ||
+            browser.scene !== scene ||
+            browser.current !== cue ||
+            editor.pending ||
+            editor.loading ||
+            editor.conflict ||
+            editor.offline ||
+            broadcasting
+          )
+            return;
+          if (cue) change(next);
+          else insert(next);
+          setBrowser(undefined);
+        },
+      }}
+      library={library}
+      intent={browser.intent}
+      close={() => setBrowser(undefined)}
+    />
+  );
+  return { canvas, inspector, gallery, editing: cue?.id, close };
 }

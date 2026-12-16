@@ -36,6 +36,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
+            "import { drawAtmosphere, validRecipe } from \"./screen-recipes.js\";",
+            include_str!("../../../../web/screen-recipes.js"),
+        )
+        .replace(
             "import { warmWeather, weatherDrawings } from \"./screen-weather.js\";",
             include_str!("../../../../web/screen-weather.js"),
         )
@@ -189,6 +193,9 @@ pub(super) struct Poll {
     pub(super) weather_layers: Option<Vec<u64>>,
     /// Older layered displays understand weather through scene version 7.
     pub(super) weather_version: Option<u32>,
+    #[serde(default)]
+    pub(super) recipe_level: u8,
+    pub(super) weather_failed: Option<u64>,
     pub(super) visual_seq: Option<u64>,
     pub(super) visual_painted: Option<u64>,
     pub(super) playback: Option<playback::Receipt>,
@@ -558,6 +565,9 @@ impl ScreenHub {
             let visual_valid = candidate
                 .as_ref()
                 .is_some_and(|(_, item)| visual.valid(state, item));
+            let artwork_valid = candidate
+                .as_ref()
+                .is_some_and(|(_, item)| visual.artwork_valid(state, item));
             let approval = match &candidate {
                 Some((_, item)) => self.verify_delivery(state, item),
                 None => Ok(None),
@@ -598,7 +608,14 @@ impl ScreenHub {
                 // Only attach a hint to the validated public frame, and only
                 // if this poll says the TV still displays its predecessor.
                 if frame.get("frame").is_some() {
-                    s.attach_visual(&mut frame, req, &visual, visual_valid, checking);
+                    s.attach_visual(
+                        &mut frame,
+                        req,
+                        &visual,
+                        visual_valid,
+                        artwork_valid,
+                        checking,
+                    );
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
                     if req.inline_frame
@@ -726,14 +743,30 @@ impl ScreenHub {
             // A verified source save can update the source fingerprint without
             // changing the frame key or pixels. Retry with a fresh snapshot.
             let version = state.version();
-            let item = self.with_tv(token, |s, now| {
-                s.item
+            let (item, artwork) = self.with_tv(token, |s, now| {
+                let item = s
+                    .item
                     .clone()
                     .filter(|_| matches(s, now))
-                    .ok_or_else(|| STALE.to_owned())
+                    .ok_or_else(|| STALE.to_owned())?;
+                let artwork = if let Some(seq) = req.artwork_seq {
+                    if s.background
+                        || s.ack != Some(req.revision)
+                        || s.visual.artwork_asset(seq).is_none()
+                    {
+                        return Err(STALE.into());
+                    }
+                    Some(s.visual.check())
+                } else {
+                    None
+                };
+                Ok((item, artwork))
             })?;
             let picture = item.picture.as_ref().ok_or(STALE)?;
             let approval = self.verify_delivery(state, &item);
+            let artwork_valid = artwork
+                .as_ref()
+                .is_none_or(|check| check.artwork_valid(state, &item));
             self.check_campaign(state)?;
             let bytes = self.with_tv(token, |s, now| {
                 if !matches(s, now) {
@@ -741,6 +774,20 @@ impl ScreenHub {
                 }
                 if state.version() != version {
                     return Ok(None);
+                }
+                if let Some(seq) = req.artwork_seq {
+                    if approval.is_err()
+                        || !artwork_valid
+                        || s.background
+                        || s.ack != Some(req.revision)
+                    {
+                        return Err(STALE.into());
+                    }
+                    return s
+                        .visual
+                        .artwork_asset(seq)
+                        .map(Some)
+                        .ok_or_else(|| STALE.into());
                 }
                 if approval.is_err() {
                     s.fail();
@@ -761,6 +808,8 @@ impl ScreenHub {
 struct Frame {
     frame: String,
     revision: u64,
+    #[serde(rename = "artworkSeq")]
+    artwork_seq: Option<u64>,
     #[serde(default)]
     confirm: bool,
 }
@@ -777,6 +826,7 @@ async fn frame<R: tauri::Runtime>(
     // long poll and decode. Leave time for the replacement request.
     let redraw_deadline = Instant::now() + Duration::from_secs(1);
     let confirm = req.confirm;
+    let artwork = req.artwork_seq.is_some();
     let screen = s.screen.clone();
     let result = tokio::task::spawn_blocking(move || {
         s.screen.fetch(&s.app.state::<AppState>(), &token, &req)
@@ -786,7 +836,7 @@ async fn frame<R: tauri::Runtime>(
     match result {
         Ok(_) if confirm => Ok(private(json!({"valid":true}))),
         Ok(bytes) => Ok(png_response(bytes)),
-        Err(e) if e == STALE => {
+        Err(e) if e == STALE && !artwork => {
             screen
                 .stale_picture(bearer(&headers), redraw_deadline, None)
                 .await

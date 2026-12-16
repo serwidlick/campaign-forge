@@ -1,5 +1,6 @@
 import React from "react";
 import { installDisplay } from "./watch-fixture.mjs";
+import { swatchesFor } from "@/features/scenes/effects/catalogue";
 import { startScreen } from "../../src-tauri/web/screen.js";
 import receiverDocument from "../../src-tauri/web/screen.html?raw";
 import "@/index.css";
@@ -266,6 +267,16 @@ if (params.has("limit")) {
     split.items.push({ ...newItem("text"), hidden: true, text: "Hidden " + i });
 }
 const scenes = [road, ferry, split];
+if (params.has("fullCues")) {
+  road.version = 6;
+  road.visualCues = Array.from({ length: 12 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    name: "Fog " + (i + 1),
+    kind: "mist",
+    color: "#6b7ea0",
+    durationMs: 5000,
+  }));
+}
 if (params.has("cueLibrary")) {
   ferry.version = 5;
   ferry.visualCues = [
@@ -423,13 +434,136 @@ const landscape = () => {
 };
 window.actions = [];
 window.mapReads = 0;
+window.effectReads = [];
+window.effectFiles = new Map();
+window.stars = [];
+window.libraryLoads = 0;
+if (params.has("largeEffects")) {
+  for (let n = 0; n < 500; n++) {
+    const id = "effect-" + n;
+    window.effectFiles.set(id, {
+      revision: "r1",
+      effect: {
+        id,
+        name: "Harbour fog " + n,
+        archived: false,
+        version: 1,
+        tags: ["port"],
+        data: { kind: "mist", color: "#729db2", durationMs: 5000 },
+      },
+    });
+  }
+}
+let nextEffect = 1,
+  starRevision = null;
+function effectCommand({ request: cmd, campaignId }) {
+  if (campaignId !== "fixture") throw Error("Wrong campaign");
+  window.effectReads.push(cmd.action);
+  const files = window.effectFiles;
+  const conflict = () => {
+    throw Error("conflict: the file changed.");
+  };
+  const check = ({ id, revision }) => {
+    const saved = files.get(id);
+    if (!saved || saved.revision !== revision) conflict();
+    return saved;
+  };
+  if (cmd.action === "list")
+    return {
+      effects: [...files.values()].map(({ effect, revision }) => ({
+        id: effect.id,
+        name: effect.name,
+        tags: effect.tags,
+        kind: effect.data.kind,
+        color: effect.data.color,
+        swatches: swatchesFor(effect.data),
+        archived: effect.archived,
+        revision,
+        minimum: 6,
+        artwork: !!effect.artworkId,
+        pack: !!effect.pack,
+      })),
+      revision: starRevision,
+      warnings: [],
+      packs: true,
+      favourites: window.stars,
+    };
+  if (cmd.action === "read") return check(cmd);
+  if (cmd.action === "check") {
+    if (cmd.effect) check(cmd.effect);
+    return { current: true };
+  }
+  if (cmd.action === "save") {
+    if (cmd.effect.id) check({ id: cmd.effect.id, revision: cmd.revision });
+    const id = cmd.effect.id || crypto.randomUUID();
+    const entry = {
+      effect: { ...cmd.effect, id },
+      revision: "rev" + nextEffect++,
+    };
+    files.set(id, entry);
+    return entry;
+  }
+  if (cmd.action === "favourite") {
+    if (cmd.revision !== starRevision) conflict();
+    window.stars = window.stars.filter((id) => cmd.id !== id);
+    if (cmd.enabled) window.stars.push(cmd.id);
+    starRevision = "r" + nextEffect++;
+    return { favourites: window.stars, revision: starRevision };
+  }
+  if (cmd.action === "importPack") {
+    const ids = [];
+    for (const entry of cmd.pack.effects) {
+      const id = crypto.randomUUID();
+      ids.push(id);
+      files.set(id, {
+        effect: { ...entry, id, archived: false, version: 1, pack: true },
+        revision: "p" + nextEffect++,
+      });
+    }
+    return { ids };
+  }
+  if (cmd.action === "previewExport")
+    return {
+      version: 1,
+      effects: cmd.selection.map((item) => {
+        const { name, tags, data } = check(item).effect;
+        return { name, tags, data };
+      }),
+    };
+  throw Error("Unexpected effect command");
+}
 window.project = async (input) => {
+  if (input.action === "effects") return structuredClone(effectCommand(input));
+  if (input.action === "openEffectPack") return window.chosenPack;
+  if (input.action === "exportEffectPack") {
+    window.exported = input.pack;
+    return { exported: true };
+  }
   if (input.action === "visualFeatures")
     return { features: [{ id: "harbour", label: "Harbour", kind: "pin" }] };
   if (input.action === "visualPreview") {
     if (window.artChanged) throw Error("This source is no longer available.");
+    if (input.scene.visualCues.length > 12) throw Error("Too many cues.");
     const cue = input.scene.visualCues.find((c) => c.id === input.cueId);
     const { color, durationMs } = cue;
+    if (cue.kind === "atmosphere") {
+      const { version, layers } = cue.recipe;
+      return {
+        effect: {
+          color,
+          durationMs,
+          kind: cue.kind,
+          strength: cue.strength,
+          recipe: {
+            version,
+            layers: layers
+              .filter((l) => !l.hidden)
+              .map(({ id, hidden, ...layer }) => layer),
+          },
+          data: pixels,
+        },
+      };
+    }
     return {
       effect:
         cue.kind === "highlight"
@@ -450,12 +584,21 @@ window.project = async (input) => {
     };
   }
   if (input.action === "list") {
+    window.libraryLoads++;
     if (window.holdList) {
       window.holdList = false;
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("visuals") ? 8 : params.has("media") ? 4 : 2,
+      sceneVersion: params.has("visuals")
+        ? params.has("oldEffects")
+          ? 8
+          : 11
+        : params.has("media")
+          ? 4
+          : 2,
+      effectLibrary: params.has("visuals") && !params.has("oldEffects"),
+      recipeLevel: params.has("oldEffects") ? 0 : 3,
       visualCuesV1: params.has("visuals"),
       visualCuesV2: params.has("visuals"),
       visualCuesV3: params.has("visuals"),

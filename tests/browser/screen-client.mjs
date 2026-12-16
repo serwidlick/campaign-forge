@@ -26,6 +26,10 @@ export function screenClient({ origin, token, code }, sceneVersion) {
             visualCuesV2: sceneVersion >= 6,
             visualCuesV3: sceneVersion >= 7,
             visualCuesV4: sceneVersion >= 8,
+            ...(sceneVersion > 8 && {
+              effectLibrary: true,
+              recipeLevel: sceneVersion - 8,
+            }),
             ...input,
             sceneVersion,
             mapAnnotationsV1: true,

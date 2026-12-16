@@ -1040,6 +1040,7 @@ export function ScenesPanel({
       {modal === "variant" && (
         <SaveVariant editor={editor} close={() => setModal(undefined)} />
       )}
+      {visual.gallery}
       {modal === "create" && (
         <NewScene
           library={library}

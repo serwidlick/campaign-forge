@@ -395,6 +395,9 @@ async function checkPlayingLayers({ open, page, button, panel, shots }) {
   );
 
   // Pan the lower map on the first gesture, without selecting it first.
+  // A resumed decoder can be playing before the new frame is confirmed.
+  // A live gesture is deliberately disabled until that confirmation.
+  await panel.locator('[data-screen-monitor][data-paint="ready"]').waitFor();
   const box = await town.boundingBox();
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;

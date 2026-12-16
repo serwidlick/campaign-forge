@@ -2,7 +2,33 @@
 
 A **cue** is a saved instruction with a GM name, timing, colour and optional sound. A **preset** chooses what appears. Its **family** supplies the controls and validation shared by related effects. For example, rain and mist use the same strength control and different drawing functions.
 
-## Add a weather preset
+## Add a variation with existing settings
+
+For one campaign, use [Create effect or Save to My effects](playing-at-the-table.md#make-and-reuse-an-effect). Other scenes take independent copies. For a built-in style available to every campaign, add a record to `variations` in [visual-presets.json](../src-tauri/visual-presets.json). Give the entry a unique, permanent ID. IDs also identify favourites. For example, this light rain uses the existing Rain drawing and replacement slot.
+
+```json
+{
+  "id": "drizzle",
+  "name": "Drizzle",
+  "tags": ["rain", "light"],
+  "data": { "kind": "rain", "color": "#90b4ca", "strength": 25 }
+}
+```
+
+Explicit strength needs scene version 7. Omitting strength keeps the version 6 default. See [catalogue tests](../tests/visual-presets.test.mjs). For particles, follow `snowfall`. The editor supplies layer IDs when a variation is used. Keep paths, source references, executable code, player text and linked sounds out of portable definitions.
+
+The gallery builds its stills from the visible shapes and colours. Adding a particle variation needs no new thumbnail or React branch. If you add a primitive, keep the compact symbol and colour pairs in `swatchesFor` and Rust’s `EffectRecipe::swatches` aligned. Add its sample to [EffectStill](../src/features/scenes/effects/EffectStill.tsx) without loading private artwork.
+
+## Add a drawing primitive
+
+For example, a new fog-like primitive with a different drawing inside a composition would need the following changes.
+
+1. Reserve the next recipe level and scene version. Add the closed settings to [the shared types](../src/lib/types.ts), [layer editor](../src/features/scenes/effects/LayerEditor.tsx) and [Rust drawing enum](../src-tauri/src/storage/scenes/visual/recipe.rs). Put bounds and defaults in the catalogue. Count hidden layers for version checks and omit them when projecting. Keep extension data under `metadata` or `x-*` keys.
+2. Extend [the shared receiver](../src-tauri/web/screen-recipes.js) with validation, a deterministic brush and a complete static fallback. Use host elapsed time and bounded work. Release observers, animation callbacks, object URLs and temporary resources on replacement. A failed layer must fail the composition if it cannot fall back as a whole.
+3. Update scene, editor, GM, monitor and display capabilities together. A single particle layer uses scene 9 and recipe 1. A composition, mist or vignette uses scene 10 and recipe 2. Static PNG artwork uses scene 11 and recipe 3. These all use one layered weather slot called `atmosphere`. The four ordinary weather drawings still report `weatherVersion: 8`. File versions for packs and Markdown definitions are separate.
+4. Add valid and invalid [shared fixtures](../tests/effect-recipes.json), check old displays and verify the [delivered screen module](../src-tauri/src/table/server/screen/delivery.rs). Add new imports to the self-contained TV bundle and test harness. The host alone resolves campaign assets. An artwork layer gets a metadata-free PNG at most 512 pixels on its longest edge through a separate approved request.
+
+## Add a standalone weather drawing
 
 1. Add a stable ID under `families.weather` in [visual-presets.json](../src-tauri/visual-presets.json). Give it a label and minimum scene version. Set `flash` to `true` only if the renderer supports an optional screen flash. Set `color` if the usual amber would look wrong, as it does for water. A colour the GM has chosen is kept. The editor lists families and presets in file order. Add an icon in [VisualCueIcon.tsx](../src/features/scenes/VisualCueIcon.tsx). TypeScript checks coverage.
 2. Decide which displays understand the effect. A new public effect needs a new negotiated capability before release. An older display that supports layered weather may still lack the new drawing code. Update [editor support](../src-tauri/src/storage/scenes.rs), [GM version checks](../src/features/scenes/visual-presets.ts), [screen checks](../src/features/table/screen-visuals.ts), [host support](../src-tauri/src/table/server/screen/visual.rs) and the [receiver report](../src-tauri/web/screen-cues.js) together. Keep existing versions for presets that reuse an existing public representation.
@@ -47,3 +73,5 @@ The catalogue's `settings` section defines duration in milliseconds, radius as a
 Run `pnpm typecheck`, `pnpm test`, `pnpm rust:test` and `pnpm test:scenes`. The [catalogue tests](../tests/visual-presets.test.mjs) compare every preset with the display registry. The [receiver tests](../tests/table-screen.test.mjs) cover timing, cancellation and malformed effects. Add tests for any new option, including its default, boundaries, preset switching and older displays.
 
 For receiver changes, run the opt-in Rust tests `browser_display_walkthrough` and `browser_media_walkthrough` on a machine with a supported browser. These exercise two loopback displays using the [self-contained screen page](../src-tauri/src/table/server/screen/delivery.rs). If you split out another browser module, include it in that page as well.
+
+Run the two walkthroughs serially for timing measurements. Set `SCENE_BROWSER_GPU=1` to request hardware acceleration from Chromium and check which renderer the browser uses. The default preserves the browser’s normal headless settings. Record the renderer with the results because software rendering can slow both displays on a single machine.

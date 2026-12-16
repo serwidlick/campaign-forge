@@ -448,3 +448,53 @@ test("a split picture scopes group audio even when all players retain the origin
     "A delayed single-speaker cue must also stay on this Show",
   );
 });
+
+test("recipe buttons require the whole audience and a layered request independently of weather version", async () => {
+  const screens = [weatherSeat(1), weatherSeat(2)];
+  for (const tv of screens) {
+    tv.recipeLevel = 2;
+    tv.weatherVersion = 7;
+    tv.visualCues.push({
+      id: "forest",
+      name: "Haunted forest",
+      kind: "atmosphere",
+      recipeLevel: 2,
+      durationMs: 5500,
+      color: "#acf472",
+    });
+  }
+  const issue = (patch) =>
+    visualIssue([screens[0], { ...screens[1], ...patch }], "forest", "weather");
+  assert.equal(issue({}), undefined);
+  assert.match(
+    issue({ recipeLevel: undefined, weatherVersion: 99 }),
+    /Screen 2/,
+  );
+  assert.match(issue({ recipeLevel: 1 }), /Screen 2/);
+  assert.match(issue({ weatherCues: undefined }), /Screen 2/);
+  assert.match(visualIssue(screens, "forest", "visual"), /Screen 1/);
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const run = (targets) =>
+    controller.visual(
+      "table",
+      targets,
+      "test-forest",
+      { cueId: "forest", weatherTimed: true },
+      "weather",
+    );
+  await assert.rejects(
+    run([screens[0], { ...screens[1], recipeLevel: 0 }]),
+    /Screen 2/,
+  );
+  assert.equal(sent.length, 0);
+  await run(screens);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].weather, true);
+  assert.equal(sent[0].weatherTimed, true);
+  assert.deepEqual(
+    sent[0].visualTargets.map((t) => t.target),
+    [1, 2],
+  );
+  assert.equal(sent[0].recipe, undefined);
+});

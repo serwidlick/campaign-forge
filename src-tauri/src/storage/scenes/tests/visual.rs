@@ -372,3 +372,142 @@ fn picture_cards_recheck_active_and_recoverable_references_and_revoke_without_hi
     remove["trashReferences"] = json!([[saved["id"], saved["revision"]]]);
     command(&state, remove).unwrap();
 }
+
+fn recipe_call(state: &AppState, mut input: Value, level: usize) -> Result<Value, String> {
+    input["campaignId"] = json!(state.current_campaign().unwrap().id);
+    input["sceneVersion"] = json!(11);
+    input["audioGroups"] = json!(true);
+    for n in 1..=4 {
+        input[format!("visualCuesV{n}")] = json!(true);
+    }
+    input["effectLibrary"] = json!(true);
+    input["recipeLevel"] = json!(level);
+    command(state, input)
+}
+
+fn recipe_draft(level: usize) -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../../tests/effect-recipes.json")).unwrap();
+    let mut scene = draft();
+    scene["version"] = json!(8 + level);
+    let mut cue = json!({"id":Uuid::new_v4().to_string(),"kind":"atmosphere","name":"GM eyes only",
+        "color":"#dba901","durationMs":5000,"recipe":fixture["valid"][level-1]});
+    if level == 3 {
+        cue["sourceId"] = json!(Uuid::new_v4().to_string());
+    }
+    scene["visualCues"] = json!([cue]);
+    scene
+}
+
+#[test]
+fn every_recipe_level_requires_the_corresponding_editor_even_in_trash() {
+    for level in 1..=3 {
+        let (_dir, state, root) = setup();
+        let scene = recipe_draft(level);
+        let edit = |input, version| recipe_call(&state, input, version);
+        let save = json!({"action":"save","scene":scene});
+        assert!(edit(save.clone(), level - 1).is_err());
+        let mut low = save.clone();
+        low["scene"]["version"] = json!(7 + level);
+        assert!(edit(low, 3).is_err());
+        let mut auto = save.clone();
+        auto["scene"]["visualCues"][0]["cueEvent"] = json!("show");
+        assert!(edit(auto, 3).is_err());
+        let saved = edit(save, level).unwrap();
+        let path = files(&root, SCENES).unwrap().pop().unwrap();
+        let original = fs::read(&path).unwrap();
+        let old = edit(json!({"action":"list"}), level - 1).unwrap();
+        assert_eq!(old["scenes"], json!([]));
+        assert_eq!(old["sceneVersion"], 7 + level);
+        assert_eq!(
+            edit(json!({"action":"list"}), level).unwrap()["scenes"][0],
+            saved
+        );
+        let mut down = saved.clone();
+        down["version"] = json!(7 + level);
+        down["visualCues"] = json!([]);
+        assert!(edit(json!({"action":"save","scene":down}), 3).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        for action in ["delete", "restore"] {
+            let msg = json!({"action":action,"id":saved["id"],"revision":saved["revision"]});
+            assert!(edit(msg.clone(), level - 1).is_err());
+            assert_eq!(edit(msg, level).unwrap(), saved);
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn artwork_requires_approved_transparent_png_and_is_bound_to_a_public_rendition() {
+    use crate::table::share::scene::visual::simple_visual;
+    let (_dir, state, _) = setup();
+    let mut file = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(900, 450, image::Rgba([0, 187, 55, 126]))
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    let mut bytes = file.into_inner();
+    bytes.extend_from_slice(b"private artist attribution");
+    let record = approve(&state, &import(&state, &bytes), true).unwrap();
+    let mut value = recipe_draft(3);
+    value["visualCues"][0]["sourceId"] = record["id"].clone();
+    let scene: Scene = serde_json::from_value(value.clone()).unwrap();
+    let cue = &scene.visual_cues[0];
+    assert!(simple_visual(cue).is_none());
+    let proof = visual_approval(&state, &scene, cue).unwrap();
+    let public = project_visual_verified(&state, &scene, cue, Some(&proof)).unwrap();
+    assert_eq!(public["recipe"]["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(public["recipe"]["layers"][1]["renderer"], "artwork");
+    for private in [
+        "GM eyes",
+        "hidden",
+        "mist",
+        "sourceId",
+        record["id"].as_str().unwrap(),
+    ] {
+        assert!(!public.to_string().contains(private));
+    }
+    let image = BASE64_STANDARD
+        .decode(public["data"].as_str().unwrap())
+        .unwrap();
+    assert!(!image.windows(7).any(|v| v == b"private"));
+    let read = image::load_from_memory(&image).unwrap().to_rgba8();
+    assert_eq!((read.width(), read.height()), (512, 256));
+    assert_eq!(read.get_pixel(0, 0)[3], 126);
+    let opaque = approve(&state, &import(&state, &picture(88)), true).unwrap();
+    value["visualCues"][0]["sourceId"] = opaque["id"].clone();
+    let other: Scene = serde_json::from_value(value).unwrap();
+    let opaque_proof = visual_approval(&state, &other, &other.visual_cues[0]).unwrap();
+    let failed =
+        project_visual_verified(&state, &other, &other.visual_cues[0], Some(&opaque_proof))
+            .unwrap_err();
+    assert!(failed.contains("transparent PNG"), "{failed}");
+    let effect = json!({"version":1,"name":"Aurora","artworkId":record["id"],"archived":true,
+        "data":{"kind":"atmosphere","color":cue.color,"recipe":cue.recipe}});
+    let saved = recipe_call(
+        &state,
+        json!({"action":"effects","request":{"action":"save","effect":effect}}),
+        3,
+    )
+    .unwrap();
+    assert!(
+        recipe_call(
+            &state,
+            json!({"action":"effects","request":{"action":"previewExport","selection":[
+        {"id":saved["effect"]["id"],"revision":saved["revision"]}]}}),
+            3
+        )
+        .is_err()
+    );
+    let revoked = approve(&state, &record, false).unwrap();
+    assert!(project_visual_verified(&state, &scene, cue, Some(&proof)).is_err());
+    assert!(visual_approvals(&state, &scene).is_empty());
+    assert!(
+        command(
+            &state,
+            json!({"action":"remove","id":record["id"],"revision":revoked["revision"],
+        "references":[]})
+        )
+        .unwrap_err()
+        .contains("Aurora")
+    );
+}

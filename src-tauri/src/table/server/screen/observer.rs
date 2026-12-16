@@ -173,6 +173,8 @@ struct Address {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
+    #[serde(default)]
+    recipe_level: u8,
     #[serde(flatten)]
     address: Address,
     version: Option<u64>,
@@ -235,6 +237,10 @@ impl ScreenHub {
                     .as_ref()
                     .is_none_or(|i| i.verify_sources(state).is_ok());
             let card_ok = reuse || item.as_ref().is_some_and(|i| visual.valid(state, i));
+            let art_ok = reuse
+                || item
+                    .as_ref()
+                    .is_some_and(|i| visual.artwork_valid(state, i));
             let manifest = video.as_ref().and_then(|v| {
                 v.check(state, &self.campaign, !reuse).ok()?;
                 Some(v.manifest(watch.playback_id.as_deref()))
@@ -268,6 +274,7 @@ impl ScreenHub {
                         && !s.revealing
                         && !s.background
                         && card_ok
+                        && art_ok
                         && (video.is_none() || manifest.is_some()))
                     .then(|| AssetCheck {
                         epoch,
@@ -303,7 +310,7 @@ impl ScreenHub {
                         frame["poster"] = json!(true);
                     }
                     s.attach_overlays(&mut frame, None);
-                    let mut effects = s.visual.monitor();
+                    let mut effects = s.visual.monitor(watch.recipe_level, art_ok);
                     if !card_ok {
                         effects.as_object_mut().unwrap().remove("cue");
                     }
@@ -394,6 +401,7 @@ pub(in crate::table::server) async fn remote_watch<R: tauri::Runtime>(
 enum Asset {
     Frame(String),
     VisualSeq(u64),
+    ArtworkSeq(u64),
     Poster(bool),
     Segment(playback::Segment),
 }
@@ -416,6 +424,7 @@ impl Read {
             Asset::Frame(key) if key == &s.frame_key => {}
             Asset::Poster(true) => {}
             Asset::VisualSeq(seq) if s.visual.card_asset(*seq).is_some() => {}
+            Asset::ArtworkSeq(seq) if s.visual.artwork_asset(*seq).is_some() => {}
             _ => return Err(STALE.into()),
         }
         s.item.as_ref().ok_or_else(|| STALE.into())
@@ -525,6 +534,16 @@ impl ScreenHub {
                 }
                 let data = projected["data"].as_str().ok_or(STALE)?;
                 BASE64_STANDARD.decode(data).map_err(|_| STALE)?.into()
+            }
+            Asset::ArtworkSeq(seq) => {
+                let (check, bytes) = self.observe(&req.address, |s| {
+                    req.current(s)?;
+                    Ok((s.visual.check(), s.visual.artwork_asset(*seq).ok_or(STALE)?))
+                })?;
+                if !check.artwork_valid(state, &item) {
+                    return Err(STALE.into());
+                }
+                bytes
             }
             Asset::Segment(_) => return Err(STALE.into()),
         };

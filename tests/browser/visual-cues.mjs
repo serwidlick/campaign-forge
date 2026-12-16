@@ -158,6 +158,48 @@ async function checkSustainedWeather([left, right], action, weather, title) {
     await page.locator("#visual > span").waitFor({ state: "detached" });
 }
 
+function atmosphereCues() {
+  const particle = () => ({
+    id: randomUUID(),
+    renderer: "particles",
+    shape: "glow",
+    motion: "rise",
+    drift: 15,
+    speed: 25,
+    size: 35,
+    density: 60,
+  });
+  const base = { kind: "atmosphere", durationMs: 12000, strength: 68 };
+  return [
+    {
+      ...base,
+      id: randomUUID(),
+      name: "Lantern ash",
+      color: "#ffb34f",
+      recipe: { version: 1, layers: [particle()] },
+    },
+    {
+      ...base,
+      id: randomUUID(),
+      name: "Haunted forest",
+      color: "#a5ffa4",
+      recipe: {
+        version: 2,
+        layers: [
+          { id: randomUUID(), renderer: "mist", opacity: 38, color: "#92b2ab" },
+          particle(),
+          {
+            id: randomUUID(),
+            renderer: "vignette",
+            opacity: 70,
+            color: "#061325",
+          },
+        ],
+      },
+    },
+  ];
+}
+
 function weatherCues() {
   return ["rain", "mist", "thunder"].map((kind) => ({
     kind,
@@ -209,10 +251,17 @@ async function measureWeather(pages, action, weather) {
     const { sentAt, current } = await action(cue.id, [1, 2], timed);
     starts.push(sentAt);
     for (const screen of current)
-      assert.equal(screen.weatherCues.length, Math.min(i + 1, weather.length));
+      assert.equal(
+        screen.weatherCues.length,
+        new Set(weather.slice(0, i + 1).map((c) => c.kind)).size,
+      );
     if (i < weather.length) {
       const effects = await onScreens(pages, () => {
-        const effect = document.querySelector("#visual > span > span");
+        const first = document.querySelector("#visual > span");
+        const effect =
+          first.dataset.effect === "atmosphere"
+            ? first
+            : first.querySelector("span");
         // Water draws its own frames. Without WebGL it is a CSS animation.
         const water = effect.querySelector("canvas");
         return {
@@ -250,7 +299,9 @@ async function measureWeather(pages, action, weather) {
       values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1],
     );
   console.log(
-    "Two loopback TVs · 30 weather cues · estimated p95 dispatch to paint " +
+    "Two loopback TVs · 30 " +
+      (weather[0].recipe ? "atmosphere" : "weather") +
+      " cues · estimated p95 dispatch to paint " +
       p95(delays) +
       " ms, paired skew " +
       p95(skews) +
@@ -292,6 +343,7 @@ export async function checkVisualCues(left, right, scene, client) {
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#9ac5df";
     ctx.fillRect(0, 0, 160, 80);
+    ctx.clearRect(65, 30, 30, 20);
     return canvas.toDataURL().split(",")[1];
   });
   const { id, revision } = await gm("scene_command", {
@@ -313,8 +365,22 @@ export async function checkVisualCues(left, right, scene, client) {
     sourceId: id,
     placement: "right",
   };
-  const visualCues = [ring, title, ...weather, card];
-  const layout = { ...scene, version: 7, visualCues };
+  const recipes = atmosphereCues();
+  const art = {
+    ...recipes[0],
+    id: randomUUID(),
+    sourceId: id,
+    name: "Sea glass",
+    recipe: {
+      version: 3,
+      layers: [
+        { id: randomUUID(), renderer: "artwork", opacity: 55 },
+        ...recipes[0].recipe.layers,
+      ],
+    },
+  };
+  const visualCues = [ring, title, ...weather, card, ...recipes, art];
+  const layout = { ...scene, version: 11, visualCues };
   async function show(target) {
     const approved = await send("preview", target, { scene: layout });
     await send(
@@ -422,6 +488,37 @@ export async function checkVisualCues(left, right, scene, client) {
     }),
     "Only a decoded card on the right of the fitted frame earns a receipt",
   );
+  await action();
+  for (const page of screens)
+    await page.locator("#visual > span").waitFor({ state: "detached" });
+  assert.ok(one.recipeLevel >= 3 && two.recipeLevel >= 3);
+  await measureWeather(screens, action, recipes);
+  const held = { weather: true, visualOnly: true };
+  await action(weather[0].id, [1, 2], held);
+  await action(art.id, [1, 2], held);
+  await action(title.id);
+  for (const page of screens) {
+    const canvas = page.locator('#visual [data-effect="atmosphere"] canvas');
+    const pixels = await canvas.evaluate((c) => {
+      const ctx = c.getContext("2d");
+      return {
+        size: c.width * c.height,
+        alpha: ctx.getImageData(c.width / 2, c.height / 2 - c.width / 6, 1, 1)
+          .data[3],
+      };
+    });
+    assert.ok(pixels.size > 0 && pixels.size <= 360000 && pixels.alpha > 0);
+  }
+  await action(recipes[1].id, [1, 2], held);
+  await action(undefined, [1, 2], { ...held, stop: recipes[1].id });
+  for (const page of screens) {
+    await page
+      .locator('#visual [data-effect="atmosphere"]')
+      .waitFor({ state: "detached" });
+    assert.equal(await page.locator('#visual [data-effect="rain"]').count(), 1);
+    assert.equal(await page.locator("#visual").textContent(), title.text);
+  }
+  await action(undefined, [1, 2], held);
   await action();
   for (const page of screens)
     await page.locator("#visual > span").waitFor({ state: "detached" });
@@ -648,6 +745,7 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
     trackId: sound.id,
   };
   const weather = weatherCues();
+  const recipes = atmosphereCues();
   const thunder = weather.find((cue) => cue.kind === "thunder");
   thunder.trackId = sound.id;
   const waves = { ...thunder, id: randomUUID(), name: "Surf", kind: "waves" };
@@ -655,12 +753,12 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
     action: "save",
     scene: {
       ...scene,
-      version: 8,
+      version: 10,
       id: "",
       revision: null,
       name: "Signal",
       tracks: [...scene.tracks, sound],
-      visualCues: [bell, ...weather, waves],
+      visualCues: [bell, ...weather, waves, ...recipes],
     },
   });
   const payload = { scene: saved, routing: { audioTarget: 1 } };
@@ -685,6 +783,7 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
       (el) => el.src && !el.paused && el.currentTime > 0.2,
     ),
   );
+  await mediaUnderWeather(pages, action, recipes);
   await mediaUnderWeather(pages, action, weather);
   await assert.rejects(action(bell.id, [2]), /triggerVisual failed/);
   await action(bell.id, [2], { visualOnly: true });

@@ -1,6 +1,8 @@
 # Effect library and creator
 
-**Planned · 16 December 2026 · Builds on [visual cues](scene-visual-cues.md)**
+**Implemented in the feature branch · 16 December 2026 · Builds on [visual cues](scene-visual-cues.md)**
+
+The [GM guide](../playing-at-the-table.md#make-and-reuse-an-effect) describes the implemented controls. [Extending scene effects](../scene-effects.md) covers the renderer and data formats. This document records the original delivery plan and release checks. Physical display checks remain separate from loopback results.
 
 A GM searches for **snow**, chooses **Snowfall** and tries it over the current map in private. They slow the flakes down, tint them gold and save **Lantern ash** to **My effects**. They add it to two scenes, then make one version heavier. Neither edit changes the other scene. At the table they press one prepared button to start the ash and **Off** to stop it. The music and other weather continue.
 
@@ -44,7 +46,7 @@ Keep the [existing drawing hooks](../scene-effects.md) and the current shader an
 
 Keep existing `kind` values and flat fields for Focus, Title, Edge, Map highlight, Image card, Portrait card, Rain, Mist, Thunder and Waves. Keep omitted weather strength omitted. Do not rewrite old scenes on open. A new variation that uses existing fields needs only a definition. A new drawing primitive needs implementation, compatibility checks, fallback and tests. Update the [extension guide](../scene-effects.md) with both examples.
 
-**Pass when** versions 5–8 round-trip with their original defaults, IDs and unknown metadata. Verify all ten visuals, including the foam-front wave wash, flash controls, static drawings and slow-device fallback. Add a second rain preset in a fixture without adding a public kind, renderer or version.
+**Pass when** versions 5–8 round-trip with their original defaults, IDs and unknown metadata. Verify all ten visuals, including waves and spray from alternate edges, flash controls, static drawings and slow-device fallback. Add a second rain preset in a fixture without adding a public kind, renderer or version.
 
 ### 2. Ship the browser with built-ins and saved scene cues
 
@@ -130,13 +132,14 @@ Start with a transparent static image or sprite sheet. Use the host's media appr
 
 ## Compatibility contract for stages 4 and 5
 
-Proposed format numbers use [development at b173b03](https://github.com/serwidlick/campaign-forge/commit/b173b03) as the baseline. Take the next free versions if that baseline changes.
+The feature branch builds on [development at 313ab13](https://github.com/serwidlick/campaign-forge/commit/313ab13e43c3d381065f02307067c653f47b3f7f). Scene versions 9–11 cover the three recipe levels.
 
 | Stored appearance                 | Minimum scene and editor support | Display support                       |
 | --------------------------------- | -------------------------------- | ------------------------------------- |
 | Existing cue or library variation | Existing version 5–8 rules       | Existing foreground or weather checks |
 | One particle layer, recipe v1     | Scene 9 and recipe editor v1     | Layered weather and recipe level ≥1   |
 | Composition, recipe v2            | Scene 10 and recipe editor v2    | Layered weather and recipe level ≥2   |
+| Static artwork, recipe v3         | Scene 11 and recipe editor v3    | Layered weather and recipe level ≥3   |
 
 **Files and editors.** Negotiate library access separately. Derive the required scene version from the entire recipe, including hidden layers. Require matching [host and editor support](../../src-tauri/src/storage/scenes.rs) on list, load, preview, save, live copies, delete and restore. A v1 editor cannot open or rewrite a v2 scene. Show a warning and preserve the file. A supported host can still show the underlying picture to an older TV. Extend both scene and screen command capabilities in [tauri.ts](../../src/lib/tauri.ts).
 
@@ -162,3 +165,18 @@ If drawing fails without a complete fallback, clear the entire local occurrence.
 - Repeat the [30-trigger checks](scene-visual-cues.md#release-checks) on a browser and Android TV over Wi-Fi with a still and video. Record first paint, skew, dropped frames and audio continuity separately from local results. Use the existing targets of 95% painted within 500 ms and 95% of paired starts within 100 ms of each other. Require zero unintended shows, stale replays or audio restarts.
 
 Ship each stage independently. Keep new creation and import controls unavailable until save, preview and playback agree on the supported format. Never downgrade or discard a saved effect to roll back a feature.
+
+### Local verification on 16 December 2026
+
+These measurements were taken on the effect library branch at [the original fd3c774 baseline](https://github.com/serwidlick/campaign-forge/commit/fd3c7747e3a8c9c14fd04fa4d4cc5eb36e0f661f), before the Waves update in [#97](https://github.com/serwidlick/campaign-forge/pull/97). The [two-display walkthroughs](../../tests/browser/visual-cues.mjs) ran serially on a Windows host using Chromium headless shell with `SCENE_BROWSER_GPU=1` and Radeon 780M graphics. Each row covers 30 triggers sent to both browser displays on loopback. The custom run alternated Lantern ash with the three-layer Haunted forest. Paint time estimates the first animation frame after insertion.
+
+| Background | Effects           | Dispatch to frame, p95 | Display gap, p95 | Frame intervals over 34 ms | Dropped video frames, TV 1 and TV 2 |
+| ---------- | ----------------- | ---------------------- | ---------------- | -------------------------- | ----------------------------------- |
+| Video      | Custom atmosphere | 102 ms                 | 16 ms            | 2/531                      | 2/136 and 2/136                     |
+| Video      | Original weather  | 113 ms                 | 16 ms            | 0/652                      | 0/164 and 0/164                     |
+| Still      | Custom atmosphere | 108 ms                 | 16 ms            | 2/516                      | —                                   |
+| Still      | Original weather  | 103 ms                 | 16 ms            | 0/588                      | —                                   |
+
+The soundtrack on Screen 1 advanced without interruptions. Screen 2 stayed silent. The 95th percentile stayed below 500 ms for first paint and 100 ms for the gap between displays. In an earlier software-only run using SwiftShader, a short thunder cue expired before the test could check all three weather layers. A browser on Wi-Fi and a physical Android TV still need separate timing and playback checks.
+
+The [500-file campaign test](../../src-tauri/src/storage/scenes/effects/tests.rs) returned 172,002 bytes of summaries in 322 ms and opened a single selection in 216 ms on this machine. Routine scene refreshes carried no library records. The [GM status test](../../src-tauri/src/table/server/screen/visual/control/tests.rs) measured 15,148 bytes for the visual controls across eight screens with 12 effects each. The timings are specific to this machine and fixture.

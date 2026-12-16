@@ -1,16 +1,16 @@
-import type { VisualCue } from "../../src/lib/types";
+import type { VisualCue, EffectDrawing } from "../../src/lib/types";
 import type catalogue from "../visual-presets.json";
 
 type Families = typeof catalogue.families;
 type Weather = Families["weather"];
 type WeatherEffect = {
-  [Kind in keyof Weather]: {
+  [Kind in Exclude<keyof Weather, "atmosphere">]: {
     kind: Kind;
     strength?: number;
   } & (Weather[Kind] extends { flash: boolean }
     ? { flash?: boolean }
     : { flash?: never });
-}[keyof Weather];
+}[Exclude<keyof Weather, "atmosphere">];
 
 /** Only the active public projection is sent to a display. */
 export type PublicVisualEffect = Pick<VisualCue, "color" | "durationMs"> &
@@ -26,6 +26,12 @@ export type PublicVisualEffect = Pick<VisualCue, "color" | "durationMs"> &
         radius: number;
       }
     | WeatherEffect
+    | {
+        kind: "atmosphere";
+        recipe: { version: number; layers: EffectDrawing[] };
+        strength?: number;
+        data?: string;
+      }
     | {
         kind: keyof Families["title"];
         text: string;

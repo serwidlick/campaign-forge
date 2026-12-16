@@ -26,6 +26,7 @@ const visualCueIcons = {
   mist: CloudFog,
   thunder: CloudLightning,
   waves: Waves,
+  atmosphere: Sparkles,
 } satisfies Record<VisualKind, LucideIcon>;
 
 export function VisualCueIcon({

@@ -23,6 +23,47 @@ const title = {
   text: "The lighthouse",
 };
 
+test("recipe edits keep the saved floor and independent layers across undo and copies", () => {
+  const ash = presets.changePreset(ring, "atmosphere");
+  const v6 = { ...original, version: 6 };
+  const added = model.edit(model.openDraft(v6), { visualCues: [ash] });
+  assert.equal(added.scene.version, 9);
+  const changed = model.edit(added, { notes: "notes" });
+  const replay = model.redo(model.undo(changed));
+  assert.equal(model.edit(replay, { visualCues: [] }).scene.version, 6);
+  const waves = presets.changePreset(ash, "waves");
+  assert.equal(model.edit(replay, { visualCues: [waves] }).scene.version, 8);
+  const saved = model.openDraft(structuredClone(added.scene));
+  assert.equal(model.edit(saved, { visualCues: [] }).scene.version, 9);
+  const forest = {
+    ...ash,
+    recipe: {
+      version: 2,
+      layers: [
+        ...ash.recipe.layers,
+        { id: model.itemId(), renderer: "mist", opacity: 40 },
+      ],
+    },
+  };
+  const layered = model.edit(saved, { visualCues: [forest] });
+  assert.equal(layered.scene.version, 10);
+  assert.equal(model.edit(layered, { visualCues: [ash] }).scene.version, 9);
+  assert.equal(presets.sameVisualCue(forest, structuredClone(forest)), true);
+  const copy = cues.copyVisualCue(forest);
+  assert.notEqual(copy.recipe.layers[0], forest.recipe.layers[0]);
+  copy.recipe.layers[0].drift = -100;
+  assert.notEqual(ash.recipe.layers[0].drift, -100);
+  const variant = model.duplicate(layered.scene, 2);
+  assert.notEqual(
+    variant.visualCues[0].recipe.layers[1],
+    forest.recipe.layers[1],
+  );
+  assert.equal(
+    presets.sameVisualCue(forest, { ...forest, recipe: copy.recipe }),
+    false,
+  );
+});
+
 test("visual cues opt in to v5 on first edit, undo and redo, then stay v5 when removed", () => {
   const draft = model.openDraft(original);
   const withCue = model.edit(draft, { visualCues: [ring] });
