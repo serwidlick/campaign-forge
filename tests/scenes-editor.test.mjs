@@ -14,8 +14,8 @@ function mockSceneHost(reply, options) {
     if (name !== "scene_command" || args.input.action !== "list")
       return response;
     const data = {
-      sceneVersion: 13,
-      playbackRevision: 2,
+      sceneVersion: 14,
+      playbackRevision: 3,
       records: [],
       trash: [],
       ...response,
@@ -585,8 +585,8 @@ test("batched undo and redo use the newest draft without restoring a removed gro
 test("all scene readers require current versions and the requested list shape", async (t) => {
   let readSceneLibrary;
   const current = {
-    sceneVersion: 13,
-    playbackRevision: 2,
+    sceneVersion: 14,
+    playbackRevision: 3,
     records: [],
     trash: [],
     scenes: [],

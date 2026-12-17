@@ -145,9 +145,11 @@ fn fit(text: &str, [width, height]: [u32; 2]) -> Result<(f32, Vec<&str>), String
 }
 
 fn alignment(style: Option<&crate::storage::scenes::FrameStyle>, count: usize) -> &str {
-    style.map_or(if count <= 3 { "center" } else { "left" }, |s| {
-        s.align.as_str()
-    })
+    style
+        .filter(|s| s.align != "auto")
+        .map_or(if count <= 3 { "center" } else { "left" }, |s| {
+            s.align.as_str()
+        })
 }
 
 pub(super) fn check_fit<'a>(

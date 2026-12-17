@@ -1,5 +1,11 @@
 import { errorMessage } from "@/lib/tauri";
-import type { ScreenRequest, ScreenSource, ScreenStatus } from "@/lib/types";
+import type {
+  CountdownAction,
+  ScreenRequest,
+  ScreenSource,
+  ScreenStatus,
+  ScreenSummary,
+} from "@/lib/types";
 import { createLiveCopies } from "./screen-copies";
 import { createLiveEditing } from "./screen-live";
 import { createPlaybackControls } from "./screen-playback";
@@ -272,6 +278,51 @@ export function createScreenController(
     blank,
     ...createPlaybackControls(session),
     visual: createVisualControls(session, deadline),
+    async countdown(
+      epoch: string,
+      screens: ScreenSummary[],
+      id: string,
+      op: CountdownAction,
+    ) {
+      const { status, uncertain } = state.getState();
+      const presentationId = screens[0]?.presentationId;
+      if (uncertain || status?.epoch !== epoch || !presentationId)
+        throw new Error(
+          "Check the playing scene before controlling a countdown.",
+        );
+      const targets = screens.map(({ target, revision, countdownSeq: seq }) => {
+        const current = status.screens.find((s) => s.target === target);
+        if (
+          seq == null ||
+          !current ||
+          current.presentationId !== presentationId ||
+          current.revision !== revision ||
+          current.countdownSeq !== seq
+        )
+          throw new Error(
+            "The countdown changed. Check the screens and try again.",
+          );
+        return { target, revision, seq };
+      });
+      const timer = watchdog(
+        "Countdown unconfirmed. Check the screens before trying again.",
+        4500,
+      );
+      try {
+        await timer.wait(
+          send({
+            action: "countdown",
+            target: status.target,
+            epoch,
+            presentationId,
+            countdown: { id, op, targets, acceptByMs: deadline(epoch) },
+          }),
+        );
+      } finally {
+        timer.stop();
+        await poll();
+      }
+    },
     invalidate,
     dismissPreview,
     disconnected,

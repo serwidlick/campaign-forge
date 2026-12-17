@@ -134,6 +134,17 @@ fn only_offline_conversion_reads_prior_scenes_and_preserves_their_content() {
 }
 
 #[test]
+fn v2_templates_keep_all_layout_fields_in_an_offline_copy() {
+    let mut item = scene(13)["items"][0].take();
+    item["transparent"] = json!(true);
+    item["annotations"] = json!(MapAnnotations::default());
+    item.as_object_mut().unwrap().remove("sourceId");
+    let template = json!({"id":id(1),"version":2,"name":"Harbour","data":{"kind":"template","canvas":[9,16],"slots":[item]}});
+    let updated = convert(Kind::Template, &template);
+    assert_eq!(updated["data"], template["data"]);
+}
+
+#[test]
 fn offline_conversion_fills_missing_cue_levels_and_preserves_explicit_choices() {
     let mut source = scene(3);
     source["tracks"] = json!([
@@ -150,6 +161,7 @@ fn offline_conversion_fills_missing_cue_levels_and_preserves_explicit_choices() 
     }
     // A pre-release v13 file may already use groups and explicit repeats.
     let mut early = current.clone();
+    early["version"] = json!(13);
     for i in [0, 1] {
         early["tracks"][i]
             .as_object_mut()

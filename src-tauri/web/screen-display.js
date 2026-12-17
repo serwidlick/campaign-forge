@@ -12,6 +12,145 @@ function fitOverlay(overlay, { width, height, left, top }) {
   });
 }
 
+export function countdownText(ms) {
+  const seconds = Math.ceil(Math.max(0, ms) / 1000);
+  return (
+    String(Math.floor(seconds / 60)).padStart(2, "0") +
+    ":" +
+    String(seconds % 60).padStart(2, "0")
+  );
+}
+
+// The editor, preview and player all use the same fit for the digits.
+export function countdownStyle({ align, placement } = {}) {
+  return {
+    display: "flex",
+    alignItems:
+      placement === "top"
+        ? "flex-start"
+        : placement === "bottom"
+          ? "flex-end"
+          : "center",
+    justifyContent:
+      align === "left"
+        ? "flex-start"
+        : align === "right"
+          ? "flex-end"
+          : "center",
+    overflow: "hidden",
+    boxSizing: "border-box",
+    fontFamily: "ui-monospace, monospace",
+    lineHeight: 1,
+    fontWeight: "bold",
+    fontVariantNumeric: "tabular-nums",
+    textShadow: "0 .03em .08em #0009",
+    color: "#f9f9f9",
+    padding: "0.15em",
+  };
+}
+
+function createCountdownDisplay(window, bounds, allowed, image) {
+  const { document, performance } = window;
+  const plane = document.getElementById("countdowns");
+  let tracks = [],
+    seq = 0,
+    revision,
+    timeout;
+  function clear() {
+    window.clearTimeout(timeout);
+    tracks = [];
+    revision = undefined;
+    seq = 0;
+    plane?.replaceChildren();
+  }
+  function resize() {
+    if (!tracks.length) return;
+    const size = bounds();
+    const { naturalWidth: width, naturalHeight: height } = image();
+    fitOverlay(plane, size);
+    for (const { node, layer } of tracks) {
+      // Match Rust's per-edge raster rounding and scale its five-pixel border.
+      const [left, top, rw, rh] = layer.rect;
+      const x = Math.round(left * width) / width,
+        y = Math.round(top * height) / height;
+      const w = Math.round((left + rw) * width) / width - x;
+      const h = Math.round((top + rh) * height) / height - y;
+      const px = Math.min(size.width * w * 0.25, size.height * h * 0.72);
+      const color =
+        layer.border === "gold"
+          ? "#e8b75d"
+          : layer.border === "white"
+            ? "#f9f9f9"
+            : undefined;
+      // The approved image already masks the pixels below each solid clock.
+      // Paint its face again here so it also masks earlier clock digits.
+      Object.assign(node.style, {
+        position: "absolute",
+        left: x * 100 + "%",
+        top: y * 100 + "%",
+        width: w * 100 + "%",
+        height: h * 100 + "%",
+        fontSize: px + "px",
+        backgroundColor: layer.transparent ? "transparent" : "#101218",
+        boxShadow: color
+          ? "inset 0 0 0 " + (5 * size.width) / width + "px " + color
+          : "none",
+      });
+    }
+  }
+  function tick() {
+    if (!allowed()) return clear();
+    let wait = Infinity;
+    const at = performance.now();
+    for (const { node, layer, end } of tracks) {
+      const ms = end == null ? layer.remainingMs : Math.max(0, end - at);
+      const text = countdownText(ms);
+      if (node.textContent !== text) node.textContent = text;
+      if (end != null && ms > 0) wait = Math.min(wait, ms % 1000 || 1000);
+    }
+    if (Number.isFinite(wait))
+      timeout = window.setTimeout(tick, Math.ceil(wait));
+  }
+  function receive(data, hostAtReceipt, received) {
+    const sample = data.countdowns;
+    if (!sample?.layers?.length) {
+      if (tracks.length) clear();
+      return;
+    }
+    if (revision !== data.revision || seq !== sample.seq) {
+      clear();
+      revision = data.revision;
+      seq = sample.seq;
+      tracks = sample.layers.map((layer) => {
+        const node = document.createElement("span");
+        Object.assign(node.style, countdownStyle(layer));
+        plane.append(node);
+        return { node, layer };
+      });
+      resize();
+    }
+    // Include decode time and never let a late sample increase a deadline.
+    for (const track of tracks) {
+      const until = track.layer.untilMs;
+      if (until != null)
+        track.end = Math.min(
+          track.end ?? Infinity,
+          received + until - hostAtReceipt,
+        );
+    }
+    window.clearTimeout(timeout);
+    tick();
+  }
+  return {
+    receive,
+    clear,
+    resize,
+    get seq() {
+      return seq;
+    },
+  };
+}
+
 // Edit can also place these same ephemeral marks over its authoring canvas.
 export function createDisplayMarks(
   window,
@@ -536,6 +675,12 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     );
   }
   const marks = createDisplayMarks(window, bounds, smooth, reduced);
+  const countdowns = createCountdownDisplay(
+    window,
+    bounds,
+    allowed,
+    () => visibleImage,
+  );
 
   function cancel() {
     if (pendingUrl) URL.revokeObjectURL(pendingUrl);
@@ -576,6 +721,7 @@ export function createDisplay(window, post, allowed, observer, readImage) {
   function show(view) {
     display.hidden = view !== "display";
     picture.hidden = view !== "picture";
+    if (picture.hidden) countdowns.clear();
     if (picture.hidden && visibleImage) {
       visuals.clear();
       clearBackdrop();
@@ -629,6 +775,7 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     if (bounds()) {
       fitOverlay(visual, bounds());
       marks.resize();
+      countdowns.resize();
       playback.resize();
     } else if (!display.hidden) return paginate();
   }
@@ -645,6 +792,7 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     visuals,
     playback,
     marks,
+    countdowns,
     bounds,
     backdrop,
     show,

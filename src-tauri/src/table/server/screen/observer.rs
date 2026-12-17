@@ -16,6 +16,7 @@ struct Key {
     background: bool,
     refreshing: bool,
     visual: u64,
+    countdown: u64,
     playback: (u64, Option<u64>, bool),
 }
 
@@ -103,6 +104,7 @@ impl Session {
             background: self.background,
             refreshing: self.revealing,
             visual: self.visual.output_key(),
+            countdown: self.countdowns.seq,
             playback: self.playback.output_key(),
         };
         let content_changed = self.output.key.as_ref() != Some(&key);
@@ -153,6 +155,7 @@ impl Session {
     }
 
     pub(super) fn attach_overlays(&self, frame: &mut Value, poll: Option<&Poll>) {
+        self.attach_countdowns(frame);
         if poll.is_none_or(|p| p.pointer_seq.is_some()) {
             frame["pointer"] = self.pointer.json();
         }

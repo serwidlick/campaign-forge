@@ -8,6 +8,32 @@ use super::*;
 pub(super) struct Roster<'a> {
     pub names: Vec<&'a str>,
     pub current: Option<usize>,
+    // Positions in the filtered list. Do not send combatant status to the TV.
+    #[serde(skip)]
+    standing: Vec<usize>,
+}
+
+impl Roster<'_> {
+    // Run only after public filtering and recording the real cue position.
+    // With no public active turn there is no safe current/next pair.
+    pub(super) fn compact(&mut self) {
+        if let Some(current) = self.current {
+            let next = self
+                .standing
+                .iter()
+                .copied()
+                .find(|&i| i > current)
+                .or_else(|| self.standing.first().copied())
+                .filter(|&i| i != current);
+            self.names = std::iter::once(current)
+                .chain(next)
+                .map(|i| self.names[i])
+                .collect();
+            self.current = Some(0);
+        } else {
+            self.names.clear();
+        }
+    }
 }
 
 /// Ignore malformed preferences rather than disclosing a name by mistake.
@@ -57,6 +83,7 @@ impl Sources {
         let mut roster = Roster {
             names: Vec::new(),
             current: None,
+            standing: Vec::new(),
         };
         let mut restricted = false;
         if let Some(turns) = data.get("combatants").and_then(Value::as_array) {
@@ -96,6 +123,9 @@ impl Sources {
                 }
                 if current == Some(index as u64) {
                     roster.current = Some(roster.names.len());
+                }
+                if row.get("down").is_none_or(|v| v == false) {
+                    roster.standing.push(roster.names.len());
                 }
                 roster.names.push(name);
             }

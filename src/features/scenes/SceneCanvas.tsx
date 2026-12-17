@@ -14,6 +14,7 @@ import { movable } from "./arrangement";
 import { emptySlot } from "./placement";
 import { FrameBorder } from "./FrameAppearance";
 import { LayerText } from "./LayerText";
+import { CountdownPreview } from "./CountdownPreview";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
 import { VideoPoster } from "./MediaPreview";
@@ -23,6 +24,8 @@ import { SceneMapControls } from "./SceneMapControls";
 import {
   describe,
   hasCamera,
+  hasSource,
+  isWidget,
   layout,
   placeholderAction,
   sourceType,
@@ -86,6 +89,10 @@ export function SceneCanvas(editor: EditorProps) {
     ...backgrounds,
     ...scene.items
       .filter((item) => !item.hidden)
+      .sort(
+        (a, b) =>
+          Number(a.kind === "countdown") - Number(b.kind === "countdown"),
+      )
       .map((item) => ({ item, video: undefined, ...describe(item, sources) })),
   ];
   const selectedVideo = backgrounds.find(
@@ -102,6 +109,7 @@ export function SceneCanvas(editor: EditorProps) {
     campaignId,
     visible.some(
       ({ item: s }) =>
+        isWidget(s.kind) ||
         s.kind === "text" ||
         s.kind === "handout" ||
         s.kind === "initiative" ||
@@ -188,14 +196,16 @@ export function SceneCanvas(editor: EditorProps) {
             const checked = checks.layouts.find((l) => l.itemId === item.id);
             const issue = checks.issues.find((i) => i.itemId === item.id);
             const appearance =
-              item.style ??
-              (checked?.align
-                ? {
-                    align: checked.align,
-                    border: "none" as const,
-                    placement: "middle" as const,
-                  }
-                : undefined);
+              item.style?.align === "auto" && checked?.align
+                ? { ...item.style, align: checked.align }
+                : (item.style ??
+                  (checked?.align
+                    ? {
+                        align: checked.align,
+                        border: "none" as const,
+                        placement: "middle" as const,
+                      }
+                    : undefined));
             const identity = editor.identities.get(item.id)!;
             const active = selected === item.id;
             const included =
@@ -229,7 +239,7 @@ export function SceneCanvas(editor: EditorProps) {
                 }
                 style={layout(item.rect)}
                 className={
-                  "group absolute flex touch-none select-none flex-col items-center justify-center gap-1 overflow-hidden p-1 text-xs text-ink-200 focus-visible:outline-none disabled:pointer-events-none " +
+                  "group absolute flex touch-none select-none flex-col items-center justify-center gap-1 overflow-hidden p-1 text-xs text-ink-200 [container-type:size] focus-visible:outline-none disabled:pointer-events-none " +
                   (item.locked || (item.frameLocked && !navigable)
                     ? "cursor-default "
                     : choose
@@ -253,10 +263,20 @@ export function SceneCanvas(editor: EditorProps) {
                     <Plus size={14} />
                     <span className="truncate">{choose}</span>
                   </span>
-                ) : campaignId && source && item.kind !== "text" && !warning ? (
+                ) : item.kind === "countdown" ? (
+                  <CountdownPreview item={item} {...frame} />
+                ) : isWidget(item.kind) && checked?.displayText ? (
+                  <LayerText
+                    appearance={appearance}
+                    text={checked.displayText}
+                    font={font}
+                    {...frame}
+                  />
+                ) : campaignId && source && hasSource(item.kind) && !warning ? (
                   <SceneLayer
                     campaignId={campaignId}
                     kind={item.kind}
+                    compact={item.compact}
                     source={source}
                     reader={navigation.reader}
                     interactive={navigable}
@@ -310,7 +330,7 @@ export function SceneCanvas(editor: EditorProps) {
                   }
                 />
                 {active && !interacting && (
-                  <span className="pointer-events-none absolute left-0 top-0 flex max-w-full items-center gap-1 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950">
+                  <span className="pointer-events-none absolute left-0 top-0 flex max-w-full items-center gap-1 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950 [@container(height<4rem)]:hidden">
                     {item.locked && <Lock className="shrink-0" size={12} />}
                     <span className="truncate">{identity.title}</span>
                   </span>
@@ -367,7 +387,13 @@ export function SceneCanvas(editor: EditorProps) {
           ) : group.length > 1 ? (
             group.length + " selected · Drag or use arrows to move together."
           ) : selectedVideo ? (
-            "Drag to move · Alt + arrows to resize."
+            selectedVideo.video.locked ? (
+              "Unlock the video in Layers to edit it."
+            ) : selectedVideo.video.frameLocked ? (
+              "Frame locked · adjust the crop in Video crop."
+            ) : (
+              "Drag to move · Alt + arrows to resize."
+            )
           ) : selected ? (
             "Drag to move · Shift-click to group · Alt + arrows to resize."
           ) : (

@@ -6,6 +6,7 @@ import { canManageMedia, sceneCutUrl } from "@/lib/tauri";
 import { trackCut } from "../media-model";
 import { channelLabel } from "../channel-label";
 import { videoTrial } from "./video-trial";
+import { countdownPreview } from "./countdown-preview";
 import { choice } from "../scene-style";
 import { TrialSound } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
@@ -175,6 +176,7 @@ export function PreviewFrames({
     revision: fade ? 1 : 0,
     fade,
     frame: "draft",
+    countdowns: countdownPreview(scene.items),
     still: "data:image/png;base64," + data,
     visual,
     playback,

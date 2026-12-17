@@ -402,11 +402,11 @@ mod tests {
     async fn pinned_host_cannot_redirect_or_stream_an_unbounded_response() {
         let router = Router::new()
             .route(
-                "/api/screen/v2/pair",
+                "/api/screen/v3/pair",
                 post(|| async { Redirect::temporary("/other") }),
             )
             .route(
-                "/api/screen/v2/poll",
+                "/api/screen/v3/poll",
                 post(|| async {
                     Body::from_stream(futures_util::stream::iter([
                         Ok::<_, std::io::Error>(vec![0; MAX_JSON]),
@@ -462,13 +462,13 @@ mod tests {
     async fn sound_segments_are_authenticated_and_never_block_control_polls() {
         let router = Router::new()
             .route(
-                "/api/screen/v2/poll",
+                "/api/screen/v3/poll",
                 post(|| async { Json(json!({"state":"blank"})) }),
             )
             .route(
-                "/api/screen/v2/segment",
+                "/api/screen/v3/segment",
                 post(|req: Request<Body>| async move {
-                    assert_eq!(req.uri(), "/api/screen/v2/segment");
+                    assert_eq!(req.uri(), "/api/screen/v3/segment");
                     assert_eq!(req.headers()[header::AUTHORIZATION], "Bearer display");
                     assert_eq!(
                         req.headers()[header::ORIGIN],
@@ -528,11 +528,11 @@ mod tests {
         let release = finish.clone();
         let router = Router::new()
             .route(
-                "/api/screen/v2/poll",
+                "/api/screen/v3/poll",
                 post(|| async { Json(json!({"state":"blank"})) }),
             )
             .route(
-                "/api/screen/v2/media",
+                "/api/screen/v3/media",
                 post(|| async {
                     (
                         [
@@ -544,7 +544,7 @@ mod tests {
                 }),
             )
             .route(
-                "/api/screen/v2/frame",
+                "/api/screen/v3/frame",
                 post(move |Json(req): Json<Value>| {
                     let sending = sending.clone();
                     let release = release.clone();
@@ -604,11 +604,11 @@ mod tests {
     async fn playback_fragments_keep_their_clock_and_never_block_control() {
         let router = Router::new()
             .route(
-                "/api/screen/v2/poll",
+                "/api/screen/v3/poll",
                 post(|| async { Json(json!({"state":"blank"})) }),
             )
             .route(
-                "/api/screen/v2/media",
+                "/api/screen/v3/media",
                 post(|req: Request<Body>| async move {
                     assert_eq!(req.headers()[header::AUTHORIZATION], "Bearer display");
                     (
@@ -686,7 +686,7 @@ mod tests {
     #[tokio::test]
     async fn segment_size_limit_applies_to_streams_and_failed_requests() {
         let router = Router::new().route(
-            "/api/screen/v2/segment",
+            "/api/screen/v3/segment",
             post(|Json(req): Json<Value>| async move {
                 let mut response = Response::builder()
                     .header("content-type", "audio/mpeg")

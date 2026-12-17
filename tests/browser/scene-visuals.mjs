@@ -205,7 +205,7 @@ export async function checkSceneVisuals({ open, page, button }) {
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 13);
+  assert.equal(saved.version, 14);
   assert.deepEqual(
     saved.visualCues.map((c) => c.name),
     ["Arrival (copy)", "Arrival", "Cue 3"],
@@ -1052,7 +1052,7 @@ async function checkRichVisuals({
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 13);
+  assert.equal(saved.version, 14);
   const [picture, portrait, highlight, rain, mist, thunder, waves] =
     saved.visualCues;
   assert.equal(picture.placement, "right");

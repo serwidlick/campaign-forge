@@ -61,6 +61,8 @@ impl Displays {
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
             visual: Default::default(),
+            countdowns: vec![],
+            countdown_seq: None,
             playback: Default::default(),
             // Report each receiver separately, including older browsers.
             sound_test: None,

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import console from "node:console";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -96,6 +96,24 @@ export function stageDesktop(os, bundle, out) {
     const src = join(dir, matches[0]);
     copyFileSync(src, join(out, name));
     if (target) copyFileSync(src + ".sig", join(out, name + ".sig"));
+  }
+}
+
+// apksigner labels vary by SDK and signature scheme. Compare each certificate
+// it verified with the DER fingerprint exported from the release keystore.
+export function verifyAndroidSigner(report, expected) {
+  assert.match(expected, /^[0-9a-f]{64}$/);
+  const certs = report.match(
+    /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g,
+  );
+  assert.ok(certs?.length, "No verified APK signing certificate");
+  for (const pem of certs) {
+    const der = new X509Certificate(pem).raw;
+    assert.equal(
+      createHash("sha256").update(der).digest("hex"),
+      expected,
+      "APK signed with an unexpected certificate",
+    );
   }
 }
 
@@ -297,6 +315,8 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     console.log(sourceTag(GITHUB_REF, git));
   } else if (command === "desktop") {
     stageDesktop(arg, "src-tauri/target/release/bundle", "release-assets");
+  } else if (command === "android") {
+    verifyAndroidSigner(readFileSync(0, "utf8"), process.env.RELEASE_CERT);
   } else if (command === "prepare") {
     prepareRelease("bundles", "release-assets", GITHUB_REPOSITORY, RELEASE_SHA);
   } else if (command === "verify") {

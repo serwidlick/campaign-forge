@@ -103,6 +103,7 @@ impl Session {
         {
             self.last_delivery = Some((now, 0));
         }
+        self.countdowns.present(item, new_show);
         self.item = Some(item.clone());
         if new_show {
             self.queue_visual(scenes::CueEvent::Show);

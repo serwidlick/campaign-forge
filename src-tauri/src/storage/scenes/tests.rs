@@ -36,6 +36,63 @@ fn save_scene(state: &AppState, scene: &Value) -> Result<Value, String> {
     command(state, json!({"action":"save", "scene":scene}))
 }
 
+#[test]
+fn saved_counters_clear_their_state_on_replacement_and_reject_invalid_values() {
+    let (_dir, state, _root) = setup();
+    for (kind, key, valid, bad) in [
+        ("countdown", "durationSeconds", json!(91), json!(3601)),
+        ("countdown", "countdownNumber", json!(2), json!(17)),
+        (
+            "progress",
+            "progress",
+            json!({"value":2,"total":8}),
+            json!({"value":7,"total":1}),
+        ),
+        (
+            "dice",
+            "dice",
+            json!({"sides":6,"values":[5,1]}),
+            json!({"sides":6,"values":[7]}),
+        ),
+        ("initiative", "compact", json!(true), json!("yes")),
+    ] {
+        let mut scene = draft();
+        let layer = &mut scene["items"][1];
+        layer["kind"] = json!(kind);
+        layer["frameLocked"] = json!(true);
+        layer["text"] = Value::Null;
+        layer[key] = bad;
+        assert!(save_scene(&state, &scene).is_err());
+        scene["items"][1][key] = valid.clone();
+        let mut saved = save_scene(&state, &scene).unwrap();
+        assert_eq!(saved["items"][1][key], valid);
+        saved["items"][1]["kind"] = json!("text");
+        saved["items"][1].as_object_mut().unwrap().remove(key);
+        saved["items"][1]["text"] = json!("Replacement");
+        let clean = save_scene(&state, &saved).unwrap();
+        assert!(clean["items"][1].get(key).is_none());
+        assert_eq!(clean["items"][1]["frameLocked"], true);
+        assert_eq!(clean["notes"], scene["notes"]);
+    }
+}
+
+#[test]
+fn hidden_clocks_reserve_their_numbers() {
+    let (_dir, state, _) = setup();
+    let mut scene = draft();
+    for item in scene["items"].as_array_mut().unwrap() {
+        item["kind"] = json!("countdown");
+        item["text"] = Value::Null;
+        item["sourceId"] = Value::Null;
+        item["view"] = Value::Null;
+        item["countdownNumber"] = json!(2);
+    }
+    assert!(save_scene(&state, &scene).is_err());
+    scene["items"][1]["countdownNumber"] = json!(1);
+    let saved = save_scene(&state, &scene).unwrap();
+    assert_eq!(library(&state)["scenes"][0]["items"], saved["items"]);
+}
+
 fn mixed_draft() -> Value {
     let mut scene = draft();
     scene["master"] = json!(0.6);
@@ -282,6 +339,95 @@ fn multiple_video_layers_preserve_order_and_visibility() {
         save_scene(&state, &truncated).unwrap()["tracks"],
         truncated["tracks"]
     );
+}
+
+#[test]
+fn video_framing_round_trips_resets_and_rejects_unsafe_values() {
+    let (_dir, state, _) = setup();
+    let mut scene = mixed_draft();
+    let video = &mut scene["tracks"][1]["video"];
+    video["crop"] = json!({"x": 1., "y": 0.25, "zoom": 4.});
+    video["border"] = json!("gold");
+    video["frameLocked"] = json!(true);
+    let mut saved = save_scene(&state, &scene).unwrap();
+    assert_eq!(library(&state)["scenes"][0]["tracks"], scene["tracks"]);
+    for (key, bad) in [
+        ("border", json!("unknown")),
+        ("fit", json!("contain")),
+        ("crop", json!({"x": -0.1, "y": 0., "zoom": 1.})),
+        ("crop", json!({"x": 0., "y": 0., "zoom": 9.})),
+    ] {
+        let mut invalid = saved.clone();
+        invalid["tracks"][1]["video"][key] = bad;
+        assert!(save_scene(&state, &invalid).is_err());
+    }
+    for key in ["border", "crop", "frameLocked"] {
+        saved["tracks"][1]["video"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+    }
+    save_scene(&state, &saved).unwrap();
+    assert_eq!(library(&state)["scenes"][0]["tracks"], saved["tracks"]);
+}
+
+#[test]
+fn clearing_compact_turn_order_survives_reopening_a_template() {
+    let (_dir, state, _) = setup();
+    let save =
+        |record: Value| command(&state, json!({"action":"saveRecord","record":record})).unwrap();
+    let slot = json!({
+        "kind":"initiative", "id":Uuid::new_v4().to_string(), "rect":[0.,0.,1.,1.],
+        "fit":"cover", "transparent":false, "annotations":MapAnnotations::default(),
+        "compact":true
+    });
+    let mut template = save(json!({
+        "name":"Encounter", "version":TEMPLATE_VERSION,
+        "data":{"kind":"template","canvas":[16,9],"slots":[slot]}
+    }));
+    assert_eq!(
+        library(&state)["records"][0]["data"]["slots"][0]["compact"],
+        true
+    );
+    template["data"]["slots"][0]["compact"] = json!(false);
+    let saved = save(template);
+    assert!(saved["data"]["slots"][0].get("compact").is_none());
+    assert_eq!(library(&state)["records"][0], saved);
+}
+
+#[test]
+fn video_template_slots_use_their_own_limit_and_never_store_clip_references() {
+    let (_dir, state, _) = setup();
+    let slot = || {
+        json!({
+            "kind": "video", "id": Uuid::new_v4().to_string(), "rect": [0.,0.,1.,1.],
+            "fit": "cover", "transparent": false, "annotations": MapAnnotations::default(),
+            "style": {"align":"center", "placement":"middle", "border":"gold"},
+            "clipId": "SECRET", "cutId": "SECRET", "posterMs": 100
+        })
+    };
+    let mut slots: Vec<_> = (0..16).map(|_| slot()).collect();
+    let mut text = slot();
+    text["kind"] = json!("text");
+    slots.push(text);
+    let save = |slots: &[Value]| {
+        command(
+            &state,
+            json!({
+                "action":"saveRecord", "record": {"name":"Film", "version":TEMPLATE_VERSION,
+                    "data":{"kind":"template","canvas":[16,9],"slots":slots}}
+            }),
+        )
+    };
+    let saved = save(&slots).unwrap();
+    assert_eq!(saved["data"]["slots"].as_array().unwrap().len(), 17);
+    assert!(!saved.to_string().contains("SECRET"));
+    assert!(saved["data"]["slots"][0].get("posterMs").is_none());
+    slots.push(slot());
+    assert!(save(&slots).is_err());
+    slots.pop();
+    slots[0]["rect"] = json!([1., 0., 1., 1.]);
+    assert!(save(&slots).is_err());
 }
 
 #[test]

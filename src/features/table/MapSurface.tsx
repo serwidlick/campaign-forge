@@ -159,8 +159,13 @@ function MapLayer({
   const overVideo = item.transparent && visibleVideos(scene).length > 0;
   const project =
     !layer.annotationError &&
-    (!item.transparent || !scene.items.slice(0, index).some(overlaps));
-  const above = scene.items.slice(index + 1).filter(overlaps);
+    (!item.transparent ||
+      !scene.items
+        .slice(0, index)
+        .some((other) => other.kind !== "countdown" && overlaps(other)));
+  const above = scene.items.filter(
+    (other, i) => (i > index || other.kind === "countdown") && overlaps(other),
+  );
   const inset = item.style && item.style.border !== "none" ? 5 : 0;
   const clipped = !!inset || above.length > 0;
   const content = (

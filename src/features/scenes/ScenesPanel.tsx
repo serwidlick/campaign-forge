@@ -31,6 +31,7 @@ import {
   catalog,
   describe,
   hasCamera,
+  isWidget,
   maxItems,
   maxTracks,
   videoTracks,
@@ -288,7 +289,7 @@ export function ScenesPanel({
   function update(item: SceneItem, merge: boolean | string = false) {
     const video = videos.find((t) => t.id === item.id);
     if (video) {
-      if (trackEditing && !video.video.locked)
+      if (trackEditing && !video.video.locked && !video.video.frameLocked)
         patch(
           withTrack(scene, {
             ...video,
@@ -365,7 +366,7 @@ export function ScenesPanel({
       setModal(undefined);
       editor.setError("");
       setView("Scene");
-      setTab(kind === "text" ? "Inspector" : "Scene");
+      setTab(kind === "text" || isWidget(kind) ? "Inspector" : "Scene");
     });
   }
 
@@ -1111,6 +1112,11 @@ export function ScenesPanel({
       )}
       {modal === "add" && (
         <ItemPicker
+          pdf={
+            mediaEnabled && campaignId && !offline
+              ? { campaignId, refresh: editor.refresh }
+              : undefined
+          }
           sceneChecks={library.sceneChecks}
           reader={navigation.reader}
           video={canAddVideo ? () => setModal("video") : undefined}

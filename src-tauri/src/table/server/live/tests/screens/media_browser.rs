@@ -63,7 +63,7 @@ fn movie_scene(table: &Table) -> Value {
         )
         .unwrap();
     let scene = json!({
-        "name":"Bay","version":13,"canvas":[16,9],"order":1,"notes":"GM notes",
+        "name":"Bay","version":14,"canvas":[16,9],"order":1,"notes":"GM notes",
         "items":[{"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":map.meta.id,"annotations":scenes::MapAnnotations::default(),
             "rect":[0,0,1,1],"fit":"contain","view":{"zoom":2,"center":[0.25,0.5]}}],
         "tracks":[{"id":Uuid::new_v4().to_string(),"clipId":id,"cutId":cut_id,"name":"GM cue","kind":"video","lowerDuringCues":false,

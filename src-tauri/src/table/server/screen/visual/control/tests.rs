@@ -165,7 +165,7 @@ fn command(d: &Displays, targets: &[usize]) -> Command {
         let s = &d.slots[target-1];
         json!({"target":target,"revision":s.revision,"pairingRevision":s.approved_at,"seq":s.visual.seq,"plays":s.visual.active.iter().map(|a| a.seq).collect::<Vec<_>>()})
     }).collect::<Vec<_>>();
-    serde_json::from_value(json!({"epoch":"host","playbackRevision":2,"action":"triggerVisual","presentationId":"test",
+    serde_json::from_value(json!({"epoch":"host","playbackRevision":3,"action":"triggerVisual","presentationId":"test",
         "requestId":Uuid::new_v4().to_string(),"cueId":title().id,"acceptByMs":playback::clock()+3000,"visualTargets":audience
     })).unwrap()
 }

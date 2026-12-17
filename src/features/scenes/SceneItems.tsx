@@ -21,6 +21,8 @@ import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
 import type { layerNames } from "./layer-names";
 import { SceneIssues } from "./SceneIssues";
+import { CountdownControls } from "./CountdownControls";
+import { CounterControls } from "./CounterControls";
 import { useContext } from "react";
 import { SceneChecks } from "./scene-checks";
 import { MapVisibility } from "./MapVisibility";
@@ -30,6 +32,9 @@ import {
   describe,
   labels,
   moveLayer,
+  removeLayer,
+  isWidget,
+  layerNeighbour,
   placeholderAction,
   transform,
   type Rect,
@@ -324,7 +329,7 @@ export function Inspector({
         update={update}
         replace={replace}
         remove={(layer) => {
-          arrange(items.filter((i) => i !== layer));
+          arrange(removeLayer(items, layer));
           if (layer === item) select();
         }}
       />
@@ -353,18 +358,18 @@ export function Inspector({
               trigger={<MoreHorizontal size={17} aria-hidden />}
             >
               <MenuItem
-                disabled={item.locked || index === items.length - 1}
+                disabled={layerNeighbour(items, index, 1) < 0}
                 onClick={() => arrange(moveLayer(items, index, 1))}
               >
                 <ArrowUp size={14} aria-hidden /> Bring forward
               </MenuItem>
               <MenuItem
-                disabled={item.locked || !index}
+                disabled={layerNeighbour(items, index, -1) < 0}
                 onClick={() => arrange(moveLayer(items, index, -1))}
               >
                 <ArrowDown size={14} aria-hidden /> Send backward
               </MenuItem>
-              {item.kind === "text" && (
+              {(item.kind === "text" || isWidget(item.kind)) && (
                 <MenuItem disabled={item.locked} onClick={() => replace(item)}>
                   <Replace size={14} aria-hidden /> Swap item
                 </MenuItem>
@@ -373,7 +378,7 @@ export function Inspector({
                 className="text-red-300"
                 disabled={item.locked}
                 onClick={() => {
-                  arrange(items.filter((i) => i !== item));
+                  arrange(removeLayer(items, item));
                   select();
                 }}
               >
@@ -395,7 +400,20 @@ export function Inspector({
                     : " · Share with everyone first")}
               </p>
             )}
-            {item.kind === "text" ? (
+            {item.kind === "countdown" ? (
+              <CountdownControls
+                item={item}
+                change={change}
+                endBurst={endBurst}
+              />
+            ) : isWidget(item.kind) ? (
+              <CounterControls
+                item={item}
+                change={change}
+                endBurst={endBurst}
+                live={live && !item.hidden}
+              />
+            ) : item.kind === "text" ? (
               <Caption
                 key={"caption-" + item.id}
                 live={live}
@@ -416,6 +434,26 @@ export function Inspector({
                     ? "Relink"
                     : "Choose " + labels[item.kind].toLowerCase())}
               </button>
+            )}
+            {item.kind === "initiative" && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!!item.compact}
+                  onChange={(e) => change({ compact: e.target.checked })}
+                />
+                Compact · current and next public turn
+              </label>
+            )}
+            {item.kind !== "map" && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!!item.frameLocked}
+                  onChange={(e) => change({ frameLocked: e.target.checked })}
+                />
+                Lock frame · keep content editable
+              </label>
             )}
             {!interacting && (
               <fieldset

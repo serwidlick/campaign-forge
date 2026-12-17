@@ -1,5 +1,9 @@
 import {
   Eye,
+  CalendarDays,
+  Timer,
+  ChartNoAxesColumn,
+  Dices,
   FileText,
   Film,
   Image,
@@ -38,6 +42,10 @@ const icons: Record<Kind | "video", LucideIcon> = {
   battle: Swords,
   text: Type,
   video: Film,
+  progress: ChartNoAxesColumn,
+  date: CalendarDays,
+  countdown: Timer,
+  dice: Dices,
 };
 
 export function LayerIcon({ kind }: { kind: Kind | "video" }) {
@@ -90,16 +98,21 @@ export function SceneLayers({
   // The stack reads front to back. Video layers always sit behind the
   // foreground, and cannot join a foreground selection.
   const checks = useContext(SceneChecks);
-  const layers: Layer[] = [...items].reverse().map((item) => {
-    const { label, warning } = describe(item, sources);
-    return {
-      ...item,
-      label,
-      warning:
-        warning || checks.issues.find((i) => i.itemId === item.id)?.message,
-      change: (key) => update({ ...item, [key]: !item[key] }),
-    };
-  });
+  const layers: Layer[] = [...items]
+    .reverse()
+    .sort(
+      (a, b) => Number(b.kind === "countdown") - Number(a.kind === "countdown"),
+    )
+    .map((item) => {
+      const { label, warning } = describe(item, sources);
+      return {
+        ...item,
+        label,
+        warning:
+          warning || checks.issues.find((i) => i.itemId === item.id)?.message,
+        change: (key) => update({ ...item, [key]: !item[key] }),
+      };
+    });
   for (let i = videos.length - 1; i >= 0; i--) {
     const track = videos[i]!;
     layers.push({

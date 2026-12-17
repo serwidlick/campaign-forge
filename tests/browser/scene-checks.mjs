@@ -85,21 +85,19 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
       )?.textContent === "Auto · Left",
   );
   await page.getByLabel("Border", { exact: true }).selectOption("gold");
-  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button("Reset style").click();
   assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   // Hidden frames have no fitted text measurement. A border or placement
   // must never silently turn Auto · Left into a fixed centre alignment.
   const layers = page.getByRole("group", { name: "Scene layers" });
   await button(/^Hide North/, layers).click();
-  await page
-    .getByText(/Choose a text alignment to style this hidden frame/)
-    .waitFor();
-  assert.ok(await page.getByLabel("Border", { exact: true }).isDisabled());
-  assert.ok(await page.getByLabel("Text placement").isDisabled());
+  await page.getByLabel("Border", { exact: true }).selectOption("gold");
+  await page.getByLabel("Text placement").selectOption("top");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button(/^Reveal North/, layers).click();
   await page.getByLabel("Border", { exact: true }).selectOption("white");
-  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button("Save scene").click();
   await page.waitForFunction(
     () => window.lastSavedScene?.items[0].style?.border === "white",
@@ -110,9 +108,46 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   const style = page.getByLabel("Text alignment");
   if (!(await style.isVisible()))
     await page.getByText("Frame style", { exact: true }).click();
-  assert.equal(await style.inputValue(), "left");
+  assert.equal(await style.inputValue(), "auto");
+  assert.equal(await page.getByLabel("Text placement").inputValue(), "top");
   await text.fill("Short");
+  await style
+    .locator("option:checked")
+    .filter({ hasText: "Auto · Centre" })
+    .waitFor({ state: "attached" });
+  await style.selectOption("left");
   assert.equal(await style.inputValue(), "left");
+  await style.selectOption("auto");
+  assert.equal(await style.inputValue(), "auto");
+  // Auto on a caption has no matching select option on a clock.
+  await button("Layer options").click();
+  await page.getByRole("menuitem", { name: "Swap item" }).click();
+  const swap = page.getByRole("dialog", { name: "Swap item" });
+  await button("Countdown", swap).click();
+  await button("Add", swap).click();
+  await swap.waitFor({ state: "hidden" });
+  if (!(await style.isVisible()))
+    await page.getByText("Frame style", { exact: true }).click();
+  assert.equal(await style.inputValue(), "center");
+  assert.equal(
+    await canvas
+      .getByText("01:00")
+      .evaluate((el) => getComputedStyle(el).justifyContent),
+    "center",
+  );
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.items[0]?.kind === "countdown",
+  );
+  assert.deepEqual(
+    await page.evaluate(() => window.lastSavedScene.items[0].style),
+    {
+      border: "white",
+      placement: "top",
+      align: "center",
+    },
+  );
+
   // Position changes keep the fitted size. They should reach the host
   // during the drag even when no new layer check can finish.
   await open(1400, "drag");
@@ -145,6 +180,33 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   } finally {
     await page.mouse.up();
   }
+  // A newer saved file can paint the same video with different track data.
+  // Re-entering live must keep the host's exact tracks on the next layer edit.
+  await open(1400, "mix&monitorVideo&items");
+  const live = await page.evaluate(async () => {
+    const scene = structuredClone(window.mixedScene);
+    scene.tracks[0].video.border = "none";
+    await window.project({ action: "save", scene });
+    window.dispatchEvent(new Event("focus"));
+    return window.mixedScene;
+  });
+  await button("Reload").waitFor();
+  await button("Edit live").click();
+  await button("Discard", page.getByRole("dialog")).click();
+  await button("Stop live").waitFor();
+  await page
+    .getByLabel("Scene inspector")
+    .getByText("Hide", { exact: true })
+    .click();
+  await page.waitForFunction(() =>
+    window.actions.some((c) => c.action === "updateLive"),
+  );
+  const edited = await page.evaluate(
+    () => window.actions.find((c) => c.action === "updateLive").scene,
+  );
+  assert.equal(edited.revision, live.revision);
+  assert.deepEqual(edited.tracks, live.tracks);
+
   // A mixed group can show a paged clue even when a TV lacks image output.
   await open(1400);
   await page.evaluate(() => window.setScreenSizes([[1280, 720], null]));

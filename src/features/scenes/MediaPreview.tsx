@@ -4,7 +4,10 @@ import { Button } from "@/components/Button";
 import { canManageMedia, sceneCutUrl } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
-import { trackCut } from "./media-model";
+import { videoFraming } from "../../../src-tauri/web/video-layout.js";
+import { frameSize } from "./editor-layers";
+import { FrameBorder } from "./FrameAppearance";
+import { backgroundFrame, trackCut } from "./media-model";
 import {
   layout,
   visibleVideos,
@@ -74,7 +77,7 @@ export function VideoPoster({
       disablePictureInPicture
       preload="metadata"
       className="pointer-events-none absolute inset-0 size-full"
-      style={{ objectFit: video?.fit }}
+      style={video ? videoFraming(video) : undefined}
       src={src}
     />
   );
@@ -89,6 +92,10 @@ export function MediaPreview({ scene, library }: Props) {
       style={layout(track.video.rect)}
     >
       <VideoPoster track={track} library={library} />
+      <FrameBorder
+        style={backgroundFrame(track, track.video).style}
+        {...frameSize(scene.canvas, track.video.rect)}
+      />
     </div>
   ));
 }

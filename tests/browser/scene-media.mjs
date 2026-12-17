@@ -1182,7 +1182,7 @@ async function checkAudioWorkspace({ page, button }) {
   await save.click();
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 1);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 13);
+  assert.equal(saved.version, 14);
   assert.equal(saved.items[0].text, "Road at dusk");
   assert.equal(saved.notes, "Keep the tide secret");
   assert.equal(saved.tracks[0].clipId, "river");

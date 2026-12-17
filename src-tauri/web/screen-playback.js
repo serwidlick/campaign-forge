@@ -1,6 +1,7 @@
 import { fragmentQueue, openStream } from "./screen-media-stream.js";
 import { fadeGain, gapSchedule } from "./playback-gain.js";
 import { videoProfiles } from "./video-profiles.js";
+import { videoFraming } from "./video-layout.js";
 
 // Receiver tracks are immutable for the lifetime of a manifest.
 const gapSchedules = new WeakMap();
@@ -188,6 +189,19 @@ function createChannel(window, program, track, load, context, fail, openLocal) {
         fail,
       );
   const { player } = stream;
+  const border = track.video?.border;
+  const frame =
+    border === "gold" || border === "white"
+      ? window.document.createElement("span")
+      : undefined;
+  if (frame)
+    Object.assign(frame.style, {
+      position: "absolute",
+      pointerEvents: "none",
+      boxShadow:
+        "inset 0 0 0 var(--video-border) " +
+        (border === "gold" ? "#e8b75d" : "#f9f9f9"),
+    });
   let mixer;
   try {
     if (!video) mixer = output(player, context);
@@ -226,6 +240,7 @@ function createChannel(window, program, track, load, context, fail, openLocal) {
   return {
     player,
     video,
+    frame,
     freeze() {
       closed = true;
       stream.freeze();
@@ -259,6 +274,7 @@ function createChannel(window, program, track, load, context, fail, openLocal) {
       previousStart = start;
       if (!pastAudio || !checked) stream.seek(at, track);
       if (track.video) player.hidden = !!cursor.hidden;
+      if (frame) frame.hidden = !!cursor.hidden;
       if (blocked) return "blocked";
       // A new seek can cancel the fragment needed by a previous one. In
       // that case the decoder will never finish the old seek on its own.
@@ -451,6 +467,11 @@ export function createPlayback(window, post, observer) {
   function positionVideo() {
     if (!visible || !canvas) return;
     const { width, height, left, top } = fitViewport(window, ...canvas);
+    const scale = Math.max(
+      Math.max(width, height) / 1920,
+      Math.min(width, height) / 1080,
+    );
+    film.style.setProperty?.("--video-border", Math.max(1, 5 * scale) + "px");
     Object.assign(film.style, {
       width: width + "px",
       height: height + "px",
@@ -463,20 +484,22 @@ export function createPlayback(window, post, observer) {
     const players = [];
     for (const track of deck.program.tracks) {
       if (track.kind !== "video") continue;
-      const player = deck.channels.get(track.id)?.player;
-      if (!player || !track.video) return hideVideo();
-      const {
-        rect: [x, y, w, h],
-        fit,
-      } = track.video;
-      Object.assign(player.style, {
+      const channel = deck.channels.get(track.id);
+      if (!channel?.player || !track.video) return hideVideo();
+      const { player, frame } = channel;
+      const [x, y, w, h] = track.video.rect;
+      const box = {
         left: x * 100 + "%",
         top: y * 100 + "%",
         width: w * 100 + "%",
         height: h * 100 + "%",
-        objectFit: fit,
-      });
+      };
+      Object.assign(player.style, box, videoFraming(track.video));
       players.push(player);
+      if (frame) {
+        Object.assign(frame.style, box);
+        players.push(frame);
+      }
     }
     if (!players.length) return hideVideo();
     // DOM order is back to front. A poll or overlay redraw must never
