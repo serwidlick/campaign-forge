@@ -615,8 +615,8 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      playbackRevision: params.has("oldEffects") ? 1 : 2,
-      sceneVersion: 13,
+      playbackRevision: params.has("oldEffects") ? 2 : 3,
+      sceneVersion: 14,
       sceneChecks: !params.has("oldChecks"),
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       ...(!input.layoutsOnly && {
@@ -672,6 +672,29 @@ window.project = async (input) => {
         message: "Use plain text without file paths or links in the scene.",
       }));
     const layouts = items.map((i) => {
+      if (i.kind === "progress")
+        return {
+          itemId: i.id,
+          displayText:
+            (i.text || "Progress") +
+            "\n" +
+            i.progress.value +
+            " / " +
+            i.progress.total,
+        };
+      if (i.kind === "date")
+        return { itemId: i.id, displayText: "7 Hammer 1492 DR" };
+      if (i.kind === "dice")
+        return {
+          itemId: i.id,
+          displayText: i.dice
+            ? i.dice.values.length +
+              "d" +
+              i.dice.sides +
+              "\n" +
+              i.dice.values.reduce((a, b) => a + b, 0)
+            : "Ready to roll",
+        };
       if (params.has("smallGrid") && i.kind === "battle") {
         const cellPx = 1.63 * (i.view?.zoom ?? 1);
         if (cellPx < 2)
@@ -735,6 +758,17 @@ window.project = async (input) => {
     const { status, turn } = window.encounterFile;
     const names = ["Mira", "Masked rider", "Tavi", "Scout"];
     const current = status === "running" ? [0, 1, null, 2, 3][turn] : null;
+    if (input.item.compact)
+      return {
+        board: {
+          names:
+            current === null
+              ? []
+              : [names[current], names[(current + 1) % names.length]],
+          current: current === null ? null : 0,
+          cellWidth: 7.72,
+        },
+      };
     return { board: { names, current, cellWidth: 7.72 } };
   }
   if (input.action === "layer" && input.item.kind === "handout")
@@ -1461,7 +1495,7 @@ if (params.has("watch")) {
     await loaded;
     const view = node.contentWindow;
     const stop = startScreen(view, async (action, body, signal) => {
-      if (action === "preflight") return Response.json({ playbackRevision: 2 });
+      if (action === "preflight") return Response.json({ playbackRevision: 3 });
       if (action === "pair")
         return Response.json({ target: 1, token: "local", phrase: "test" });
       if (action === "frame")

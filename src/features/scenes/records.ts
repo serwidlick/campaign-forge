@@ -2,20 +2,25 @@ import {
   itemId,
   newItem,
   newScene,
+  numberCountdowns,
+  videoTracks,
   type Scene,
   type SceneItem,
   type Rect,
   type FrameStyle,
 } from "./model";
 
+import { backgroundFrame, newTrack, type Take } from "./media-model";
+
 type Slot = {
   id: string;
-  kind: SceneItem["kind"];
+  kind: SceneItem["kind"] | "video";
   rect: Rect;
   fit: SceneItem["fit"];
   transparent: boolean;
   annotations: SceneItem["annotations"];
   style?: FrameStyle | null;
+  compact?: boolean;
 };
 
 export type Cue = {
@@ -37,7 +42,7 @@ export type RecordData =
     };
 export type SceneRecord<T extends RecordData = RecordData> = {
   id: string;
-  version: 1 | 2;
+  version: 1 | 3;
   revision?: string | null;
   name: string;
   archived?: boolean;
@@ -61,27 +66,37 @@ export function record<T extends RecordData>(
 ): SceneRecord<T> {
   return {
     id: "",
-    version: data.kind === "template" ? 2 : 1,
+    version: data.kind === "template" ? 3 : 1,
     name: name.trim(),
     data,
   };
 }
 
 export function templateFor(scene: Scene, name: string) {
+  function slot(
+    { rect, fit, transparent, annotations, style, compact }: SceneItem,
+    kind: Slot["kind"],
+  ): Slot {
+    return {
+      id: itemId(),
+      kind,
+      rect,
+      fit,
+      transparent,
+      annotations,
+      style,
+      ...(compact && { compact }),
+    };
+  }
   return record(name, {
     kind: "template",
     canvas: scene.canvas,
-    slots: scene.items.map(
-      ({ kind, rect, fit, transparent, annotations, style }) => ({
-        id: itemId(),
-        kind,
-        rect,
-        fit,
-        transparent,
-        annotations,
-        style,
-      }),
-    ),
+    slots: [
+      ...scene.items.map((item) => slot(item, item.kind)),
+      ...videoTracks(scene).map((t) =>
+        slot(backgroundFrame(t, t.video), "video"),
+      ),
+    ],
   });
 }
 
@@ -89,21 +104,45 @@ export function instantiate(
   template: RecordOf<"template">,
   name: string,
   order: number,
+  fills: ReadonlyMap<string, Take> = new Map(),
 ): Scene {
   const { slots, canvas } = template.data;
-  return {
-    ...newScene("blank", name, order),
-    canvas,
-    items: slots.map(
-      ({ kind, rect, fit, transparent, annotations, style }) => ({
+  const scene = newScene("blank", name, order);
+  scene.canvas = [...canvas];
+  for (const {
+    id,
+    kind,
+    rect,
+    fit,
+    transparent,
+    annotations,
+    style,
+    compact,
+  } of slots) {
+    if (kind === "video") {
+      const take = fills.get(id);
+      if (!take) continue;
+      const track = newTrack(take, "video", true);
+      track.video = {
+        ...track.video!,
+        rect: [...rect],
+        fit,
+        border: style?.border,
+      };
+      (scene.tracks ??= []).push(track);
+    } else {
+      scene.items.push({
         ...newItem(kind, undefined, [...rect]),
+        ...(compact && { compact }),
         fit,
         transparent,
         annotations,
         style,
-      }),
-    ),
-  };
+      });
+    }
+  }
+  scene.items = numberCountdowns(scene.items);
+  return scene;
 }
 
 export function toggleMember(collection: RecordOf<"collection">, id: string) {

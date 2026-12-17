@@ -190,7 +190,7 @@ test("starter groups are saved with unique stable IDs before the first recording
     openDraft(scene),
     addToGroup(scene, song, audioGroups[0].id),
   );
-  assert.equal(first.scene.version, 13);
+  assert.equal(first.scene.version, 14);
   assert.equal(first.scene.audioGroups, audioGroups);
   assert.deepEqual(first.scene.tracks, [
     { ...song, groupId: audioGroups[0].id },

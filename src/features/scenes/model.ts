@@ -23,12 +23,38 @@ import type {
 
 export type Rect = [number, number, number, number];
 export type Kind =
-  "map" | "portrait" | "image" | "handout" | "initiative" | "battle" | "text";
+  | "map"
+  | "portrait"
+  | "image"
+  | "handout"
+  | "initiative"
+  | "battle"
+  | "text"
+  | WidgetKind;
+
+export type WidgetKind = "progress" | "date" | "dice" | "countdown";
+export function isWidget(kind: Kind): kind is WidgetKind {
+  return (
+    kind === "progress" ||
+    kind === "date" ||
+    kind === "dice" ||
+    kind === "countdown"
+  );
+}
+export function hasSource(kind: Kind): kind is keyof Sources {
+  return kind !== "text" && !isWidget(kind);
+}
+function defaults(kind: Kind): Partial<SceneItem> {
+  if (kind === "countdown") return { durationSeconds: 60 };
+  if (kind === "progress")
+    return { progress: { value: 0, total: 6 }, text: "Progress" };
+  return {};
+}
 export type Template = "blank" | "full" | "side" | "split" | "introduction";
 
 export interface FrameStyle {
   border: "none" | "white" | "gold";
-  align: "left" | "center" | "right";
+  align: "left" | "center" | "right" | "auto";
   placement: "top" | "middle" | "bottom";
 }
 
@@ -44,6 +70,11 @@ export interface SceneItem {
   hidden: boolean;
   locked: boolean;
   frameLocked?: boolean;
+  compact?: boolean;
+  durationSeconds?: number;
+  countdownNumber?: number;
+  progress?: { value: number; total: number };
+  dice?: { sides: number; values: number[] };
   style?: FrameStyle | null;
   annotations: MapAnnotations;
 }
@@ -78,6 +109,9 @@ export interface Scene {
 
 export interface VideoSettings {
   rect: Rect;
+  frameLocked?: boolean;
+  border?: FrameStyle["border"];
+  crop?: { zoom: number; x: number; y: number } | null;
   fit: "contain" | "cover";
   hidden: boolean;
   locked: boolean;
@@ -160,7 +194,7 @@ export type Cut = {
   | { video: false; videoCodec?: never }
 );
 
-export const sceneVersion = 13;
+export const sceneVersion = 14;
 
 export function isCurrentLibrary(library: Library) {
   return (
@@ -191,10 +225,28 @@ export const labels: Record<Kind, string> = {
   initiative: "Turn order",
   battle: "Battle map",
   text: "Text",
+  countdown: "Countdown",
+  progress: "Progress tracker",
+  date: "World date",
+  dice: "Dice result",
 };
 export const maxItems = 16;
 export const maxTracks = 16;
 export const sourceType = "application/x-campaign-forge-scene-source";
+
+// Reserve hidden clocks too. Earlier drafts have no numbers, so assign
+// the first free number in stack order before changing that order.
+export function numberCountdowns(items: SceneItem[]) {
+  if (!items.some((i) => i.kind === "countdown" && !i.countdownNumber))
+    return items;
+  const used = new Set(items.map((i) => i.countdownNumber));
+  let number = 1;
+  return items.map((item) => {
+    if (item.kind !== "countdown" || item.countdownNumber) return item;
+    while (used.has(number)) number++;
+    return { ...item, countdownNumber: number++ };
+  });
+}
 
 export function newItem(
   kind: Kind,
@@ -202,6 +254,7 @@ export function newItem(
   rect: Rect = [0, 0, 1, 1],
 ): SceneItem {
   return {
+    ...defaults(kind),
     id: itemId(),
     kind,
     sourceId,
@@ -337,6 +390,18 @@ export function duplicate(scene: Scene, order: number): Scene {
   };
 }
 
+// Timers and turn boards use fixed alignment. Resolve inherited Auto to
+// their renderer's default, including scenes saved before the swap fix.
+export function styleForKind(
+  kind: Kind,
+  style: SceneItem["style"],
+): SceneItem["style"] {
+  if (style?.align !== "auto") return style;
+  if (kind === "countdown") return { ...style, align: "center" };
+  if (kind === "initiative") return { ...style, align: "left" };
+  return style;
+}
+
 export function swap(
   item: SceneItem,
   kind: Kind,
@@ -345,7 +410,15 @@ export function swap(
   if (item.locked) return item;
   return {
     ...item,
-    ...(kind !== "map" && item.frameLocked && { frameLocked: false }),
+    ...(item.kind === "initiative" &&
+      kind !== "initiative" && { compact: undefined }),
+    ...(item.kind === "countdown" && {
+      durationSeconds: undefined,
+      ...(kind !== "countdown" && { countdownNumber: undefined }),
+    }),
+    ...(item.style && { style: styleForKind(kind, item.style) }),
+    ...(item.kind === "progress" && { progress: undefined }),
+    ...(item.kind === "dice" && { dice: undefined }),
     kind,
     sourceId,
     fit: "contain",
@@ -355,6 +428,7 @@ export function swap(
         ? item.annotations
         : mapAnnotations(kind === "map"),
     text: null,
+    ...defaults(kind),
   };
 }
 
@@ -448,12 +522,31 @@ export function zoomMap(
   );
 }
 
-export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {
+export function layerNeighbour(
+  items: SceneItem[],
+  index: number,
+  step: 1 | -1,
+) {
   const item = items[index];
-  if (!item || item.locked || !items[index + step]) return items;
-  const next = [...items];
-  next.splice(index, 1);
-  next.splice(index + step, 0, item);
+  if (!item || item.locked) return -1;
+  for (let i = index + step; i >= 0 && i < items.length; i += step)
+    if ((items[i]!.kind === "countdown") === (item.kind === "countdown"))
+      return i;
+  return -1;
+}
+
+export function removeLayer(items: SceneItem[], layer: SceneItem) {
+  return numberCountdowns(items).filter((item) => item.id !== layer.id);
+}
+
+export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {
+  const target = layerNeighbour(items, index, step);
+  if (target === -1) return items;
+  const numbered =
+    items[index]!.kind === "countdown" ? numberCountdowns(items) : items;
+  const next = [...numbered];
+  next[index] = numbered[target]!;
+  next[target] = numbered[index]!;
   return next;
 }
 
@@ -477,7 +570,10 @@ export interface Source {
   aspect?: number;
 }
 
-export type Sources = Record<Exclude<Kind, "text">, readonly Source[]>;
+export type Sources = Record<
+  Exclude<Kind, "text" | WidgetKind>,
+  readonly Source[]
+>;
 
 export function searchByName<T extends { name: string }>(
   entries: readonly T[],
@@ -623,6 +719,15 @@ export function pageEligibility(
 
 export function describe(item: SceneItem, sources: Sources) {
   const { kind, sourceId } = item;
+  if (isWidget(kind))
+    return {
+      label:
+        kind === "progress"
+          ? item.text?.trim() || labels.progress
+          : labels[kind],
+      warning: null,
+      source: undefined,
+    };
   if (kind === "text") {
     const text = item.text?.trim();
     return {
@@ -643,6 +748,7 @@ export function describe(item: SceneItem, sources: Sources) {
 }
 
 export function placeholderAction(item: SceneItem) {
+  if (isWidget(item.kind)) return null;
   if (item.kind === "text") return item.text?.trim() ? null : "Add caption";
   return !item.sourceId ? "Choose " + labels[item.kind].toLowerCase() : null;
 }
@@ -708,8 +814,17 @@ function sameLayer(a: SceneItem, b: SceneItem) {
   return (
     a === b ||
     (a.kind === b.kind &&
+      (a.kind !== "countdown" || a.id === b.id) &&
       a.rect.every((value, i) => value === b.rect[i]) &&
       a.fit === b.fit &&
+      !!a.compact === !!b.compact &&
+      a.durationSeconds === b.durationSeconds &&
+      a.countdownNumber === b.countdownNumber &&
+      a.progress?.value === b.progress?.value &&
+      a.progress?.total === b.progress?.total &&
+      a.dice?.sides === b.dice?.sides &&
+      a.dice?.values.length === b.dice?.values.length &&
+      (!a.dice || a.dice.values.every((v, i) => v === b.dice?.values[i])) &&
       a.transparent === b.transparent &&
       a.style?.border === b.style?.border &&
       a.style?.placement === b.style?.placement &&
@@ -768,6 +883,10 @@ function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
       a.rect.every((value, i) => value === b.rect[i]) &&
       a.fit === b.fit &&
       a.hidden === b.hidden &&
+      (a.border ?? "none") === (b.border ?? "none") &&
+      a.crop?.zoom === b.crop?.zoom &&
+      a.crop?.x === b.crop?.x &&
+      a.crop?.y === b.crop?.y &&
       a.posterMs === b.posterMs)
   );
 }
@@ -833,7 +952,11 @@ export function sameMix(a: Scene, b: Scene) {
           !!t.continueOnShow === !!s.continueOnShow &&
           t.lowerDuringCues === s.lowerDuringCues &&
           sameVideo(t.video ?? null, s.video ?? null) &&
+          // The host compares track fields exactly when resuming a live edit.
+          // Absent and "none" paint alike but are different saved tracks.
+          t.video?.border === s.video?.border &&
           t.video?.locked === s.video?.locked &&
+          !!t.video?.frameLocked === !!s.video?.frameLocked &&
           t.video?.rate === s.video?.rate &&
           t.video?.audio === s.video?.audio &&
           t.video?.end === s.video?.end)

@@ -49,6 +49,7 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         )
         // Recipe mist and standalone weather use one copy of the same painter.
         .replace("import { mistTexture } from \"./screen-weather.js\";", "")
+        .replace("import { videoPressure } from \"./screen-shaders.js\";", "")
         .replace(
             "import { warmWeather, weatherDrawings } from \"./screen-weather.js\";",
             include_str!("../../../../web/screen-weather.js"),
@@ -72,6 +73,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         .replace(
             "import { fadeGain, gapSchedule } from \"./playback-gain.js\";",
             include_str!("../../../../web/playback-gain.js"),
+        )
+        .replace(
+            "import { videoFraming } from \"./video-layout.js\";",
+            include_str!("../../../../web/video-layout.js"),
         )
         .replace(
             "import { videoProfiles } from \"./video-profiles.js\";",
@@ -245,6 +250,7 @@ pub(super) struct Poll {
     #[serde(default)]
     pub(super) fades: bool,
     pub(super) pointer_seq: Option<u64>,
+    pub(super) countdown_seq: Option<u64>,
     pub(super) failed: Option<u64>,
     pub(super) ack: Option<u64>,
     pub(super) pages: u32,
@@ -272,6 +278,7 @@ impl Session {
     ) -> Result<Duration, String> {
         // A command between polls has already sent its change notification.
         if !self.acknowledge(token, req, now)?
+            || self.countdowns.changed(req)
             || self.visual_changed(req)
             || self
                 .playback
@@ -315,6 +322,11 @@ impl Session {
         self.observe_sound(req);
         self.observe_visual(req);
         self.can_scale = req.motion && req.inline_frame;
+        self.countdowns.supported = req.countdown_seq.is_some();
+        if !self.countdowns.supported && !self.countdowns.clocks.is_empty() {
+            self.fail();
+            return Ok(false);
+        }
         self.fades = req.fades;
         self.table_marks = req.table_marks && req.pointer_seq.is_some();
         if !self.table_marks {
@@ -718,6 +730,9 @@ async fn poll<R: tauri::Runtime>(
         && let Some(overlay) = s
             .screen
             .with_tv(&token, |screen, now| {
+                if screen.countdowns.changed(&req) {
+                    return Ok(None);
+                }
                 if let Some(visual) = screen.visual_reply(&token, &req, now) {
                     return Ok(Some(visual));
                 }

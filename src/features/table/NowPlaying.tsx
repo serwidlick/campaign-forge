@@ -23,6 +23,7 @@ import {
 } from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
+import { LiveCountdowns } from "./LiveCountdowns";
 import { screenNames } from "./now-playing-screens";
 import { usePlayOrder } from "./use-play-order";
 import {
@@ -342,6 +343,18 @@ export function NowPlayingDialog({
                     viewing.
                   </p>
                 )}
+                {viewed?.countdowns?.length && viewed.presentationId ? (
+                  <LiveCountdowns
+                    key={viewed.presentationId}
+                    controller={controller}
+                    epoch={status.epoch}
+                    screens={playback.screens.filter(
+                      (s) => s.presentationId === viewed.presentationId,
+                    )}
+                    disabled={controls.disabled}
+                    setError={playback.setError}
+                  />
+                ) : null}
                 {playing ? (
                   <SceneMix live={live} compact={expanded} />
                 ) : (

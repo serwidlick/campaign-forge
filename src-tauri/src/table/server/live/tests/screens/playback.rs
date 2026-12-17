@@ -13,7 +13,7 @@ mod visuals;
 fn save_mix(state: &AppState, id: &str, cut: &str) -> Value {
     let group = Uuid::new_v4().to_string();
     let scene = json!({
-        "id":"","name":"Inn","version":13,"canvas":[16,9],"order":1,"notes":"GM notes",
+        "id":"","name":"Inn","version":14,"canvas":[16,9],"order":1,"notes":"GM notes",
         "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}],
         "audioGroups":[{"id":group,"name":"Music","mode":"together"}],
         "tracks":[{"id":Uuid::new_v4().to_string(),"groupId":group,"clipId":id,"cutId":cut,"name":"GM cue","kind":"music","lowerDuringCues":true,
@@ -114,7 +114,7 @@ async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
     let state = table.app.state::<AppState>();
     let track = video_track(&clips::test_video_clip(&state, [255, 0, 0]), 0., 1.);
     let scene = json!({
-        "name":"Vista","version":13,"canvas":[16,9],"order":1,
+        "name":"Vista","version":14,"canvas":[16,9],"order":1,
         "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}],
         "tracks":[track]
     });
@@ -145,7 +145,7 @@ async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
         .unwrap();
         assert!(snapshot.get("liveFrame").is_none());
         let read = |asset: Value| {
-            let mut input = json!({"playbackRevision":2,"epoch":snapshot["epoch"],"target":1,
+            let mut input = json!({"playbackRevision":3,"epoch":snapshot["epoch"],"target":1,
                 "pairingRevision":snapshot["pairingRevision"],"revision":sent["revision"]});
             input
                 .as_object_mut()
@@ -174,7 +174,7 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
     let state = table.app.state::<AppState>();
     let track = video_track(&clips::test_video_clip(&state, [52, 26, 243]), 0., 1.);
     let scene = json!({
-        "name":"Vista","version":13,"canvas":[16,9],"order":1,
+        "name":"Vista","version":14,"canvas":[16,9],"order":1,
         "items":[], "tracks":[track]
     });
     let tv = connect(&table, 1).await;
@@ -321,11 +321,14 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     let first = clips::test_video_clip(&state, [255, 0, 0]);
     let second = clips::test_video_clip(&state, [0, 0, 255]);
     let left = video_track(&first, 0., 0.5);
-    let right = video_track(&second, 0.5, 2.);
+    let mut right = video_track(&second, 0.5, 2.);
+    right["video"]["border"] = json!("white");
+    right["video"]["frameLocked"] = json!(true);
+    right["video"]["crop"] = json!({"x": 0., "y": 1., "zoom": 2.});
     let left_id = left["id"].as_str().unwrap();
     let right_id = right["id"].as_str().unwrap();
     let scene = json!({
-        "name":"Two films","version":13,"canvas":[16,9],"order":1,"items":[],
+        "name":"Two films","version":14,"canvas":[16,9],"order":1,"items":[],
         "tracks":[left, right]
     });
     let tv = connect(&table, 1).await;
@@ -367,6 +370,9 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert_eq!(tracks[0]["rate"], 0.5);
     assert_eq!(tracks[1]["id"], right_id);
     assert_eq!(tracks[1]["video"]["rect"], json!([0.5, 0., 0.5, 1.]));
+    assert_eq!(tracks[1]["video"]["border"], "white");
+    assert_eq!(tracks[1]["video"]["crop"], right["video"]["crop"]);
+    assert!(tracks[1]["video"].get("frameLocked").is_none());
     assert_eq!(tracks[2]["id"], format!("{right_id}-audio"));
     assert_eq!(tracks[2]["rate"], 2.);
     let wire = proposal.to_string();
@@ -450,7 +456,7 @@ async fn gm_monitor_follows_a_manual_video_trigger_and_seek_without_a_speaker() 
     track["manual"] = json!(true);
     track["video"]["audio"] = json!(false);
     let scene = json!({
-        "name":"Reveal","version":13,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
+        "name":"Reveal","version":14,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
     });
     let tv = connect(&table, 1).await;
     let mut current = begin(&table, &tv, &scene, 1).await;

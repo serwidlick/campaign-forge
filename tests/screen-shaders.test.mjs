@@ -224,6 +224,48 @@ test("limited WebGL retains every weather pass, with fewer pixels and a bounded 
   }
 });
 
+test("weather responds to decoder pressure without redrawing twice or resetting the clock", () => {
+  const tv = display();
+  let now = 0;
+  const video = {
+    getVideoPlaybackQuality: () => ({
+      totalVideoFrames: Math.floor(now / 33),
+      droppedVideoFrames: now < 500 ? 0 : 7,
+    }),
+  };
+  const film = { querySelectorAll: () => [video] };
+  tv.document.getElementById = (id) => (id === "film" ? film : undefined);
+  tv.document.defaultView.performance = { now: () => now };
+  const stop = renderVisualCue(tv.container, cue, false);
+  tv.frame(now);
+  const canvas = tv.canvases[0];
+  const width = canvas.width;
+  assert.equal(width, 1280, "playing video alone keeps full resolution");
+  for (now = 20; now < 500; now += 20) tv.frame(now);
+  const before = tv.counts.length;
+  assert.equal(before, 25 * 4, "healthy GPU keeps drawing every frame");
+  tv.frame(now);
+  assert.ok(canvas.width < width);
+  assert.equal(
+    tv.counts.length,
+    before + 4,
+    "one draw including all four passes",
+  );
+  assert.equal(tv.times.at(-1), 0.5);
+  for (now = 520; now <= 560; now += 20) tv.frame(now);
+  assert.equal(tv.counts.length, before + 4);
+  tv.frame(580);
+  assert.equal(tv.times.at(-1), 0.58);
+  video.paused = true;
+  now = 1000;
+  tv.frame(now);
+  assert.equal(canvas.width, 1280);
+  assert.equal(tv.times.at(-1), 1);
+  assert.equal(tv.canvases.length, 1);
+  stop();
+  assert.equal(tv.frames.size, 0);
+});
+
 test("missing or restricted renderer details preserve full resolution on a working display", () => {
   for (const options of [
     {},

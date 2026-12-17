@@ -12,6 +12,7 @@ import {
   type Kind,
   type SceneItem,
   type Source,
+  type Sources,
 } from "./model";
 
 export type Annotations = {
@@ -56,7 +57,7 @@ export type TurnBoard = {
 type Page = { text: string; wholeBody: boolean } | { board: TurnBoard };
 export type Layer =
   Page | (Omit<Picture, "data" | "mime"> & { src: string }) | { error: string };
-export type KindWithSource = Exclude<Kind, "text">;
+export type KindWithSource = keyof Sources;
 
 interface Request {
   campaignId: string;
@@ -65,6 +66,7 @@ interface Request {
   revision?: string;
   links?: string[];
   annotations?: MapAnnotations;
+  compact?: boolean;
 }
 
 // Geometry and annotations are applied locally. A shared map used twice in
@@ -73,11 +75,13 @@ export function layerKey(
   campaignId: string,
   kind: KindWithSource,
   source: Source,
+  compact?: boolean,
 ) {
   return JSON.stringify({
     campaignId,
     kind,
     sourceId: source.id,
+    compact: compact || undefined,
     revision: source.revision,
     links: source.links,
   });
@@ -88,8 +92,10 @@ async function project({
   kind,
   sourceId,
   annotations,
+  compact,
 }: Request): Promise<Layer> {
   const item = newItem(kind, sourceId);
+  if (compact) item.compact = true;
   if (annotations !== undefined) item.annotations = annotations;
   const layer = await sceneCommand<Picture | Page>({
     action: "layer",
@@ -101,7 +107,8 @@ async function project({
     if (
       !board ||
       !Array.isArray(board.names) ||
-      !board.names.length ||
+      (!compact && !board.names.length) ||
+      (compact && board.names.length > 2) ||
       board.names.length > 24 ||
       !board.names.every((name) => typeof name === "string" && name.trim()) ||
       !Number.isFinite(board.cellWidth) ||
@@ -307,13 +314,14 @@ export function useLayer(
   kind: KindWithSource,
   source: Source | undefined,
   setting: MapAnnotations = mapAnnotations(true),
+  compact?: boolean,
 ) {
   const key = useMemo(
     () =>
       campaignId && source?.available
-        ? layerKey(campaignId, kind, source)
+        ? layerKey(campaignId, kind, source, compact)
         : undefined,
-    [campaignId, kind, source],
+    [campaignId, kind, source, compact],
   );
   const base = useProjection(reader, key);
   const subset = useMemo(

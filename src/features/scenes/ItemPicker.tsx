@@ -1,7 +1,16 @@
-import { ArrowRight, Film, ImagePlus, Lock, Radio, Search } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowRight,
+  FileImage,
+  Film,
+  ImagePlus,
+  Lock,
+  Radio,
+  Search,
+} from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 
 import { Button } from "@/components/Button";
+
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useLayer, type createLayerReader } from "./editor-layers";
 import { SceneDialog } from "./SceneDialog";
@@ -9,6 +18,7 @@ import { SourceReadiness } from "./EncounterReadiness";
 import { LayerIcon } from "./SceneLayers";
 import {
   labels,
+  isWidget,
   maxItems,
   placeholderAction,
   searchByName,
@@ -19,6 +29,10 @@ import {
 } from "./model";
 import { emptySlot } from "./placement";
 import { choice, field, title } from "./scene-style";
+
+const PdfPagePicker = lazy(async () => ({
+  default: (await import("./PdfPagePicker")).PdfPagePicker,
+}));
 
 const sourceInfo = {
   map: {
@@ -75,7 +89,9 @@ export function ItemPicker({
   video,
   videoReason,
   full,
+  pdf,
 }: {
+  pdf?: { campaignId: string; refresh: () => Promise<void> };
   problem?: string;
   live?: boolean;
   item?: SceneItem;
@@ -91,7 +107,7 @@ export function ItemPicker({
   sceneChecks?: boolean;
   full?: boolean;
 }) {
-  const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
+  const [kind, setKind] = useState<Kind | "pdf">(item?.kind ?? "map");
   const [caption, setCaption] = useState("");
   const pickerTitle = item
     ? (placeholderAction(item) ?? "Swap item")
@@ -119,7 +135,7 @@ export function ItemPicker({
           <div
             role="group"
             aria-label="Item type"
-            className="grid grid-cols-3 gap-1 sm:flex sm:w-28 sm:shrink-0 sm:flex-col"
+            className="grid grid-cols-3 gap-1 sm:flex sm:w-36 sm:shrink-0 sm:flex-col"
           >
             {!videoOnly &&
               (Object.keys(labels) as Kind[]).map((type) => {
@@ -138,6 +154,16 @@ export function ItemPicker({
                   </button>
                 );
               })}
+            {!videoOnly && (
+              <button
+                type="button"
+                className={choice + " min-h-9 sm:justify-start"}
+                aria-pressed={kind === "pdf"}
+                onClick={() => setKind("pdf")}
+              >
+                <FileImage size={15} /> PDF page
+              </button>
+            )}
             {!video && !item && videoReason && (
               <p className="col-span-full px-1.5 pt-1 text-[11px] leading-4 text-ink-400">
                 {videoReason}
@@ -166,7 +192,39 @@ export function ItemPicker({
           </p>
         ) : (
           <div className="flex min-h-72 min-w-0 flex-1 flex-col gap-2">
-            {kind === "text" ? (
+            {kind === "pdf" ? (
+              pdf && !live ? (
+                <Suspense fallback={<p role="status">Opening PDF reader…</p>}>
+                  <PdfPagePicker {...pdf} onAdd={(id) => choose("image", id)} />
+                </Suspense>
+              ) : (
+                <p className="text-sm text-ink-300">
+                  Import a PDF page on the campaign computer outside Edit live.
+                </p>
+              )
+            ) : isWidget(kind) ? (
+              <div className="my-auto space-y-3 rounded-lg border border-ink-700 bg-ink-900 p-4">
+                <h3 className="flex items-center gap-2 font-medium text-ink-100">
+                  <LayerIcon kind={kind} />
+                  {labels[kind]}
+                </h3>
+                <p className="text-sm leading-6 text-ink-300">
+                  {
+                    {
+                      progress:
+                        "Set a public label and target. Advance or reset the counter from the inspector during play.",
+                      countdown:
+                        "Save a timer above the scene. Set its duration here, then start, pause or reset it in Now playing.",
+                      date: "Show today in your campaign calendar or count days to a shared event. Choose the event in the inspector.",
+                      dice: "Roll privately in the inspector. Only the dice and total you explicitly choose will appear in the scene.",
+                    }[kind]
+                  }
+                </p>
+                <Button onClick={() => choose(kind)}>
+                  {broadcasting ? "Add live" : "Add"}
+                </Button>
+              </div>
+            ) : kind === "text" ? (
               <>
                 <label className="flex flex-1 flex-col gap-2">
                   <span className={title}>New caption</span>

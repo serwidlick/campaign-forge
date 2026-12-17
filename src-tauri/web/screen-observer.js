@@ -193,6 +193,7 @@ export function observeDisplay(
     const { visual, pointer } = output;
     const host = time();
     const timestamp = performance.now();
+    display.countdowns.receive(output, host, timestamp);
     // Retain each optimistic ring's original node and expiry when the
     // authoritative sample arrives with a different transport sequence.
     const echoed = pointer?.pings?.at(-1) ?? pointer;

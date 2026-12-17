@@ -137,6 +137,40 @@ export async function checkAtmosphere(page) {
           !!root.querySelector("[data-effect] span span") &&
           pending.size === 0;
         playing();
+        // Force the same decoder loss on every machine. The real playback
+        // walkthrough measures drops but cannot require the GPU to stall.
+        let pressure;
+        if (layer?.shape === "flake") {
+          frame.style.cssText = "width:960px;height:540px;border:0";
+          root.style.cssText = "width:960px;height:540px;margin:0";
+          const film = view.document.createElement("div");
+          film.id = "film";
+          const video = view.document.createElement("video");
+          Object.defineProperty(video, "paused", { value: false });
+          let dropped = 0;
+          video.getVideoPlaybackQuality = () => ({
+            totalVideoFrames: Math.floor((now * 30) / 1000),
+            droppedVideoFrames: dropped,
+          });
+          film.append(video);
+          root.append(film);
+          const release = mount(false);
+          const canvas = root.querySelector("canvas");
+          advance(500);
+          const full = canvas.width;
+          dropped = 6;
+          advance(500);
+          const reduced = canvas.width;
+          for (let i = 0; i < 12; i++) advance(500);
+          pressure = {
+            full,
+            reduced,
+            restored: canvas.width,
+            sameCanvas: canvas === root.querySelector("canvas"),
+          };
+          release();
+          film.remove();
+        }
         const clean = !root.childElementCount && !pending.size;
         frame.remove();
         return {
@@ -150,6 +184,7 @@ export async function checkAtmosphere(page) {
           opacityRatio,
           tintDifference,
           recovered,
+          pressure,
           lowCoverage: low / ((strong.length / 4) * 255),
           highCoverage: high / ((strong.length / 4) * 255),
         };
@@ -188,6 +223,13 @@ export async function checkAtmosphere(page) {
       result.recovered,
       id + " should recover after losing a source texture",
     );
+    if (id === "snowfall") {
+      const { full, reduced, restored, sameCanvas } = result.pressure;
+      assert.ok(full > 960, "Expected full resolution at 960px, got " + full);
+      assert.ok(reduced > 0 && reduced < full, "drop load after frame loss");
+      assert.equal(restored, full);
+      assert.ok(sameCanvas, "recover without restarting the effect");
+    }
     assert.ok(result.clean, id + " should remove its canvas and animation");
   }
 }

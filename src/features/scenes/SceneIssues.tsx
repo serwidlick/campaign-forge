@@ -3,7 +3,7 @@ import { useContext } from "react";
 import { SceneChecks } from "./scene-checks";
 import { SceneScreens } from "./screen-context";
 import { useLayer, type createLayerReader } from "./editor-layers";
-import { describe, type SceneItem, type Sources } from "./model";
+import { describe, hasSource, type SceneItem, type Sources } from "./model";
 import { choice } from "./scene-style";
 import type { layerNames } from "./layer-names";
 
@@ -37,7 +37,7 @@ function LayerIssue({
   const { layer: page } = useLayer(
     reader,
     campaign,
-    item.kind === "text" ? "handout" : item.kind,
+    hasSource(item.kind) ? item.kind : "handout",
     readLayer ? source : undefined,
     item.annotations,
   );
@@ -108,7 +108,7 @@ function LayerIssue({
         )}
       {!item.locked ? (
         <div className="flex flex-wrap">
-          {item.kind !== "text" && (
+          {hasSource(item.kind) && (
             <button
               type="button"
               className={choice}

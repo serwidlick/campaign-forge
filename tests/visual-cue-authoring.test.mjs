@@ -31,13 +31,13 @@ test("cue groups stay in the current schema, keep separate IDs on duplicate and 
     name: "Single cues",
     mode: "individual",
   };
-  const flat = { ...original, version: 13, visualCues: [ring] };
+  const flat = { ...original, version: 14, visualCues: [ring] };
   const grouped = model.edit(model.openDraft(flat), {
     visualCueGroups: [landing, singles],
     visualCues: [{ ...ring, groupId: landing.id }],
   });
   const { scene } = grouped;
-  assert.equal(scene.version, 13);
+  assert.equal(scene.version, 14);
   assert.equal(model.undo(grouped).scene, flat);
   assert.equal(model.redo(model.undo(grouped)).scene, scene);
   assert.equal(model.sameLayout(scene, structuredClone(scene)), true);
@@ -57,12 +57,12 @@ test("cue groups stay in the current schema, keep separate IDs on duplicate and 
     );
   }
   const clear = { visualCueGroups: [], visualCues: [ring] };
-  assert.equal(model.edit(grouped, clear).scene.version, 13);
-  assert.equal(model.edit(model.openDraft(scene), clear).scene.version, 13);
+  assert.equal(model.edit(grouped, clear).scene.version, 14);
+  assert.equal(model.edit(model.openDraft(scene), clear).scene.version, 14);
   assert.equal(
     model.edit(model.openDraft(original), { visualCueGroups: [singles] }).scene
       .version,
-    13,
+    14,
   );
   const copy = model.duplicate(scene, 3);
   assert.notEqual(copy.visualCueGroups[0].id, landing.id);
@@ -81,7 +81,7 @@ test("changing an effect keeps its group, importing and saving an effect never c
   const cue = { ...ring, groupId: first.id };
   const scene = {
     ...original,
-    version: 13,
+    version: 14,
     visualCueGroups: [first, last],
     visualCues: [cue],
   };
@@ -110,16 +110,16 @@ test("changing an effect keeps its group, importing and saving an effect never c
 
 test("recipe edits keep the current version and independent layers across undo and copies", () => {
   const ash = presets.changePreset(ring, "atmosphere");
-  const savedScene = { ...original, version: 13 };
+  const savedScene = { ...original, version: 14 };
   const added = model.edit(model.openDraft(savedScene), { visualCues: [ash] });
-  assert.equal(added.scene.version, 13);
+  assert.equal(added.scene.version, 14);
   const changed = model.edit(added, { notes: "notes" });
   const replay = model.redo(model.undo(changed));
-  assert.equal(model.edit(replay, { visualCues: [] }).scene.version, 13);
+  assert.equal(model.edit(replay, { visualCues: [] }).scene.version, 14);
   const waves = presets.changePreset(ash, "waves");
-  assert.equal(model.edit(replay, { visualCues: [waves] }).scene.version, 13);
+  assert.equal(model.edit(replay, { visualCues: [waves] }).scene.version, 14);
   const saved = model.openDraft(structuredClone(added.scene));
-  assert.equal(model.edit(saved, { visualCues: [] }).scene.version, 13);
+  assert.equal(model.edit(saved, { visualCues: [] }).scene.version, 14);
   const forest = {
     ...ash,
     recipe: {
@@ -131,8 +131,8 @@ test("recipe edits keep the current version and independent layers across undo a
     },
   };
   const layered = model.edit(saved, { visualCues: [forest] });
-  assert.equal(layered.scene.version, 13);
-  assert.equal(model.edit(layered, { visualCues: [ash] }).scene.version, 13);
+  assert.equal(layered.scene.version, 14);
+  assert.equal(model.edit(layered, { visualCues: [ash] }).scene.version, 14);
   assert.equal(presets.sameVisualCue(forest, structuredClone(forest)), true);
   const copy = cues.copyVisualCue(forest);
   assert.notEqual(copy.recipe.layers[0], forest.recipe.layers[0]);
@@ -152,7 +152,7 @@ test("recipe edits keep the current version and independent layers across undo a
 test("visual cues keep the current version on edit, undo, redo and removal", () => {
   const draft = model.openDraft(original);
   const withCue = model.edit(draft, { visualCues: [ring] });
-  assert.equal(withCue.scene.version, 13);
+  assert.equal(withCue.scene.version, 14);
   assert.deepEqual(model.pagedSource(original, {}), {
     message: "A public clue",
   });
@@ -160,11 +160,11 @@ test("visual cues keep the current version on edit, undo, redo and removal", () 
   assert.equal(model.undo(withCue).scene, original);
   assert.equal(model.redo(model.undo(withCue)).scene, withCue.scene);
   const removed = model.edit(withCue, { visualCues: [] });
-  assert.equal(removed.scene.version, 13);
-  assert.equal(model.edit(removed, { notes: "edit" }).scene.version, 13);
+  assert.equal(removed.scene.version, 14);
+  assert.equal(model.edit(removed, { notes: "edit" }).scene.version, 14);
   assert.equal(
     model.edit(removed, { audioGroups: [{ id: "group" }] }).scene.version,
-    13,
+    14,
   );
 });
 
@@ -174,11 +174,11 @@ test("rich presets reset incompatible choices and retain manual sounds", () => {
     const withCue = model.edit(model.openDraft(original), {
       visualCues: [ring, cue],
     });
-    assert.equal(withCue.scene.version, 13);
+    assert.equal(withCue.scene.version, 14);
     assert.equal(model.undo(withCue).scene, original);
     assert.equal(
       model.edit(withCue, { visualCues: [title] }).scene.version,
-      13,
+      14,
     );
     assert.equal(cue.text, undefined);
     const manual = !["rain", "mist"].includes(kind);
@@ -200,7 +200,7 @@ test("weather strength and thunder survive copies and clear on preset switches",
   assert.equal(mist.strength, undefined);
   assert.equal(presets.defaultWeatherStrength, 50);
   const draft = model.edit(model.openDraft(original), { visualCues: [mist] });
-  assert.equal(draft.scene.version, 13);
+  assert.equal(draft.scene.version, 14);
   for (const kind of ["rain", "mist", "thunder"]) {
     const cue = presets.changePreset({ ...ring, trackId: "sound" }, kind);
     assert.equal(presets.isWeather(kind), true);
@@ -215,7 +215,7 @@ test("weather strength and thunder survive copies and clear on preset switches",
       const next = { ...cue, strength };
       assert.equal(cues.cueProblem(next), undefined);
       const change = model.edit(draft, { visualCues: [next] });
-      assert.equal(change.scene.version, 13);
+      assert.equal(change.scene.version, 14);
       assert.equal(model.undo(change).scene, draft.scene);
       assert.equal(
         model.duplicate(change.scene, 12).visualCues[0].strength,
@@ -247,7 +247,7 @@ test("the strength slider updates a trial without retriggering its animation", a
     "/src/features/scenes/use-visual-trial.ts",
   );
   const cue = presets.changePreset(ring, "thunder");
-  const scene = { ...original, version: 13, visualCues: [cue] };
+  const scene = { ...original, version: 14, visualCues: [cue] };
   let trial;
   const render = await mount(t, ({ draft = scene }) => {
     trial = useVisualTrial(draft, draft.visualCues[0]);
@@ -270,7 +270,7 @@ test("weather trials keep labels and strength live but stop on sound, visual or 
     "/src/features/scenes/use-visual-trial.ts",
   );
   const cue = presets.changePreset(ring, "thunder");
-  const scene = { ...original, version: 13, visualCues: [cue] };
+  const scene = { ...original, version: 14, visualCues: [cue] };
   let trial;
   const render = await mount(t, ({ draft = scene }) => {
     trial = useVisualTrial(draft, draft.visualCues[0]);
@@ -317,7 +317,7 @@ test("Preview keeps duplicate weather and foreground cues independent across sta
   const title2 = { ...cues.copyVisualCue(title), text: "Above the waves" };
   const scene = {
     ...original,
-    version: 13,
+    version: 14,
     visualCues: [rain, mist, thunder, heavy, title, title2],
   };
   let trials;
@@ -366,7 +366,7 @@ test("both private rehearsals stop the intended play, preserve solo restarts and
   const second = { ...cues.copyVisualCue(waves), strength: 70 };
   const scene = {
     ...original,
-    version: 13,
+    version: 14,
     visualCueGroups: [group],
     visualCues: [waves, second],
   };
@@ -417,7 +417,7 @@ test("card approvals and media deletion checks include cue-only pictures", async
     ...presets.changePreset(title, "portrait"),
     sourceId: "npc",
   };
-  const scene = { ...original, version: 13, visualCues: [image, portrait] };
+  const scene = { ...original, version: 14, visualCues: [image, portrait] };
   const media = { id: "pic", approved: true, revision: "a" };
   const revision = (item) =>
     model.previewRevision(scene, { scenes: [scene], media: [item] });
@@ -444,7 +444,7 @@ test("a highlight is bound to one visible layer, source and stable feature throu
     layerId: layer.id,
     featureId: "main-pier",
   };
-  const scene = { ...original, version: 13, items: [layer], visualCues: [cue] };
+  const scene = { ...original, version: 14, items: [layer], visualCues: [cue] };
   assert.equal(cues.cueProblem(cue, scene), undefined);
   for (const key of ["sourceId", "layerId", "featureId"]) {
     const changed = { ...scene, visualCues: [{ ...cue, [key]: "other" }] };
@@ -476,7 +476,7 @@ test("a highlight is bound to one visible layer, source and stable feature throu
 });
 
 test("cue order and private settings change the approved layout without changing the base picture", () => {
-  const scene = { ...original, version: 13, visualCues: [ring, title] };
+  const scene = { ...original, version: 14, visualCues: [ring, title] };
   const library = { scenes: [scene] };
   const rev = model.previewRevision(scene, library);
   const wire = JSON.parse(JSON.stringify(scene));
@@ -503,7 +503,7 @@ test("variants recreate cue ids and links to independent sounds while templates 
   const trackId = model.itemId();
   const scene = {
     ...original,
-    version: 13,
+    version: 14,
     tracks: [{ id: trackId }],
     visualCues: [ring, { ...title, trackId }],
   };
@@ -595,8 +595,8 @@ test("a private trial stops when the map moves even if the cue is unchanged", as
     "/src/features/scenes/use-visual-cues.tsx",
   );
   const map = model.newItem("map", "island");
-  const scene = { ...original, version: 13, items: [map], visualCues: [ring] };
-  const library = { scenes: [scene], sceneVersion: 13, playbackRevision: 2 };
+  const scene = { ...original, version: 14, items: [map], visualCues: [ring] };
+  const library = { scenes: [scene], sceneVersion: 14, playbackRevision: 3 };
   let view;
   const render = await mount(t, ({ draft = scene, live = false }) => {
     view = useVisualCues({ scene: draft, library, endBurst() {} }, live);

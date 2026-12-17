@@ -3,7 +3,7 @@ import { frameSize, projectionRetryDelay } from "./editor-layers";
 import { checkSceneLayers, errorMessage } from "@/lib/tauri";
 import type { SceneCheckReport as Report } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
-import { newScene, type Scene, type SceneItem } from "./model";
+import { newScene, isWidget, type Scene, type SceneItem } from "./model";
 
 export type CheckState = Report & {
   pending?: boolean;
@@ -16,7 +16,8 @@ export const SceneChecks = createContext<CheckState>(empty);
 export function needsLayout(item: SceneItem) {
   return (
     !item.hidden &&
-    ["text", "handout", "battle", "initiative"].includes(item.kind)
+    (isWidget(item.kind) ||
+      ["text", "handout", "battle", "initiative"].includes(item.kind))
   );
 }
 
@@ -75,12 +76,14 @@ export function useSceneChecks(
 ): CheckState {
   const campaign = useCampaignStore((s) => s.campaign?.id);
   const elements = useCampaignStore((s) => s.elements);
+  const calendar = useCampaignStore((s) => s.campaign?.calendar);
   const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
   const scope = useMemo(
     () => ({
       campaign,
       elements,
+      calendar,
       origin,
       audience,
       artVersion,
@@ -92,6 +95,7 @@ export function useSceneChecks(
     [
       campaign,
       elements,
+      calendar,
       origin,
       audience,
       artVersion,

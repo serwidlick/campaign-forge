@@ -10,9 +10,12 @@ import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkEditorLayout } from "./scene-layout.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
 import { checkSceneValidation } from "./scene-checks.mjs";
+import { checkPdfPage } from "./scene-pdf.mjs";
+import { checkCounters } from "./scene-counters.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
+import { checkCountdowns } from "./scene-countdown.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEffectLibrary } from "./effect-library.mjs";
 import { checkCueGroups } from "./cue-groups.mjs";
@@ -225,9 +228,12 @@ try {
   await checkSceneInspector({ page, open, button, canvas });
   await checkSceneItems({ page, open, button, canvas });
   await checkSceneValidation({ page, open, button, canvas });
+  await checkPdfPage({ page, open, button });
+  await checkCounters({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
+  await checkCountdowns({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();
@@ -534,7 +540,7 @@ try {
   const approved = await page.evaluate(
     () => window.actions.find((c) => c.action === "show").scene,
   );
-  assert.equal(approved.version, 13);
+  assert.equal(approved.version, 14);
   assert.deepEqual(approved.items[0].style, {
     border: "gold",
     align: "left",

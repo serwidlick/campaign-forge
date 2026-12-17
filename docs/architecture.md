@@ -31,7 +31,7 @@ When a [library read](../src/features/scenes/library/use-scene-library.ts) has e
 
 ### Visual cues and sound effects
 
-[Campaign open](../src-tauri/src/storage/upgrade.rs) checks active scenes, deleted scenes and templates before normal folder maintenance. The desktop [converter](../src-tauri/src/storage/scenes/upgrade.rs) is the only reader for earlier formats. It writes a separate verified copy. The running editor and host use scene v13 and template v2. Non-video audio tracks belong to stable groups. A manual repeating cue has an explicit `repeatUntilStopped` setting, independent of a track's loop preference in a Together group. Screen commands name the presentation and target screens. Playback revision 2 is separate from the ordinary player protocol.
+[Campaign open](../src-tauri/src/storage/upgrade.rs) checks active scenes, deleted scenes and templates before normal folder maintenance. The desktop [converter](../src-tauri/src/storage/scenes/upgrade.rs) is the only reader for earlier formats. It writes a separate verified copy. The running editor and host use scene v14 and template v3. Non-video audio tracks belong to stable groups. A manual repeating cue has an explicit `repeatUntilStopped` setting, independent of a track's loop preference in a Together group. Screen commands name the presentation and target screens. Playback revision 3 is separate from the ordinary player protocol.
 
 The editor and Rust host share the [visual preset catalogue](../src-tauri/visual-presets.json). Each preset selects a family of settings. Private trials and TVs use the same drawing code. See [Extending scene effects](scene-effects.md) for the steps to add a variation, renderer, control or built-in sound.
 

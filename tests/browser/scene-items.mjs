@@ -138,7 +138,8 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   await button("Enlarge board", inspector).tap();
   assert.equal(await slider.inputValue(), "2");
   assert.equal(await summary(/^Camera bookmarks/).count(), 0);
-  assert.equal(await inspector.getByLabel(/Lock frame/).count(), 0);
+  await inspector.getByLabel(/Lock frame/).check();
+  assert.ok(await button("Side panel", inspector).isDisabled());
   await button("Interact").tap();
   await battle.press("ArrowLeft");
   await battle.press("+");
@@ -149,6 +150,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     window.lastSavedScene.items.find((i) => i.kind === "battle"),
   );
   assert.equal(savedBattle.sourceId, "encounter");
+  assert.equal(savedBattle.frameLocked, true);
   assert.ok(savedBattle.view.center[0] > 0.5);
   assert.equal(await page.evaluate(() => window.battleReads), 1);
   await button("Reset view").tap();

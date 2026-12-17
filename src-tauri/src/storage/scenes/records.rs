@@ -58,6 +58,8 @@ pub(super) struct Slot {
     transparent: bool,
     annotations: MapAnnotations,
     style: Option<FrameStyle>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    compact: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,8 +96,37 @@ impl Record {
         let mut ids = HashSet::new();
         match &self.data {
             Data::Template { canvas, slots } => {
+                // Video slots occupy track positions, separate from the 16
+                // foreground layers. They carry no cut ID or playback state.
+                let mut videos = 0;
+                for slot in slots {
+                    if !ids.insert(&slot.id) {
+                        return Err("Two slots have the same ID.".into());
+                    }
+                    if slot.kind == "video" {
+                        videos += 1;
+                        check_id(&slot.id)?;
+                        if videos > 16
+                            || slot.compact
+                            || slot.transparent
+                            || slot.annotations.any()
+                            || slot
+                                .style
+                                .as_ref()
+                                .is_some_and(|s| s.align != "center" || s.placement != "middle")
+                            || !mix::valid_video_frame(
+                                slot.rect,
+                                &slot.fit,
+                                slot.style.as_ref().map(|style| style.border.as_str()),
+                            )
+                        {
+                            return Err("Use up to 16 video frames inside the canvas.".into());
+                        }
+                    }
+                }
                 let items = slots
                     .iter()
+                    .filter(|slot| slot.kind != "video")
                     .map(|slot| SceneItem {
                         id: slot.id.clone(),
                         kind: slot.kind.clone(),
@@ -107,6 +138,11 @@ impl Record {
                         hidden: false,
                         locked: false,
                         frame_locked: false,
+                        compact: slot.compact,
+                        progress: None,
+                        dice: None,
+                        duration_seconds: None,
+                        countdown_number: None,
                         source_id: None,
                         text: None,
                         view: None,
@@ -259,7 +295,11 @@ fn merge_unknown(header: &mut yaml::Value, old: &yaml::Value) {
         ) {
             for item in items {
                 if let Some(prior) = previous.iter().find(|other| other["id"] == item["id"]) {
-                    preserve_unknown(item, prior);
+                    if key == "slots" {
+                        preserve_unknown_except(item, prior, &["compact"]);
+                    } else {
+                        preserve_unknown(item, prior);
+                    }
                     preserve_unknown(&mut item["style"], &prior["style"]);
                 }
             }

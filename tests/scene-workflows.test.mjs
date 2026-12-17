@@ -43,7 +43,7 @@ test("templates keep only frame properties and instantiate independent IDs", () 
     assert.equal(stored.includes(name), false);
   const a = records.instantiate(template, "First", 10);
   const b = records.instantiate(template, "Second", 20);
-  assert.equal(a.version, 13);
+  assert.equal(a.version, 14);
   assert.equal(a.id, "");
   assert.equal(a.notes, "");
   assert.equal(a.items[0].transparent, true);
@@ -107,10 +107,10 @@ test("a map frame lock stays in the current schema through edits and reopening",
   const first = edit(openDraft(scene), {
     items: [{ ...scene.items[0], frameLocked: true }],
   });
-  assert.equal(first.scene.version, 13);
-  assert.equal(scene.version, 13);
+  assert.equal(first.scene.version, 14);
+  assert.equal(scene.version, 14);
   const reopened = openDraft(first.scene);
-  assert.equal(edit(reopened, { items: scene.items }).scene.version, 13);
+  assert.equal(edit(reopened, { items: scene.items }).scene.version, 14);
   assert.equal(undo(first).scene, scene);
 });
 
@@ -224,7 +224,7 @@ test("introduction templates and turn order keep the current format and never cr
   const { instantiate, templateFor } = records;
   for (const portrait of [false, true]) {
     const scene = newScene("introduction", "Ally", 1, portrait);
-    assert.equal(scene.version, 13);
+    assert.equal(scene.version, 14);
     assert.deepEqual(scene.canvas, portrait ? [9, 16] : [16, 9]);
     assert.deepEqual(
       scene.items.map((i) => i.kind),
@@ -232,12 +232,12 @@ test("introduction templates and turn order keep the current format and never cr
     );
     assert.equal(scene.items[0].style.border, "gold");
     const copy = instantiate(templateFor(scene, "Ally"), "Second", 2);
-    assert.equal(copy.version, 13);
+    assert.equal(copy.version, 14);
     assert.deepEqual(copy.items[0].style, scene.items[0].style);
   }
   const encounter = newItem("initiative", "fight");
   const draft = edit(openDraft(newScene()), { items: [encounter] });
-  assert.equal(draft.scene.version, 13);
+  assert.equal(draft.scene.version, 14);
   assert.equal(
     models.pagedSource(draft.scene, models.catalog([], [])),
     undefined,

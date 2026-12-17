@@ -32,8 +32,8 @@ async function presentation(
   const input = {
     scenes: [scene],
     records: [playlist],
-    sceneVersion: 13,
-    playbackRevision: 2,
+    sceneVersion: 14,
+    playbackRevision: 3,
     trash: [],
     media: [],
   };

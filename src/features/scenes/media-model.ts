@@ -186,6 +186,15 @@ export function backgroundFrame(
     fit: video.fit,
     rect: video.rect,
     locked: video.locked,
+    frameLocked: video.frameLocked,
+    style:
+      video.border && video.border !== "none"
+        ? {
+            border: video.border,
+            placement: "middle",
+            align: "center",
+          }
+        : undefined,
     hidden: video.hidden,
     transparent: false,
     annotations: mapAnnotations(),

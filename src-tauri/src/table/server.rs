@@ -12,10 +12,10 @@
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
-//! POST /api/screen/v2/preflight         read the required playback revision
-//! POST /api/screen/v2/pair              request GM approval for one display
-//! POST /api/screen/v2/poll              acknowledge and refresh the presentation
-//! POST /api/screen/v2/frame             fetch only this TV's approved pixels
+//! POST /api/screen/v3/preflight         read the required playback revision
+//! POST /api/screen/v3/pair              request GM approval for one display
+//! POST /api/screen/v3/poll              acknowledge and refresh the presentation
+//! POST /api/screen/v3/frame             fetch only this TV's approved pixels
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -24,7 +24,7 @@
 //! POST /api/gm/call {command, args}     a GM's device: run any storage command
 //! GET  /api/gm/assets/{*path}           a GM's device: any asset
 //! POST /api/gm/preview-asset            a GM's device: an asset as seen by a player
-//! POST /api/gm/v2/screen-asset          a GM's device: one current display resource
+//! POST /api/gm/v3/screen-asset          a GM's device: one current display resource
 //! POST /api/gm/upload/{kind}?id&name    a GM's device: import a file's bytes
 //! ```
 //!

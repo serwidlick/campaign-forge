@@ -117,6 +117,12 @@ impl Voice {
             && let Some(v) = &t.video
         {
             wire["video"] = json!({"rect":v.rect,"fit":v.fit,"posterMs":v.poster_ms,"end":v.end});
+            if let Some(crop) = v.crop {
+                wire["video"]["crop"] = json!(crop);
+            }
+            if let Some(border) = &v.border {
+                wire["video"]["border"] = json!(border);
+            }
         }
         wire
     }

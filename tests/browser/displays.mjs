@@ -141,7 +141,7 @@ try {
     image: document.querySelector("#picture img").currentSrc,
   }));
   const held = [];
-  const frameUrl = origin + "/api/screen/v2/frame";
+  const frameUrl = origin + "/api/screen/v3/frame";
   let firstSave;
   await left.route(
     frameUrl,
@@ -346,7 +346,7 @@ try {
   const next = await send("editLive", 1);
   const pictures = await left.evaluate(() => window.framesShown.length);
   await left.route(
-    "**/api/screen/v2/frame",
+    "**/api/screen/v3/frame",
     async (route) => {
       assert.equal(route.request().postDataJSON().confirm, true);
       await left.context().setOffline(true);

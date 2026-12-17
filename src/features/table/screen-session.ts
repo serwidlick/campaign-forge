@@ -30,6 +30,7 @@ export type Command = Exclude<
       | "cancelShow"
       | "pointer"
       | "beginTool"
+      | "countdown"
       | "playback"
       | "stopAudio"
       | "triggerVisual"

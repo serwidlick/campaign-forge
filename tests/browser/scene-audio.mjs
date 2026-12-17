@@ -551,7 +551,7 @@ async function loadConvertedMix(page, button, repeat) {
         level: 1,
       },
     ];
-    saved.version = 13;
+    saved.version = 14;
     saved.revision = crypto.randomUUID();
     saved.tracks = saved.tracks.map(({ cueEvent, overlap, ...rest }) => ({
       ...rest,

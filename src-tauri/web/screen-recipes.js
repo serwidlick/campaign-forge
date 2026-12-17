@@ -1,5 +1,6 @@
 import { leafColor, particleField } from "./screen-particles.js";
 import { mistTexture } from "./screen-weather.js";
+import { videoPressure } from "./screen-shaders.js";
 
 // No campaign data or drawing instructions beyond this closed set of
 // controls. The same validator is used by the editor and the receiver.
@@ -311,6 +312,7 @@ export function drawAtmosphere(
     }
     const hasWeather = () =>
       !!container.querySelector?.("[data-weather-drawing]");
+    let pressure = videoPressure(doc);
     let count = occupants(),
       crowded = count > 1 || hasWeather(),
       reduced = false;
@@ -346,7 +348,7 @@ export function drawAtmosphere(
       // Existing cues can resize without replacing nodes or restarting.
       const limit = Math.min(
         reduced ? 220000 : crowded ? 360000 : 800000,
-        800000 / count,
+        [800000, 520000, 290000, 160000][pressure] / count,
       );
       const scale = Math.min(
         2,
@@ -363,10 +365,21 @@ export function drawAtmosphere(
       canvas.height = h;
       sized = true;
       redraw();
+      return true;
     }
     function tick(now) {
       if (!current() || fallback) return;
-      const interval = 1000 / (reduced ? 15 : crowded ? 20 : 30);
+      const next = videoPressure(doc);
+      if (pressure !== next) {
+        pressure = next;
+        if (measure()) last = now;
+        if (fallback) return;
+      }
+      const fps = Math.min(
+        reduced ? 15 : crowded ? 20 : 30,
+        [30, 24, 18, 15][pressure],
+      );
+      const interval = 1000 / fps;
       if (now - last >= interval - 1) {
         const started = view.performance.now();
         redraw();

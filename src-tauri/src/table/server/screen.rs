@@ -4,6 +4,7 @@ use super::*;
 use crate::storage::scenes::{self, Scene};
 use uuid::Uuid;
 
+mod countdown;
 mod delivery;
 mod displays;
 mod fog;
@@ -56,6 +57,7 @@ enum Action {
     ReadLive,
     UpdateLive,
     BeginTool,
+    Countdown,
     Pointer,
     CancelShow,
     Page,
@@ -98,6 +100,7 @@ pub struct Command {
     mark: Option<pointer::Mark>,
     tool: Option<pointer::Tool>,
     timer: Option<pointer::CameraTimer>,
+    countdown: Option<countdown::Request>,
     sample: Option<pointer::Sample>,
     page: Option<u32>,
 }
@@ -152,6 +155,10 @@ struct LastPaint {
 struct Summary {
     #[serde(flatten)]
     visual: visual::Summary,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    countdowns: Vec<countdown::Clock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    countdown_seq: Option<u64>,
     #[serde(flatten)]
     playback: playback::Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,6 +298,7 @@ struct Motion {
 
 struct Session {
     output: observer::Output,
+    countdowns: countdown::State,
     visual: visual::State,
     playback: playback::Playback,
     sound_test: sound_test::SoundTest,
@@ -339,6 +347,7 @@ impl Session {
     fn new(now: Instant) -> Self {
         Self {
             output: Default::default(),
+            countdowns: Default::default(),
             visual: Default::default(),
             playback: Default::default(),
             sound_test: Default::default(),
@@ -413,6 +422,7 @@ impl Session {
     }
 
     fn clear(&mut self) {
+        self.countdowns.clear();
         self.playback.clear();
         self.reset_picture(None);
     }
@@ -431,6 +441,7 @@ impl Session {
     }
 
     fn retire(&mut self, reason: &'static str) {
+        self.countdowns = Default::default();
         self.visual.supported = false;
         self.background = false;
         self.playback = Default::default();
@@ -503,6 +514,8 @@ impl Session {
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
             visual: self.visual_summary(),
+            countdowns: self.countdowns.clocks.clone(),
+            countdown_seq: (!self.countdowns.clocks.is_empty()).then_some(self.countdowns.seq),
             sound_test: self.sound_test.state,
             background: self.background,
             playback: self.playback.summary(),
@@ -697,6 +710,9 @@ impl ScreenHub {
         if matches!(cmd.action, Action::TriggerVisual | Action::ClearVisual) {
             return self.control_visual(state, owner.as_ref(), &cmd, target);
         }
+        if matches!(cmd.action, Action::Countdown) {
+            return self.control_countdown(state, owner.as_ref(), &cmd, target);
+        }
         if matches!(cmd.action, Action::Pointer) {
             return self.update_pointer(state, &cmd, target, owner.as_ref());
         }
@@ -740,6 +756,13 @@ impl ScreenHub {
         // repeat the same check under the commit lock so Blank always wins.
         let recipients = |displays: &Displays| -> Result<Vec<usize>, String> {
             let slots = displays.recipients(&self.epoch, &cmd, target)?;
+            if cmd.scene.as_ref().is_some_and(countdown::visible)
+                && slots
+                    .iter()
+                    .any(|i| !displays.slots[*i].countdowns.supported)
+            {
+                return Err("Update the selected screens to show a saved countdown.".into());
+            }
             if let Some(id) = &displays.removing
                 && (cmd.scene.as_ref().is_some_and(|scene| &scene.id == id)
                     || slots.iter().any(|i| {
