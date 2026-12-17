@@ -309,6 +309,121 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
 }
 
 #[tokio::test]
+async fn a_player_token_move_keeps_cue_clocks_without_announcing_a_turn() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let token = pair_display(host, &table.http, &table.origin).await;
+    let player = table.seat("Mira").await;
+    let poll = |ack, seq| visual_poll(&table, &token, ack, seq);
+    poll(Value::Null, 0).await;
+    let state = table.app.state::<AppState>();
+    let create = |kind, name, fields| {
+        state
+            .create_element(kind, name, Some(serde_json::from_value(fields).unwrap()))
+            .unwrap()
+    };
+    let path = "assets/maps/cellar.png";
+    let file = table._folder.path().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbImage::new(100, 50).save(file).unwrap();
+    let map = create(
+        "map",
+        "Cellar",
+        json!({
+            "shared":true,"image":path,"width":100,"height":50,"grid":{"size":25}
+        }),
+    );
+    let scout = create(
+        "character",
+        "Scout",
+        json!({"shared":true,"sheet":{"owner":"Mira"}}),
+    );
+    let fight = create(
+        "encounter",
+        "Cellar fight",
+        json!({
+            "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},
+            "combatants":[{"id":"a","name":"Scout","element":scout.meta.id,"pos":[0,0]}]
+        }),
+    );
+    let mut other = create(
+        "encounter",
+        "Watch",
+        json!({
+            "shared":true,"status":"running","round":1,"turn":0,
+            "combatants":[{"id":"guard","name":"Guard","showOnScreen":true}]
+        }),
+    );
+    let mut scene = sample();
+    scene["version"] = json!(5);
+    scene["items"] = json!([
+        {"id":Uuid::new_v4().to_string(),"kind":"battle","sourceId":fight.meta.id,
+         "rect":[0,0,0.6,1],"fit":"contain"},
+        {"id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":other.meta.id,
+         "rect":[0.6,0,0.4,1],"fit":"contain"}
+    ]);
+    scene["visualCues"] = json!([
+        {"id":Uuid::new_v4().to_string(),"name":"Guide","cueEvent":"show","kind":"focus",
+         "center":[0.3,0.5],"radius":0.2,"durationMs":30000,"color":"#aa5500"},
+        {"id":Uuid::new_v4().to_string(),"name":"Turn","cueEvent":"turn","kind":"edge",
+         "icon":"star","durationMs":4000,"color":"#aa5500"}
+    ]);
+    let mut show = json!({"action":"preview","scene":scene,"sceneVersion":5,"audioGroups":true});
+    show["proof"] = command(host, show.clone()).await.unwrap()["preview"]["proof"].clone();
+    show["action"] = json!("show");
+    command(host, show).await.unwrap();
+    let first = poll(Value::Null, 0).await;
+    let effect = poll(first["revision"].clone(), 0).await;
+    let seq = effect["visual"]["seq"].as_u64().unwrap();
+    assert_eq!(effect["visual"]["layers"][0]["cue"]["kind"], "focus");
+
+    let moved = table
+        .http
+        .put(format!(
+            "{}/api/encounters/{}/tokens/a",
+            table.origin, fight.meta.id
+        ))
+        .bearer_auth(&player.token)
+        .json(&json!({"cell":[2,1]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(moved.status(), StatusCode::NO_CONTENT);
+    let board = poll(first["revision"].clone(), seq).await;
+    assert_ne!(board["revision"], first["revision"]);
+    assert_eq!(board["keepVisuals"], true);
+    // Ask for the full snapshot after paint, when a queued turn would fire.
+    let painted = poll(board["revision"].clone(), 0).await;
+    for reply in [&board, &painted] {
+        assert_eq!(reply["visual"]["seq"], seq);
+        assert_eq!(reply["visual"]["layers"], effect["visual"]["layers"]);
+    }
+
+    // The battle item must not extend cues over an unrelated label change.
+    other.meta.extra.get_mut("combatants").unwrap()[0]["screenName"] = json!("Lookout");
+    screen::save_scene_source(
+        host.app.clone(),
+        host.screen.clone(),
+        None,
+        crate::storage::SaveElementInput {
+            id: other.meta.id,
+            name: other.meta.name,
+            tags: other.meta.tags,
+            body: other.body,
+            extra: Some(other.meta.extra),
+            base_version: Some(other.version),
+        },
+    )
+    .await
+    .unwrap();
+    let renamed = poll(board["revision"].clone(), seq).await;
+    assert_ne!(renamed["revision"], board["revision"]);
+    assert!(renamed.get("keepVisuals").is_none());
+    assert_eq!(renamed["visual"]["layers"], json!([]));
+    table.close().await;
+}
+
+#[tokio::test]
 async fn public_turn_visual_waits_for_the_new_board_and_drops_superseded_turns() {
     use crate::storage::{Element, SaveElementInput};
     let table = plain_table().await;

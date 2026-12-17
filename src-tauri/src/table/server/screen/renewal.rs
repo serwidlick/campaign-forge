@@ -28,6 +28,7 @@ struct Redraw {
     picture: Arc<Picture>,
     proof: String,
     turn_changed: bool,
+    keep_visuals: bool,
 }
 
 // The encounter follows the active combatant through a reordering. Its
@@ -100,10 +101,20 @@ impl Redraw {
             return None;
         }
         let turn_changed = public_turn_changed(old, &picture, previous, saved);
+        // Moving a token repaints this encounter without starting a turn.
+        // If a public turn disappears, still discard its queued announcement.
+        let battle_redraw = saved.meta.kind == "encounter"
+            && old.active_turn == picture.active_turn
+            && picture.scene.items.iter().any(|item| {
+                !item.hidden
+                    && item.kind == "battle"
+                    && item.source_id.as_ref() == Some(&saved.meta.id)
+            });
         Some(Self {
             picture: Arc::new(picture),
             proof,
             turn_changed,
+            keep_visuals: turn_changed || battle_redraw,
         })
     }
 }
@@ -306,6 +317,7 @@ impl<'a> Renewal<'a> {
             picture,
             proof,
             turn_changed,
+            keep_visuals,
         } = redraw;
         if !picture.valid(state, proof) {
             return Ok(None);
@@ -347,7 +359,7 @@ impl<'a> Renewal<'a> {
             } else {
                 item.picture = Some(picture.clone());
                 let deadline = session.render_due;
-                session.present_frame(&item, false, *turn_changed, now);
+                session.present_frame(&item, false, *keep_visuals, now);
                 session.source_confirmed = true;
                 if *turn_changed {
                     session.queue_visual(scenes::CueEvent::Turn);

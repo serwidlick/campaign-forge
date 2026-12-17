@@ -493,6 +493,7 @@ async fn plain_table_with_code(code: &str) -> Table {
         .route("/api/gm/call", post(scene_call))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
+        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
         .route("/api/assets/{*path}", get(asset))
         .route("/api/join", post(join))
         .route("/api/live/ticket", post(issue_ticket))

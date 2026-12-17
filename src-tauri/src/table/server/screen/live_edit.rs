@@ -57,13 +57,13 @@ impl Session {
         self.present_frame(item, updating, false, now);
     }
 
-    // Turn renewals refresh the same approved scene. Preserve cue clocks
+    // Turn and battle renewals refresh the same scene. Preserve cue clocks
     // while reprojecting map highlights against the new public geometry.
     pub(super) fn present_frame(
         &mut self,
         item: &Presentation,
         updating: bool,
-        turn: bool,
+        keep_visuals: bool,
         now: Instant,
     ) {
         let new_show = !updating
@@ -84,7 +84,9 @@ impl Session {
             .zip(item.picture.as_deref())
             .filter(|(old, next)| {
                 (updating && old.camera_only(next))
-                    || (turn && !new_show && old.scene.visual_cues == next.scene.visual_cues)
+                    || (keep_visuals
+                        && !new_show
+                        && old.scene.visual_cues == next.scene.visual_cues)
             })
             .map(|(_, next)| &next.geometry);
         self.reset_picture(camera);
