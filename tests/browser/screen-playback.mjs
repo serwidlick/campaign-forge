@@ -128,7 +128,7 @@ await page.route("**/*", async (route) => {
       contentType: "application/javascript",
       body: modules.get(url.pathname),
     });
-  assert.equal(url.pathname, "/api/screen/media");
+  assert.equal(url.pathname, "/api/screen/v1/media");
   assert.equal(req.headers().authorization, "Bearer paired");
   const { trackId, index, playbackId } = req.postDataJSON();
   fetches.push({ trackId, index, playbackId });
@@ -470,7 +470,7 @@ async function checkVideoLayers() {
 async function checkLongGroups() {
   const waiting = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/media") &&
+      req.url().endsWith("/api/screen/v1/media") &&
       req.postDataJSON().playbackId === "long-gops" &&
       req.postDataJSON().index === 1,
   );
@@ -921,7 +921,7 @@ try {
         return node;
       };
       window.receiver = createPlayback(window, (action, body, signal, token) =>
-        fetch("/api/screen/" + action, {
+        fetch("/api/screen/v1/" + action, {
           method: "POST",
           headers: { Authorization: "Bearer " + token },
           body: JSON.stringify(body),
@@ -1063,7 +1063,7 @@ try {
   );
   const seeking = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/media") &&
+      req.url().endsWith("/api/screen/v1/media") &&
       req.postDataJSON().trackId === "film" &&
       req.postDataJSON().index === 6,
   );

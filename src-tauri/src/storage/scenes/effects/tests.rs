@@ -12,8 +12,7 @@ fn setup() -> (tempfile::TempDir, AppState, PathBuf) {
 
 fn request(state: &AppState, payload: Value) -> Value {
     json!({"action":"effects","campaignId":state.current_campaign().unwrap().id,"effectLibrary":true,
-        "sceneVersion":11,"audioGroups":true,"visualCuesV1":true,"visualCuesV2":true,
-        "visualCuesV3":true,"visualCuesV4":true,"recipeLevel":3,"request":payload})
+        "sceneVersion":11,"audioGroups":true,"playbackRevision":1,"request":payload})
 }
 
 fn call(state: &AppState, payload: Value) -> Result<Value, String> {
@@ -120,9 +119,9 @@ fn only_capable_gms_can_save_and_effect_writes_do_not_invalidate_layouts() {
     let (_dir, state, root) = setup();
     let mut input = request(&state, json!({"action":"save","effect":effect()}));
     let send = |v: Value| super::super::command_with_guard(&state, v, false, || Ok(()));
-    input["recipeLevel"] = json!(1);
+    input["sceneVersion"] = json!(9);
     assert!(send(input.clone()).is_err());
-    input["recipeLevel"] = json!(2);
+    input["sceneVersion"] = json!(10);
     input["effectLibrary"] = json!(false);
     assert!(send(input.clone()).is_err());
     input["effectLibrary"] = json!(true);

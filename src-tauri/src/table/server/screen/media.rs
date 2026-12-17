@@ -387,6 +387,9 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
     owner: Option<Controller>,
     mut input: Value,
 ) -> Result<Value, String> {
+    if input["playbackRevision"] != crate::table::PLAYBACK_REVISION {
+        return Err(crate::table::PLAYBACK_UPDATE.into());
+    }
     tokio::task::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let campaign = state.current_campaign().ok_or("No campaign is open.")?;

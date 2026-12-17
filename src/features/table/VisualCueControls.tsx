@@ -13,52 +13,34 @@ import { MenuItem, SceneMenu } from "@/features/scenes/SceneMenu";
 import { VisualCueIcon } from "@/features/scenes/VisualCueIcon";
 import {
   defaultWeatherStrength,
-  effectSlot,
   isWeather,
-  replacing,
+  visualPreset,
 } from "@/features/scenes/visual-presets";
 import { useVisualDelivery } from "./use-visual-delivery";
 import { VisualCueGroups } from "./VisualCueGroups";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
-import {
-  activeWeather,
-  layeredWeather,
-  visualAvailability,
-  visualIssue,
-  visualSound,
-  type VisualChannel,
-} from "./screen-visuals";
+import { visualAvailability, visualIssue, visualSound } from "./screen-visuals";
 import type { SceneTarget } from "./use-scene-target";
 
 const destination = (screens: ScreenSummary[]) =>
   screenNames(screens.map((s) => s.target));
 
 type ActiveGroup = {
-  cue: NonNullable<ScreenSummary["weatherCue"]>;
+  cue: NonNullable<ScreenSummary["activeVisuals"]>[number];
   group: ScreenSummary[];
   waiting: ScreenSummary[];
 };
 
 // Independent starts of the same cue get separate controls. A change on
 // one TV never redirects a stop to another TV playing that cue.
-function activeRows(picture: ScreenSummary[], channel: VisualChannel) {
+function activeRows(picture: ScreenSummary[]) {
   const groups = new Map<string, ActiveGroup>();
   for (const screen of picture) {
-    const entries =
-      channel === "weather"
-        ? activeWeather(screen)
-        : screen.visualCue
-          ? [screen.visualCue]
-          : [];
-    for (const cue of entries) {
-      // A legacy weather stop clears a whole slot. Never issue that stop
-      // to a layered TV that may also be showing other effects.
-      const scope =
-        channel === "weather" && screen.weatherCues != null ? "layer" : channel;
-      // All the weather layers in one Play all share a request ID, while
-      // their timers, individual stop buttons and paint receipts differ.
-      const key = JSON.stringify([scope, cue.requestId, cue.id]);
+    for (const cue of screen.activeVisuals ?? []) {
+      // A Play all shares one request ID. Each member has its own timer
+      // and stop control, including two cues of the same kind.
+      const key = JSON.stringify([cue.requestId, cue.id]);
       let row = groups.get(key);
       if (!row) {
         row = { cue, group: [], waiting: [] };
@@ -72,7 +54,6 @@ function activeRows(picture: ScreenSummary[], channel: VisualChannel) {
     key,
     cue,
     group,
-    channel,
     pending: !waiting.length
       ? undefined
       : waiting.length === group.length
@@ -86,31 +67,21 @@ type Cues = NonNullable<ScreenSummary["visualCues"]>;
 type ActiveRow = ReturnType<typeof activeRows>[number];
 
 function stopControl(row: ActiveRow, delivery: Delivery, name: string) {
-  const { cue, group, channel } = row;
-  const layer = channel === "weather" && layeredWeather(group);
-  const action =
-    channel === "visual"
-      ? "Clear visual"
-      : cue.remainingMs == null
-        ? "Turn off " + name
-        : "Stop " + name;
-  const label = action + " on " + destination(group);
+  const { cue, group } = row;
+  const label =
+    (cue.remainingMs == null ? "Turn off " : "Stop ") +
+    name +
+    " on " +
+    destination(group);
   return {
-    disabled: delivery[channel].busy,
+    disabled: delivery.busy,
     "aria-label": label,
     "aria-description":
-      [
-        channel === "visual" && name,
-        cue.remainingMs != null && seconds(cue.remainingMs) + " remaining",
-      ]
-        .filter(Boolean)
-        .join(" · ") || undefined,
+      cue.remainingMs != null
+        ? seconds(cue.remainingMs) + " remaining"
+        : undefined,
     title: label,
-    onClick: () =>
-      void delivery[channel].send(
-        group,
-        layer ? { stopCueId: cue.id } : undefined,
-      ),
+    onClick: () => void delivery.send(group, { stopCueId: cue.id }),
   };
 }
 
@@ -128,16 +99,15 @@ function ActiveCue({
   definition?: Cues[number];
   delivery: Delivery;
 }) {
-  const { cue, group, channel } = row;
-  const name =
-    definition?.name ?? (channel === "visual" ? "Visual" : "Weather");
+  const { cue, group } = row;
+  const name = definition?.name ?? "visual";
   return (
     <button
       type="button"
       {...stopControl(row, delivery, name)}
       className={
         "flex h-9 w-full min-w-0 shrink-0 items-center gap-1.5 rounded-md border border-ink-600 bg-ink-850 px-2 text-left text-xs hover:bg-ink-800 disabled:opacity-50" +
-        (channel === "weather" ? " only:mt-auto" : "")
+        (definition && isWeather(definition.kind) ? " only:mt-auto" : "")
       }
     >
       <span className="min-w-0 flex-1">
@@ -286,52 +256,20 @@ function CueRow({
   withSound: boolean;
 }) {
   const canKeep = isWeather(cue.kind);
-  const timedLayer = canKeep && layeredWeather(selected);
-  const { weather, visual } = delivery;
-  const channel = timedLayer ? weather : visual;
-  const issue = visualIssue(
-    selected,
-    cue.id,
-    timedLayer ? "weather" : "visual",
-  );
-  const keepIssue =
-    canKeep && !timedLayer && visualIssue(selected, cue.id, "weather");
+  const issue = visualIssue(selected, cue.id);
   const fallback = !issue && withSound && visualSound(selected, cue.id);
   const sound = !issue && !!cue.trackId && withSound && !fallback;
   const trigger = { cueId: cue.id, visualOnly: !!cue.trackId && !sound };
-  const replacements = new Set(
-    selected
-      .map((screen) => {
-        const active = canKeep
-          ? activeWeather(screen)
-          : screen.visualCue
-            ? [screen.visualCue]
-            : [];
-        return replacing(
-          cue,
-          screen.visualCues?.filter((c) => active.some((a) => a.id === c.id)) ??
-            [],
-        );
-      })
-      .filter(Boolean),
-  );
-  const layer =
-    effectSlot(cue.kind) +
-    (canKeep ? " · " + (cue.strength ?? defaultWeatherStrength) + "%" : "");
-  const replacement = replacements.size
-    ? "Replaces " + [...replacements].join(", ")
-    : "";
-  const detail = [layer, replacement, issue || keepIssue]
-    .filter(Boolean)
-    .join(" · ");
-
-  // Older displays can play a foreground timer and hold the same weather
-  // independently. Keep each stop on the button that started it.
-  const held = (row: ActiveRow) =>
-    row.channel === "weather" && row.cue.remainingMs == null;
+  const description = visualPreset(cue.kind)?.label ?? "Visual";
+  const detail =
+    issue ||
+    description +
+      (canKeep
+        ? " · Strength " + (cue.strength ?? defaultWeatherStrength) + "%"
+        : "");
+  const held = (row: ActiveRow) => row.cue.remainingMs == null;
   const keepTitle =
     issue ||
-    keepIssue ||
     fallback ||
     (sound
       ? "Keep this weather on and play its linked sound once"
@@ -345,12 +283,8 @@ function CueRow({
         delivery={delivery}
         audience={selected.length}
         start={{
-          disabled: blocked || !!issue || channel.busy,
-          onClick: () =>
-            void channel.send(selected, {
-              ...trigger,
-              ...(timedLayer && { weatherTimed: true }),
-            }),
+          disabled: blocked || !!issue || delivery.busy,
+          onClick: () => void delivery.send(selected, trigger),
           "aria-description": detail,
           title: [cue.text || cue.name, detail, fallback]
             .filter(Boolean)
@@ -363,10 +297,10 @@ function CueRow({
             aria-hidden
             className={
               "block truncate text-xs tabular-nums " +
-              (issue || keepIssue ? "text-amber-200" : "text-ink-300")
+              (issue ? "text-amber-200" : "text-ink-300")
             }
           >
-            {issue || keepIssue || replacement || layer}
+            {detail}
           </span>
         </span>
         {cue.trackId && (
@@ -394,9 +328,10 @@ function CueRow({
           delivery={delivery}
           audience={selected.length}
           start={{
-            disabled: blocked || !!issue || !!keepIssue || weather.busy,
-            onClick: () => void weather.send(selected, trigger),
-            title: [keepTitle, replacement].filter(Boolean).join("\n"),
+            disabled: blocked || !!issue || delivery.busy,
+            onClick: () =>
+              void delivery.send(selected, { ...trigger, holdWeather: true }),
+            title: keepTitle,
             "aria-description": detail,
           }}
         />
@@ -422,21 +357,16 @@ function VisualWarnings({
 }) {
   const messages = new Map<string, string>();
   for (const screen of selected) {
-    const failure = screen.weatherFailure;
-    if (!failure) continue;
-    const name =
-      cues.find((cue) => cue.id === failure.id)?.name ?? "the atmosphere";
-    messages.set(
-      screen.target + ":" + failure.requestId,
-      `Screen ${screen.target} couldn’t display ${name}. Check the display before trying again.`,
-    );
+    for (const failure of screen.visualFailures ?? []) {
+      const name =
+        cues.find((cue) => cue.id === failure.id)?.name ?? "this cue";
+      messages.set(
+        JSON.stringify([screen.target, failure.requestId, failure.id]),
+        `Screen ${screen.target} couldn’t display ${name}. Check the display before trying again.`,
+      );
+    }
   }
-  for (const message of [
-    warning,
-    delivery.visual.warning,
-    delivery.weather.warning,
-    delivery.group.warning,
-  ]) {
+  for (const message of [warning, delivery.warning]) {
     if (message) messages.set(message, message);
   }
   // Receipts expire independently. Removing one must not reopen a
@@ -475,10 +405,7 @@ export function VisualCueControls({
   const picture = live.target?.picture ?? [];
   const definitions = picture.find((s) => s.visualCues?.length);
   const cues = definitions?.visualCues ?? [];
-  if (
-    !cues.length &&
-    !picture.some((s) => s.visualCue || activeWeather(s).length)
-  ) {
+  if (!cues.length && !picture.some((s) => s.activeVisuals?.length)) {
     return <VisualWarnings alerts={alerts} delivery={delivery} />;
   }
   return (
@@ -518,9 +445,16 @@ function VisualPanel({
     ? picture.filter((s) => s.target === target)
     : picture;
   const { warning, waiting } = visualAvailability(selected);
-  const active = activeRows(selected, "visual");
-  const layers = activeRows(selected, "weather");
-  const rows = [...active, ...layers];
+  const rows = activeRows(selected);
+  // Keep weather below the foreground controls when the panel is folded.
+  const weatherIds = new Set(
+    cues.filter((c) => isWeather(c.kind)).map((c) => c.id),
+  );
+  const weatherCount = rows.filter((r) => weatherIds.has(r.cue.id)).length;
+  rows.sort(
+    (a, b) =>
+      Number(weatherIds.has(a.cue.id)) - Number(weatherIds.has(b.cue.id)),
+  );
   const separate = rows.map((row) => {
     const definition = cues.find((cue) => cue.id === row.cue.id);
     if (expanded && definition) return null;
@@ -534,24 +468,17 @@ function VisualPanel({
     );
   });
   const disabled = blocked || !!warning || !!waiting || !selected.length;
-  const { visual, weather, group } = delivery;
   const pending = [
     ...new Set(
       [
         waiting,
         ...rows.map((row) => row.pending),
-        visual.checking && !active.length && visual.message,
-        weather.checking && !layers.length && weather.message,
-        group.checking && group.message,
+        delivery.checking && delivery.message,
       ].filter(Boolean),
     ),
   ].join(" · ");
-  const weatherCount = cues.filter((cue) => isWeather(cue.kind)).length;
   const multipleWeather =
-    layeredWeather(selected) &&
-    (weatherCount > 1 ||
-      (weatherCount > 0 && picture.length > 1) ||
-      layers.length > 1);
+    weatherIds.size > 1 || (weatherIds.size > 0 && picture.length > 1);
   const stopAll = "Stop all weather on " + destination(selected);
   return (
     <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
@@ -600,8 +527,14 @@ function VisualPanel({
               className="grid size-8 shrink-0 place-items-center rounded-md text-ink-200 enabled:hover:bg-ink-800 disabled:opacity-40"
               aria-label={stopAll}
               title={stopAll}
-              disabled={weather.busy || layers.length < 2}
-              onClick={() => void weather.send(selected)}
+              disabled={
+                delivery.busy ||
+                weatherCount < 2 ||
+                selected.some((s) => !s.activeVisuals)
+              }
+              onClick={() =>
+                void delivery.send(selected, { stopWeather: true })
+              }
             >
               <CloudOff size={16} />
             </button>
@@ -617,9 +550,7 @@ function VisualPanel({
             value={target}
             onChange={(e) => {
               setTarget(Number(e.target.value));
-              visual.dismiss();
-              weather.dismiss();
-              group.dismiss();
+              delivery.dismiss();
             }}
           >
             <option value={0}>{destination(picture)}</option>
@@ -649,12 +580,10 @@ function VisualPanel({
               type="checkbox"
               className="accent-ember-400"
               checked={withSound}
-              disabled={disabled || visual.busy || weather.busy}
+              disabled={disabled || delivery.busy}
               onChange={(e) => {
                 setWithSound(e.target.checked);
-                visual.dismiss();
-                weather.dismiss();
-                group.dismiss();
+                delivery.dismiss();
               }}
             />
             Include linked sounds
@@ -664,7 +593,7 @@ function VisualPanel({
           groups={groups}
           cues={cues}
           selected={selected}
-          delivery={group}
+          delivery={delivery}
           blocked={disabled}
           withSound={withSound}
           renderCue={(cue) => (
@@ -682,16 +611,8 @@ function VisualPanel({
       </div>
       <div role="status" className="sr-only">
         {pending && <p>{pending}</p>}
-        {!visual.checking &&
-          !visual.warning &&
-          !active.length &&
-          visual.message && <p>{visual.message}</p>}
-        {!weather.checking &&
-          !weather.warning &&
-          !layers.length &&
-          weather.message && <p>{weather.message}</p>}
-        {!group.checking && !group.warning && group.message && (
-          <p>{group.message}</p>
+        {!delivery.checking && !delivery.warning && delivery.message && (
+          <p>{delivery.message}</p>
         )}
       </div>
     </section>

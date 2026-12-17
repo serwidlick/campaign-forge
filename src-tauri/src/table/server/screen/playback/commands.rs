@@ -220,8 +220,9 @@ impl Program {
                     })
                     .ok_or(STALE)?;
                 cue.clear_trigger();
-                self.voices
-                    .retain(|v| !v.extra || Some(v.track.id.as_str()) != key);
+                self.voices.retain(|v| {
+                    !v.extra || v.visual_link.is_some() || Some(v.track.id.as_str()) != key
+                });
             }
             Trigger => {
                 if (self.paused && link.is_none())
@@ -243,15 +244,19 @@ impl Program {
                 let i = self
                     .voices
                     .iter()
-                    .position(|v| Some(v.track.id.as_str()) == key && v.track.manual)
+                    .position(|v| !v.extra && Some(v.track.id.as_str()) == key && v.track.manual)
                     .ok_or(STALE)?;
-                if self.voices[i].track.overlap == Some(true) {
+                // A linked play always owns a disposable voice. The original
+                // remains available to Audio even on a non-overlapping track.
+                if link.is_some() || self.voices[i].track.overlap == Some(true) {
                     // The receiver rejects the entire deck above 32 channels.
                     // A video with sound already uses two of those slots.
                     if self.voices.len() >= 32
                         || self.voices.iter().filter(|v| v.extra).count() >= 8
                     {
-                        return Err("Wait for an effect to finish.".into());
+                        return Err(if link.is_some() {
+                            "No sound channels available. Uncheck Include linked sounds to play visuals only."
+                        } else { "Wait for an effect to finish." }.into());
                     }
                     let mut extra = self.voices[i].clone();
                     extra.extra = true;
@@ -263,7 +268,7 @@ impl Program {
                     self.check_size()?;
                 } else {
                     for v in &mut self.voices {
-                        if Some(v.track.id.as_str()) == key {
+                        if v.visual_link.is_none() && Some(v.track.id.as_str()) == key {
                             v.trigger = Some(at);
                             v.visual_link = link;
                         }
@@ -342,11 +347,6 @@ impl Playback {
         }
         // Linked sounds follow the visual clock and never resume a paused mix.
         // An explicit Stop all audio still silences everything.
-        if p.paused && !self.capabilities.is_some_and(|caps| caps.visual_audio) {
-            return Err(
-                "Resume the mix or update this display to play linked sounds while paused.",
-            );
-        }
         if p.stopped
             || p.interrupted
             || matches!(
@@ -379,13 +379,7 @@ impl LinkedSounds {
             return Ok(None);
         }
         let mut speakers = BTreeMap::new();
-        for (index, track) in tracks.iter().enumerate() {
-            if tracks[..index].iter().any(|other| other.id == track.id) {
-                return Err(
-                    "Several cues link the same sound. Choose separate tracks or play visual only."
-                        .into(),
-                );
-            }
+        for track in tracks {
             let mut routed = false;
             for &i in slots {
                 let playback = &d.slots[i].playback;
@@ -421,6 +415,7 @@ impl LinkedSounds {
         d: &mut Displays,
         owner: Option<&Controller>,
         now: u64,
+        incoming: &[scenes::VisualCue],
     ) -> Result<(), String> {
         for (i, (p, tracks)) in &mut self.speakers {
             let playback = &d.slots[*i].playback;
@@ -430,6 +425,12 @@ impl LinkedSounds {
             }
             p.status = live.status;
             p.issued = live.issued;
+            // Stage replacements on the cloned mix. Count released channels
+            // before reserving new ones, even when a group restarts at capacity.
+            p.voices.retain(|v| {
+                !v.visual_link
+                    .is_some_and(|link| link.replaced_by(&d.slots[*i].visual, incoming))
+            });
             for track in tracks {
                 if !playback.linked_speaker(&track.id)? {
                     return Err(STALE.into());

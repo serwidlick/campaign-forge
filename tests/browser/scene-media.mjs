@@ -902,12 +902,11 @@ async function checkBuiltInSounds({ page, button, open }) {
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.getByRole("tab", { name: "Scene", exact: true }).click();
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
-  await button("Add cue").click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
+  await button("New group").click();
+  await page.getByLabel("Cue group name", { exact: true }).fill("Surf");
+  await page.getByLabel("Cue group name", { exact: true }).press("Enter");
+  await button("Browse effects").click();
   await button("Thunder · Built-in").click();
   await button("Add to scene").click();
   const link = page.getByLabel("Play sound with this cue");
@@ -989,11 +988,27 @@ async function checkBuiltInSounds({ page, button, open }) {
   });
   await button("Preview for Screen 1").click();
   const preview = page.getByRole("dialog");
+  const beforeGroup = await page.evaluate(() => window.trialPlayers.length);
+  await button("Try all in Surf", preview).click();
+  await preview
+    .frameLocator('iframe[title^="Public frame"]')
+    .first()
+    .locator('#visual [data-effect="thunder"]')
+    .waitFor();
+  assert.equal(
+    await page.evaluate(() => window.trialPlayers.length),
+    beforeGroup,
+    "Try all stays silent even with linked audio",
+  );
+  await button("Stop Surf", preview).click();
   await button(/Cue 1.*Try here/, preview).click();
   await page.waitForFunction(playing);
   await button(/Cue 1.*Stop/, preview).click();
   await page.waitForFunction(stopped);
+  await button(/Cue 1.*Try here/, preview).click();
+  await page.waitForFunction(playing);
   await button("Back to scene", preview).click();
+  await page.waitForFunction(stopped);
   assert.equal(
     await page.evaluate(
       () =>
@@ -1002,7 +1017,8 @@ async function checkBuiltInSounds({ page, button, open }) {
     0,
   );
   await page.evaluate(() => window.restoreTrial());
-  await button("Back to layers").click();
+  await button("Back to effects").click();
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
   await button("Add item").click();
   await button("Video", page.getByRole("dialog")).click();
   const video = page.getByRole("dialog", { name: "Add video layer" });

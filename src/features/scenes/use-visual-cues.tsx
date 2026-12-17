@@ -15,7 +15,6 @@ import { EffectBrowser } from "./effects/EffectBrowser";
 import type { Selection as EffectSelection } from "./effects/EffectDetails";
 import type { ListDrop } from "@/components/use-list-drag";
 import { members, placeVisualCue, stepVisualCue } from "./visual-groups";
-import { VisualCueList } from "./VisualCueList";
 import { addCueTrack } from "./audio/groups";
 import type { Take } from "./media-model";
 import type { Scene, Sources } from "./model";
@@ -49,7 +48,7 @@ export function useVisualCues(
     campaignId?: string;
     target?: ListDrop;
     initial?: EffectSelection;
-    intent?: "layers" | "save" | "create";
+    intent?: "edit" | "save" | "create";
   }>();
   const version = editorVisualVersion(library);
   const enabled = !broadcasting && version > 0;
@@ -75,7 +74,7 @@ export function useVisualCues(
       browser.current !== cue)
   )
     setBrowser(undefined);
-  function browse(intent?: "layers" | "save") {
+  function browse(intent?: "edit" | "save") {
     endBurst();
     trial.stop();
     if (placing && cue) select({ id: cue.id });
@@ -152,7 +151,7 @@ export function useVisualCues(
     if (next) patch(next);
   }
   const siblings = members(scene, cue?.groupId);
-  const back = library.visualCueGroups ? "Back to effects" : "Back to layers";
+  const back = "Back to effects";
   const canvas =
     cue &&
     (placing ? (
@@ -164,163 +163,154 @@ export function useVisualCues(
         onFinish={trial.stop}
       />
     ));
-  const inspector = enabled && (
+  const inspector = cue && (
     <div className="mx-3.5 min-w-0 border-t border-ink-800 py-1.5 text-xs">
-      {cue ? (
-        <div key={cue.id} className="space-y-2 pb-2">
+      <div key={cue.id} className="space-y-2 pb-2">
+        <div className="flex items-center gap-1">
+          <button
+            className={icon + " mr-auto"}
+            onClick={close}
+            title={back}
+            aria-label={back}
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <button
+            className={icon}
+            aria-label="Move cue up"
+            title="Move cue up"
+            disabled={siblings[0] === cue}
+            onClick={() => move(-1)}
+          >
+            <ArrowUp size={14} />
+          </button>
+          <button
+            className={icon}
+            aria-label="Move cue down"
+            title="Move cue down"
+            disabled={siblings.at(-1) === cue}
+            onClick={() => move(1)}
+          >
+            <ArrowDown size={14} />
+          </button>
+          <button
+            className={icon}
+            aria-label="Duplicate cue"
+            title="Duplicate cue"
+            disabled={full}
+            onClick={() => insert(copyVisualCue(cue, "duplicate", cues))}
+          >
+            <Copy size={14} />
+          </button>
+          <button
+            className={icon + " text-red-300"}
+            aria-label="Remove cue"
+            title="Remove cue"
+            onClick={() => {
+              patch({ visualCues: cues.filter((other) => other !== cue) });
+              close();
+            }}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+        <div className="sticky top-0 z-10 bg-ink-900 pb-1">
+          {/* Trial and validation messages replace the cue name in place. */}
+          <div className="flex h-8 items-center">
+            <div className="min-w-0 max-h-full overflow-auto break-words">
+              {trackEditing && trial.playingCue?.trackId && (
+                <TrialSound
+                  cue={trial.playingCue}
+                  scene={scene}
+                  library={library}
+                />
+              )}
+              {trial.problem ? (
+                <p role="alert" className="text-amber-300">
+                  {trial.problem}
+                </p>
+              ) : details.loading ? (
+                <p role="status" className="text-ink-400">
+                  Finding shared details…
+                </p>
+              ) : problem ? (
+                <p role="status" className="text-amber-300">
+                  {problem}
+                </p>
+              ) : (
+                <p
+                  className="hidden truncate text-ink-300 tabular-nums only:block"
+                  title={cue.name}
+                >
+                  {index + 1}/{cues.length} · {cue.name}
+                </p>
+              )}
+            </div>
+          </div>
           <div className="flex items-center gap-1">
-            <button
-              className={icon + " mr-auto"}
-              onClick={close}
-              title={back}
-              aria-label={back}
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <button
-              className={icon}
-              aria-label="Move cue up"
-              title="Move cue up"
-              disabled={siblings[0] === cue}
-              onClick={() => move(-1)}
-            >
-              <ArrowUp size={14} />
-            </button>
-            <button
-              className={icon}
-              aria-label="Move cue down"
-              title="Move cue down"
-              disabled={siblings.at(-1) === cue}
-              onClick={() => move(1)}
-            >
-              <ArrowDown size={14} />
-            </button>
-            <button
-              className={icon}
-              aria-label="Duplicate cue"
-              title="Duplicate cue"
-              disabled={full}
-              onClick={() => insert(copyVisualCue(cue, "duplicate", cues))}
-            >
-              <Copy size={14} />
-            </button>
-            <button
-              className={icon + " text-red-300"}
-              aria-label="Remove cue"
-              title="Remove cue"
+            <Button
+              size="sm"
+              className="flex-1 justify-center"
+              title={
+                cue.trackId && trackEditing
+                  ? "Try the effect and linked sound on this device"
+                  : undefined
+              }
+              disabled={!ready}
               onClick={() => {
-                patch({ visualCues: cues.filter((other) => other !== cue) });
-                close();
+                select({ id: cue.id });
+                if (trial.active) trial.stop();
+                else void trial.start(cue);
               }}
             >
-              <Trash2 size={14} />
-            </button>
+              {trial.active ? <Square size={13} /> : <Play size={13} />}
+              {trial.active ? "Stop trial" : "Try here"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={close}>
+              Done
+            </Button>
           </div>
-          <div className="sticky top-0 z-10 bg-ink-900 pb-1">
-            {/* Trial and validation messages replace the cue name in place. */}
-            <div className="flex h-8 items-center">
-              <div className="min-w-0 max-h-full overflow-auto break-words">
-                {trackEditing && trial.playingCue?.trackId && (
-                  <TrialSound
-                    cue={trial.playingCue}
-                    scene={scene}
-                    library={library}
-                  />
-                )}
-                {trial.problem ? (
-                  <p role="alert" className="text-amber-300">
-                    {trial.problem}
-                  </p>
-                ) : details.loading ? (
-                  <p role="status" className="text-ink-400">
-                    Finding shared details…
-                  </p>
-                ) : problem ? (
-                  <p role="status" className="text-amber-300">
-                    {problem}
-                  </p>
-                ) : (
-                  <p
-                    className="hidden truncate text-ink-300 tabular-nums only:block"
-                    title={cue.name}
-                  >
-                    {index + 1}/{cues.length} · {cue.name}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                className="flex-1 justify-center"
-                title={
-                  cue.trackId && trackEditing
-                    ? "Try the effect and linked sound on this device"
-                    : undefined
-                }
-                disabled={!ready}
-                onClick={() => {
-                  select({ id: cue.id });
-                  if (trial.active) trial.stop();
-                  else void trial.start(cue);
-                }}
-              >
-                {trial.active ? <Square size={13} /> : <Play size={13} />}
-                {trial.active ? "Stop trial" : "Try here"}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={close}>
-                Done
-              </Button>
-            </div>
-          </div>
-          {!!scene.visualCueGroups?.length && (
-            <label className="block space-y-1">
-              <span>Move to group</span>
-              <select
-                className="w-full min-w-0 rounded border border-ink-700 bg-ink-950 p-2 text-sm"
-                value={cue.groupId}
-                onChange={(e) => {
-                  const moved = placeVisualCue(scene, cue.id, {
-                    groupId: e.target.value,
-                  });
-                  if (moved) patch(moved);
-                }}
-              >
-                {scene.visualCueGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <VisualCueSettings
-            browse={browse}
-            canSave={!!library.effectLibrary}
-            scene={scene}
-            builtInSounds={trackEditing ? library.builtInSounds : undefined}
-            addSound={addSound}
-            version={version}
-            features={details.features}
-            sources={sources}
-            cue={cue}
-            change={change}
-            finish={endBurst}
-            placing={placing}
-            place={() => {
-              trial.stop();
-              select({ id: cue.id, placing: !placing });
-            }}
-          />
         </div>
-      ) : (
-        <VisualCueList
+        {!!scene.visualCueGroups?.length && (
+          <label className="block space-y-1">
+            <span>Move to group</span>
+            <select
+              className="w-full min-w-0 rounded border border-ink-700 bg-ink-950 p-2 text-sm"
+              value={cue.groupId}
+              onChange={(e) => {
+                const moved = placeVisualCue(scene, cue.id, {
+                  groupId: e.target.value,
+                });
+                if (moved) patch(moved);
+              }}
+            >
+              {scene.visualCueGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <VisualCueSettings
+          browse={browse}
+          canSave={!!library.effectLibrary}
           scene={scene}
+          builtInSounds={trackEditing ? library.builtInSounds : undefined}
+          addSound={addSound}
+          version={version}
+          features={details.features}
           sources={sources}
-          browse={() => browse()}
-          open={open}
+          cue={cue}
+          change={change}
+          finish={endBurst}
+          placing={placing}
+          place={() => {
+            trial.stop();
+            select({ id: cue.id, placing: !placing });
+          }}
         />
-      )}
+      </div>
     </div>
   );
   const gallery = browser && enabled && (

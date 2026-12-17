@@ -78,7 +78,14 @@ async fn imported_artwork_needs_current_approval_during_preview_fetch_and_renewa
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(10, 10)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -747,7 +754,14 @@ async fn replacing_the_last_copy_requires_a_new_preview_after_a_private_save() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let original = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &original, 1).await;
     command(s, show).await.unwrap();
@@ -800,7 +814,14 @@ async fn disconnect_cannot_skip_a_new_last_copy_warning_between_status_polls() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
@@ -837,7 +858,14 @@ async fn losing_a_second_tv_changes_the_last_copy_offer_and_saving_the_layout_cl
         .unwrap();
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut draft = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     draft["items"][0]["text"] = json!("Unsaved change");
     let (show, _) = review(&table, &draft, 0).await;
@@ -866,7 +894,14 @@ async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion(
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
@@ -926,7 +961,14 @@ async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
     command(s, json!({"action":"allow","target":2}))
         .await
         .unwrap();
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let saved = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let mut live = saved.clone();
     for (target, token, caption) in [(1, &a, "First"), (2, &b, "Second")] {

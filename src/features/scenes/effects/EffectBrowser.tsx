@@ -35,7 +35,7 @@ const create: EffectTile = {
   name: "New atmosphere",
   minimum: template.version,
   tags: [],
-  subtitle: "Particles",
+  subtitle: "Custom effect",
 };
 
 export function EffectBrowser({
@@ -48,7 +48,7 @@ export function EffectBrowser({
   destination: Destination;
   library: Library;
   close: () => void;
-  intent?: "layers" | "save" | "create";
+  intent?: "edit" | "save" | "create";
   initial?: Selection;
 }) {
   const { scene, current, version, artVersion } = destination;
@@ -112,12 +112,6 @@ export function EffectBrowser({
     else if (!visible && !exchange && origin.current)
       origin.current.focus({ preventScroll: true });
   }, [visible, narrow, exchange]);
-  useEffect(() => {
-    if (intent === "layers")
-      pane.current
-        ?.querySelector<HTMLButtonElement>("[data-layer-add]")
-        ?.focus({ preventScroll: true });
-  }, [intent]);
   function back() {
     selection.current++;
     setReading(undefined);

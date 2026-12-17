@@ -163,12 +163,7 @@ export interface Library {
   multiVideo?: boolean;
   audioPlaylist?: boolean;
   audioGroups?: boolean;
-  visualCuesV1?: boolean;
-  visualCuesV2?: boolean;
-  visualCuesV3?: boolean;
-  visualCuesV4?: boolean;
-  visualCueGroups?: boolean;
-  recipeLevel?: number;
+  playbackRevision?: number;
   effectLibrary?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];

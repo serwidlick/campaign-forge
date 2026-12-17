@@ -57,7 +57,73 @@ test("grouping a legacy scene is explicit and undo restores the original order a
   );
 });
 
-test("an artwork and particles combine without tinting the PNG or reusing source layer IDs", () => {
+test("reuse copies a saved group in one undo step and rebinds only unambiguous maps", () => {
+  const group = { id: model.itemId(), name: "Storm", mode: "together" };
+  const map = model.newItem("map", "island");
+  const snow = {
+    ...make("snowfall"),
+    groupId: group.id,
+    trackId: model.itemId(),
+    strength: 71,
+  };
+  const rain = { ...make("rain"), groupId: group.id, cueEvent: "show" };
+  const marker = {
+    ...make("highlight"),
+    groupId: group.id,
+    layerId: map.id,
+    sourceId: map.sourceId,
+    featureId: "pier",
+  };
+  const source = {
+    ...scene,
+    id: model.itemId(),
+    items: [map],
+    visualCueGroups: [group],
+    visualCues: [snow, rain, marker],
+  };
+  const targetMap = model.newItem("map", "island");
+  const draft = model.openDraft({
+    ...scene,
+    items: [targetMap],
+    visualCues: [make("snowfall")],
+  });
+  const target = draft.scene;
+  const copy = groups.copyVisualGroup(target, source, group.id);
+  assert.deepEqual(copy.reassign, ["linked sounds", "automatic triggers"]);
+  const edited = model.edit(draft, copy.update);
+  const added = edited.scene.visualCueGroups.at(-1);
+  assert.notEqual(added.id, group.id);
+  assert.equal(added.name, group.name);
+  assert.equal(added.mode, group.mode);
+  const rows = groups.members(edited.scene, added.id);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].strength, 71);
+  assert.equal(rows[0].name, snow.name + " (copy)");
+  assert.notEqual(rows[0].recipe.layers[0], snow.recipe.layers[0]);
+  assert.equal(rows[0].trackId, undefined);
+  assert.equal(rows[1].cueEvent, undefined);
+  assert.equal(rows[2].layerId, targetMap.id);
+  assert.equal(rows[2].featureId, "pier");
+  for (const [index, row] of rows.entries()) {
+    assert.notEqual(row.id, source.visualCues[index].id);
+    assert.equal(row.kind, source.visualCues[index].kind);
+  }
+  assert.deepEqual(model.undo(edited).scene, target);
+  const missing = groups.copyVisualGroup(scene, source, group.id);
+  assert.ok(missing.reassign.includes("map details"));
+  assert.equal(missing.update.visualCues[2].featureId, undefined);
+  assert.equal(groups.copyVisualGroup(scene, source, "gone"), undefined);
+  assert.equal(
+    groups.copyVisualGroup(
+      { ...scene, visualCues: Array(10).fill(rain) },
+      source,
+      group.id,
+    ),
+    undefined,
+  );
+});
+
+test("multiple artwork and particle cues keep separate IDs, strengths, clocks and sound links", () => {
   const grouped = groups.addVisualGroup(scene);
   const groupId = grouped.visualCueGroups[0].id;
   const snow = {
@@ -74,35 +140,62 @@ test("an artwork and particles combine without tinting the PNG or reusing source
     durationMs: 6000,
   };
   const original = { ...scene, ...grouped, visualCues: [snow, art] };
-  const { combined, patch, destination } = groups.combineAtmospheres(
-    original,
-    groupId,
-  );
-  assert.equal(combined.sourceId, art.sourceId);
-  assert.equal(combined.durationMs, 6000);
-  assert.equal(combined.trackId, undefined);
-  assert.equal(combined.recipe.layers[0].color, snow.color);
-  assert.equal(combined.recipe.layers[1].color, undefined);
-  assert.equal(recipes.recipeProblem(combined), undefined);
-  assert.notEqual(combined.recipe.layers[0].id, snow.recipe.layers[0].id);
-  assert.deepEqual(groups.members(patch, groupId), [combined]);
-  assert.deepEqual(
-    groups.members(patch, destination.id),
-    [snow, art].map((c) => ({ ...c, groupId: destination.id })),
-  );
   const secondArt = { ...art, id: model.itemId(), sourceId: model.itemId() };
-  assert.match(
-    groups.combineAtmospheres(
-      { ...original, visualCues: [art, secondArt] },
-      groupId,
-    ).problem,
-    /one artwork/,
-  );
+  const newCue = {
+    ...snow,
+    id: model.itemId(),
+    strength: 75,
+    trackId: model.itemId(),
+  };
+  const withArt = groups.placeVisualCue(original, secondArt, { groupId });
+  const stacked = groups.placeVisualCue({ ...original, ...withArt }, newCue, {
+    groupId,
+  });
+  assert.deepEqual(groups.members(stacked, groupId), [
+    snow,
+    art,
+    secondArt,
+    newCue,
+  ]);
   assert.equal(
-    groups.combineAtmospheres(
-      { ...original, visualCues: Array(12).fill(snow) },
-      groupId,
-    ).patch,
+    groups.placeVisualCue({ ...original, ...stacked }, newCue, { groupId }),
     undefined,
+  );
+  assert.equal(recipes.effectColour(art), undefined);
+  assert.equal(recipes.effectColour(snow), snow.color);
+  assert.equal(recipes.recipeProblem(art), undefined);
+  assert.equal(
+    groups.placeVisualCue(
+      { ...original, visualCues: Array(12).fill(snow) },
+      secondArt,
+      { groupId },
+    ),
+    undefined,
+  );
+});
+
+test("saved compositions stay intact while a standalone drawing has one colour control", () => {
+  const mist = recipes.newLayer("mist"),
+    vignette = recipes.newLayer("vignette");
+  const effect = make("snowfall");
+  const single = recipes.editLayers(effect, [mist]);
+  const edited = recipes.tintEffect(single, "#10428a");
+  assert.equal(recipes.effectColour(edited), "#10428a");
+  assert.equal(
+    recipes.localAtmosphere(edited).recipe.layers[0].color,
+    undefined,
+  );
+  assert.equal(recipes.localAtmosphere(edited).color, "#10428a");
+  const original = recipes.editLayers(effect, [
+    mist,
+    ...effect.recipe.layers,
+    vignette,
+  ]);
+  const tinted = recipes.tintEffect(original, "#4b853f");
+  assert.deepEqual(tinted.recipe, original.recipe);
+  assert.equal(recipes.effectColour(tinted), "#4b853f");
+  assert.deepEqual(
+    recipes.localAtmosphere(tinted).recipe.layers.map((l) => l.renderer),
+    ["mist", "particles", "vignette"],
   );
 });

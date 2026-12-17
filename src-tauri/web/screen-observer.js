@@ -4,10 +4,10 @@ import { createDisplay } from "./screen-display.js";
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
   window,
-  { read, now, status, localVideo, onPages },
+  { read, now, status, localVideo, onPages, onVisualFailure },
 ) {
   const { performance } = window;
-  let output, picture, card, feedback, paintedRevision;
+  let output, picture, feedback, paintedRevision;
   let received = 0;
   // An iframe has its own time origin. Only exchange host times across it.
   const time = () =>
@@ -19,6 +19,8 @@ export function observeDisplay(
     () => !!picture && !picture.signal.aborted,
     {
       now: time,
+      privatePreview: !!onVisualFailure,
+      failed: onVisualFailure,
       onVideo(state) {
         if (!picture || !output?.playback?.current) return;
         if (state === picture.videoStatus) return;
@@ -60,10 +62,18 @@ export function observeDisplay(
           }
         : undefined,
     },
-    async (artworkSeq, signal) =>
-      new Uint8Array(await read({ artworkSeq }, signal, output.revision)),
+    readImage,
   );
   const { playback, visuals, marks } = display;
+  async function readImage(visualSeq, signal, { revision }) {
+    try {
+      return new Uint8Array(await read({ visualSeq }, signal, revision));
+    } catch {
+      // Watch reads report a stale asset by rejecting. Only a newly
+      // approved camera picture can authorise another attempt.
+      return undefined;
+    }
+  }
   async function segment(action, segment, signal) {
     if (action !== "media" || !picture)
       throw Error("Unavailable display asset");
@@ -103,12 +113,6 @@ export function observeDisplay(
   }
 
   function cancel(camera = false, timer = false) {
-    // Completed artwork is bound to the cue. In-flight asset requests are
-    // bound to a picture revision and need the new approval after a move.
-    if (!camera || !card?.bytes || card.seq !== output.visual?.cue?.visualSeq) {
-      card?.abort();
-      card = undefined;
-    }
     picture?.abort();
     picture = undefined;
     display.cancel();
@@ -149,6 +153,7 @@ export function observeDisplay(
     display.paint(image, { ...output, nowMs: time() }, paintedRevision);
     paintedRevision = output.revision;
     attempt.ready = true;
+    visuals.approveFrame({ revision: paintedRevision });
     overlays();
     report();
   }
@@ -192,33 +197,8 @@ export function observeDisplay(
       timestamp - (local ? 0 : age(host)),
     );
 
-    const visualSeq = visual?.cue?.visualSeq;
-    if (card?.seq !== visualSeq) {
-      card?.abort();
-      card = undefined;
-    }
     if (!visual) return visuals.clear();
-    if (!visual.cue && visual.hiddenFocus !== true) visuals.clearForeground();
-    if (visualSeq == null)
-      return visuals.receive({ ...visual, nowMs: host }, timestamp, true);
-    // A large card must never hold up independent weather or pointer input.
-    if (!card) {
-      visuals.clearForeground();
-      const pending = new window.AbortController();
-      card = pending;
-      pending.seq = visualSeq;
-      read({ visualSeq }, pending.signal, output.revision)
-        .then((bytes) => {
-          if (pending.signal.aborted) return;
-          pending.bytes = new Uint8Array(bytes);
-          overlays();
-        })
-        .catch(() => {});
-    }
-    const state = card.bytes
-      ? { ...visual, nowMs: host, cue: { ...visual.cue, data: card.bytes } }
-      : { nowMs: host, weather: visual.weather };
-    visuals.receive(state, timestamp, true);
+    visuals.receive({ ...visual, nowMs: host }, timestamp, true);
   }
 
   function update(data, local) {

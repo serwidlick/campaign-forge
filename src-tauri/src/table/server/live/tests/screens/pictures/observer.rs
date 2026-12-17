@@ -13,13 +13,13 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     let status = command(host, show).await.unwrap();
     assert_eq!(status["watchScreen"], true);
     let address = json!({
-        "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]
+        "playbackRevision":1, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]
     });
     let watch = |input| performance::gm(&table, &seat.token, "table_watch_screen", input);
     let read_asset = |input: &Value| {
         table
             .http
-            .post(format!("{}/api/gm/screen-asset", table.origin))
+            .post(format!("{}/api/gm/v1/screen-asset", table.origin))
             .bearer_auth(&seat.token)
             .json(input)
             .send()
@@ -128,8 +128,7 @@ async fn watch_screen_rechecks_gm_authority_and_pairing_after_waiting() {
     let seat = table.seat("GM").await;
     table.pair(&seat.token, "Remote GM", true);
     let status = command(host, json!({"action":"status"})).await.unwrap();
-    let mut input =
-        json!({"epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
+    let mut input = json!({"playbackRevision":1, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
     let first = performance::gm(&table, &seat.token, "table_watch_screen", input.clone()).await;
     input["version"] = first["version"].clone();
     let watching = table

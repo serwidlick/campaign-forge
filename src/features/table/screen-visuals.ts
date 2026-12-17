@@ -4,33 +4,17 @@ import type {
   ScreenSummary,
   VisualCommand,
 } from "@/lib/types";
-import {
-  isWeather,
-  latestVisualVersion,
-  visualCueVersion,
-  weatherSettingsVersion,
-} from "@/features/scenes/visual-presets";
-import { visualGroupProblem } from "@/features/scenes/visual-groups";
+import { isWeather, visualPreset } from "@/features/scenes/visual-presets";
 import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
 type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
-export type VisualChannel = "visual" | "weather";
 export type VisualAction =
-  | { cueId: string; visualOnly?: boolean; weatherTimed?: boolean }
-  | { groupId: string; visualOnly?: boolean; weatherTimed: boolean }
+  | { cueId: string; visualOnly?: boolean; holdWeather?: boolean }
+  | { groupId: string; visualOnly?: boolean; holdWeather?: boolean }
   | { stopGroupId: string }
-  | { stopCueId: string };
-
-export function activeWeather(screen: ScreenSummary) {
-  return screen.weatherCues ?? (screen.weatherCue ? [screen.weatherCue] : []);
-}
-
-/** New screens advertise an empty list even before the first effect.
- * Older ones have one sustained slot and use the foreground for timers. */
-export function layeredWeather(screens: ScreenSummary[]) {
-  return screens.length > 0 && screens.every((s) => s.weatherCues != null);
-}
+  | { stopCueId: string }
+  | { stopWeather: true };
 
 /** Keep the host clock outside React state. Even identical poll replies
  * refresh the sample, without making every still scene render again. */
@@ -83,7 +67,7 @@ export function visualAvailability(screens: ScreenSummary[]): {
 } {
   let waiting: string | undefined;
   for (const s of screens) {
-    if (!s.visualCuesV1)
+    if (!s.activeVisuals)
       return {
         warning: `Screen ${s.target} needs a newer display. Choose a supported screen.`,
       };
@@ -108,50 +92,19 @@ export function visualBlock(screens: ScreenSummary[]) {
   return warning ?? waiting;
 }
 
-/** A mixed audience can still use its original title, focus and edge cues. */
 export function visualIssue(
   screens: ScreenSummary[],
   id: string,
-  channel: VisualChannel = "visual",
+  holdWeather = false,
 ) {
   for (const screen of screens) {
     const cue = screen.visualCues?.find((c) => c.id === id);
-    if (!cue) return `This visual is unavailable on Screen ${screen.target}.`;
+    if (!screen.activeVisuals || !cue || !visualPreset(cue.kind))
+      return `This visual is unavailable on Screen ${screen.target}.`;
     if (cue.unavailableVisual)
       return `Screen ${screen.target} · ${cue.unavailableVisual}`;
-    const recipe = cue.recipeLevel ?? cue.recipe?.version;
-    if (cue.kind === "atmosphere") {
-      if (
-        channel !== "weather" ||
-        !screen.visualCuesV2 ||
-        screen.weatherCues == null ||
-        !recipe ||
-        recipe > latestVisualVersion - 8 ||
-        recipe > (screen.recipeLevel ?? 0)
-      )
-        return `Update Screen ${screen.target} for this atmosphere or choose a compatible display.`;
-    }
-    const version = visualCueVersion(cue);
-    if (
-      version > latestVisualVersion ||
-      (!screen.visualCuesV2 && version > 5) ||
-      (isWeather(cue.kind) &&
-        cue.kind !== "atmosphere" &&
-        version > (screen.weatherVersion ?? weatherSettingsVersion))
-    )
-      return `Update Screen ${screen.target} for this effect.`;
-    if (
-      isWeather(cue.kind) &&
-      screen.weatherCues == null &&
-      (version >= weatherSettingsVersion ||
-        screens.some((s) => s.weatherCues != null))
-    )
-      return `Update Screen ${screen.target} for layered weather or select a single screen.`;
-    if (channel === "weather") {
-      if (!isWeather(cue.kind)) return "Only weather effects can stay on.";
-      if (screen.weatherSeq == null)
-        return `Update Screen ${screen.target} to keep weather on.`;
-    }
+    if (holdWeather && !isWeather(cue.kind))
+      return "Only weather effects can stay on.";
   }
 }
 
@@ -168,10 +121,7 @@ export function visualSound(screens: ScreenSummary[], id: string) {
 /** The definition names the owning group even for solo starts. Only the
  * active occurrence says which members Play all can still stop. */
 export function playingGroup(screen: ScreenSummary, id: string) {
-  return (
-    screen.visualCue?.groupId === id ||
-    activeWeather(screen).some((cue) => cue.groupId === id)
-  );
+  return !!screen.activeVisuals?.some((cue) => cue.groupId === id);
 }
 
 export function visualGroupIssue(
@@ -182,7 +132,7 @@ export function visualGroupIssue(
   const cues = screens[0]?.visualCues?.filter((cue) => cue.groupId === id);
   if (!cues?.length) return "This cue group is unavailable.";
   for (const screen of screens) {
-    if (!screen.weatherCues || screen.weatherSeq == null)
+    if (!screen.activeVisuals)
       return `Update Screen ${screen.target} for group playback.`;
     const group = screen.visualCueGroups?.find((g) => g.id === id);
     const members = screen.visualCues?.filter((cue) => cue.groupId === id);
@@ -195,20 +145,10 @@ export function visualGroupIssue(
     )
       return `This group is unavailable on Screen ${screen.target}.`;
   }
-  const conflict = visualGroupProblem(cues);
-  if (conflict) return conflict;
-  const tracks = new Set<string>();
   for (const cue of cues) {
-    const issue = visualIssue(
-      screens,
-      cue.id,
-      isWeather(cue.kind) ? "weather" : "visual",
-    );
+    const issue = visualIssue(screens, cue.id);
     if (issue) return issue;
     if (!withSound || !cue.trackId) continue;
-    if (tracks.has(cue.trackId))
-      return "Two cues use the same sound. Uncheck Include linked sounds to play the visuals together.";
-    tracks.add(cue.trackId);
     const problem = visualSound(screens, cue.id);
     if (problem)
       return problem + " Uncheck Include linked sounds to play visuals only.";
@@ -226,7 +166,6 @@ export function createVisualControls(
     screens: ScreenSummary[],
     requestId: string,
     action?: VisualAction,
-    channel: VisualChannel = "visual",
   ) {
     const { status, uncertain } = state.getState();
     const presentationId = screens[0]?.presentationId;
@@ -235,8 +174,6 @@ export function createVisualControls(
     const stop = action && "stopCueId" in action ? action.stopCueId : undefined;
     const stopGroup =
       action && "stopGroupId" in action ? action.stopGroupId : undefined;
-    const grouped =
-      stopGroup !== undefined || !!(trigger && "groupId" in trigger);
     const timer = watchdog(
       "Visual delivery unconfirmed. Check the screens before trying again.",
       4500,
@@ -251,48 +188,50 @@ export function createVisualControls(
         throw new Error(
           "Check the playing scene and select its screens again.",
         );
-      const weather = channel === "weather";
-      if (grouped && weather)
-        throw new Error("A cue group controls its own weather layers.");
-      if (
-        !grouped &&
-        (trigger?.weatherTimed || stop !== undefined) &&
-        (!weather || !layeredWeather(screens))
-      )
-        throw new Error("Select screens that support layered weather.");
-      const sequence = weather ? "weatherSeq" : "visualSeq";
       if (trigger) {
         const reason =
           visualBlock(screens) ||
           ("groupId" in trigger
             ? visualGroupIssue(screens, trigger.groupId, !trigger.visualOnly)
-            : visualIssue(screens, trigger.cueId, channel) ||
+            : visualIssue(screens, trigger.cueId, trigger.holdWeather) ||
               (!trigger.visualOnly && visualSound(screens, trigger.cueId)));
         if (reason) throw new Error(reason);
       }
       const visualTargets = screens.map((s) => {
         const current = status.screens?.find((t) => s.target === t.target);
-        const seq = s[sequence];
+        const seq = s.visualSeq;
+        // Capture the plays the GM saw. A later snapshot may include a
+        // restart of the same row, or have already lost a finished member.
+        const plays = trigger
+          ? undefined
+          : s.activeVisuals
+              ?.filter((c) => {
+                if (stopGroup !== undefined) return c.groupId === stopGroup;
+                if (stop !== undefined) return c.id === stop;
+                if (action && "stopWeather" in action)
+                  return s.visualCues?.some(
+                    (cue) => cue.id === c.id && isWeather(cue.kind),
+                  );
+                return true;
+              })
+              .map((c) => c.seq);
         if (
           !current ||
           !samePaint(current, s) ||
           s.presentationId !== presentationId ||
           current.presentationId !== presentationId ||
-          (weather &&
-            (s.weatherCues == null) !== (current.weatherCues == null)) ||
-          (grouped &&
-            (s.weatherSeq == null ||
-              s.weatherSeq !== current.weatherSeq ||
-              !current.weatherCues ||
-              !current.visualCueGroups ||
-              (stopGroup !== undefined &&
-                (!playingGroup(s, stopGroup) ||
-                  !playingGroup(current, stopGroup))))) ||
-          (stop !== undefined &&
-            !current.weatherCues?.some((c) => c.id === stop)) ||
+          !s.activeVisuals ||
+          !current.activeVisuals ||
+          (!trigger &&
+            (!plays ||
+              (!plays.length &&
+                (stop !== undefined || stopGroup !== undefined)) ||
+              plays.some(
+                (id) => !Number.isSafeInteger(id) || id < 1 || id > seq,
+              ))) ||
           s.pairingRevision == null ||
           seq == null ||
-          current[sequence] !== seq
+          (!plays?.length ? current.visualSeq !== seq : current.visualSeq < seq)
         )
           throw new Error(
             "The picture or visual changed. Check the screens and try again.",
@@ -302,7 +241,7 @@ export function createVisualControls(
           revision: s.revision,
           pairingRevision: s.pairingRevision,
           seq,
-          ...(grouped && { weatherSeq: s.weatherSeq }),
+          ...(plays && { plays }),
         };
       });
       const command: VisualCommand = {
@@ -311,7 +250,6 @@ export function createVisualControls(
         presentationId,
         visualTargets,
         acceptByMs: deadline(epoch),
-        ...(weather && { weather: true }),
         ...(trigger
           ? {
               action: "triggerVisual",
@@ -319,6 +257,8 @@ export function createVisualControls(
             }
           : {
               action: "clearVisual",
+              ...(action &&
+                "stopWeather" in action && { weather: true as const }),
               ...(stop !== undefined && { cueId: stop }),
               ...(stopGroup !== undefined && { groupId: stopGroup }),
             }),

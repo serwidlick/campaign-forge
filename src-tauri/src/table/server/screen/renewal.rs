@@ -347,13 +347,10 @@ impl<'a> Renewal<'a> {
             } else {
                 item.picture = Some(picture.clone());
                 let deadline = session.render_due;
-                let manual_visual = session.visual.manual_active();
-                session.present(&item, false, now);
+                session.present_frame(&item, false, *turn_changed, now);
                 session.source_confirmed = true;
                 if *turn_changed {
-                    if !manual_visual {
-                        session.queue_visual(scenes::CueEvent::Turn);
-                    }
+                    session.queue_visual(scenes::CueEvent::Turn);
                     let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
                     if session.playback.trigger_turn(at) {
                         session.changed.send_replace(());

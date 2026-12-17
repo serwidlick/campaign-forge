@@ -19,6 +19,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import type { ScreenAction } from "../../src-tauri/web/screen.js";
+import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type { WatchRequest, WatchReply, WatchAsset } from "./screen-watch";
 import type { Cut } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
@@ -186,13 +187,8 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 
 const sceneCapabilities = {
   sceneVersion: 12,
-  visualCueGroups: true,
+  playbackRevision,
   effectLibrary: true,
-  recipeLevel: 3,
-  visualCuesV1: true,
-  visualCuesV2: true,
-  visualCuesV3: true,
-  visualCuesV4: true,
   mapAnnotationsV1: true,
   multiVideo: true,
   audioPlaylist: true,
@@ -693,7 +689,7 @@ export const table = {
   watchScreen(input: WatchRequest, signal: AbortSignal) {
     signal.throwIfAborted();
     const request = {
-      input: { ...input, recipeLevel: sceneCapabilities.recipeLevel },
+      input: { ...input, playbackRevision },
     };
     return inTauri
       ? call<WatchReply>("table_watch_screen", request)
@@ -703,7 +699,7 @@ export const table = {
     signal.throwIfAborted();
     const bytes = inTauri
       ? await invoke<ArrayBuffer | number[]>("table_watch_asset", {
-          input,
+          input: { ...input, playbackRevision },
           remote: remoteGm,
         })
       : await web.gmScreenAsset(input, signal);

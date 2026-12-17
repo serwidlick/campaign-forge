@@ -37,7 +37,8 @@ async function cueLayout(panel, triggers) {
   return { width, height, rows };
 }
 
-export async function checkSceneVisuals({ open, page, button, canvas }) {
+export async function checkSceneVisuals({ open, page, button }) {
+  const canvas = page.locator('[aria-label="Cue preview"]');
   const panel = page.getByRole("dialog");
   const triggers = () =>
     page.evaluate(() =>
@@ -46,11 +47,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
       ),
     );
   await open(1320, "visuals");
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
-  await button("Add cue").click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
+  await button("Browse effects").click();
   await button("Title · Built-in").click();
   assert.ok(await button("Add to scene").isDisabled());
   await panel.getByLabel("Player text").fill("First light");
@@ -86,16 +84,16 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     "A draft cannot change the current buttons",
   );
   await button("Watch the cliff", panel).click();
-  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor();
   assert.deepEqual(
     (await triggers())[0].visualTargets.map((s) => s.target),
     [1, 2],
   );
-  await button("Clear visual on Screen 1 and 2", panel).click();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).click();
   await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
   await panel.getByLabel("Visual destination").selectOption("2");
   await button("Watch the cliff", panel).click();
-  await button("Clear visual on Screen 2", panel).waitFor();
+  await button("Stop Watch the cliff on Screen 2", panel).waitFor();
   assert.deepEqual(
     (await triggers())[2].visualTargets.map((s) => s.target),
     [2],
@@ -117,7 +115,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   );
   await picker.selectOption({ index: 1 });
   await button("Enter West Light", panel).click();
-  await button("Clear visual on Screen 1", panel).waitFor();
+  await button("Stop Enter West Light on Screen 1", panel).waitFor();
   const last = (await triggers()).at(-1);
   assert.deepEqual(
     last.visualTargets.map((t) => t.target),
@@ -128,7 +126,9 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     "The command contains an ID, never draft text",
   );
   await page.evaluate(() => window.refreshPicture());
-  await button("Clear visual on Screen 1", panel).waitFor({ state: "hidden" });
+  await button("Stop Enter West Light on Screen 1", panel).waitFor({
+    state: "hidden",
+  });
   assert.equal(
     await panel.getByText(/No paint confirmation/).count(),
     0,
@@ -151,7 +151,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     "Wait for the new sequence before repeating a cue",
   );
   await page.evaluate(() => window.finishVisualStatus());
-  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor();
   assert.deepEqual(
     await cliffLayout(),
     idle,
@@ -177,11 +177,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     [2],
   );
   await open(1320, "visuals&cueLibrary");
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
-  await button("Add cue").click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
+  await button("Browse effects").click();
   await button("From scenes").click();
   await button("Arrival · Last ferry").click();
   await button("Add to scene").click();
@@ -193,7 +190,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await button("Duplicate cue").click();
   await button("Move cue up").click();
   await button("Done").click();
-  await button("Add cue").click();
+  await button("Browse effects").click();
   await button("Focus · Built-in").click();
   await button("Add to scene").click();
   await button("Place on canvas").click();
@@ -218,11 +215,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.ok(saved.visualCues[2].center.every((n) => Math.abs(n - 0.25) < 0.01));
   assert.equal((await triggers()).length, 0);
   await open(897, "visuals&media&sounds");
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
-  await button("Add cue").click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
+  await button("Browse effects").click();
   await button("Thunder · Built-in").click();
   await button("Add to scene").click();
   const sound = page.getByLabel("Play sound with this cue");
@@ -240,7 +234,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   assert.deepEqual(await fields(), manual);
   await checkRichVisuals({ open, page, button, canvas, panel, triggers });
   await checkWeather({ open, page, button, panel, triggers });
-  await checkCueReplacements({ open, page, button, panel, triggers });
+  await checkIndependentCues({ open, page, button, panel, triggers });
   await checkLiveCueGroups({ open, page, button, panel, triggers });
   await open(1320, "media&mix&visuals");
   await page.evaluate(async () => {
@@ -263,15 +257,19 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await page.evaluate(() => {
     window.changeVisualSeat(2, {
       visualSeq: 1,
-      visualCue: {
-        id: "cliff",
-        requestId: "other",
-        painted: true,
-        remainingMs: 1000,
-      },
+      activeVisuals: [
+        {
+          id: "cliff",
+          requestId: "other",
+          painted: true,
+          remainingMs: 1000,
+        },
+      ],
     });
   });
-  await button("Clear visual on Screen 2", panel).waitFor({ timeout: 1500 });
+  await button("Stop Watch the cliff on Screen 2", panel).waitFor({
+    timeout: 1500,
+  });
   await open(1320, "visuals&lateVisual");
   await button("Now playing").click();
   const ready = await cliffLayout();
@@ -283,7 +281,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await page.evaluate(() => {
     window.changeVisualSeat(1, {
       visualSeq: 2,
-      visualCue: undefined,
+      activeVisuals: [],
       visualResult: { requestId: "new", state: "painted" },
     });
     window.changeVisualSeat(2, { phase: "idle" });
@@ -295,40 +293,35 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     "The reduced group requires a new choice",
   );
   await open(390, "visuals&media");
-  await button("Inspector").tap();
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .tap();
-  await button("Add cue").tap();
+  await page.getByRole("tab", { name: "Cues", exact: true }).tap();
+  await button("Browse effects").tap();
   await button("Focus · Built-in").tap();
   await button("Add to scene").tap();
   await button("Place on canvas").tap();
-  await page.getByRole("tab", { name: "Scene", exact: true }).tap();
+  await canvas.scrollIntoViewIfNeeded();
   const phone = await canvas.boundingBox();
   await page.touchscreen.tap(
     phone.x + phone.width * 0.25,
     phone.y + phone.height * 0.5,
   );
-  await button("Inspector").tap();
   await button("Finish placement").waitFor();
   const x = await page
     .getByRole("slider", { name: "Left", exact: true })
     .inputValue();
   assert.ok(
     Math.abs(Number(x) - 25) <= 1,
-    "Placement survives the compact inspector switch",
+    "Touch placement uses the cue preview's own dimensions",
   );
   await button("Try here").tap();
-  await page.getByRole("tab", { name: "Scene", exact: true }).tap();
-  await button("Inspector").tap();
   await button("Stop trial").waitFor();
+  await page.getByRole("tab", { name: "Scene", exact: true }).tap();
+  assert.equal(await page.locator("[data-visual-trial]").count(), 0);
   assert.equal((await triggers()).length, 0);
   await open(390, "visuals");
   await button("Now playing").tap();
   await button(/Visuals · 1/, panel).tap();
   await button("Watch the cliff", panel).tap();
-  await button("Clear visual on Screen 1 and 2", panel).tap();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).tap();
   await button("Blank all", panel).waitFor();
   assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
   console.log(
@@ -336,10 +329,10 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   );
 }
 
-async function checkCueReplacements({ open, page, button, panel, triggers }) {
+async function checkIndependentCues({ open, page, button, panel, triggers }) {
   const controls = panel.getByRole("region", { name: "Visual cues" });
   const target = controls.getByLabel("Visual destination");
-  const bell = button("Ring the bell", controls);
+  const bell = cueButton(controls, "Ring the bell");
   const lanterns = cueButton(controls, "Flickering forest lanterns");
   const embers = cueButton(controls, "Campfire embers");
   const layout = () =>
@@ -359,9 +352,8 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
     await page.evaluate(async () => {
       for (const screen of window.controller.state.getState().status.screens) {
         const [focus, rain, mist, lightning] = screen.visualCues;
-        // Like a live screen summary, send recipe levels without the artwork.
+        // The GM receives definitions without private artwork or recipes.
         window.changeVisualSeat(screen.target, {
-          recipeLevel: 3,
           visualCues: [
             focus,
             { ...focus, id: "bell", kind: "edge", name: "Ring the bell" },
@@ -369,7 +361,6 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
               ...rain,
               id: "lanterns",
               kind: "atmosphere",
-              recipeLevel: 2,
               durationMs: 24000,
               name: "Flickering forest lanterns",
             },
@@ -377,7 +368,6 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
               ...mist,
               id: "embers",
               kind: "atmosphere",
-              recipeLevel: 1,
               name: "Campfire embers",
             },
             lightning,
@@ -390,18 +380,20 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
     if (width === 390) await button(/Visuals · 5/, controls).tap();
     const idle = await layout();
     await button("Watch the cliff", controls).click();
-    await bell.getByText("Replaces Watch the cliff").waitFor();
+    await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
+    await bell.click();
+    await button("Stop Ring the bell on Screen 1 and 2", controls).waitFor();
+    await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
     await button("Keep Flickering forest lanterns on", controls).click();
-    const replacement = "Replaces Flickering forest lanterns";
-    await embers.getByText(replacement).waitFor();
-    assert.ok(
-      (await embers.getAttribute("aria-description")).includes(replacement),
-    );
-    assert.ok((await embers.getAttribute("title")).includes(replacement));
+    await button(
+      "Turn off Flickering forest lanterns on Screen 1 and 2",
+      controls,
+    ).waitFor();
+    assert.equal(await controls.getByText(/Replaces /).count(), 0);
     assert.deepEqual(
       await layout(),
       idle,
-      "Replacement hints stay in the detail line",
+      "Independent foreground cues stay in their rows",
     );
 
     await target.selectOption("2");
@@ -409,7 +401,7 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
     await button("Stop Campfire embers on Screen 2", controls).waitFor();
     await target.selectOption("0");
     await button(
-      "Turn off Flickering forest lanterns on Screen 1",
+      "Turn off Flickering forest lanterns on Screen 1 and 2",
       controls,
     ).waitFor();
     assert.deepEqual(
@@ -440,14 +432,21 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
 
     await page.evaluate(async () => {
       window.changeVisualSeat(2, {
-        weatherFailure: { id: "embers", requestId: "failed" },
-        recipeLevel: 0,
+        visualFailures: [
+          { id: "embers", requestId: "failed" },
+          { id: "bell", requestId: "failed" },
+        ],
+        activeVisuals: undefined,
       });
       await window.controller.poll();
     });
     await panel
       .getByRole("alert")
       .getByText(/Screen 2 couldn’t display Campfire embers/)
+      .waitFor();
+    await panel
+      .getByRole("alert")
+      .getByText(/Screen 2 couldn’t display Ring the bell/)
       .waitFor();
     assert.ok(await lanterns.isDisabled());
     assert.ok(await stop.isEnabled());
@@ -471,7 +470,7 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
     );
   }
   console.log(
-    "Now playing keeps replacement hints, split stops and display failures in place",
+    "Now playing keeps parallel cues, split stops and display failures in place",
   );
 }
 
@@ -493,7 +492,7 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     await open(width, "visuals&layered&weather&cueGroups&liveCueGroups");
     await tab.click();
     await button("Now playing").click();
-    if (width === 390) await button(/Visuals · 4/, panel).tap();
+    if (width === 390) await button(/Visuals · 8/, panel).tap();
     await play.waitFor();
     assert.equal(await button("Play Signals together", controls).count(), 0);
     const idle = await layout();
@@ -501,22 +500,27 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     await stop.waitFor();
     await button("Stop Rainfall on Screen 1 and 2", controls).waitFor();
     await button("Stop Sea fog on Screen 1 and 2", controls).waitFor();
-    await button("Clear visual on Screen 1 and 2", controls).waitFor();
+    await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
+    for (const [name, seconds] of [
+      ["Waves", 8],
+      ["Snowfall", 6],
+      ["Embers", 3],
+      ["Warning", 2],
+    ]) {
+      const member = button("Stop " + name + " on Screen 1 and 2", controls);
+      await member.getByText(seconds + "s", { exact: true }).waitFor();
+    }
     const commands = await triggers();
     assert.equal(commands.length, 1, "The group starts with one command");
     const [start] = commands;
     assert.equal(start.groupId, "storm");
-    assert.equal(start.weatherTimed, true);
+    assert.equal(start.holdWeather, undefined);
     assert.equal(start.visualOnly, false);
     assert.deepEqual(
-      start.visualTargets.map(({ target, seq, weatherSeq }) => [
-        target,
-        seq,
-        weatherSeq,
-      ]),
+      start.visualTargets.map(({ target, seq }) => [target, seq]),
       [
-        [1, 0, 7],
-        [2, 0, 7],
+        [1, 0],
+        [2, 0],
       ],
     );
     assert.deepEqual(
@@ -536,7 +540,10 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
       await button("Stop Sea fog on Screen 1 and 2", controls).isVisible(),
     );
     assert.ok(
-      await button("Clear visual on Screen 1 and 2", controls).isVisible(),
+      await button(
+        "Stop Watch the cliff on Screen 1 and 2",
+        controls,
+      ).isVisible(),
     );
     assert.deepEqual(await layout(), idle);
     await rain.click();
@@ -544,7 +551,7 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
       window.controller.state
         .getState()
         .status.screens.every((s) =>
-          s.weatherCues.some((c) => c.id === "rain" && !c.groupId),
+          s.activeVisuals.some((c) => c.id === "rain" && !c.groupId),
         ),
     );
     await stop.click();
@@ -555,7 +562,7 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
       0,
     );
     assert.equal(
-      await button("Clear visual on Screen 1 and 2", controls).count(),
+      await button("Stop Watch the cliff on Screen 1 and 2", controls).count(),
       0,
     );
     assert.deepEqual(
@@ -575,8 +582,8 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     await controls.getByLabel("Include linked sounds").uncheck();
     await controls.getByLabel("Keep weather on with Play all").check();
     await button("Collapse Storm arrives", controls).click();
-    await button(/Visuals · 4/, controls).click();
-    await button(/Visuals · 4/, controls).click();
+    await button(/Visuals · 8/, controls).click();
+    await button(/Visuals · 8/, controls).click();
     await button("Expand Storm arrives", controls).click();
     assert.ok(
       await controls.getByLabel("Keep weather on with Play all").isChecked(),
@@ -584,12 +591,21 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     await play.click();
     await button("Turn off Rainfall on Screen 2", controls).waitFor();
     await button("Turn off Sea fog on Screen 2", controls).waitFor();
+    await button("Turn off Snowfall on Screen 2", controls).waitFor();
+    await button("Turn off Embers on Screen 2", controls).waitFor();
+    await button("Stop Warning on Screen 2", controls).waitFor();
     const held = (await triggers()).at(-1);
-    assert.equal(held.weatherTimed, false);
+    assert.equal(held.holdWeather, true);
     assert.equal(held.visualOnly, true);
     assert.deepEqual(
       held.visualTargets.map((t) => t.target),
       [2],
+    );
+    await button("Turn off Snowfall on Screen 2", controls).click();
+    await button("Keep Snowfall on", controls).waitFor();
+    assert.equal((await triggers()).at(-1).cueId, "snow");
+    assert.ok(
+      await button("Turn off Embers on Screen 2", controls).isVisible(),
     );
     await controls.getByLabel("Visual destination").selectOption("0");
     await button("Collapse Storm arrives", controls).click();
@@ -621,14 +637,14 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   await button("Keep Rainfall on", panel).click();
   await button("Turn off Rainfall on Screen 1 and 2", panel).waitFor();
   const [start] = await triggers();
-  assert.equal(start.weather, true);
+  assert.equal(start.holdWeather, true);
   assert.equal(start.visualOnly, false);
   assert.deepEqual(
     start.visualTargets.map(({ seq }) => seq),
-    [7, 7],
+    [0, 0],
   );
   await button("Watch the cliff", panel).click();
-  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor();
   await button(/Visuals · 2/, panel).click();
   const folded = () =>
     cueLayout(panel, [
@@ -637,7 +653,7 @@ async function checkWeather({ open, page, button, panel, triggers }) {
       button("More for Screen 1", panel),
     ]);
   const both = await folded();
-  await button("Clear visual on Screen 1 and 2", panel).click();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).click();
   await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
   await button("Turn off Rainfall on Screen 1 and 2", panel).waitFor();
   assert.deepEqual(
@@ -647,30 +663,32 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   );
   await panel.getByLabel("Visual destination").selectOption("2");
   await button("Turn off Rainfall on Screen 2", panel).click();
-  await panel.getByText("Stop weather sent to Screen 2").waitFor();
+  await panel.getByText("Clear sent to Screen 2").waitFor();
   const stop = (await triggers()).at(-1);
   assert.equal(stop.action, "clearVisual");
-  assert.equal(stop.weather, true);
+  assert.equal(stop.cueId, "rain");
+  assert.equal(stop.weather, undefined);
   assert.deepEqual(
     stop.visualTargets.map(({ target, seq }) => [target, seq]),
-    [[2, 8]],
+    [[2, 3]],
   );
   await panel.getByLabel("Visual destination").selectOption("0");
   await button("Turn off Rainfall on Screen 1", panel).waitFor();
   await page.evaluate(async () => {
-    window.changeVisualSeat(2, { weatherSeq: undefined });
+    window.changeVisualSeat(2, { activeVisuals: undefined });
     await window.controller.poll();
   });
   await button(/Visuals · 2/, panel).click();
-  await panel.getByText(/Update Screen 2 to keep weather on/).waitFor();
+  await panel.getByText(/Screen 2 needs a newer display/).waitFor();
   assert.ok(await button("Turn off Rainfall on Screen 1", panel).isEnabled());
-  await button(/^Rainfall/, panel).click();
-  await button("Clear visual on Screen 1 and 2", panel).waitFor();
-  assert.ok(!(await triggers()).at(-1).visualOnly);
+  assert.ok(await button(/^Rainfall/, panel).isDisabled());
   await button("Turn off Rainfall on Screen 1", panel).click();
-  await panel.getByText("Stop weather sent to Screen 1").waitFor();
+  await panel.getByText("Clear sent to Screen 1").waitFor();
   assert.ok(await button("Keep Rainfall on", panel).isDisabled());
-  await button("Clear visual on Screen 1 and 2", panel).waitFor();
+  await panel.getByLabel("Visual destination").selectOption("1");
+  await button(/^Rainfall/, panel).click();
+  await button("Stop Rainfall on Screen 1", panel).waitFor();
+  assert.ok(!(await triggers()).at(-1).visualOnly);
   await open(390, "visuals&weather");
   await button("Now playing").tap();
   await button(/Visuals · 2/, panel).tap();
@@ -685,8 +703,8 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   const playing = await compact();
   assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
   await button("Turn off Rainfall on Screen 1 and 2", panel).tap();
-  await button("Clear visual on Screen 1 and 2", panel).tap();
-  await button("Clear visual on Screen 1 and 2", panel).waitFor({
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).tap();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor({
     state: "hidden",
   });
   assert.deepEqual(
@@ -750,10 +768,11 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     assert.equal(await controls.getByText("Off", { exact: true }).count(), 2);
     await button("Lightning", panel).click();
     const strike = (await triggers()).at(-1);
-    assert.ok(strike.weather && strike.weatherTimed);
+    assert.equal(strike.cueId, "thunder");
+    assert.ok(!strike.holdWeather && !strike.weather);
     await button("Watch the cliff", panel).click();
     await button("Stop Lightning on Screen 1 and 2", controls).waitFor();
-    await button("Clear visual on Screen 1 and 2", controls).waitFor();
+    await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
     assert.deepEqual(
       await layout(),
       idle,
@@ -785,7 +804,7 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     const clear = (await triggers()).at(-1);
     assert.equal(clear.action, "clearVisual");
     assert.equal(clear.cueId, "mist");
-    assert.equal(clear.weather, true);
+    assert.equal(clear.weather, undefined);
     await keepFog.waitFor();
     assert.ok(
       await original.evaluate(
@@ -803,7 +822,8 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     const stopAll = (await triggers()).at(-1);
     assert.equal(stopAll.action, "clearVisual");
     assert.equal(stopAll.cueId, undefined);
-    await button("Clear visual on Screen 1 and 2", panel).click();
+    assert.equal(stopAll.weather, true);
+    await button("Stop Watch the cliff on Screen 1 and 2", panel).click();
     await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
     assert.deepEqual(await layout(), idle, "Stopping effects keeps the layout");
     await panel.getByLabel("Visual destination").selectOption("2");
@@ -836,17 +856,14 @@ async function checkRichVisuals({
   const choose = (name) => page.getByRole("combobox", { name, exact: true });
   const card = (node) => node.locator("[data-visual-trial] img").first();
   const add = async (kind) => {
-    await button("Add cue").click();
+    await button("Browse effects").click();
     await panel.locator('[data-effect-tile="built-in/' + kind + '"]').click();
     if (["rain", "mist", "thunder", "waves"].includes(kind)) {
       await panel.getByLabel("Cue duration in seconds").fill("15");
       await button("Add to scene", panel).click();
     }
   };
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
   await add("image");
   assert.ok(await button("Try here").isDisabled());
   await choose("Picture").selectOption("pic");
@@ -1007,6 +1024,10 @@ async function checkRichVisuals({
   const displayedCard = preview.locator("#visual img");
   await button(/Cue 2.*Try here/, panel).click();
   await displayedCard.waitFor();
+  await button(/Cue 1.*Try here/, panel).click();
+  await displayedCard.nth(1).waitFor();
+  await button(/Cue 1.*Stop/, panel).click();
+  assert.equal(await displayedCard.count(), 1);
   for (const n of [4, 5, 6, 7])
     await button(new RegExp("Cue " + n + ".*Try here"), panel).click();
   for (const kind of weather)

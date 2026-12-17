@@ -701,7 +701,6 @@ export function createPlayback(window, post, observer) {
         multiVideo: true,
         audioPlaylist: true,
         audioGroups: true,
-        visualAudio: true,
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),

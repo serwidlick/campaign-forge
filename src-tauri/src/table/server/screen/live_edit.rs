@@ -54,6 +54,18 @@ impl Picture {
 
 impl Session {
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
+        self.present_frame(item, updating, false, now);
+    }
+
+    // Turn renewals refresh the same approved scene. Preserve cue clocks
+    // while reprojecting map highlights against the new public geometry.
+    pub(super) fn present_frame(
+        &mut self,
+        item: &Presentation,
+        updating: bool,
+        turn: bool,
+        now: Instant,
+    ) {
         let new_show = !updating
             && self
                 .item
@@ -70,7 +82,10 @@ impl Session {
             .as_ref()
             .and_then(|old| old.picture.as_deref())
             .zip(item.picture.as_deref())
-            .filter(|(old, next)| updating && old.camera_only(next))
+            .filter(|(old, next)| {
+                (updating && old.camera_only(next))
+                    || (turn && !new_show && old.scene.visual_cues == next.scene.visual_cues)
+            })
             .map(|(_, next)| &next.geometry);
         self.reset_picture(camera);
         self.source_confirmed = confirmed;

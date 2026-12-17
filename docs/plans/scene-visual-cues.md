@@ -1,5 +1,7 @@
 # Visual cues for scenes
 
+> **17 December 2026** · The [shared overlay delivery plan](shared-visual-overlay.md) supersedes this plan’s playback limits, layer editor and older-client support. See the [current cue model](../scene-effects.md#group-scene-cues) for how Together groups combine effects.
+
 **Implemented through phase 4 · 16 December 2026 · [Roadmap items 20 and 21](../../ROADMAP.md#playing-together)**
 
 The [GM walkthrough](../playing-at-the-table.md#prepare-and-use-visual-cues) covers authoring, private trials, supported triggers, sustained weather and Now playing. The two-browser walkthroughs run on loopback. Physical Wi-Fi and Android TV measurements remain outstanding.

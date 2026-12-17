@@ -300,7 +300,7 @@ test("weather trials keep labels and strength live but stop on sound, visual or 
   }
 });
 
-test("Preview can combine weather with a foreground and stop or replace just one layer", async (t) => {
+test("Preview keeps duplicate weather and foreground cues independent across starts, expiry and stops", async (t) => {
   const { usePreviewTrials } = await loadModule(
     "/src/features/scenes/use-visual-trial.ts",
   );
@@ -308,29 +308,98 @@ test("Preview can combine weather with a foreground and stop or replace just one
   const mist = presets.changePreset(cues.newVisualCue(), "mist");
   const thunder = presets.changePreset(cues.newVisualCue(), "thunder");
   const heavy = { ...cues.copyVisualCue(rain), strength: 100 };
+  const title2 = { ...cues.copyVisualCue(title), text: "Above the waves" };
   const scene = {
     ...original,
     version: 7,
-    visualCues: [rain, mist, thunder, heavy, title],
+    visualCues: [rain, mist, thunder, heavy, title, title2],
   };
   let trials;
   const render = await mount(t, ({ live = false }) => {
     trials = usePreviewTrials(scene, live);
   });
   const toggle = (cue) => act(() => trials.toggle(cue));
-  for (const cue of [rain, title, mist, thunder]) await toggle(cue);
-  assert.deepEqual(trials.weather, [thunder, mist, rain]);
-  assert.equal(trials.foreground.effect.id, title.id);
-  await toggle(heavy);
-  await act(() => trials.stopWeather(rain));
-  assert.deepEqual(trials.weather, [heavy, thunder, mist]);
+  const active = () => trials.active.map((entry) => entry.cue);
+  for (const cue of [rain, title, mist, thunder, heavy, title2])
+    await toggle(cue);
+  assert.deepEqual(active(), [rain, title, mist, thunder, heavy, title2]);
+  const originalRain = trials.active[0];
+  const heavyRain = trials.active[4];
+  assert.equal(trials.visual.seq, 6);
+  assert.deepEqual(
+    trials.visual.layers.map((l) => l.seq),
+    [1, 2, 3, 4, 5, 6],
+  );
+  await toggle(rain);
+  assert.deepEqual(active(), [title, mist, thunder, heavy, title2]);
+  await toggle(rain);
+  await act(() => trials.stop(originalRain.seq));
+  assert.deepEqual(active(), [title, mist, thunder, heavy, title2, rain]);
+  assert.equal(trials.active[3], heavyRain);
+  assert.ok(trials.active.at(-1).seq > originalRain.seq);
   await toggle(mist);
-  await act(() => trials.stopWeather(thunder));
-  assert.deepEqual(trials.weather, [heavy]);
-  assert.equal(trials.foreground.effect.id, title.id);
+  await toggle(title);
+  await act(() => trials.stop(heavyRain.seq));
+  assert.deepEqual(active(), [thunder, title2, rain]);
   await render({ live: true });
-  assert.deepEqual(trials.weather, []);
-  assert.equal(trials.foreground.effect, null);
+  assert.deepEqual(trials.visual.layers, []);
+  assert.deepEqual(active(), []);
+});
+
+test("both private rehearsals stop the intended play, preserve solo restarts and update strength in place", async (t) => {
+  const { usePreviewTrials } = await loadModule(
+    "/src/features/scenes/use-visual-trial.ts",
+  );
+  const group = { id: model.itemId(), name: "Surf", mode: "together" };
+  const waves = {
+    ...presets.changePreset(ring, "waves"),
+    groupId: group.id,
+    strength: 25,
+    trackId: "surf-sound",
+  };
+  const second = { ...cues.copyVisualCue(waves), strength: 70 };
+  const scene = {
+    ...original,
+    version: 12,
+    visualCueGroups: [group],
+    visualCues: [waves, second],
+  };
+  let preview;
+  const render = await mount(t, ({ draft = scene, artVersion = 1 }) => {
+    preview = usePreviewTrials(draft, false, artVersion);
+  });
+  await act(() => preview.toggleGroup(group));
+  const [first, other] = preview.active;
+  assert.equal(first.startMs, other.startMs);
+  assert.equal(first.groupId, group.id);
+  assert.equal(preview.playing(waves), true);
+  assert.equal(preview.playingGroup(group), true);
+  await render({
+    draft: { ...scene, visualCues: [{ ...waves, strength: 36 }, second] },
+  });
+  assert.equal(preview.visual.layers[0].cue.strength, 36);
+  assert.equal(preview.active[0].seq, first.seq);
+  assert.equal(preview.active[0].endMs, first.endMs);
+  await act(() => preview.toggle(waves));
+  assert.deepEqual(preview.active, [other]);
+  await act(() => preview.toggle(waves));
+  const replay = preview.active.at(-1);
+  assert.equal(replay.groupId, undefined);
+  await act(() => preview.failed(first.seq));
+  assert.deepEqual(preview.active, [other, replay]);
+  await act(() => preview.toggleGroup(group));
+  assert.deepEqual(preview.active, [replay]);
+  assert.equal(preview.playingGroup(group), false);
+  await act(() => preview.failed(replay.seq));
+  assert.deepEqual(preview.active, []);
+  assert.ok(preview.problem.includes(waves.name));
+  await act(() => preview.toggleGroup(group));
+  assert.equal(preview.problem, undefined);
+  await act(() => preview.failed(preview.active[0].seq));
+  assert.equal(preview.active.length, 1);
+  await render({ artVersion: 2 });
+  assert.equal(preview.active.length, 0);
+  assert.equal(preview.problem, undefined);
 });
 
 test("card approvals and media deletion checks include cue-only pictures", async () => {
@@ -515,12 +584,12 @@ test("a private trial stops when the map moves even if the cue is unchanged", as
   );
   const map = model.newItem("map", "island");
   const scene = { ...original, version: 5, items: [map], visualCues: [ring] };
-  const library = { scenes: [scene], sceneVersion: 5, visualCuesV1: true };
+  const library = { scenes: [scene], sceneVersion: 12, playbackRevision: 1 };
   let view;
   const render = await mount(t, ({ draft = scene, live = false }) => {
     view = useVisualCues({ scene: draft, library, endBurst() {} }, live);
   });
-  await act(() => find(view.inspector, (p) => p.open).props.open(ring.id));
+  await act(() => view.open(ring.id));
   function tryHere() {
     const button = find(
       view.inspector,

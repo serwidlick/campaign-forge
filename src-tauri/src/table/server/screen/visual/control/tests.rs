@@ -1,6 +1,132 @@
 use super::*;
 use crate::table::server::screen::tests::picture_fixture;
 
+#[test]
+fn captured_stop_ignores_other_starts_expiry_and_later_replays() {
+    let mut d = layered_displays();
+    let play = layer_command(&d, &[1, 2], "rain");
+    dispatch(&mut d, &play).unwrap();
+    let mut stop = layer_command(&d, &[1, 2], "rain");
+    stop.action = Action::ClearVisual;
+    stop.visual.hold_weather = false;
+    let later = layer_command(&d, &[1], "rain");
+    dispatch(&mut d, &later).unwrap();
+    let thunder = layer_command(&d, &[1, 2], "thunder");
+    dispatch(&mut d, &thunder).unwrap();
+    dispatch(&mut d, &stop).unwrap();
+    assert!(d.slots[0].visual.contains("rain"));
+    assert!(!d.slots[1].visual.contains("rain"));
+    assert!(d.slots[..2].iter().all(|s| s.visual.contains("thunder")));
+    let mut clear = layer_command(&d, &[1, 2], "thunder");
+    clear.action = Action::ClearVisual;
+    clear.visual.hold_weather = false;
+    d.slots[0].visual.expire(u64::MAX);
+    dispatch(&mut d, &clear).unwrap();
+    assert!(d.slots[..2].iter().all(|s| s.visual.active.is_empty()));
+}
+
+#[test]
+fn receipt_for_an_older_snapshot_only_applies_to_its_surviving_plays() {
+    let mut d = layered_displays();
+    let rain = layer_command(&d, &[1], "rain");
+    dispatch(&mut d, &rain).unwrap();
+    let label = command(&d, &[1]);
+    dispatch(&mut d, &label).unwrap();
+    let later = layer_command(&d, &[1], "mist");
+    dispatch(&mut d, &later).unwrap();
+    let s = &mut d.slots[0];
+    let start = s.visual.active[2].start;
+    s.visual.observe(
+        &Poll {
+            visual_seq: Some(1),
+            visual_layers: Some(vec![1, 3]),
+            visual_failed: vec![2],
+            ..Default::default()
+        },
+        start,
+    );
+    assert!(s.visual.active[0].painted);
+    assert!(!s.visual.active[2].painted);
+    s.visual.expire(start + 1001);
+    let status = json!(s.visual_summary());
+    assert_eq!(status["visualFailures"][0]["id"], "private-cue-id");
+    assert_eq!(status["visualReceipts"][0]["seq"], 2);
+    assert_eq!(status["visualReceipts"][0]["state"], "missed");
+    assert_eq!(status["activeVisuals"][1]["seq"], 3);
+    let replay = command(&d, &[1]);
+    dispatch(&mut d, &replay).unwrap();
+    let s = &mut d.slots[0];
+    s.visual.observe(
+        &Poll {
+            visual_seq: Some(2),
+            visual_layers: Some(vec![]),
+            visual_failed: vec![2],
+            ..Default::default()
+        },
+        start + 1200,
+    );
+    assert_eq!(
+        s.visual.active.last().unwrap().request_id,
+        replay.visual.request_id
+    );
+    assert!(s.visual.failures.is_empty());
+}
+
+#[test]
+fn show_and_turn_survive_renewal_and_only_a_same_row_manual_play_has_priority() {
+    let mut d = layered_displays();
+    let s = &mut d.slots[0];
+    let mut item = picture_fixture();
+    let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
+    *scene = s
+        .item
+        .as_ref()
+        .unwrap()
+        .picture
+        .as_ref()
+        .unwrap()
+        .scene
+        .clone();
+    let cues = &mut scene.visual_cues;
+    cues[1].cue_event = Some(CueEvent::Show);
+    cues[3].cue_event = Some(CueEvent::Turn);
+    s.item = Some(item.clone());
+    s.queue_visual(CueEvent::Show);
+    let start = playback::clock();
+    s.visual
+        .start(title(), "title".into(), start, Origin::Manual, None, false);
+    s.present_frame(&item, false, true, Instant::now());
+    s.queue_visual(CueEvent::Turn);
+    s.sent = Some(s.revision);
+    s.observe_visual(&Poll {
+        ack: s.sent,
+        visual_seq: Some(0),
+        visual_layers: Some(vec![]),
+        ..Default::default()
+    });
+    assert_eq!(s.visual.active.len(), 3);
+    assert!(
+        s.visual.contains("private-cue-id")
+            && s.visual.contains("rain")
+            && s.visual.contains("mist")
+    );
+    let rain = s
+        .visual
+        .active
+        .iter()
+        .find(|a| a.cue.id == "rain")
+        .unwrap()
+        .cue
+        .clone();
+    s.visual
+        .start(rain, "manual".into(), start, Origin::Manual, None, true);
+    s.queue_visual(CueEvent::Show);
+    assert!(s.visual.pending.is_empty());
+    s.queue_visual(CueEvent::Turn);
+    s.visual.advance_picture();
+    assert!(s.visual.pending.is_empty());
+}
+
 mod groups;
 
 fn title() -> VisualCue {
@@ -37,9 +163,9 @@ fn confirmed(now: Instant) -> Displays {
 fn command(d: &Displays, targets: &[usize]) -> Command {
     let audience = targets.iter().map(|&target|{
         let s = &d.slots[target-1];
-        json!({"target":target,"revision":s.revision,"pairingRevision":s.approved_at,"seq":s.visual.seq})
+        json!({"target":target,"revision":s.revision,"pairingRevision":s.approved_at,"seq":s.visual.seq,"plays":s.visual.active.iter().map(|a| a.seq).collect::<Vec<_>>()})
     }).collect::<Vec<_>>();
-    serde_json::from_value(json!({"epoch":"host","action":"triggerVisual","presentationId":"test",
+    serde_json::from_value(json!({"epoch":"host","playbackRevision":1,"action":"triggerVisual","presentationId":"test",
         "requestId":Uuid::new_v4().to_string(),"cueId":title().id,"acceptByMs":playback::clock()+3000,"visualTargets":audience
     })).unwrap()
 }
@@ -66,48 +192,43 @@ fn sustained_weather_and_timed_visuals_have_independent_receipts_and_stops() {
         .scene
         .visual_cues = vec![title(), rain];
     s.item = Some(item);
-    s.visual.enhanced = true;
-    s.visual.weather.supported = true;
     let mut invalid = command(&d, &[1]);
-    invalid.visual.weather = true;
+    invalid.visual.hold_weather = true;
     assert!(dispatch(&mut d, &invalid).is_err());
-    let mut start = command(&d, &[1]);
-    start.visual.weather = true;
-    start.visual.cue_id = Some("rain".into());
+    let start = layer_command(&d, &[1], "rain");
     dispatch(&mut d, &start).unwrap();
     let title = command(&d, &[1]);
     dispatch(&mut d, &title).unwrap();
     let mut stop = command(&d, &[1]);
+    stop.visual.cue_id = None;
     stop.visual.weather = true;
     stop.action = Action::ClearVisual;
     let s = &mut d.slots[0];
-    assert_eq!(s.visual.wire(None)["weather"]["cue"]["kind"], "rain");
-    assert_eq!(s.visual.wire(None)["cue"]["kind"], "title");
-    s.visual.weather.observe(
+    let packet = s.visual.wire();
+    assert_eq!(packet["layers"][0]["cue"]["kind"], "rain");
+    assert_eq!(packet["layers"][1]["cue"]["kind"], "title");
+    s.visual.observe(
         &Poll {
-            weather_seq: Some(1),
-            weather_painted: Some(1),
+            visual_seq: Some(2),
+            visual_layers: Some(vec![1]),
             ..Default::default()
         },
         playback::clock() + 100,
     );
-    assert!(!s.visual.weather.waiting());
-    assert!(!s.visual.painted());
+    assert!(s.visual.active[0].painted);
+    assert!(!s.visual.active[1].painted);
     dispatch(&mut d, &stop).unwrap();
-    let s = &mut d.slots[0];
-    assert!(!s.visual.weather.running());
-    assert_eq!(s.visual.seq, 1);
-    assert_eq!(s.visual.wire(None)["cue"]["kind"], "title");
-    let mut restart = command(&d, &[1]);
-    restart.visual.weather = true;
-    restart.visual.cue_id = Some("rain".into());
-    restart.visual.visual_targets[0].seq = 2;
+    let s = &d.slots[0];
+    assert_eq!(s.visual.active.len(), 1);
+    assert_eq!(s.visual.seq, 3);
+    assert_eq!(s.visual.wire()["layers"][0]["cue"]["kind"], "title");
+    let restart = layer_command(&d, &[1], "rain");
     dispatch(&mut d, &restart).unwrap();
     dispatch(&mut d, &stop).unwrap();
-    assert!(d.slots[0].visual.weather.running());
+    assert!(d.slots[0].visual.contains("rain"));
     d.slots[0].visual.expire(u64::MAX);
     assert!(
-        !d.slots[0].visual.weather.running(),
+        d.slots[0].visual.active.is_empty(),
         "a missed start cannot play on reconnect"
     );
 }
@@ -128,21 +249,21 @@ fn weather_requires_support_from_every_recipient() {
             .push(rain);
         s.item = Some(item);
     }
-    d.slots[0].visual.enhanced = true;
+    d.slots[1].visual.supported = false;
     let trigger = command(&d, &[1, 2]);
     assert!(dispatch(&mut d, &trigger).is_err());
-    assert!(d.slots[0].visual.active.is_none());
-    d.slots[1].visual.enhanced = true;
+    assert!(d.slots[0].visual.active.is_empty());
+    d.slots[1].visual.supported = true;
     dispatch(&mut d, &trigger).unwrap();
-    let packet = d.slots[0].visual.wire(None);
-    assert_eq!(packet["cue"]["kind"], "rain");
-    assert!(packet["cue"].get("name").is_none());
+    let packet = d.slots[0].visual.wire();
+    assert_eq!(packet["layers"][0]["cue"]["kind"], "rain");
+    assert!(packet["layers"][0]["cue"].get("name").is_none());
     d.slots[0].observe_visual(&Poll {
         visual_seq: Some(1),
         ..Default::default()
     });
-    assert!(d.slots[0].visual.active.is_none());
-    assert!(d.slots[1].visual.active.is_some());
+    assert!(d.slots[0].visual.active.is_empty());
+    assert!(!d.slots[1].visual.active.is_empty());
 }
 
 fn layered_displays() -> Displays {
@@ -168,29 +289,20 @@ fn layered_displays() -> Displays {
     }
     for screen in &mut d.slots[..2] {
         screen.item = Some(item.clone());
-        screen.visual.enhanced = true;
-        screen.visual.weather.configure(true, &layered_poll(None));
     }
     d
 }
 
-fn layered_poll(weather_version: Option<u32>) -> Poll {
-    Poll {
-        weather_seq: Some(0),
-        weather_layers: Some(vec![]),
-        weather_version,
-        ..Default::default()
+impl State {
+    fn contains(&self, id: &str) -> bool {
+        self.active.iter().any(|a| a.cue.id == id)
     }
 }
 
 fn layer_command(d: &Displays, targets: &[usize], id: &str) -> Command {
     let mut cmd = command(d, targets);
-    cmd.editor = weather_editor(7);
-    cmd.visual.weather = true;
+    cmd.visual.hold_weather = true;
     cmd.visual.cue_id = Some(id.into());
-    for target in &mut cmd.visual.visual_targets {
-        target.seq = d.slots[target.target - 1].visual.weather.seq;
-    }
     cmd
 }
 
@@ -206,21 +318,14 @@ fn displays_require_a_known_preset_and_the_selected_options() {
     cue.kind = "rain".into();
     cue.strength = Some(35);
     assert!(display.supports(&cue));
-    display.weather.layered = false;
+    display.supported = false;
     assert!(!display.supports(&cue));
     cue.strength = None;
-    assert!(display.supports(&cue));
+    assert!(!display.supports(&cue));
     cue.kind = "thunder".into();
     assert!(!display.supports(&cue));
-}
-
-fn weather_editor(version: u32) -> scenes::EditorSupport {
-    serde_json::from_value(json!({
-        "sceneVersion":version,"audioGroups":true,"visualCuesV1":true,
-        "visualCuesV2":true,"visualCuesV3":version >= 7,"visualCuesV4":version >= 8,
-        "recipeLevel":version.saturating_sub(8)
-    }))
-    .unwrap()
+    display.supported = true;
+    assert!(display.supports(&cue));
 }
 
 fn recipe_displays() -> Displays {
@@ -253,73 +358,46 @@ fn recipe_displays() -> Displays {
             );
         }
         screen.item = Some(item);
-        screen.visual.weather.configure(
-            true,
-            &Poll {
-                recipe_level: 2,
-                ..layered_poll(Some(7))
-            },
-        );
     }
     d
 }
 
 #[test]
-fn atmosphere_requires_editor_layered_request_and_each_display() {
+fn atmosphere_requires_updated_editor_and_each_display() {
     let mut d = recipe_displays();
     let mut trigger = layer_command(&d, &[1, 2], "forest");
-    trigger.editor = weather_editor(9);
+    trigger.editor.playback_revision = None;
     assert!(dispatch(&mut d, &trigger).is_err());
-    trigger.editor = weather_editor(10);
-    trigger.visual.weather = false;
-    assert!(dispatch(&mut d, &trigger).is_err());
-    trigger.visual.weather = true;
-    d.slots[1]
-        .visual
-        .weather
-        .configure(true, &layered_poll(Some(99)));
+    trigger.editor.playback_revision = Some(crate::table::PLAYBACK_REVISION);
+    d.slots[1].observe_visual(&Poll {
+        visual_seq: Some(0),
+        ..Default::default()
+    });
     assert!(dispatch(&mut d, &trigger).unwrap_err().contains("Screen 2"));
-    d.slots[1].visual.weather.configure(
-        true,
-        &Poll {
-            recipe_level: 3,
-            weather_seq: Some(0),
-            ..Default::default()
-        },
-    );
-    assert!(dispatch(&mut d, &trigger).unwrap_err().contains("Screen 2"));
-    assert!(!d.slots[0].visual.weather.running());
-    d.slots[1].visual.weather.configure(
-        true,
-        &Poll {
-            recipe_level: 2,
-            ..layered_poll(None)
-        },
-    );
+    assert!(d.slots[0].visual.active.is_empty());
+    let ack = d.slots[1].ack;
+    d.slots[1].observe_visual(&Poll {
+        visual_seq: Some(0),
+        visual_layers: Some(vec![]),
+        ack,
+        ..Default::default()
+    });
     dispatch(&mut d, &trigger).unwrap();
     let rain = layer_command(&d, &[1, 2], "rain");
     dispatch(&mut d, &rain).unwrap();
     for s in &mut d.slots[..2] {
-        let live = s.visual.wire(None);
-        assert_eq!(live["weather"]["layers"].as_array().unwrap().len(), 2);
+        let live = s.visual.wire();
+        assert_eq!(live["layers"].as_array().unwrap().len(), 2);
         assert!(!live.to_string().contains("Secret"));
-        let old = s.visual.monitor(1, true);
-        assert_eq!(old["weather"]["layers"].as_array().unwrap().len(), 1);
-        assert_eq!(old["weather"]["layers"][0]["cue"]["kind"], "rain");
-        let mut status = s.visual_summary();
-        assert!(!json!(status).to_string().contains("density"));
-        status.retain_legacy_buttons(9);
-        assert!(!status.visual_cues.iter().any(|c| c.cue.id == "forest"));
-        assert!(status.weather_seq.is_none());
-        s.visual.weather.configure(
-            true,
-            &Poll {
-                recipe_level: 1,
-                ..layered_poll(Some(8))
-            },
-        );
-        assert!(!s.visual.weather.contains("forest"));
-        assert!(s.visual.weather.contains("rain"));
+        assert_eq!(s.visual.monitor(&[])["layers"], live["layers"]);
+        assert!(!json!(s.visual_summary()).to_string().contains("density"));
+        s.observe_visual(&Poll {
+            visual_seq: Some(2),
+            ack: s.ack,
+            ..Default::default()
+        });
+        assert!(s.visual.active.is_empty());
+        assert!(s.visual_summary().active_visuals.is_none());
     }
 }
 
@@ -327,110 +405,70 @@ fn atmosphere_requires_editor_layered_request_and_each_display() {
 fn late_failure_after_paint_retires_only_the_matching_display_layer() {
     let mut d = recipe_displays();
     for id in ["ash", "rain"] {
-        let mut cmd = layer_command(&d, &[1, 2], id);
-        cmd.editor = weather_editor(10);
+        let cmd = layer_command(&d, &[1, 2], id);
         dispatch(&mut d, &cmd).unwrap();
     }
     let s = &mut d.slots[0];
     let mut receipt = Poll {
-        visual_v2: true,
-        visual_seq: Some(0),
-        weather_seq: Some(2),
-        weather_layers: Some(vec![1, 2]),
-        recipe_level: 2,
+        visual_seq: Some(2),
+        visual_layers: Some(vec![1, 2]),
         ack: s.ack,
         ..Default::default()
     };
-    s.visual.weather.observe(&receipt, playback::clock() + 200);
-    assert!(!s.visual.weather.waiting());
-    receipt.weather_failed = Some(1);
+    s.visual.observe(&receipt, playback::clock() + 200);
+    assert!(!s.visual.waiting());
+    receipt.visual_failed = vec![1];
     receipt.ack = Some(s.revision + 1);
     s.observe_visual(&receipt);
-    assert!(s.visual.weather.contains("ash"));
+    assert!(s.visual.contains("ash"));
     receipt.ack = s.ack;
     s.observe_visual(&receipt);
     s.observe_visual(&receipt);
-    assert_eq!(s.visual.weather.seq, 3);
-    assert!(!s.visual.weather.contains("ash") && s.visual.weather.contains("rain"));
-    assert_eq!(json!(s.visual_summary())["weatherFailure"]["id"], "ash");
-    assert!(d.slots[1].visual.weather.contains("ash"));
-    let mut again = layer_command(&d, &[1], "ash");
-    again.editor = weather_editor(10);
+    assert_eq!(s.visual.seq, 3);
+    assert!(!s.visual.contains("ash") && s.visual.contains("rain"));
+    assert_eq!(json!(s.visual_summary())["visualFailures"][0]["id"], "ash");
+    assert!(d.slots[1].visual.contains("ash"));
+    let again = layer_command(&d, &[1], "ash");
     dispatch(&mut d, &again).unwrap();
-    receipt.weather_seq = Some(4);
+    receipt.visual_seq = Some(4);
     d.slots[0].observe_visual(&receipt);
-    assert!(d.slots[0].visual.weather.contains("ash"));
-    assert!(d.slots[0].visual.weather.failure.is_none());
+    assert!(d.slots[0].visual.contains("ash"));
+    assert!(d.slots[0].visual.failures.is_empty());
 }
 
 #[test]
 fn waves_require_support_across_the_whole_audience() {
     let mut d = layered_displays();
-    let modern = layered_poll(Some(8));
-    d.slots[0].visual.weather.configure(true, &modern);
-    let mut waves = layer_command(&d, &[1, 2], "waves");
-    waves.editor = weather_editor(8);
+    let waves = layer_command(&d, &[1, 2], "waves");
+    d.slots[1].visual.supported = false;
     assert!(dispatch(&mut d, &waves).is_err());
-    assert!(!d.slots[0].visual.weather.running());
-    assert_eq!(d.slots[1].visual_summary().weather_version, Some(7));
-    d.slots[1].visual.weather.configure(true, &modern);
+    assert!(d.slots[0].visual.active.is_empty());
+    assert!(d.slots[1].visual_summary().active_visuals.is_none());
+    d.slots[1].visual.supported = true;
     dispatch(&mut d, &waves).unwrap();
     let rain = layer_command(&d, &[1, 2], "rain");
     dispatch(&mut d, &rain).unwrap();
     for screen in &d.slots[..2] {
-        let mut status = screen.visual_summary();
-        assert_eq!(status.weather_version, Some(8));
+        let status = screen.visual_summary();
         assert!(status.visual_cues.iter().any(|c| c.cue.kind == "waves"));
-        status.retain_legacy_buttons(7);
-        assert!(status.visual_cues.iter().all(|c| c.cue.kind != "waves"));
-        assert_eq!(status.weather_cues.unwrap().len(), 2);
+        assert_eq!(status.active_visuals.unwrap().len(), 2);
     }
-    let weather = &mut d.slots[0].visual.weather;
-    weather.configure(true, &layered_poll(None));
-    assert!(!weather.contains("waves"));
-    assert!(weather.contains("rain"));
 }
 
 #[test]
-fn legacy_gm_keeps_one_stop_control_and_cannot_clear_a_newer_stack() {
+fn older_gm_cannot_start_or_clear_any_member_of_a_stack() {
     let mut d = layered_displays();
-    let mut item = picture_fixture();
-    let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
-    scene.version = 6;
-    for kind in ["rain", "mist"] {
-        let mut cue = title();
-        cue.kind = kind.into();
-        cue.id = kind.into();
-        cue.text = None;
-        cue.placement = None;
-        scene.visual_cues.push(cue);
-    }
-    d.slots[0].item = Some(item);
-    for id in ["rain", "mist"] {
-        let mut cmd = layer_command(&d, &[1], id);
-        cmd.editor = weather_editor(6);
-        dispatch(&mut d, &cmd).unwrap();
-    }
-    let mut status = d.status("host", 1).current.visual;
-    status.retain_legacy_buttons(6);
-    assert_eq!(status.weather_cue.unwrap().id, "mist");
-    assert_eq!(status.weather_seq, Some(2));
-    let mut stop = layer_command(&d, &[1], "mist");
-    stop.editor = weather_editor(6);
-    stop.visual.cue_id = None;
-    stop.action = Action::ClearVisual;
-    dispatch(&mut d, &stop).unwrap();
-    assert!(!d.slots[0].visual.weather.running());
     for id in ["rain", "mist"] {
         let cmd = layer_command(&d, &[1], id);
         dispatch(&mut d, &cmd).unwrap();
     }
-    let mut stale = layer_command(&d, &[1], "rain");
-    stale.editor = weather_editor(6);
-    stale.visual.cue_id = None;
-    stale.action = Action::ClearVisual;
-    assert!(dispatch(&mut d, &stale).is_err());
-    assert!(d.slots[0].visual.weather.multiple());
+    let mut old = command(&d, &[1]);
+    old.editor.playback_revision = None;
+    assert!(dispatch(&mut d, &old).is_err());
+    old.visual.cue_id = None;
+    old.action = Action::ClearVisual;
+    assert!(dispatch(&mut d, &old).is_err());
+    assert_eq!(d.slots[0].visual.active.len(), 2);
 }
 
 #[test]
@@ -463,49 +501,61 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     d.slots[0].item = Some(first.clone());
     d.slots[1].item = Some(first);
     let mist = layer_command(&d, &[1], "mist");
-    let title = command(&d, &[1, 2]);
     dispatch(&mut d, &mist).unwrap();
+    let title = command(&d, &[1, 2]);
     dispatch(&mut d, &title).unwrap();
     let mut rain = layer_command(&d, &[1], "rain");
-    rain.visual.weather_timed = true;
+    rain.visual.hold_weather = false;
     dispatch(&mut d, &rain).unwrap();
     // Screen 2 lost the predecessor before fetching the camera frame.
     let lost = &mut d.slots[1];
     lost.present(&next, true, Instant::now());
-    assert!(lost.visual.active.is_some());
+    assert!(!lost.visual.active.is_empty());
     lost.observe_visual(&Poll {
+        visual_layers: Some(vec![]),
         visual_seq: Some(1),
         ..Default::default()
     });
-    assert!(lost.visual.active.is_none());
+    assert!(lost.visual.active.is_empty());
     let s = &mut d.slots[0];
-    let before = s.visual.monitor(3, true);
-    assert_eq!(before["weather"]["layers"].as_array().unwrap().len(), 2);
+    let before = s.visual.monitor(&[]);
+    assert_eq!(before["layers"].as_array().unwrap().len(), 3);
     // The final full-resolution repaint can have exactly the same camera.
     for _ in 0..2 {
         s.present(&next, true, Instant::now());
         assert_eq!(s.public_frame()["keepVisuals"], true);
-        let after = s.visual.monitor(3, true);
-        for key in ["seq", "startMs", "endMs", "cue", "weather"] {
+        let after = s.visual.monitor(&[]);
+        for key in ["seq", "layers"] {
             assert_eq!(after[key], before[key], "{key}");
         }
         assert_eq!(
             s.visual.last.as_ref().unwrap().request_id,
-            title.visual.request_id
+            rain.visual.request_id
         );
     }
-    s.visual.expire(before["endMs"].as_u64().unwrap() + 100);
-    assert!(s.visual.active.is_none());
+    let pending = s.visual.check();
+    let poll = Poll {
+        visual_layers: Some(vec![1, 2, 3]),
+        visual_seq: Some(s.visual.seq),
+        ..Default::default()
+    };
+    s.visual
+        .expire(before["layers"][2]["endMs"].as_u64().unwrap() + 100);
+    assert!(s.visual.contains("mist"));
+    let mut frame = s.public_frame();
     assert_eq!(
-        s.visual.monitor(3, true)["weather"]["layers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        s.attach_visual(&mut frame, &poll, &pending, &[], Instant::now()),
+        Err(STALE.into())
     );
+    let fresh = s.visual.check();
+    s.attach_visual(&mut frame, &poll, &fresh, &[], Instant::now())
+        .unwrap();
+    assert_eq!(frame["keepVisuals"], true);
+    assert_eq!(frame["visual"]["layers"], json!([before["layers"][0]]));
+    assert_eq!(frame["visual"]["layers"], s.visual.monitor(&[])["layers"]);
     s.present(&other, true, Instant::now());
     assert!(s.public_frame().get("keepVisuals").is_none());
-    assert!(!s.visual.weather.running());
+    assert!(s.visual.active.is_empty());
 }
 
 #[test]
@@ -519,17 +569,18 @@ fn offscreen_highlights_keep_their_deadline_without_exposing_old_coordinates() {
         "run".into(),
         playback::clock(),
         Origin::Manual,
-        Some(ring(0.5)),
+        Some(Projection::new(&cue, (*ring(0.5)).clone()).unwrap()),
+        false,
     );
-    let before = visual.monitor(3, true);
+    let before = visual.monitor(&[])["layers"][0].clone();
     let mut geometry = share::scene::Geometry::default();
     visual.move_camera(&geometry);
-    let hidden = visual.monitor(3, true);
+    let hidden = visual.monitor(&[])["layers"][0].clone();
     assert_eq!(hidden["hiddenFocus"], true);
     assert!(hidden.get("cue").is_none());
     geometry.highlights.insert(cue.id, ring(0.75));
     visual.move_camera(&geometry);
-    let after = visual.monitor(3, true);
+    let after = visual.monitor(&[])["layers"][0].clone();
     assert_eq!(after["cue"]["center"], json!([0.75, 0.5]));
     for key in ["seq", "startMs", "endMs"] {
         assert_eq!(after[key], before[key]);
@@ -547,43 +598,43 @@ fn weather_keeps_unrelated_layers_and_receipts_when_replaced_or_stopped() {
         dispatch(&mut d, &cmd).unwrap();
         dispatch(&mut d, &cmd).unwrap();
     }
-    let old = d.slots[0].visual.wire(None);
-    assert_eq!(old["cue"]["kind"], "title");
-    assert_eq!(old["weather"]["seq"], 3);
-    assert_eq!(old["weather"]["layers"][0]["cue"]["strength"], 25);
-    assert!(!old["weather"].to_string().contains("Secret notes"));
+    let old = d.slots[0].visual.wire();
+    assert_eq!(old["layers"][0]["cue"]["kind"], "title");
+    assert_eq!(old["seq"], 4);
+    assert_eq!(old["layers"][1]["cue"]["strength"], 25);
+    assert!(!old.to_string().contains("Secret notes"));
     let now = playback::clock() + 200;
-    d.slots[0].visual.weather.observe(
+    d.slots[0].visual.observe(
         &Poll {
-            weather_seq: Some(3),
-            weather_layers: Some(vec![2, 3]),
+            visual_seq: Some(4),
+            visual_layers: Some(vec![3, 4]),
             ..Default::default()
         },
         now,
     );
-    let mut stale_stop = layer_command(&d, both, "rain");
-    stale_stop.action = Action::ClearVisual;
     let change = layer_command(&d, &[1], "storm");
     dispatch(&mut d, &change).unwrap();
-    assert!(dispatch(&mut d, &stale_stop).is_err());
+
     let mut stop = layer_command(&d, &[1], "thunder");
     stop.action = Action::ClearVisual;
+    stop.visual.hold_weather = false;
     dispatch(&mut d, &stop).unwrap();
     let first = &mut d.slots[0].visual;
-    let packet = first.wire(None);
-    let layers = packet["weather"]["layers"].as_array().unwrap();
-    assert_eq!(layers.len(), 2);
-    assert_eq!(layers[0], old["weather"]["layers"][1]);
-    assert_eq!(layers[1]["cue"]["strength"], 100);
-    assert_eq!(first.seq, 1);
+    let packet = first.wire();
+    let layers = packet["layers"].as_array().unwrap();
+    assert_eq!(layers.len(), 4);
+    for i in 0..3 {
+        assert_eq!(layers[i], old["layers"][i]);
+    }
+    assert_eq!(layers[3]["cue"]["strength"], 100);
+    assert_eq!(first.seq, 6);
     first.expire(now + 5000);
-    let remaining = first.weather.layers(now + 5000).unwrap();
-    assert_eq!(remaining.len(), 1);
-    assert!(remaining[0].painted);
-    assert_eq!(remaining[0].id, "mist");
+    assert_eq!(first.active.len(), 1);
+    assert_eq!(first.active[0].cue.id, "mist");
+    assert!(first.active[0].painted);
     first.advance_picture();
-    assert!(!first.weather.running());
-    assert_eq!(d.slots[1].visual.wire(None)["weather"], old["weather"]);
+    assert!(first.active.is_empty());
+    assert_eq!(d.slots[1].visual.wire()["layers"], old["layers"]);
 }
 
 #[test]
@@ -592,38 +643,36 @@ fn timed_weather_expires_independently_and_incompatible_group_starts_nothing() {
     let rain = layer_command(&d, &[1], "rain");
     dispatch(&mut d, &rain).unwrap();
     let mut strike = layer_command(&d, &[1, 2], "thunder");
-    strike.visual.weather_timed = true;
-    d.slots[1].visual.weather.layered = false;
+    strike.visual.hold_weather = false;
+    d.slots[1].visual.supported = false;
     assert!(dispatch(&mut d, &strike).is_err());
-    assert_eq!(d.slots[0].visual.weather.seq, 1);
-    assert_eq!(d.slots[1].visual.weather.seq, 0);
-    d.slots[1].visual.weather.layered = true;
+    assert_eq!(d.slots[0].visual.seq, 1);
+    assert_eq!(d.slots[1].visual.seq, 0);
+    d.slots[1].visual.supported = true;
     dispatch(&mut d, &strike).unwrap();
     let screen = &mut d.slots[0];
-    let weather = &mut screen.visual.weather;
+    let weather = &mut screen.visual;
     let now = playback::clock() + 250;
     weather.observe(
         &Poll {
-            weather_seq: Some(2),
-            weather_layers: Some(vec![1, 2]),
+            visual_seq: Some(2),
+            visual_layers: Some(vec![1, 2]),
             ..Default::default()
         },
         now,
     );
-    let layers = weather.layers(now).unwrap();
+    let layers: Vec<_> = weather.active.iter().map(|a| a.summary(now)).collect();
     assert!(layers[0].remaining_ms.is_none());
     assert!(layers[1].remaining_ms.is_some());
     weather.expire(now + 1000);
     assert!(!weather.contains("thunder") && weather.contains("rain"));
     assert_eq!(weather.last.as_ref().unwrap().state, Outcome::Painted);
-    assert_eq!(screen.visual.seq, 0);
+    assert_eq!(screen.visual.seq, 3);
     screen.observe_visual(&Poll {
-        visual_seq: Some(0),
-        visual_v2: true,
-        weather_seq: Some(3),
+        visual_seq: Some(3),
         ..Default::default()
     });
-    assert!(!screen.visual.weather.running());
+    assert!(screen.visual.active.is_empty());
 }
 
 #[test]
@@ -633,7 +682,7 @@ fn exact_group_excludes_independent_show_and_invalidates_after_split() {
     let stale = command(&displays, &[1]);
     displays.slots[1].visual.supported = false;
     assert!(dispatch(&mut displays, &trigger).is_err());
-    assert!(displays.slots[0].visual.active.is_none());
+    assert!(displays.slots[0].visual.active.is_empty());
     displays.slots[1].visual.supported = true;
     for targets in [&[1, 3], &[1, 1]] {
         let invalid = command(&displays, targets);
@@ -667,11 +716,12 @@ fn a_clear_outruns_redraw_without_extending_the_picture_lease() {
     let mut poll = Poll {
         ack: Some(rev),
         visual_seq: Some(0),
+        visual_layers: Some(vec![]),
         ..Default::default()
     };
     let reply = d.slots[0].visual_reply("tv0", &poll, now).unwrap();
     assert_eq!(reply["state"], "visual");
-    assert_eq!(reply["visual"]["cue"]["text"], "West Light");
+    assert_eq!(reply["visual"]["layers"][0]["cue"]["text"], "West Light");
     assert!(!reply.to_string().contains("private-cue-id"));
     assert!(!reply.to_string().contains("Secret notes"));
     d.slots[0].revealing = true;
@@ -681,12 +731,12 @@ fn a_clear_outruns_redraw_without_extending_the_picture_lease() {
     clear.action = Action::ClearVisual;
     dispatch(&mut d, &clear).unwrap();
     poll.visual_seq = Some(1);
-    poll.visual_painted = Some(1);
+    poll.visual_layers = Some(vec![1]);
     let s = &mut d.slots[0];
     s.observe_visual(&poll);
     let stop = s.visual_reply("tv0", &poll, now + POLL).unwrap();
     assert_eq!(stop["visual"]["seq"], 2);
-    assert!(stop["visual"].get("cue").is_none());
+    assert_eq!(stop["visual"]["layers"], json!([]));
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Cleared);
     assert_eq!(s.revision, rev);
     assert_eq!(s.lease, Some(now + LEASE));
@@ -694,7 +744,7 @@ fn a_clear_outruns_redraw_without_extending_the_picture_lease() {
     let restart = command(&d, &[1]);
     dispatch(&mut d, &restart).unwrap();
     dispatch(&mut d, &clear).unwrap();
-    assert!(d.slots[0].visual.active.is_some());
+    assert!(!d.slots[0].visual.active.is_empty());
     assert!(dispatch(&mut d, &blocked).is_err());
 }
 
@@ -702,29 +752,30 @@ fn a_clear_outruns_redraw_without_extending_the_picture_lease() {
 fn automatic_effect_waits_for_paint_and_cannot_replay_on_retry() {
     let mut d = confirmed(Instant::now());
     let s = &mut d.slots[0];
-    s.visual.pending = Some((title(), playback::clock() + 5000));
+    s.visual.pending.push((title(), playback::clock() + 5000));
     let mut poll = Poll {
         ack: Some(0),
         visual_seq: Some(0),
+        visual_layers: Some(vec![]),
         ..Default::default()
     };
     s.observe_visual(&poll);
-    assert!(s.visual.active.is_none());
+    assert!(s.visual.active.is_empty());
     poll.ack = s.ack;
     s.observe_visual(&poll);
     assert_eq!(s.visual.seq, 1);
     poll.visual_seq = Some(1);
-    poll.visual_painted = Some(1);
-    s.visual.active.as_mut().unwrap().start = 0;
+    poll.visual_layers = Some(vec![1]);
+    s.visual.active[0].start = 0;
     s.observe_visual(&poll);
-    assert!(s.visual.painted());
+    assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Painted);
     s.visual.expire(u64::MAX);
-    assert!(s.visual.active.is_none());
-    assert!(s.visual.painted());
+    assert!(s.visual.active.is_empty());
+    assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Painted);
     s.observe_visual(&poll);
-    assert!(s.visual.active.is_none());
+    assert!(s.visual.active.is_empty());
     s.visual
-        .start(title(), "next".into(), 0, Origin::Manual, None);
+        .start(title(), "next".into(), 0, Origin::Manual, None, false);
     s.visual.expire(u64::MAX);
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Missed);
     s.observe_visual(&poll);
@@ -760,17 +811,11 @@ fn status_for_eight_screens_carries_button_information_only() {
     let mut buttons = vec![];
     for s in d.slots.iter_mut().take(8) {
         s.present(&item, false, now);
-        s.visual.weather.configure(
-            true,
-            &Poll {
-                recipe_level: 2,
-                ..layered_poll(Some(8))
-            },
-        );
+        s.visual.supported = true;
         let summary = json!(s.visual_summary());
         assert_eq!(summary["visualCues"].as_array().unwrap().len(), 12);
         for button in summary["visualCues"].as_array().unwrap() {
-            assert_eq!(button["recipeLevel"], 2);
+            assert!(button.get("recipeLevel").is_none());
             assert!(button.get("recipe").is_none() && button.get("sourceId").is_none());
         }
         buttons.push(summary);

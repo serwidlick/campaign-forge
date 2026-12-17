@@ -52,7 +52,7 @@ async fn gm(table: &Table, input: Value) -> Result<Value, String> {
         table.served.app.clone(),
         Some(table.served.screen.clone()),
         None,
-        input,
+        playback_input(input),
     )
     .await
 }

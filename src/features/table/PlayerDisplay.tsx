@@ -43,6 +43,7 @@ export function PlayerDisplay({
   output,
   onStatus,
   onPages,
+  onVisualFailure,
   localVideo,
   feedback,
 }: Props) {
@@ -59,6 +60,8 @@ export function PlayerDisplay({
   });
   const time = useEffectEvent(() => now?.());
   const pages = useEffectEvent((count: number) => onPages?.(count));
+  const trialFailed = useEffectEvent((seq: number) => onVisualFailure?.(seq));
+  const rehearsal = !!onVisualFailure;
 
   useLayoutEffect(() => {
     if (!loaded) return;
@@ -97,6 +100,7 @@ export function PlayerDisplay({
       now: time,
       localVideo,
       onPages: pages,
+      onVisualFailure: rehearsal ? trialFailed : undefined,
       status,
     });
     display.current = surface;
@@ -114,11 +118,11 @@ export function PlayerDisplay({
       surface.dispose();
       display.current = undefined;
     };
-  }, [loaded, width, height, localVideo]);
+  }, [loaded, width, height, localVideo, rehearsal]);
 
   useLayoutEffect(() => {
     display.current?.update(output, feedback);
-  }, [output, feedback, loaded, width, height, localVideo]);
+  }, [output, feedback, loaded, width, height, localVideo, rehearsal]);
 
   return (
     <div

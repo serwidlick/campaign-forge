@@ -14,6 +14,8 @@ export type DisplayBounds = Pick<
 export type DisplayOptions = {
   read?: DisplayReader;
   onPages?: (count: number) => void;
+  /** Only a local rehearsal supplies its own images and handles failures. */
+  onVisualFailure?: (seq: number) => void;
   localVideo?: (id: string) => { src: string; label: string };
   now?: () => number | undefined;
   status: (

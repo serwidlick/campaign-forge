@@ -7,13 +7,8 @@ export async function checkEffectLibrary({ open, page, button }) {
   const start = async (width, flags = "") => {
     await open(width, "visuals" + flags);
     assert.deepEqual(await page.evaluate(() => window.effectReads), []);
-    if (width === 390) await button("Inspector").tap();
-    const cues = page.locator("details[aria-label='Visual cues']");
-    if (!(await cues.evaluate((el) => el.open)))
-      await cues.locator("summary").click();
-    await button(
-      flags.includes("fullCues") ? "Browse effects" : "Add cue",
-    ).click();
+    await page.getByRole("tab", { name: "Cues", exact: true }).click();
+    await button("Browse effects").click();
     await gallery.waitFor();
   };
   const trial = gallery.locator('[data-effect="atmosphere"] canvas');
@@ -50,7 +45,9 @@ export async function checkEffectLibrary({ open, page, button }) {
     "Browsing must not edit a scene",
   );
   assert.ok(
-    await button("Add cue").evaluate((el) => el === document.activeElement),
+    await button("Browse effects").evaluate(
+      (el) => el === document.activeElement,
+    ),
   );
   assert.ok(
     !(await page.evaluate(() =>
@@ -60,7 +57,7 @@ export async function checkEffectLibrary({ open, page, button }) {
     )),
   );
 
-  await button("Add cue").click();
+  await button("Browse effects").click();
   await search.fill("snow");
   await search.press("Tab");
   await button("Snowfall · Built-in", gallery).press("Enter");
@@ -81,7 +78,7 @@ export async function checkEffectLibrary({ open, page, button }) {
   await gallery
     .getByRole("combobox", { name: "Motion", exact: true })
     .selectOption("rise");
-  await gallery.getByLabel("Layer colour").fill("#ffad55");
+  await gallery.getByLabel("Colour", { exact: true }).fill("#ffad55");
   const duration = gallery.getByLabel("Cue duration in seconds");
   await duration.clear();
   await duration.pressSequentially("4.25");
@@ -97,12 +94,12 @@ export async function checkEffectLibrary({ open, page, button }) {
   );
   assert.equal(saved.name, "Lantern ash");
   assert.equal(saved.data.durationMs, 4250);
-  assert.equal(saved.data.recipe.layers[0].color, "#ffad55");
+  assert.equal(saved.data.color, "#ffad55");
   assert.deepEqual(saved.tags, ["night", "fire"]);
   assert.equal(await page.evaluate(() => window.libraryLoads), loads);
   await click("Cancel");
   assert.ok(await button("Undo").isDisabled());
-  await button("Add cue").click();
+  await button("Browse effects").click();
   await click("My effects");
   await search.fill("ash night glow");
   const ash = button("Lantern ash · My effects", gallery);
@@ -114,39 +111,41 @@ export async function checkEffectLibrary({ open, page, button }) {
   assert.ok(await button("Undo").isDisabled());
   await button("Redo").click();
   await button(/^Lantern ash/).click();
-  await button("Edit layers").click();
-  await click("Add layer");
-  await click("Mist");
-  await click("Move layer 2 back");
-  await click("Add layer");
-  await click("Vignette");
-  await click("Hide layer 1");
-  await click("Show layer 1");
+  await button("Edit appearance").click();
+  assert.equal(await button("Add layer", gallery).count(), 0);
+  await gallery
+    .getByRole("combobox", { name: "Motion", exact: true })
+    .selectOption("fall");
   await click("Try here");
+  await trial.waitFor();
   assert.equal(await trial.count(), 1);
   await click("Apply");
   await button("Undo").click();
-  await page.getByText(/Atmosphere · 1 layer$/).waitFor();
+  await button("Edit appearance").click();
+  assert.equal(
+    await gallery
+      .getByRole("combobox", { name: "Motion", exact: true })
+      .inputValue(),
+    "rise",
+  );
+  await click("Cancel");
   await button("Redo").click();
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const scene = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(scene.version, 10);
-  assert.deepEqual(
-    scene.visualCues[0].recipe.layers.map((layer) => layer.renderer),
-    ["mist", "particles", "vignette"],
-  );
+  assert.equal(scene.version, 9);
+  assert.equal(scene.visualCues[0].recipe.layers[0].motion, "fall");
   assert.equal(
-    scene.visualCues[0].recipe.layers[1].id,
+    scene.visualCues[0].recipe.layers[0].id,
     saved.data.recipe.layers[0].id,
   );
   assert.equal(
     await page.evaluate(
       () =>
-        [...window.effectFiles.values()].at(-1).effect.data.recipe.layers
-          .length,
+        [...window.effectFiles.values()].at(-1).effect.data.recipe.layers[0]
+          .motion,
     ),
-    1,
+    "rise",
   );
   await button("Save to My effects").click();
   await gallery.getByLabel("Effect name").waitFor();
@@ -165,6 +164,12 @@ export async function checkEffectLibrary({ open, page, button }) {
     const file = [...window.effectFiles.values()].at(-1);
     file.revision = "later";
     file.effect.name = "Updated by another GM";
+    file.effect.data.recipe.version = 2;
+    file.effect.data.recipe.layers.push({
+      id: crypto.randomUUID(),
+      renderer: "mist",
+      opacity: 60,
+    });
     window.dispatchEvent(
       new CustomEvent("fixture-change", {
         detail: { elementIds: [], effectsChanged: true },
@@ -181,6 +186,18 @@ export async function checkEffectLibrary({ open, page, button }) {
   await gallery
     .getByRole("heading", { name: "Updated by another GM" })
     .waitFor();
+  // Saved effects can still contain several drawings. Editing one must
+  // preserve the other and keep the effect as a single reusable cue.
+  await gallery.getByRole("slider", { name: "Opacity" }).press("ArrowRight");
+  await gallery.getByLabel("Mist colour").fill("#68abcd");
+  await click("Update effect");
+  await gallery.getByText("Saved to My effects.").waitFor();
+  const composed = await page.evaluate(
+    () => [...window.effectFiles.values()].at(-1).effect.data.recipe,
+  );
+  assert.deepEqual(composed.layers[0], saved.data.recipe.layers[0]);
+  assert.equal(composed.layers[1].opacity, 61);
+  assert.equal(composed.layers[1].color, "#68abcd");
   await click("Archive effect");
   await click("Restore effect");
   await click("Cancel");
@@ -200,9 +217,7 @@ export async function checkEffectLibrary({ open, page, button }) {
   assert.equal(await results.evaluate((node) => node.scrollTop), position);
   await button("Create effect", gallery).tap();
   await gallery.getByLabel("Effect name").fill("Fireflies");
-  await gallery
-    .getByLabel("Particle template")
-    .selectOption({ label: "Embers" });
+  await gallery.getByLabel("Effect template").selectOption({ label: "Embers" });
   assert.equal(
     await gallery
       .getByRole("combobox", { name: "Shape", exact: true })
@@ -221,10 +236,16 @@ export async function checkEffectLibrary({ open, page, button }) {
   await start(1320, "&fullCues&picture");
   await click("Snowfall · Built-in");
   assert.ok(await button("Add to scene", gallery).isDisabled());
-  await click("Duplicate layer 1");
-  await click("Remove layer 1");
-  await click("Add layer");
-  await click("Artwork");
+  await click("Create effect");
+  const template = gallery.getByLabel("Effect template");
+  for (const renderer of ["Mist", "Vignette"]) {
+    await template.selectOption({ label: renderer });
+    await gallery.getByRole("slider", { name: "Opacity" }).press("ArrowRight");
+    await click("Try here");
+    await trial.waitFor();
+    await click("Stop trial");
+  }
+  await template.selectOption({ label: "Artwork" });
   assert.ok(await button("Try here", gallery).isDisabled());
   await gallery
     .getByRole("combobox", { name: "Artwork", exact: true })
@@ -292,17 +313,16 @@ export async function checkEffectLibrary({ open, page, button }) {
   await click("Cancel");
   await page.emulateMedia({ reducedMotion: "no-preference" });
 
-  await start(1320, "&oldEffects");
+  await open(1320, "visuals&oldEffects");
   assert.equal(
-    await gallery.getByRole("button", { name: "Create effect" }).count(),
+    await page.getByRole("tab", { name: "Cues", exact: true }).count(),
     0,
   );
-  await click("Snowfall · Built-in");
-  assert.ok(await button("Add to scene", gallery).isDisabled());
-  await click("Rain · Built-in");
-  await click("Add to scene");
+  await page
+    .getByText("Update the campaign host to edit visual cues.")
+    .waitFor();
   assert.deepEqual(await page.evaluate(() => window.effectReads), []);
   console.log(
-    "Effect library · 500 entries, snapshots, revision conflicts, keyboard, touch and legacy support",
+    "Effect library · 500 entries, snapshots, revision conflicts, keyboard, touch and host update guidance",
   );
 }

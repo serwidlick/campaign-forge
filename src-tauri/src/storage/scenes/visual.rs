@@ -101,10 +101,6 @@ impl VisualCue {
             .is_some_and(EffectRecipe::shows_artwork)
     }
 
-    pub(crate) fn recipe_level(&self) -> u8 {
-        self.recipe.as_ref().map_or(0, |recipe| recipe.version)
-    }
-
     fn valid_effect(&self, preset: &Preset) -> bool {
         use VisualFamily::*;
         let family = preset.family;

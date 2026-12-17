@@ -22,10 +22,10 @@ async function prepareMonitor() {
   page.setDefaultTimeout(8000);
   await mount(page, "tests/browser/monitor-gm.jsx", {}, origin);
   const assets = [];
-  for (const endpoint of ["call", "screen-asset"]) {
+  for (const endpoint of ["call", "v1/screen-asset"]) {
     await page.route(origin + "/api/gm/" + endpoint, (route) => {
       const request = route.request();
-      if (endpoint === "screen-asset") assets.push(request.postDataJSON());
+      if (endpoint === "v1/screen-asset") assets.push(request.postDataJSON());
       return route.continue({
         headers: {
           ...request.headers(),
@@ -148,7 +148,7 @@ async function measureLiveMap(speaker, center, watching) {
       const sound = [...window.sounds].find((v) => v.src && !v.paused);
       const bytes = performance
         .getEntriesByType("resource")
-        .filter((r) => r.name.includes("/api/screen/"))
+        .filter((r) => r.name.includes("/api/screen/v1/"))
         .reduce((sum, r) => sum + r.encodedBodySize, 0);
       return {
         frames: quality.totalVideoFrames,
@@ -198,7 +198,7 @@ async function pair(target) {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("request", (r) => {
-    if (r.url().endsWith("/api/screen/media"))
+    if (r.url().endsWith("/api/screen/v1/media"))
       transfers[target - 1].push(r.postDataJSON());
   });
   await page.route("**/*", (route) =>
@@ -389,7 +389,7 @@ async function rapidTurns(pages, show, routing) {
 
   // One slower receiver. The GM saves against the last file version,
   // without waiting for either TV to finish painting the previous turn.
-  const frameUrl = origin + "/api/screen/frame";
+  const frameUrl = origin + "/api/screen/v1/frame";
   let delayed = 0;
   let confirmationMs = 150;
   let conflicts = 0;
@@ -466,7 +466,7 @@ async function slowRedraw(page) {
   // A competing edit can still overtake a paint. Hold the replacement
   // until the stale overlay expires and verify the independent A/V lease.
   const { revision } = await status(1);
-  const url = origin + "/api/screen/frame";
+  const url = origin + "/api/screen/v1/frame";
   let confirmations = 0;
   const race = async (route) => {
     if (!route.request().postDataJSON().confirm) return route.continue();
@@ -533,7 +533,7 @@ async function switchTabs(page) {
   // Force the same redraw race as a save overtaking the first hidden
   // poll. Only a matching previous paint permits a retry with audio.
   const { revision } = await status(1);
-  const poll = origin + "/api/screen/poll";
+  const poll = origin + "/api/screen/v1/poll";
   let retried = false;
   const conflict = (route) => {
     if (retried || !route.request().postDataJSON().background)
@@ -863,7 +863,7 @@ try {
   await checkLinkedVisuals(
     pages,
     scene,
-    { ...screenClient(input, 11), control, monitor },
+    { ...screenClient(input, 12), control, monitor },
     input.builtInSounds.find((clip) => clip.name === "Waves"),
   );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());

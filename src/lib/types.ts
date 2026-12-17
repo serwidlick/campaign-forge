@@ -583,9 +583,6 @@ export interface VisualCue {
 }
 
 export type VisualCommand = {
-  /** Weather changes have a separate sequence from the foreground cue. */
-  weather?: boolean;
-  weatherTimed?: boolean;
   epoch: string;
   requestId: string;
   presentationId: string;
@@ -595,14 +592,16 @@ export type VisualCommand = {
     revision: number;
     pairingRevision: number;
     seq: number;
-    /** A grouped command checks both independent sequences. */
-    weatherSeq?: number;
+    plays?: number[];
   }[];
 } & (
-  | ({ action: "triggerVisual"; visualOnly?: boolean } & (
-      { cueId: string } | { groupId: string }
-    ))
+  | ({
+      action: "triggerVisual";
+      visualOnly?: boolean;
+      holdWeather?: boolean;
+    } & ({ cueId: string } | { groupId: string }))
   | { action: "clearVisual"; cueId?: string }
+  | { action: "clearVisual"; weather: true }
   | { action: "clearVisual"; groupId: string }
 );
 
@@ -654,40 +653,31 @@ export type ScreenRequest = { target?: number } & (
 export interface ScreenSummary {
   /** One committed Show, including the TVs without their own soundtrack. */
   presentationId?: string;
-  visualCuesV1?: boolean;
-  visualCuesV2?: boolean;
   visualBusy?: boolean;
-  visualSeq?: number;
-  weatherSeq?: number;
-  /** Highest weather preset version understood by a layered display. */
-  weatherVersion?: number;
-  recipeLevel?: number;
-  weatherFailure?: { id: string; requestId: string };
-  weatherCue?: {
+  visualSeq: number;
+  visualFailures?: { id: string; requestId: string; seq: number }[];
+  visualReceipts?: {
     id: string;
+    seq: number;
+    requestId: string;
+    state: "painted" | "missed" | "cleared";
+  }[];
+  /** Present even when empty on displays supporting independent cue playback. */
+  activeVisuals?: {
+    id: string;
+    seq: number;
     /** Present only when this occurrence was started by Play all. */
     groupId?: string;
     requestId: string;
     painted: boolean;
     remainingMs?: number;
-  };
-  /** Present, including when empty, on displays able to layer weather. */
-  weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
-  weatherResult?: ScreenSummary["visualResult"];
+  }[];
   visualCueGroups?: VisualCueGroup[];
   visualCues?: (VisualCue & {
-    recipeLevel?: number;
     speaker?: boolean;
     unavailableSound?: string;
     unavailableVisual?: string;
   })[];
-  visualCue?: {
-    id: string;
-    groupId?: string;
-    requestId: string;
-    remainingMs: number;
-    painted: boolean;
-  };
   visualResult?: {
     requestId: string;
     state: "pending" | "painted" | "missed" | "cleared";
@@ -709,7 +699,6 @@ export interface ScreenSummary {
     multiVideo?: boolean;
     audioPlaylist?: boolean;
     audioGroups?: boolean;
-    visualAudio?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
@@ -829,6 +818,7 @@ export interface FoundTable {
 export interface TableInfo {
   mapFogV1?: boolean;
   liveProtocol?: string | null;
+  playbackRevision?: number | null;
   name: string;
   system: string | null;
   calendar: unknown;

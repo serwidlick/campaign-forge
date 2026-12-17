@@ -28,18 +28,36 @@ export function warmWeather(document) {
 
 // Use the WebGL drawing where the display can draw it. Otherwise, or if it
 // fails later, the CSS drawing takes over at the current strength.
+// Bound simultaneous WebGL contexts per display, including repeated
+// weather kinds and private trials. Extra instances use the CSS drawing.
+const shaderCounts = new WeakMap();
 function withCanvas(fallback) {
   return (element, cue, mounted) => {
+    const doc = element.ownerDocument;
+    let shader = false;
+    function release() {
+      if (!shader) return;
+      shader = false;
+      shaderCounts.set(doc, shaderCounts.get(doc) - 1);
+    }
     let drawing,
       strength,
       moving = false;
     function simplify() {
+      release();
       drawing = fallback(element, cue, mounted);
       if (strength !== undefined) drawing.setStrength(strength);
       if (moving) drawing.animate();
     }
     try {
-      drawing = createWeatherCanvas(element, cue, simplify);
+      const count = shaderCounts.get(doc) ?? 0;
+      if (count < 4) {
+        drawing = createWeatherCanvas(element, cue, simplify);
+        if (drawing) {
+          shader = true;
+          shaderCounts.set(doc, count + 1);
+        }
+      }
     } catch {
       // A partly supported WebGL must not stop the cue from appearing.
     }
@@ -55,7 +73,10 @@ function withCanvas(fallback) {
         moving = true;
         drawing.animate(elapsed);
       },
-      dispose: () => drawing.dispose?.(),
+      dispose() {
+        release();
+        drawing.dispose?.();
+      },
     };
   };
 }

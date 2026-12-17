@@ -4,7 +4,6 @@ import { editedScene, type Scene } from "../model";
 import { itemId } from "../scene-id";
 import {
   changePreset,
-  effectSlot,
   visualCueVersion,
   visualPreset,
   visualPresets,
@@ -250,7 +249,6 @@ export function filterTiles(
       tile.kind,
       visualPreset(tile.kind)?.label,
       category(tile.kind),
-      effectSlot(tile.kind),
       ...(tile.swatches?.map(([symbol]) => symbol) ?? []),
       ...tile.tags,
     ]

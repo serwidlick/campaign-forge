@@ -23,7 +23,7 @@ fn edit_scene(state: &AppState, mut input: Value, modern: bool) -> Result<Value,
     input["audioPlaylist"] = json!(true);
     input["multiVideo"] = json!(true);
     input["mapAnnotationsV1"] = json!(true);
-    input["visualCuesV1"] = json!(modern);
+    input["playbackRevision"] = json!(u32::from(modern));
     command(state, input)
 }
 
@@ -43,7 +43,7 @@ fn ordered_cues_preserve_extensions_by_id_without_reinstating_cleared_fields() {
     .unwrap();
     assert!(save(&first).unwrap_err().starts_with("conflict:"));
     let mut list = edit_scene(&state, json!({"action":"list"}), true).unwrap();
-    assert_eq!(list["visualCuesV1"], true);
+    assert_eq!(list["playbackRevision"], 1);
     let mut scene = list["scenes"][0].take();
     scene["visualCues"].as_array_mut().unwrap().reverse();
     scene["visualCues"][0]
@@ -146,8 +146,8 @@ fn invalid_effects_and_ambiguous_triggers_are_refused() {
 fn rich(state: &AppState, mut input: Value) -> Result<Value, String> {
     input["sceneVersion"] = json!(6);
     input["audioGroups"] = json!(true);
-    input["visualCuesV1"] = json!(true);
-    input["visualCuesV2"] = json!(true);
+    input["playbackRevision"] = json!(1);
+
     command(state, input)
 }
 
@@ -197,13 +197,13 @@ fn rich_visuals_require_editor_support_and_only_keep_current_preset_fields() {
     invalid["version"] = json!(5);
     assert!(save(&invalid).is_err());
     let mut saved = save(&scene).unwrap();
-    let mut old = json!({"action":"list","sceneVersion":6,"audioGroups":true,"visualCuesV1":true});
+    let mut old = json!({"action":"list","sceneVersion":5,"audioGroups":true,"playbackRevision":1});
     let v5 = command(&state, old.clone()).unwrap();
     assert_eq!(v5["sceneVersion"], 5);
     assert_eq!(v5["scenes"], json!([]));
-    old["visualCuesV2"] = json!(true);
+    old["sceneVersion"] = json!(6);
     let v6 = command(&state, old).unwrap();
-    assert_eq!(v6["visualCuesV2"], true);
+    assert_eq!(v6["playbackRevision"], 1);
     assert_eq!(v6["scenes"][0], saved);
     assert!(edit_scene(&state, json!({"action":"save","scene":saved}), true).is_err());
     for action in ["delete", "restore"] {
@@ -226,12 +226,10 @@ fn rich_visuals_require_editor_support_and_only_keep_current_preset_fields() {
 fn waves_round_trip_only_for_editors_with_v8_support() {
     let (_dir, state, _) = setup();
     let edit = |mut input: Value, waves: bool| {
-        input["sceneVersion"] = json!(8);
+        input["sceneVersion"] = json!(if waves { 8 } else { 7 });
         input["audioGroups"] = json!(true);
-        input["visualCuesV1"] = json!(true);
-        input["visualCuesV2"] = json!(true);
-        input["visualCuesV3"] = json!(true);
-        input["visualCuesV4"] = json!(waves);
+        input["playbackRevision"] = json!(1);
+
         command(&state, input)
     };
     let mut scene = draft();
@@ -247,7 +245,7 @@ fn waves_round_trip_only_for_editors_with_v8_support() {
     assert_eq!(old["sceneVersion"], 7);
     assert_eq!(old["scenes"], json!([]));
     let list = edit(json!({"action":"list"}), true).unwrap();
-    assert_eq!(list["visualCuesV4"], true);
+    assert_eq!(list["playbackRevision"], 1);
     assert_eq!(list["scenes"][0]["visualCues"], saved["visualCues"]);
 }
 
@@ -257,9 +255,8 @@ fn weather_strength_and_thunder_need_v7_and_round_trip_without_private_fields_on
     let edit = |mut input: Value| {
         input["sceneVersion"] = json!(7);
         input["audioGroups"] = json!(true);
-        input["visualCuesV1"] = json!(true);
-        input["visualCuesV2"] = json!(true);
-        input["visualCuesV3"] = json!(true);
+        input["playbackRevision"] = json!(1);
+
         command(&state, input)
     };
     let save = |scene: &Value| edit(json!({"action":"save","scene":scene}));
@@ -311,10 +308,10 @@ fn weather_strength_and_thunder_need_v7_and_round_trip_without_private_fields_on
     assert!(rich(&state, json!({"action":"save","scene":scene})).is_err());
     let saved = save(&scene).unwrap();
     let old = rich(&state, json!({"action":"list"})).unwrap();
-    assert_eq!(old["visualCuesV3"], false);
+    assert_eq!(old["sceneVersion"], 6);
     assert_eq!(old["scenes"], json!([]));
     let latest = edit(json!({"action":"list"})).unwrap();
-    assert_eq!(latest["visualCuesV3"], true);
+    assert_eq!(latest["sceneVersion"], 7);
     assert_eq!(latest["scenes"][0], saved);
     let layout: Scene = serde_json::from_value(saved.clone()).unwrap();
     let effect = project_visual_verified(&state, &layout, &layout.visual_cues[2], None).unwrap();
@@ -375,13 +372,10 @@ fn picture_cards_recheck_active_and_recoverable_references_and_revoke_without_hi
 
 fn recipe_call(state: &AppState, mut input: Value, level: usize) -> Result<Value, String> {
     input["campaignId"] = json!(state.current_campaign().unwrap().id);
-    input["sceneVersion"] = json!(11);
+    input["sceneVersion"] = json!(8 + level);
     input["audioGroups"] = json!(true);
-    for n in 1..=4 {
-        input[format!("visualCuesV{n}")] = json!(true);
-    }
+    input["playbackRevision"] = json!(1);
     input["effectLibrary"] = json!(true);
-    input["recipeLevel"] = json!(level);
     command(state, input)
 }
 
@@ -416,11 +410,7 @@ fn grouped() -> Value {
 fn group_call(state: &AppState, mut input: Value) -> Result<Value, String> {
     input["sceneVersion"] = json!(12);
     input["audioGroups"] = json!(true);
-    for n in 1..=4 {
-        input[format!("visualCuesV{n}")] = json!(true);
-    }
-    input["visualCueGroups"] = json!(true);
-    input["recipeLevel"] = json!(3);
+    input["playbackRevision"] = json!(1);
     command(state, input)
 }
 
@@ -479,7 +469,7 @@ fn cue_groups_require_one_valid_membership_and_allow_empty_groups() {
 }
 
 #[test]
-fn cue_groups_negotiate_separately_from_recipes_and_preserve_extensions_by_id() {
+fn cue_groups_require_the_playback_revision_and_preserve_extensions_by_id() {
     let (_dir, state, root) = setup();
     let call = |msg| group_call(&state, msg);
     let old = |msg| recipe_call(&state, msg, 3);
@@ -487,14 +477,16 @@ fn cue_groups_negotiate_separately_from_recipes_and_preserve_extensions_by_id() 
     let original = grouped();
     let first = save(original.clone()).unwrap();
     assert_eq!(old(json!({"action":"list"})).unwrap()["scenes"], json!([]));
-    for (groups, level, expected) in [(false, 4, 11), (true, 2, 10), (true, 3, 12)] {
-        let input = json!({"action":"list","sceneVersion":12,"audioGroups":true,
-            "visualCuesV1":true,"visualCuesV2":true,"visualCuesV3":true,"visualCuesV4":true,
-            "visualCueGroups":groups,"recipeLevel":level});
+    for (stack, version, expected) in [
+        (false, 12, 4),
+        (true, 11, 11),
+        (true, 10, 10),
+        (true, 12, 12),
+    ] {
+        let input = json!({"action":"list","sceneVersion":version,"audioGroups":true,"playbackRevision":u32::from(stack)});
         let list = command(&state, input).unwrap();
         assert_eq!(list["sceneVersion"], expected);
-        assert_eq!(list["visualCueGroups"], expected == 12);
-        assert_eq!(list["recipeLevel"], level.min(3));
+        assert_eq!(list["playbackRevision"], crate::table::PLAYBACK_REVISION);
         assert_eq!(list["scenes"].as_array().unwrap().is_empty(), expected < 12);
     }
     let mut legacy = with_cues();

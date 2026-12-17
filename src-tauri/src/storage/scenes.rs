@@ -94,32 +94,20 @@ pub(crate) struct EditorSupport {
     multi_video: bool,
     audio_playlist: bool,
     audio_groups: bool,
-    visual_cues_v1: bool,
-    visual_cues_v2: bool,
-    visual_cues_v3: bool,
-    visual_cues_v4: bool,
-    visual_cue_groups: bool,
+    pub(crate) playback_revision: Option<u32>,
     effect_library: bool,
-    recipe_level: u8,
 }
 
 impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
-        let supported = match (self.audio_groups, self.visual_cues_v1) {
-            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 && self.visual_cues_v4 => {
-                // Versions 9–11 introduce recipe levels. Grouping uses a
-                // separate capability and adds no new drawing primitives.
-                if self.visual_cue_groups && self.recipe_level >= 3 {
-                    12
-                } else {
-                    8 + u32::from(self.recipe_level.min(3))
-                }
-            }
-            (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
-            (true, true) if self.visual_cues_v2 => 6,
-            (true, true) => 5,
-            (true, false) => 4,
-            (false, _) => 3,
+        // The file version still limits which fields an editor can preserve.
+        // There is just one capability for visual authoring and playback.
+        let supported = if !self.audio_groups {
+            3
+        } else if self.playback_revision == Some(crate::table::PLAYBACK_REVISION) {
+            LATEST_SCENE_VERSION
+        } else {
+            4
         };
         self.scene_version.unwrap_or(1).clamp(1, supported)
     }
@@ -917,10 +905,8 @@ fn list(
     let mut result = json!({
         "scenes":scenes, "sceneVersion":version.max(2),
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
-        "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
-        "visualCuesV3":version >= 7, "visualCuesV4":version >= 8,
-        "visualCueGroups":version >= 12,
-        "recipeLevel":version.saturating_sub(8).min(3), "effectLibrary":editor.effect_library
+        "audioGroups":version >= 4, "playbackRevision":crate::table::PLAYBACK_REVISION,
+        "effectLibrary":editor.effect_library && version >= 5
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".

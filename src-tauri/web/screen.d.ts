@@ -1,4 +1,5 @@
-export type ScreenAction = "pair" | "poll" | "frame" | "segment" | "media";
+export type ScreenAction =
+  "preflight" | "pair" | "poll" | "frame" | "segment" | "media";
 
 export type ScreenTransport = (
   action: ScreenAction,

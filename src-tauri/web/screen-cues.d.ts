@@ -46,3 +46,20 @@ export function renderVisualCue(
   cue: VisualCue | PublicVisualEffect,
   reducedMotion?: boolean,
 ): (() => void) & { setStrength?(strength: number): void };
+
+/** Local rehearsal on a single fitted surface using the editor clock. */
+export function createVisualTrial(
+  container: HTMLElement,
+  failed: (seq: number) => void,
+): {
+  update(visual: {
+    seq: number;
+    layers: {
+      seq: number;
+      cue: VisualCue | PublicVisualEffect;
+      startMs: number;
+      endMs: number;
+    }[];
+  }): void;
+  clear(): void;
+};

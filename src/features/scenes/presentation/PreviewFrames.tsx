@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { PlayerDisplay } from "@/features/table/PlayerDisplay";
 import { useCampaignStore } from "@/stores/campaign-store";
 import type { ScreenSummary } from "@/lib/types";
@@ -6,7 +6,12 @@ import { canManageMedia, sceneCutUrl } from "@/lib/tauri";
 import { trackCut } from "../media-model";
 import { TrialSound } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
-import { isWeather, effectSlot, replacing } from "../visual-presets";
+import {
+  visualPreset,
+  isWeather,
+  defaultWeatherStrength,
+} from "../visual-presets";
+import { members } from "../visual-groups";
 import { visibleVideos, type Library, type Scene } from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
@@ -109,14 +114,11 @@ export function PreviewFrames({
   targets?: ScreenSummary[];
   live?: boolean;
 }) {
-  const {
-    foreground: trial,
-    weather,
-    toggle,
-    stopWeather,
-    art,
-    visual,
-  } = usePreviewTrials(scene, live);
+  const rehearsal = usePreviewTrials(scene, live);
+  const { active, pending, problem, toggle, visual } = rehearsal;
+  const groups = scene.visualCueGroups?.length
+    ? scene.visualCueGroups
+    : [undefined];
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const media = useMemo(
     () => (poster ? undefined : privateVideo(scene, library, campaignId)),
@@ -124,25 +126,6 @@ export function PreviewFrames({
   );
   const [start, setStart] = useState<number>();
   const playing = start !== undefined && !!media && !live;
-  // One deadline for the controls and linked audition, irrespective of the
-  // number of display sizes. The display itself owns the drawing lifetime.
-  useEffect(() => {
-    const first = Math.min(
-      visual.endMs ?? Infinity,
-      ...visual.weather.layers.map((l) => l.endMs),
-    );
-    if (!Number.isFinite(first)) return;
-    const timer = window.setTimeout(
-      () => {
-        const due = now() + 1;
-        if (visual.endMs !== undefined && visual.endMs <= due) trial.stop();
-        for (const layer of visual.weather.layers)
-          if (layer.endMs <= due) stopWeather(layer.seq);
-      },
-      Math.max(1, Math.ceil(first - now())),
-    );
-    return () => window.clearTimeout(timer);
-  }, [visual, trial, stopWeather]);
   const playback = useMemo(
     () =>
       media && {
@@ -195,6 +178,7 @@ export function PreviewFrames({
                       : "Public frame at " + ratio
                 }
                 output={output}
+                onVisualFailure={rehearsal.failed}
                 localVideo={media?.localVideo}
                 now={now}
               />
@@ -224,69 +208,90 @@ export function PreviewFrames({
             {canManageMedia() &&
               scene.visualCues.some((cue) => cue.trackId) &&
               " · Includes linked sounds on this device"}
+            {groups.some((g) => g?.mode === "together") &&
+              " · Try all is silent"}
           </p>
-          {trial.playingCue?.trackId && (
-            <TrialSound
-              key={trial.playingCue.id}
-              cue={trial.playingCue}
-              scene={scene}
-              library={library}
-            />
-          )}
-          {weather.map(
-            (cue) =>
+          {active.map(
+            ({ cue, seq, groupId }) =>
+              !groupId &&
               cue.trackId && (
                 <TrialSound
-                  key={cue.id}
+                  key={seq}
                   cue={cue}
                   scene={scene}
                   library={library}
                 />
               ),
           )}
-          {art && <p role="status">{art.problem ?? "Checking artwork…"}</p>}
-          {trial.problem && (
-            <p role="alert" className="text-xs text-amber-300">
-              {trial.problem}
+          {!!pending.length && <p role="status">Checking shared sources…</p>}
+          {problem && (
+            <p
+              role="alert"
+              className="text-xs whitespace-pre-line text-amber-300"
+            >
+              {problem}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            {scene.visualCues.map((cue) => {
-              const previous = replacing(
-                cue,
-                trial.playingCue ? [...weather, trial.playingCue] : weather,
-              );
-              return (
-                <button
-                  type="button"
-                  key={cue.id}
-                  disabled={live}
-                  aria-pressed={
-                    isWeather(cue.kind)
-                      ? weather.includes(cue)
-                      : trial.playingCue === cue
-                  }
-                  onClick={() => toggle(cue)}
-                  className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
-                >
-                  {cue.name}
-                  {cue.cueEvent === "show"
-                    ? " · On Show"
-                    : cue.cueEvent === "turn"
-                      ? " · Public turn"
-                      : ""}{" "}
-                  ·{" "}
-                  {weather.includes(cue) || trial.playingCue === cue
-                    ? "Stop"
-                    : "Try here"}
-                  <span className="block text-[11px] text-ink-300">
-                    {effectSlot(cue.kind)}
-                    {previous && " · Replaces " + previous}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {groups.map((group) => {
+            const cues = members(scene, group?.id);
+            if (!cues.length) return null;
+            const started = group && rehearsal.playingGroup(group);
+            return (
+              <div key={group?.id ?? "ungrouped"} className="space-y-2">
+                {group && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                    <strong className="min-w-0 break-words">
+                      {group.name}
+                    </strong>
+                    {group.mode === "together" && (
+                      <button
+                        type="button"
+                        disabled={live}
+                        aria-pressed={!!started}
+                        aria-label={
+                          (started ? "Stop " : "Try all in ") + group.name
+                        }
+                        onClick={() => rehearsal.toggleGroup(group)}
+                        className="min-h-8 rounded-md border border-ink-700 px-2 hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15"
+                      >
+                        {started ? "Stop group" : "Try all"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {cues.map((cue) => {
+                    const running = rehearsal.playing(cue);
+                    return (
+                      <button
+                        type="button"
+                        key={cue.id}
+                        disabled={live}
+                        aria-pressed={running}
+                        onClick={() => toggle(cue)}
+                        className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"
+                      >
+                        {cue.name}
+                        {cue.cueEvent === "show"
+                          ? " · On Show"
+                          : cue.cueEvent === "turn"
+                            ? " · Public turn"
+                            : ""}{" "}
+                        · {running ? "Stop" : "Try here"}
+                        <span className="block text-[11px] text-ink-300">
+                          {visualPreset(cue.kind)?.label}
+                          {isWeather(cue.kind) &&
+                            " · Strength " +
+                              (cue.strength ?? defaultWeatherStrength) +
+                              "%"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </section>
       )}
     </>

@@ -11,7 +11,6 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import { choice, field, icon } from "../scene-style";
-import { effectSlot } from "../visual-presets";
 import {
   category,
   filterTiles,
@@ -266,7 +265,7 @@ export function EffectResults({
                       swatches={tile.swatches}
                     />
                     <span className="absolute top-1.5 left-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                      {effectSlot(tile.kind)}
+                      {category(tile.kind)}
                     </span>
                   </span>
                   <span className="block space-y-0.5 px-2.5 py-2">

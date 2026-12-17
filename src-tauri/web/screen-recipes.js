@@ -325,7 +325,7 @@ export function drawAtmosphere(
     overflow: "hidden",
     pointerEvents: "none",
   });
-  const count = cue.recipe.layers.filter(
+  const particleLayers = cue.recipe.layers.filter(
     (l) => l.renderer === "particles",
   ).length;
   const layers = cue.recipe.layers.map((layer, index) => ({
@@ -333,7 +333,7 @@ export function drawAtmosphere(
     color: layer.color ?? cue.color,
     particles:
       layer.renderer === "particles"
-        ? recipeParticles(layer, index, Math.floor(240 / count))
+        ? recipeParticles(layer, index, Math.floor(240 / particleLayers))
         : [],
   }));
   let frame,
@@ -394,9 +394,16 @@ export function drawAtmosphere(
     const start = view.performance.now();
     // Reserve room for the existing shaders. A weather change must never
     // restart the composition, its elapsed time or its linked voice.
+    function occupants() {
+      const siblings = container.querySelectorAll?.(
+        '[data-effect="atmosphere"]',
+      );
+      return (siblings?.length ?? 0) + (node.parentNode === container ? 0 : 1);
+    }
     const hasWeather = () =>
       !!container.querySelector?.("[data-weather-drawing]");
-    let crowded = hasWeather(),
+    let count = occupants(),
+      crowded = count > 1 || hasWeather(),
       reduced = false;
     let last = start,
       slow = 0;
@@ -419,7 +426,12 @@ export function drawAtmosphere(
       if (!current() || fallback) return;
       const width = container.clientWidth || 640,
         height = container.clientHeight || 360;
-      const limit = reduced ? 220000 : crowded ? 360000 : 800000;
+      // Share the overlay's raster budget across simultaneous atmospheres.
+      // Existing cues can resize without replacing nodes or restarting.
+      const limit = Math.min(
+        reduced ? 220000 : crowded ? 360000 : 800000,
+        800000 / count,
+      );
       const scale = Math.min(
         2,
         1600 / Math.max(width, height),
@@ -475,12 +487,11 @@ export function drawAtmosphere(
       resize = new view.ResizeObserver(measure);
       resize.observe(container);
     }
-    if (!still && !fallback && view.MutationObserver) {
+    if (!fallback && view.MutationObserver) {
       neighbours = new view.MutationObserver(() => {
-        if (crowded !== hasWeather()) {
-          crowded = !crowded;
-          measure();
-        }
+        count = occupants();
+        crowded = count > 1 || hasWeather();
+        measure();
       });
       neighbours.observe(container, { childList: true });
     }
@@ -489,7 +500,7 @@ export function drawAtmosphere(
     recover();
   }
   if (current()) {
-    if (receipt?.weather) container.prepend(node);
+    if (receipt?.insert) receipt.insert(node);
     else container.append(node);
     receipt?.drawn();
   }

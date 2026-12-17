@@ -181,16 +181,8 @@ mod tests {
         let call = |mut input: Value| {
             input["campaignId"] = json!(campaign.id);
             input["sceneVersion"] = json!(12);
-            input["recipeLevel"] = json!(3);
-            for flag in [
-                "audioGroups",
-                "effectLibrary",
-                "visualCuesV1",
-                "visualCuesV2",
-                "visualCuesV3",
-                "visualCuesV4",
-                "visualCueGroups",
-            ] {
+            input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
+            for flag in ["audioGroups", "effectLibrary"] {
                 input[flag] = json!(true);
             }
             scenes::command(&state, input).unwrap()

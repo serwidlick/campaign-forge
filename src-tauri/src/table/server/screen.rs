@@ -213,7 +213,10 @@ type SeatGuard<'a> = std::sync::MutexGuard<'a, HashMap<String, Player>>;
 
 impl Controller {
     fn holds_seat(&self, seat: &Player) -> bool {
-        seat.gm && seat.epoch == self.epoch && seat.player_id.as_ref() == Some(&self.player)
+        seat.gm
+            && seat.playback_revision == Some(crate::table::PLAYBACK_REVISION)
+            && seat.epoch == self.epoch
+            && seat.player_id.as_ref() == Some(&self.player)
     }
 
     // A GM can act on another GM's presentation. Verify both identities,
@@ -985,6 +988,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     owner: Option<Controller>,
     cmd: Command,
 ) -> Result<Status, String> {
+    crate::table::require_playback(cmd.editor.playback_revision)?;
     let received = Instant::now();
     let update = matches!(cmd.action, Action::UpdateLive);
     let timer = cmd.timer.clone();
@@ -1025,15 +1029,9 @@ pub(super) async fn remote<R: tauri::Runtime>(
     let owner = Controller::remote(&s, headers, who)?;
     let input: Command = serde_json::from_value(args["input"].clone())
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid screen command.".into()))?;
-    let version = input.editor.version();
-    let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
+    let status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    if version < scenes::LATEST_SCENE_VERSION {
-        for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
-            summary.visual.retain_legacy_buttons(version);
-        }
-    }
     Ok(Json(json!(status)))
 }
 

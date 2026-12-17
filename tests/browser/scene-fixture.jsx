@@ -591,22 +591,17 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      visualCueGroups: params.has("cueGroups"),
-      sceneVersion: params.has("cueGroups")
-        ? 12
-        : params.has("visuals")
-          ? params.has("oldEffects")
+      playbackRevision:
+        params.has("visuals") && !params.has("oldEffects") ? 1 : undefined,
+      sceneVersion:
+        params.has("visuals") && !params.has("oldEffects")
+          ? 12
+          : params.has("visuals")
             ? 8
-            : 11
-          : params.has("media")
-            ? 4
-            : 2,
+            : params.has("media")
+              ? 4
+              : 2,
       effectLibrary: params.has("visuals") && !params.has("oldEffects"),
-      recipeLevel: params.has("oldEffects") ? 0 : 3,
-      visualCuesV1: params.has("visuals"),
-      visualCuesV2: params.has("visuals"),
-      visualCuesV3: params.has("visuals"),
-      visualCuesV4: params.has("visuals"),
       mapAnnotationsV1: params.has("legacyMap") ? undefined : true,
       multiVideo: params.has("media") && !params.has("legacyVideo"),
       audioPlaylist: params.has("media"),
@@ -776,11 +771,8 @@ let seats = Array.from(
   ...(observing && { pairingRevision: target, presentationId: "shared-show" }),
   ...(params.has("visuals") && {
     pairingRevision: target,
-    visualCuesV1: true,
-    visualCuesV2: true,
     visualSeq: 0,
-    weatherSeq: 7,
-    ...(params.has("layered") && { weatherCues: [] }),
+    activeVisuals: [],
     presentationId: "first",
     visualCues: [
       {
@@ -856,6 +848,13 @@ if (params.has("liveCueGroups")) {
       { id: "storm", name: "Storm arrives", mode: "together" },
       { id: "single", name: "Signals", mode: "individual" },
     ];
+    for (const [id, kind, name, durationMs] of [
+      ["waves", "waves", "Waves", 8000],
+      ["snow", "atmosphere", "Snowfall", 6000],
+      ["sparks", "atmosphere", "Embers", 3000],
+      ["warning", "edge", "Warning", 2000],
+    ])
+      screen.visualCues.push({ id, kind, name, durationMs, color: "#ffae48" });
     for (const cue of screen.visualCues)
       cue.groupId = cue.id === "thunder" ? "single" : "storm";
   }
@@ -1032,45 +1031,51 @@ const snapshot = (target = 1) => ({
   groupRevision: seats.reduce((v, s) => v + s.revision, 0),
   screens: seats,
 });
-// Group members share a request ID but advance only their own channel.
-// A later solo start no longer belongs to the group, even with the same ID.
-function visualGroup(screen, cmd) {
-  const next = { ...screen };
+// Cue IDs identify independent occurrences. A group stop skips cues that
+// were restarted separately, even if the scene still groups their buttons.
+function visualState(screen, cmd) {
   const play = cmd.action === "triggerVisual";
-  const result = {
-    requestId: cmd.requestId,
-    state: play ? "painted" : "cleared",
-  };
-  for (const cue of screen.visualCues.filter(
-    (c) => c.groupId === cmd.groupId,
-  )) {
-    const weather = isWeather(cue.kind);
-    const occurrence = {
+  const waiting = play && params.has("lateVisual") && screen.target === 2;
+  const defs = screen.visualCues;
+  const triggers = play
+    ? defs.filter((c) =>
+        cmd.groupId ? c.groupId === cmd.groupId : c.id === cmd.cueId,
+      )
+    : [];
+  const activeVisuals = screen.activeVisuals.filter((c) => {
+    if (play) return !triggers.some((t) => t.id === c.id);
+    if (
+      !cmd.visualTargets
+        .find((t) => t.target === screen.target)
+        .plays?.includes(c.seq)
+    )
+      return true;
+    if (cmd.cueId) return c.id !== cmd.cueId;
+    if (cmd.groupId) return c.groupId !== cmd.groupId;
+    if (cmd.weather)
+      return !defs.some((t) => t.id === c.id && isWeather(t.kind));
+    return false;
+  });
+  for (const [index, cue] of triggers.entries())
+    activeVisuals.push({
+      seq: screen.visualSeq + index + 1,
       id: cue.id,
       groupId: cmd.groupId,
       requestId: cmd.requestId,
-      painted: true,
-      ...((!weather || cmd.weatherTimed) && { remainingMs: cue.durationMs }),
-    };
-    if (weather) {
-      const layers = next.weatherCues.filter((layer) =>
-        play
-          ? screen.visualCues.find((c) => c.id === layer.id).kind !== cue.kind
-          : layer.id !== cue.id || layer.groupId !== cmd.groupId,
-      );
-      if (play) layers.push(occurrence);
-      else if (layers.length === next.weatherCues.length) continue;
-      next.weatherCues = layers;
-      next.weatherCue = layers.at(-1);
-      next.weatherResult = result;
-      next.weatherSeq++;
-    } else if (play || next.visualCue?.groupId === cmd.groupId) {
-      next.visualCue = play ? occurrence : undefined;
-      next.visualResult = result;
-      next.visualSeq++;
-    }
-  }
-  return next;
+      painted: !waiting,
+      ...((!cmd.holdWeather || !isWeather(cue.kind)) && {
+        remainingMs: cue.durationMs,
+      }),
+    });
+  return {
+    ...screen,
+    activeVisuals,
+    visualSeq: screen.visualSeq + Math.max(1, triggers.length),
+    visualResult: {
+      requestId: cmd.requestId,
+      state: waiting ? "pending" : play ? "painted" : "cleared",
+    },
+  };
 }
 
 const controller = (window.controller = createScreenController(
@@ -1100,52 +1105,16 @@ const controller = (window.controller = createScreenController(
       });
     }
     if (cmd.action === "triggerVisual" || cmd.action === "clearVisual") {
-      const channel = cmd.weather ? "weather" : "visual";
-      const seq = channel + "Seq";
       seats = seats.map((s) => {
         const selected = cmd.visualTargets.find((t) => t.target === s.target);
         if (!selected) return s;
-        if (selected.seq !== s[seq] || s.presentationId !== cmd.presentationId)
+        if (
+          !s.activeVisuals ||
+          (cmd.action === "triggerVisual" && selected.seq !== s.visualSeq) ||
+          s.presentationId !== cmd.presentationId
+        )
           throw Error("Stale visual");
-        if (cmd.groupId) {
-          if (cmd.weather || cmd.cueId || selected.weatherSeq !== s.weatherSeq)
-            throw Error("Stale cue group");
-          return visualGroup(s, cmd);
-        }
-        const cue =
-          cmd.action === "triggerVisual" &&
-          s.visualCues.find((c) => c.id === cmd.cueId);
-        const waiting = params.has("lateVisual") && s.target === 2;
-        const active = cue
-          ? {
-              id: cue.id,
-              requestId: cmd.requestId,
-              painted: !waiting,
-              ...((!cmd.weather || cmd.weatherTimed) && {
-                remainingMs: cue.durationMs,
-              }),
-            }
-          : undefined;
-        const layers =
-          cmd.weather && s.weatherCues
-            ? s.weatherCues.filter((layer) =>
-                cue
-                  ? s.visualCues.find((entry) => entry.id === layer.id).kind !==
-                    cue.kind
-                  : cmd.cueId && layer.id !== cmd.cueId,
-              )
-            : undefined;
-        if (active) layers?.push(active);
-        return {
-          ...s,
-          [seq]: s[seq] + 1,
-          [channel + "Cue"]: layers ? layers.at(-1) : active,
-          ...(layers && { weatherCues: layers }),
-          [channel + "Result"]: {
-            requestId: cmd.requestId,
-            state: cue ? (waiting ? "pending" : "painted") : "cleared",
-          },
-        };
+        return visualState(s, cmd);
       });
     }
     if (window.delaySwitch && cmd.action === "status" && cmd.target === 2)
@@ -1155,7 +1124,7 @@ const controller = (window.controller = createScreenController(
     if (
       cmd.action === "status" &&
       window.holdVisualStatus &&
-      seats.some((s) => s.visualCue)
+      seats.some((s) => s.activeVisuals?.length)
     ) {
       await new Promise((resolve) => {
         window.finishVisualStatus = () => {
@@ -1287,9 +1256,8 @@ const controller = (window.controller = createScreenController(
                 visualCueGroups: blank
                   ? []
                   : structuredClone(current.visualCueGroups),
-                visualCue: undefined,
-                weatherCue: undefined,
-                ...(s.weatherCues && { weatherCues: [] }),
+                activeVisuals: [],
+                visualResult: undefined,
               }),
               // A shown scene takes over the mix of the screens it reaches.
               ...(params.has("mix") &&
@@ -1369,7 +1337,7 @@ window.refreshPicture = () => {
   seats = seats.map((s) => ({
     ...s,
     revision: s.revision + 1,
-    visualCue: undefined,
+    activeVisuals: [],
     visualResult: undefined,
   }));
   return controller.poll();
@@ -1395,6 +1363,7 @@ if (observing) {
     await loaded;
     const view = node.contentWindow;
     const stop = startScreen(view, async (action, body, signal) => {
+      if (action === "preflight") return Response.json({ playbackRevision: 1 });
       if (action === "pair")
         return Response.json({ target: 1, token: "local", phrase: "test" });
       if (action === "frame")

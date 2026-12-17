@@ -17,7 +17,6 @@ import { VisualCueFields } from "../VisualCueFields";
 import { useVisualFeatures } from "../use-visual-features";
 import { cueProblem, maxVisualCues, nextName } from "../visual-cues";
 import {
-  effectSlot,
   visualCueVersion,
   visualPreset,
   visualSettings,
@@ -34,9 +33,17 @@ import {
   type SavedEffect,
 } from "./catalogue";
 import type { EffectLibrary } from "./use-effect-library";
-import { LayerEditor, Hue } from "./LayerEditor";
+import { EffectAppearance, Hue } from "./EffectAppearance";
 import { EffectPreview } from "./EffectPreview";
-import { hasArtwork, recipeProblem } from "./recipes";
+import {
+  drawingNames,
+  editLayers,
+  effectColour,
+  hasArtwork,
+  newLayer,
+  recipeProblem,
+  tintEffect,
+} from "./recipes";
 
 export type Selection = {
   tile: EffectTile;
@@ -92,7 +99,7 @@ export function EffectDetails({
   const saveName = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(!!(selection.saveOpen || file));
   // A save from the inspector should open at the name and tags, even
-  // when layer controls are taller than the phone's viewport.
+  // when appearance controls are taller than the phone's viewport.
   useLayoutEffect(() => {
     if (!saving || file || !active) return;
     const frame = requestAnimationFrame(() => {
@@ -109,7 +116,9 @@ export function EffectDetails({
   const [template, setTemplate] = useState("");
   function startWith(key: string) {
     const from = templates.find((t) => t.key === key) ?? tile;
-    const next = instantiate(from, scene, current);
+    let next = instantiate(from, scene, current);
+    if (key === "mist" || key === "vignette" || key === "artwork")
+      next = editLayers(next, [newLayer(key)]);
     setTemplate(key);
     change({ ...next, id: initial.id, durationMs: draft.durationMs });
   }
@@ -125,6 +134,7 @@ export function EffectDetails({
         : draft,
     [create, draft, current, name, scene.visualCues],
   );
+  const colour = effectColour(cue);
   const preview = useMemo(
     () => candidateScene(scene, cue, current),
     [scene, current, cue],
@@ -263,7 +273,8 @@ export function EffectDetails({
             {create ? "Create effect" : tile.name}
           </h3>
           <div className="truncate text-[11px] text-ink-400">
-            {tile.subtitle} · {effectSlot(cue.kind)} layer
+            {create ? "Custom effect" : tile.subtitle} ·{" "}
+            {visualPreset(cue.kind)?.label}
           </div>
         </div>
         {starId && !archived && library.index?.favourites && (
@@ -336,13 +347,16 @@ export function EffectDetails({
             <label>
               Start with
               <select
-                aria-label="Particle template"
+                aria-label="Effect template"
                 className={field + " mt-1"}
                 disabled={busy}
                 value={template}
                 onChange={(e) => startWith(e.target.value)}
               >
                 <option value="">Blank particles</option>
+                <option value="mist">{drawingNames.mist}</option>
+                <option value="vignette">{drawingNames.vignette}</option>
+                <option value="artwork">{drawingNames.artwork}</option>
                 {templates.map((t) => (
                   <option key={t.key} value={t.key}>
                     {t.name}
@@ -357,12 +371,7 @@ export function EffectDetails({
           className="min-w-0 space-y-3 [&_input]:accent-ember-400"
         >
           {cue.recipe && (
-            <LayerEditor
-              cue={cue}
-              sources={sources}
-              change={change}
-              version={version}
-            />
+            <EffectAppearance cue={cue} sources={sources} change={change} />
           )}
           <VisualCueFields
             scene={preview}
@@ -376,11 +385,17 @@ export function EffectDetails({
             place={() => setPlacing(!placing)}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Hue
-              color={cue.color}
-              label={cue.recipe ? "Main colour" : "Colour"}
-              change={(color) => change({ ...cue, color })}
-            />
+            {colour && (
+              <Hue
+                color={colour}
+                label={
+                  (cue.recipe?.layers.length ?? 0) > 1
+                    ? "Main colour"
+                    : "Colour"
+                }
+                change={(color) => change(tintEffect(cue, color))}
+              />
+            )}
             {!current && (
               <Seconds
                 inline

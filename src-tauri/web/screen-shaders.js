@@ -692,6 +692,9 @@ export function createWeatherCanvas(
   const gl = canvas.getContext("webgl", {
     antialias: false,
     depth: false,
+    // Prefer the animated CSS drawing when the browser would run these
+    // shaders in software. Several full-screen passes can delay other cues.
+    failIfMajorPerformanceCaveat: true,
     powerPreference: "low-power",
   });
   if (!gl) return;

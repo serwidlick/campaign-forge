@@ -98,20 +98,31 @@ test("same-version source revalidation can remove a card or revoke a movie", asy
     ...output,
     playback: { current: { id: "video", tracks: [] } },
   };
-  const withCard = { ...movie, visual: { cue: { visualSeq: 1 } } };
+  const withCard = {
+    ...movie,
+    visual: { seq: 2, layers: [{ seq: 1, cue: { visualSeq: 1 } }, { seq: 2 }] },
+  };
   await h.reply(frame(1, { output: withCard }));
   h.advance(16);
   await h.reply(frame(1, { output: withCard }));
   assert.equal(h.updates.length, 1);
   h.advance(16);
-  await h.reply(frame(1, { output: movie }));
+  await h.reply(
+    frame(1, {
+      output: { ...movie, visual: { seq: 2, layers: [{ seq: 2 }] } },
+    }),
+  );
   assert.equal(h.updates.length, 2);
+  assert.deepEqual(h.updates.at(-1).output.visual.layers, [{ seq: 2 }]);
+  h.advance(16);
+  await h.reply(frame(1, { output: movie }));
+  assert.equal(h.updates.length, 3);
   assert.equal(h.updates.at(-1).output.visual, undefined);
   h.advance(16);
   await h.reply(
     frame(1, { output: { ...output, poster: true }, interrupted: true }),
   );
-  assert.equal(h.updates.length, 3);
+  assert.equal(h.updates.length, 4);
   assert.equal(h.updates.at(-1).output.poster, true);
   h.advance(16);
   assert.equal(h.requests.at(-1).input.playbackId, undefined);

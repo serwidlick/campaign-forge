@@ -11,7 +11,7 @@ pub(super) async fn gm(table: &Table, token: &str, cmd: &str, input: Value) -> V
         .http
         .post(format!("{}/api/gm/call", table.origin))
         .bearer_auth(token)
-        .json(&json!({"command":cmd,"args":{"input":input}}))
+        .json(&json!({"command":cmd,"args":{"input":playback_input(input)}}))
         .send()
         .await
         .unwrap();

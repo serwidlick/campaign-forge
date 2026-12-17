@@ -1,5 +1,7 @@
 # Effect library and creator
 
+> **17 December 2026** · The [shared cue overlay](../scene-effects.md#group-scene-cues) supersedes this plan’s playback limits, layer editor and older-client support. Use [Cues](../playing-at-the-table.md#make-and-reuse-an-effect) to combine effects in a Together group.
+
 **Implemented in the feature branch · 16 December 2026 · Builds on [visual cues](scene-visual-cues.md)**
 
 The [GM guide](../playing-at-the-table.md#make-and-reuse-an-effect) describes the implemented controls. [Extending scene effects](../scene-effects.md) covers the renderer and data formats. This document records the original delivery plan and release checks. Physical display checks remain separate from loopback results.
@@ -27,7 +29,7 @@ Label the layer each effect uses on its tile and live button. Two Mist variation
 
 ## Why separate these parts
 
-The [catalogue](../../src-tauri/visual-presets.json) is compiled into [Rust](../../src-tauri/src/storage/scenes/visual/presets.rs). A cue's `kind` selects editor defaults, allowed fields, drawing code and the weather layer to replace. An unknown kind fails validation. Today [Add cue](../../src/features/scenes/VisualCueList.tsx) inserts Focus immediately. The [draft version](../../src/features/scenes/model.ts) can rise from 1 to 5 to 8 just by adding Focus and trying Waves. Switching back or removing it leaves version 8.
+The [catalogue](../../src-tauri/visual-presets.json) is compiled into [Rust](../../src-tauri/src/storage/scenes/visual/presets.rs). A cue's `kind` selects editor defaults, allowed fields and drawing code. An unknown kind fails validation. The original **Add cue** button inserted Focus immediately. The [draft version](../../src/features/scenes/model.ts) could rise from 1 to 5 to 8 just by adding Focus and trying Waves. In the [Cues workspace](../../src/features/scenes/CueWorkspace.tsx) browsing is private until the GM adds an effect.
 
 | Part     | Owns                                                                                                           | Example                |
 | -------- | -------------------------------------------------------------------------------------------------------------- | ---------------------- |
@@ -145,7 +147,7 @@ The feature branch builds on [development at 313ab13](https://github.com/serwidl
 
 **Draft compatibility.** Preserve the existing version floor for saved files and the [tested behaviour](../../tests/visual-cue-authoring.test.mjs) of legacy drafts. Track the pre-recipe floor through undo and redo. Recompute unsaved recipe requirements from the whole draft after each edit and before preview and save. Applying ash to a version 6 scene then removing it before first save should save version 6. Replacing it with Waves should save version 8. Once saved at version 9, removing ash keeps version 9. Repeat for a temporary v2 composition over v1. Never drop another feature's required version.
 
-**Displays.** Advertise a compact recipe level independently of `weatherVersion`, which remains 8 for the current built-ins. Exclude atmosphere from the [maximum weather version calculation](../../src-tauri/web/screen-effects.js). Missing recipe support means zero. Validate the table above in [GM controls](../../src/features/table/screen-visuals.ts), [host checks](../../src-tauri/src/table/server/screen/visual.rs) and [weather retirement](../../src-tauri/src/table/server/screen/visual/weather.rs). Test high weather version alone, recipe support without layering, and layered recipe support with an older weather version. On downgrade retire only affected occurrences and linked voices.
+**Displays.** The [shared overlay](../scene-effects.md#group-scene-cues) supersedes the original recipe and weather capability checks. Keep [GM controls](../../src/features/table/screen-visuals.ts), [host checks](../../src-tauri/src/table/server/screen/visual.rs) and [active cues](../../src-tauri/src/table/server/screen/visual/active.rs) aligned. Verify repeated effects, independent expiry, group stops and linked voices.
 
 **Live requests.** Require a matching GM capability and a layered weather request for recipes. Reject the legacy foreground and single-layer paths. Check every selected screen in the [host command](../../src-tauri/src/table/server/screen/visual/control.rs) before preparation and again before committing sound and visuals. If any target fails, reject the entire manual start with the screen and reason. No silent exclusions. Keep automatic Show and turn behaviour for existing effects.
 

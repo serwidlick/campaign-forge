@@ -196,8 +196,8 @@ export function ScenesPanel({
     : undefined;
   const showConflict = conflict && dismissedConflict !== conflict;
   const audio = mediaEnabled && view === "Audio" && !broadcasting;
-  const hasGroups = !!library.visualCueGroups;
-  const cueTab = hasGroups && view === "Cues" && !broadcasting;
+  const hasCues = visual.version > 0;
+  const cueTab = hasCues && view === "Cues" && !broadcasting;
   const active: WorkspaceName = audio ? "Audio" : cueTab ? "Cues" : "Scene";
   const compact = !audio && tab === "Inspector";
   const maps = scene.items.filter(
@@ -373,11 +373,11 @@ export function ScenesPanel({
 
   // Keep the host's workspace tabs in place during the first library read.
   const workspace =
-    hasGroups || mediaEnabled || (mediaHost && !editor.loaded)
+    hasCues || mediaEnabled || (mediaHost && !editor.loaded)
       ? {
           active,
           showAudio: mediaEnabled || (mediaHost && !editor.loaded),
-          showCues: hasGroups,
+          showCues: hasCues,
           cuesUnavailable: broadcasting
             ? "Use Now playing to trigger live cues."
             : editor.invalid
@@ -833,9 +833,7 @@ export function ScenesPanel({
                     marks={
                       controller && broadcasting ? (
                         <MarkSurface controller={controller} />
-                      ) : (
-                        visual.canvas
-                      )
+                      ) : undefined
                     }
                     notes={notesToggle}
                     group={group}
@@ -932,7 +930,11 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {!hasGroups && visual.inspector}
+                  {editor.loaded && !hasCues && (
+                    <p className="mx-3.5 py-2 text-xs text-amber-300">
+                      Update the campaign host to edit visual cues.
+                    </p>
+                  )}
                   {!visual.editing &&
                     !mediaEnabled &&
                     !broadcasting &&

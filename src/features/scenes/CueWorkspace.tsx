@@ -1,15 +1,22 @@
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   GripVertical,
-  Layers,
   Play,
   Plus,
   SlidersHorizontal,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/Button";
 import {
@@ -19,32 +26,27 @@ import {
 } from "@/components/use-list-drag";
 import type { VisualCue, VisualCueGroup } from "@/lib/types";
 import type { Scene, Sources } from "./model";
-import { choice, icon } from "./scene-style";
+import { choice, field, icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 import type { useVisualCues } from "./use-visual-cues";
 import { cueProblem, maxVisualCues } from "./visual-cues";
 import {
   addVisualGroup,
-  combineAtmospheres,
+  copyVisualGroup,
   maxCueGroups,
   members,
   moveVisualGroup,
   placeVisualCue,
   stepVisualCue,
-  visualGroupProblem,
 } from "./visual-groups";
-import {
-  defaultWeatherStrength,
-  isWeather,
-  sameVisualCue,
-} from "./visual-presets";
+import { defaultWeatherStrength, isWeather } from "./visual-presets";
 import { category, swatchesFor } from "./effects/catalogue";
 import { EffectStill } from "./effects/EffectStill";
 import type { Selection } from "./effects/EffectDetails";
 import { hasArtwork } from "./effects/recipes";
-import { CuePreview, type CueTrial } from "./CuePreview";
+import { CuePreview } from "./CuePreview";
+import { usePreviewTrials } from "./use-visual-trial";
 import { CueShelf, type DropEffect } from "./CueShelf";
-import { SceneDialog } from "./SceneDialog";
 
 type Props = {
   editor: ReturnType<typeof useScenes>;
@@ -57,29 +59,6 @@ const lineBefore =
 const lineAfter =
   " after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:bg-ember-400";
 
-// Adjust the current weather in place. Replaying a trial would also restart
-// any lightning flashes and reset the other members' independent timers.
-function matchesTrial({ scene: start }: CueTrial, scene: Scene) {
-  return (
-    start === scene ||
-    (start.id === scene.id &&
-      start.items === scene.items &&
-      start.canvas === scene.canvas &&
-      start.tracks === scene.tracks &&
-      start.visualCueGroups === scene.visualCueGroups &&
-      start.visualCues?.length === scene.visualCues?.length &&
-      start.visualCues?.every((cue, i) => {
-        const current = scene.visualCues?.[i];
-        return (
-          cue === current ||
-          (!!current &&
-            isWeather(cue.kind) &&
-            sameVisualCue({ ...cue, strength: current.strength }, current))
-        );
-      }))
-  );
-}
-
 export function CueWorkspace({ editor, visual, sources }: Props) {
   const { scene, patch, library, artVersion } = editor;
   const groups = scene.visualCueGroups ?? [];
@@ -88,9 +67,24 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
   const destination = groups.find((g) => g.id === targetId) ?? groups.at(-1);
   const [folded, fold] = useState<string[]>([]);
   const [message, announce] = useState("");
-  const [trial, play] = useState<CueTrial>();
-  const [merging, merge] = useState<string>();
-  const combine = merging ? combineAtmospheres(scene, merging) : undefined;
+  const [links, warn] = useState<{ groupId: string; names: string[] }>();
+  const remaining = maxVisualCues - cues.length;
+  const reusable = useMemo(
+    () =>
+      library.scenes.flatMap((source) => {
+        const options = (source.visualCueGroups ?? []).flatMap((group) => {
+          const size = members(source, group.id).length;
+          return size > 0 && size <= remaining ? [{ group, size }] : [];
+        });
+        return options.length ? [{ source, options }] : [];
+      }),
+    [library.scenes, remaining],
+  );
+  const trial = usePreviewTrials(
+    scene,
+    !!visual.editing || !!visual.gallery,
+    artVersion,
+  );
   const [recent, pick] = useState<Pick<VisualCue, "id" | "groupId">>();
   const selected = cues.find((c) => c.id === (visual.editing ?? recent?.id));
   const [invalidName, setInvalidName] = useState<{
@@ -105,14 +99,6 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
     undefined,
   );
   const blocked = editor.pending || editor.loading || editor.invalid;
-  if (
-    trial &&
-    (!matchesTrial(trial, scene) ||
-      trial.artVersion !== artVersion ||
-      visual.editing ||
-      visual.gallery)
-  )
-    play(undefined);
   useLayoutEffect(() => {
     if (!focus.current) return;
     const { key, rename } = focus.current;
@@ -141,7 +127,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
       fold((ids) => ids.filter((g) => g !== id));
     }
   }
-  // The library, Duplicate and Combine can all open the inspector without
+  // The library and Duplicate can open the inspector without
   // a row click. Keep that cue available after Done and reveal group moves.
   if (
     visual.editing &&
@@ -151,14 +137,20 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
     pick(selected);
     reveal(selected.groupId);
   }
-  function newGroup() {
-    const update = addVisualGroup(scene);
+  function newGroup(source?: Scene, id?: string) {
+    const copy = source && id ? copyVisualGroup(scene, source, id) : undefined;
+    const update = source ? copy?.update : addVisualGroup(scene);
     if (!update) return;
     const next = update.visualCueGroups.at(-1)!;
     patch(update);
     visual.close();
     reveal(next.id);
-    focus.current = { key: groupKey(next.id), rename: true };
+    focus.current = { key: groupKey(next.id), rename: !copy };
+    if (copy) {
+      announce("Copied " + next.name);
+      if (copy.reassign.length)
+        warn({ groupId: next.id, names: copy.reassign });
+    }
   }
   function moveGroup(id: string, to: number) {
     const update = moveVisualGroup(scene, id, to);
@@ -258,17 +250,16 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
       </button>
     );
   }
-  function toggle(id: string, name: string, items: VisualCue[]) {
-    if (trial?.id === id) {
-      play(undefined);
-      return;
-    }
+  function toggle(item: VisualCue | VisualCueGroup) {
+    const stopping =
+      "mode" in item ? trial.playingGroup(item) : trial.playing(item);
     visual.close();
-    play({ scene, artVersion, id, name, cues: items });
-    showTools();
+    if ("mode" in item) trial.toggleGroup(item);
+    else trial.toggle(item);
+    if (!stopping) showTools();
   }
   function cueRow(c: VisualCue, group?: VisualCueGroup) {
-    const active = trial?.id === c.id;
+    const active = trial.playing(c);
     const problem = cueProblem(c, scene, sources);
     const edge =
       !movingGroup && drag?.target?.anchorId === c.id && drag.id !== c.id
@@ -280,7 +271,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
         key={c.id}
         data-sort-row={c.id}
         className={
-          "relative flex min-w-0 items-center gap-1 rounded-lg border bg-ink-900 p-1 pr-2 " +
+          "relative flex min-w-0 flex-wrap items-center gap-1 rounded-lg border bg-ink-900 p-1 pr-2 @[28rem]/cuelist:flex-nowrap " +
           (visual.editing === c.id ? "border-ember-400" : "border-ink-700") +
           (drag?.id === c.id ? " opacity-30" : "") +
           (edge === "before" ? lineBefore : edge === "after" ? lineAfter : "")
@@ -313,25 +304,24 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
                 (problem ? "text-amber-300" : "text-ink-300")
               }
             >
-              {problem
-                ? "Check settings"
-                : c.recipe
-                  ? c.recipe.layers.length +
-                    " layer" +
-                    (c.recipe.layers.length === 1 ? "" : "s")
-                  : category(c.kind)}
+              {problem ? "Check settings" : category(c.kind)}
             </span>
           </span>
         </button>
         {isWeather(c.kind) && (
-          <label className="hidden items-center gap-1 tabular-nums text-ink-300 @[28rem]/cuelist:flex">
+          <label className="order-last flex w-full items-center gap-3 pl-2 text-ink-300 @[28rem]/cuelist:order-none @[28rem]/cuelist:w-30 @[28rem]/cuelist:shrink-0 @[28rem]/cuelist:flex-col @[28rem]/cuelist:gap-1 @[28rem]/cuelist:pl-0">
+            <span className="flex w-24 shrink-0 justify-between tabular-nums @[28rem]/cuelist:w-full">
+              <span>Strength</span>
+              <span>{strength}%</span>
+            </span>
             <input
-              className="w-20 accent-ember-400"
+              className="h-8 min-w-0 flex-1 accent-ember-400 @[28rem]/cuelist:h-auto @[28rem]/cuelist:w-full @[28rem]/cuelist:flex-none"
               type="range"
               min={1}
               max={100}
               value={strength}
               aria-label={c.name + " strength"}
+              aria-valuetext={strength + "%"}
               onBlur={editor.endBurst}
               onPointerUp={editor.endBurst}
               onChange={(e) =>
@@ -345,7 +335,6 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
                 )
               }
             />
-            <span className="w-9 text-right">{strength}%</span>
           </label>
         )}
         <span className="min-w-10 text-right tabular-nums text-ink-300">
@@ -356,13 +345,13 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             icon +
             " ml-1 size-8 rounded-full border border-ink-700 pointer-coarse:size-10"
           }
-          disabled={!!problem}
+          disabled={!active && !!problem}
           aria-pressed={active}
           aria-label={(active ? "Stop " : "Try ") + c.name}
           title={problem ?? "Try privately without sound"}
           onClick={() => {
             pick(c);
-            toggle(c.id, c.name, [c]);
+            toggle(c);
           }}
         >
           {active ? <Square size={13} /> : <Play size={13} />}
@@ -382,15 +371,17 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
     const id = group?.id;
     const rows = members(scene, id);
     const collapsed = !!id && folded.includes(id);
-    const active = !!id && trial?.id === id;
+    const active = !!group && trial.playingGroup(group);
+    const playing =
+      collapsed && group
+        ? trial.active.filter((entry) => entry.cue.groupId === group.id)
+        : [];
+    const togetherCount = playing.filter(
+      (entry) => entry.groupId === id,
+    ).length;
     const together = group?.mode === "together";
-    const conflict = together ? visualGroupProblem(rows) : undefined;
     const problem =
-      conflict ||
-      (together &&
-        rows.map((c) => cueProblem(c, scene, sources)).find(Boolean));
-    const atmospheres =
-      conflict && rows.filter((c) => c.kind === "atmosphere").length > 1;
+      together && rows.map((c) => cueProblem(c, scene, sources)).find(Boolean);
     const over = drag?.target && drag.target.groupId === id;
     const from = groups.findIndex((g) => groupKey(g.id) === drag?.id);
     const to = group ? groups.indexOf(group) : -1;
@@ -508,9 +499,9 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
               {together && rows.length > 0 && (
                 <button
                   className={choice + " min-h-8 w-20 border border-ink-700"}
-                  disabled={!!problem}
+                  disabled={!active && !!problem}
                   aria-label={(active ? "Stop " : "Try all in ") + group.name}
-                  onClick={() => toggle(group.id, group.name, rows)}
+                  onClick={() => toggle(group)}
                 >
                   {active ? (
                     <>
@@ -539,11 +530,40 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             </div>
           </div>
         )}
+        {playing.length > 0 && (
+          <p className="px-1 text-ember-300">
+            {[
+              togetherCount ? togetherCount + " together" : "",
+              playing.length > togetherCount
+                ? playing.length - togetherCount + " solo"
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
         {group && invalid && (
           <p role="alert" className="text-amber-300">
             Enter a unique group name or leave the field to keep the last valid
             name.
           </p>
+        )}
+        {group && links?.groupId === group.id && (
+          <div
+            role="status"
+            className="flex items-center gap-2 px-1 text-amber-300"
+          >
+            <span>
+              Copied without {links.names.join(", ")}. Reassign in Cue settings.
+            </span>
+            <button
+              className={icon}
+              aria-label="Dismiss reminder"
+              onClick={() => warn(undefined)}
+            >
+              <X size={14} />
+            </button>
+          </div>
         )}
         {!collapsed && (
           <div data-sort-rows className="space-y-1.5">
@@ -562,20 +582,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             )}
           </div>
         )}
-        {problem && (
-          <div className="space-y-1 px-1 text-amber-300">
-            <p>{problem}</p>
-            {atmospheres && (
-              <button
-                className={choice + " border border-ink-700"}
-                onClick={() => merge(id)}
-              >
-                <Layers size={14} />
-                Combine as layers
-              </button>
-            )}
-          </div>
-        )}
+        {problem && <p className="px-1 text-amber-300">{problem}</p>}
       </section>
     );
   }
@@ -600,14 +607,53 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             <Plus size={14} />
             Add effects
           </button>
-          <Button
-            className="@min-[56rem]/scenes:ml-auto"
-            size="sm"
-            disabled={groups.length >= maxCueGroups}
-            onClick={newGroup}
-          >
-            <Plus size={15} /> New group
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {groups.length < maxCueGroups && reusable.length > 0 && (
+              <label className="relative flex w-32 items-center">
+                <Copy
+                  size={13}
+                  className="pointer-events-none absolute left-2 text-ink-300"
+                />
+                <select
+                  className={field + " py-1! pl-7! text-xs!"}
+                  aria-label="Reuse group"
+                  title="Copy a group from a saved scene"
+                  disabled={blocked}
+                  value=""
+                  onChange={(e) => {
+                    const [sourceId, id] = e.target.value.split("/");
+                    const source = library.scenes.find(
+                      (entry) => entry.id === sourceId,
+                    );
+                    if (source && id) newGroup(source, id);
+                  }}
+                >
+                  <option value="" disabled>
+                    Reuse group
+                  </option>
+                  {reusable.map(({ source, options }) => (
+                    <optgroup key={source.id} label={source.name}>
+                      {options.map(({ group, size }) => (
+                        <option
+                          key={group.id}
+                          value={source.id + "/" + group.id}
+                        >
+                          {group.name} · {size} {size === 1 ? "cue" : "cues"}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            )}
+            <Button
+              size="sm"
+              disabled={blocked || groups.length >= maxCueGroups}
+              onClick={() => newGroup()}
+            >
+              <Plus size={15} /> New group
+            </Button>
+          </div>
         </div>
         <div ref={list}>{groups.length ? groups.map(section) : section()}</div>
         <div role="status" className="sr-only">
@@ -619,12 +665,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
         aria-label="Cue tools"
         className="min-w-0 shrink-0 space-y-3 border-ink-800 bg-ink-900 @min-[56rem]/scenes:min-h-0 @min-[56rem]/scenes:w-[40%] @min-[56rem]/scenes:max-w-[27rem] @min-[56rem]/scenes:overflow-y-auto @min-[56rem]/scenes:border-l"
       >
-        <CuePreview
-          scene={scene}
-          artVersion={artVersion}
-          trial={trial}
-          stop={() => play(undefined)}
-        >
+        <CuePreview artVersion={artVersion} trial={trial}>
           {visual.canvas}
         </CuePreview>
         <div className="mx-3 flex items-center rounded-lg border border-ink-700 bg-ink-950 p-1">
@@ -654,6 +695,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             <CueShelf
               enabled={
                 !!library.effectLibrary &&
+                !visual.gallery &&
                 !editor.conflict &&
                 !editor.offline &&
                 !blocked
@@ -672,37 +714,6 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
           )}
         </div>
       </aside>
-      {combine && (
-        <SceneDialog title="Combine as layers" close={() => merge(undefined)}>
-          {combine.patch ? (
-            <>
-              <p>
-                Make one atmosphere with{" "}
-                {combine.combined.recipe?.layers.length} layers, a shared{" "}
-                {combine.combined.durationMs / 1000} s timer and the first cue’s
-                strength. The originals and their sound links move to{" "}
-                {combine.destination.name}.
-              </p>
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => merge(undefined)}>
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => {
-                    patch(combine.patch);
-                    visual.open(combine.combined.id);
-                    merge(undefined);
-                  }}
-                >
-                  Combine
-                </Button>
-              </div>
-            </>
-          ) : (
-            <p>{combine.problem}</p>
-          )}
-        </SceneDialog>
-      )}
       {createPortal(
         <div
           ref={preview}

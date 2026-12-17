@@ -95,6 +95,8 @@ jobs:
       - run: pnpm test
       - name: Verify player display and GM previews
         run: node tests/browser/display-parity.mjs
+      - name: Verify scene editing and cue rehearsal
+        run: pnpm test:scenes
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm build

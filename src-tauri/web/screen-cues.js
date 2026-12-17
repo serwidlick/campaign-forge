@@ -9,315 +9,318 @@ export function renderVisualCue(container, cue, reducedMotion, receipt) {
   );
 }
 
-// Each slot has its own sequence, start, clear and paint receipt. Consume a
-// sequence even when the picture cannot be painted, so a stale poll after
-// a disconnect or redraw cannot bring back the old effect.
-function createVisualSlot(
-  window,
-  container,
-  pictureReady,
-  weather,
-  observer,
-  artwork,
-) {
+// Leave connections for control polls, the base picture, video and audio.
+// A withdrawn play drops out of the queue before it can start a new read.
+function visualImageQueue(window, read) {
+  let running = 0;
+  const pending = new Set();
+  // A camera can retire a read before its new picture arrives. Resume only
+  // after that picture is painted (and acknowledged by the host on a TV).
+  // Waiting here keeps the original occurrence's clock and abort signal.
+  let approved;
+  const waiting = new Set();
+  function approve(frame) {
+    approved = frame;
+    if (frame) for (const resume of waiting) resume(frame.revision);
+  }
+  function nextFrame(previous, signal, remaining) {
+    return new Promise((resolve, reject) => {
+      function finish() {
+        window.clearTimeout(timer);
+        waiting.delete(resume);
+        signal.removeEventListener("abort", cancel);
+      }
+      function cancel() {
+        finish();
+        reject(Error("This visual image is unavailable."));
+      }
+      function resume(revision) {
+        if (revision <= previous) return;
+        finish();
+        resolve();
+      }
+      const timer = window.setTimeout(cancel, remaining);
+      signal.addEventListener("abort", cancel, { once: true });
+      waiting.add(resume);
+    });
+  }
+  async function load(seq, signal) {
+    let previous = -1;
+    const until = window.performance.now() + 4000;
+    while (!signal.aborted && window.performance.now() < until) {
+      if (!approved || approved.revision <= previous) {
+        await nextFrame(previous, signal, until - window.performance.now());
+        continue;
+      }
+      previous = approved.revision;
+      const bytes = await read(seq, signal, approved);
+      // Only a stale read can retry, at most once per approved revision.
+      if (bytes !== undefined) return bytes;
+    }
+    throw Error("This visual image is unavailable.");
+  }
+  function pump() {
+    if (running < 2 && pending.size) pending.values().next().value();
+  }
+  function enqueue(seq, signal) {
+    return new Promise((resolve, reject) => {
+      function cancel() {
+        pending.delete(start);
+        reject(Error("Visual stopped."));
+      }
+      async function start() {
+        pending.delete(start);
+        signal.removeEventListener("abort", cancel);
+        running++;
+        try {
+          resolve(await load(seq, signal));
+        } catch (error) {
+          reject(error);
+        } finally {
+          running--;
+          pump();
+        }
+      }
+      if (signal.aborted) return cancel();
+      pending.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+      pump();
+    });
+  }
+  return { approve, enqueue };
+}
+
+// A single occurrence owns its draw, timer, pending image and paint receipt.
+// The public sequence is the only identity that crosses to a display.
+function createOccurrence(surface, layer, hostNow, offset) {
+  const { window, container, pictureReady, observer, readImage, insert } =
+    surface;
   const { performance, document } = window;
-  let seq = 0,
-    failed,
-    active;
+  const { seq, startMs, endMs, cue } = layer;
+  const hidden = !cue && layer.hiddenFocus === true;
+  const kind = hidden ? "focus" : cue?.kind;
+  const weather = screenEffects.weatherKinds.includes(kind);
+  const sustained = weather && endMs === undefined;
+  // Only the TV owes a receipt within five seconds. A monitor can join
+  // held weather long after that receipt has been accepted.
+  let deadline = sustained ? (observer ? Infinity : startMs + 5000) : endMs;
+  let start, expiry, frame, remove, loading, imageBytes;
+  let visible = !hidden,
+    disposed = false,
+    painted = false,
+    failed = false;
+  let mount = screenEffects.prepare(cue);
+  const now = () => performance.now() + offset;
+  const current = () =>
+    !disposed && !document.hidden && pictureReady() && now() < deadline;
 
   function clear() {
-    failed = undefined;
-    if (!active) return;
-    window.clearTimeout(active.start);
-    window.clearTimeout(active.expiry);
-    if (active.frame != null) window.cancelAnimationFrame(active.frame);
-    active.remove?.();
-    active = undefined;
+    if (disposed) return;
+    disposed = true;
+    window.clearTimeout(start);
+    window.clearTimeout(expiry);
+    if (frame != null) window.cancelAnimationFrame(frame);
+    loading?.abort();
+    imageBytes = undefined;
+    remove?.();
   }
 
-  // A camera frame carries a fresh approval for the same occurrence.
-  // Apply withdrawals immediately but wait for the new picture before
-  // starting anything new or moving a projected highlight.
-  function retain(state) {
-    if (!active) return failed !== undefined && failed === state?.seq;
-    const hidden = active.kind === "focus" && state?.hiddenFocus === true;
-    if (
-      state?.seq !== seq ||
-      (!hidden && state.cue?.kind !== active.kind) ||
-      state.startMs !== active.startMs ||
-      state.endMs !== active.originalEnd
-    ) {
-      clear();
-      return false;
-    }
-    // The host discloses no position for a feature outside the approved
-    // map view. Its occurrence and deadline are still live.
-    if (hidden && !active.hidden) {
-      active.hidden = true;
-      active.remove?.setCenter();
-      if (active.frame != null) window.cancelAnimationFrame(active.frame);
-    }
-    return true;
-  }
-
-  function project(state) {
-    const run = active;
-    if (
-      run?.kind !== "focus" ||
-      state?.seq !== seq ||
-      state.hiddenFocus === true
-    )
-      return;
-    const { cue } = state;
-    const mount = cue?.kind === "focus" && screenEffects.prepare(cue);
-    if (!mount) return clear();
-    const hidden = run.hidden;
-    run.hidden = false;
-    if (run.remove) {
-      run.remove.setCenter(cue.center);
-      if (hidden && !run.painted) run.drawn();
-    } else {
-      // A viewer can first join while a highlight is outside the viewport.
-      run.mount = mount;
-      run.schedule(run.offset);
-    }
-  }
-
-  function receive(state, hostNow, offset, confirmed) {
-    if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
-    const { startMs, endMs, cue } = state;
-    if (state.seq === seq) {
-      if (active && hostNow >= active.endMs) clear();
-      else if (active && offset > active.offset) active.schedule(offset);
-      return;
-    }
+  function fail() {
+    if (disposed) return;
+    failed = true;
     clear();
-    seq = state.seq;
-    if (!confirmed) return;
-    const hidden = !weather && !cue && state.hiddenFocus === true;
-    const mount = screenEffects.prepare(cue);
-    const atmosphere = cue?.kind === "atmosphere";
-    if (
-      atmosphere &&
-      (!mount ||
-        !weather ||
-        (cue.artworkSeq !== undefined && cue.artworkSeq !== seq) ||
-        (!observer && cue.data !== undefined))
-    ) {
-      failed = seq;
-      return;
-    }
-    const sustained = weather && endMs === undefined;
-    if (
-      (!mount && !hidden) ||
-      !Number.isSafeInteger(startMs) ||
-      startMs < 0 ||
-      startMs - hostNow > 1000 ||
-      (!sustained &&
-        (!Number.isSafeInteger(endMs) ||
-          endMs - startMs < screenEffects.durationMs.min ||
-          endMs - startMs > screenEffects.durationMs.max))
-    )
-      return;
-    // The host abandons a weather start if it cannot be confirmed in
-    // five seconds. A delayed first packet must not flash a missed start.
-    // A monitor can join weather already confirmed by the TV. Only the
-    // receiver is subject to the five-second first-paint requirement.
-    const run = {
-      kind: hidden ? "focus" : cue.kind,
-      hidden,
-      startMs,
-      originalEnd: endMs,
-      endMs: sustained ? (observer ? Infinity : startMs + 5000) : endMs,
-      mount,
-      drawn,
-      schedule,
-    };
-    active = run;
-    const now = () => performance.now() + run.offset;
-    const expired = () =>
-      document.hidden || !pictureReady() || now() >= run.endMs;
-    function draw() {
-      if (active !== run || run.remove) return;
-      if (expired()) return clear();
-      if (run.hidden) return;
-      function failure() {
-        if (active !== run || !atmosphere) return;
-        clear();
-        failed = seq;
-      }
-      try {
-        const remove = run.mount(container, undefined, {
-          weather,
-          artwork,
-          elapsed: () => Math.max(0, now() - startMs),
-          current: () => active === run && !expired(),
-          drawn,
-          failed: failure,
-        });
-        if (active === run) run.remove = remove;
-        else remove?.();
-      } catch {
-        failure();
-      }
-    }
-    function drawn() {
-      // Two frames allow the browser to paint before we report the sequence.
-      run.frame = window.requestAnimationFrame(() => {
-        if (active !== run) return;
-        run.frame = window.requestAnimationFrame(() => {
-          if (active !== run) return;
-          if (expired()) return clear();
-          run.painted = seq;
-          if (sustained) {
-            window.clearTimeout(run.expiry);
-            run.endMs = Infinity;
-          }
-        });
+    observer?.failed?.(seq);
+  }
+
+  // Wait for two animation frames before acknowledging a paint.
+  function drawn() {
+    frame = window.requestAnimationFrame(() => {
+      if (disposed) return;
+      frame = window.requestAnimationFrame(() => {
+        if (!current()) return clear();
+        painted = true;
+        if (sustained) {
+          window.clearTimeout(expiry);
+          deadline = Infinity;
+        }
       });
+    });
+  }
+
+  function draw() {
+    if (disposed || remove || loading || !visible) return;
+    if (!current()) return clear();
+    try {
+      const unmount = mount(
+        container,
+        undefined,
+        {
+          insert(node) {
+            if (observer?.privatePreview)
+              node.setAttribute("data-visual-trial", kind);
+            insert(node, weather ? -seq : seq);
+          },
+          elapsed: () => Math.max(0, now() - startMs),
+          current,
+          drawn,
+          failed: fail,
+        },
+        imageBytes,
+      );
+      imageBytes = undefined;
+      if (disposed) unmount?.();
+      else remove = unmount;
+    } catch {
+      fail();
     }
-    // A faster reply may bring either deadline forward. Never extend an
-    // effect, replace an existing node or restart its animation.
-    function schedule(sample) {
-      run.offset = sample;
-      if (expired()) return clear();
-      if (Number.isFinite(run.endMs)) {
-        window.clearTimeout(run.expiry);
-        run.expiry = window.setTimeout(() => {
-          if (active === run) clear();
-        }, run.endMs - now());
-      }
-      if (run.remove) return;
-      window.clearTimeout(run.start);
-      const delay = startMs - now();
-      if (delay > 0) run.start = window.setTimeout(draw, delay);
-      else draw();
+  }
+  // A faster reply can shorten either deadline without replaying a cue.
+  function schedule() {
+    if (!current()) return clear();
+    if (Number.isFinite(deadline)) {
+      window.clearTimeout(expiry);
+      expiry = window.setTimeout(clear, deadline - now());
     }
-    schedule(offset);
+    if (remove || loading || !visible) return;
+    window.clearTimeout(start);
+    const delay = startMs - now();
+    if (delay > 0) start = window.setTimeout(draw, delay);
+    else draw();
+  }
+
+  // Start fetching while the group waits for its shared start time.
+  async function loadImage() {
+    loading = new window.AbortController();
+    try {
+      const data = await readImage(seq, loading.signal);
+      if (!current()) return clear();
+      loading = undefined;
+      imageBytes = data;
+      schedule();
+    } catch {
+      fail();
+    }
+  }
+
+  if (
+    (!mount && !hidden) ||
+    (cue?.visualSeq !== undefined &&
+      (cue.visualSeq !== seq || observer?.privatePreview)) ||
+    (cue?.data !== undefined && !observer?.privatePreview) ||
+    !Number.isSafeInteger(startMs) ||
+    startMs < 0 ||
+    startMs - hostNow > 1000 ||
+    (!sustained &&
+      (!Number.isSafeInteger(endMs) ||
+        endMs - startMs < screenEffects.durationMs.min ||
+        endMs - startMs > screenEffects.durationMs.max))
+  )
+    fail();
+  else {
+    if (cue?.visualSeq !== undefined && current()) void loadImage();
+    schedule();
   }
 
   return {
-    receive,
-    retain,
-    project,
     clear,
-    reset() {
-      clear();
-      seq = 0;
+    // Apply withdrawals before the new picture is approved. A hidden map
+    // feature retains its timer without disclosing an offscreen position.
+    retain(next) {
+      if (disposed) return failed;
+      const hide = kind === "focus" && next.hiddenFocus === true;
+      if (
+        (!hide && next.cue?.kind !== kind) ||
+        next.cue?.visualSeq !== cue?.visualSeq ||
+        next.startMs !== startMs ||
+        next.endMs !== endMs
+      )
+        return false;
+      if (weather && observer?.privatePreview)
+        remove?.setStrength?.(next.cue.strength);
+      if (hide && visible) {
+        visible = false;
+        remove?.setCenter();
+        if (frame != null) window.cancelAnimationFrame(frame);
+      }
+      return true;
     },
-    get seq() {
-      return seq;
+    project(next) {
+      if (disposed || kind !== "focus" || next.hiddenFocus === true) return;
+      const prepare =
+        next.cue?.kind === "focus" && screenEffects.prepare(next.cue);
+      if (!prepare) return clear();
+      if (remove) {
+        remove.setCenter(next.cue.center);
+        if (!visible && !painted) drawn();
+        visible = true;
+      } else {
+        visible = true;
+        mount = prepare;
+        schedule();
+      }
+    },
+    correct(hostNow, sample) {
+      if (hostNow >= deadline) clear();
+      else if (sample > offset) {
+        offset = sample;
+        schedule();
+      }
+    },
+    get painted() {
+      if (!current()) clear();
+      return !disposed && painted;
     },
     get failed() {
       return failed;
     },
-    get painted() {
-      if (
-        active &&
-        (document.hidden ||
-          !pictureReady() ||
-          performance.now() + active.offset >= active.endMs)
-      )
-        clear();
-      return active?.painted;
-    },
   };
 }
 
-// The original protocol sent a single held effect directly on weather.
-// New hosts send a complete snapshot with one occurrence per weather kind.
-function weatherSnapshot(state) {
-  const { weatherKinds } = screenEffects;
-  const layers =
-    state.layers === undefined ? (state.cue ? [state] : []) : state.layers;
-  if (!Array.isArray(layers) || layers.length > weatherKinds.length) return [];
+// Occurrences are issued in increasing order. Their kinds can repeat, but
+// a duplicate sequence would let two effects share an approval or timer.
+function snapshot({ seq, layers }) {
+  if (!Array.isArray(layers) || layers.length > 12) return [];
+  let previous = 0;
   for (const layer of layers) {
     if (
-      !weatherKinds.includes(layer?.cue?.kind) ||
-      !Number.isSafeInteger(layer.seq) ||
-      layer.seq <= 0 ||
-      layer.seq > state.seq
+      !Number.isSafeInteger(layer?.seq) ||
+      layer.seq <= previous ||
+      layer.seq > seq
     )
       return [];
+    previous = layer.seq;
   }
-  if (
-    new Set(layers.map((l) => l.seq)).size !== layers.length ||
-    new Set(layers.map((l) => l.cue.kind)).size !== layers.length
-  )
-    return [];
   return layers;
 }
 
-function createWeatherSlots(
-  window,
-  container,
-  pictureReady,
-  observer,
-  artwork,
-) {
-  const slots = new Map();
-  let seq = 0,
-    legacy = false;
-  function clear() {
-    for (const slot of slots.values()) slot.clear();
-    slots.clear();
-  }
-  function retain(layers) {
-    for (const [id, slot] of slots) {
-      if (!slot.retain(layers.find((l) => l.seq === id))) slots.delete(id);
-    }
-    return slots.size > 0;
-  }
+function visualInsert(container) {
+  const depths = new WeakMap();
+  // Earlier weather sits above later weather, then foreground in start
+  // order. Insert once on arrival, even when images decode out of order.
+  return (node, depth) => {
+    const next = Array.from(container.children).find(
+      (child) => depths.get(child) > depth,
+    );
+    depths.set(node, depth);
+    if (next) container.insertBefore(node, next);
+    else container.append(node);
+  };
+}
+
+// The Cues workspace uses the same independent lifetimes as Preview and TV.
+// This local adapter shares the editor clock and never connects to a screen.
+export function createVisualTrial(container, failed) {
+  const view = container.ownerDocument.defaultView;
+  const renderer = createVisualCues(view, container, () => true, {
+    privatePreview: true,
+    failed,
+  });
   return {
-    clear,
-    retain(state) {
-      const current = Number.isSafeInteger(state?.seq) && state.seq >= seq;
-      return retain(current ? weatherSnapshot(state) : []);
+    update(visual) {
+      const now = Math.floor(view.performance.now());
+      renderer.receive({ ...visual, nowMs: now }, now, true);
     },
-    reset() {
-      clear();
-      seq = 0;
-      legacy = false;
-    },
-    receive(state, hostNow, offset, confirmed) {
-      if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
-      const layers = weatherSnapshot(state);
-      retain(layers);
-      for (const layer of layers) {
-        // Retained layers only take clock corrections. After a local clear
-        // even a newer snapshot must never re-create an older occurrence.
-        if (layer.seq > seq)
-          slots.set(
-            layer.seq,
-            createVisualSlot(
-              window,
-              container,
-              pictureReady,
-              true,
-              observer,
-              artwork,
-            ),
-          );
-        slots.get(layer.seq)?.receive(layer, hostNow, offset, confirmed);
-      }
-      seq = state.seq;
-      legacy = state.layers === undefined;
-    },
-    report() {
-      const painted = [];
-      let weatherFailed;
-      for (const slot of slots.values()) {
-        const id = slot.painted;
-        if (id !== undefined) painted.push(id);
-        if (slot.failed !== undefined) weatherFailed = slot.failed;
-      }
-      return {
-        weatherFailed,
-        weatherSeq: seq,
-        weatherPainted: legacy ? painted[0] : undefined,
-        weatherLayers: legacy ? [] : painted,
-      };
-    },
+    clear: renderer.clear,
   };
 }
 
@@ -325,20 +328,21 @@ export function createVisualCues(
   window,
   container,
   pictureReady,
-  observer = false,
-  artwork,
+  observer,
+  readImage,
 ) {
-  // Some older TV WebViews can paint the base image but cannot place
-  // canvas-relative effects. Keep those TVs eligible for ordinary Shows.
   const supported = window.CSS?.supports?.("width", "1cqmin") === true;
-  const timed = createVisualSlot(window, container, pictureReady, false);
-  const weather = createWeatherSlots(
+  const active = new Map();
+  const images = visualImageQueue(window, readImage);
+  const surface = {
     window,
     container,
     pictureReady,
     observer,
-    artwork,
-  );
+    readImage: images.enqueue,
+    insert: visualInsert(container),
+  };
+  let seq = 0;
   let offset = -Infinity,
     recentBest = -Infinity,
     windowStart,
@@ -360,21 +364,41 @@ export function createVisualCues(
   }
 
   function clear() {
-    timed.clear();
-    weather.clear();
+    for (const occurrence of active.values()) occurrence.clear();
+    active.clear();
+  }
+
+  function retain(layers) {
+    for (const [id, occurrence] of active) {
+      const layer = layers.find((l) => l.seq === id);
+      if (!layer || !occurrence.retain(layer)) {
+        occurrence.clear();
+        active.delete(id);
+      }
+    }
+    return active.size > 0;
   }
 
   return {
     clear,
-    clearForeground: timed.clear,
-    project: timed.project,
+    approveFrame: images.approve,
+    project(state) {
+      if (!Number.isSafeInteger(state?.seq) || state.seq < seq) return;
+      for (const layer of snapshot(state))
+        active.get(layer.seq)?.project(layer);
+    },
     retain(state) {
-      const foreground = timed.retain(state);
-      return weather.retain(state?.weather) || foreground;
+      images.approve(undefined);
+      return retain(
+        Number.isSafeInteger(state?.seq) && state.seq >= seq
+          ? snapshot(state)
+          : [],
+      );
     },
     reset() {
-      timed.reset();
-      weather.reset();
+      clear();
+      images.approve(undefined);
+      seq = 0;
       offset = recentBest = -Infinity;
       windowStart = undefined;
     },
@@ -382,26 +406,39 @@ export function createVisualCues(
       if (!supported) return;
       if (!confirmed) clear();
       else if (!warmed) {
-        // Wait for the first picture, which matters more than later effects.
         warmed = true;
         screenEffects.warm(window.document);
       }
       if (!state) return;
-      if (!Number.isSafeInteger(state.nowMs) || state.nowMs < 0) return clear();
+      if (!Number.isSafeInteger(state.seq) || state.seq < seq) return;
+      if (!Number.isSafeInteger(state.nowMs) || state.nowMs < 0) {
+        seq = state.seq;
+        return clear();
+      }
       observeClock(state.nowMs, receivedAt);
-      timed.receive(state, state.nowMs, offset, confirmed);
-      weather.receive(state.weather, state.nowMs, offset, confirmed);
+      const layers = snapshot(state);
+      retain(layers);
+      for (const layer of layers) {
+        // Consume every sequence, even when unconfirmed. A delayed poll
+        // after a clear or a timer expiry cannot restart a previous cue.
+        if (confirmed && layer.seq > seq) {
+          active.set(
+            layer.seq,
+            createOccurrence(surface, layer, state.nowMs, offset),
+          );
+        } else active.get(layer.seq)?.correct(state.nowMs, offset);
+      }
+      seq = state.seq;
     },
     report() {
       if (!supported) return {};
-      return {
-        visualSeq: timed.seq,
-        visualPainted: timed.painted,
-        visualV2: true,
-        weatherVersion: screenEffects.weatherVersion,
-        recipeLevel: screenEffects.recipeLevel,
-        ...weather.report(),
-      };
+      const visualLayers = [],
+        visualFailed = [];
+      for (const [id, occurrence] of active) {
+        if (occurrence.painted) visualLayers.push(id);
+        if (occurrence.failed) visualFailed.push(id);
+      }
+      return { visualSeq: seq, visualLayers, visualFailed };
     },
   };
 }

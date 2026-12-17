@@ -169,8 +169,7 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
     let status = command(host, review(&table, &scene, 1, 1).await)
         .await
         .unwrap();
-    let address =
-        json!({"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]});
+    let address = json!({"playbackRevision":1,"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]});
     let observe = |input: Value| {
         screen::watch_screen(
             host.app.clone(),
@@ -939,7 +938,12 @@ async fn a_second_gm_must_take_over_the_mix_and_cannot_restore_a_revoked_present
     );
     let remote = |input: Value| {
         let who = authed(host, &headers).ok().unwrap();
-        screen::remote(host.clone(), &headers, who, json!({"input":input}))
+        screen::remote(
+            host.clone(),
+            &headers,
+            who,
+            json!({"input":playback_input(input)}),
+        )
     };
     let mut request = review(&table, &scene, 1, 1).await;
     request["action"] = json!("preview");

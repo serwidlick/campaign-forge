@@ -3,17 +3,13 @@ import { useState, type ReactNode } from "react";
 import { isWeather } from "@/features/scenes/visual-presets";
 import type { ScreenSummary, VisualCueGroup } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
-import {
-  activeWeather,
-  playingGroup,
-  visualGroupIssue,
-} from "./screen-visuals";
+import { playingGroup, visualGroupIssue } from "./screen-visuals";
 import type { useVisualDelivery } from "./use-visual-delivery";
 
 type Cues = NonNullable<ScreenSummary["visualCues"]>;
 type GroupControls = {
   selected: ScreenSummary[];
-  delivery: ReturnType<typeof useVisualDelivery>["group"];
+  delivery: ReturnType<typeof useVisualDelivery>;
   blocked: boolean;
   withSound: boolean;
   cues: Cues;
@@ -33,13 +29,21 @@ function Group({
   const [expanded, setExpanded] = useState(true);
   const together = group.mode === "together";
   const playing = selected.filter((s) => playingGroup(s, group.id));
-  const active = cues.filter((cue) =>
-    selected.some(
-      (s) =>
-        s.visualCue?.id === cue.id ||
-        activeWeather(s).some((item) => item.id === cue.id),
+  const owned = cues.filter((cue) =>
+    selected.some((s) =>
+      s.activeVisuals?.some(
+        (item) =>
+          item.id === cue.id && (!together || item.groupId === group.id),
+      ),
     ),
   ).length;
+  const solos = together
+    ? selected.filter((s) =>
+        s.activeVisuals?.some(
+          (item) => !item.groupId && cues.some((cue) => cue.id === item.id),
+        ),
+      )
+    : [];
   const issue = together && visualGroupIssue(selected, group.id, withSound);
   const stop = playing.length > 0;
   const partial = stop && playing.length < selected.length;
@@ -57,7 +61,7 @@ function Group({
         <button
           type="button"
           aria-label={(expanded ? "Collapse " : "Expand ") + group.name}
-          aria-description={active + " of " + cues.length + " cues active"}
+          aria-description={owned + " of " + cues.length + " cues active"}
           aria-expanded={expanded}
           className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium text-ink-100"
           onClick={() => setExpanded(!expanded)}
@@ -70,10 +74,10 @@ function Group({
             aria-hidden
             className={
               "w-10 shrink-0 text-right text-xs tabular-nums " +
-              (active ? "text-ember-300" : "text-ink-300")
+              (owned ? "text-ember-300" : "text-ink-300")
             }
           >
-            {active ? active + "/" : ""}
+            {owned ? owned + "/" : ""}
             {cues.length}
           </span>
         </button>
@@ -94,7 +98,7 @@ function Group({
               else
                 void delivery.send(selected, {
                   groupId: group.id,
-                  weatherTimed: !keep,
+                  ...(keep && { holdWeather: true }),
                   visualOnly: !withSound,
                 });
             }}
@@ -117,13 +121,19 @@ function Group({
           </button>
         )}
       </div>
+      {solos.length > 0 && (
+        <p className="text-xs text-ink-300">
+          Playing separately on {screenNames(solos.map((s) => s.target))}.
+          {stop && " Group Stop leaves these cues running."}
+        </p>
+      )}
       {issue && <p className="break-words text-xs text-amber-200">{issue}</p>}
       {expanded && cues.map(renderCue)}
     </div>
   );
 }
 
-/** Keep legacy scenes flat. Grouping belongs to the confirmed picture so
+/** Grouping belongs to the confirmed picture so
  * rearranging an editor draft cannot move the live controls. */
 export function VisualCueGroups({
   groups = [],

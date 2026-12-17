@@ -5,13 +5,22 @@ mod pictures;
 #[cfg(desktop)]
 mod playback;
 
+// All normal fixture calls use a current client. Keep explicitly supplied
+// stale revisions intact when testing rejection.
+fn playback_input(mut input: Value) -> Value {
+    if input.get("playbackRevision").is_none() {
+        input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
+    }
+    input
+}
+
 async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Result<Value, String> {
     let send = |command| {
         screen::control(
             s.app.clone(),
             s.screen.clone(),
             None,
-            serde_json::from_value(command).unwrap(),
+            serde_json::from_value(playback_input(command)).unwrap(),
         )
     };
     // Target revisions are independent. Preserve explicitly supplied versions
@@ -35,7 +44,7 @@ async fn request(
     token: &str,
     body: Value,
 ) -> reqwest::Response {
-    http.post(format!("{origin}/api/screen/{path}"))
+    http.post(format!("{origin}/api/screen/v1/{path}"))
         .header(header::ORIGIN, origin)
         .bearer_auth(token)
         .json(&body)
@@ -469,7 +478,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
     assert!(!segment("not-a-display", &a, 0).await.status().is_success());
     let denied = table
         .http
-        .post(format!("{}/api/screen/segment", table.origin))
+        .post(format!("{}/api/screen/v1/segment", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .bearer_auth(&first)
         .json(&json!({"revision":a["revision"],"index":0}))
@@ -590,6 +599,61 @@ async fn all_screens_waits_for_individual_receipts_and_blanks_every_tv() {
 }
 
 #[tokio::test]
+async fn playback_revision_is_checked_before_pairing_or_controlling_any_screen() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let preflight = request(&table.http, &table.origin, "preflight", "", json!({})).await;
+    assert_eq!(
+        read(preflight).await,
+        json!({"playbackRevision":crate::table::PLAYBACK_REVISION})
+    );
+    command(host, json!({"action":"open"})).await.unwrap();
+    let before = command(host, json!({"action":"status"})).await.unwrap();
+    let refused = command(host, json!({"action":"cancel","playbackRevision":0})).await;
+    assert!(refused.is_err_and(|msg| msg.contains("Update")));
+    for endpoint in ["pair", "v0/pair", "frame", "segment", "media"] {
+        let response = table
+            .http
+            .post(format!("{}/api/screen/{endpoint}", table.origin))
+            .header(header::ORIGIN, &table.origin)
+            .json(&json!({"code":host.code}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{endpoint}");
+        assert!(response.text().await.unwrap().contains("Update"));
+    }
+    let old_tab = table
+        .http
+        .post(format!("{}/api/screen/poll", table.origin))
+        .header(header::ORIGIN, &table.origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        read(old_tab).await,
+        json!({
+            "state":"closed","revision":null,"reason":crate::table::PLAYBACK_UPDATE
+        })
+    );
+    assert!(host.failures.lock().unwrap().is_empty());
+    let after = command(host, json!({"action":"status"})).await.unwrap();
+    assert_eq!(before["phase"], after["phase"]);
+    assert_eq!(before["revision"], after["revision"]);
+    let allowed = request(
+        &table.http,
+        &table.origin,
+        "pair",
+        "",
+        json!({"code":host.code}),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    table.close().await;
+}
+
+#[tokio::test]
 async fn broadcasts_still_need_a_code_and_mismatched_origins_are_refused() {
     let table = plain_table().await;
     let s = &table.served;
@@ -597,7 +661,7 @@ async fn broadcasts_still_need_a_code_and_mismatched_origins_are_refused() {
     command(s, json!({"action":"open"})).await.unwrap();
     let response = table
         .http
-        .post(format!("{}/api/screen/pair", table.origin))
+        .post(format!("{}/api/screen/v1/pair", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .json(&json!({"code":s.code}))
         .send()
@@ -846,11 +910,21 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
     table.pair(&joined.token, "Mira", true);
     let remote = |input: Value| {
         let who = authed(s, &headers).ok().unwrap();
-        screen::remote(s.clone(), &headers, who, json!({"input":input}))
+        screen::remote(
+            s.clone(),
+            &headers,
+            who,
+            json!({"input":playback_input(input)}),
+        )
     };
     let library = |input: Value| {
         let who = authed(s, &headers).ok().unwrap();
-        screen::remote_library(s.clone(), &headers, who, json!({"input":input}))
+        screen::remote_library(
+            s.clone(),
+            &headers,
+            who,
+            json!({"input":playback_input(input)}),
+        )
     };
     let draft = json!({"name":"GM notes","version":1,"canvas":[9,16],"order":1,"notes":"secret","items":[]});
     let saved = library(json!({"action":"save","scene":draft}))

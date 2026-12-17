@@ -106,18 +106,9 @@ try {
   assert.deepEqual(await centre(right), [16, 18, 24]);
   assert.deepEqual(await left.evaluate(() => window.framesShown), [1]);
   assert.deepEqual(await right.evaluate(() => window.framesShown), [0]);
-  await checkVisualCues(
-    left,
-    right,
-    scene,
-    screenClient({ origin, token, code }, 11),
-  );
-  await checkTogetherCues(
-    left,
-    right,
-    scene,
-    screenClient({ origin, token, code }, 12),
-  );
+  const controls = screenClient({ origin, token, code }, 12);
+  await checkVisualCues(left, right, scene, controls);
+  await checkTogetherCues(left, right, scene, controls);
 
   // Inspect actual flattened pixels from the two independently framed
   // displays. The road crosses (20, 7.5), and (10, 32.5) is inside Forest.
@@ -149,7 +140,7 @@ try {
     image: document.querySelector("#picture img").currentSrc,
   }));
   const held = [];
-  const frameUrl = origin + "/api/screen/frame";
+  const frameUrl = origin + "/api/screen/v1/frame";
   let firstSave;
   await left.route(
     frameUrl,
@@ -345,7 +336,7 @@ try {
   const next = await send("editLive", 1);
   const pictures = await left.evaluate(() => window.framesShown.length);
   await left.route(
-    "**/api/screen/frame",
+    "**/api/screen/v1/frame",
     async (route) => {
       assert.equal(route.request().postDataJSON().confirm, true);
       await left.context().setOffline(true);

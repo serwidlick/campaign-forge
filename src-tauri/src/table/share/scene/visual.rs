@@ -69,9 +69,9 @@ fn card<'a>(
     Ok((picture, format!("{:x}", hash.finalize())))
 }
 
-// Resolve all cards in one scan when a scene is reviewed. On a TV poll
-// recheck just the active card, without decoding, resizing or encoding it.
-fn approvals<'a>(
+// Resolve cards and artwork in one scan. TV polls recheck the active
+// sources together without decoding, resizing or encoding them again.
+pub(crate) fn approvals<'a>(
     state: &AppState,
     cues: impl Iterator<Item = &'a VisualCue>,
 ) -> BTreeMap<String, String> {

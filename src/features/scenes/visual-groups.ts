@@ -1,29 +1,14 @@
 import type { VisualCue, VisualCueGroup } from "@/lib/types";
 import type { ListDrop } from "@/components/use-list-drag";
 import { itemId, type Scene } from "./model";
-import { effectSlot, visualSettings } from "./visual-presets";
-import { maxVisualCues, nextName } from "./visual-cues";
-import { recipeFor, recipeProblem } from "./effects/recipes";
+import {
+  copyVisualCue,
+  cueProblem,
+  linkableSounds,
+  maxVisualCues,
+} from "./visual-cues";
 
 export const maxCueGroups = 12;
-
-export function visualGroupProblem(cues: Pick<VisualCue, "name" | "kind">[]) {
-  const slots = new Map<string, string>();
-  for (const cue of cues) {
-    const slot = effectSlot(cue.kind);
-    const previous = slots.get(slot);
-    if (previous !== undefined)
-      return (
-        previous +
-        " and " +
-        cue.name +
-        " share the " +
-        slot +
-        " slot. Move one or choose Individual."
-      );
-    slots.set(slot, cue.name);
-  }
-}
 
 // Before grouping, the original array is an implicit Individual group.
 // Neither opening the tab nor reordering that array upgrades a scene.
@@ -41,12 +26,17 @@ function namedGroup(
     let n = 2;
     groups.some((g) => g.name.trim().toLowerCase() === candidate.toLowerCase());
     n++
-  )
-    candidate = name + " " + n;
+  ) {
+    const suffix = " " + n;
+    candidate =
+      Array.from(name)
+        .slice(0, 160 - suffix.length)
+        .join("") + suffix;
+  }
   return { id: itemId(), name: candidate, mode };
 }
 
-export function addVisualGroup(scene: Scene) {
+export function addVisualGroup(scene: Scene, template?: VisualCueGroup) {
   const visualCueGroups = [...(scene.visualCueGroups ?? [])];
   if (visualCueGroups.length >= maxCueGroups) return;
   let visualCues = scene.visualCues ?? [];
@@ -55,8 +45,56 @@ export function addVisualGroup(scene: Scene) {
     visualCueGroups.push(first);
     visualCues = visualCues.map((c) => ({ ...c, groupId: first.id }));
   }
-  visualCueGroups.push(namedGroup(visualCueGroups, "New group", "together"));
+  visualCueGroups.push(
+    namedGroup(
+      visualCueGroups,
+      template?.name.trim() ?? "New group",
+      template?.mode ?? "together",
+    ),
+  );
   return { visualCueGroups, visualCues };
+}
+
+// Keep the copy in one scene edit. A saved group is a snapshot, so its
+// members never follow subsequent edits to the original scene.
+export function copyVisualGroup(scene: Scene, source: Scene, id: string) {
+  const group = source.visualCueGroups?.find((g) => g.id === id);
+  const rows = members(source, id);
+  if (
+    !group ||
+    !rows.length ||
+    rows.length + (scene.visualCues?.length ?? 0) > maxVisualCues
+  )
+    return;
+  const update = addVisualGroup(scene, group);
+  if (!update) return;
+  const groupId = update.visualCueGroups.at(-1)!.id;
+  const visualCues = [...update.visualCues];
+  const same = source.id === scene.id;
+  const reassign = new Set<string>();
+  for (const cue of rows) {
+    // The draft may have removed a map or sound since the last save.
+    const duplicate = same && !(cue.featureId && cueProblem(cue, scene));
+    const copy = copyVisualCue(
+      cue,
+      duplicate ? "duplicate" : "import",
+      visualCues,
+      scene,
+    );
+    if (
+      copy.trackId &&
+      !linkableSounds(scene).some((track) => track.id === copy.trackId)
+    )
+      copy.trackId = undefined;
+    if (cue.cueEvent) reassign.add("automatic triggers");
+    if (cue.trackId && !copy.trackId) reassign.add("linked sounds");
+    if (cue.featureId && !copy.featureId) reassign.add("map details");
+    visualCues.push({ ...copy, groupId });
+  }
+  return {
+    update: { ...update, visualCues },
+    reassign: [...reassign],
+  };
 }
 
 export function moveVisualGroup(scene: Scene, id: string, to: number) {
@@ -123,74 +161,4 @@ export function stepVisualCue(scene: Scene, cue: VisualCue, direction: number) {
       anchorId: next.id,
       edge: direction > 0 ? "after" : "before",
     });
-}
-
-// Explicit conversion only. Keep the originals, including their links,
-// and create one independent, editable recipe with a single deadline.
-export function combineAtmospheres(scene: Scene, groupId: string) {
-  const groups = scene.visualCueGroups ?? [];
-  const cues = scene.visualCues ?? [];
-  const sources = members(scene, groupId).filter(
-    (c) => c.kind === "atmosphere",
-  );
-  if (
-    !groups.some((g) => g.id === groupId && g.mode === "together") ||
-    sources.length < 2
-  )
-    return;
-  const layers = sources.flatMap(
-    (c) =>
-      c.recipe?.layers.map((l) => ({
-        ...l,
-        id: itemId(),
-        ...(l.renderer !== "artwork" && { color: l.color ?? c.color }),
-      })) ?? [],
-  );
-  if (cues.length >= maxVisualCues)
-    return { problem: "Free a cue slot to combine these layers." } as const;
-  if (layers.filter((l) => l.renderer === "artwork").length > 1)
-    return { problem: "A combined atmosphere can use only one artwork layer." };
-  if (layers.length > visualSettings.recipe.maxLayers)
-    return {
-      problem: "A combined atmosphere can contain up to three layers.",
-    } as const;
-  const singles = groups.find((g) => g.mode === "individual");
-  if (!singles && groups.length >= maxCueGroups)
-    return {
-      problem: "Make an Individual group to keep the originals.",
-    } as const;
-  const destination =
-    singles ?? namedGroup(groups, "Single cues", "individual");
-  const first = sources[0]!;
-  const combined: VisualCue = {
-    ...first,
-    id: itemId(),
-    name: nextName(
-      cues,
-      Array.from(sources.map((c) => c.name).join(" + "))
-        .slice(0, 150)
-        .join(""),
-      true,
-    ),
-    recipe: recipeFor(layers),
-    trackId: undefined,
-    sourceId: sources.find((c) => c.sourceId)?.sourceId,
-    durationMs: Math.max(...sources.map((c) => c.durationMs)),
-  };
-  const problem = recipeProblem(combined);
-  if (problem) return { problem };
-  const visualCueGroups = singles ? groups : [...groups, destination];
-  const visualCues = visualCueGroups.flatMap((g) => {
-    const rows = members(scene, g.id);
-    if (g.id === destination.id)
-      return [
-        ...rows,
-        ...sources.map((c) => ({ ...c, groupId: destination.id })),
-      ];
-    if (g.id !== groupId) return rows;
-    return rows.flatMap((c) =>
-      c === first ? [combined] : sources.includes(c) ? [] : [c],
-    );
-  });
-  return { patch: { visualCueGroups, visualCues }, destination, combined };
 }

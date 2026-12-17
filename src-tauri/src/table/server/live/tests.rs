@@ -517,7 +517,10 @@ impl Table {
     async fn join(&self, name: &str) -> reqwest::Response {
         self.http
             .post(format!("{}/api/join", self.origin))
-            .json(&json!({"name": name, "code": self.served.code, "liveProtocol": LIVE_PROTOCOL}))
+            .json(
+                &json!({"name": name, "code": self.served.code, "liveProtocol": LIVE_PROTOCOL,
+                "playbackRevision":crate::table::PLAYBACK_REVISION}),
+            )
             .send()
             .await
             .unwrap()
@@ -602,6 +605,90 @@ fn state_of(roster: &[share::RosterEntry], name: &str) -> Option<share::roster::
 }
 
 #[tokio::test]
+async fn playback_mismatch_spares_active_gm_seats_and_ordinary_players() {
+    use ed25519_dalek::{Signer, SigningKey};
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let key = SigningKey::from_bytes(&[31; 32]);
+    let public_key = BASE64_STANDARD.encode(key.verifying_key().to_bytes());
+    players::bind_device(
+        &campaign,
+        None,
+        "GM",
+        players::PlayerDevice {
+            fingerprint: identity::fingerprint_of(&key.verifying_key()),
+            public_key: public_key.clone(),
+            label: "device".into(),
+            added_at: String::new(),
+        },
+    )
+    .unwrap();
+    let mut records = players::load(&campaign);
+    records[0].gm = true;
+    players::save(&campaign, &records).unwrap();
+    let reconnect = async |revision: Option<u32>| {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        table
+            .served
+            .nonces
+            .lock()
+            .unwrap()
+            .insert(nonce.clone(), Instant::now());
+        // App joins do not know the paired role in advance and omit gmOnly.
+        let mut body = json!({
+            "name":"GM", "liveProtocol":LIVE_PROTOCOL,
+            "device":{"label":"device","publicKey":public_key,
+                "signature":BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
+                "nonce":nonce}
+        });
+        if let Some(revision) = revision {
+            body["playbackRevision"] = json!(revision);
+        }
+        table
+            .http
+            .post(format!("{}/api/join", table.origin))
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    };
+    let joined: JoinResponse = reconnect(Some(crate::table::PLAYBACK_REVISION))
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(joined.gm);
+    for revision in [None, Some(0)] {
+        let rejected = reconnect(revision).await;
+        assert_eq!(rejected.status(), StatusCode::CONFLICT);
+        assert!(rejected.text().await.unwrap().contains("Update"));
+        assert!(authorize(&table.served, &joined.token, false).is_ok_and(|who| who.gm));
+    }
+    let guest: JoinResponse = table
+        .http
+        .post(format!("{}/api/join", table.origin))
+        .json(&json!({"name":"Guest","code":table.served.code,"liveProtocol":LIVE_PROTOCOL}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!guest.gm);
+    assert!(authorize(&table.served, &guest.token, false).is_ok());
+    table.pair(&guest.token, "Guest", true);
+    assert!(matches!(
+        authorize(&table.served, &guest.token, false),
+        Err(ApiError(StatusCode::CONFLICT, _))
+    ));
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -637,6 +724,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
@@ -1396,6 +1484,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             State(table.served.clone()),
             ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
             Json(JoinRequest {
+                playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),

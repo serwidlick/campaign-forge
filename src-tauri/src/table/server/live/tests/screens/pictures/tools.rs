@@ -77,7 +77,12 @@ async fn tool_ownership_is_atomic_bound_to_the_gm_and_safe_after_a_delayed_clear
         input["epoch"] = edit["epoch"].clone();
         input["revision"] = edit["revision"].clone();
         input["target"] = json!(0);
-        screen::remote(s.clone(), &headers, who, json!({"input":input}))
+        screen::remote(
+            s.clone(),
+            &headers,
+            who,
+            json!({"input":playback_input(input)}),
+        )
     };
     let owned = remote(json!({"action":"beginTool","tool":"ping"}))
         .await

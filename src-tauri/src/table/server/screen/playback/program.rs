@@ -268,20 +268,17 @@ impl Program {
                 if let Some(id) = &t.group_id {
                     track["groupId"] = json!(id);
                     if t.manual {
-                        // Overlap creates extra voices. One stop button covers
-                        // all of them, including a delayed or paused cue.
+                        // Audio Stop covers this track's independent triggers.
+                        // Visuals owns the linked voices and their own stops.
                         track["cueActive"] = json!(self.voices.iter().any(|other| {
                             other.track.id == t.id
+                                && other.visual_link.is_none()
                                 && other.trigger.is_some_and(|start| {
-                                    let at = if other.visual_link.is_some() {
-                                        now
-                                    } else {
-                                        cue_time
-                                    };
-                                    at < start
-                                        + speaker_delay_ms
-                                        + t.delay_ms
-                                        + other.stream.duration_ms
+                                    cue_time
+                                        < start
+                                            + speaker_delay_ms
+                                            + t.delay_ms
+                                            + other.stream.duration_ms
                                 })
                         }));
                     }
