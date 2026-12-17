@@ -1,5 +1,5 @@
-import { cropCenter, frameSize, viewport, type Picture } from "./editor-layers";
-import type { Scene, SceneItem } from "./model";
+import { frameSize, viewport, type Picture } from "./editor-layers";
+import { cropCenter, type Scene, type SceneItem } from "./model";
 
 type Dimensions = Pick<Picture, "width" | "height">;
 type View = NonNullable<SceneItem["view"]>;

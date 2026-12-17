@@ -1,4 +1,6 @@
 import type { FrameStyle, SceneItem } from "./model";
+import { useContext } from "react";
+import { SceneChecks } from "./scene-checks";
 import { InspectorSection } from "./InspectorSection";
 import { field, choice } from "./scene-style";
 
@@ -20,9 +22,15 @@ export function FrameAppearance({
   item: SceneItem;
   change: (next: Partial<SceneItem>) => void;
 }) {
-  const style =
-    item.style ??
-    (item.kind === "initiative" ? { ...base, align: "left" as const } : base);
+  const checks = useContext(SceneChecks);
+  const resolved = checks.layouts.find(
+    (layout) => layout.itemId === item.id,
+  )?.align;
+  const automatic = item.kind === "text" || item.kind === "handout";
+  const style: FrameStyle = item.style ?? {
+    ...base,
+    align: item.kind === "initiative" ? "left" : (resolved ?? "center"),
+  };
   const text = ["text", "handout", "initiative"].includes(item.kind);
   const control = (key: keyof FrameStyle, label: string) => (
     <label className="flex items-center justify-between gap-2">
@@ -30,9 +38,25 @@ export function FrameAppearance({
       <select
         className={field + " max-w-28 capitalize"}
         aria-label={label}
-        value={style[key]}
+        value={
+          key === "align" && !item.style && automatic ? "auto" : style[key]
+        }
+        disabled={
+          key !== "align" &&
+          automatic &&
+          !item.style &&
+          !resolved &&
+          !item.hidden
+        }
         onChange={(e) => change({ style: { ...style, [key]: e.target.value } })}
       >
+        {key === "align" && !item.style && automatic && (
+          <option value="auto" disabled>
+            {resolved
+              ? "Auto · " + (resolved === "center" ? "Centre" : "Left")
+              : "Auto"}
+          </option>
+        )}
         {options[key].map((v) => (
           <option key={v} value={v}>
             {v}
@@ -67,6 +91,11 @@ export function FrameAppearance({
       >
         Reset style
       </button>
+      {automatic && !item.style && !item.hidden && !resolved && (
+        <p className="text-ink-400">
+          Check text fit or choose an alignment before styling this frame.
+        </p>
+      )}
       <p className="text-ink-400">Save as a template to reuse this style.</p>
     </InspectorSection>
   );

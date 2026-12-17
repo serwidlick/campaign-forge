@@ -4,6 +4,9 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import type { ScreenSummary } from "@/lib/types";
 import { canManageMedia, sceneCutUrl } from "@/lib/tauri";
 import { trackCut } from "../media-model";
+import { channelLabel } from "../channel-label";
+import { videoTrial } from "./video-trial";
+import { choice } from "../scene-style";
 import { TrialSound } from "../VisualCueTrial";
 import { usePreviewTrials } from "../use-visual-trial";
 import {
@@ -14,6 +17,7 @@ import {
 import { members } from "../visual-groups";
 import {
   lowersDuringCues,
+  videoTracks,
   visibleVideos,
   type Library,
   type Scene,
@@ -82,15 +86,18 @@ function privateVideo(scene: Scene, library: Library, campaignId?: string) {
   if (!campaignId || !canManageMedia()) return;
   const sources = new Map<string, { src: string; label: string }>();
   const tracks = [];
-  for (const track of visibleVideos(scene)) {
+  const videos = videoTracks(scene);
+  for (const [index, track] of videos.entries()) {
+    if (track.video.hidden) continue;
     const cut = trackCut(track, library);
-    if (!cut?.video || !cut.videoTiming) continue;
+    if (!cut?.video || !cut.videoTiming) return;
     sources.set(track.id, {
       src: sceneCutUrl(campaignId, track.clipId, cut.id, cut.revision, "video"),
       label: "Poster for " + track.name,
     });
     tracks.push({
       ...track,
+      videoNumber: videos.length > 1 ? index + 1 : undefined,
       ...cut.videoTiming,
       lowerDuringCues: lowersDuringCues(track),
       rate: track.video.rate,
@@ -131,24 +138,27 @@ export function PreviewFrames({
     () => (poster ? undefined : privateVideo(scene, library, campaignId)),
     [scene, library, poster, campaignId],
   );
-  const [start, setStart] = useState<number>();
-  const playing = start !== undefined && !!media && !live;
+  const [trial, setTrial] = useState<{
+    media: NonNullable<typeof media>;
+    starts: ReadonlyMap<string, number>;
+  }>();
+  if (trial && (trial.media !== media || live)) setTrial(undefined);
+  const starts = !live && trial?.media === media ? trial?.starts : undefined;
+  const automatic = media?.tracks.filter((track) => !track.manual) ?? [];
+  const playing = automatic.some((track) => starts?.has(track.id));
+  function change(ids: string[], play: boolean) {
+    if (!media || live) return;
+    const next = new Map(starts);
+    const at = Math.floor(now());
+    for (const id of ids) {
+      if (play) next.set(id, at);
+      else next.delete(id);
+    }
+    setTrial({ media, starts: next });
+  }
   const playback = useMemo(
-    () =>
-      media && {
-        nowMs: 0,
-        current: {
-          id: "rehearsal",
-          seq: 0,
-          positionMs: 0,
-          startMs: start ?? 0,
-          paused: !playing,
-          tracks: playing
-            ? media.tracks
-            : media.tracks.map((track) => ({ ...track, manual: true })),
-        },
-      },
-    [media, start, playing],
+    () => media && videoTrial(media.tracks, starts),
+    [media, starts],
   );
   const output = {
     state: "present",
@@ -198,15 +208,63 @@ export function PreviewFrames({
           </figure>
         ),
       )}
+      {!poster && !media && !!visibleVideos(scene).length && (
+        <p role="status" className="text-xs text-amber-300">
+          {canManageMedia()
+            ? "Video preview unavailable. Relink or approve the missing copy in Media."
+            : "Video preview unavailable here. Review on the campaign computer or choose First frame only."}
+        </p>
+      )}
       {media && !live && (
-        <button
-          type="button"
-          aria-pressed={playing}
-          onClick={() => setStart(playing ? undefined : Math.floor(now()))}
-          className="rounded-md border border-ink-700 px-2.5 py-2 text-xs hover:border-ember-400 aria-pressed:border-ember-500"
-        >
-          {playing ? "Stop video preview" : "Play video privately"} · muted
-        </button>
+        <section aria-label="Preview videos" className="space-y-1 text-xs">
+          <p className="text-ink-300">Video rehearsal · private and muted</p>
+          {!!automatic.length && (
+            <button
+              type="button"
+              aria-pressed={playing}
+              onClick={() =>
+                change(
+                  automatic.map((track) => track.id),
+                  !playing,
+                )
+              }
+              className={
+                choice +
+                " min-h-8 border border-ink-700 aria-pressed:border-ember-400"
+              }
+            >
+              {playing ? "Stop on-show videos" : "Play on-show videos"}
+            </button>
+          )}
+          {media.tracks.map((track) => {
+            if (!track.manual) return null;
+            const active = starts?.has(track.id);
+            const label = channelLabel(scene, track);
+            return (
+              <div key={track.id} className="flex flex-wrap items-center gap-1">
+                <span className="min-w-0 flex-1 break-words">{label}</span>
+                <button
+                  type="button"
+                  className={choice + " min-h-8 border border-ink-700"}
+                  aria-label={(active ? "Restart " : "Play ") + label}
+                  onClick={() => change([track.id], true)}
+                >
+                  {active ? "Restart" : "Play"}
+                </button>
+                {active && (
+                  <button
+                    type="button"
+                    className={choice + " min-h-8 border border-ink-700"}
+                    aria-label={"Stop " + label}
+                    onClick={() => change([track.id], false)}
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </section>
       )}
       {!!scene.visualCues?.length && (
         <section aria-label="Preview visual cues" className="mt-3 space-y-2">

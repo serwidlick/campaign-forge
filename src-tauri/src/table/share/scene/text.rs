@@ -125,6 +125,41 @@ pub(super) struct Layout {
     pub lines: Vec<usize>,
 }
 
+fn normalized(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\t', "    ")
+}
+
+fn fit(text: &str, [width, height]: [u32; 2]) -> Result<(f32, Vec<&str>), String> {
+    let (w, h) = (width as f32, height as f32);
+    if text.chars().any(|c| c != '\n' && FONT.glyph_id(c).0 == 0) {
+        return Err("This text contains characters the screen font cannot show. Edit the text or use a paged handout.".into());
+    }
+    for size in [80., 64., 52., 44., 38., 32., 28., 24.] {
+        let step = size * 1.2;
+        let max_lines = ((h - 18.0) / step) as usize;
+        if let Some(lines) = wrap(text, size, w - 36.0, max_lines) {
+            return Ok((size, lines));
+        }
+    }
+    Err(OVERFLOW.into())
+}
+
+fn alignment(style: Option<&crate::storage::scenes::FrameStyle>, count: usize) -> &str {
+    style.map_or(if count <= 3 { "center" } else { "left" }, |s| {
+        s.align.as_str()
+    })
+}
+
+pub(super) fn check_fit<'a>(
+    frame: [u32; 2],
+    text: &str,
+    style: Option<&'a crate::storage::scenes::FrameStyle>,
+) -> Result<&'a str, String> {
+    let text = normalized(text);
+    let (_, lines) = fit(&text, frame)?;
+    Ok(alignment(style, lines.len()))
+}
+
 pub(super) fn draw(
     tile: &mut Pixmap,
     text: &str,
@@ -132,51 +167,40 @@ pub(super) fn draw(
     handout: bool,
 ) -> Result<Layout, String> {
     let (w, h) = (tile.width() as f32, tile.height() as f32);
-    let text = text.replace("\r\n", "\n").replace('\t', "    ");
-    if text.chars().any(|c| c != '\n' && FONT.glyph_id(c).0 == 0) {
-        return Err("This text contains characters the screen font cannot show. Edit the text or use a paged handout.".into());
-    }
-    for size in [80., 64., 52., 44., 38., 32., 28., 24.] {
-        let step = size * 1.2;
-        let max_lines = ((h - 18.0) / step) as usize;
-        let Some(lines) = wrap(&text, size, w - 36.0, max_lines) else {
-            continue;
+    let text = normalized(text);
+    let (size, lines) = fit(&text, [tile.width(), tile.height()])?;
+    let step = size * 1.2;
+    let gap = h - step * lines.len() as f32;
+    let top = match style.map(|s| s.placement.as_str()) {
+        Some("top") => 9.,
+        Some("bottom") => gap - 9.,
+        _ => gap / 2.,
+    } + 0.1 * size;
+    let align = alignment(style, lines.len());
+    // The checked handout title is one paragraph, followed by a blank
+    // line. Preserve the exact same wrapping and capacity as plain text.
+    let heading = if handout {
+        lines.iter().position(|line| line.is_empty()).unwrap_or(0)
+    } else {
+        0
+    };
+    for (n, row) in lines.iter().enumerate() {
+        let x = match align {
+            "center" => (w - measure(row, size)) / 2.,
+            "right" => w - 18. - measure(row, size),
+            _ => 18.,
         };
-        let gap = h - step * lines.len() as f32;
-        let top = match style.map(|s| s.placement.as_str()) {
-            Some("top") => 9.,
-            Some("bottom") => gap - 9.,
-            _ => gap / 2.,
-        } + 0.1 * size;
-        let align = style.map_or(if lines.len() <= 3 { "center" } else { "left" }, |s| {
-            s.align.as_str()
-        });
-        // The checked handout title is one paragraph, followed by a blank
-        // line. Preserve the exact same wrapping and capacity as plain text.
-        let heading = if handout {
-            lines.iter().position(|line| line.is_empty()).unwrap_or(0)
+        let style = if n < heading {
+            Style::Label(super::board::accent())
         } else {
-            0
+            Style::Body
         };
-        for (n, row) in lines.iter().enumerate() {
-            let x = match align {
-                "center" => (w - measure(row, size)) / 2.,
-                "right" => w - 18. - measure(row, size),
-                _ => 18.,
-            };
-            let style = if n < heading {
-                Style::Label(super::board::accent())
-            } else {
-                Style::Body
-            };
-            line(tile, row, size, x, top + n as f32 * step, style);
-        }
-        return Ok(Layout {
-            size,
-            lines: lines.iter().map(|line| line.len()).collect(),
-        });
+        line(tile, row, size, x, top + n as f32 * step, style);
     }
-    Err(OVERFLOW.into())
+    Ok(Layout {
+        size,
+        lines: lines.iter().map(|line| line.len()).collect(),
+    })
 }
 
 pub(super) const MAX_CAPTION_BYTES: usize = 128;

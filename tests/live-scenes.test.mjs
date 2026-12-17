@@ -18,12 +18,13 @@ const edit = (text) => ({
 });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-async function host(target = 1) {
+async function host(target = 1, sceneChecks = false) {
   const commands = [];
   const pending = [];
   let revision = 8;
   const dimensions = new Map();
   const snapshot = () => ({
+    ...(sceneChecks && { sceneChecks }),
     target,
     epoch: "a",
     revision,
@@ -107,6 +108,74 @@ async function host(target = 1) {
     },
   };
 }
+
+test("a recoverable refusal keeps the same receipt and the latest corrected draft", async () => {
+  const { controller, open, publish, pending, snapshot, commands, paint } =
+    await host(1, true);
+  await open();
+  const draft = (text) => ({
+    ...original,
+    items: [{ ...original.items[0], id: "caption", text }],
+  });
+  const rejected = publish(draft("1/"));
+  assert.equal(commands.at(-1).sceneChecks, true);
+  await publish(draft("1/2"));
+  pending.shift().resolve({
+    ...snapshot(),
+    liveProof: "proof8",
+    editRejected: {
+      code: "text",
+      itemId: "caption",
+      message: "Check the caption.",
+    },
+  });
+  await rejected;
+  assert.equal(controller.state.getState().liveEdit.confirmed, original);
+  assert.equal(commands.at(-1).scene.items[0].text, "1/2");
+  assert.equal(commands.at(-1).proof, "proof8");
+  paint();
+  await settle();
+  assert.equal(
+    controller.state.getState().liveEdit.confirmed.items[0].text,
+    "1/2",
+  );
+  assert.equal(controller.state.getState().uncertain, false);
+});
+
+test("a superseded queued frame cannot be published after validation fails", async () => {
+  const { controller, open, publish, commands, paint } = await host();
+  await open();
+  const inFlight = publish(edit("first"));
+  await publish(edit("second"));
+  controller.cancelQueuedFrame(original);
+  paint();
+  await inFlight;
+  assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
+  assert.equal(
+    controller.state.getState().liveEdit.confirmed.items[0].text,
+    "first",
+  );
+});
+
+test("a rejection with an altered proof is never recoverable", async () => {
+  const { controller, open, publish, pending, snapshot } = await host(1, true);
+  await open();
+  const request = publish({
+    ...original,
+    items: [{ ...original.items[0], id: "caption", text: "1/" }],
+  });
+  pending.shift().resolve({
+    ...snapshot(),
+    liveProof: "changed",
+    editRejected: {
+      code: "text",
+      itemId: "caption",
+      message: "Check the caption.",
+    },
+  });
+  await request;
+  assert.equal(controller.state.getState().liveEdit, null);
+});
 
 test("opening another TV checks the last live copy before the next status poll", async () => {
   const first = {

@@ -7,12 +7,19 @@ import {
 } from "react";
 import { Button } from "@/components/Button";
 
-import type { Cut, SceneTrack, VideoSettings } from "./model";
+import type { Cut, Rect, SceneTrack, VideoSettings } from "./model";
 import { clock, backgroundFrame } from "./media-model";
 import { ImageFit } from "./FrameAppearance";
 import { Position } from "./SceneItems";
 import { InspectorSection } from "./InspectorSection";
-import { icon } from "./scene-style";
+import { choice, icon } from "./scene-style";
+
+const layouts: [string, Rect][] = [
+  ["Full", [0, 0, 1, 1]],
+  ["Left", [0, 0, 0.5, 1]],
+  ["Right", [0.5, 0, 0.5, 1]],
+  ["Inset", [0.57, 0.03, 0.4, 0.4]],
+];
 
 interface Props {
   track: SceneTrack;
@@ -234,6 +241,23 @@ export function VideoInspector({
         {children}
       </InspectorSection>
       <ImageFit value={video.fit} onChange={(fit) => update({ fit })} />
+      <div
+        role="group"
+        aria-label="Video layout"
+        className="flex flex-wrap gap-1"
+      >
+        {layouts.map(([name, rect]) => (
+          <button
+            key={name}
+            type="button"
+            className={choice}
+            aria-pressed={rect.every((v, i) => video.rect[i] === v)}
+            onClick={() => update({ rect: [...rect] })}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
       <Position
         item={backgroundFrame(track, video)}
         change={({ rect }, merge) => {

@@ -23,7 +23,9 @@ impl Picture {
         }
         let mut has_map = false;
         for (before, after) in old.items.iter().zip(&new.items) {
-            let movable = before.kind == "map" && !before.hidden && !before.locked;
+            let movable = matches!(before.kind.as_str(), "map" | "battle")
+                && !before.hidden
+                && !before.locked;
             has_map |= movable;
             if before == after {
                 continue;

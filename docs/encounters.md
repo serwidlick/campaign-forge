@@ -74,16 +74,20 @@ Select the board in **Scenes** to **Start encounter**, move to the **Next turn**
 
 Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
 
-The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page.
+The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page. If an encounter save takes an existing board above 24 eligible names, the first 24 stay visible. There is no highlight for a turn outside the displayed list. Untick another name to bring the current one back into view.
 
 ## Battle map on a TV
 
-The board can be a scene item, next to or instead of the turn order.
+The board can be a scene item, next to or instead of the turn order. Choose **New scene → Encounter** to build both layers from one encounter. Select **Both**, **Battle map** or **Turn order**, then choose **Prepare scene**.
 
 1. Give the encounter a [battle map](#battle-map) and place the tokens.
 2. Share the encounter **and its map** with **Everyone at the table**. A TV only ever shows pages shared with everyone, so the map needs sharing here even though seated players see the board without it. A map with fog of war cannot be shown.
 3. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.
 
-The TV shows the whole map with its grid and one token per public combatant. Party characters are blue and everyone else red; a gold ring marks whoever acts now and a downed combatant is faded. A token carries the first letter of its name only when that combatant is ticked **Show on screen**; the rest are plain discs. Portraits, pins, routes and territories stay off the board. Hidden combatants, and those linked to a page that is not shared with everyone, have no token.
+Use **Fit** to see the whole map or **Fill** to crop it. Choose **Interact** to pan and zoom. **Reset** restores the full view. To move tokens, return to Encounters. If a cell would be smaller than two pixels in the scene, choose **Enlarge board** or resize the frame before showing it.
+
+Place up to 64 eligible tokens on a battle map. If an encounter save puts more on the board, the save succeeds and affected displays clear. Reduce the number of placed tokens, then **Preview** and **Show** the scene again.
+
+The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Party characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. A token carries the first letter of its name only when that combatant is ticked **Show on screen**. The rest are plain discs. Portraits, pins, routes and territories stay off the board. Hidden combatants, and those linked to a page that is not shared with everyone, have no token.
 
 The picture is redrawn whenever a token is dropped, by you or by a player, and when the turn moves on. Nothing is sent while a token is being dragged. Choosing a different battle map, or editing the map or its grid, takes the board off the screen until you show the scene again.

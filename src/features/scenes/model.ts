@@ -170,6 +170,7 @@ export function isCurrentLibrary(library: Library) {
 }
 
 export interface Library {
+  sceneChecks?: boolean;
   scenes: Scene[];
   media: Media[];
   clips?: Clip[];
@@ -269,6 +270,22 @@ export function newScene(
   };
 }
 
+export function encounterItems(
+  sourceId: string,
+  portrait: boolean,
+  part: "both" | "battle" | "initiative" = "both",
+): SceneItem[] {
+  if (part !== "both") return [newItem(part, sourceId)];
+  return [
+    newItem("battle", sourceId, portrait ? [0, 0, 1, 0.65] : [0, 0, 0.7, 1]),
+    newItem(
+      "initiative",
+      sourceId,
+      portrait ? [0, 0.65, 1, 0.35] : [0.7, 0, 0.3, 1],
+    ),
+  ];
+}
+
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
   const cueGroupIds = new Map(
@@ -356,12 +373,29 @@ export function transform(
     : [x, y, clamp(w + dx, 1 - x, 0.01), clamp(h + dy, 1 - y, 0.01)];
 }
 
+// Battle frames use the approved encounter artwork, never the map navigation
+// or GM-only data behind it. Photos share the gesture but cannot pan off edge.
+export function hasCamera(item: Pick<SceneItem, "kind">) {
+  return (
+    item.kind === "map" ||
+    item.kind === "battle" ||
+    item.kind === "image" ||
+    item.kind === "portrait"
+  );
+}
+
+export function cropCenter(point: number, fraction: number) {
+  const edge = Math.min(1, fraction) / 2;
+  return Math.max(edge, Math.min(1 - edge, point));
+}
+
 export function pan(
   item: SceneItem,
   dx: number,
   dy: number,
   frameAspect = 1,
   sourceAspect = frameAspect,
+  nextZoom = item.view?.zoom ?? 1,
 ) {
   const {
     center: [x, y],
@@ -372,12 +406,20 @@ export function pan(
   const ratio = frameAspect / sourceAspect;
   const scale =
     zoom * (item.fit === "cover" ? Math.max(ratio, 1) : Math.min(ratio, 1));
+  const picture = item.kind === "image" || item.kind === "portrait";
+  function shift(point: number, distance: number, span: number) {
+    if (!picture) return clamp(point - distance * span, 1);
+    // A new frame or a replacement picture can crop the requested centre.
+    // Begin from the actual visible position, including a letterboxed axis.
+    const start = cropCenter(point, span);
+    return cropCenter(start - distance * span, (span * zoom) / nextZoom);
+  }
   return {
     ...item,
     view: {
       ...item.view,
-      center: [clamp(x - (dx * ratio) / scale, 1), clamp(y - dy / scale, 1)],
-      zoom,
+      center: [shift(x, dx, ratio / scale), shift(y, dy, 1 / scale)],
+      zoom: nextZoom,
     },
   } satisfies SceneItem;
 }
@@ -394,16 +436,16 @@ export function zoomMap(
 ): SceneItem {
   const zoom = clamp(requested, 8, 1);
   const current = item.view?.zoom ?? 1;
-  if (current === zoom || item.locked || item.kind !== "map") return item;
+  if (current === zoom || item.locked || !hasCamera(item)) return item;
   const offset = current / zoom - 1;
-  const moved = pan(
+  return pan(
     item,
     (x - 0.5) * offset,
     (y - 0.5) * offset,
     frameAspect,
     sourceAspect,
+    zoom,
   );
-  return { ...item, view: { ...moved.view, zoom } };
 }
 
 export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {
@@ -548,18 +590,35 @@ export function pagedSource(
   scene: Scene,
   sources: Sources,
 ): PagedScreenSource | undefined {
-  if (scene.tracks?.length || scene.visualCues?.length) return;
+  return pageEligibility(scene, sources).source;
+}
+
+export function pageEligibility(
+  scene: Scene,
+  sources: Sources,
+): { source?: PagedScreenSource; reason?: string } {
+  if (hasSceneMedia(scene))
+    return { reason: "Hide videos and remove audio tracks to use pages." };
+  if (scene.visualCues?.length)
+    return { reason: "Remove visual cues to use pages." };
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
-  if (visible.length !== 1 || !item) return;
+  if (
+    visible.length !== 1 ||
+    !item ||
+    (item.kind !== "text" && item.kind !== "handout")
+  )
+    return { reason: "Leave one Text or Handout layer visible to use pages." };
   if (item.kind === "text") {
     const message = item.text?.trim();
-    // Match the host's Unicode character count. The host checks plain text.
-    if (message && Array.from(message).length <= 2000) return { message };
-  } else if (item.kind === "handout") {
-    const page = sourceById(sources.handout, item.sourceId);
-    if (page?.available) return { id: page.id };
+    if (!message || Array.from(message).length > 2000)
+      return { reason: "Use 1–2,000 characters of plain text for pages." };
+    return { source: { message } };
   }
+  const page = sourceById(sources.handout, item.sourceId);
+  return page?.available
+    ? { source: { id: page.id } }
+    : { reason: "Choose a public handout to use pages." };
 }
 
 export function describe(item: SceneItem, sources: Sources) {
@@ -666,6 +725,39 @@ function sameLayer(a: SceneItem, b: SceneItem) {
 
 function sameCanvas(a: Scene, b: Scene) {
   return a.canvas[0] === b.canvas[0] && a.canvas[1] === b.canvas[1];
+}
+
+// Mirror the host's timer handoff rule. It also accepts the final full
+// frame when the pointer settled on exactly the last camera sample.
+export function cameraOnly(before: Scene, after: Scene) {
+  if (
+    before.id !== after.id ||
+    !sameCanvas(before, after) ||
+    before.items.length !== after.items.length
+  )
+    return false;
+  let hasMap = false;
+  for (const [index, item] of before.items.entries()) {
+    const next = after.items[index]!;
+    const movable =
+      (item.kind === "map" || item.kind === "battle") &&
+      !item.hidden &&
+      !item.locked;
+    hasMap ||= movable;
+    if (item === next) continue;
+    if (
+      item.id !== next.id ||
+      item.hidden !== next.hidden ||
+      item.locked !== next.locked ||
+      item.frameLocked !== next.frameLocked ||
+      !sameLayer(
+        movable ? { ...item, view: next.view, fit: next.fit } : item,
+        next,
+      )
+    )
+      return false;
+  }
+  return hasMap;
 }
 
 function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {

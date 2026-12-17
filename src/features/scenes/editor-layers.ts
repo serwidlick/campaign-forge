@@ -6,7 +6,13 @@ import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
 import { anyDetails, mapAnnotations, type MapAnnotations } from "./map-details";
-import { newItem, type Kind, type SceneItem, type Source } from "./model";
+import {
+  cropCenter,
+  newItem,
+  type Kind,
+  type SceneItem,
+  type Source,
+} from "./model";
 
 export type Annotations = {
   routes: MapPath[];
@@ -342,11 +348,6 @@ export function frameSize(
 
 // Recompute the visible focus when the frame changes shape. The requested
 // point is still saved, so resizing back restores the original crop.
-export function cropCenter(point: number, fraction: number) {
-  const edge = Math.min(1, fraction) / 2;
-  return Math.max(edge, Math.min(1 - edge, point));
-}
-
 export function viewport(
   item: Pick<SceneItem, "fit" | "view"> & { kind?: Kind },
   w: number,

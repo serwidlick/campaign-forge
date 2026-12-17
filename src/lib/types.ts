@@ -629,6 +629,7 @@ export type ScreenRequest = { target: number } & (
         }
       | {
           action: "updateLive";
+          sceneChecks?: boolean;
           scene: Scene;
           proof: string;
           moving?: boolean;
@@ -740,6 +741,8 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends ScreenSummary {
+  sceneChecks?: boolean;
+  editRejected?: { code: string; itemId: string; message: string };
   nowMs?: number;
   groupRevision?: number;
   epoch: string;

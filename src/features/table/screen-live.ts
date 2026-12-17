@@ -173,6 +173,7 @@ export function createLiveEditing(
       stopLive(origin);
       return;
     }
+    queued = null;
     if (
       scene.items.some(
         (item) => !item.hidden && item.kind === "text" && !item.text?.trim(),
@@ -209,9 +210,10 @@ export function createLiveEditing(
     );
     let releaseUnused: (() => void) | undefined;
     try {
-      const { liveProof, toolProof, ...next } = await timer.wait(
+      const { liveProof, toolProof, editRejected, ...next } = await timer.wait(
         send({
           action: "updateLive",
+          ...(status.sceneChecks && { sceneChecks: true }),
           epoch,
           target,
           revision,
@@ -221,8 +223,37 @@ export function createLiveEditing(
           ...(moving && { moving: true }),
         }),
       );
-      if (toolProof) releaseUnused = countdown?.receive(next, toolProof);
       if (ticket !== session.generation) return;
+      if (editRejected) {
+        if (
+          !status.sceneChecks ||
+          !next.sceneChecks ||
+          !sameTarget(next, status) ||
+          next.revision !== revision ||
+          next.display !== "showing" ||
+          liveProof !== liveEdit.proof ||
+          !sameDisplays(status, next) ||
+          state.getState().liveEdit?.origin !== origin ||
+          !outgoing.items.some(
+            (i) => i.id === editRejected.itemId && !i.hidden,
+          ) ||
+          !editRejected.message ||
+          !editRejected.code
+        )
+          throw new Error(
+            "Unable to confirm the previous picture. Check the TV.",
+          );
+        session.confirmed(target);
+        const latest = takeQueued();
+        state.setState({
+          busy: null,
+          error: "Not sent · " + editRejected.message,
+        });
+        if (latest && latest.scene !== scene)
+          void updateLive(origin, latest.scene, latest.moving);
+        return;
+      }
+      if (toolProof) releaseUnused = countdown?.receive(next, toolProof);
       if (
         !sameTarget(next, status) ||
         next.revision <= revision ||
@@ -238,8 +269,7 @@ export function createLiveEditing(
         timer,
       );
       if (ticket !== session.generation) return;
-      const latest = queued;
-      queued = null;
+      const latest = takeQueued();
       state.setState({
         busy: null,
         ...screenSnapshot(state.getState(), selectedStatus),
@@ -267,6 +297,12 @@ export function createLiveEditing(
     }
   }
 
+  function takeQueued() {
+    const latest = queued;
+    queued = null;
+    return latest;
+  }
+
   return {
     cancelPendingEntry: () => cancelEntry?.(),
     reset() {
@@ -278,6 +314,9 @@ export function createLiveEditing(
       startLive,
       stopLive,
       ...tools,
+      cancelQueuedFrame(origin: Scene) {
+        if (state.getState().liveEdit?.origin === origin) queued = null;
+      },
       updateLive,
     },
   };
