@@ -125,7 +125,11 @@ export function ScenePreview({
     sameShow &&
     !!output &&
     !output.poster &&
-    paint?.state !== "unavailable" &&
+    // Two map moves in a row can replace a frame before it is read. That
+    // frame is then unavailable, but the screen has already moved on and
+    // the next watch brings its picture. Only the current one is a failure.
+    (paint?.state !== "unavailable" ||
+      (paint.revision ?? Infinity) < screen.revision) &&
     ((map.active && (updating || output.revision <= screen.revision)) ||
       (output.revision === screen.revision &&
         !!reply?.confirmed &&
