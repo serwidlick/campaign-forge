@@ -60,6 +60,7 @@ function PictureLayer({
         alt=""
         draggable={false}
         className="absolute left-0 top-0 max-w-none has-[+[data-original]]:invisible"
+        data-scene-aspect={picture.width / picture.height}
         src={picture.src}
         onError={() => setFailed(picture.src)}
         style={style}
@@ -131,13 +132,10 @@ export const SceneLayer = memo(function SceneLayer({
         {layer.error}
       </span>
     );
-  if ("text" in layer) {
-    if (kind === "initiative" && layer.board)
-      return <TurnOrderLayer board={layer.board} {...frame} />;
-    return (
-      <LayerText text={layer.text} handout={kind === "handout"} {...frame} />
-    );
-  }
+  if ("board" in layer)
+    return <TurnOrderLayer board={layer.board} {...frame} />;
+  if ("text" in layer)
+    return <LayerText text={layer.text} handout {...frame} />;
   return (
     <PictureLayer
       key={key}

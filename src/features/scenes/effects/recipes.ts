@@ -9,6 +9,13 @@ import { validRecipe } from "../../../../src-tauri/web/screen-recipes.js";
 import catalogue from "../../../../src-tauri/visual-presets.json";
 import { itemId } from "../scene-id";
 
+export const drawingNames: Record<EffectLayer["renderer"], string> = {
+  particles: "Particles",
+  mist: "Mist",
+  vignette: "Vignette",
+  artwork: "Artwork",
+};
+
 export function newLayer(renderer: EffectLayer["renderer"]): EffectLayer {
   const id = itemId();
   const { strength, recipe } = catalogue.settings;
@@ -57,12 +64,33 @@ export function editLayers(cue: VisualCue, layers: EffectLayer[]): VisualCue {
   };
 }
 
+// For a single drawing its own tint and the effect colour are one control.
+// Keep separate tints in saved effects that contain multiple drawings.
+export function effectColour(cue: VisualCue) {
+  const drawings = cue.recipe?.layers;
+  if (drawings?.length !== 1) return cue.color;
+  const [drawing] = drawings;
+  if (drawing?.renderer === "artwork") return;
+  return drawing?.color ?? cue.color;
+}
+
+export function tintEffect(cue: VisualCue, color: string) {
+  const drawings = cue.recipe?.layers;
+  if (drawings?.length === 1 && drawings[0]?.color)
+    return editLayers({ ...cue, color }, [
+      { ...drawings[0], color: undefined },
+    ]);
+  return { ...cue, color };
+}
+
 export function recipeProblem(cue: VisualCue) {
   if (cue.kind !== "atmosphere")
-    return cue.recipe ? "Remove the incompatible effect layers." : undefined;
+    return cue.recipe
+      ? "Choose an effect that supports these settings."
+      : undefined;
   if (cue.cueEvent) return "Use a manual trigger for this atmosphere.";
   if (!validRecipe(cue.recipe, catalogue.settings, true))
-    return "Check the layer settings and keep at least one layer visible.";
+    return "Check the appearance settings and keep at least one part visible.";
   if (hasArtwork(cue) && !cue.sourceId)
     return "Choose an approved transparent PNG.";
 }

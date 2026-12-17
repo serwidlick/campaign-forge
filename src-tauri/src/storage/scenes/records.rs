@@ -13,12 +13,12 @@ const DIRS: [&str; 4] = [
 #[serde(rename_all = "camelCase")]
 pub(super) struct Record {
     #[serde(default)]
-    id: String,
+    pub(super) id: String,
     name: String,
     version: u32,
     #[serde(default)]
     archived: bool,
-    data: Data,
+    pub(super) data: Data,
     revision: Option<String>,
 }
 
@@ -28,7 +28,7 @@ pub(super) struct Record {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-enum Data {
+pub(super) enum Data {
     Template {
         canvas: [u32; 2],
         slots: Vec<Slot>,
@@ -50,32 +50,27 @@ enum Data {
 // Deliberately no content, camera, source link, lock, approval or target.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Slot {
+pub(super) struct Slot {
     id: String,
     kind: String,
     rect: [f64; 4],
     fit: String,
     transparent: bool,
-    #[serde(default)]
     annotations: MapAnnotations,
     style: Option<FrameStyle>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Cue {
-    id: String,
-    scene_id: String,
-    session_id: Option<String>,
-    beat_id: Option<String>,
+pub(super) struct Cue {
+    pub(super) id: String,
+    pub(super) scene_id: String,
+    pub(super) session_id: Option<String>,
+    pub(super) beat_id: Option<String>,
     note: String,
 }
 
 impl Record {
-    pub(super) fn needs_map_annotations(&self) -> bool {
-        matches!(&self.data, Data::Template { slots, .. } if slots.iter().any(|slot| slot.annotations.is_selective()))
-    }
-
     fn directory(&self) -> &'static str {
         match self.data {
             Data::Template { .. } => DIRS[0],
@@ -86,9 +81,14 @@ impl Record {
     }
 
     fn validate(&self) -> Result<(), String> {
+        let expected = if matches!(self.data, Data::Template { .. }) {
+            TEMPLATE_VERSION
+        } else {
+            1
+        };
         check_id(&self.id)?;
         check_name(&self.name)?;
-        if self.version != 1 {
+        if self.version != expected {
             return Err("Unsupported scene record version.".into());
         }
         let mut ids = HashSet::new();
@@ -112,16 +112,16 @@ impl Record {
                         view: None,
                     })
                     .collect();
-                validate(&Scene {
+                validate_layout(&Scene {
                     still: false,
                     id: String::new(),
                     name: self.name.clone(),
-                    version: 2,
+                    version: LATEST_SCENE_VERSION,
                     order: 0.,
                     canvas: *canvas,
                     tracks: vec![],
                     visual_cues: vec![],
-                    audio_mode: None,
+                    visual_cue_groups: vec![],
                     audio_groups: vec![],
                     master: None,
                     crossfade_ms: None,
@@ -180,6 +180,15 @@ impl Record {
     }
 }
 
+#[cfg(any(desktop, test))]
+pub(super) fn validate_template(header: &yaml::Value) -> Result<(), String> {
+    let record: Record = yaml::from_value(header.clone()).map_err(error)?;
+    if !matches!(record.data, Data::Template { .. }) {
+        return Err("Expected a scene template.".into());
+    }
+    record.validate()
+}
+
 fn check_link(id: &str) -> Result<(), String> {
     if id.trim().is_empty() || id.len() > 256 || id.contains(['/', '\\', '\0']) {
         Err("Link by a stable campaign ID.".into())
@@ -221,9 +230,14 @@ pub(super) fn list(root: &Path, warnings: &mut Vec<String>) -> Result<Vec<Record
         for path in files(root, dir)? {
             match read(path.clone(), dir) {
                 Ok(stored) if ids.insert(stored.record.id.clone()) => records.push(stored.record),
-                Ok(_) => return Err("Resolve duplicate IDs in the scene folders first.".into()),
+                Ok(_) => {
+                    return Err(format!(
+                        "Resolve the duplicate scene record ID at {dir}/{}.",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                }
                 Err(e) => warnings.push(format!(
-                    "{}: {e}",
+                    "{dir}/{}: {e}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 )),
             }

@@ -97,6 +97,7 @@ const modules = new Map(
     "screen-cues.js",
     "screen-effects.js",
     "screen-recipes.js",
+    "screen-particles.js",
     "screen-weather.js",
     "screen-shaders.js",
     "screen-media-stream.js",
@@ -128,7 +129,7 @@ await page.route("**/*", async (route) => {
       contentType: "application/javascript",
       body: modules.get(url.pathname),
     });
-  assert.equal(url.pathname, "/api/screen/media");
+  assert.equal(url.pathname, "/api/screen/v2/media");
   assert.equal(req.headers().authorization, "Bearer paired");
   const { trackId, index, playbackId } = req.postDataJSON();
   fetches.push({ trackId, index, playbackId });
@@ -470,7 +471,7 @@ async function checkVideoLayers() {
 async function checkLongGroups() {
   const waiting = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/media") &&
+      req.url().endsWith("/api/screen/v2/media") &&
       req.postDataJSON().playbackId === "long-gops" &&
       req.postDataJSON().index === 1,
   );
@@ -921,7 +922,7 @@ try {
         return node;
       };
       window.receiver = createPlayback(window, (action, body, signal, token) =>
-        fetch("/api/screen/" + action, {
+        fetch("/api/screen/v2/" + action, {
           method: "POST",
           headers: { Authorization: "Bearer " + token },
           body: JSON.stringify(body),
@@ -943,6 +944,10 @@ try {
         ...common,
         id: "score",
         kind: "music",
+        lowerDuringCues: true,
+        // AAC includes a priming packet at the selected 48 kHz rate.
+        lastSampleMs: 12010,
+        mediaEndMs: 12022,
         mime: 'audio/mp4; codecs="mp4a.40.2"',
         times: audio,
       };
@@ -950,12 +955,16 @@ try {
         ...music,
         id: "ambience",
         kind: "ambience",
+        lowerDuringCues: false,
         pan: -0.5,
       };
       const film = {
         ...common,
         id: "film",
         kind: "video",
+        lowerDuringCues: false,
+        lastSampleMs: Math.ceil((duration - 1 / 24) * 1000),
+        mediaEndMs: duration * 1000,
         mime: 'video/mp4; codecs="avc1.42C028"',
         times: video,
         video: {
@@ -1016,9 +1025,8 @@ try {
   await page.getByRole("button", { name: "Connect" }).click();
   const caps = await page.evaluate(() => receiver.report());
   assert.ok(caps?.audio && caps.video, "Requires H.264 + AAC MSE");
-  assert.equal(caps.multiVideo, true);
-  assert.equal(caps.audioPlaylist, true);
-  assert.equal(caps.audioGroups, true);
+  for (const key of ["multiVideo", "audioPlaylist", "audioGroups"])
+    assert.ok(!(key in caps));
   assert.equal(caps.avcMain31, true, "Requires H.264 Main level 3.1");
   await page.evaluate(() => sync(null, program));
   await page.waitForFunction(
@@ -1063,7 +1071,7 @@ try {
   );
   const seeking = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/media") &&
+      req.url().endsWith("/api/screen/v2/media") &&
       req.postDataJSON().trackId === "film" &&
       req.postDataJSON().index === 6,
   );

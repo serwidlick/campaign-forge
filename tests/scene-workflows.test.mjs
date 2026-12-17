@@ -43,7 +43,7 @@ test("templates keep only frame properties and instantiate independent IDs", () 
     assert.equal(stored.includes(name), false);
   const a = records.instantiate(template, "First", 10);
   const b = records.instantiate(template, "Second", 20);
-  assert.equal(a.version, 2);
+  assert.equal(a.version, 13);
   assert.equal(a.id, "");
   assert.equal(a.notes, "");
   assert.equal(a.items[0].transparent, true);
@@ -102,15 +102,15 @@ test("group transforms snap once, clamp as one unit and leave both lock types an
   assert.equal(zoomMap(items[3], 2).view.zoom, 2);
 });
 
-test("a map frame lock upgrades a scene once and leaves older files untouched", () => {
+test("a map frame lock stays in the current schema through edits and reopening", () => {
   const scene = newScene("side");
   const first = edit(openDraft(scene), {
     items: [{ ...scene.items[0], frameLocked: true }],
   });
-  assert.equal(first.scene.version, 2);
-  assert.equal(scene.version, 1);
+  assert.equal(first.scene.version, 13);
+  assert.equal(scene.version, 13);
   const reopened = openDraft(first.scene);
-  assert.equal(edit(reopened, { items: scene.items }).scene.version, 2);
+  assert.equal(edit(reopened, { items: scene.items }).scene.version, 13);
   assert.equal(undo(first).scene, scene);
 });
 
@@ -202,11 +202,29 @@ test("playlists use persisted unique beat IDs and preserve broken cues by occurr
   assert.equal(cues[0].sceneId, "road");
 });
 
-test("introduction templates and turn order require a compatible host and never create text fallback pages", () => {
+test("text and handout templates preserve fixed alignment without copying the text or source", () => {
+  const style = { border: "gold", placement: "top", align: "left" };
+  const scene = {
+    ...newScene(),
+    items: [
+      { ...newItem("text"), text: "Private draft", style },
+      { ...newItem("handout", "private-source"), style },
+      newItem("text"),
+    ],
+  };
+  const saved = JSON.stringify(records.templateFor(scene, "Reusable"));
+  assert.doesNotMatch(saved, /Private draft|private-source/);
+  const { items } = records.instantiate(JSON.parse(saved), "Reopened", 1);
+  assert.deepEqual(items[0].style, style);
+  assert.deepEqual(items[1].style, style);
+  assert.equal(items[2].style ?? null, null);
+});
+
+test("introduction templates and turn order keep the current format and never create text fallback pages", () => {
   const { instantiate, templateFor } = records;
   for (const portrait of [false, true]) {
     const scene = newScene("introduction", "Ally", 1, portrait);
-    assert.equal(scene.version, 2);
+    assert.equal(scene.version, 13);
     assert.deepEqual(scene.canvas, portrait ? [9, 16] : [16, 9]);
     assert.deepEqual(
       scene.items.map((i) => i.kind),
@@ -214,12 +232,12 @@ test("introduction templates and turn order require a compatible host and never 
     );
     assert.equal(scene.items[0].style.border, "gold");
     const copy = instantiate(templateFor(scene, "Ally"), "Second", 2);
-    assert.equal(copy.version, 2);
+    assert.equal(copy.version, 13);
     assert.deepEqual(copy.items[0].style, scene.items[0].style);
   }
   const encounter = newItem("initiative", "fight");
   const draft = edit(openDraft(newScene()), { items: [encounter] });
-  assert.equal(draft.scene.version, 2);
+  assert.equal(draft.scene.version, 13);
   assert.equal(
     models.pagedSource(draft.scene, models.catalog([], [])),
     undefined,

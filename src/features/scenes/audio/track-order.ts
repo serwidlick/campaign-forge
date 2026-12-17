@@ -8,7 +8,7 @@ export interface AudioTrackTarget {
 }
 
 // Only refill the slots participating in this move. Video stacking, other
-// groups and manual tracks outside a legacy playlist keep their positions.
+// groups and their tracks keep their positions.
 function placeInSlots(
   scene: Scene,
   slots: readonly SceneTrack[],
@@ -27,7 +27,17 @@ function placeInSlots(
     if (anchor < 0) return {};
     to = edge === "after" ? anchor + 1 : anchor;
   }
-  const moved = track.groupId === groupId ? track : { ...track, groupId };
+  const moved =
+    track.groupId === groupId
+      ? track
+      : {
+          ...track,
+          groupId,
+          ...(track.repeatUntilStopped &&
+            !scene.audioGroups?.some(
+              (g) => g.id === groupId && g.mode === "cues",
+            ) && { repeatUntilStopped: undefined }),
+        };
   if (moved === track && from === to) return {};
   ordered.splice(to, 0, moved);
   let index = 0;
@@ -44,8 +54,7 @@ export function placeAudioTrack(
   target: AudioTrackTarget,
 ): Partial<Scene> {
   const groups = scene.audioGroups ?? [];
-  const exists = (id?: string) =>
-    groups.length ? groups.some((g) => g.id === id) : id === undefined;
+  const exists = (id?: string) => groups.some((g) => g.id === id);
   if (!exists(target.groupId)) return {};
   const slots = (scene.tracks ?? []).filter(
     (t) =>

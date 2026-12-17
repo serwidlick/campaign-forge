@@ -4,11 +4,13 @@ import { screenEffects } from "../src-tauri/web/screen-effects.js";
 import fixtures from "./effect-recipes.json" with { type: "json" };
 import { loadModule } from "./load-module.mjs";
 
-const [presets, cues, screens, recipes] = await loadModule([
+const [presets, cues, screens, recipes, model, catalogue] = await loadModule([
   "/src/features/scenes/visual-presets.ts",
   "/src/features/scenes/visual-cues.ts",
   "/src/features/table/screen-visuals.ts",
   "/src/features/scenes/effects/recipes.ts",
+  "/src/features/scenes/model.ts",
+  "/src/features/scenes/effects/catalogue.ts",
 ]);
 
 test("every editor preset has a matching display effect and weather options", () => {
@@ -16,13 +18,18 @@ test("every editor preset has a matching display effect and weather options", ()
   const weatherKinds = new Set();
   const original = cues.newVisualCue();
   const ids = new Set();
-  for (const { kind, family, label, flash, version } of presets.visualPresets) {
+  for (const preset of presets.visualPresets) {
+    const { kind, family, label, flash } = preset;
     assert.ok(!ids.has(kind), "Duplicate preset ID " + kind);
     ids.add(kind);
     assert.ok(label.trim(), kind);
-    assert.ok(version <= presets.latestVisualVersion, kind);
+    assert.equal("version" in preset, false, kind);
     const cue = presets.changePreset(original, kind);
-    assert.equal(presets.visualCueVersion(cue), version, kind);
+    assert.equal(
+      model.editedScene(model.newScene(), { visualCues: [cue] }).version,
+      model.sceneVersion,
+      kind,
+    );
     // Only the host can resolve artwork and map features. Model its public
     // output here and exercise real permission checks in the Rust tests.
     let effect = cue;
@@ -70,9 +77,9 @@ test("the editor and receiver accept only their own projection of validated reci
     assert.equal(cues.cueProblem(privateCue), undefined);
     assert.equal(screenEffects.prepare(privateCue), undefined);
     const effect = project(recipe);
-    if (recipe.version === 3) effect.artworkSeq = 5;
+    if (recipe.version === 3) effect.visualSeq = 5;
     assert.equal(typeof screenEffects.prepare(effect), "function");
-    assert.equal(presets.visualCueVersion(privateCue), 8 + recipe.version);
+    assert.equal("minimum" in catalogue.currentTile(privateCue), false);
   }
   for (const recipe of fixtures.invalid) {
     assert.ok(cues.cueProblem({ ...cue, recipe }), JSON.stringify(recipe));
@@ -148,69 +155,37 @@ test("unknown presets are unavailable at every boundary, including on a modern d
     assert.equal(screenEffects.prepare(cue), undefined);
     const screen = {
       target: 1,
-      visualCuesV1: true,
-      visualCuesV2: true,
-      weatherCues: [],
+      visualSeq: 0,
+      activeVisuals: [],
       visualCues: [cue],
     };
-    assert.match(screens.visualIssue([screen], cue.id), /Update Screen 1/);
+    assert.match(
+      screens.visualIssue([screen], cue.id),
+      /unavailable on Screen 1/,
+    );
   }
 });
 
-test("the editor requires both the scene format and matching host capabilities", () => {
-  const host = {
-    sceneVersion: 8,
-    visualCuesV1: true,
-    visualCuesV2: true,
-    visualCuesV3: true,
-    visualCuesV4: true,
-  };
-  assert.equal(presets.editorVisualVersion(host), 8);
-  assert.equal(presets.editorVisualVersion({ ...host, sceneVersion: 7 }), 7);
-  assert.equal(
-    presets.editorVisualVersion({ ...host, visualCuesV4: false }),
-    7,
-  );
-  assert.equal(presets.editorVisualVersion({ ...host, sceneVersion: 6 }), 6);
-  assert.equal(
-    presets.editorVisualVersion({ ...host, visualCuesV3: false }),
-    6,
-  );
-  assert.equal(
-    presets.editorVisualVersion({ ...host, visualCuesV2: false }),
-    5,
-  );
-  assert.equal(
-    presets.editorVisualVersion({ ...host, visualCuesV1: false }),
-    0,
-  );
+test("the editor requires a current scene format and unified visual playback", () => {
+  const host = { sceneVersion: 13, playbackRevision: 2 };
+  assert.equal(model.isCurrentLibrary(host), true);
+  assert.equal(model.isCurrentLibrary({ ...host, sceneVersion: 12 }), false);
+  assert.equal(model.isCurrentLibrary({ sceneVersion: 13 }), false);
+  assert.equal(model.isCurrentLibrary({ ...host, playbackRevision: 1 }), false);
+  for (const tile of catalogue.builtIns)
+    assert.equal("minimum" in tile, false, tile.key);
 });
 
-test("waves require every selected display to support their drawing", () => {
+test("every selected display must support the shared overlay, including for Waves", () => {
   const waves = presets.changePreset(cues.newVisualCue(), "waves");
   const rain = presets.changePreset(cues.newVisualCue(), "rain");
-  const legacy = {
-    target: 1,
-    visualCuesV1: true,
-    visualCuesV2: true,
-    visualCues: [waves, rain],
-    weatherCues: [],
-    weatherSeq: 0,
-  };
-  const modern = {
-    ...legacy,
-    target: 2,
-    weatherVersion: screenEffects.weatherVersion,
-  };
-  for (const channel of ["visual", "weather"]) {
-    assert.equal(screens.visualIssue([modern], waves.id, channel), undefined);
+  const unsupported = { target: 1, visualSeq: 0, visualCues: [waves, rain] };
+  const ready = { ...unsupported, target: 2, activeVisuals: [] };
+  for (const cue of [rain, waves]) {
+    assert.equal(screens.visualIssue([ready], cue.id), undefined);
     assert.match(
-      screens.visualIssue([modern, legacy], waves.id, channel),
-      /Update Screen 1/,
-    );
-    assert.equal(
-      screens.visualIssue([modern, legacy], rain.id, channel),
-      undefined,
+      screens.visualIssue([ready, unsupported], cue.id),
+      /unavailable on Screen 1/,
     );
   }
 });

@@ -1,3 +1,4 @@
+import { effectColour, tintEffect } from "./effects/recipes";
 import type { VisualCue } from "@/lib/types";
 import { supportsTurnCue } from "./audio/audition-plan";
 import { cueTrackLimit } from "./audio/groups";
@@ -162,10 +163,11 @@ export function VisualCueSettings({
   ...props
 }: VisualFieldProps &
   CueAudio & {
-    browse: (intent?: "layers" | "save") => void;
+    browse: (intent?: "edit" | "save") => void;
     canSave: boolean;
   }) {
   const { cue, change, finish, scene } = props;
+  const colour = effectColour(cue);
   return (
     <div className="min-w-0 space-y-2.5 text-ink-300">
       <label className="block space-y-1">
@@ -182,11 +184,6 @@ export function VisualCueSettings({
         <div className="flex items-center justify-between gap-2">
           <span className="min-w-0 truncate">
             {visualPreset(cue.kind)?.label}
-            {cue.recipe
-              ? " · " +
-                cue.recipe.layers.length +
-                (cue.recipe.layers.length === 1 ? " layer" : " layers")
-              : ""}
           </span>
           <button
             className={choice + " min-h-8 bg-ink-800"}
@@ -198,9 +195,9 @@ export function VisualCueSettings({
         {cue.recipe && (
           <button
             className={choice + " w-full bg-ink-800"}
-            onClick={() => browse("layers")}
+            onClick={() => browse("edit")}
           >
-            Edit layers
+            Edit appearance
           </button>
         )}
         {canSave && (
@@ -213,21 +210,23 @@ export function VisualCueSettings({
         )}
       </div>
       <VisualCueFields {...props} />
-      <InspectorSection
-        label="Colour"
-        tools={
-          <span
-            className="size-4 rounded-full ring-1 ring-white/50"
-            style={{ backgroundColor: cue.color }}
+      {colour && (
+        <InspectorSection
+          label="Colour"
+          tools={
+            <span
+              className="size-4 rounded-full ring-1 ring-white/50"
+              style={{ backgroundColor: colour }}
+            />
+          }
+        >
+          <ColorPalette
+            label="Custom cue colour"
+            color={colour}
+            choose={(_, color) => change(tintEffect(cue, color))}
           />
-        }
-      >
-        <ColorPalette
-          label="Custom cue colour"
-          color={cue.color}
-          choose={(_, color) => change({ ...cue, color })}
-        />
-      </InspectorSection>
+        </InspectorSection>
+      )}
       <div className="space-y-1.5">
         <Seconds
           label="Duration"

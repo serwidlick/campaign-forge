@@ -70,10 +70,10 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(default, rename = "sceneChecks")]
+    scene_checks: bool,
     #[serde(rename = "presentationId")]
     presentation_id: Option<String>,
-    #[serde(default, rename = "includeFrame")]
-    include_frame: bool,
     #[serde(flatten)]
     visual: visual::Request,
     #[serde(flatten)]
@@ -115,7 +115,9 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    watch_screen: bool,
+    scene_checks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit_rejected: Option<share::scene::ItemIssue>,
     now_ms: u64,
     group_revision: u64,
     epoch: String,
@@ -129,21 +131,11 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<Scene>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    live_frame: Option<LiveFrame>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     live_proof: Option<String>,
-    mark_ownership: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_proof: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_revision: Option<u64>,
-}
-
-#[derive(Serialize)]
-struct LiveFrame {
-    data: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    poster: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -213,7 +205,10 @@ type SeatGuard<'a> = std::sync::MutexGuard<'a, HashMap<String, Player>>;
 
 impl Controller {
     fn holds_seat(&self, seat: &Player) -> bool {
-        seat.gm && seat.epoch == self.epoch && seat.player_id.as_ref() == Some(&self.player)
+        seat.gm
+            && seat.playback_revision == Some(crate::table::PLAYBACK_REVISION)
+            && seat.epoch == self.epoch
+            && seat.player_id.as_ref() == Some(&self.player)
     }
 
     // A GM can act on another GM's presentation. Verify both identities,
@@ -680,14 +675,7 @@ impl ScreenHub {
         received: Instant,
     ) -> Result<Status, String> {
         self.check_campaign(state)?;
-        if cmd
-            .scene
-            .as_ref()
-            .is_some_and(|scene| !cmd.editor.supports_tracks(scene))
-        {
-            return Err("Update the GM app to present this scene.".into());
-        }
-        let target = cmd.target.unwrap_or(1);
+        let target = cmd.target.ok_or("Choose an available screen.")?;
         if target > MAX_SCREENS {
             return Err("Choose an available screen.".into());
         }
@@ -770,10 +758,9 @@ impl ScreenHub {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
                         || scene.visual_cues != picture.scene.visual_cues
+                        || scene.visual_cue_groups != picture.scene.visual_cue_groups
                         || scene.tracks != picture.scene.tracks
                         || scene.audio_groups != picture.scene.audio_groups
-                        || scene.audio_mode.unwrap_or_default()
-                            != picture.scene.audio_mode.unwrap_or_default()
                         || scene.master != picture.scene.master
                         || scene.crossfade_ms != picture.scene.crossfade_ms
                 }) {
@@ -818,7 +805,40 @@ impl ScreenHub {
             (None, None, Some(scene)) => {
                 let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
                 {
-                    let result = Picture::prepare_live(state, scene, &old.scene, &proof, moving)?;
+                    let result =
+                        match Picture::prepare_live(state, scene, &old.scene, &proof, moving) {
+                            Ok(frame) => frame,
+                            Err(share::scene::RenderError::Rejected(issue)) if cmd.scene_checks => {
+                                // No slot has changed yet. Only let the GM continue
+                                // editing a still-approved, still-confirmed picture.
+                                if !old.valid(state, &proof) {
+                                    return Err(STALE.into());
+                                }
+                                self.check_campaign(state)?;
+                                let _seat = check_seat()?;
+                                return self.change(|displays, now| {
+                                    if version != state.version()
+                                        || now.duration_since(received) >= SHOW_LIMIT
+                                    {
+                                        return Err(STALE.into());
+                                    }
+                                    let slots = recipients(displays)?;
+                                    if slots.iter().any(|&i| {
+                                        displays.slots[i]
+                                            .item
+                                            .as_ref()
+                                            .is_none_or(|item| item.fingerprint != proof)
+                                    }) {
+                                        return Err(STALE.into());
+                                    }
+                                    let mut status = displays.status(&self.epoch, target);
+                                    status.live_proof.clone_from(&cmd.proof);
+                                    status.edit_rejected = Some(issue);
+                                    Ok(status)
+                                });
+                            }
+                            Err(err) => return Err(err.into()),
+                        };
                     if result.1 {
                         return Err("A handout would show its whole body. Preview the scene before showing it.".into());
                     }
@@ -984,6 +1004,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     owner: Option<Controller>,
     cmd: Command,
 ) -> Result<Status, String> {
+    crate::table::require_playback(cmd.editor.playback_revision)?;
     let received = Instant::now();
     let update = matches!(cmd.action, Action::UpdateLive);
     let timer = cmd.timer.clone();
@@ -998,9 +1019,13 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     if !update {
         return Ok(status);
     }
-    let confirmed = hub
-        .confirm_update(status, owner.as_ref(), timer.as_ref())
-        .await?;
+    let confirmed = if status.edit_rejected.is_some() {
+        // A rejected draft never issued a frame or changed the timer.
+        status
+    } else {
+        hub.confirm_update(status, owner.as_ref(), timer.as_ref())
+            .await?
+    };
     // A remote GM may have been revoked while awaiting the TV receipts.
     // Recheck before returning any new private status or continuation proof.
     if let Some(owner) = owner {
@@ -1024,15 +1049,9 @@ pub(super) async fn remote<R: tauri::Runtime>(
     let owner = Controller::remote(&s, headers, who)?;
     let input: Command = serde_json::from_value(args["input"].clone())
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid screen command.".into()))?;
-    let version = input.editor.version();
-    let mut status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
+    let status = control(s.app.clone(), s.screen.clone(), Some(owner), input)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    if version < scenes::LATEST_SCENE_VERSION {
-        for summary in std::iter::once(&mut status.current).chain(&mut status.screens) {
-            summary.visual.retain_legacy_buttons(version);
-        }
-    }
     Ok(Json(json!(status)))
 }
 

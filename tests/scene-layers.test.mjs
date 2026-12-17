@@ -16,6 +16,7 @@ const { wrapLayerText } = await loadModule(
 const { SceneCanvas } = await loadModule(
   "/src/features/scenes/SceneCanvas.tsx",
 );
+const { layerNames } = await loadModule("/src/features/scenes/layer-names.ts");
 const { SceneMapOverlay } = await loadModule(
   "/src/features/scenes/SceneMapOverlay.tsx",
 );
@@ -262,7 +263,11 @@ test("the first editor paint contains visible text with no renderer or timer", (
   };
   const draw = () =>
     renderToStaticMarkup(
-      createElement(SceneCanvas, { scene, sources: catalog([], []) }),
+      createElement(SceneCanvas, {
+        scene,
+        sources: catalog([], []),
+        identities: layerNames(scene.items, [], catalog([], [])),
+      }),
     );
   const initial = draw();
   assert.match(initial, /<tspan[^>]*>The river &lt;runs&gt;<\/tspan>/);
@@ -768,7 +773,7 @@ test("a crowded map retries just the selected details and keeps click targets on
   }
   const render = (setting) =>
     act(async () => root.render(createElement(Probe, { setting })));
-  await render(true);
+  await render({ pins: true, routes: true, territories: true });
   assert.equal(current.layer.annotationError, "Too many routes");
   await render(pinsOnly);
   assert.equal(current.layer.annotations.pins[0].label, "Dock");
@@ -776,7 +781,7 @@ test("a crowded map retries just the selected details and keeps click targets on
     peekMap(reader, layerKey("campaign", "map", source), pinsOnly),
     current.raw,
   );
-  await render(false);
+  await render({ pins: false, routes: false, territories: false });
   assert.equal(current.layer.src, "map");
   assert.equal(current.layer.annotationError, undefined);
   assert.equal(current.layer.annotations, undefined);
@@ -821,10 +826,12 @@ async function mountCanvas(t, map = false) {
       .find(Boolean);
   }
   function Probe() {
+    const sources = { ...catalog([], []), map: [source] };
     const view = SceneCanvas({
       scene: draft.scene,
       interacting,
-      sources: { ...catalog([], []), map: [source] },
+      sources,
+      identities: layerNames(draft.scene.items, [], sources),
       selected: draft.scene.items[0].id,
       select: () => {},
       onPoint: (point) => points.push(point),

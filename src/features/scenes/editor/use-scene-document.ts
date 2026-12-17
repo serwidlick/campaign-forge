@@ -6,6 +6,7 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import { useSceneLibrary } from "../library/use-scene-library";
 import {
   duplicate,
+  edit,
   newScene,
   openDraft,
   playOrder,
@@ -14,10 +15,15 @@ import {
 } from "../model";
 import type { SceneRecord } from "../records";
 import { useSceneDraft } from "./use-scene-draft";
+import { useSceneChecks } from "../scene-checks";
 
 // Own the relationship between the private draft, the saved revision and
 // any live copy. The navigation guard decides when it is safe to open another.
-export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
+export function useSceneDocument(
+  initial: Scene | undefined,
+  offline: boolean,
+  audience = "",
+) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const [error, setError] = useState("");
   const {
@@ -25,6 +31,7 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
     thumbnailVersion,
     artVersion,
     loaded,
+    libraryUnavailable,
     refresh,
     readLibrary,
     writeAndRefresh,
@@ -45,8 +52,15 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
   const busy = useRef(false);
   const editing = useSceneDraft(initial, busy);
   const { draft } = editing;
-  const { invalid } = editing.controls;
   const { scene } = draft;
+  const checks = useSceneChecks(
+    scene,
+    loaded ? !!library.sceneChecks : undefined,
+    offline,
+    liveOrigin,
+    audience,
+    artVersion,
+  );
   const { scenes } = library;
   const index = useMemo(
     () => scenes.findIndex((s) => s.id === scene.id),
@@ -62,6 +76,29 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
   const liveOnly = !saved && live === scene;
   const dirty =
     (draft.saved !== scene || lost === scene) && !saved && !liveOnly;
+  // Only new, unsent input needs the extra caption guard. A previously
+  // confirmed or saved draft must remain navigable after disconnection.
+  // Offline, the normal unsaved-draft dialog still requires an explicit
+  // discard and save remains disabled until the host can check the text.
+  const captionBase = live ?? draft.saved ?? liveOrigin;
+  const unsentCaption =
+    !offline &&
+    dirty &&
+    liveOrigin &&
+    scene.items.some(
+      (item) =>
+        item.kind === "text" &&
+        !item.hidden &&
+        item.text !== captionBase?.items.find((i) => i.id === item.id)?.text,
+    );
+  const captionProblem = unsentCaption
+    ? checks.issues.find((issue) =>
+        scene.items.some((i) => i.id === issue.itemId && i.kind === "text"),
+      )?.message ||
+      checks.problem ||
+      (checks.pending ? "Checking caption…" : undefined)
+    : undefined;
+  const invalid = editing.controls.invalid || !!captionProblem;
   const endOrder = (scenes.at(-1)?.order ?? 0) + 10;
 
   // A failed write never substitutes the new disk revision into the draft.
@@ -90,11 +127,15 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
 
   function open(
     next: Scene,
-    mode: "saved" | "new" | "live",
+    mode: "saved" | "new" | "live" | "encounter",
     source = next,
     proof?: ScreenReceipt,
   ) {
-    editing.open(openDraft(next, mode === "saved" ? next : null));
+    editing.open(
+      mode === "encounter"
+        ? edit(openDraft({ ...next, items: [] }, null), { items: next.items })
+        : openDraft(next, mode === "saved" ? next : null),
+    );
     // The screen receipt and controller identify the exact host response,
     // even when the editor can use a newer, otherwise identical disk copy.
     confirm(mode === "live" ? source : null, proof);
@@ -105,7 +146,7 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
 
   function save(next = scene, background = false) {
     if (invalid && !background) {
-      setError("Correct the layer dimensions before saving.");
+      setError(captionProblem || "Correct the layer dimensions before saving.");
       return Promise.resolve(false as const);
     }
     return write(async () => {
@@ -179,6 +220,9 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
     readLibrary,
     controls: {
       ...editing.controls,
+      checks,
+      captionProblem,
+      invalid,
       saved,
       live,
       liveOrigin,
@@ -190,6 +234,7 @@ export function useSceneDocument(initial: Scene | undefined, offline: boolean) {
       setError,
       library,
       loaded,
+      libraryUnavailable,
       current,
       index,
       endOrder,

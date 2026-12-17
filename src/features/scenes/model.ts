@@ -1,19 +1,29 @@
+import { playbackRevision } from "../../../src-tauri/web/playback-revision.js";
 import { createIdLookup } from "./library/by-id";
 import { itemId } from "./scene-id";
 export { itemId } from "./scene-id";
 import { cloneAppearance, hasArtwork } from "./effects/recipes";
-import { sameVisualCue, visualCueVersion } from "./visual-presets";
-import { sameDetails, type MapAnnotations } from "./map-details";
+import { sameVisualCue } from "./visual-presets";
+import {
+  mapAnnotations,
+  sameDetails,
+  type MapAnnotations,
+} from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
 import { mapLinks } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
-import type { ElementSummary, PagedScreenSource, VisualCue } from "@/lib/types";
+import type {
+  ElementSummary,
+  PagedScreenSource,
+  VisualCue,
+  VisualCueGroup,
+} from "@/lib/types";
 
 export type Rect = [number, number, number, number];
 export type Kind =
-  "map" | "portrait" | "image" | "handout" | "initiative" | "text";
+  "map" | "portrait" | "image" | "handout" | "initiative" | "battle" | "text";
 export type Template = "blank" | "full" | "side" | "split" | "introduction";
 
 export interface FrameStyle {
@@ -58,9 +68,9 @@ export interface Scene {
   items: SceneItem[];
   notes: string;
   visualCues?: VisualCue[];
+  visualCueGroups?: VisualCueGroup[];
   tracks?: SceneTrack[];
   audioGroups?: AudioGroup[];
-  audioMode?: "together" | "playlist" | "repeatPlaylist";
   master?: number;
   crossfadeMs?: number;
   revision?: string | null;
@@ -97,14 +107,14 @@ export interface SceneTrack {
   loopStartMs?: number | null;
   loopEndMs?: number | null;
   overlap?: boolean;
+  repeatUntilStopped?: boolean;
   continueOnShow?: boolean;
-  lowerDuringCues?: boolean;
+  lowerDuringCues: boolean;
   video?: VideoSettings | null;
 }
 
-/** Tracks saved before this was a setting were lowered only as music. */
 export function lowersDuringCues(track: SceneTrack) {
-  return track.lowerDuringCues ?? track.kind === "music";
+  return track.lowerDuringCues;
 }
 
 export interface Media {
@@ -124,28 +134,43 @@ export interface Clip {
   durationMs: number;
   size: number;
   status: "ready" | "missing" | "changed";
-  audioTracks?: number;
+  audioTracks: number;
   cuts?: Cut[];
   unreadableCuts?: string[];
 }
 
-export interface Cut {
+export type Cut = {
   id: string;
   revision: string;
   startMs: number;
   endMs: number;
   audioTrack: number | null;
-  video: boolean;
-  videoCodec?: string;
   remuxedVideo?: boolean;
   remuxedAudio?: boolean;
   approved: boolean;
   previousApproval?: boolean;
   size: number;
   status: Clip["status"] | "settingsChanged";
+} & (
+  | {
+      video: true;
+      videoCodec: string;
+      videoTiming?: { lastSampleMs: number; mediaEndMs: number };
+    }
+  | { video: false; videoCodec?: never }
+);
+
+export const sceneVersion = 13;
+
+export function isCurrentLibrary(library: Library) {
+  return (
+    library.sceneVersion === sceneVersion &&
+    library.playbackRevision === playbackRevision
+  );
 }
 
 export interface Library {
+  sceneChecks?: boolean;
   scenes: Scene[];
   media: Media[];
   clips?: Clip[];
@@ -153,16 +178,7 @@ export interface Library {
   builtInSounds?: Clip[];
   warnings?: string[];
   sceneVersion?: number;
-  mapAnnotationsV1?: boolean;
-  multiVideo?: boolean;
-  audioPlaylist?: boolean;
-  audioGroups?: boolean;
-  visualCuesV1?: boolean;
-  visualCuesV2?: boolean;
-  visualCuesV3?: boolean;
-  visualCuesV4?: boolean;
-  recipeLevel?: number;
-  effectLibrary?: boolean;
+  playbackRevision?: number;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -173,6 +189,7 @@ export const labels: Record<Kind, string> = {
   portrait: "Portrait",
   handout: "Handout",
   initiative: "Turn order",
+  battle: "Battle map",
   text: "Text",
 };
 export const maxItems = 16;
@@ -193,7 +210,7 @@ export function newItem(
     transparent: false,
     hidden: false,
     locked: false,
-    annotations: kind === "map",
+    annotations: mapAnnotations(kind === "map"),
   };
 }
 
@@ -239,7 +256,12 @@ export function newScene(
   }
   return {
     id: "",
-    version: template === "introduction" ? 2 : 1,
+    version: sceneVersion,
+    audioGroups: [
+      { id: itemId(), name: "Music", mode: "playlist", level: 1, repeat: true },
+      { id: itemId(), name: "Ambience", mode: "together", level: 1 },
+      { id: itemId(), name: "Cues", mode: "cues", level: 1 },
+    ],
     name,
     order,
     canvas: portrait ? [9, 16] : [16, 9],
@@ -248,8 +270,27 @@ export function newScene(
   };
 }
 
+export function encounterItems(
+  sourceId: string,
+  portrait: boolean,
+  part: "both" | "battle" | "initiative" = "both",
+): SceneItem[] {
+  if (part !== "both") return [newItem(part, sourceId)];
+  return [
+    newItem("battle", sourceId, portrait ? [0, 0, 1, 0.65] : [0, 0, 0.7, 1]),
+    newItem(
+      "initiative",
+      sourceId,
+      portrait ? [0, 0.65, 1, 0.35] : [0.7, 0, 0.3, 1],
+    ),
+  ];
+}
+
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
+  const cueGroupIds = new Map(
+    scene.visualCueGroups?.map((g) => [g.id, itemId()]),
+  );
   const trackIds = new Map(scene.tracks?.map((t) => [t.id, itemId()]));
   const layerIds = new Map(scene.items.map((i) => [i.id, itemId()]));
   return {
@@ -261,10 +302,17 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: layerIds.get(item.id)! })),
+    ...(scene.visualCueGroups && {
+      visualCueGroups: scene.visualCueGroups.map((group) => ({
+        ...group,
+        id: cueGroupIds.get(group.id)!,
+      })),
+    }),
     ...(scene.visualCues && {
       visualCues: scene.visualCues.map((cue) => ({
         ...cloneAppearance(cue),
         id: itemId(),
+        ...(cue.groupId && { groupId: cueGroupIds.get(cue.groupId) }),
         ...(cue.trackId && {
           trackId: trackIds.get(cue.trackId) ?? cue.trackId,
         }),
@@ -303,8 +351,9 @@ export function swap(
     fit: "contain",
     view: null,
     annotations:
-      kind === "map" &&
-      (item.kind !== "map" || !item.sourceId || item.annotations),
+      kind === "map" && item.kind === "map" && item.sourceId
+        ? item.annotations
+        : mapAnnotations(kind === "map"),
     text: null,
   };
 }
@@ -324,12 +373,29 @@ export function transform(
     : [x, y, clamp(w + dx, 1 - x, 0.01), clamp(h + dy, 1 - y, 0.01)];
 }
 
+// Battle frames use the approved encounter artwork, never the map navigation
+// or GM-only data behind it. Photos share the gesture but cannot pan off edge.
+export function hasCamera(item: Pick<SceneItem, "kind">) {
+  return (
+    item.kind === "map" ||
+    item.kind === "battle" ||
+    item.kind === "image" ||
+    item.kind === "portrait"
+  );
+}
+
+export function cropCenter(point: number, fraction: number) {
+  const edge = Math.min(1, fraction) / 2;
+  return Math.max(edge, Math.min(1 - edge, point));
+}
+
 export function pan(
   item: SceneItem,
   dx: number,
   dy: number,
   frameAspect = 1,
   sourceAspect = frameAspect,
+  nextZoom = item.view?.zoom ?? 1,
 ) {
   const {
     center: [x, y],
@@ -340,12 +406,20 @@ export function pan(
   const ratio = frameAspect / sourceAspect;
   const scale =
     zoom * (item.fit === "cover" ? Math.max(ratio, 1) : Math.min(ratio, 1));
+  const picture = item.kind === "image" || item.kind === "portrait";
+  function shift(point: number, distance: number, span: number) {
+    if (!picture) return clamp(point - distance * span, 1);
+    // A new frame or a replacement picture can crop the requested centre.
+    // Begin from the actual visible position, including a letterboxed axis.
+    const start = cropCenter(point, span);
+    return cropCenter(start - distance * span, (span * zoom) / nextZoom);
+  }
   return {
     ...item,
     view: {
       ...item.view,
-      center: [clamp(x - (dx * ratio) / scale, 1), clamp(y - dy / scale, 1)],
-      zoom,
+      center: [shift(x, dx, ratio / scale), shift(y, dy, 1 / scale)],
+      zoom: nextZoom,
     },
   } satisfies SceneItem;
 }
@@ -362,16 +436,16 @@ export function zoomMap(
 ): SceneItem {
   const zoom = clamp(requested, 8, 1);
   const current = item.view?.zoom ?? 1;
-  if (current === zoom || item.locked || item.kind !== "map") return item;
+  if (current === zoom || item.locked || !hasCamera(item)) return item;
   const offset = current / zoom - 1;
-  const moved = pan(
+  return pan(
     item,
     (x - 0.5) * offset,
     (y - 0.5) * offset,
     frameAspect,
     sourceAspect,
+    zoom,
   );
-  return { ...item, view: { ...moved.view, zoom } };
 }
 
 export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {
@@ -445,6 +519,7 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
     portrait: [],
     handout: [],
     initiative: [],
+    battle: [],
     image: media.map(({ id, name, approved, revision }) => ({
       id,
       name,
@@ -496,6 +571,11 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
           )
         : [];
       sources.initiative.push(linked(links));
+      // The board is the encounter's map with a token per combatant, so it
+      // goes stale when the map, the encounter or a linked page changes.
+      const battle = element.battle as { map?: unknown } | undefined;
+      if (typeof battle?.map === "string" && battle.map)
+        sources.battle.push(linked([...links, battle.map]));
     }
     sources.handout.push(linked(element.links));
   }
@@ -510,18 +590,35 @@ export function pagedSource(
   scene: Scene,
   sources: Sources,
 ): PagedScreenSource | undefined {
-  if (scene.tracks?.length || scene.visualCues?.length) return;
+  return pageEligibility(scene, sources).source;
+}
+
+export function pageEligibility(
+  scene: Scene,
+  sources: Sources,
+): { source?: PagedScreenSource; reason?: string } {
+  if (hasSceneMedia(scene))
+    return { reason: "Hide videos and remove audio tracks to use pages." };
+  if (scene.visualCues?.length)
+    return { reason: "Remove visual cues to use pages." };
   const visible = scene.items.filter((item) => !item.hidden);
   const item = visible[0];
-  if (visible.length !== 1 || !item) return;
+  if (
+    visible.length !== 1 ||
+    !item ||
+    (item.kind !== "text" && item.kind !== "handout")
+  )
+    return { reason: "Leave one Text or Handout layer visible to use pages." };
   if (item.kind === "text") {
     const message = item.text?.trim();
-    // Match the host's Unicode character count. The host checks plain text.
-    if (message && Array.from(message).length <= 2000) return { message };
-  } else if (item.kind === "handout") {
-    const page = sourceById(sources.handout, item.sourceId);
-    if (page?.available) return { id: page.id };
+    if (!message || Array.from(message).length > 2000)
+      return { reason: "Use 1–2,000 characters of plain text for pages." };
+    return { source: { message } };
   }
+  const page = sourceById(sources.handout, item.sourceId);
+  return page?.available
+    ? { source: { id: page.id } }
+    : { reason: "Choose a public handout to use pages." };
 }
 
 export function describe(item: SceneItem, sources: Sources) {
@@ -575,7 +672,7 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
     scene.visualCues,
-    scene.audioMode ?? "together",
+    scene.visualCueGroups,
     scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
@@ -630,6 +727,39 @@ function sameCanvas(a: Scene, b: Scene) {
   return a.canvas[0] === b.canvas[0] && a.canvas[1] === b.canvas[1];
 }
 
+// Mirror the host's timer handoff rule. It also accepts the final full
+// frame when the pointer settled on exactly the last camera sample.
+export function cameraOnly(before: Scene, after: Scene) {
+  if (
+    before.id !== after.id ||
+    !sameCanvas(before, after) ||
+    before.items.length !== after.items.length
+  )
+    return false;
+  let hasMap = false;
+  for (const [index, item] of before.items.entries()) {
+    const next = after.items[index]!;
+    const movable =
+      (item.kind === "map" || item.kind === "battle") &&
+      !item.hidden &&
+      !item.locked;
+    hasMap ||= movable;
+    if (item === next) continue;
+    if (
+      item.id !== next.id ||
+      item.hidden !== next.hidden ||
+      item.locked !== next.locked ||
+      item.frameLocked !== next.frameLocked ||
+      !sameLayer(
+        movable ? { ...item, view: next.view, fit: next.fit } : item,
+        next,
+      )
+    )
+      return false;
+  }
+  return hasMap;
+}
+
 function sameVideo(a?: VideoSettings | null, b?: VideoSettings | null) {
   return (
     a === b ||
@@ -666,7 +796,6 @@ function sameGroups(a: AudioGroup[] = [], b: AudioGroup[] = []) {
 export function sameMix(a: Scene, b: Scene) {
   if (
     !sameGroups(a.audioGroups, b.audioGroups) ||
-    (a.audioMode ?? "together") !== (b.audioMode ?? "together") ||
     (a.master ?? 1) !== (b.master ?? 1) ||
     (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
   )
@@ -693,6 +822,7 @@ export function sameMix(a: Scene, b: Scene) {
           t.pan === s.pan &&
           t.muted === s.muted &&
           t.loop === s.loop &&
+          !!t.repeatUntilStopped === !!s.repeatUntilStopped &&
           t.manual === s.manual &&
           t.fadeInMs === s.fadeInMs &&
           t.fadeOutMs === s.fadeOutMs &&
@@ -759,6 +889,21 @@ function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
   );
 }
 
+function sameCueGroups(a: VisualCueGroup[] = [], b: VisualCueGroup[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((group, i) => {
+        const other = b[i]!;
+        return (
+          group.id === other.id &&
+          group.name === other.name &&
+          group.mode === other.mode
+        );
+      }))
+  );
+}
+
 /** Saved layout includes GM-only fields. Rust sends null for absent options. */
 export function sameLayout(a: Scene, b?: Scene) {
   if (!b || !a.id || !a.revision || a.id !== b.id || a.revision !== b.revision)
@@ -772,6 +917,7 @@ export function sameLayout(a: Scene, b?: Scene) {
       sameCanvas(a, b) &&
       sameMix(a, b) &&
       sameVisualCues(a.visualCues, b.visualCues) &&
+      sameCueGroups(a.visualCueGroups, b.visualCueGroups) &&
       a.items.length === b.items.length &&
       a.items.every((item, i) => {
         const other = b.items[i]!;
@@ -802,51 +948,8 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
-function requiredVersion(patch: Partial<Scene>) {
-  if (patch.visualCues?.length)
-    return Math.max(...patch.visualCues.map(visualCueVersion));
-  if (patch.audioGroups?.length) return 4;
-  if (
-    patch.tracks ||
-    patch.audioMode != null ||
-    patch.master != null ||
-    patch.crossfadeMs != null
-  )
-    return 3;
-  if (
-    patch.items?.some(
-      (i) => i.frameLocked || i.style || i.kind === "initiative",
-    )
-  )
-    return 2;
-  return 1;
-}
-
-// A history entry remembers the floor it had before the first unsaved
-// recipe. Only an edit can raise the legacy floor. A fresh save or reload
-// starts a new history at the persisted version, including v9+ files.
-const recipeFloors = new WeakMap<Scene, number>();
-
-export function editedScene(
-  scene: Scene,
-  patch: Partial<Scene>,
-  saved?: Scene | null,
-) {
-  const next = { ...scene, ...patch };
-  const floor = Math.max(
-    saved?.version ?? 1,
-    recipeFloors.get(scene) ?? scene.version,
-    requiredVersion({
-      ...patch,
-      visualCues: patch.visualCues?.filter((cue) => cue.kind !== "atmosphere"),
-    }),
-  );
-  next.version = Math.max(
-    floor,
-    ...(next.visualCues ?? []).map(visualCueVersion),
-  );
-  if (floor < next.version) recipeFloors.set(next, floor);
-  return next;
+export function editedScene(scene: Scene, patch: Partial<Scene>): Scene {
+  return { ...scene, ...patch, version: sceneVersion };
 }
 
 // Coalesce pointer streams. Commits start a new history,
@@ -864,7 +967,7 @@ export function edit(
   return {
     ...draft,
     burst: typeof coalesce === "string" ? { key: coalesce, time } : undefined,
-    scene: editedScene(draft.scene, patch, draft.saved),
+    scene: editedScene(draft.scene, patch),
     past:
       merge && draft.past.length
         ? draft.past

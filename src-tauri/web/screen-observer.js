@@ -4,10 +4,10 @@ import { createDisplay } from "./screen-display.js";
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
   window,
-  { read, now, status, localVideo, onPages },
+  { read, now, status, localVideo, localCamera, onPages, onVisualFailure },
 ) {
   const { performance } = window;
-  let output, picture, card, feedback, paintedRevision;
+  let output, picture, feedback, paintedRevision;
   let received = 0;
   // An iframe has its own time origin. Only exchange host times across it.
   const time = () =>
@@ -19,6 +19,8 @@ export function observeDisplay(
     () => !!picture && !picture.signal.aborted,
     {
       now: time,
+      privatePreview: !!onVisualFailure,
+      failed: onVisualFailure,
       onVideo(state) {
         if (!picture || !output?.playback?.current) return;
         if (state === picture.videoStatus) return;
@@ -60,10 +62,18 @@ export function observeDisplay(
           }
         : undefined,
     },
-    async (artworkSeq, signal) =>
-      new Uint8Array(await read({ artworkSeq }, signal, output.revision)),
+    readImage,
   );
   const { playback, visuals, marks } = display;
+  async function readImage(visualSeq, signal, { revision }) {
+    try {
+      return new Uint8Array(await read({ visualSeq }, signal, revision));
+    } catch {
+      // Watch reads report a stale asset by rejecting. Only a newly
+      // approved camera picture can authorise another attempt.
+      return undefined;
+    }
+  }
   async function segment(action, segment, signal) {
     if (action !== "media" || !picture)
       throw Error("Unavailable display asset");
@@ -103,12 +113,6 @@ export function observeDisplay(
   }
 
   function cancel(camera = false, timer = false) {
-    // Completed artwork is bound to the cue. In-flight asset requests are
-    // bound to a picture revision and need the new approval after a move.
-    if (!camera || !card?.bytes || card.seq !== output.visual?.cue?.visualSeq) {
-      card?.abort();
-      card = undefined;
-    }
     picture?.abort();
     picture = undefined;
     display.cancel();
@@ -124,7 +128,7 @@ export function observeDisplay(
     playback.reset();
     hidePicture();
   }
-  // Stills are only used by the older host fallback or local draft. Decode
+  // Stills are only used by the local draft. Decode
   // bounded PNGs through the same path as streamed public pictures.
   function png(url) {
     const prefix = "data:image/png;base64,";
@@ -146,9 +150,14 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     await playback.beforePaint(attempt.signal);
     if (attempt.signal.aborted) return;
-    display.paint(image, { ...output, nowMs: time() }, paintedRevision);
+    // The GM has already moved this map. Interpolating again on handoff
+    // would rewind the camera to its previous position for one animation.
+    const frame = { ...output, nowMs: time() };
+    if (attempt.localCamera && localCamera()?.projected) delete frame.motion;
+    display.paint(image, frame, paintedRevision);
     paintedRevision = output.revision;
     attempt.ready = true;
+    visuals.approveFrame({ revision: paintedRevision });
     overlays();
     report();
   }
@@ -186,39 +195,27 @@ export function observeDisplay(
     const timestamp = performance.now();
     // Retain each optimistic ring's original node and expiry when the
     // authoritative sample arrives with a different transport sequence.
-    const local = feedback && pointer?.sampleId !== feedback.sampleId;
+    const echoed = pointer?.pings?.at(-1) ?? pointer;
+    const local = feedback && echoed?.sampleId !== feedback.sampleId;
     marks.receive(
       local ? feedback : pointer,
       timestamp - (local ? 0 : age(host)),
     );
 
-    const visualSeq = visual?.cue?.visualSeq;
-    if (card?.seq !== visualSeq) {
-      card?.abort();
-      card = undefined;
-    }
     if (!visual) return visuals.clear();
-    if (!visual.cue && visual.hiddenFocus !== true) visuals.clearForeground();
-    if (visualSeq == null)
-      return visuals.receive({ ...visual, nowMs: host }, timestamp, true);
-    // A large card must never hold up independent weather or pointer input.
-    if (!card) {
-      visuals.clearForeground();
-      const pending = new window.AbortController();
-      card = pending;
-      pending.seq = visualSeq;
-      read({ visualSeq }, pending.signal, output.revision)
-        .then((bytes) => {
-          if (pending.signal.aborted) return;
-          pending.bytes = new Uint8Array(bytes);
-          overlays();
-        })
-        .catch(() => {});
-    }
-    const state = card.bytes
-      ? { ...visual, nowMs: host, cue: { ...visual.cue, data: card.bytes } }
-      : { nowMs: host, weather: visual.weather };
-    visuals.receive(state, timestamp, true);
+    visuals.receive({ ...visual, nowMs: host }, timestamp, true);
+  }
+
+  async function failedPaint(attempt, revision) {
+    if (attempt.signal.aborted) return;
+    // A later pan can retire this PNG just before either the receipt or
+    // the next watch arrives. Give that outstanding edit a short head start.
+    // Blank, disconnection and replacement still abort the attempt at once.
+    const current = attempt.localCamera && localCamera();
+    if (current?.updating && current.revision === revision)
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+    if (current && localCamera()?.revision > revision) return;
+    return poster(attempt);
   }
 
   function update(data, local) {
@@ -258,15 +255,18 @@ export function observeDisplay(
       camera && marks.retainTimer(data.pointer, received - age(time()));
     if (changed) {
       cancel(camera, timer);
+      const editing = paintedRevision !== undefined && !!localCamera?.();
       // A skipped or still-decoding snapshot cannot authorise interpolation
       // from the older raster. Ongoing cues can still run until a direct cut.
       if (
+        !editing &&
         !retained &&
         !timer &&
         (!data.motion || data.motion.previous !== paintedRevision)
       )
         hidePicture();
       picture = new window.AbortController();
+      picture.localCamera = editing;
       report();
     }
     const attempt = picture;
@@ -279,7 +279,7 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     if (changed) {
       void paint(attempt, { frame: data.frame }, data.still).catch(() =>
-        poster(attempt),
+        failedPaint(attempt, data.revision),
       );
     } else {
       overlays();

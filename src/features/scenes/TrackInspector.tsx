@@ -2,9 +2,10 @@ import { AudioLines, Film, Replace, Trash2 } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { Button } from "@/components/Button";
 import { moveToGroup } from "./audio/groups";
-import { supportsTurnCue, trackStart } from "./audio/audition-plan";
+import { supportsTurnCue } from "./audio/audition-plan";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
+import type { LayerIdentity } from "./layer-names";
 import { cutLabel, trackCut, withoutTrack, withTrack } from "./media-model";
 import { lowersDuringCues, type Scene, type SceneTrack } from "./model";
 import { choice, field, icon } from "./scene-style";
@@ -20,17 +21,16 @@ export interface TrackProps {
 type Settings = TrackProps & { track: SceneTrack } & (
     | {
         visual: {
+          identity: LayerIdentity;
           live: boolean;
           player: RefObject<HTMLVideoElement | null>;
           editSoundtrack: () => void;
         };
         editVideo?: never;
-        playlist?: never;
       }
     | {
         visual?: never;
         editVideo: () => void;
-        playlist?: SceneTrack[];
       }
   );
 
@@ -152,7 +152,6 @@ export function TrackInspector({
   replace,
   visual,
   editVideo,
-  playlist,
 }: Settings) {
   const { scene, patch, endBurst, library } = editor;
   const [editing, setEditing] = useState<string>();
@@ -162,11 +161,10 @@ export function TrackInspector({
   const audible = !visual && (!video || (video.audio && !video.hidden));
   const linked = !!video && !visual;
   const group = scene.audioGroups?.find((g) => g.id === track.groupId);
-  const queued = group ? group.mode === "playlist" : playlist?.includes(track);
+  const queued = group?.mode === "playlist";
   const cue = group?.mode === "cues";
-  // Without groups a manual track is a soundboard cue that can also loop.
-  const manual = cue || (!group && trackStart(scene, track) === "manual");
   const supportsGap = group?.mode === "together";
+  const looping = cue ? track.repeatUntilStopped : !queued && track.loop;
   const customLoop =
     !!track.loopStartMs ||
     (track.loopEndMs != null && track.loopEndMs !== duration);
@@ -179,7 +177,43 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
-  const retrigger = manual && !video && (
+  const loopRange = looping &&
+    !!duration &&
+    !(supportsGap && track.loopGapMs) && (
+      <InspectorSection
+        label="Loop range"
+        initiallyOpen={customLoop && !video}
+        value={customLoop ? "Custom" : "Whole clip"}
+      >
+        {track.loopGapMs && (
+          <p className="text-amber-200">
+            Changing the range clears the pause saved for Together.
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <Seconds
+            label="Loop from"
+            ms={track.loopStartMs ?? 0}
+            max={(track.loopEndMs ?? duration) - 1}
+            change={(loopStartMs) =>
+              update({ loopStartMs, loopGapMs: undefined }, "loop-in")
+            }
+            finish={endBurst}
+          />
+          <Seconds
+            label="Loop to"
+            ms={track.loopEndMs ?? duration}
+            min={(track.loopStartMs ?? 0) + 1}
+            max={duration}
+            change={(loopEndMs) =>
+              update({ loopEndMs, loopGapMs: undefined }, "loop-out")
+            }
+            finish={endBurst}
+          />
+        </div>
+      </InspectorSection>
+    );
+  const retrigger = cue && !video && !track.repeatUntilStopped && (
     <label className="block space-y-1">
       <span>When triggered again</span>
       <select
@@ -197,37 +231,34 @@ export function TrackInspector({
       <CueStart
         scene={scene}
         value={track.cueEvent}
-        change={(cueEvent) => update({ cueEvent })}
+        change={(cueEvent) =>
+          update({
+            cueEvent,
+            repeatUntilStopped: cueEvent ? undefined : track.repeatUntilStopped,
+          })
+        }
       />
+      {!track.cueEvent && (
+        <label className="flex items-center gap-2">
+          <input
+            className="accent-ember-400"
+            type="checkbox"
+            checked={!!track.repeatUntilStopped}
+            onChange={(e) =>
+              update({
+                repeatUntilStopped: e.target.checked || undefined,
+                overlap: e.target.checked ? false : track.overlap,
+              })
+            }
+          />{" "}
+          Repeat until stopped
+        </label>
+      )}
+      {loopRange}
       {retrigger}
     </>
   ) : (
     <>
-      {!group && (
-        <label className="flex items-center gap-2">
-          <span>Start</span>
-          <select
-            aria-label="Track start"
-            className={field}
-            value={manual ? "manual" : "show"}
-            onChange={(e) => {
-              const show = e.target.value === "show";
-              // An effect saved before Track start existed is always manual.
-              // Ambience shares its other defaults.
-              update({
-                manual: !show,
-                ...(show && track.kind === "effect" && { kind: "ambience" }),
-              });
-            }}
-          >
-            <option value="show">
-              {playlist ? "In playlist" : "Start on Show"}
-            </option>
-            <option value="manual">Manual</option>
-          </select>
-        </label>
-      )}
-      {retrigger}
       {video ? (
         <div className="grid grid-cols-2 gap-2">
           <label>
@@ -292,34 +323,7 @@ export function TrackInspector({
           finish={endBurst}
         />
       )}
-      {!queued &&
-        track.loop &&
-        !!duration &&
-        !(supportsGap && track.loopGapMs) && (
-          <InspectorSection
-            label="Loop range"
-            initiallyOpen={customLoop && !video}
-            value={customLoop ? "Custom" : "Whole clip"}
-          >
-            <div className="grid grid-cols-2 gap-2">
-              <Seconds
-                label="Loop from"
-                ms={track.loopStartMs ?? 0}
-                max={(track.loopEndMs ?? duration) - 1}
-                change={(loopStartMs) => update({ loopStartMs }, "loop-in")}
-                finish={endBurst}
-              />
-              <Seconds
-                label="Loop to"
-                ms={track.loopEndMs ?? duration}
-                min={(track.loopStartMs ?? 0) + 1}
-                max={duration}
-                change={(loopEndMs) => update({ loopEndMs }, "loop-out")}
-                finish={endBurst}
-              />
-            </div>
-          </InspectorSection>
-        )}
+      {loopRange}
       {!queued && !video && (
         <label
           className="flex items-center gap-2"
@@ -400,8 +404,11 @@ export function TrackInspector({
         </div>
       ) : (
         <div className="flex items-center justify-between gap-1">
-          <span className="mr-auto shrink-0 font-semibold">
-            {video ? "Video" : "Track"}
+          <span
+            className="mr-auto shrink-0 font-semibold"
+            title={visual?.identity.title}
+          >
+            {visual?.identity.type ?? (video ? "Video" : "Track")}
           </span>
           {visual && scene.tracks && (
             <VideoOrder
@@ -525,6 +532,18 @@ export function TrackInspector({
             update({ video: { ...video, ...opts } }, merge)
           }
         >
+          <label className="flex items-center gap-2">
+            <span>Start</span>
+            <select
+              aria-label="Track start"
+              className={field}
+              value={track.manual ? "manual" : "show"}
+              onChange={(e) => update({ manual: e.target.value === "manual" })}
+            >
+              <option value="show">Start on Show</option>
+              <option value="manual">Manual</option>
+            </select>
+          </label>
           {playback}
         </VideoInspector>
       )}

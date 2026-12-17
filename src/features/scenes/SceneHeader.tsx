@@ -28,10 +28,14 @@ function saveStatus(editor: Editor) {
   return editor.dirty ? "Unsaved" : "Private draft";
 }
 
+export type WorkspaceName = "Scene" | "Audio" | "Cues";
 export interface Workspace {
-  audio: boolean;
+  active: WorkspaceName;
+  showAudio: boolean;
+  showCues: boolean;
+  cuesUnavailable?: string;
   panelId: string;
-  change: (audio: boolean) => void;
+  change: (name: WorkspaceName) => void;
   disabled: boolean;
   audioUnavailable?: string;
 }
@@ -45,28 +49,46 @@ export function WorkspaceTabs({
   mobile?: boolean;
   obscured?: boolean;
 }) {
-  const { audio, change, panelId, disabled, audioUnavailable } = workspace;
+  const {
+    active,
+    change,
+    panelId,
+    disabled,
+    audioUnavailable,
+    cuesUnavailable,
+  } = workspace;
+  const tabs: { name: WorkspaceName; unavailable?: string }[] = [
+    { name: "Scene" },
+  ];
+  if (workspace.showAudio)
+    tabs.push({ name: "Audio", unavailable: audioUnavailable });
+  if (workspace.showCues)
+    tabs.push({ name: "Cues", unavailable: cuesUnavailable });
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
-    let next: boolean;
+    const enabled = tabs.filter((t) => !t.unavailable);
+    const index = enabled.findIndex((t) => t.name === active);
+    let next: number;
     switch (event.key) {
       case "Home":
-        next = false;
+        next = 0;
         break;
       case "End":
-        next = true;
+        next = enabled.length - 1;
+        break;
+      case "ArrowRight":
+        next = (index + 1) % enabled.length;
         break;
       case "ArrowLeft":
-      case "ArrowRight":
-        next = !audio;
+        next = (index + enabled.length - 1) % enabled.length;
         break;
       default:
         return;
     }
     event.preventDefault();
-    if (next && audioUnavailable) return;
-    const tabs = event.currentTarget.parentElement?.querySelectorAll("button");
-    tabs?.[Number(next)]?.focus();
-    change(next);
+    event.currentTarget.parentElement
+      ?.querySelectorAll<HTMLButtonElement>("button:enabled")
+      [next]?.focus();
+    change(enabled[next]!.name);
   }
   return (
     <div
@@ -77,21 +99,20 @@ export function WorkspaceTabs({
         (mobile ? "flex" : "hidden @min-[56rem]:flex")
       }
     >
-      {(["Scene", "Audio"] as const).map((label) => {
-        const sound = label === "Audio";
+      {tabs.map(({ name: label, unavailable }) => {
         return (
           <button
             type="button"
             role="tab"
             key={label}
-            aria-selected={!obscured && audio === sound}
+            aria-selected={!obscured && active === label}
             aria-controls={panelId}
-            tabIndex={audio === sound ? 0 : -1}
-            disabled={disabled || (sound && !!audioUnavailable)}
-            title={sound ? audioUnavailable : undefined}
-            className="rounded-[5px] px-3 py-1 text-[13px] font-medium text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-selected:bg-ember-500/15 aria-selected:text-ember-300"
+            tabIndex={active === label ? 0 : -1}
+            disabled={disabled || !!unavailable}
+            title={unavailable}
+            className="rounded-[5px] px-2 @min-[65rem]:px-3 py-1 text-[13px] font-medium text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-selected:bg-ember-500/15 aria-selected:text-ember-300"
             onKeyDown={navigate}
-            onClick={() => change(sound)}
+            onClick={() => change(label)}
           >
             {label}
           </button>
@@ -144,7 +165,9 @@ export function SceneHeader({
   return (
     <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:gap-x-1 @max-[28rem]:px-2 @min-[46rem]:flex-nowrap">
       <div className="flex min-w-0 flex-auto items-center gap-x-3 @max-[28rem]:gap-x-1 @max-[46rem]:basis-full">
-        <div className="flex w-8 shrink-0 items-center justify-center text-xs @min-[60rem]:w-22 @min-[60rem]:justify-start">
+        {/* Reserve two lines for “Editing privately” even when a wider
+            system font wraps it. Switching to Live must not move the map. */}
+        <div className="flex w-8 shrink-0 items-center justify-center text-xs @min-[60rem]:min-h-8 @min-[60rem]:w-22 @min-[60rem]:justify-start">
           {live ? (
             <span className="flex items-center gap-1 rounded bg-red-500/15 px-1 py-0.5 font-semibold text-red-200 @min-[60rem]:px-2">
               <Radio size={13} aria-hidden className="@max-[60rem]:hidden" />{" "}

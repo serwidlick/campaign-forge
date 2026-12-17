@@ -10,35 +10,21 @@ pub(super) struct Roster<'a> {
     pub current: Option<usize>,
 }
 
-impl Roster<'_> {
-    pub fn plain(&self) -> String {
-        let mut text = String::from("Turn order\n");
-        for (index, name) in self.names.iter().enumerate() {
-            text.push('\n');
-            if Some(index) == self.current {
-                text.push_str("Now · ");
-            }
-            text.push_str(name);
-        }
-        text
-    }
-}
-
-/// Before the checkbox existed, only a non-empty alias opted a row in.
 /// Ignore malformed preferences rather than disclosing a name by mistake.
-fn display_name(row: &Value) -> Option<&str> {
+pub(super) fn display_name(row: &Value) -> Option<&str> {
+    if row.get("showOnScreen") != Some(&Value::Bool(true)) {
+        return None;
+    }
     let alias = match row.get("screenName") {
         Some(Value::String(name)) => name.trim(),
         None => "",
         _ => return None,
     };
-    match row.get("showOnScreen") {
-        Some(Value::Bool(true)) if alias.is_empty() => {
-            Some(row.get("name").and_then(Value::as_str).unwrap_or("").trim())
-        }
-        Some(Value::Bool(true)) | None if !alias.is_empty() => Some(alias),
-        _ => None,
-    }
+    Some(if alias.is_empty() {
+        row.get("name").and_then(Value::as_str).unwrap_or("").trim()
+    } else {
+        alias
+    })
 }
 
 // A new presentation needs at least one valid label. An already approved

@@ -1,18 +1,19 @@
 //! Only a reviewed Show may introduce a new source or audience. Receiver
 //! reports, playback commands and transfers never renew display permission.
 use super::*;
-use crate::storage::scenes::{AudioMode, CueEvent, GroupMode, Track, clips};
+use crate::storage::scenes::{CueEvent, GroupMode, Track, clips};
 use std::collections::BTreeMap;
 
 mod commands;
 mod groups;
 mod program;
 mod transition;
-pub(super) use commands::{Control, LinkedSound};
+pub(super) use commands::{Control, LinkedSounds};
 use program::{Program, Voice};
 use transition::Pending;
 
 pub(super) const LEAD_MS: u64 = 250;
+const MAX_EXTRA_VOICES: usize = 8;
 
 pub(super) fn clock() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -39,14 +40,6 @@ struct Capabilities {
     audio: bool,
     video: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    multi_video: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    audio_playlist: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    audio_groups: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    visual_audio: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_main31: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     avc_high40: bool,
@@ -61,10 +54,6 @@ impl Capabilities {
         Self {
             audio: self.audio && other.audio,
             video: self.video && other.video,
-            multi_video: self.multi_video && other.multi_video,
-            audio_playlist: self.audio_playlist && other.audio_playlist,
-            audio_groups: self.audio_groups && other.audio_groups,
-            visual_audio: self.visual_audio && other.visual_audio,
             avc_main31: self.avc_main31 && other.avc_main31,
             avc_high40: self.avc_high40 && other.avc_high40,
             reduced_motion: self.reduced_motion || other.reduced_motion,
@@ -82,10 +71,8 @@ impl Capabilities {
             }
     }
 
-    // Check both the proposed Show and subsequent receiver polls. An older
-    // page can decode a film but only positions its first visual channel.
+    // Check the actual decoder and motion settings before Show and on every poll.
     fn check_voices(self, voices: &[Voice]) -> Result<(), &'static str> {
-        let mut video = false;
         for voice in voices {
             if voice.visual {
                 if !self.supports_video(&voice.stream.mime) {
@@ -93,25 +80,8 @@ impl Capabilities {
                         "needs a still poster. Review the first frame or choose another display.",
                     );
                 }
-                if video && !self.multi_video {
-                    return Err(
-                        "needs a newer player for multiple videos. Reload the screen or use first frames only.",
-                    );
-                }
-                video = true;
             } else if !self.audio {
                 return Err("cannot play this audio. Choose another sound destination.");
-            } else if !self.audio_groups && voice.track.group_id.is_some() {
-                return Err(
-                    "needs a newer player for audio groups. Reload the screen or choose another sound destination.",
-                );
-            } else if !self.audio_playlist
-                && voice.track.group_id.is_none()
-                && voice.playlist.is_some_and(|p| p.repeat)
-            {
-                return Err(
-                    "needs a newer player to repeat a playlist. Reload the screen or play the playlist once.",
-                );
             }
         }
         Ok(())
@@ -144,37 +114,35 @@ fn a_receiver_must_advertise_the_requested_avc_profile() {
 }
 
 #[test]
-fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
+fn overlapping_receiver_probes_keep_only_common_capabilities() {
     let baseline = r#"video/mp4; codecs="avc1.42C028""#;
     let main = r#"video/mp4; codecs="avc1.4D401F""#;
-    let legacy = json!({"audio": true, "video": true, "reducedMotion": false});
-    let caps: Capabilities = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(json!(caps), legacy);
+    let probe = json!({"audio": true, "video": true, "reducedMotion": false});
+    let caps: Capabilities = serde_json::from_value(probe.clone()).unwrap();
+    assert_eq!(json!(caps), probe);
     let new_probe = Capabilities {
         audio: true,
-        multi_video: true,
-        audio_playlist: true,
-        audio_groups: true,
         avc_main31: true,
         ..Default::default()
     };
     let common = caps.common(new_probe);
     assert!(common.audio);
-    assert!(!common.multi_video);
-    assert!(!common.audio_playlist);
-    assert!(!common.audio_groups);
-    assert_eq!(json!(new_probe)["audioGroups"], true);
-    assert_eq!(json!(new_probe)["audioPlaylist"], true);
-    assert_eq!(json!(new_probe)["multiVideo"], true);
+    assert_eq!(
+        json!(new_probe),
+        json!({"audio":true,"video":false,"avcMain31":true,"reducedMotion":false})
+    );
     assert!(!common.supports_video(baseline));
     assert!(!common.supports_video(main));
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Report {
     id: String,
     seq: u64,
     status: StatusCode,
+    #[serde(default)]
+    failed_links: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -286,6 +254,30 @@ impl HeldVideo {
 }
 
 impl Playback {
+    // A mixer change can overtake a failed fragment. The disposable voice
+    // ID still identifies the exact play until that voice is released.
+    pub(super) fn failed_visual_links(&self, receipt: Option<&Receipt>) -> Vec<visual::SoundLink> {
+        let Some(report) = receipt.and_then(|r| r.current.as_ref()) else {
+            return vec![];
+        };
+        if !(1..=MAX_EXTRA_VOICES).contains(&report.failed_links.len()) {
+            return vec![];
+        }
+        let Some(program) = self
+            .current
+            .as_ref()
+            .filter(|p| p.id == report.id && (1..=p.seq).contains(&report.seq))
+        else {
+            return vec![];
+        };
+        program
+            .voices
+            .iter()
+            .filter(|v| report.failed_links.contains(&v.id))
+            .filter_map(|v| v.visual_link)
+            .collect()
+    }
+
     pub(super) fn output_key(&self) -> (u64, Option<u64>, bool) {
         (
             self.generation,

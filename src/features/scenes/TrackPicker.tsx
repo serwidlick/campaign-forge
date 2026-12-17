@@ -179,7 +179,6 @@ function RecordingList({
 
 export function AvailableTracks({
   library,
-  playlist,
   groups,
   target,
   disabled,
@@ -189,7 +188,6 @@ export function AvailableTracks({
   media,
 }: {
   library: Library;
-  playlist: boolean;
   groups: AudioGroup[];
   // Clicks use the bottom group. An explicit drop chooses its own destination.
   target?: AudioGroup;
@@ -205,9 +203,7 @@ export function AvailableTracks({
   const recordings = useRecordings(library, false);
   const hint = target
     ? "Adds to " + target.name
-    : playlist
-      ? "Adds to the end of the playlist"
-      : "Adds a track that loops on Show";
+    : "Adds to a new Together group";
   // Volume changes update the draft continuously. Keep the list stable
   // while making each click act on the latest draft.
   const actions = useRef({ choose, media, target });

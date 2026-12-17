@@ -34,9 +34,32 @@ Everything saves as you go, so closing the app mid-fight loses nothing: reopen t
 
 If you press **Next turn** or **Back** several times quickly, the editor counts every click. A TV catching up can skip intermediate turns and their sound cues while the scene’s music and video keep playing.
 
+## Battle map
+
+An encounter can be played on a grid. Under **Battle map** in the encounter panel, pick one of your [Map](maps.md) elements. The map needs an image and a [grid](maps.md#grid); the list marks maps that have no grid yet, and **Open map** takes you there to set one.
+
+- Every combatant appears as a chip under the board. Drag a chip onto a square, or click it to place the token near the middle of the map.
+- Drag a token to move it. It snaps to the square you drop it on and cannot leave the image.
+- A token shows the combatant's portrait, or its initial. Characters have a blue ring, creatures and other pages a red one, one-offs a grey one. A gold ring marks whose turn it is; combatants tied on initiative share the turn. Tokens of combatants that are down are faded.
+- The cross on a placed chip takes that token off the map without removing the combatant.
+
+Positions save with the encounter, in each combatant's `pos` (column and row). Choosing a different map takes every token off the board, because squares on one map mean nothing on another.
+
+### Players on the board
+
+Share the encounter and seated players see the board above the turn order, live. The map itself does not need to be shared: players get its picture and grid through the encounter, and none of its pins, routes or territories.
+
+- A player can drag the token of their own character, the one whose sheet names them as owner, while the encounter is running and it is their turn. Characters tied on initiative with whoever's turn it is can move too.
+- Their table refuses anything else, and the token snaps back with the reason: not their token, not their turn, or a square off the map.
+- You can move any token at any time, including while the encounter is still planned.
+- Tokens of hidden combatants are never sent to players.
+- A map with fog of war cannot be a battle map for players yet; they see the turn order only.
+
+This works the same in the Campaign Forge app, on desktop or Android, and for players who joined from a web browser on a phone, tablet or computer. To put the board on a TV, see [Battle map on a TV](#battle-map-on-a-tv).
+
 ## What players see
 
-An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
+An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
 
 ## Turn order on a TV
 
@@ -51,4 +74,20 @@ Select the board in **Scenes** to **Start encounter**, move to the **Next turn**
 
 Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
 
-The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page.
+The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page. If an encounter save takes an existing board above 24 eligible names, the first 24 stay visible. There is no highlight for a turn outside the displayed list. Untick another name to bring the current one back into view.
+
+## Battle map on a TV
+
+The board can be a scene item, next to or instead of the turn order. Choose **New scene → Encounter** to build both layers from one encounter. Select **Both**, **Battle map** or **Turn order**, then choose **Prepare scene**.
+
+1. Give the encounter a [battle map](#battle-map) and place the tokens.
+2. Share the encounter **and its map** with **Everyone at the table**. A TV only ever shows pages shared with everyone, so the map needs sharing here even though seated players see the board without it. A map with fog of war cannot be shown.
+3. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.
+
+Use **Fit** to see the whole map or **Fill** to crop it. Choose **Interact** to pan and zoom. **Reset** restores the full view. To move tokens, return to Encounters. If a cell would be smaller than two pixels in the scene, choose **Enlarge board** or resize the frame before showing it.
+
+Place up to 64 eligible tokens on a battle map. If an encounter save puts more on the board, the save succeeds and affected displays clear. Reduce the number of placed tokens, then **Preview** and **Show** the scene again.
+
+The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Party characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. A token carries the first letter of its name only when that combatant is ticked **Show on screen**. The rest are plain discs. Portraits, pins, routes and territories stay off the board. Hidden combatants, and those linked to a page that is not shared with everyone, have no token.
+
+The picture is redrawn whenever a token is dropped, by you or by a player, and when the turn moves on. Nothing is sent while a token is being dragged. Choosing a different battle map, or editing the map or its grid, takes the board off the screen until you show the scene again.

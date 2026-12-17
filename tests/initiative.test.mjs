@@ -14,11 +14,12 @@ const encounter = {
   round: 1,
   combatants: ["A", "B", "C"].map((id) => ({ id, down: false })),
 };
-test("TV visibility needs an explicit choice or an existing non-empty screen name", () => {
+test("TV visibility always needs explicit consent, even with a screen name", () => {
   const rows = [
     { name: "New" },
     { screenName: "  " },
     { screenName: "Masked rider" },
+    { showOnScreen: true, screenName: "Approved alias" },
     { showOnScreen: false, screenName: "Hidden alias" },
     { showOnScreen: true, name: "Guard" },
     { showOnScreen: "true", screenName: "Invalid flag" },
@@ -26,6 +27,7 @@ test("TV visibility needs an explicit choice or an existing non-empty screen nam
   ].map((row, i) => ({ id: String(i), ...row }));
   const data = readEncounter({ combatants: rows });
   assert.deepEqual(data.combatants.map(shownOnScreen), [
+    false,
     false,
     false,
     true,

@@ -57,7 +57,7 @@ fn reference(entry: &TableEntry, mask: &Mask) -> String {
 }
 
 pub(crate) fn overlay(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> Extra {
-    let Ok(selection) = map::select(extra, Some(mask), scenes::MapAnnotations::All(true), |id| {
+    let Ok(selection) = map::select(extra, Some(mask), scenes::MapAnnotations::all(true), |id| {
         Ok::<_, std::convert::Infallible>(visible.contains(id))
     });
     let mut output = Extra::new();

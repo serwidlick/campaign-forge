@@ -1,6 +1,6 @@
 {
   "id": "50b1aa07-c10e-4a98-a2ab-9007299ecee1",
-  "version": 3,
+  "version": 13,
   "name": "Harbour",
   "revision": "original",
   "canvas": [16, 9],
@@ -14,12 +14,23 @@
       "rect": [0, 0, 1, 1],
       "fit": "contain",
       "transparent": false,
-      "annotations": false,
+      "annotations": { "pins": false, "routes": false, "territories": false },
       "hidden": true,
       "locked": false
     }
   ],
-  "audioMode": "together",
+  "audioGroups": [
+    {
+      "id": "0c9fae02-f45a-487e-a783-b7948cb9eedd",
+      "name": "Soundtrack",
+      "mode": "together",
+      "level": 1,
+      "repeat": false,
+      "shuffle": false,
+      "duckMusic": false,
+      "continueOnShow": false
+    }
+  ],
   "master": 1,
   "crossfadeMs": 0,
   "tracks": [
@@ -28,6 +39,8 @@
       "clipId": "30a0cc4b-c64a-45f2-becb-74f83c14457b",
       "cutId": "f13fb459-b506-482f-8a55-d5081435cf0b",
       "kind": "music",
+      "lowerDuringCues": true,
+      "groupId": "0c9fae02-f45a-487e-a783-b7948cb9eedd",
       "name": "Waves",
       "level": 0.5,
       "pan": 0,

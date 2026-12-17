@@ -21,7 +21,7 @@ export interface Combatant {
   /** Id of the element this combatant stands for; null for a one-off. */
   element: string | null;
   name: string;
-  /** Absent on legacy rows, where a non-empty screen name was the opt-in. */
+  /** Only explicit consent can put this combatant on a screen. */
   showOnScreen?: boolean;
   /** Optional TV alias. Never rename a combatant or its linked page. */
   screenName?: string;
@@ -39,14 +39,23 @@ export interface Combatant {
   notes: string;
   /** Out of the fight (dead, fled, unconscious): skipped in the order. */
   down: boolean;
+  /** Where its token stands on the battle map; absent while off the board. */
+  pos?: Cell;
+}
+
+/** A grid cell on the battle map: column, then row, from the top left. */
+export type Cell = [col: number, row: number];
+
+/** The map the fight is played on. Its grid decides where tokens can stand. */
+export interface Battle {
+  /** Id of a map element. */
+  map: string;
 }
 
 export function shownOnScreen(c: Combatant): boolean {
   if (c.screenName !== undefined && typeof c.screenName !== "string")
     return false;
-  return c.showOnScreen === undefined
-    ? !!c.screenName?.trim()
-    : c.showOnScreen === true;
+  return c.showOnScreen === true;
 }
 
 export interface EncounterData {
@@ -56,6 +65,7 @@ export interface EncounterData {
   /** Index into `combatants` of whose turn it is. */
   turn: number;
   combatants: Combatant[];
+  battle: Battle | null;
 }
 
 function asString(v: unknown): string | null {
@@ -70,11 +80,21 @@ function asInt(v: unknown): number | null {
   return null;
 }
 
+function asCell(v: unknown): Cell | undefined {
+  if (!Array.isArray(v) || v.length !== 2) return undefined;
+  const [col, row] = v as unknown[];
+  return Number.isSafeInteger(col) && Number.isSafeInteger(row)
+    ? [col as number, row as number]
+    : undefined;
+}
+
 function asCombatant(v: unknown): Combatant | null {
   if (!v || typeof v !== "object") return null;
-  const o = v as Record<string, unknown>;
+  const { pos, ...o } = v as Record<string, unknown>;
+  const cell = asCell(pos);
   return {
     ...o,
+    ...(cell ? { pos: cell } : {}),
     id: asString(o.id) ?? newCombatantId(),
     element: asString(o.element),
     name: typeof o.name === "string" ? o.name : "",
@@ -99,6 +119,10 @@ export function readEncounter(e: Record<string, unknown>): EncounterData {
     e.status === "running" || e.status === "done" ? e.status : "planned";
   const round = Math.max(0, asInt(e.round) ?? 0);
   const turn = asInt(e.turn) ?? 0;
+  const map =
+    e.battle && typeof e.battle === "object"
+      ? asString((e.battle as Record<string, unknown>).map)
+      : null;
   return {
     status,
     round: status === "planned" ? 0 : Math.max(1, round),
@@ -107,6 +131,7 @@ export function readEncounter(e: Record<string, unknown>): EncounterData {
         ? 0
         : Math.min(Math.max(0, turn), combatants.length - 1),
     combatants,
+    battle: map ? { map } : null,
   };
 }
 
@@ -267,6 +292,54 @@ export function patchCombatant(
       c.id === id ? { ...c, ...patch } : c,
     ),
   };
+}
+
+/** Puts a token on a cell, or takes it off the board with `null`. */
+export function placeToken(
+  data: EncounterData,
+  id: string,
+  cell: Cell | null,
+): EncounterData {
+  return {
+    ...data,
+    combatants: data.combatants.map((c) => {
+      if (c.id !== id) return c;
+      const { pos: _, ...rest } = c;
+      return cell ? { ...rest, pos: cell } : rest;
+    }),
+  };
+}
+
+/**
+ * Plays the fight on `map`, or on no map with `null`. Cells only mean
+ * something on the map they were chosen on, so a change clears the board.
+ */
+export function setBattleMap(
+  data: EncounterData,
+  map: string | null,
+): EncounterData {
+  if ((data.battle?.map ?? null) === map) return data;
+  return {
+    ...data,
+    battle: map ? { map } : null,
+    combatants: data.combatants.map(({ pos: _, ...rest }) => rest),
+  };
+}
+
+/**
+ * Everyone who acts now. Combatants with the same initiative as the one whose
+ * turn it is share that turn, so they may all move.
+ */
+export function actingNow(data: EncounterData): Set<string> {
+  const acting = new Set<string>();
+  if (data.status !== "running") return acting;
+  const current = data.combatants[data.turn];
+  if (!current) return acting;
+  acting.add(current.id);
+  if (current.initiative === null) return acting;
+  for (const c of data.combatants)
+    if (!c.down && c.initiative === current.initiative) acting.add(c.id);
+  return acting;
 }
 
 /** Moves the combatant at `from` so it sits at `to`; the turn follows it. */

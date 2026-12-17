@@ -11,17 +11,15 @@ mod playlist;
 mod visuals;
 
 fn save_mix(state: &AppState, id: &str, cut: &str) -> Value {
+    let group = Uuid::new_v4().to_string();
     let scene = json!({
-        "id":"","name":"Inn","version":3,"canvas":[16,9],"order":1,"notes":"GM notes",
-        "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain"}],
-        "tracks":[{"id":Uuid::new_v4().to_string(),"clipId":id,"cutId":cut,"name":"GM cue","kind":"music",
+        "id":"","name":"Inn","version":13,"canvas":[16,9],"order":1,"notes":"GM notes",
+        "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}],
+        "audioGroups":[{"id":group,"name":"Music","mode":"together"}],
+        "tracks":[{"id":Uuid::new_v4().to_string(),"groupId":group,"clipId":id,"cutId":cut,"name":"GM cue","kind":"music","lowerDuringCues":true,
             "level":0.7,"pan":0.0,"muted":false,"manual":false,"loop":true,"fadeInMs":0,"fadeOutMs":0,"delayMs":0}]
     });
-    scenes::command(
-        state,
-        json!({"action":"save","sceneVersion":3,"mapAnnotationsV1":true,"scene":scene}),
-    )
-    .unwrap()
+    scenes::command(state, json!({"action":"save","scene":scene})).unwrap()
 }
 
 async fn poll(table: &Table, token: &str, current: Value, pending: Value) -> Value {
@@ -57,7 +55,8 @@ async fn connect(table: &Table, target: u8) -> String {
 }
 
 async fn review(table: &Table, scene: &Value, target: u8, audio: u8) -> Value {
-    let mut input = json!({"action":"preview","sceneVersion":3,"mapAnnotationsV1":true,"scene":scene,"target":target,"routing":{"audioTarget":audio}});
+    let mut input =
+        json!({"action":"preview","scene":scene,"target":target,"routing":{"audioTarget":audio}});
     let preview = command(&table.served, input.clone()).await.unwrap();
     input["action"] = json!("show");
     input["epoch"] = preview["epoch"].clone();
@@ -88,16 +87,23 @@ async fn begin(table: &Table, token: &str, scene: &Value, target: u8) -> Value {
 fn video_track(clip: &(String, String, String), x: f64, rate: f64) -> Value {
     json!({
         "id":Uuid::new_v4().to_string(),"clipId":clip.0,"cutId":clip.1,
-        "kind":"video","name":"Private cue","level":0.5,"pan":0,"muted":false,
+        "kind":"video","name":"Private cue","lowerDuringCues":false,"level":0.5,"pan":0,"muted":false,
         "manual":false,"loop":true,"fadeInMs":0,"fadeOutMs":0,"delayMs":0,
         "video":{"rect":[x,0,0.5,1],"fit":"cover","hidden":false,"locked":false,
             "rate":rate,"posterMs":0,"end":"hold","audio":true}
     })
 }
 
-async fn poll_multi_video(table: &Table, tv: &str, current: Value, pending: Value) -> Value {
+async fn poll_capabilities(
+    table: &Table,
+    tv: &str,
+    audio: bool,
+    video: bool,
+    current: Value,
+    pending: Value,
+) -> Value {
     let input = json!({"pages":1,"dimensions":[1280,720],
-        "playback":{"audio":true,"video":true,"multiVideo":true,"current":current,"pending":pending}});
+        "playback":{"audio":audio,"video":video,"current":current, "pending":pending}});
     read(request(&table.http, &table.origin, "poll", tv, input).await).await
 }
 
@@ -108,13 +114,13 @@ async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
     let state = table.app.state::<AppState>();
     let track = video_track(&clips::test_video_clip(&state, [255, 0, 0]), 0., 1.);
     let scene = json!({
-        "name":"Vista","version":3,"canvas":[16,9],"order":1,
-        "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain"}],
+        "name":"Vista","version":13,"canvas":[16,9],"order":1,
+        "items":[{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Open","rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}],
         "tracks":[track]
     });
     let tv = connect(&table, 1).await;
     for still in [true, false] {
-        let mut input = json!({"action":"preview","sceneVersion":3,"scene":scene,
+        let mut input = json!({"action":"preview","scene":scene,
             "target":1,"routing":{"poster":still}});
         let preview = command(host, input.clone()).await.unwrap();
         input["action"] = json!("show");
@@ -133,18 +139,24 @@ async fn now_playing_keeps_the_video_poster_separate_from_interactive_layers() {
         poll_after_paint(&table, &tv, current, Value::Null, sent["revision"].clone()).await;
         let snapshot = command(
             host,
-            json!({"action":"readLive","sceneVersion":3,"target":1,"includeFrame":true}),
+            json!({"action":"readLive","target":1,"includeFrame":true}),
         )
         .await
         .unwrap();
-        let frame = &snapshot["liveFrame"];
-        assert_eq!(frame["data"], preview["preview"]["data"]);
-        if still {
-            assert!(frame.get("poster").is_none());
-        } else {
-            let png = BASE64_STANDARD
-                .decode(frame["poster"].as_str().unwrap())
-                .unwrap();
+        assert!(snapshot.get("liveFrame").is_none());
+        let read = |asset: Value| {
+            let mut input = json!({"playbackRevision":2,"epoch":snapshot["epoch"],"target":1,
+                "pairingRevision":snapshot["pairingRevision"],"revision":sent["revision"]});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(asset.as_object().unwrap().clone());
+            screen::read_asset(host.app.clone(), host.screen.clone(), None, input)
+        };
+        let png = read(json!({"frame":sent["frame"]})).await.unwrap();
+        assert_eq!(BASE64_STANDARD.encode(&png), preview["preview"]["data"]);
+        if !still {
+            let png = read(json!({"poster":true})).await.unwrap();
             let background = image::load_from_memory(&png).unwrap().to_rgb8();
             // The opaque text layer covers the red video on the TV but
             // must not appear twice on the GM's interactive canvas.
@@ -162,15 +174,14 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
     let state = table.app.state::<AppState>();
     let track = video_track(&clips::test_video_clip(&state, [52, 26, 243]), 0., 1.);
     let scene = json!({
-        "name":"Vista","version":3,"canvas":[16,9],"order":1,
+        "name":"Vista","version":13,"canvas":[16,9],"order":1,
         "items":[], "tracks":[track]
     });
     let tv = connect(&table, 1).await;
     let status = command(host, review(&table, &scene, 1, 1).await)
         .await
         .unwrap();
-    let address =
-        json!({"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]});
+    let address = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]});
     let observe = |input: Value| {
         screen::watch_screen(
             host.app.clone(),
@@ -234,16 +245,21 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
     // program. An in-flight visual fragment remains valid across redraws.
     let painted = |ack| poll_after_paint(&table, &tv, report(program, "playing"), Value::Null, ack);
     painted(frame["revision"].clone()).await;
-    let live = command(host, json!({"action":"editLive","sceneVersion":3}))
-        .await
-        .unwrap();
+    let live = command(host, json!({"action":"editLive"})).await.unwrap();
     // The initial observation validates video approval. Cursor-only
     // snapshots do not rescan the prepared files, even with a real deck.
+    let grant = command(
+        host,
+        json!({"action":"beginTool","tool":"pointer","sceneVersion":3}),
+    )
+    .await
+    .unwrap();
     let confirmed = observe(address.clone()).await.unwrap();
     let scans = clips::Checks::stream_checks(&state);
     command(
         host,
-        json!({"action":"pointer","sceneVersion":3,"proof":live["liveProof"],"point":[0.25,0.75]}),
+        json!({"action":"pointer","proof":grant["toolProof"],"point":[0.25,0.75],
+        "sample":{"op":"send","seq":1,"id":format!("{:032x}",1)}}),
     )
     .await
     .unwrap();
@@ -263,10 +279,10 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
         .unwrap();
     assert!(clips::Checks::stream_checks(&state) > fresh);
     let mut draft = live["live"].clone();
-    draft["items"] = json!([{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Hello","rect":[0,0,1,1],"fit":"contain"}]);
+    draft["items"] = json!([{"id":Uuid::new_v4().to_string(),"kind":"text","text":"Hello","rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}]);
     let move_picture = command(
         host,
-        json!({"action":"updateLive","sceneVersion":3,"scene":draft,"proof":live["liveProof"]}),
+        json!({"action":"updateLive","scene":draft,"proof":live["liveProof"]}),
     );
     let receipt = async {
         loop {
@@ -309,26 +325,21 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     let left_id = left["id"].as_str().unwrap();
     let right_id = right["id"].as_str().unwrap();
     let scene = json!({
-        "name":"Two films","version":3,"canvas":[16,9],"order":1,"items":[],
+        "name":"Two films","version":13,"canvas":[16,9],"order":1,"items":[],
         "tracks":[left, right]
     });
     let tv = connect(&table, 1).await;
-    let mut input = json!({"action":"preview","sceneVersion":3,"scene":scene,"target":1});
+    let mut input = json!({"action":"preview","scene":scene,"target":1});
+    poll_capabilities(&table, &tv, true, false, Value::Null, Value::Null).await;
     assert!(
         command(host, input.clone())
             .await
             .unwrap_err()
-            .contains("Update the GM app")
-    );
-    input["multiVideo"] = json!(true);
-    assert!(
-        command(host, input.clone())
-            .await
-            .unwrap_err()
-            .contains("multiple videos")
+            .contains("still poster")
     );
     input["routing"] = json!({"poster":true});
     assert!(command(host, input.clone()).await.is_ok());
+    poll(&table, &tv, Value::Null, Value::Null).await;
     input["scene"]["tracks"][0]["video"]["hidden"] = json!(true);
     input["routing"] = json!({});
     assert!(command(host, input.clone()).await.is_ok());
@@ -342,7 +353,7 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
         .unwrap()
         .insert(0, hidden);
 
-    let capable = |current, pending| poll_multi_video(&table, &tv, current, pending);
+    let capable = |current, pending| poll(&table, &tv, current, pending);
     capable(Value::Null, Value::Null).await;
     let preview = command(host, input.clone()).await.unwrap();
     input["action"] = json!("show");
@@ -395,14 +406,14 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert_eq!(mix["tracks"][0]["hasAudio"], false);
     assert_eq!(mix["tracks"][1]["hasAudio"], true);
     assert_eq!(mix["tracks"][1]["level"], 0.25);
-    assert_eq!(mix["videoPreview"]["startMs"], current["startMs"]);
-    assert_eq!(mix["videoPreview"]["positionMs"], current["positionMs"]);
+    assert!(mix.get("videoPreview").is_none());
     for (i, revision) in [&first.2, &second.2].into_iter().enumerate() {
-        let timing = &mix["tracks"][i]["videoTiming"];
-        assert_eq!(timing["revision"], revision.as_str());
-        assert_eq!(timing["triggerMs"], Value::Null);
-        assert_eq!(timing["offsetMs"], current["tracks"][i]["offsetMs"]);
-        assert_eq!(timing["lastSampleMs"], current["tracks"][i]["lastSampleMs"]);
+        assert!(mix["tracks"][i].get("videoTiming").is_none());
+        let track = &current["tracks"][i];
+        assert_eq!(track["triggerMs"], Value::Null);
+        assert_eq!(track["offsetMs"], 0);
+        let last = track["lastSampleMs"].as_u64().unwrap();
+        assert!(last < track["mediaEndMs"].as_u64().unwrap());
         assert!(!active.to_string().contains(revision.as_str()));
     }
     assert!(current.get("videoPreview").is_none());
@@ -416,23 +427,30 @@ async fn multiple_videos_need_a_capable_receiver_and_route_their_soundtracks_ind
     assert_eq!(current["tracks"][2]["muted"], false);
     assert_eq!(current["tracks"][2]["level"], 0.25);
 
-    // A receiver reopened with a legacy page may not fetch even the first
-    // channel of a program it can no longer paint as approved.
-    let legacy = poll(&table, &tv, report(current, "playing"), Value::Null).await;
-    assert!(legacy["playback"]["current"].is_null());
+    // A receiver that loses its decoder may no longer fetch this program.
+    let interrupted = poll_capabilities(
+        &table,
+        &tv,
+        true,
+        false,
+        report(current, "playing"),
+        Value::Null,
+    )
+    .await;
+    assert!(interrupted["playback"]["current"].is_null());
     assert!(!fetch(&table, &tv, current, 1).await.status().is_success());
     table.close().await;
 }
 
 #[tokio::test]
-async fn gm_video_preview_follows_a_manual_trigger_and_seek_without_a_speaker() {
+async fn gm_monitor_follows_a_manual_video_trigger_and_seek_without_a_speaker() {
     let table = plain_table().await;
     let state = table.app.state::<AppState>();
     let mut track = video_track(&clips::test_video_clip(&state, [45, 56, 67]), 0., 1.);
     track["manual"] = json!(true);
     track["video"]["audio"] = json!(false);
     let scene = json!({
-        "name":"Reveal","version":3,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
+        "name":"Reveal","version":13,"canvas":[16,9],"order":1,"items":[],"tracks":[track]
     });
     let tv = connect(&table, 1).await;
     let mut current = begin(&table, &tv, &scene, 1).await;
@@ -444,12 +462,27 @@ async fn gm_video_preview_follows_a_manual_trigger_and_seek_without_a_speaker() 
         let mix = &result["playback"];
         let frame = poll(&table, &tv, report(&current, "playing"), Value::Null).await;
         current = frame["playback"]["current"].clone();
-        assert_eq!(mix["videoPreview"]["startMs"], current["startMs"]);
-        assert_eq!(mix["videoPreview"]["positionMs"], current["positionMs"]);
+        let address = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"epoch":result["epoch"],"target":1,"pairingRevision":result["pairingRevision"]});
+        let watched = screen::watch_screen(
+            table.served.app.clone(),
+            table.served.screen.clone(),
+            None,
+            serde_json::from_value(address).unwrap(),
+        )
+        .await
+        .unwrap();
+        let monitor = &watched["output"]["playback"]["current"];
+        assert_eq!(monitor["startMs"], current["startMs"]);
+        assert_eq!(monitor["positionMs"], current["positionMs"]);
+        assert_eq!(monitor["paused"], current["paused"]);
         assert_eq!(mix["paused"], current["paused"]);
-        let trigger = &mix["tracks"][0]["videoTiming"]["triggerMs"];
+        let trigger = &monitor["tracks"][0]["triggerMs"];
         assert_eq!(trigger, &current["tracks"][0]["triggerMs"]);
         assert_eq!(trigger.is_u64(), op != "seek");
+        for key in ["lastSampleMs", "mediaEndMs", "offsetMs"] {
+            assert!(monitor["tracks"][0][key].is_u64());
+            assert_eq!(monitor["tracks"][0][key], current["tracks"][0][key]);
+        }
     }
     table.close().await;
 }
@@ -461,6 +494,7 @@ async fn overlapping_effects_cannot_overflow_a_full_video_deck() {
     let state = table.app.state::<AppState>();
     let clip = clips::test_video_clip(&state, [255, 0, 0]);
     let mut scene = save_mix(&state, &clip.0, &clip.1);
+    scene["audioGroups"][0]["mode"] = json!("cues");
     let tracks = scene["tracks"].as_array_mut().unwrap();
     let effect = tracks[0]["id"].clone();
     tracks[0]["kind"] = json!("effect");
@@ -471,10 +505,9 @@ async fn overlapping_effects_cannot_overflow_a_full_video_deck() {
     tracks.extend((0..15).map(|_| video_track(&clip, 0., 1.)));
 
     let tv = connect(&table, 1).await;
-    let poll = |current, pending| poll_multi_video(&table, &tv, current, pending);
+    let poll = |current, pending| poll(&table, &tv, current, pending);
     poll(Value::Null, Value::Null).await;
-    let mut input =
-        json!({"action":"preview","sceneVersion":3,"multiVideo":true,"scene":scene,"target":1});
+    let mut input = json!({"action":"preview","scene":scene,"target":1});
     let preview = command(host, input.clone()).await.unwrap();
     input["action"] = json!("show");
     input["proof"] = preview["preview"]["proof"].clone();
@@ -572,6 +605,7 @@ async fn eight_screens_wait_for_the_slowest_then_share_a_start_and_stop_without_
         json!({
             "action":"playback","target":0,
             "playback":{"op":"level","id":active["id"],"seq":active["seq"],
+                        "sequences":(1..=8).map(|i| (i.to_string(),active["seq"].clone())).collect::<serde_json::Map<_,_>>(),
                         "trackId":active["tracks"][0]["id"],"value":0.5}
         }),
     )
@@ -939,7 +973,12 @@ async fn a_second_gm_must_take_over_the_mix_and_cannot_restore_a_revoked_present
     );
     let remote = |input: Value| {
         let who = authed(host, &headers).ok().unwrap();
-        screen::remote(host.clone(), &headers, who, json!({"input":input}))
+        screen::remote(
+            host.clone(),
+            &headers,
+            who,
+            json!({"input":playback_input(input)}),
+        )
     };
     let mut request = review(&table, &scene, 1, 1).await;
     request["action"] = json!("preview");
@@ -962,6 +1001,7 @@ async fn a_second_gm_must_take_over_the_mix_and_cannot_restore_a_revoked_present
     let updated = command(host, ctl.clone()).await.unwrap();
     ctl["revision"] = updated["revision"].clone();
     ctl["epoch"] = updated["epoch"].clone();
+    ctl["presentationId"] = updated["presentationId"].clone();
     ctl["playback"]["seq"] = updated["playback"]["seq"].clone();
     ctl["playback"]["op"] = json!("pause");
     assert!(remote(ctl.clone()).await.is_err());
@@ -989,12 +1029,9 @@ async fn prepared_audio_over_the_lan_matches_the_reviewed_bytes() {
     let file = clips::import(&state, &campaign, &source, None, |_| Ok(())).unwrap();
     let id = file["id"].as_str().unwrap();
     let listed = || {
-        scenes::command(
-            &state,
-            json!({"action":"list","sceneVersion":3,"mapAnnotationsV1":true}),
-        )
-        .unwrap()["clips"][0]
-            .clone()
+        scenes::command(&state, json!({"action":"list","mapAnnotationsV1":true})).unwrap()["clips"]
+            [0]
+        .clone()
     };
     clips::prepare(
         &state,

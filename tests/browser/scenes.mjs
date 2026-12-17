@@ -9,11 +9,13 @@ import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkEditorLayout } from "./scene-layout.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
+import { checkSceneValidation } from "./scene-checks.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEffectLibrary } from "./effect-library.mjs";
+import { checkCueGroups } from "./cue-groups.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const { browser, page, button, canvas, open, box, modules, errors } =
@@ -202,12 +204,27 @@ try {
   console.log(
     "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
   );
+  // Wide system fonts can wrap the private status on desktop. Exercise
+  // that geometry even when the local font fits on one line.
+  await open(1280, "liveMap&details&count=1", 770);
+  const privateLabel = page.locator('header [title="Editing privately"]');
+  await privateLabel.evaluate((node) => (node.style.maxWidth = "min-content"));
+  const wrapped = await box(canvas);
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  assert.deepEqual(
+    await box(canvas),
+    wrapped,
+    "A wrapped status moved the map",
+  );
+  await button("Stop live").click();
   await checkEditorLayout({ page, open, button, canvas });
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneQueue({ page, open, button, canvas });
   await checkSceneFog({ page, open, button, canvas });
   await checkSceneInspector({ page, open, button, canvas });
   await checkSceneItems({ page, open, button, canvas });
+  await checkSceneValidation({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
@@ -410,7 +427,8 @@ try {
   await page.waitForFunction(() =>
     window.actions.some(
       (c) =>
-        c.action === "updateLive" && c.scene.items[0].annotations === false,
+        c.action === "updateLive" &&
+        Object.values(c.scene.items[0].annotations).every((v) => !v),
     ),
   );
   // Hold both checks so a second click must include the pending first click.
@@ -454,13 +472,13 @@ try {
     [both],
   );
   console.log("Overlapping map checks publish only the final live selection");
-  await open(1400, "template&legacyMap");
+  await open(1400, "template");
   await page.getByText("Campaign sources", { exact: true }).click();
   await button("The coast").dragTo(button("Choose map", canvas));
   await button("The coast", canvas).waitFor();
-  await unfold(page, "Map details");
-  await page.getByLabel("Shared pins, routes and territories").waitFor();
-  assert.equal(await details.count(), 0);
+  await unfold(page, "Shared map details");
+  await details.waitFor();
+  assert.ok(await pins.isChecked());
   assert.equal(await canvas.getByRole("button").count(), 2);
   await button("Undo").click();
   await button("Choose map", canvas).waitFor();
@@ -516,7 +534,7 @@ try {
   const approved = await page.evaluate(
     () => window.actions.find((c) => c.action === "show").scene,
   );
-  assert.equal(approved.version, 2);
+  assert.equal(approved.version, 13);
   assert.deepEqual(approved.items[0].style, {
     border: "gold",
     align: "left",
@@ -794,6 +812,7 @@ try {
   );
   await checkSceneVisuals({ page, open, button, canvas });
   await checkEffectLibrary({ page, open, button });
+  await checkCueGroups({ page, open, button });
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);

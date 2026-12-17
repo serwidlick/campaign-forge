@@ -146,7 +146,10 @@ export function PictureControls({
         )}
         <div className="flex items-center justify-between gap-1">
           <span className="text-[11px] text-ink-300">
-            {picture && (cropped ? "Drag to focus" : "Zoom in to focus")}
+            {picture &&
+              (cropped
+                ? "Drag here or use Interact on the canvas"
+                : "Zoom in to focus")}
           </span>
           <button
             className={choice}

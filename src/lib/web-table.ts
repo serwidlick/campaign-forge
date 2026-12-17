@@ -11,6 +11,7 @@
 import nacl from "tweetnacl";
 
 import { LIVE_PROTOCOL, tableSocket } from "./table-live.js";
+import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type {
   Element,
   NoteInput,
@@ -159,6 +160,8 @@ const UPGRADE_HOST =
 
 function requireLiveHost(info: TableInfo) {
   if (info.liveProtocol !== LIVE_PROTOCOL) throw UPGRADE_HOST;
+  if (info.playbackRevision !== playbackRevision)
+    throw "Update the host and reload this page to join as a GM.";
 }
 
 export const web = {
@@ -197,6 +200,7 @@ export const web = {
         name,
         device,
         gmOnly: true,
+        playbackRevision,
         mapFogV1: true,
         liveProtocol: LIVE_PROTOCOL,
       }),
@@ -220,7 +224,11 @@ export const web = {
     const seat = current;
     if (!seat) return null;
     // A seat from before this page became GM-only is no seat here.
-    if (!seat.session.gm || seat.session.info.liveProtocol !== LIVE_PROTOCOL) {
+    if (
+      !seat.session.gm ||
+      seat.session.info.liveProtocol !== LIVE_PROTOCOL ||
+      seat.session.info.playbackRevision !== playbackRevision
+    ) {
       current = null;
       remember(null);
       return null;
@@ -256,6 +264,17 @@ export const web = {
 
   async fetchAsset(path: string): Promise<ArrayBuffer> {
     return (await request(`/api/assets/${path}`)).arrayBuffer();
+  },
+
+  async moveToken(
+    encounter: string,
+    combatant: string,
+    cell: [number, number],
+  ): Promise<void> {
+    await request(
+      `/api/encounters/${encodeURIComponent(encounter)}/tokens/${encodeURIComponent(combatant)}`,
+      { ...postJson({ cell }), method: "PUT" },
+    );
   },
 
   updateSheet(
@@ -328,11 +347,14 @@ export const web = {
   },
 
   async gmScreenAsset(
-    input: unknown,
+    input: object,
     signal: AbortSignal,
   ): Promise<ArrayBuffer> {
     return (
-      await request("/api/gm/screen-asset", { ...postJson(input), signal })
+      await request(`/api/gm/v${playbackRevision}/screen-asset`, {
+        ...postJson({ ...input, playbackRevision }),
+        signal,
+      })
     ).arrayBuffer();
   },
 

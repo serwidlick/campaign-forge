@@ -17,13 +17,7 @@ import type { Clip, Cut, Library, Scene } from "./model";
 import { useMediaReferences, usedIn } from "./library/use-media-references";
 import { copyState } from "./media-list";
 import { StateMark } from "./MediaList";
-import {
-  audioTrackCount,
-  canUseCut,
-  clock,
-  cutLabel,
-  type TakeAction,
-} from "./media-model";
+import { canUseCut, clock, cutLabel, type TakeAction } from "./media-model";
 import {
   confirmPreparation,
   measurePreview,
@@ -59,7 +53,7 @@ export function ClipPreparation({
   run,
   picker,
 }: Props) {
-  const audio = audioTrackCount(clip);
+  const audio = clip.audioTracks;
   const previous = useMediaWork((s) =>
     s.campaignId === campaignId &&
     s.preparation?.id === clip.id &&

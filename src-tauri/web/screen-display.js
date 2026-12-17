@@ -62,13 +62,11 @@ export function createDisplayMarks(
   // A poll can cover several clicks. Keep existing nodes and their original
   // deadlines, so a new click never restarts a ring or revives an expired one.
   function receivePings(sample, previous, elapsed) {
-    const batch = sample.pings ?? [sample];
+    const batch = sample.pings;
     if (!Array.isArray(batch) || batch.length > pingLimit) return false;
-    if (sample.pings) {
-      const current = new Set(batch.map(pingKey));
-      for (const seq of activePings.keys()) {
-        if (!current.has(seq)) removePing(seq);
-      }
+    const current = new Set(batch.map(pingKey));
+    for (const seq of activePings.keys()) {
+      if (!current.has(seq)) removePing(seq);
     }
     for (const ping of batch) {
       if (
@@ -82,9 +80,6 @@ export function createDisplayMarks(
         continue;
       const remaining = Math.min(markLifetime, ping.remainingMs) - elapsed;
       if (remaining <= 0) continue;
-      // Older hosts send one ping at a time, without the bounded snapshot.
-      if (activePings.size === pingLimit)
-        removePing(activePings.keys().next().value);
       const node = document.createElement("span");
       Object.assign(node.style, {
         color: toolColor(ping.color),
@@ -164,14 +159,17 @@ export function createDisplayMarks(
   function receivePointer(sample, started) {
     if (!sample || !Number.isSafeInteger(sample.seq) || sample.seq < 0)
       return hidePointer();
-    const { seq, point } = sample;
-    const lifetime = sample.remainingMs ?? (sample.mark ? NaN : markLifetime);
+    const { seq } = sample;
+    const latest =
+      sample.mark?.kind === "ping" ? sample.pings?.at?.(-1) : sample;
+    const point = latest?.point;
+    const lifetime = latest?.remainingMs ?? (sample.mark ? NaN : markLifetime);
     const now = performance.now();
     const elapsed = now - started;
     let remaining = Math.min(markLifetime, lifetime) - elapsed;
     if (
-      (seq === pointerSeq && sample.sampleId === previousId) ||
-      (sample.sampleId && previousId === sample.sampleId)
+      (seq === pointerSeq && latest?.sampleId === previousId) ||
+      (latest?.sampleId && previousId === latest?.sampleId)
     ) {
       pointerSeq = seq;
       if (mark?.kind !== "timer") return placePointer();
@@ -180,7 +178,7 @@ export function createDisplayMarks(
       if (sample.mark?.kind !== "timer") return hidePointer();
       remaining = Math.min(remaining, pointerUntil - now);
     }
-    previousId = sample.sampleId;
+    previousId = latest?.sampleId;
     const previous = pointerSeq;
     pointerSeq = seq;
     if (
@@ -239,7 +237,7 @@ export function createDisplayMarks(
   };
 }
 
-export function createDisplay(window, post, allowed, observer, artwork) {
+export function createDisplay(window, post, allowed, observer, readImage) {
   const { document, performance, Image, URL } = window;
   const byId = (id) => document.getElementById(id);
   const display = byId("display");
@@ -251,8 +249,8 @@ export function createDisplay(window, post, allowed, observer, artwork) {
     window,
     visual,
     () => !picture.hidden && allowed(),
-    !!observer,
-    artwork,
+    observer,
+    readImage,
   );
   let visibleUrl, pendingUrl, backdropUrl;
 

@@ -35,7 +35,7 @@ impl Voice {
             t.id.clone()
         };
         // Choose once before routing, never per receiver or manifest poll.
-        // effective_track turns off looping outside a Together group.
+        // effective_track keeps loop gaps only for Together playback.
         let gap_seed = (t.group_id.is_some()
             && t.r#loop
             && t.loop_gap_ms.is_some()
@@ -70,19 +70,18 @@ impl Voice {
             &t.kind
         };
         let group = program.group(self);
-        let group_level = group
-            .map(|g| g.level)
-            .or_else(|| program.groups.get(&t.kind).copied())
-            .unwrap_or(1.);
-        let lower = program.duck && t.lowers_during_cues();
+        let group_level = group.map_or(1., |g| g.level);
+        let lower = program.duck && t.lower_during_cues;
         let level = t.level * group_level * if lower { 0.22 } else { 1. };
+        let (last, end) = self.stream.sample_bounds_ms;
         let mut wire = json!({
             "id":self.id,"kind":channel,"mime":self.stream.mime,"durationMs":self.stream.duration_ms,
+            "lastSampleMs":last,"mediaEndMs":end,
             "level":level,"pan":t.pan,"muted":t.muted || (solo&&!self.solo),
             "loop":t.r#loop,"manual":t.manual,
             "fadeInMs":t.fade_in_ms,"fadeOutMs":t.fade_out_ms,"delayMs":t.delay_ms,
             "loopStartMs":t.loop_start_ms,"loopEndMs":t.loop_end_ms,"offsetMs":self.offset,"triggerMs":self.trigger,
-            "rate":t.video.as_ref().map_or(1.,|v|v.rate),"lowerDuringCues":t.lowers_during_cues(),
+            "rate":t.video.as_ref().map_or(1.,|v|v.rate),"lowerDuringCues":t.lower_during_cues,
         });
         if let Some(link) = self.visual_link {
             // A held layer has no deadline. Omit both fields for normal audio.
@@ -95,7 +94,7 @@ impl Voice {
             if playlist.repeat {
                 wire["playlistMs"] = json!(playlist.duration_ms);
             }
-            let floor = group.map_or(program.playlist_seek_ms, |g| g.clock.seek_floor_ms);
+            let floor = group.map_or(0, |g| g.clock.seek_floor_ms);
             if floor > 0 {
                 wire["playlistSeekMs"] = json!(floor);
             }
@@ -110,10 +109,6 @@ impl Voice {
             if group.duck_music && !program.duck {
                 wire["duckMusic"] = json!(true);
             }
-        }
-        if let Some((last, end)) = self.stream.sample_bounds_ms {
-            wire["lastSampleMs"] = json!(last);
-            wire["mediaEndMs"] = json!(end);
         }
         if include_index {
             wire["times"] = json!(self.stream.times);
@@ -137,12 +132,10 @@ pub(super) struct Program {
     pub scene: Arc<Picture>,
     pub start: u64,
     pub position: u64,
-    pub playlist_seek_ms: u64,
     pub paused: bool,
     pub stopped: bool,
     pub interrupted: bool,
     pub master: f64,
-    pub groups: BTreeMap<String, f64>,
     pub audio_groups: BTreeMap<String, groups::LiveGroup>,
     pub duck: bool,
     pub status: StatusCode,
@@ -161,12 +154,10 @@ impl Program {
             voices,
             start: 0,
             position: 0,
-            playlist_seek_ms: 0,
             paused: false,
             stopped: false,
             interrupted: false,
             master: scene.scene.master.unwrap_or(1.),
-            groups: BTreeMap::new(),
             duck: false,
             status: StatusCode::Buffering,
             scene,
@@ -258,7 +249,7 @@ impl Program {
                     "id": t.id, "clipId": t.clip_id, "cutId": t.cut_id,
                     "name": t.name, "kind": t.kind, "level": t.level, "muted": t.muted,
                     "hasAudio": audio.is_some(), "solo": audio.is_some_and(|a| a.solo),
-                    "pan": t.pan, "manual": t.manual, "lowerDuringCues": t.lowers_during_cues(),
+                    "pan": t.pan, "manual": t.manual, "lowerDuringCues": t.lower_during_cues,
                     "durationMs": v.stream.duration_ms,
                     "fadeInMs": t.fade_in_ms, "fadeOutMs": t.fade_out_ms
                 });
@@ -268,36 +259,23 @@ impl Program {
                 if let Some(id) = &t.group_id {
                     track["groupId"] = json!(id);
                     if t.manual {
-                        // Overlap creates extra voices. One stop button covers
-                        // all of them, including a delayed or paused cue.
+                        // Only standalone triggers belong to Audio Stop. A
+                        // repeating cue remains active until its trigger clears.
                         track["cueActive"] = json!(self.voices.iter().any(|other| {
                             other.track.id == t.id
+                                && other.visual_link.is_none()
                                 && other.trigger.is_some_and(|start| {
-                                    let at = if other.visual_link.is_some() {
-                                        now
-                                    } else {
-                                        cue_time
-                                    };
-                                    at < start
-                                        + speaker_delay_ms
-                                        + t.delay_ms
-                                        + other.stream.duration_ms
+                                    other.track.r#loop
+                                        || cue_time
+                                            < start
+                                                + speaker_delay_ms
+                                                + t.delay_ms
+                                                + other.stream.duration_ms
                                 })
                         }));
                     }
                 }
                 if v.visual {
-                    // The GM previews the same prepared cut and clock as the
-                    // receiver, even when the soundtrack has a different end.
-                    let mut timing = json!({
-                        "revision": v.stream.revision,
-                        "triggerMs": v.trigger,
-                        "offsetMs": v.offset,
-                    });
-                    if let Some((last, _)) = v.stream.sample_bounds_ms {
-                        timing["lastSampleMs"] = json!(last);
-                    }
-                    track["videoTiming"] = timing;
                     // Count hidden videos too, so duplicate names match the
                     // editor even on a filtered mix.
                     if scene
@@ -319,18 +297,10 @@ impl Program {
         let mut summary = json!({"id":self.id,"seq":self.seq,"name":scene.name,"sceneId":scene.id,"revision":scene.revision,
             "hasAudio":self.voices.iter().any(|v| !v.visual),
             "status":self.status,"tracks":tracks,"paused":self.paused,"stopped":self.stopped,"interrupted":self.interrupted,
-            "positionMs":elapsed,"seekMaxMs":self.seek_max_ms(),"master":self.master,"groups":self.groups,"duck":self.duck,
+            "positionMs":elapsed,"seekMaxMs":self.seek_max_ms(),"master":self.master,"duck":self.duck,
             "controller":self.controller.as_ref().map(|c|&c.player)});
-        if self.has_video() {
-            // Unlike the elapsed position above, these anchors stay stable
-            // across polls and include scheduled starts and seeks.
-            summary["videoPreview"] = json!({"startMs":self.start,"positionMs":self.position});
-        }
         if !self.audio_groups.is_empty() {
             summary["audioGroups"] = json!(self.group_summary(elapsed));
-        } else if let Some(playlist) = self.voices.iter().find_map(|v| v.playlist) {
-            summary["playlistDurationMs"] = json!(playlist.duration_ms);
-            summary["repeatPlaylist"] = json!(playlist.repeat);
         }
         summary
     }

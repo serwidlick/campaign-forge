@@ -29,7 +29,14 @@ async function presentation(
       ],
     },
   };
-  const input = { scenes: [scene], records: [playlist] };
+  const input = {
+    scenes: [scene],
+    records: [playlist],
+    sceneVersion: 13,
+    playbackRevision: 2,
+    trash: [],
+    media: [],
+  };
   const commands = [];
   const destinations = [];
   const screen = {
@@ -39,6 +46,7 @@ async function presentation(
     display: "showing",
     dimensions: [1280, 720],
     sceneId: scene.id,
+    presentationId: "show-first",
     playback: { id: "first", sceneId: scene.id, tracks: [] },
   };
   const screens = [screen];
@@ -48,6 +56,7 @@ async function presentation(
       ...screen,
       target: 2,
       playback: undefined,
+      presentationId: "show-" + silentShow,
       mediaShow: silentShow,
     });
   }
@@ -117,6 +126,14 @@ async function presentation(
       controller.state.setState({ status: status() });
     },
   );
+  if (silentShow && silentShow !== "first") {
+    assert.equal(live.target, undefined);
+    await act(() =>
+      live.choose(
+        live.playback.scenes.find((s) => s.presentationId === "show-first").key,
+      ),
+    );
+  }
   await act(() => cue.show(entry));
   return {
     commands,
@@ -131,6 +148,7 @@ async function presentation(
         if (!tv.pendingPlayback) continue;
         delete tv.pendingPlayback;
         tv.mediaShow = id;
+        tv.presentationId = "show-" + id;
         tv.revision++;
       }
       screen.playback = { ...screen.playback, id };

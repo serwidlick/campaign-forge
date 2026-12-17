@@ -1,7 +1,7 @@
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
 import { videoProfiles } from "../../../src-tauri/web/video-profiles.js";
 import { audioPlaylists } from "./audio/audition-plan";
-import { playlistTracks, trackCut } from "./media-model";
+import { trackCut } from "./media-model";
 import {
   visibleVideos,
   type Library,
@@ -44,11 +44,9 @@ export function auditionScene(scene: Scene, route?: PlaybackRouting): Scene {
 
 function supportsVideo(
   caps: ScreenSummary["mediaCapabilities"],
-  codec?: string,
+  codec: string,
 ) {
   if (!caps || caps.reducedMotion) return false;
-  // Converted and legacy copies omit the codec and always use Baseline.
-  if (codec === undefined) return caps.video;
   return videoProfiles.some(([flag, id]) => id === codec && caps[flag]);
 }
 
@@ -57,48 +55,38 @@ export function playbackOptions(
   scene: Scene,
   targets: ScreenSummary[],
   route: PlaybackRouting,
-  library?: Library,
+  library: Library,
 ) {
   const videos = visibleVideos(scene);
-  const cuts = route.poster
-    ? []
-    : videos.map((v) => library && trackCut(v, library));
+  const cuts = route.poster ? [] : videos.map((v) => trackCut(v, library));
   const tracks = audioTracks(scene, route.poster);
-  const repeating =
-    !scene.audioGroups?.length && scene.audioMode === "repeatPlaylist"
-      ? playlistTracks(scene)
-      : [];
   const unavailable = targets.flatMap((s) => {
     const caps = s.mediaCapabilities;
     const problems = [];
-    if (cuts.some((cut) => !supportsVideo(caps, cut?.videoCodec)))
+    if (cuts.some((cut) => !cut?.video))
+      problems.push(
+        library.clips
+          ? "relink the missing or private video on the campaign computer"
+          : "video copies unavailable here. Choose a still frame or review on the campaign computer",
+      );
+    else if (
+      cuts.some((cut) => cut?.video && !supportsVideo(caps, cut.videoCodec))
+    )
       problems.push(
         caps?.video && !caps.reducedMotion
           ? "choose a still frame or prepare another copy with “Use fast preparation” unticked"
           : "choose a still frame or another screen",
       );
-    else if (cuts.length > 1 && !caps?.multiVideo)
-      problems.push(
-        "update the screen for multiple videos or choose still frames",
-      );
     const receives = (t: SceneTrack) => audible(route, t.id, s.target);
     if (!caps?.audio && tracks.some(receives))
       problems.push("change sound destinations");
-    else if (!caps?.audioGroups && tracks.some((t) => t.groupId && receives(t)))
-      problems.push(
-        "update the screen for audio groups or route grouped tracks to another speaker",
-      );
-    else if (!caps?.audioPlaylist && repeating.some(receives))
-      problems.push(
-        "update the screen, turn off Repeat playlist or route the playlist to another speaker",
-      );
     return problems.length
       ? ["Screen " + s.target + " · " + problems.join(" and ")]
       : [];
   });
   // A remote GM may not have the private clip library. Keep the routing
   // form available so they can choose still frames before the host checks.
-  const missingCopy = !!library && cuts.some((cut) => !cut);
+  const missingCopy = cuts.some((cut) => !cut);
   return { videos, tracks, unavailable, missingCopy };
 }
 
@@ -135,8 +123,8 @@ export function quickShowRoute(
 export function singleScreenRoute(
   scene: Scene,
   screen: ScreenSummary,
-  previous?: PlaybackRouting,
-  library?: Library,
+  previous: PlaybackRouting | undefined,
+  library: Library,
 ): PlaybackRouting | undefined {
   const route = defaultRoute(previous?.poster);
   const { tracks, unavailable, missingCopy } = playbackOptions(

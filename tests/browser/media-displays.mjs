@@ -4,13 +4,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import { launchBrowser, mount } from "./harness.mjs";
 import { screenClient } from "./screen-client.mjs";
 import { checkLinkedVisuals } from "./visual-cues.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { scene, origin } = input;
-const { gm, status, send, connect, receipt } = screenClient(input, 3);
+const screenPath = "/api/screen/v" + playbackRevision + "/";
+const assetEndpoint = "v" + playbackRevision + "/screen-asset";
+const { gm, status, send, connect, receipt } = screenClient(input);
 const browser = await launchBrowser();
 const errors = [];
 const transfers = [[], []];
@@ -22,10 +25,10 @@ async function prepareMonitor() {
   page.setDefaultTimeout(8000);
   await mount(page, "tests/browser/monitor-gm.jsx", {}, origin);
   const assets = [];
-  for (const endpoint of ["call", "screen-asset"]) {
+  for (const endpoint of ["call", assetEndpoint]) {
     await page.route(origin + "/api/gm/" + endpoint, (route) => {
       const request = route.request();
-      if (endpoint === "screen-asset") assets.push(request.postDataJSON());
+      if (endpoint === assetEndpoint) assets.push(request.postDataJSON());
       return route.continue({
         headers: {
           ...request.headers(),
@@ -141,14 +144,14 @@ async function moveMap(page, frame, pages) {
 // diagnostics, not fixed performance thresholds for every developer machine.
 async function measureLiveMap(speaker, center, watching) {
   const sample = () =>
-    speaker.evaluate(() => {
+    speaker.evaluate((screenPath) => {
       const quality = document
         .querySelector("#film video")
         .getVideoPlaybackQuality();
       const sound = [...window.sounds].find((v) => v.src && !v.paused);
       const bytes = performance
         .getEntriesByType("resource")
-        .filter((r) => r.name.includes("/api/screen/"))
+        .filter((r) => r.name.includes(screenPath))
         .reduce((sum, r) => sum + r.encodedBodySize, 0);
       return {
         frames: quality.totalVideoFrames,
@@ -156,7 +159,7 @@ async function measureLiveMap(speaker, center, watching) {
         audio: sound?.currentTime,
         bytes,
       };
-    });
+    }, screenPath);
   const first = await sample();
   const t = performance.now();
   const edit = await send("editLive", 0);
@@ -198,7 +201,7 @@ async function pair(target) {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("request", (r) => {
-    if (r.url().endsWith("/api/screen/media"))
+    if (r.url().endsWith(screenPath + "media"))
       transfers[target - 1].push(r.postDataJSON());
   });
   await page.route("**/*", (route) =>
@@ -221,8 +224,8 @@ async function pair(target) {
   });
   const ready = await connect(page, target);
   assert.equal(ready.mediaCapabilities?.video, true, "Chromium H.264 support");
-  assert.equal(ready.mediaCapabilities?.multiVideo, true);
-  assert.equal(ready.mediaCapabilities?.audioPlaylist, true);
+  for (const key of ["multiVideo", "audioPlaylist", "audioGroups"])
+    assert.ok(!(key in ready.mediaCapabilities));
   assert.equal(ready.mediaCapabilities?.audio, true, "Chromium AAC support");
   return page;
 }
@@ -258,7 +261,9 @@ const both = (expected) =>
 async function control(op, value) {
   const [a, b] = await Promise.all([status(1), status(2)]);
   assert.equal(a.playback.id, b.playback.id);
+  assert.ok(a.presentationId && a.presentationId === b.presentationId);
   await send("playback", 0, {
+    presentationId: a.presentationId,
     playback: {
       id: a.playback.id,
       sequences: { 1: a.playback.seq, 2: b.playback.seq },
@@ -282,6 +287,7 @@ async function checkBuiltInSounds(pages, show) {
     assert.ok(clip, `Missing built-in sound: ${name}`);
     return clip;
   });
+  const ambience = { id: randomUUID(), name: "Coast", mode: "together" };
   const mix = await gm("scene_command", {
     action: "save",
     scene: {
@@ -289,10 +295,12 @@ async function checkBuiltInSounds(pages, show) {
       id: "",
       revision: null,
       name: "Storm coast",
+      audioGroups: [ambience],
       tracks: clips.map((clip) => ({
         ...scene.tracks[0],
         id: randomUUID(),
         name: clip.name,
+        groupId: ambience.id,
         kind: "ambience",
         clipId: clip.id,
         cutId: clip.cuts[0].id,
@@ -351,6 +359,7 @@ async function rapidTurns(pages, show, routing) {
         {
           id: randomUUID(),
           kind: "initiative",
+          annotations: { pins: false, routes: false, territories: false },
           sourceId: encounter.id,
           rect: [0.5, 0, 0.5, 1],
           fit: "contain",
@@ -389,7 +398,7 @@ async function rapidTurns(pages, show, routing) {
 
   // One slower receiver. The GM saves against the last file version,
   // without waiting for either TV to finish painting the previous turn.
-  const frameUrl = origin + "/api/screen/frame";
+  const frameUrl = origin + screenPath + "frame";
   let delayed = 0;
   let confirmationMs = 150;
   let conflicts = 0;
@@ -466,7 +475,7 @@ async function slowRedraw(page) {
   // A competing edit can still overtake a paint. Hold the replacement
   // until the stale overlay expires and verify the independent A/V lease.
   const { revision } = await status(1);
-  const url = origin + "/api/screen/frame";
+  const url = origin + screenPath + "frame";
   let confirmations = 0;
   const race = async (route) => {
     if (!route.request().postDataJSON().confirm) return route.continue();
@@ -533,7 +542,7 @@ async function switchTabs(page) {
   // Force the same redraw race as a save overtaking the first hidden
   // poll. Only a matching previous paint permits a retry with audio.
   const { revision } = await status(1);
-  const poll = origin + "/api/screen/poll";
+  const poll = origin + screenPath + "poll";
   let retried = false;
   const conflict = (route) => {
     if (retried || !route.request().postDataJSON().background)
@@ -790,10 +799,10 @@ try {
   await assert.rejects(
     gm("scene_command", {
       action: "save",
-      multiVideo: false,
+      playbackRevision: 0,
       scene: { ...twin, tracks: [first] },
     }),
-    /Update the GM app/,
+    /Update (?:or reload the GM app|the host)/,
   );
   await show(payload.routing, twin);
   const [multi] = await both("playing");
@@ -863,10 +872,16 @@ try {
   await checkLinkedVisuals(
     pages,
     scene,
-    { ...screenClient(input, 11), control, monitor },
+    { ...screenClient(input), control, monitor },
     input.builtInSounds.find((clip) => clip.name === "Waves"),
   );
   for (const page of pages) await page.evaluate(() => window.sounds.clear());
+  const music = {
+    id: randomUUID(),
+    name: "Songs",
+    mode: "playlist",
+    repeat: true,
+  };
   const playlist = await gm("scene_command", {
     action: "save",
     scene: {
@@ -874,12 +889,13 @@ try {
       id: "",
       revision: null,
       name: "Two songs",
-      audioMode: "repeatPlaylist",
+      audioGroups: [music],
       tracks: ["Opening", "Closing"].map((name) => ({
         ...scene.tracks[0],
         id: randomUUID(),
         name,
         kind: "music",
+        groupId: music.id,
         video: null,
         loop: true,
       })),
@@ -887,7 +903,7 @@ try {
   });
   await show({ audioTarget: 0 }, playlist);
   const [songs] = await both("playing");
-  assert.equal(songs.playlistDurationMs, 48_000);
+  assert.equal(songs.audioGroups[0].playlistDurationMs, 48_000);
   assert.deepEqual(
     songs.tracks.map((t) => t.playlistStartMs),
     [0, 24_000],

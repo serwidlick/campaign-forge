@@ -127,17 +127,17 @@ export function createScreenSession(
   // or the aggregate for All screens, only the host can supply those.
   async function forSelection(
     reply: ScreenStatus,
-    target: number | undefined,
+    target: number,
     timer: ReturnType<typeof watchdog>,
     action?: Command["action"],
   ) {
-    if ((reply.target ?? 1) === (target ?? 1)) return reply;
-    const selected = target !== 0 && commandStatus(reply, target ?? 1);
+    if (reply.target === target) return reply;
+    const selected = target !== 0 && commandStatus(reply, target);
     if (selected) return selected;
     const status = await timer.wait(send({ action: "status", target }));
-    if ((status.target ?? 1) !== (target ?? 1) || status.epoch !== reply.epoch)
+    if (status.target !== target || status.epoch !== reply.epoch)
       throw new Error("Screen selection changed.");
-    const addressed = commandStatus(status, reply.target ?? 1);
+    const addressed = commandStatus(status, reply.target);
     if (
       !addressed ||
       !sameDisplays(addressed, reply) ||
@@ -174,7 +174,7 @@ export function createScreenSession(
 
   async function read(selection?: { target: number; add: boolean }) {
     const previous = state.getState().status;
-    const target = selection?.target ?? previous?.target;
+    const target = selection?.target ?? previous?.target ?? 1;
     polling = true;
     const ticket = generation;
     const timer = watchdog();
@@ -186,13 +186,13 @@ export function createScreenSession(
         send(
           recovering ?? {
             action: "status",
-            ...(target !== undefined && { target }),
+            target,
           },
         ),
       );
       if (ticket !== generation) return;
       if (
-        (reply.target ?? 1) !== (recovering?.target ?? target ?? 1) ||
+        reply.target !== (recovering?.target ?? target) ||
         (selection && reply.epoch !== previous?.epoch)
       )
         throw new Error("Screen selection changed.");
@@ -328,8 +328,8 @@ export function createScreenSession(
     get pending() {
       return !!cancelShow;
     },
-    confirmed(target: number | undefined) {
-      if ((cancelShow?.target ?? 1) === (target ?? 1)) cancelShow = null;
+    confirmed(target: number) {
+      if (cancelShow?.target === target) cancelShow = null;
     },
   };
 }

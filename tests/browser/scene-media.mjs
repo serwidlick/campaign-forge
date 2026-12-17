@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { checkQueueIsolation } from "./queue-isolation.mjs";
-import { checkPrivateMix } from "./scene-audio.mjs";
+import { checkVideoTrial } from "./scene-video.mjs";
+import { checkCueLoopRange, checkPrivateMix } from "./scene-audio.mjs";
 
 // Media lists every file in one listbox and every playback copy as a card.
 const row = (dialog, id) => dialog.locator(`[role="option"][data-id="${id}"]`);
@@ -383,8 +384,31 @@ async function checkWholeVideo({ page, open, button }) {
   await routing.getByText(/First frame only/).click();
   assert.ok(await button("Review preview", routing).isEnabled());
   await button("Cancel", routing).click();
+
+  const inspector = page.getByLabel("Scene inspector");
+  const start = inspector.getByLabel("Track start");
+  assert.equal(await start.inputValue(), "show");
+  await start.selectOption({ label: "Manual" });
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "show");
+  await button("Redo").click();
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.name === "Full movie",
+  );
+  const [movie] = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.ok(movie.manual);
+  assert.equal(movie.groupId, undefined);
+  assert.equal(movie.cutId, fastId);
+  await button(/^Last ferry/).click();
+  await button(/^Full movie/).click();
+  assert.equal(await start.inputValue(), "manual");
+  await start.selectOption({ label: "Start on Show" });
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "manual");
+  assert.ok(await button("Save scene").isDisabled());
   console.log(
-    "Whole-video fast preparation, opt-out, verified reuse and stream-specific screen support",
+    "Whole-video fast preparation, verified reuse, screen support and manual start after reopening",
   );
 }
 
@@ -808,7 +832,7 @@ async function checkEmptyAudioLayout({ page, open, button }) {
   }
   await page.setViewportSize({ width: 1280, height: 805 });
 
-  // The first change saves the groups with it. One Undo returns to the
+  // Adding a group changes the saved layout. One Undo returns to the
   // untouched scene, which still shows the same groups.
   await button("New group", panel).click();
   assert.equal(await groups.count(), 4);
@@ -902,12 +926,11 @@ async function checkBuiltInSounds({ page, button, open }) {
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.getByRole("tab", { name: "Scene", exact: true }).click();
-  await page
-    .getByText(/^Visual cues/)
-    .first()
-    .click();
-  await button("Add cue").click();
+  await page.getByRole("tab", { name: "Cues", exact: true }).click();
+  await button("New group").click();
+  await page.getByLabel("Cue group name", { exact: true }).fill("Surf");
+  await page.getByLabel("Cue group name", { exact: true }).press("Enter");
+  await button("Browse effects").click();
   await button("Thunder · Built-in").click();
   await button("Add to scene").click();
   const link = page.getByLabel("Play sound with this cue");
@@ -983,17 +1006,33 @@ async function checkBuiltInSounds({ page, button, open }) {
   await page.waitForFunction(stopped);
   await page.evaluate(async () => {
     window.changeVisualSeat(1, {
-      mediaCapabilities: { audio: true, audioGroups: true },
+      mediaCapabilities: { audio: true },
     });
     await window.controller.poll();
   });
   await button("Preview for Screen 1").click();
   const preview = page.getByRole("dialog");
+  const beforeGroup = await page.evaluate(() => window.trialPlayers.length);
+  await button("Try all in Surf", preview).click();
+  await preview
+    .frameLocator('iframe[title^="Public frame"]')
+    .first()
+    .locator('#visual [data-effect="thunder"]')
+    .waitFor();
+  assert.equal(
+    await page.evaluate(() => window.trialPlayers.length),
+    beforeGroup,
+    "Try all stays silent even with linked audio",
+  );
+  await button("Stop Surf", preview).click();
   await button(/Cue 1.*Try here/, preview).click();
   await page.waitForFunction(playing);
   await button(/Cue 1.*Stop/, preview).click();
   await page.waitForFunction(stopped);
+  await button(/Cue 1.*Try here/, preview).click();
+  await page.waitForFunction(playing);
   await button("Back to scene", preview).click();
+  await page.waitForFunction(stopped);
   assert.equal(
     await page.evaluate(
       () =>
@@ -1002,7 +1041,8 @@ async function checkBuiltInSounds({ page, button, open }) {
     0,
   );
   await page.evaluate(() => window.restoreTrial());
-  await button("Back to layers").click();
+  await button("Back to effects").click();
+  await page.getByRole("tab", { name: "Scene", exact: true }).click();
   await button("Add item").click();
   await button("Video", page.getByRole("dialog")).click();
   const video = page.getByRole("dialog", { name: "Add video layer" });
@@ -1142,7 +1182,7 @@ async function checkAudioWorkspace({ page, button }) {
   await save.click();
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 1);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 13);
   assert.equal(saved.items[0].text, "Road at dusk");
   assert.equal(saved.notes, "Keep the tide secret");
   assert.equal(saved.tracks[0].clipId, "river");
@@ -1374,8 +1414,16 @@ async function checkMediaList({ page, open, button }) {
         name: "fog.mp4",
         extension: "mp4",
         codec: "H.264 + AAC",
+        audioTracks: 1,
         status: "ready",
-        cuts: [ready("f", { video: true, approved: false })],
+        cuts: [
+          ready("f", {
+            video: true,
+            videoCodec: "avc1.42C028",
+            videoTiming: { lastSampleMs: 920, mediaEndMs: 960 },
+            approved: false,
+          }),
+        ],
       },
     );
     window.dispatchEvent(new Event("focus"));
@@ -1510,9 +1558,11 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkMediaList({ page, open, button });
   await checkMediaReferences({ page, open, button });
   await checkWholeVideo({ page, open, button });
+  await checkVideoTrial({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
   await checkEmptyAudioLayout({ page, open, button });
   await checkBuiltInSounds({ page, open, button });
+  await checkCueLoopRange({ page, open, button });
 
   // Live drawing and pointer tools require the canvas. Entering live
   // from the mixer must restore Scene and keep it active until Stop live.
@@ -1754,6 +1804,7 @@ export async function checkSceneMedia({ page, open, button }) {
     const status = window.controller.state.getState().status;
     const playback = {
       id: "river-playback",
+      hasAudio: true,
       name: saved.name,
       sceneId: saved.id,
       revision: saved.revision,
@@ -1765,11 +1816,15 @@ export async function checkSceneMedia({ page, open, button }) {
       positionMs: 200,
       master: 0.25,
       duck: true,
-      groups: {},
+      audioGroups: saved.audioGroups
+        .filter((g) => g.id === saved.tracks[0].groupId)
+        .map((g) => ({ ...g, positionMs: 200, paused: false })),
       controller: null,
       tracks: [
         {
           ...saved.tracks[0],
+          hasAudio: true,
+          lowerDuringCues: false,
           level: 0.35,
           solo: true,
           pan: -0.2,
@@ -1885,6 +1940,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Edit soundtrack").click();
   await mixer.waitFor();
   assert.equal(await page.getByLabel("Video timeline").isVisible(), false);
+  assert.equal(await mixer.getByLabel("Track start").count(), 0);
   const soundtrack = mixer.getByRole("slider", { name: "Level · coast.mp4" });
   await soundtrack.fill("47");
   await page.getByRole("tab", { name: "Scene", exact: true }).click();
@@ -1913,7 +1969,7 @@ export async function checkSceneMedia({ page, open, button }) {
     await page.evaluate(() => window.lastSavedScene.items.length),
     0,
   );
-  await button("Hide coast.mp4 Background", inspector).click();
+  await button("Hide coast.mp4", inspector).click();
   assert.equal(await player.count(), 0);
   await button("Undo").click();
   await player.waitFor();
@@ -2024,6 +2080,8 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkVideoLayers({ page, button, inspector, canvas, routing, review });
   await checkNowPlaying({ page, open, button });
   await checkNowPlayingLayout({ page, open, button });
+  await checkMixerScroll({ page, open, button });
+  await checkPlaybackStability({ page, open, button });
   await checkNowPlayingScroll({ page, open, button });
   await checkPlayOrder({ page, open, button });
   await checkQueueIsolation({ page, open, button });
@@ -2045,16 +2103,16 @@ async function checkVideoLayers({
   const layers = inspector.getByRole("group", { name: "Scene layers" });
   await button("Video 1 · coast.mp4", canvas).waitFor();
   await button("Video 2 · coast.mp4", canvas).waitFor();
-  await button("Lock coast.mp4 Video 1", layers).click();
-  assert.ok(await button("Hide coast.mp4 Video 1", layers).isDisabled());
-  await button("Unlock coast.mp4 Video 1", layers).click();
-  await button("Hide coast.mp4 Video 1", layers).click();
+  await button("Lock Video 1 · coast.mp4", layers).click();
+  assert.ok(await button("Hide Video 1 · coast.mp4", layers).isDisabled());
+  await button("Unlock Video 1 · coast.mp4", layers).click();
+  await button("Hide Video 1 · coast.mp4", layers).click();
   assert.equal(await canvas.locator("video").count(), 1);
   assert.equal(
-    await button("coast.mp4 Video 2", layers).getAttribute("aria-pressed"),
+    await button("Video 2 · coast.mp4", layers).getAttribute("aria-pressed"),
     "true",
   );
-  await button("Reveal coast.mp4 Video 1", layers).click();
+  await button("Reveal Video 1 · coast.mp4", layers).click();
   const ending = inspector.getByRole("combobox", { name: "At end" });
   assert.equal(await ending.inputValue(), "loop");
   await ending.selectOption("poster");
@@ -2083,7 +2141,10 @@ async function checkVideoLayers({
   await inspector.getByLabel("Include soundtrack").uncheck();
   await inspector.getByLabel("Track name").fill("Inset");
   await inspector.getByLabel("Track name").blur();
-  const inset = canvas.getByRole("button", { name: "Inset", exact: true });
+  const inset = canvas.getByRole("button", {
+    name: "Video 2 · Inset",
+    exact: true,
+  });
   await inset.waitFor();
   assert.equal(await canvas.locator("video").count(), 2);
   assert.equal(
@@ -2099,16 +2160,16 @@ async function checkVideoLayers({
     "Poster for Inset",
   );
   await button("Bring video forward", inspector).click();
-  await button("Hide Inset Video 2", layers).click();
+  await button("Hide Video 2 · Inset", layers).click();
   assert.equal(await canvas.locator("video").count(), 1);
-  await button("Reveal Inset Video 2", layers).click();
-  await button(/coast\.mp4 Video 1/, inspector).click();
+  await button("Reveal Video 2 · Inset", layers).click();
+  await button("Video 1 · coast.mp4", inspector).click();
   assert.equal(await inspector.getByLabel("Width %").inputValue(), "99");
   assert.equal(
     await inspector.getByLabel("Include soundtrack").isChecked(),
     true,
   );
-  await button(/Inset Video 2/, inspector).click();
+  await button("Video 2 · Inset", inspector).click();
   await button("Edit soundtrack", inspector).click();
   await button("Edit video", page.getByLabel("Track inspector")).click();
   assert.equal(await inspector.getByLabel("Track name").inputValue(), "Inset");
@@ -2199,24 +2260,43 @@ async function checkNowPlaying({ page, open, button }) {
       { ...music, playlistStartMs: 0 },
       { ...music, id: "ferry", name: "Ferry song", playlistStartMs: 3600 },
     ];
-    mix.playlistDurationMs = mix.seekMaxMs = 6800;
-    mix.repeatPlaylist = true;
-    mix.positionMs = 7050;
+    mix.seekMaxMs = 6800;
+    mix.audioGroups = [
+      {
+        id: music.groupId,
+        name: "Songs",
+        mode: "playlist",
+        playlistDurationMs: 6800,
+        repeat: true,
+        level: 1,
+        paused: false,
+        positionMs: 7050,
+      },
+    ];
     state.setState({ status });
   });
   await button("Now playing").click();
   await openChannels();
-  const playlist = channels.getByLabel("Playlist track");
+  const playlist = channels.getByLabel("Songs playlist track");
   // The screens' playlists differ, so choose one screen first.
   assert.equal(await playlist.count(), 0);
   await selection.selectOption({ label: "Screen 1" });
   assert.equal(await playlist.inputValue(), "theme");
-  assert.equal(await channels.getByLabel("Seek").inputValue(), "0.25");
+  assert.equal(
+    await channels.getByLabel("Seek entire scene").inputValue(),
+    "0.25",
+  );
   await playlist.selectOption("ferry");
   const jump = await command();
   assert.equal(jump.target, 1);
-  assert.equal(jump.playback.op, "seek");
+  assert.equal(jump.playback.op, "groupSeek");
+  assert.equal(jump.playback.trackId, "theme-music");
+  assert.equal(jump.presentationId, "shared-show");
   assert.equal(jump.playback.value, 3600);
+  await channels.getByLabel("Seek entire scene").press("ArrowRight");
+  const seek = await command();
+  assert.equal(seek.playback.op, "seek");
+  assert.equal(seek.playback.value, 260);
   await button("Close", panel).click();
   await open(390, "media&mix&audioGroups");
   await button("Now playing").click();
@@ -2245,7 +2325,7 @@ async function checkNowPlaying({ page, open, button }) {
   await checkControl("Next track in Music", "groupSeek", "songs", 3200);
   await checkControl("Pause Weather", "groupPause", "bed", true);
   await checkControl("Stop Door creak", "stopCue", "creak");
-  await checkControl("Door creak", "trigger", "creak");
+  await checkControl(/^Door creak/, "trigger", "creak");
   await panel.getByRole("slider", { name: "Music volume" }).press("ArrowLeft");
   assert.equal((await command()).playback.op, "group");
   assert.equal((await command()).playback.trackId, "songs");
@@ -2432,8 +2512,11 @@ async function checkNowPlaying({ page, open, button }) {
     const status = structuredClone(state.getState().status);
     status.target = 0;
     status.screens[1].playback.id = "independent";
+    status.screens[1].presentationId = "another-show";
     const tracks = status.screens[0].playback.tracks;
     tracks.push({ ...tracks[0], id: "bell", name: "Bell" });
+    for (const screen of status.screens)
+      window.changeVisualSeat(screen.target, screen);
     state.setState({ status });
   });
   await button("Now playing").click();
@@ -2449,8 +2532,15 @@ async function checkNowPlaying({ page, open, button }) {
   assert.equal(await selection.count(), 0, "One screen plays this scene");
   const effects = channels.getByRole("slider", { name: "effect group" });
   assert.equal(await effects.count(), 0);
-  await channels.getByText("Group levels").click();
-  await effects.waitFor();
+  assert.equal(await channels.getByText("Group levels").count(), 0);
+  await channels.getByRole("group", { name: "Effects · Bell" }).waitFor();
+  await toScene();
+  await panel
+    .getByRole("slider", { name: "Effects volume" })
+    .press("ArrowLeft");
+  const named = await command();
+  assert.equal(named.playback.op, "group");
+  assert.equal(named.playback.trackId, "doors");
   await button("Close", panel).click();
   await open(1280, "media&mix&film");
   await button("Now playing").click();
@@ -2510,10 +2600,18 @@ async function checkNowPlaying({ page, open, button }) {
   assert.equal((await command()).playback.op, "resumeAudio");
   await button("Stop audio", channels).waitFor();
   assert.ok(await creak.isEnabled());
+  const cueRect = await creak.boundingBox();
+  const cueRow = await creak.locator("..").boundingBox();
   await creak.click();
   const single = await command();
   assert.equal(single.target, 1);
   assert.equal(single.playback.trackId, "creak");
+  await button("Stop Door creak", channels).waitFor();
+  assert.deepEqual(await creak.boundingBox(), cueRect);
+  assert.deepEqual(await creak.locator("..").boundingBox(), cueRow);
+  await button("Stop Door creak", channels).click();
+  assert.equal((await command()).playback.op, "stopCue");
+  assert.deepEqual(await creak.locator("..").boundingBox(), cueRow);
   await button("Close", panel).click();
   console.log(
     "Stopping audio preserves film controls until explicit sound resume",
@@ -2754,13 +2852,14 @@ async function checkNowPlayingLayout({ page, open, button }) {
   await button("All channels", panel).click();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "detached" });
-  // A scene saved before audio groups keeps its channels in the same shell.
+  // Tracks shared across screens keep their individual channel controls.
   await open(1280, "media&mix");
   await button("Now playing").click();
-  await button("Mute Door creak", panel).click();
-  assert.equal((await toGroup("mute", "creak")).muted, true);
   await button("All channels", panel).click();
-  await channels.getByRole("slider", { name: "Seek" }).waitFor();
+  const door = channels.getByRole("group", { name: "Effects · Door creak" });
+  await button("Mute", door).click();
+  assert.equal((await toGroup("mute", "creak")).muted, true);
+  await channels.getByRole("slider", { name: "Seek entire scene" }).waitFor();
   await button("Close", panel).click();
   // A scene with no audio or video has no playback. Its name, picture and
   // place in the play order still show, with nothing to mix.
@@ -2780,6 +2879,185 @@ async function checkNowPlayingLayout({ page, open, button }) {
   console.log(
     "Now playing shows the scene, group volumes, cues and every screen, with all channels on request",
   );
+}
+
+// Extra mixer groups scroll sideways without shrinking the preview or
+// carrying the scene transport off screen.
+async function checkMixerScroll({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const volumes = panel.getByRole("group", { name: "Scene volumes" });
+  const music = volumes.getByRole("group", { name: "Music", exact: true });
+  const last = volumes.getByRole("group", { name: "Effects", exact: true });
+  const layout = () =>
+    Promise.all([
+      volumes.boundingBox(),
+      button("Pause scene", volumes).boundingBox(),
+      volumes.getByRole("slider", { name: "Live volume" }).boundingBox(),
+      panel.getByRole("img", { name: "Preview of Screen 1" }).boundingBox(),
+    ]);
+  for (const width of [1280, 1080, 390, 320]) {
+    await open(width, "watch&media&mix&audioGroups");
+    await button("Now playing").click();
+    await volumes.scrollIntoViewIfNeeded();
+    const before = await layout();
+    const first = await music.getByRole("slider").boundingBox();
+    await page.evaluate(async () => {
+      const { screens } = window.controller.state.getState().status;
+      for (const { target, playback } of screens) {
+        const groups = playback.audioGroups;
+        window.changeVisualSeat(target, {
+          playback: {
+            ...playback,
+            audioGroups: [
+              ...groups,
+              { ...groups[1], id: "extra", name: "Effects" },
+            ],
+          },
+        });
+      }
+      await window.controller.poll();
+    });
+    await last.waitFor();
+    assert.deepEqual(
+      await layout(),
+      before,
+      "A fourth group keeps the mixer height",
+    );
+    assert.deepEqual(await music.getByRole("slider").boundingBox(), first);
+    const bounds = await volumes.boundingBox();
+    const extra = await last.boundingBox();
+    assert.equal(extra.y, (await music.boundingBox()).y);
+    // Thirds of the inner width can end between physical pixels.
+    assert.ok(Math.round(extra.x) >= bounds.x + bounds.width - 1);
+    assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(
+      await volumes.evaluate(
+        (el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth,
+      ),
+      "The preview pane has no second horizontal scrollbar at " + width,
+    );
+    await music.hover();
+    await page.mouse.wheel(800, 0);
+    await page.waitForFunction(
+      (el) => {
+        const { right } = el.getBoundingClientRect();
+        return (
+          right <=
+          el.closest('[aria-label="Scene volumes"]').getBoundingClientRect()
+            .right
+        );
+      },
+      await last.elementHandle(),
+    );
+    assert.deepEqual(await layout(), before, "Only the group strip scrolls");
+    await last.getByRole("slider").press("ArrowLeft");
+    const change = await page.evaluate(
+      () => window.actions.findLast((a) => a.action === "playback").playback,
+    );
+    assert.equal(change.op, "group");
+    assert.equal(change.trackId, "extra");
+    assert.equal(change.value, 0.69);
+    await button("Close", panel).click();
+  }
+}
+
+async function checkPlaybackStability({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const monitor = panel.locator("[data-screen-monitor]");
+  const tools = panel.getByLabel("Live table tools");
+  const mixer = panel.getByRole("group", { name: "Scene volumes" });
+  const volume = panel.getByRole("slider", { name: "Live volume" });
+  const retry = button("Retry playback", panel);
+  const layout = () =>
+    Promise.all(
+      [
+        monitor,
+        mixer,
+        volume,
+        panel.getByLabel("Tool destination"),
+        button("More for Screen 1", panel),
+        button("All channels", panel),
+      ].map((node) => node.boundingBox()),
+    );
+  const change = (patch) =>
+    page.evaluate(async (patch) => {
+      const screen = window.controller.state.getState().status.screens[0];
+      window.changeVisualSeat(1, {
+        ...patch,
+        playback: { ...screen.playback, ...patch.playback },
+      });
+      await window.controller.poll();
+    }, patch);
+  for (const width of [1280, 982, 390]) {
+    await open(width, "watch&media&mix&audioGroups");
+    await button("Now playing").click();
+    await tools.waitFor();
+    const before = await layout();
+    const pause = await button("Pause scene", panel).boundingBox();
+    const bar = await tools.boundingBox();
+    assert.ok(bar.y + bar.height <= before[1].y, "Tools clear the mixer");
+    await page.evaluate(() =>
+      window.controller.state.setState({
+        toolError: {
+          source: "monitor",
+          message: "The tool lost contact with the screen. Select it again.",
+        },
+      }),
+    );
+    await panel
+      .getByRole("alert")
+      .getByText(/The tool lost contact/)
+      .waitFor();
+    assert.deepEqual(await layout(), before);
+    await button("Dismiss tool error", panel).click();
+    await change({
+      playbackError:
+        "This video could not play on the selected display. Choose a compatible source.",
+    });
+    await panel
+      .getByRole("alert")
+      .getByText(/This video could not play/)
+      .waitFor();
+    assert.deepEqual(await layout(), before);
+    await button("Dismiss warning for Screen 1", panel).click();
+    await change({ playbackError: null, playback: { status: "blocked" } });
+    await panel
+      .getByRole("alert")
+      .getByText(/Choose Enable sound/)
+      .waitFor();
+    assert.deepEqual(await layout(), before);
+    await change({ playback: { status: "interrupted", interrupted: true } });
+    await retry.waitFor();
+    await tools.waitFor({ state: "hidden" });
+    assert.deepEqual(await layout(), before);
+    assert.deepEqual(await retry.boundingBox(), pause);
+    assert.ok(await volume.isDisabled());
+    assert.ok(await button("Pause Music", panel).isDisabled());
+    await retry.click();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.actions.findLast((a) => a.action === "playback").playback.op,
+      ),
+      "retry",
+    );
+    await change({ playback: { status: "playing", interrupted: false } });
+    await tools.waitFor();
+    assert.ok(await volume.isEnabled());
+    assert.deepEqual(await layout(), before);
+    await button("All channels", panel).click();
+    const channels = panel.getByRole("region", { name: "All channels" });
+    const first = channels.getByRole("slider", { name: "Level" }).first();
+    const level = await first.boundingBox();
+    const restart = await button("Restart", channels).boundingBox();
+    await change({ playback: { status: "interrupted", interrupted: true } });
+    await retry.waitFor();
+    assert.deepEqual(await retry.boundingBox(), restart);
+    assert.deepEqual(await first.boundingBox(), level);
+    assert.ok(await first.isDisabled());
+    assert.ok(await button("Take over playback", channels).isEnabled());
+    await button("Close", panel).click();
+  }
 }
 
 // With enough screens the speaker labels sit below the visible sidebar.
@@ -2896,6 +3174,7 @@ async function checkPlayOrder({ page, open, button }) {
   ]);
   await current("2. Last ferry");
   await panel.getByText("2 of 3", { exact: true }).waitFor();
+  const playlistBox = await rail.getByLabel("Scene playlist").boundingBox();
   await button("Show previous · Hill road", panel).waitFor();
   const next = button("Show next · Map and guide", panel);
   const nextBox = await next.boundingBox();
@@ -3033,6 +3312,11 @@ async function checkPlayOrder({ page, open, button }) {
   // The playing scene is not in this play order.
   await playing("inn");
   await button("Now playing").click();
+  assert.deepEqual(
+    await rail.getByLabel("Scene playlist").boundingBox(),
+    playlistBox,
+    "The queue keeps its place without a next scene",
+  );
   assert.equal(await rail.locator("[aria-current]").count(), 0);
   assert.equal(await panel.getByText(/ of 3$/).count(), 0);
   assert.ok(await button("Show next", panel).isDisabled());

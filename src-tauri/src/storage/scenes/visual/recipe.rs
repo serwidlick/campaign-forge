@@ -43,10 +43,6 @@ pub enum Drawing {
 }
 
 impl EffectRecipe {
-    pub(crate) fn scene_version(&self) -> u32 {
-        8 + u32::from(self.version)
-    }
-
     pub(crate) fn has_artwork(&self) -> bool {
         self.layers
             .iter()

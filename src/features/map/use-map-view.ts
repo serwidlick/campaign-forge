@@ -12,6 +12,7 @@ import { TERRITORY_PANE } from "./leaflet-annotations";
 import {
   fitZoom,
   fromMapPoint,
+  gridLines,
   toMapPoint,
   type FitMode,
   type MapData,
@@ -25,6 +26,9 @@ type Options = {
   locked?: boolean;
   setError?: (message: string) => void;
 };
+
+const GRID_PANE = "cf-grid";
+const SVG = "http://www.w3.org/2000/svg";
 
 // The GM, player and fog preview use the same viewport. The caller must
 // supply its own asset reader. A player view never falls back to GM files.
@@ -87,6 +91,10 @@ export function useMapView(
     // Between Leaflet's tile (200) and overlay (400) panes. Redrawing
     // a territory must never put it above a road or intercept its click.
     map.createPane(TERRITORY_PANE).style.zIndex = "350";
+    // Above the image, below every mark, and never in the way of a click.
+    const gridPane = map.createPane(GRID_PANE);
+    gridPane.style.zIndex = "300";
+    gridPane.style.pointerEvents = "none";
     for (const layer of Object.values(layers)) layer.addTo(map);
     mapRef.current = map;
 
@@ -138,6 +146,53 @@ export function useMapView(
     }).addTo(map);
     applyFit(data.fit);
   }, [imageUrl, data.width, data.height, data.fit, applyFit]);
+
+  // ---- Grid -----------------------------------------------------------
+  // One path in image pixels, stretched with the image. The stroke does
+  // not scale, so lines stay one screen pixel wide at any zoom.
+  const gridSize = data.grid?.size ?? 0;
+  const gridX = data.grid?.offsetX ?? 0;
+  const gridY = data.grid?.offsetY ?? 0;
+  const gridColor = data.grid?.color ?? "";
+  useEffect(() => {
+    const map = mapRef.current;
+    const width = data.width;
+    const height = data.height;
+    if (!map || !imageUrl || !width || !height || !gridSize) return;
+    const lines = gridLines(
+      { size: gridSize, offsetX: gridX, offsetY: gridY, color: gridColor },
+      width,
+      height,
+    );
+    if (!lines) return;
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute(
+      "d",
+      lines.xs.map((x) => `M${x} 0V${height}`).join("") +
+        lines.ys.map((y) => `M0 ${y}H${width}`).join(""),
+    );
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", gridColor);
+    path.setAttribute("stroke-opacity", "0.55");
+    path.setAttribute("stroke-width", "1");
+    path.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.append(path);
+    const overlay = L.svgOverlay(
+      svg,
+      [
+        [0, 0],
+        [height, width],
+      ],
+      { pane: GRID_PANE, interactive: false },
+    ).addTo(map);
+    return () => {
+      // On unmount the map has already been removed along with its panes.
+      if (mapRef.current === map) overlay.remove();
+    };
+  }, [imageUrl, data.width, data.height, gridSize, gridX, gridY, gridColor]);
 
   // ---- Lock: the image can never leave the frame -----------------------
   // Locked, the pan limit is the image itself: when the whole image is in

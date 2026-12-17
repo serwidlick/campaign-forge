@@ -12,9 +12,10 @@
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
-//! POST /api/screen/pair                 request GM approval for one display
-//! POST /api/screen/poll                 acknowledge and refresh the presentation
-//! POST /api/screen/frame                fetch only this TV's approved pixels
+//! POST /api/screen/v2/preflight         read the required playback revision
+//! POST /api/screen/v2/pair              request GM approval for one display
+//! POST /api/screen/v2/poll              acknowledge and refresh the presentation
+//! POST /api/screen/v2/frame             fetch only this TV's approved pixels
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -23,7 +24,7 @@
 //! POST /api/gm/call {command, args}     a GM's device: run any storage command
 //! GET  /api/gm/assets/{*path}           a GM's device: any asset
 //! POST /api/gm/preview-asset            a GM's device: an asset as seen by a player
-//! POST /api/gm/screen-asset             a GM's device: one current display resource
+//! POST /api/gm/v2/screen-asset          a GM's device: one current display resource
 //! POST /api/gm/upload/{kind}?id&name    a GM's device: import a file's bytes
 //! ```
 //!
@@ -83,6 +84,8 @@ pub const CLOSED_MESSAGE: &str = "the GM ended the table";
 #[serde(rename_all = "camelCase")]
 pub struct TableInfo {
     #[serde(default)]
+    pub playback_revision: Option<u32>,
+    #[serde(default)]
     pub map_fog_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
@@ -113,6 +116,8 @@ pub struct PlayerName {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
+    #[serde(skip)]
+    pub(super) playback_revision: Option<u32>,
     #[serde(skip)]
     pub map_fog_v1: bool,
     pub name: String,
@@ -457,6 +462,8 @@ pub type Players = Arc<Mutex<HashMap<String, Player>>>;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinRequest {
+    #[serde(default)]
+    pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
     #[serde(default)]
@@ -848,6 +855,7 @@ pub async fn start(
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
         .route("/api/elements/{id}/sheet", put(update_sheet))
+        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
         .route("/api/notes", post(create_note))
         .route("/api/notes/{id}", put(update_note).delete(delete_note))
         .route("/api/assets/{*path}", get(asset))
@@ -1260,6 +1268,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         )
     })?;
     Ok(TableInfo {
+        playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
@@ -1318,6 +1327,12 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
             seats.remove(token);
             return Err(unauthorized());
         };
+        if gm && p.playback_revision != Some(super::PLAYBACK_REVISION) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                super::PLAYBACK_UPDATE.into(),
+            ));
+        }
         p.gm = gm;
         p.name = name;
     }
@@ -1455,6 +1470,12 @@ async fn join<R: tauri::Runtime>(
     if req.gm_only && !known.as_ref().is_some_and(|p| p.gm) {
         return Err(ApiError(StatusCode::FORBIDDEN, NOT_A_GM_DEVICE.to_owned()));
     }
+    // Check the paired identity even if a client omitted gmOnly. An
+    // incompatible reconnect must never replace the GM's working seat.
+    if known.as_ref().is_some_and(|p| p.gm) {
+        super::require_playback(req.playback_revision)
+            .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    }
 
     let at = Instant::now();
     let code = req.code.as_deref().map(str::trim).unwrap_or("");
@@ -1526,6 +1547,7 @@ async fn join<R: tauri::Runtime>(
     let player_id = known.as_ref().map(|p| p.id.clone());
     let gm = known.as_ref().is_some_and(|p| p.gm);
     let seat = Player {
+        playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
         name: name.clone(),
         joined_at: stamp.clone(),
@@ -1882,6 +1904,40 @@ async fn update_sheet<R: tauri::Runtime>(
     }
 }
 
+/// Where a player wants their token: a grid cell, column then row.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenMove {
+    cell: [i64; 2],
+}
+
+/// A player moving their own character's token on the battle map. The new
+/// place reaches every client the way any encounter change does.
+async fn move_token<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    headers: HeaderMap,
+    Path((id, combatant)): Path<(String, String)>,
+    Json(input): Json<TokenMove>,
+) -> Result<StatusCode, ApiError> {
+    let who = authed(&s, &headers)?;
+    let state = s.app.state::<AppState>();
+    let checked = share::token_move(&state, &id, &who.viewer(), &combatant, input.cell)
+        .map_err(storage_error)?
+        .map_err(|refusal| ApiError(StatusCode::FORBIDDEN, refusal.message().to_owned()))?;
+    // Saved as the GM's own encounter edits are: a screen showing this
+    // encounter is redrawn from the new file, not withdrawn for changing
+    // underneath its approved picture.
+    use tauri::Emitter as _;
+    let saved = screen::save_scene_source(s.app.clone(), s.screen.clone(), None, checked)
+        .await
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    let _ = s.app.emit(
+        crate::watcher::FILES_CHANGED_EVENT,
+        DiskChanges::element(&saved.meta.id, &saved.version),
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// A player writing a note: a new file in the GM's campaign folder, theirs
 /// and the GM's until they share it.
 async fn create_note(
@@ -2075,6 +2131,7 @@ mod tests {
         let when = (chrono::Utc::now() - chrono::Duration::seconds(seconds_ago))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Player {
+            playback_revision: None,
             map_fog_v1: false,
             name: name.to_owned(),
             joined_at: when.clone(),

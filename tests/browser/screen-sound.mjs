@@ -18,7 +18,7 @@ export async function checkSound(first, second, { status, send, receipt }) {
   for (const [index, page] of [first, second].entries()) {
     assert.equal((await status(index + 1)).soundTest, "ready");
     page.on("request", (request) => {
-      if (request.url().endsWith("/api/screen/segment"))
+      if (request.url().endsWith("/api/screen/v2/segment"))
         segments[index].push(request.postDataJSON().index);
     });
     await page.evaluate(() => {
@@ -42,7 +42,7 @@ export async function checkSound(first, second, { status, send, receipt }) {
     });
   }
   let release;
-  await second.route("**/api/screen/segment", async (route) => {
+  await second.route("**/api/screen/v2/segment", async (route) => {
     if (!release && route.request().postDataJSON().index === 3) {
       // Delay an already approved reply until after Blank.
       const response = await route.fetch();

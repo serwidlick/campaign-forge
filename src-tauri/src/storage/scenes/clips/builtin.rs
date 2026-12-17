@@ -98,6 +98,7 @@ impl Entry {
                 remuxed_video: false,
                 remuxed_audio: false,
                 video_codec: None,
+                video_timing: None,
                 approved: true,
                 previous_approval: false,
                 size,

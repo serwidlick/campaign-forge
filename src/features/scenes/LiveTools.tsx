@@ -223,9 +223,10 @@ export function LiveTools({
   const active = useStore(controller.state, (s) =>
     s.activeTool?.source === source ? s.activeTool : undefined,
   );
-  const error = useStore(controller.state, (s) =>
-    s.toolError?.source === source ? s.toolError.message : undefined,
-  );
+  const toolText =
+    source === "monitor"
+      ? "@max-[32rem]/tools:sr-only"
+      : "@max-[65rem]:sr-only";
   const bar = useRef<HTMLDivElement>(null);
   const tool = active?.tool;
   const ownsInput = !!active;
@@ -279,7 +280,13 @@ export function LiveTools({
       >
         <button
           type="button"
-          className={toolButton + " w-8 @min-[65rem]:w-20"}
+          className={
+            toolButton +
+            " w-8 " +
+            (source === "monitor"
+              ? "@min-[32rem]/tools:w-20"
+              : "@min-[65rem]:w-20")
+          }
           aria-pressed={tool?.kind === "pointer"}
           aria-label="Show pointer"
           disabled={disableDrawing}
@@ -289,7 +296,7 @@ export function LiveTools({
           }
         >
           <MousePointer2 size={15} />
-          <span className="@max-[65rem]:sr-only">
+          <span className={toolText}>
             {tool?.kind === "pointer" ? "Pointer on" : "Pointer"}
           </span>
         </button>
@@ -318,11 +325,17 @@ export function LiveTools({
                         ? "Ping a spot"
                         : "Draw briefly"
                   }
-                  className={toolButton + " w-8 @min-[65rem]:w-17"}
+                  className={
+                    toolButton +
+                    " w-8 " +
+                    (source === "monitor"
+                      ? "@min-[32rem]/tools:w-17"
+                      : "@min-[65rem]:w-17")
+                  }
                   onClick={() => choose(active ? undefined : { kind })}
                 >
                   <Icon size={15} />
-                  <span className="@max-[65rem]:sr-only">{label}</span>
+                  <span className={toolText}>{label}</span>
                 </button>
               );
             })}
@@ -363,11 +376,6 @@ export function LiveTools({
           </>
         )}
       </div>
-      {source === "monitor" && error && (
-        <span role="alert" className="max-w-56 text-xs text-amber-300">
-          {error}
-        </span>
-      )}
       {active && !active.ready && (
         <span role="status" className="sr-only">
           Starting tool…

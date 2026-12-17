@@ -26,6 +26,7 @@ const MAX_MEDIA: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 4 * 1024 * 1024;
 const MEDIA_ERROR: &str = "Invalid playback segment.";
 const MAX_TRANSFERS: usize = 4;
+const MAX_VISUAL_TRANSFERS: usize = 2;
 const MAX_PNG: usize = 10 * 1024 * 1024;
 // A 64 KiB handout can expand when escaped as JSON.
 const MAX_JSON: usize = 512 * 1024;
@@ -33,6 +34,7 @@ const MAX_JSON: usize = 512 * 1024;
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
+    Preflight,
     Pair,
     Poll,
     Frame,
@@ -44,6 +46,7 @@ pub enum Action {
 pub(super) struct Receiver {
     connection: Mutex<Option<Connection>>,
     transfers: Semaphore,
+    images: Semaphore,
 }
 
 impl Default for Receiver {
@@ -51,6 +54,7 @@ impl Default for Receiver {
         Self {
             connection: Mutex::new(None),
             transfers: Semaphore::new(MAX_TRANSFERS),
+            images: Semaphore::new(MAX_VISUAL_TRANSFERS),
         }
     }
 }
@@ -139,6 +143,14 @@ impl Receiver {
         // An aborted webview request may still be downloading in Rust.
         // Bound these separately so they never queue up a control poll.
         let _transfer = match action {
+            // Native transfers can outlive a cancelled webview request.
+            // A full image queue must never block the base frame or media.
+            Action::Frame if body.get("visualSeq").is_some() => Some(
+                tokio::time::timeout(Duration::from_secs(2), self.images.acquire())
+                    .await
+                    .map_err(|_| TRANSPORT_ERROR)?
+                    .map_err(|_| TRANSPORT_ERROR)?,
+            ),
             Action::Segment => Some(self.transfers.try_acquire().map_err(|_| SEGMENT_BUSY)?),
             // A cancelled request may still own a slot until reqwest exits.
             // Allow a short handover without holding up poll or Blank.
@@ -152,19 +164,24 @@ impl Receiver {
         };
         let http = self.client(&url, endpoints)?;
         let origin = url.origin().ascii_serialization();
-        url.set_path(match action {
-            Action::Pair => "/api/screen/pair",
-            Action::Poll => "/api/screen/poll",
-            Action::Frame => "/api/screen/frame",
-            Action::Segment => "/api/screen/segment",
-            Action::Media => "/api/screen/media",
-        });
+        let endpoint = match action {
+            Action::Preflight => "preflight",
+            Action::Pair => "pair",
+            Action::Poll => "poll",
+            Action::Frame => "frame",
+            Action::Segment => "segment",
+            Action::Media => "media",
+        };
+        url.set_path(&format!(
+            "/api/screen/v{}/{endpoint}",
+            super::PLAYBACK_REVISION
+        ));
         let mut request = http
             .post(url)
             .header(header::ORIGIN, origin)
             .header(header::CONTENT_TYPE, "application/json")
             .body(bytes);
-        if !matches!(action, Action::Pair) {
+        if !matches!(action, Action::Preflight | Action::Pair) {
             let token = token
                 .filter(|t| !t.is_empty() && t.len() <= 256)
                 .ok_or("Missing screen approval.")?;
@@ -385,11 +402,11 @@ mod tests {
     async fn pinned_host_cannot_redirect_or_stream_an_unbounded_response() {
         let router = Router::new()
             .route(
-                "/api/screen/pair",
+                "/api/screen/v2/pair",
                 post(|| async { Redirect::temporary("/other") }),
             )
             .route(
-                "/api/screen/poll",
+                "/api/screen/v2/poll",
                 post(|| async {
                     Body::from_stream(futures_util::stream::iter([
                         Ok::<_, std::io::Error>(vec![0; MAX_JSON]),
@@ -445,13 +462,13 @@ mod tests {
     async fn sound_segments_are_authenticated_and_never_block_control_polls() {
         let router = Router::new()
             .route(
-                "/api/screen/poll",
+                "/api/screen/v2/poll",
                 post(|| async { Json(json!({"state":"blank"})) }),
             )
             .route(
-                "/api/screen/segment",
+                "/api/screen/v2/segment",
                 post(|req: Request<Body>| async move {
-                    assert_eq!(req.uri(), "/api/screen/segment");
+                    assert_eq!(req.uri(), "/api/screen/v2/segment");
                     assert_eq!(req.headers()[header::AUTHORIZATION], "Bearer display");
                     assert_eq!(
                         req.headers()[header::ORIGIN],
@@ -503,14 +520,95 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn playback_fragments_keep_their_clock_and_never_block_control() {
+    async fn pending_visual_images_leave_the_base_frame_blank_and_media_available() {
+        use std::sync::Arc;
+        let started = Arc::new(Semaphore::new(0));
+        let finish = Arc::new(Semaphore::new(0));
+        let sending = started.clone();
+        let release = finish.clone();
         let router = Router::new()
             .route(
-                "/api/screen/poll",
+                "/api/screen/v2/poll",
                 post(|| async { Json(json!({"state":"blank"})) }),
             )
             .route(
-                "/api/screen/media",
+                "/api/screen/v2/media",
+                post(|| async {
+                    (
+                        [
+                            ("content-type", "application/octet-stream"),
+                            ("x-screen-time", "1"),
+                        ],
+                        vec![1u8],
+                    )
+                }),
+            )
+            .route(
+                "/api/screen/v2/frame",
+                post(move |Json(req): Json<Value>| {
+                    let sending = sending.clone();
+                    let release = release.clone();
+                    async move {
+                        let data = Body::from_stream(futures_util::stream::once(async move {
+                            if req.get("visualSeq").is_some() {
+                                sending.add_permits(1);
+                                release.acquire().await.unwrap().forget();
+                            }
+                            Ok::<_, std::io::Error>(vec![1u8])
+                        }));
+                        ([("content-type", "image/png")], data)
+                    }
+                }),
+            );
+        let (endpoint, server) = serve(router).await;
+        let tv = Receiver::default();
+        let address = endpoint.to_string();
+        let send = |action, body| tv.request(&address, &[], action, body, Some("display"));
+        let images = futures_util::future::join_all(
+            (1..=MAX_VISUAL_TRANSFERS)
+                .map(|seq| send(Action::Frame, json!({"frame":"picture","visualSeq":seq}))),
+        );
+        let controls = async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                started.acquire_many(MAX_VISUAL_TRANSFERS as u32),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+            assert_eq!(tv.images.available_permits(), 0);
+            assert_eq!(tv.transfers.available_permits(), MAX_TRANSFERS);
+            let frame = send(Action::Frame, json!({"frame":"picture"}))
+                .await
+                .unwrap();
+            assert_eq!(&frame[..3], &[0, 200, 1]);
+            let segment = send(Action::Media, json!({})).await.unwrap();
+            assert_eq!(&segment[..3], &[0, 200, 3]);
+            let poll = send(Action::Poll, json!({})).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&poll[7..]).unwrap()["state"],
+                "blank"
+            );
+            finish.add_permits(MAX_VISUAL_TRANSFERS);
+        };
+        let (images, ()) = tokio::join!(images, controls);
+        for image in images {
+            assert_eq!(&image.unwrap()[..3], &[0, 200, 1]);
+        }
+        assert_eq!(tv.images.available_permits(), MAX_VISUAL_TRANSFERS);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn playback_fragments_keep_their_clock_and_never_block_control() {
+        let router = Router::new()
+            .route(
+                "/api/screen/v2/poll",
+                post(|| async { Json(json!({"state":"blank"})) }),
+            )
+            .route(
+                "/api/screen/v2/media",
                 post(|req: Request<Body>| async move {
                     assert_eq!(req.headers()[header::AUTHORIZATION], "Bearer display");
                     (
@@ -588,7 +686,7 @@ mod tests {
     #[tokio::test]
     async fn segment_size_limit_applies_to_streams_and_failed_requests() {
         let router = Router::new().route(
-            "/api/screen/segment",
+            "/api/screen/v2/segment",
             post(|Json(req): Json<Value>| async move {
                 let mut response = Response::builder()
                     .header("content-type", "audio/mpeg")

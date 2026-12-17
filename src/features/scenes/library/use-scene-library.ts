@@ -7,28 +7,16 @@ import {
   useState,
 } from "react";
 
-import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
+import { readSceneLibrary, type Catalog } from "./read-library";
+import { errorMessage, storage } from "@/lib/tauri";
 import { sameLayout, type Library } from "../model";
 
-type Catalog = Pick<Library, "media" | "clips" | "builtInSounds"> & {
-  mediaWarnings?: string[];
-};
-type LibraryResult = Omit<Library, "media"> & Partial<Catalog>;
-
-// Older hosts ignore layoutsOnly and return the entire library. An empty
-// media array is authoritative, whereas an omitted array reuses the catalog.
 async function listLibrary(
   campaignId: string | undefined,
   catalog: Catalog | null,
 ) {
-  const result = await sceneCommand<LibraryResult>({
-    action: "list",
-    campaignId,
-    ...(catalog && { layoutsOnly: true }),
-  });
-  if (result.media) return { ...result, media: result.media };
-  if (!catalog)
-    throw Error("The media library is missing. Refresh the scene list.");
+  if (!catalog) return readSceneLibrary(campaignId);
+  const result = await readSceneLibrary(campaignId, true);
   return {
     ...result,
     ...catalog,
@@ -85,6 +73,7 @@ export function useSceneLibrary(
   );
   const [artVersion, setArtVersion] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const request = useRef<ReturnType<typeof listLibrary> | null>(null);
   const catalog = useRef<Catalog | null>(null);
 
@@ -106,6 +95,7 @@ export function useSceneLibrary(
           const { media, clips, builtInSounds, mediaWarnings } = next;
           catalog.current = { media, clips, builtInSounds, mediaWarnings };
           dispatchLibrary(next);
+          setReadFailed(false);
           setLoaded(true);
         },
       };
@@ -121,6 +111,7 @@ export function useSceneLibrary(
       latest.current = pending.result.then(pending.commit, (err) => {
         if (!pending.current()) return;
         request.current = null;
+        setReadFailed(true);
         setError(errorMessage(err));
       });
       return latest.current;
@@ -203,6 +194,7 @@ export function useSceneLibrary(
     thumbnailVersion,
     artVersion,
     loaded,
+    libraryUnavailable: !loaded && readFailed,
     refresh,
     readLibrary,
     writeAndRefresh,

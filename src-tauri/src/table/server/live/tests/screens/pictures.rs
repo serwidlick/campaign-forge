@@ -1,4 +1,5 @@
 use super::*;
+mod checks;
 mod encounter_save;
 mod fog;
 mod observer;
@@ -10,10 +11,10 @@ use uuid::Uuid;
 
 fn sample() -> Value {
     json!({
-        "id":"","name":"Private tavern plan","version":1,"canvas":[16,9],"order":1,"notes":"Do not broadcast!",
+        "id":"","name":"Private tavern plan","version":crate::storage::scenes::LATEST_SCENE_VERSION,"canvas":[16,9],"order":1,"notes":"Do not broadcast!",
         "items":[
-            {"id":Uuid::new_v4().to_string(),"kind":"text","text":"Meet at dawn","rect":[0,0,1,1],"fit":"contain"},
-            {"id":Uuid::new_v4().to_string(),"kind":"image","hidden":true,"rect":[0,0,1,1],"fit":"contain"}
+            {"id":Uuid::new_v4().to_string(),"kind":"text","text":"Meet at dawn","rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()},
+            {"id":Uuid::new_v4().to_string(),"kind":"image","hidden":true,"rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()}
         ]
     })
 }
@@ -78,7 +79,14 @@ async fn imported_artwork_needs_current_approval_during_preview_fetch_and_renewa
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(10, 10)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -242,11 +250,35 @@ async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_pict
     let edit = command(s, json!({"action":"editLive","target":0}))
         .await
         .unwrap();
+    // A valid edit proof cannot send a cursor, even before a tool is active.
+    assert!(
+        command(
+            s,
+            json!({"action":"pointer","target":0,"proof":edit["liveProof"],"point":[0.1,0.1]})
+        )
+        .await
+        .is_err()
+    );
+    let grant = command(s, json!({"action":"beginTool","tool":"pointer","target":0}))
+        .await
+        .unwrap();
+    assert!(
+        command(
+            s,
+            json!({"action":"pointer","target":0,"proof":grant["toolProof"],"point":[0.1,0.1]})
+        )
+        .await
+        .is_err()
+    );
+    let sequence = std::cell::Cell::new(0u64);
     let point = |target, value: Value| {
+        let seq = sequence.get() + 1;
+        sequence.set(seq);
         command(
             s,
             json!({
-                "action":"pointer","target":target,"proof":edit["liveProof"],"point":value,
+                "action":"pointer","target":target,"proof":grant["toolProof"],"point":value,
+                "sample":{"op":"send","seq":seq,"id":format!("{seq:032x}")},
             }),
         )
     };
@@ -272,7 +304,7 @@ async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_pict
     assert_eq!(
         read(response).await,
         json!({
-            "state":"pointer","revision":one["revision"],"seq":1,"point":[0.25,0.75]
+            "state":"pointer","revision":one["revision"],"seq":1,"sampleId":format!("{:032x}",4),"point":[0.25,0.75]
         })
     );
     point(0, json!([0.5, 0.5])).await.unwrap();
@@ -281,13 +313,16 @@ async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_pict
     assert_eq!(
         read(poll(&b, &two, 0).await).await,
         json!({
-            "state":"pointer","revision":two["revision"],"seq":3,"point":[0.0,1.0]
+            "state":"pointer","revision":two["revision"],"seq":3,"sampleId":format!("{:032x}",6),"point":[0.0,1.0]
         })
     );
     assert_eq!(poll_media(&table, &a, Some(0)).await, one);
     let (full, _) = read_inline(poll(&a, &json!({"revision":0}), 0).await).await;
     assert_eq!(full["frame"], one["frame"]);
-    assert_eq!(full["pointer"], json!({"seq":3,"point":[0.0,1.0]}));
+    assert_eq!(
+        full["pointer"],
+        json!({"seq":3,"sampleId":format!("{:032x}",6),"point":[0.0,1.0]})
+    );
     point(0, Value::Null).await.unwrap();
     let hidden = read(poll(&a, &one, 3).await).await;
     assert_eq!(hidden["state"], "pointer");
@@ -325,12 +360,15 @@ async fn slow_tv_receives_overlapping_pings_on_poll_and_frame_renewal() {
     };
     // A previous sequence number forces an immediate capabilities refresh.
     let _ = read(poll(revision, 99).await).await;
-    let edit = command(s, json!({"action":"editLive"})).await.unwrap();
-    for (x, color) in [(0.2, "#FF9933"), (0.8, "#3366ff")] {
+    let grant = command(s, json!({"action":"beginTool","tool":"ping"}))
+        .await
+        .unwrap();
+    for (seq, x, color) in [(1, 0.2, "#FF9933"), (2, 0.8, "#3366ff")] {
         let status = command(
             s,
             json!({
-                "action":"pointer","proof":edit["liveProof"],"point":[x,0.4],
+                "action":"pointer","proof":grant["toolProof"],"point":[x,0.4],
+                "sample":{"op":"send","seq":seq,"id":format!("{seq:032x}")},
                 "mark":{"kind":"ping"},"color":color
             }),
         )
@@ -343,8 +381,8 @@ async fn slow_tv_receives_overlapping_pings_on_poll_and_frame_renewal() {
     let full = read(poll(0, 0).await).await;
     assert_eq!(full["frame"], picture["frame"]);
     for payload in [&latest, &full["pointer"]] {
-        assert_eq!(payload["point"], json!([0.8, 0.4]));
-        assert_eq!(payload["color"], "#3366ff");
+        assert!(payload.get("point").is_none() && payload.get("color").is_none());
+        assert_eq!(payload["pings"][1]["point"], json!([0.8, 0.4]));
         assert_eq!(payload["mark"], json!({"kind":"ping"}));
         assert_eq!(payload["pings"][0]["color"], "#FF9933");
         assert_eq!(payload["pings"][1]["color"], "#3366ff");
@@ -431,6 +469,51 @@ async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
     let blank = poll_motion(&table, &a, &normal["revision"]).await;
     assert_eq!(blank["state"], "blank");
     assert!(blank.get("motion").is_none());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn separately_presented_copies_are_independent_even_when_pixels_match() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let one = pair_display(host, &table.http, &table.origin).await;
+    let two = pending_display(&table, 2).await;
+    command(host, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    let scene = sample();
+    for (target, token) in [(1, &one), (2, &two)] {
+        poll_media(&table, token, None).await;
+        let (show, _) = review(&table, &scene, target).await;
+        command(host, show).await.unwrap();
+        paint(&table, usize::from(target), token).await;
+        assert!(
+            command(host, json!({"action":"editLive","target":target}))
+                .await
+                .is_ok()
+        );
+    }
+    let group = command(host, json!({"action":"status","target":0}))
+        .await
+        .unwrap();
+    assert_eq!(group["display"], "mixed");
+    assert_ne!(
+        group["screens"][0]["presentationId"],
+        group["screens"][1]["presentationId"]
+    );
+    assert!(
+        command(host, json!({"action":"editLive","target":0}))
+            .await
+            .is_err()
+    );
+    assert!(
+        command(
+            host,
+            json!({"action":"beginTool","tool":"pointer","target":0})
+        )
+        .await
+        .is_err()
+    );
     table.close().await;
 }
 
@@ -619,12 +702,13 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
     assert!(recovered.get("liveProof").is_none());
     assert!(recovered.get("liveFrame").is_none());
     assert_eq!(recovered["live"], ready["live"]);
-    // Reading the exact confirmed paint must not acquire a render slot.
+    // Layout reads never acquire a render slot or expose artwork, even
+    // when a caller attempts to request a still image.
     {
         let state = table.app.state::<AppState>();
         let _busy = state.scene_renders.try_acquire_many(2).unwrap();
         let snapshot = preview().await.unwrap();
-        assert_eq!(snapshot["liveFrame"], json!({"data":approved}));
+        assert!(snapshot.get("liveFrame").is_none());
         assert_eq!(snapshot["live"], ready["live"]);
         assert!(snapshot.get("liveProof").is_none());
     }
@@ -696,7 +780,7 @@ async fn replacing_a_public_map_between_polls_requires_fresh_review_before_a_liv
     let mut scene = sample();
     scene["items"][0] = json!({
         "id":Uuid::new_v4().to_string(), "kind":"map", "sourceId":map.meta.id,
-        "rect":[0,0,1,1], "fit":"contain"
+        "rect":[0,0,1,1], "fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
     let (show, before) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
@@ -707,6 +791,21 @@ async fn replacing_a_public_map_between_polls_requires_fresh_review_before_a_liv
 
     // No file watcher, renewal or frame request between the overwrite and the edit.
     replace([255, 0, 0]);
+    // A correctable caption is no excuse to retain a revoked source.
+    let mut invalid = next.clone();
+    invalid["items"][1]["kind"] = json!("text");
+    invalid["items"][1]["hidden"] = json!(false);
+    invalid["items"][1]["text"] = json!("1/");
+    assert!(
+        command(
+            s,
+            json!({
+                "action":"updateLive","sceneChecks":true,"scene":invalid,"proof":linked["liveProof"]
+            })
+        )
+        .await
+        .is_err()
+    );
     let result = command(
         s,
         json!({
@@ -747,7 +846,14 @@ async fn replacing_the_last_copy_requires_a_new_preview_after_a_private_save() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let original = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &original, 1).await;
     command(s, show).await.unwrap();
@@ -800,7 +906,14 @@ async fn disconnect_cannot_skip_a_new_last_copy_warning_between_status_polls() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
@@ -837,7 +950,14 @@ async fn losing_a_second_tv_changes_the_last_copy_offer_and_saving_the_layout_cl
         .unwrap();
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let mut draft = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     draft["items"][0]["text"] = json!("Unsaved change");
     let (show, _) = review(&table, &draft, 0).await;
@@ -866,7 +986,14 @@ async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion(
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let (show, _) = review(&table, &scene, 1).await;
     command(s, show).await.unwrap();
@@ -926,7 +1053,14 @@ async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
     command(s, json!({"action":"allow","target":2}))
         .await
         .unwrap();
-    let gm = |input| screen::library(s.app.clone(), Some(s.screen.clone()), None, input);
+    let gm = |input| {
+        screen::library(
+            s.app.clone(),
+            Some(s.screen.clone()),
+            None,
+            playback_input(input),
+        )
+    };
     let saved = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let mut live = saved.clone();
     for (target, token, caption) in [(1, &a, "First"), (2, &b, "Second")] {
@@ -943,7 +1077,7 @@ async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
             .map(|screen|json!({"target":screen["target"],"revision":screen["revision"],"variant":screen["variant"]})).collect();
         assert_eq!(copies.len(), 2);
         assert_ne!(copies[0]["variant"], copies[1]["variant"]);
-        json!({"action":"delete","sceneVersion":2,"id":saved["id"],"revision":saved["revision"],"epoch":status["epoch"],"copies":copies})
+        json!({"action":"delete","id":saved["id"],"revision":saved["revision"],"epoch":status["epoch"],"copies":copies})
     };
     let stale = removal(&command(s, json!({"action":"status"})).await.unwrap());
     live["items"][0]["text"] = json!("New second");
@@ -961,11 +1095,9 @@ async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
     }
     let status = command(s, json!({"action":"status"})).await.unwrap();
     gm(removal(&status)).await.unwrap();
-    let restored = gm(
-        json!({"action":"restore","sceneVersion":2,"id":saved["id"],"revision":saved["revision"]}),
-    )
-    .await
-    .unwrap();
+    let restored = gm(json!({"action":"restore","id":saved["id"],"revision":saved["revision"]}))
+        .await
+        .unwrap();
     assert_eq!(restored, saved);
     for token in [&a, &b] {
         assert_eq!(poll_media(&table, token, None).await["state"], "blank");
@@ -979,7 +1111,7 @@ async fn only_paired_gms_can_get_the_private_library_or_the_confirmation_proof()
     let seat = table.seat("Player").await;
     for command in ["scene_command", "table_screen", "table_watch_screen"] {
         let input = if command == "scene_command" {
-            json!({"action":"list","sceneVersion":2})
+            json!({"action":"list"})
         } else {
             json!({"action":"editLive"})
         };
@@ -998,9 +1130,12 @@ async fn only_paired_gms_can_get_the_private_library_or_the_confirmation_proof()
         &table,
         &seat.token,
         "scene_command",
-        json!({"action":"list","sceneVersion":2}),
+        json!({"action":"list"}),
     )
     .await;
-    assert_eq!(private["sceneVersion"], 2);
+    assert_eq!(
+        private["sceneVersion"],
+        crate::storage::scenes::LATEST_SCENE_VERSION
+    );
     table.close().await;
 }

@@ -7,6 +7,29 @@ import { act, Children, createElement, StrictMode } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
+// Mirror the current host's two list responses in editing tests.
+function mockSceneHost(reply, options) {
+  mockIPC(async (name, args) => {
+    const response = await reply(name, args);
+    if (name !== "scene_command" || args.input.action !== "list")
+      return response;
+    const data = {
+      sceneVersion: 13,
+      playbackRevision: 2,
+      records: [],
+      trash: [],
+      ...response,
+    };
+    if (args.input.layoutsOnly) {
+      delete data.media;
+      delete data.clips;
+      delete data.builtInSounds;
+      delete data.mediaWarnings;
+    }
+    return data;
+  }, options);
+}
+
 const {
   newItem,
   newScene,
@@ -49,7 +72,7 @@ test("live comparisons ignore private metadata but detect public geometry, crops
   );
   for (const patch of [
     { view: { center: [0, 0], zoom: 1 } },
-    { annotations: !map.annotations },
+    { annotations: { ...map.annotations, pins: !map.annotations.pins } },
     { sourceId: "city" },
     { fit: "cover" },
     { transparent: true },
@@ -60,6 +83,39 @@ test("live comparisons ignore private metadata but detect public geometry, crops
   assert.equal(samePicture(a, { ...a, canvas: [9, 16] }), false);
   assert.equal(samePicture(a, { ...a, items: [text, map] }), false);
   assert.equal(samePicture(a, { ...a, items: [map] }), false);
+});
+
+test("only a structured board can supply a turn order layer", async (t) => {
+  const board = { names: ["Now · Scout", "Mira"], current: 1, cellWidth: 8 };
+  const handout = { text: "Handout\n\nRead aloud", wholeBody: false };
+  let reply, read;
+  await mount(
+    t,
+    () => {},
+    async () => {
+      mockSceneHost(() => reply);
+      const { createLayerReader, layerKey } = await loadModule(
+        "/src/features/scenes/editor-layers.ts",
+      );
+      read = (kind, response) => {
+        reply = response;
+        const key = layerKey("campaign", kind, { id: "page" });
+        return new Promise((resolve) =>
+          createLayerReader().subscribe(key, resolve),
+        );
+      };
+    },
+  );
+  assert.deepEqual(await read("initiative", { board }), { board });
+  assert.deepEqual(await read("handout", handout), handout);
+  for (const bad of [
+    handout,
+    { board: null },
+    { board: { ...board, current: 2 } },
+    { board: { ...board, names: [] } },
+    { board: { ...board, cellWidth: 0 } },
+  ])
+    assert.match((await read("initiative", bad)).error, /turn order board/);
 });
 
 test("a paged handout must be public and the only visible layer", () => {
@@ -273,7 +329,7 @@ test("an abandoned private preview never reopens on undo and ordinary edits skip
       preview = useScenePreview(controller, scene, library, undefined);
     },
     async () => {
-      mockIPC(() => slow.promise, { shouldMockEvents: true });
+      mockSceneHost(() => slow.promise, { shouldMockEvents: true });
       ({ useScenePreview } = await loadModule(
         "/src/features/scenes/use-scene-preview.ts",
       ));
@@ -320,7 +376,7 @@ test("an in-flight private preview cannot return after the GM loses the host and
       );
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (name) => {
           if (name === "scene_command") {
             reads++;
@@ -372,7 +428,7 @@ test("a preview survives an unrelated save but expires when its artwork changes"
       );
     },
     async () => {
-      mockIPC(() => ({ data: "cover", wholeBody: false }), {
+      mockSceneHost(() => ({ data: "cover", wholeBody: false }), {
         shouldMockEvents: true,
       });
       ({ useScenePreview } = await loadModule(
@@ -406,7 +462,7 @@ test("refreshing an edited scene preserves other rows and the media catalog unti
       editor = useScenes();
     },
     async () => {
-      mockIPC(() => globalThis.structuredClone(library), {
+      mockSceneHost(() => globalThis.structuredClone(library), {
         shouldMockEvents: true,
       });
       ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
@@ -451,7 +507,7 @@ test("a duplicate keeps the selected layers and mixer track under their new IDs"
       editor = useScenes(initial);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (_cmd, { input }) => {
           if (input.action === "save") {
             copy = { ...input.scene, id: "copy", revision: "copy-version" };
@@ -526,6 +582,53 @@ test("batched undo and redo use the newest draft without restoring a removed gro
   assert.equal(editor.future.length, 0);
 });
 
+test("all scene readers require current versions and the requested list shape", async (t) => {
+  let readSceneLibrary;
+  const current = {
+    sceneVersion: 13,
+    playbackRevision: 2,
+    records: [],
+    trash: [],
+    scenes: [],
+  };
+  let response;
+  await mount(
+    t,
+    () => {},
+    async () => {
+      mockIPC(() => response, { shouldMockEvents: true });
+      ({ readSceneLibrary } = await loadModule(
+        "/src/features/scenes/library/read-library.ts",
+      ));
+    },
+  );
+  for (const patch of [
+    { playbackRevision: 1 },
+    { sceneVersion: 12 },
+    { playbackRevision: undefined },
+    { sceneVersion: undefined },
+  ]) {
+    response = { ...current, media: [], ...patch };
+    await assert.rejects(
+      readSceneLibrary("campaign"),
+      /Update the campaign host/,
+    );
+  }
+  response = { ...current, media: [] };
+  assert.deepEqual(await readSceneLibrary("campaign"), response);
+  await assert.rejects(readSceneLibrary("campaign", true), /Unexpected media/);
+  response = current;
+  await assert.rejects(
+    readSceneLibrary("campaign"),
+    /media library is missing/,
+  );
+  assert.deepEqual(await readSceneLibrary("campaign", true), current);
+  response = { ...current, clips: [] };
+  await assert.rejects(readSceneLibrary("campaign", true), /Unexpected media/);
+  response = { ...current, trash: undefined, media: [] };
+  await assert.rejects(readSceneLibrary("campaign"), /incomplete/);
+});
+
 test("layout refreshes reuse media until an asset event, including a change mid-save", async (t) => {
   let editor,
     useScenes,
@@ -548,7 +651,7 @@ test("layout refreshes reuse media until an asset event, including a change mid-
       editor = useScenes(saved);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         async (_cmd, { input }) => {
           if (input.action === "save") {
             saved = { ...input.scene, revision: saved.revision + "+" };
@@ -614,7 +717,7 @@ test("a local save and its event share one read while a later external edit wins
       editor = useScenes(initial);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         async (_cmd, { input }) => {
           calls.push(input.action);
           if (input.action === "save") {
@@ -664,7 +767,7 @@ test("a write across reconnect stays pending through a superseding folder read",
       editor = useScenes(initial, false, undefined, offline);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         async (_cmd, { input }) => {
           if (input.action === "save") {
             await write.promise;
@@ -734,7 +837,7 @@ test("staging a cue retires the previous output once and respects pending choice
       session = useSceneQueue(editor, false, () => {});
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (_cmd, { input }) => {
           if (input.action === "save") {
             calls.push("save");
@@ -820,7 +923,7 @@ async function queueEditor(t) {
       browser = useSceneQueue(editor, false, () => {});
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         async () => {
           if (hold) await hold.promise;
           return structuredClone(library);
@@ -947,7 +1050,7 @@ test("saving a scene keeps the conflict banner hidden until the library catches 
       editor = useScenes(initial);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (_command, { input }) => {
           if (input.action === "save") {
             updated = { ...input.scene, revision: "two" };
@@ -1086,7 +1189,7 @@ test("close and library navigation recheck the last receipt and retain the draft
       editor = useScenes(undefined, false, controller);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (_cmd, { input }) => {
           if (input.action === "save") throw Error("disk full");
           return { scenes: [], media: [] };
@@ -1186,7 +1289,7 @@ test("discarding private edits resumes the confirmed picture without publishing 
       editor = useScenes(incoming);
     },
     async () => {
-      mockIPC(() => ({ scenes: [disk], media: [] }), {
+      mockSceneHost(() => ({ scenes: [disk], media: [] }), {
         shouldMockEvents: true,
       });
       ({ useScenes } = await loadModule("/src/features/scenes/use-scenes.ts"));
@@ -1235,7 +1338,7 @@ test("Save before Edit live keeps private notes on disk and protects the newer v
       editor = useScenes(incoming);
     },
     async () => {
-      mockIPC(
+      mockSceneHost(
         (_command, { input }) => {
           if (input.action === "save") {
             disk = { ...input.scene, revision: "new" };
@@ -1430,17 +1533,48 @@ test("background changes affect only the selected layer, support undo and surviv
   assert.equal(sameLayout(editor.scene, initial), true);
 });
 
+test("the remote editor resolves video name collisions once for every layer control", async (t) => {
+  const { ScenesPanel } = await loadModule(
+    "/src/features/scenes/ScenesPanel.tsx",
+  );
+  const caption = { ...newItem("text"), text: "Harbour" };
+  const initial = {
+    ...newScene(),
+    items: [caption],
+    tracks: [
+      { id: "film", name: "Harbour", kind: "video", video: { hidden: true } },
+    ],
+  };
+  let panel;
+  await mount(t, () => {
+    panel = ScenesPanel({ initial });
+  });
+  const canvas = find(panel, (p) => "videoEditing" in p).props;
+  const layers = find(panel, (p) => "updateVideo" in p).props;
+  const inspector = find(panel, (p) => p.arrange).props;
+  assert.deepEqual(layers.videos, []);
+  assert.equal(layers.identities, canvas.identities);
+  assert.equal(inspector.identities, canvas.identities);
+  assert.equal(canvas.identities.get(caption.id).name, "Text · Harbour");
+  assert.equal(canvas.identities.get("film").name, "Video · Harbour");
+});
+
 test("a template's empty frames open the matching source picker in one click", async (t) => {
+  const { layerNames } = await loadModule(
+    "/src/features/scenes/layer-names.ts",
+  );
   const { SceneCanvas } = await loadModule(
     "/src/features/scenes/SceneCanvas.tsx",
   );
   const scene = newScene("side");
   const picked = [];
+  const sources = catalog([], []);
   let view;
   await mount(t, () => {
     view = SceneCanvas({
       scene,
-      sources: catalog([], []),
+      sources,
+      identities: layerNames(scene.items, [], sources),
       swap: (item) => picked.push(item),
     });
   });
@@ -1492,7 +1626,7 @@ test("templates and copies have independent UUIDs on a LAN HTTP origin", (t) => 
 });
 
 test("all eight map detail combinations round-trip and only newly enabled categories require live checks", async () => {
-  const { addsDetails, categories, setDetail } = await loadModule(
+  const { addsDetails, setDetail } = await loadModule(
     "/src/features/scenes/map-details.ts",
   );
   const map = newItem("map", "harbour");
@@ -1503,11 +1637,11 @@ test("all eight map detail combinations round-trip and only newly enabled catego
       routes: !!(bits & 2),
       territories: !!(bits & 4),
     };
-    let annotations = true;
+    let annotations = map.annotations;
     for (const [key, on] of Object.entries(wanted))
       annotations = setDetail(annotations, key, on);
-    assert.deepEqual(categories(annotations), wanted);
-    if (bits === 0 || bits === 7) assert.equal(annotations, !!bits);
+    assert.deepEqual(annotations, wanted);
+    assert.equal(typeof annotations, "object");
     const item = { ...map, annotations };
     const draft = edit(openDraft(saved), { items: [item] });
     const copy = JSON.parse(JSON.stringify(draft.scene));
@@ -1532,19 +1666,49 @@ test("all eight map detail combinations round-trip and only newly enabled catego
 
 test("new map layers include shared details, while stored opt-outs survive reopening and relinking", () => {
   const map = newItem("map", "harbour");
-  assert.equal(map.annotations, true);
-  const placeholder = { ...newScene("side").items[0], annotations: false };
-  assert.equal(swap(placeholder, "map", "harbour").annotations, true);
-  assert.equal(
+  assert.deepEqual(map.annotations, {
+    pins: true,
+    routes: true,
+    territories: true,
+  });
+  const placeholder = {
+    ...newScene("side").items[0],
+    annotations: { pins: false, routes: false, territories: false },
+  };
+  assert.deepEqual(swap(placeholder, "map", "harbour").annotations, {
+    pins: true,
+    routes: true,
+    territories: true,
+  });
+  assert.deepEqual(
     swap(newItem("portrait", "innkeeper"), "map", "harbour").annotations,
-    true,
+    { pins: true, routes: true, territories: true },
   );
-  const previous = { ...map, annotations: false };
+  const previous = {
+    ...map,
+    annotations: { pins: false, routes: false, territories: false },
+  };
   const saved = { ...newScene(), items: [previous] };
-  assert.equal(openDraft(saved).scene.items[0].annotations, false);
-  assert.equal(duplicate(saved, 10).items[0].annotations, false);
-  assert.equal(swap(previous, "map", "port").annotations, false);
-  assert.equal(swap(map, "image", "ship").annotations, false);
+  assert.deepEqual(openDraft(saved).scene.items[0].annotations, {
+    pins: false,
+    routes: false,
+    territories: false,
+  });
+  assert.deepEqual(duplicate(saved, 10).items[0].annotations, {
+    pins: false,
+    routes: false,
+    territories: false,
+  });
+  assert.deepEqual(swap(previous, "map", "port").annotations, {
+    pins: false,
+    routes: false,
+    territories: false,
+  });
+  assert.deepEqual(swap(map, "image", "ship").annotations, {
+    pins: false,
+    routes: false,
+    territories: false,
+  });
 });
 
 test("swapping an item keeps the frame and stacking, clearing crop, text and map settings", () => {
@@ -1553,7 +1717,7 @@ test("swapping an item keeps the frame and stacking, clearing crop, text and map
     hidden: true,
     fit: "cover",
     view: { zoom: 3, center: [0.5, 0.7] },
-    annotations: true,
+    annotations: { pins: true, routes: true, territories: true },
   };
   const changed = swap(source, "portrait", "captain");
   assert.deepEqual(changed, {
@@ -1563,7 +1727,7 @@ test("swapping an item keeps the frame and stacking, clearing crop, text and map
     fit: "contain",
     view: null,
     text: null,
-    annotations: false,
+    annotations: { pins: false, routes: false, territories: false },
   });
   assert.equal(source.sourceId, "first");
   assert.equal(source.view.zoom, 3);

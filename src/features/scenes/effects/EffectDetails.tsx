@@ -16,12 +16,7 @@ import { type Scene, type Sources } from "../model";
 import { VisualCueFields } from "../VisualCueFields";
 import { useVisualFeatures } from "../use-visual-features";
 import { cueProblem, maxVisualCues, nextName } from "../visual-cues";
-import {
-  effectSlot,
-  visualCueVersion,
-  visualPreset,
-  visualSettings,
-} from "../visual-presets";
+import { visualPreset, visualSettings } from "../visual-presets";
 import {
   builtIns,
   instantiate,
@@ -34,9 +29,17 @@ import {
   type SavedEffect,
 } from "./catalogue";
 import type { EffectLibrary } from "./use-effect-library";
-import { LayerEditor, Hue } from "./LayerEditor";
+import { EffectAppearance, Hue } from "./EffectAppearance";
 import { EffectPreview } from "./EffectPreview";
-import { hasArtwork, recipeProblem } from "./recipes";
+import {
+  drawingNames,
+  editLayers,
+  effectColour,
+  hasArtwork,
+  newLayer,
+  recipeProblem,
+  tintEffect,
+} from "./recipes";
 
 export type Selection = {
   tile: EffectTile;
@@ -48,7 +51,6 @@ export type Destination = {
   scene: Scene;
   current?: VisualCue;
   sources: Sources;
-  version: number;
   artVersion: number;
   conflict: boolean;
   apply: (next: VisualCue) => void;
@@ -82,8 +84,7 @@ export function EffectDetails({
   busy: boolean;
 }) {
   const { tile, initial, saved: file } = selection;
-  const { scene, current, sources, version, artVersion, conflict } =
-    destination;
+  const { scene, current, sources, artVersion, conflict } = destination;
   const [draft, edit] = useState(initial);
   const [name, setName] = useState(file?.effect.name ?? tile.name);
   const [tags, setTags] = useState(tile.tags.join(", "));
@@ -92,24 +93,29 @@ export function EffectDetails({
   const saveName = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(!!(selection.saveOpen || file));
   // A save from the inspector should open at the name and tags, even
-  // when layer controls are taller than the phone's viewport.
+  // when appearance controls are taller than the phone's viewport.
   useLayoutEffect(() => {
-    if (!saving || file || !active) return;
-    const frame = requestAnimationFrame(() => {
-      saveName.current?.focus({ preventScroll: true });
-      saveName.current?.select();
-      saveName.current?.scrollIntoView({ block: "center" });
-    });
-    return () => cancelAnimationFrame(frame);
+    const input = saveName.current;
+    if (!saving || file || !active || !input) return;
+    const focus = () => {
+      if (saveName.current !== input) return;
+      input.focus({ preventScroll: true });
+      input.select();
+      input.scrollIntoView({ block: "center" });
+    };
+    // On first mount the parent still needs to call showModal(). Finish
+    // before the next user input so a move to Tags isn't overridden.
+    if (input.closest("dialog[open]")) focus();
+    else queueMicrotask(focus);
   }, [saving, file, active]);
   const create = tile.origin === "create";
-  const templates = builtIns.filter(
-    (t) => t.kind === "atmosphere" && t.minimum <= version,
-  );
+  const templates = builtIns.filter((t) => t.kind === "atmosphere");
   const [template, setTemplate] = useState("");
   function startWith(key: string) {
     const from = templates.find((t) => t.key === key) ?? tile;
-    const next = instantiate(from, scene, current);
+    let next = instantiate(from, scene, current);
+    if (key === "mist" || key === "vignette" || key === "artwork")
+      next = editLayers(next, [newLayer(key)]);
     setTemplate(key);
     change({ ...next, id: initial.id, durationMs: draft.durationMs });
   }
@@ -125,6 +131,7 @@ export function EffectDetails({
         : draft,
     [create, draft, current, name, scene.visualCues],
   );
+  const colour = effectColour(cue);
   const preview = useMemo(
     () => candidateScene(scene, cue, current),
     [scene, current, cue],
@@ -135,17 +142,14 @@ export function EffectDetails({
   const stale =
     !!file && !!library.index && file.revision !== summary?.revision;
   const archived = !!file?.effect.archived;
-  const newer = visualCueVersion(cue) > version;
   const full = !current && (scene.visualCues?.length ?? 0) >= maxVisualCues;
   const unavailable = conflict
     ? "The scene changed. Close this window and review the current draft."
-    : newer
-      ? "Update the campaign host and GM app for this effect."
-      : stale
-        ? "This effect changed elsewhere. Reload it or save your changes as a new copy."
-        : archived
-          ? "Restore this effect to use it in a scene."
-          : undefined;
+    : stale
+      ? "This effect changed elsewhere. Reload it or save your changes as a new copy."
+      : archived
+        ? "Restore this effect to use it in a scene."
+        : undefined;
   const requirement =
     unavailable ?? features.problem ?? cueProblem(cue, preview, sources);
   const ready = !requirement && !features.loading;
@@ -178,8 +182,7 @@ export function EffectDetails({
       latest.destination.scene !== scene ||
       latest.destination.current !== current ||
       latest.destination.artVersion !== artVersion ||
-      latest.destination.conflict ||
-      latest.destination.version < visualCueVersion(cue)
+      latest.destination.conflict
     )
       throw Error(
         "The destination or its sources changed. Check the effect and try again.",
@@ -239,7 +242,6 @@ export function EffectDetails({
   const canSave =
     library.enabled &&
     !conflict &&
-    !newer &&
     !busy &&
     !!name.trim() &&
     !recipeProblem(cue);
@@ -263,7 +265,8 @@ export function EffectDetails({
             {create ? "Create effect" : tile.name}
           </h3>
           <div className="truncate text-[11px] text-ink-400">
-            {tile.subtitle} · {effectSlot(cue.kind)} layer
+            {create ? "Custom effect" : tile.subtitle} ·{" "}
+            {visualPreset(cue.kind)?.label}
           </div>
         </div>
         {starId && !archived && library.index?.favourites && (
@@ -336,13 +339,16 @@ export function EffectDetails({
             <label>
               Start with
               <select
-                aria-label="Particle template"
+                aria-label="Effect template"
                 className={field + " mt-1"}
                 disabled={busy}
                 value={template}
                 onChange={(e) => startWith(e.target.value)}
               >
                 <option value="">Blank particles</option>
+                <option value="mist">{drawingNames.mist}</option>
+                <option value="vignette">{drawingNames.vignette}</option>
+                <option value="artwork">{drawingNames.artwork}</option>
                 {templates.map((t) => (
                   <option key={t.key} value={t.key}>
                     {t.name}
@@ -353,21 +359,20 @@ export function EffectDetails({
           </div>
         )}
         <fieldset
-          disabled={busy || newer || archived}
+          disabled={busy || archived}
           className="min-w-0 space-y-3 [&_input]:accent-ember-400"
         >
           {cue.recipe && (
-            <LayerEditor
+            <EffectAppearance
               cue={cue}
               sources={sources}
               change={change}
-              version={version}
+              creating={create}
             />
           )}
           <VisualCueFields
             scene={preview}
             sources={sources}
-            version={version}
             features={features.features}
             cue={cue}
             change={change}
@@ -376,11 +381,17 @@ export function EffectDetails({
             place={() => setPlacing(!placing)}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Hue
-              color={cue.color}
-              label={cue.recipe ? "Main colour" : "Colour"}
-              change={(color) => change({ ...cue, color })}
-            />
+            {colour && (
+              <Hue
+                color={colour}
+                label={
+                  (cue.recipe?.layers.length ?? 0) > 1
+                    ? "Main colour"
+                    : "Colour"
+                }
+                change={(color) => change(tintEffect(cue, color))}
+              />
+            )}
             {!current && (
               <Seconds
                 inline
@@ -394,7 +405,7 @@ export function EffectDetails({
             )}
           </div>
         </fieldset>
-        {library.enabled && !newer && (
+        {library.enabled && (
           <section className="space-y-2 border-t border-ink-700 pt-3">
             {!archived && (
               <>

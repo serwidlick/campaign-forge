@@ -6,7 +6,7 @@ import type { VisualCue } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import type { Library } from "../model";
 import { SceneDialog } from "../SceneDialog";
-import { visualCueVersion, visualPreset } from "../visual-presets";
+import { visualPreset } from "../visual-presets";
 import {
   builtIns,
   campaignTile,
@@ -26,33 +26,51 @@ import { EffectResults } from "./EffectResults";
 import { PackExchange } from "./PackExchange";
 import { useEffectLibrary, useEffectBackdrop } from "./use-effect-library";
 
+const template = visualPreset("atmosphere")!;
+const create: EffectTile = {
+  origin: "create",
+  key: "new",
+  kind: "atmosphere",
+  color: template.color,
+  name: "New atmosphere",
+  tags: [],
+  subtitle: "Custom effect",
+};
+
 export function EffectBrowser({
   destination,
   library,
   close,
   intent,
+  initial,
 }: {
   destination: Destination;
   library: Library;
   close: () => void;
-  intent?: "layers" | "save";
+  intent?: "edit" | "save" | "create";
+  initial?: Selection;
 }) {
-  const { scene, current, version, artVersion } = destination;
+  const { scene, current, artVersion } = destination;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const store = useEffectLibrary(
     campaignId,
-    !!library.effectLibrary && !!campaignId && !destination.conflict,
+    !!campaignId && !destination.conflict,
   );
   const backdrop = useEffectBackdrop(scene, campaignId, artVersion);
   const [picked, setPicked] = useState<Selection>(() => {
-    const tile = current ? currentTile(current) : builtIns[0]!;
+    if (initial) return initial;
+    const tile = current
+      ? currentTile(current)
+      : intent === "create"
+        ? create
+        : builtIns[0]!;
     return {
       tile,
       initial: instantiate(tile, scene, current),
       saveOpen: intent === "save",
     };
   });
-  const [detail, showDetail] = useState(!!intent);
+  const [detail, showDetail] = useState(!!intent || !!initial);
   const [message, notify] = useState("");
   const [failure, setFailure] = useState("");
   const [pending, setPending] = useState(false);
@@ -93,12 +111,6 @@ export function EffectBrowser({
     else if (!visible && !exchange && origin.current)
       origin.current.focus({ preventScroll: true });
   }, [visible, narrow, exchange]);
-  useEffect(() => {
-    if (intent === "layers")
-      pane.current
-        ?.querySelector<HTMLButtonElement>("[data-layer-add]")
-        ?.focus({ preventScroll: true });
-  }, [intent]);
   function back() {
     selection.current++;
     setReading(undefined);
@@ -151,7 +163,6 @@ export function EffectBrowser({
       archived: effect.archived,
       artwork: !!effect.artworkId,
       pack: store.index?.effects.find((e) => e.id === effect.id)?.pack ?? false,
-      minimum: visualCueVersion(cue),
     });
     setPicked({
       tile,
@@ -176,37 +187,42 @@ export function EffectBrowser({
       setPending(false);
     }
   }
-  const template = visualPreset("atmosphere")!;
-  const create: EffectTile = {
-    origin: "create",
-    key: "new",
-    kind: "atmosphere",
-    color: template.color,
-    name: "New atmosphere",
-    minimum: template.version,
-    tags: [],
-    subtitle: "Particles",
-  };
   const source = picked.tile.origin === "scene" ? picked.tile.scene : undefined;
   const sourceChanged =
     !!source &&
     !library.scenes.some(
       (s) => s.id === source.id && s.revision === source.revision,
     );
+  const goBack = exchange
+    ? () => setExchange(undefined)
+    : detail && narrow
+      ? back
+      : undefined;
   return (
     <SceneDialog
       title="Effect library"
       close={close}
-      onDismiss={() =>
-        exchange ? setExchange(undefined) : detail && narrow ? back() : close()
-      }
+      onDismiss={goBack}
+      onKeyDown={(event) => {
+        // Repeated native dialog cancellations can become non-cancelable.
+        // Use Escape for the internal back step before the browser closes it.
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          !goBack
+        )
+          return;
+        event.preventDefault();
+        goBack();
+      }}
       tall
       flush
       width="w-[min(96vw,72rem)] max-sm:max-w-[calc(100vw-1rem)]"
       headerClassName="min-h-14 gap-2 px-4 py-2"
       lead={
         <div className="mr-auto flex flex-1 items-center justify-end gap-2">
-          {!exchange && version >= 9 && store.enabled && (
+          {!exchange && store.enabled && (
             <Button
               aria-label="Create effect"
               size="sm"
@@ -275,7 +291,6 @@ export function EffectBrowser({
               stars={stars}
               pick={(tile) => void pick(tile)}
               selected={picked.tile.key}
-              version={version}
               star={(id) => void star(id)}
               disabled={pending}
               initial={packs ? "Packs" : "All"}

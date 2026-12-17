@@ -2,7 +2,10 @@ import { ArrowRight, Film, ImagePlus, Lock, Radio, Search } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/Button";
+import { useCampaignStore } from "@/stores/campaign-store";
+import { useLayer, type createLayerReader } from "./editor-layers";
 import { SceneDialog } from "./SceneDialog";
+import { SourceReadiness } from "./EncounterReadiness";
 import { LayerIcon } from "./SceneLayers";
 import {
   labels,
@@ -11,6 +14,7 @@ import {
   searchByName,
   type Kind,
   type SceneItem,
+  type Source,
   type Sources,
 } from "./model";
 import { emptySlot } from "./placement";
@@ -43,29 +47,48 @@ const sourceInfo = {
       </>
     ),
   },
+  battle: {
+    heading: "Encounters with a battle map",
+    hint: (
+      <>
+        In <strong>Encounters → Battle map</strong>, choose a map with a grid
+        and place the tokens. Share the encounter and its map with everyone. A
+        token shows a letter only for names ticked{" "}
+        <strong>Show on screen</strong>.
+      </>
+    ),
+  },
 };
 
 export function ItemPicker({
+  keepFraming,
+  setKeepFraming,
+  sceneChecks,
+  reader,
   item,
   sources,
   choose,
   close,
   pictures,
-  modern,
   problem,
   live,
   video,
+  videoReason,
   full,
 }: {
-  modern?: boolean;
   problem?: string;
   live?: boolean;
   item?: SceneItem;
   sources: Sources;
+  reader: ReturnType<typeof createLayerReader>;
   choose: (kind: Kind, id?: string, text?: string) => void;
+  keepFraming: boolean;
+  setKeepFraming: (keep: boolean) => void;
   close: () => void;
   pictures: () => void;
   video?: () => void;
+  videoReason?: string;
+  sceneChecks?: boolean;
   full?: boolean;
 }) {
   const [kind, setKind] = useState<Kind>(item?.kind ?? "map");
@@ -100,7 +123,6 @@ export function ItemPicker({
           >
             {!videoOnly &&
               (Object.keys(labels) as Kind[]).map((type) => {
-                if (type === "initiative" && !modern) return null;
                 return (
                   <button
                     type="button"
@@ -116,6 +138,11 @@ export function ItemPicker({
                   </button>
                 );
               })}
+            {!video && !item && videoReason && (
+              <p className="col-span-full px-1.5 pt-1 text-[11px] leading-4 text-ink-400">
+                {videoReason}
+              </p>
+            )}
             {video && !item && (
               <button
                 className={
@@ -171,12 +198,16 @@ export function ItemPicker({
               </>
             ) : (
               <SourcePicker
+                sceneChecks={sceneChecks}
                 key={kind}
+                reader={reader}
                 kind={kind}
                 entries={sources[kind]}
                 currentId={item?.kind === kind ? item.sourceId : undefined}
                 broadcasting={broadcasting}
                 pictures={pictures}
+                keepFraming={keepFraming}
+                setKeepFraming={setKeepFraming}
                 select={(id) => choose(kind, id)}
               />
             )}
@@ -187,7 +218,37 @@ export function ItemPicker({
   );
 }
 
+function PicturePreview({
+  reader,
+  kind,
+  source,
+}: {
+  reader: ReturnType<typeof createLayerReader>;
+  kind: "portrait" | "image";
+  source: Source;
+}) {
+  const campaign = useCampaignStore((s) => s.campaign?.id);
+  // Share the approved projection with the canvas. Only the focused choice
+  // is read, so opening a long list never fetches the whole library.
+  const { layer } = useLayer(reader, campaign, kind, source);
+  return layer && "src" in layer ? (
+    <img
+      className="size-14 shrink-0 rounded bg-ink-950 object-contain"
+      src={layer.src}
+      alt={source.name}
+    />
+  ) : (
+    <span className="grid size-14 shrink-0 place-items-center rounded bg-ink-950 text-center text-[11px]">
+      {layer ? "No preview" : "Loading…"}
+    </span>
+  );
+}
+
 function SourcePicker({
+  keepFraming,
+  setKeepFraming,
+  sceneChecks,
+  reader,
   kind,
   entries,
   currentId,
@@ -195,20 +256,28 @@ function SourcePicker({
   pictures,
   select,
 }: {
+  sceneChecks?: boolean;
   kind: keyof Sources;
+  reader: ReturnType<typeof createLayerReader>;
   entries: Sources[keyof Sources];
   currentId?: string | null;
   broadcasting?: boolean;
   pictures: () => void;
   select: (id: string) => void;
+  keepFraming: boolean;
+  setKeepFraming: (keep: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
   const [hidePrivate, setHidePrivate] = useState(false);
+  const [preview, setPreview] = useState(currentId);
   const hasPrivate = entries.some((source) => !source.available);
   const list = searchByName(
     hidePrivate ? entries.filter((source) => source.available) : entries,
     search,
   );
+  const picture = kind === "image" || kind === "portrait";
+  const candidate =
+    picture && list.find((source) => source.id === preview && source.available);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -262,6 +331,8 @@ function SourcePicker({
               disabled={broadcasting && !source.available}
               aria-current={current}
               className="flex w-full items-center gap-2 border-b border-ink-800 px-2.5 py-2.5 text-left last:border-0 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-55 aria-[current=true]:bg-ember-500/10"
+              onPointerEnter={() => setPreview(source.id)}
+              onFocus={() => setPreview(source.id)}
               onClick={() => select(source.id)}
             >
               <LayerIcon kind={kind} />
@@ -281,6 +352,38 @@ function SourcePicker({
           );
         })}
       </div>
+      {(kind === "battle" || kind === "initiative") && (
+        <SourceReadiness
+          kind={kind}
+          source={list.find((s) => s.id === preview)}
+          supported={sceneChecks}
+        />
+      )}
+      {picture && (
+        <div className="flex min-h-14 items-center gap-2 text-xs text-ink-300">
+          {candidate && (
+            <PicturePreview reader={reader} kind={kind} source={candidate} />
+          )}
+          <div className="min-w-0 space-y-1">
+            <p className="truncate">
+              {candidate
+                ? candidate.name
+                : "Focus an approved picture to preview it."}
+            </p>
+            {currentId && (
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  className="accent-ember-400"
+                  checked={keepFraming}
+                  onChange={(e) => setKeepFraming(e.target.checked)}
+                />
+                Keep framing
+              </label>
+            )}
+          </div>
+        </div>
+      )}
       {kind === "image" && (
         <Button
           size="sm"

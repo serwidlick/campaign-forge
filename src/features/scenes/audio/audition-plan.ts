@@ -1,4 +1,3 @@
-import { activePlaylist } from "../media-model";
 import type { AudioGroup, Scene, SceneTrack } from "../model";
 
 function groupOf(scene: Scene, track: SceneTrack) {
@@ -13,37 +12,30 @@ export function supportsTurnCue(scene: Scene) {
 }
 
 // Moving a recording changes how it starts, without overwriting its defaults.
-// Linked video soundtracks and ungrouped scenes still follow their own flags.
-// An ungrouped effect from before Track start existed stays on the soundboard.
+// Video soundtracks follow their own trigger and stay outside audio groups.
 export function trackStart(
   scene: Scene,
   track: SceneTrack,
 ): "show" | "turn" | "manual" {
+  if (track.video) return track.manual ? "manual" : "show";
   const group = groupOf(scene, track);
   if (group?.mode === "cues") {
     if (track.cueEvent === "turn" && !supportsTurnCue(scene)) return "manual";
     return track.cueEvent ?? "manual";
   }
-  if (group) return "show";
-  return track.manual || track.kind === "effect" ? "manual" : "show";
+  return "show";
 }
 
 interface Queue {
-  group?: AudioGroup;
+  group: AudioGroup;
   tracks: SceneTrack[];
   repeat: boolean;
 }
 
 /** Keep the authored order for destination labels and silent slot routing. */
 export function audioPlaylists(scene: Scene): Queue[] {
-  if (!scene.audioGroups?.length) {
-    const tracks = activePlaylist(scene);
-    return tracks.length
-      ? [{ tracks, repeat: scene.audioMode === "repeatPlaylist" }]
-      : [];
-  }
   const queues: Queue[] = [];
-  for (const group of scene.audioGroups) {
+  for (const group of scene.audioGroups ?? []) {
     if (group.mode !== "playlist") continue;
     const tracks = scene.tracks?.filter((t) => t.groupId === group.id);
     if (tracks?.length) queues.push({ group, tracks, repeat: !!group.repeat });
@@ -54,7 +46,6 @@ export function audioPlaylists(scene: Scene): Queue[] {
 /** Only automatic Show cues join a mix. Headphones can also audition a
  * manual or turn cue in isolation, without waiting for the event. */
 export function auditionMix(scene: Scene, trackId?: string) {
-  const legacy = scene.audioGroups?.length ? [] : activePlaylist(scene);
   const tracks = (scene.tracks ?? []).flatMap((track) => {
     if (track.video && (!track.video.audio || track.video.hidden)) return [];
     if (
@@ -65,8 +56,9 @@ export function auditionMix(scene: Scene, trackId?: string) {
       return [];
     const group = groupOf(scene, track);
     const loop =
-      track.loop &&
-      (group ? group.mode === "together" : !legacy.includes(track));
+      group?.mode === "cues"
+        ? !!track.repeatUntilStopped
+        : group?.mode !== "playlist" && track.loop;
     const spaced =
       loop &&
       group?.mode === "together" &&

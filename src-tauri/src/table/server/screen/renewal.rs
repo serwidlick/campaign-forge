@@ -28,6 +28,7 @@ struct Redraw {
     picture: Arc<Picture>,
     proof: String,
     turn_changed: bool,
+    keep_visuals: bool,
 }
 
 // The encounter follows the active combatant through a reordering. Its
@@ -43,7 +44,7 @@ fn active_combatant(encounter: &Element) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
-fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: &Element) -> bool {
+fn public_turn_changed(new: &Picture, previous: &Element, saved: &Element) -> bool {
     if new.active_turn.is_none()
         || saved.meta.kind != "encounter"
         || !new.scene.items.iter().any(|item| {
@@ -57,15 +58,8 @@ fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: 
     if previous.meta.extra.get("status") != saved.meta.extra.get("status") {
         return true;
     }
-    match (active_combatant(previous), active_combatant(saved)) {
-        (Some(a), Some(b)) => a != b,
-        // Older campaigns may lack row IDs. Don't announce a changed
-        // public index caused by editing labels or visibility alone.
-        _ => {
-            new.active_turn != old.active_turn
-                && previous.meta.extra.get("turn") != saved.meta.extra.get("turn")
-        }
-    }
+    // Reordering or changing a public label must not trigger a turn cue.
+    matches!((active_combatant(previous), active_combatant(saved)), (Some(a), Some(b)) if a != b)
 }
 
 impl Redraw {
@@ -99,11 +93,21 @@ impl Redraw {
         ) {
             return None;
         }
-        let turn_changed = public_turn_changed(old, &picture, previous, saved);
+        let turn_changed = public_turn_changed(&picture, previous, saved);
+        // Moving a token repaints this encounter without starting a turn.
+        // If a public turn disappears, still discard its queued announcement.
+        let battle_redraw = saved.meta.kind == "encounter"
+            && old.active_turn == picture.active_turn
+            && picture.scene.items.iter().any(|item| {
+                !item.hidden
+                    && item.kind == "battle"
+                    && item.source_id.as_ref() == Some(&saved.meta.id)
+            });
         Some(Self {
             picture: Arc::new(picture),
             proof,
             turn_changed,
+            keep_visuals: turn_changed || battle_redraw,
         })
     }
 }
@@ -216,7 +220,7 @@ impl<'a> Renewal<'a> {
                 if !picture.scene.items.iter().any(|layer| {
                     matches!(
                         layer.kind.as_str(),
-                        "map" | "initiative" | "handout" | "portrait"
+                        "map" | "initiative" | "battle" | "handout" | "portrait"
                     ) && !layer.hidden
                         && layer.source_id.as_deref() == Some(id)
                 }) {
@@ -306,6 +310,7 @@ impl<'a> Renewal<'a> {
             picture,
             proof,
             turn_changed,
+            keep_visuals,
         } = redraw;
         if !picture.valid(state, proof) {
             return Ok(None);
@@ -347,13 +352,10 @@ impl<'a> Renewal<'a> {
             } else {
                 item.picture = Some(picture.clone());
                 let deadline = session.render_due;
-                let manual_visual = session.visual.manual_active();
-                session.present(&item, false, now);
+                session.present_frame(&item, false, *keep_visuals, now);
                 session.source_confirmed = true;
                 if *turn_changed {
-                    if !manual_visual {
-                        session.queue_visual(scenes::CueEvent::Turn);
-                    }
+                    session.queue_visual(scenes::CueEvent::Turn);
                     let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
                     if session.playback.trigger_turn(at) {
                         session.changed.send_replace(());

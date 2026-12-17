@@ -22,6 +22,7 @@ import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 import {
   hasSceneMedia,
   hasSceneOutput,
+  samePicture,
   visibleVideos,
   type Library,
   type Scene,
@@ -46,6 +47,7 @@ import {
 } from "./presentation/LiveStatus";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
 import { useLiveFrames } from "./use-live-frames";
+import type { CheckState } from "./scene-checks";
 import { useScenePreview } from "./use-scene-preview";
 import { destinationKey, displayRows, type DisplayRow } from "./display-status";
 import type { CuePreview } from "./use-scene-queue";
@@ -66,6 +68,8 @@ type Props = LiveDraft & {
   moving: boolean;
   scene: Scene;
   pageSource?: PagedScreenSource;
+  pageReason?: string;
+  checks?: CheckState;
   compact?: boolean;
   blocked?: boolean;
   library: Library;
@@ -89,6 +93,8 @@ function Output({
   moving,
   scene,
   pageSource,
+  pageReason,
+  checks,
   compact,
   blocked,
   library,
@@ -159,8 +165,10 @@ function Output({
   const sending = busy === "updateLive";
   const connected = !!status && hosting && targets.length > 0;
   const canSend = connected && targets.every((s) => s.dimensions);
+  const invalidPicture = !!checks?.issues.length || !!checks?.problem;
   const previewDisabled =
     disabled ||
+    invalidPicture ||
     !hasSceneOutput(scene) ||
     targets.some((s) => s.pendingPlayback);
   if (
@@ -200,11 +208,32 @@ function Output({
     onStatus(displayRows(status, uncertain, sending));
   }, [onStatus, status, uncertain, sending]);
 
+  const unsent =
+    liveEdit &&
+    (checks?.problem ||
+      checks?.issues[0]?.message ||
+      (checks?.layouts.some((l) => l.wholeBody)
+        ? "Review the whole handout privately before showing."
+        : undefined) ||
+      (!status?.sceneChecks
+        ? "Update the host before editing these layers live."
+        : undefined));
+  const notice =
+    unsent || error
+      ? "Not sent"
+      : checks?.pending
+        ? "Not sent · Checking layers…"
+        : undefined;
+  const held =
+    liveEdit && notice && !samePicture(scene, liveEdit.confirmed)
+      ? notice
+      : undefined;
   useLiveFrames(
     controller,
     liveOrigin && liveEdit?.origin === liveOrigin ? liveOrigin : undefined,
     scene,
     moving,
+    !!unsent || !!checks?.pending,
   );
 
   function review(trigger: HTMLButtonElement, asPages = false) {
@@ -240,6 +269,12 @@ function Output({
 
   async function edit(trigger: HTMLButtonElement) {
     if (!status) return;
+    if (!status.sceneChecks || !library.sceneChecks) {
+      setLiveError(
+        "Update the host and reopen Scenes to edit live. The current display is unchanged.",
+      );
+      return;
+    }
     actionTrigger.current = trigger;
     dismiss();
     setLiveError("");
@@ -260,6 +295,7 @@ function Output({
       !status ||
       !approved ||
       !(pages ? connected : canSend) ||
+      (!pages && invalidPicture) ||
       disabled ||
       stale ||
       controller.state.getState().preview !== approved
@@ -334,10 +370,16 @@ function Output({
       }}
       className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-800 bg-ink-950 text-xs text-ink-200"
     >
+      {unsent && (
+        <p role="status" className="px-4 py-1 text-amber-200">
+          Not sent · {unsent}
+        </p>
+      )}
       {compact && liveEdit && (
         <CompactLiveStatus
           label={label}
           sending={sending}
+          held={held}
           stop={controller.stopLive}
         />
       )}
@@ -356,6 +398,7 @@ function Output({
               ref={liveStatus}
               label={label}
               sending={sending}
+              held={held}
               moving={status?.motionFrame}
             />
           ) : (
@@ -439,6 +482,12 @@ function Output({
                     ? { busy: preparing === "pages", disabled }
                     : undefined
                 }
+                pagesReason={
+                  pageReason ??
+                  (!connected
+                    ? "Connect a screen to preview pages."
+                    : undefined)
+                }
                 review={review}
               />
             )}
@@ -507,6 +556,10 @@ function Output({
           scene={scene}
           targets={targets}
           close={() => setRoutingFor(undefined)}
+          rehearse={() => {
+            setRoutingFor(undefined);
+            void request(null, false);
+          }}
           review={(route) => {
             setRoutingFor(undefined);
             void request(status, false, route);
@@ -610,8 +663,9 @@ function Output({
                 </>
               ) : (
                 <p>
-                  This is what players would see. Connect and select a screen to
-                  present.
+                  {canSend
+                    ? "Private rehearsal. Close this preview and review playback destinations before presenting."
+                    : "Connect and select a screen to present."}
                 </p>
               )}
               {frame.wholeBody && (
@@ -667,7 +721,7 @@ function Output({
             </Button>
             {approved ? (
               <Button
-                disabled={disabled || !!stale}
+                disabled={disabled || !!stale || (!pages && invalidPicture)}
                 onClick={() => void show()}
               >
                 <Play size={15} />

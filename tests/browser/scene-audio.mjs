@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fromLibraryMenu } from "./scene-media.mjs";
+import { fromLibraryMenu, unfold } from "./scene-media.mjs";
 
 // The sidebar shows the recordings to add or the selected track's settings.
 const tool = (mixer, name) =>
@@ -322,9 +322,7 @@ async function checkLongMix({ page, button, mixer, library }) {
   assert.ok(await button("Save scene").isDisabled());
 }
 
-// Exercise simultaneous, independently authored groups in a mix saved
-// without them. Undo all edits so the saved legacy scene remains the next
-// fixture.
+// Exercise simultaneous groups and undo back to the saved mix.
 async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   const group = (name) =>
     mixer.getByRole("region", { name: name + " group", exact: true });
@@ -468,7 +466,7 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   assert.ok(await save.isDisabled());
   assert.ok(await button("Undo").isDisabled());
   await button("river.mp3", songs).waitFor();
-  // The pending groups keep their ids, so their open settings stay open.
+  // The saved groups keep their ids, so their open settings stay open.
   await songs.getByLabel("Group playback").waitFor();
   await button("Group settings · Together", songs).click();
   console.log(
@@ -476,67 +474,134 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   );
 }
 
-// Rewrite the open saved scene as one saved before audio groups, then reload it.
-async function loadLegacyMix(page, button, track) {
-  await page.evaluate((track) => {
-    const saved = window.lastSavedScene;
-    delete saved.audioGroups;
-    delete saved.audioMode;
-    saved.version = 3;
-    saved.revision = crypto.randomUUID();
-    saved.tracks = saved.tracks.map(
-      ({ groupId, cueEvent, overlap, lowerDuringCues, ...rest }) => ({
-        ...rest,
-        ...track,
-      }),
-    );
-  }, track);
-  await fromLibraryMenu(page, "Refresh scenes");
-  await button("Reload").click();
-  await page.getByText("The saved scene has changed").waitFor({
-    state: "detached",
-  });
+export async function checkCueLoopRange({ page, button, open }) {
+  await open(1280, "media&sounds");
+  const audio = page.getByRole("tab", { name: "Audio", exact: true });
+  await audio.click();
+  const mixer = page.getByRole("tabpanel", { name: "Audio" });
+  const inspector = mixer.getByLabel("Track inspector");
+  const move = inspector.getByLabel("Move to group");
+  const repeat = inspector.getByLabel("Repeat until stopped");
+  const range = inspector.getByText("Loop range", { exact: true });
+  const from = inspector.getByLabel("Loop from in seconds");
+  const to = inspector.getByLabel("Loop to in seconds");
+  await button(/^Add Rain · /, mixer).click();
+  await tool(mixer, "Track settings");
+  assert.equal(await inspector.getByLabel("Track start").count(), 0);
+  assert.equal(await range.count(), 0);
+  await repeat.check();
+  await unfold(inspector, "Loop range");
+  assert.equal(await to.inputValue(), "30");
+  await inspector.getByLabel("Cue trigger").selectOption("show");
+  assert.equal(await range.count(), 0);
+  assert.equal(await repeat.count(), 0);
+  await button("Undo").click();
+  assert.ok(await repeat.isChecked());
+
+  // A Together pause is dormant in Cues. A custom range replaces it in
+  // the same undo step, since the two cannot be saved together.
+  await move.selectOption({ label: "Ambience" });
+  await inspector.getByLabel("Loop", { exact: true }).check();
+  await inspector.getByLabel("Pause between loops").check();
+  await move.selectOption({ label: "Cues" });
+  assert.equal(await range.count(), 0);
+  await repeat.check();
+  await unfold(inspector, "Loop range");
+  const warning = inspector.getByText(/clears the pause saved for Together/);
+  await warning.waitFor();
+  await to.fill("22.5");
+  assert.equal(await warning.count(), 0);
+  await button("Undo").click();
+  assert.equal(await to.inputValue(), "30");
+  assert.equal(await warning.count(), 1);
+  await unfold(inspector, "Loop range");
+  await from.fill("1.25");
+  assert.equal(await warning.count(), 0);
+  await to.fill("1.25");
+  assert.equal(await to.getAttribute("aria-invalid"), "true");
+  await to.blur();
+  assert.equal(await to.inputValue(), "30");
+  await to.fill("22.5");
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene?.id === "road");
+  const [rain] = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.ok(rain.repeatUntilStopped);
+  assert.equal(rain.loopGapMs, undefined);
+  assert.deepEqual([rain.loopStartMs, rain.loopEndMs], [1250, 22500]);
+  await button(/^Last ferry/).click();
+  await button(/^Hill road/).click();
+  await audio.click();
+  await button("Rain", mixer).click();
+  assert.ok(await repeat.isChecked());
+  assert.equal(await from.inputValue(), "1.25");
+  assert.equal(await to.inputValue(), "22.5");
+  console.log("Manual cue loop range, paused track moves, undo and reopening");
 }
 
-// An older mix is shown in groups without changing the scene. Only manual
-// loops, which grouping turns into one-shot cues, get a note.
-async function checkLegacyMix({ page, button, mixer }) {
-  const group = (name) =>
-    mixer.getByRole("region", { name: name + " group", exact: true });
-  const groups = () =>
-    mixer
-      .locator("[data-sort-group]")
-      .evaluateAll((all) => all.map((g) => g.ariaLabel));
-  const note = mixer.getByText(/play once as cues/);
-  const save = button("Save scene");
-  await loadLegacyMix(page, button, {
-    kind: "music",
-    manual: true,
-    loop: true,
-  });
-  await button("river.mp3", group("Cues")).waitFor();
-  assert.deepEqual(await groups(), ["Cues group"]);
-  await note.waitFor();
-  assert.ok(await save.isDisabled());
-  // Moving the loop to a Together group saves the grouping and keeps it
-  // looping. Undo restores the untouched scene and its note.
-  await button("New group", mixer).click();
-  await button("Drag river.mp3", mixer).press("ArrowRight");
-  await button("river.mp3", group("Group 2")).waitFor();
-  assert.equal(await note.count(), 0);
-  await button("Undo").click();
-  await button("Undo").click();
-  assert.ok(await save.isDisabled());
-  await note.waitFor();
+// A converted scene has explicit groups before the first edit.
+async function loadConvertedMix(page, button, repeat) {
+  await page.evaluate((repeat) => {
+    const saved = window.lastSavedScene;
+    const id = crypto.randomUUID();
+    saved.audioGroups = [
+      {
+        id,
+        name: repeat ? "Cues" : "Together",
+        mode: repeat ? "cues" : "together",
+        level: 1,
+      },
+    ];
+    saved.version = 13;
+    saved.revision = crypto.randomUUID();
+    saved.tracks = saved.tracks.map(({ cueEvent, overlap, ...rest }) => ({
+      ...rest,
+      groupId: id,
+      kind: "music",
+      lowerDuringCues: true,
+      manual: repeat,
+      loop: true,
+      repeatUntilStopped: repeat,
+      loopStartMs: repeat ? 120 : undefined,
+      loopEndMs: repeat ? 630 : undefined,
+    }));
+  }, repeat);
+  await fromLibraryMenu(page, "Refresh scenes");
+  await button("Reload").click();
+  await page
+    .getByText("The saved scene has changed")
+    .waitFor({ state: "detached" });
+}
 
-  await loadLegacyMix(page, button, {
-    kind: "music",
-    manual: false,
-    loop: true,
-  });
-  await button("river.mp3", group("Together")).waitFor();
-  assert.deepEqual(await groups(), ["Together group"]);
-  assert.equal(await note.count(), 0);
+async function checkConvertedMix({ page, button, mixer, inspector }) {
+  const save = button("Save scene");
+  await loadConvertedMix(page, button, true);
+  const cues = mixer.getByRole("region", { name: "Cues group", exact: true });
+  await button("river.mp3", cues).click();
+  const repeat = inspector.getByLabel("Repeat until stopped");
+  await repeat.waitFor();
+  assert.ok(await repeat.isChecked());
+  const from = inspector.getByLabel("Loop from in seconds");
+  const to = inspector.getByLabel("Loop to in seconds");
+  assert.ok(await from.isVisible());
+  assert.equal(await from.inputValue(), "0.12");
+  assert.equal(await to.inputValue(), "0.63");
+  await from.fill("0.2");
+  await button("Undo").click();
+  assert.equal(await from.inputValue(), "0.12");
+  assert.equal(await inspector.getByLabel("When triggered again").count(), 0);
+  assert.ok(await save.isDisabled());
+  await repeat.uncheck();
+  assert.equal(await from.count(), 0);
+  await inspector.getByLabel("When triggered again").waitFor();
+  assert.ok(await save.isEnabled());
+  await button("Undo").click();
+  assert.ok(await repeat.isChecked());
+  assert.ok(await save.isDisabled());
+  await loadConvertedMix(page, button, false);
+  await button(
+    "river.mp3",
+    mixer.getByRole("region", { name: "Together group", exact: true }),
+  ).waitFor();
   assert.ok(await save.isDisabled());
 }
 
@@ -549,8 +614,8 @@ export async function checkPrivateMix({ page, button }) {
   const stop = button("Stop audition · this device", mixer);
   const volume = mixer.getByRole("slider", { name: "Scene volume" });
   const save = button("Save scene");
-  await checkLegacyMix({ page, button, mixer });
-  // The first edit saves the groups. One Undo returns to the saved scene.
+  await checkConvertedMix({ page, button, mixer, inspector });
+  // One Undo returns to the same saved group and track.
   await button("Mute river.mp3", mixer).click();
   assert.ok(await volume.isEnabled());
   assert.ok(await save.isEnabled());

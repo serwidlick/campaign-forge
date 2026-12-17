@@ -135,7 +135,6 @@ impl Program {
                     self.position = position;
                 }
                 if matches!(control.op, Restart | Seek) {
-                    self.playlist_seek_ms = self.position;
                     for group in self.audio_groups.values_mut() {
                         group.clock = groups::GroupClock::default();
                         group.clock.seek_floor_ms = self.position;
@@ -195,18 +194,8 @@ impl Program {
                 }
             }
             Group => {
-                let kind = key.ok_or(STALE)?;
-                if let Some(group) = self.audio_groups.get_mut(kind) {
-                    group.level = control.level()?;
-                } else if self
-                    .voices
-                    .iter()
-                    .any(|v| !v.visual && v.track.group_id.is_none() && v.track.kind == kind)
-                {
-                    self.groups.insert(kind.to_owned(), control.level()?);
-                } else {
-                    return Err(STALE.into());
-                }
+                let group = self.audio_groups.get_mut(key.ok_or(STALE)?).ok_or(STALE)?;
+                group.level = control.level()?;
             }
             StopCue => {
                 let cue = self
@@ -220,8 +209,9 @@ impl Program {
                     })
                     .ok_or(STALE)?;
                 cue.clear_trigger();
-                self.voices
-                    .retain(|v| !v.extra || Some(v.track.id.as_str()) != key);
+                self.voices.retain(|v| {
+                    !v.extra || v.visual_link.is_some() || Some(v.track.id.as_str()) != key
+                });
             }
             Trigger => {
                 if (self.paused && link.is_none())
@@ -243,15 +233,19 @@ impl Program {
                 let i = self
                     .voices
                     .iter()
-                    .position(|v| Some(v.track.id.as_str()) == key && v.track.manual)
+                    .position(|v| !v.extra && Some(v.track.id.as_str()) == key && v.track.manual)
                     .ok_or(STALE)?;
-                if self.voices[i].track.overlap == Some(true) {
+                // A linked play always owns a disposable voice. The original
+                // remains available to Audio even on a non-overlapping track.
+                if link.is_some() || self.voices[i].track.overlap == Some(true) {
                     // The receiver rejects the entire deck above 32 channels.
                     // A video with sound already uses two of those slots.
                     if self.voices.len() >= 32
-                        || self.voices.iter().filter(|v| v.extra).count() >= 8
+                        || self.voices.iter().filter(|v| v.extra).count() >= MAX_EXTRA_VOICES
                     {
-                        return Err("Wait for an effect to finish.".into());
+                        return Err(if link.is_some() {
+                            "No sound channels available. Uncheck Include linked sounds to play visuals only."
+                        } else { "Wait for an effect to finish." }.into());
                     }
                     let mut extra = self.voices[i].clone();
                     extra.extra = true;
@@ -263,7 +257,7 @@ impl Program {
                     self.check_size()?;
                 } else {
                     for v in &mut self.voices {
-                        if Some(v.track.id.as_str()) == key {
+                        if v.visual_link.is_none() && Some(v.track.id.as_str()) == key {
                             v.trigger = Some(at);
                             v.visual_link = link;
                         }
@@ -335,18 +329,12 @@ impl Playback {
         {
             return Err("Choose a manual sound with no delay or automatic trigger.");
         }
-        // A legacy manual voice can loop indefinitely and has no Stop cue
-        // control. Grouped cues already disable looping in effective_track.
+        // Check the effective loop, not the dormant Together setting.
         if v.track.r#loop {
-            return Err("Turn off looping or move the sound into a Cues group.");
+            return Err("Turn off looping before linking this sound to a visual.");
         }
         // Linked sounds follow the visual clock and never resume a paused mix.
         // An explicit Stop all audio still silences everything.
-        if p.paused && !self.capabilities.is_some_and(|caps| caps.visual_audio) {
-            return Err(
-                "Resume the mix or update this display to play linked sounds while paused.",
-            );
-        }
         if p.stopped
             || p.interrupted
             || matches!(
@@ -363,35 +351,43 @@ impl Playback {
     }
 }
 
-/// A linked cue validates files off-lock, then applies the normal mixer
-/// operation to copies. No voices change until all speakers have accepted.
-pub(in super::super) struct LinkedSound {
-    track_id: String,
-    speakers: Vec<(usize, Program)>,
+/// Validate files off-lock, then apply all triggers to one copy of each
+/// mix. No voices change until every speaker has accepted every sound.
+pub(in super::super) struct LinkedSounds {
+    speakers: BTreeMap<usize, (Program, Vec<visual::LinkedTrack>)>,
 }
 
-impl LinkedSound {
+impl LinkedSounds {
     pub(in super::super) fn snapshot(
         d: &Displays,
         slots: &[usize],
-        track_id: &str,
-    ) -> Result<Self, String> {
-        let mut speakers = Vec::new();
-        for &i in slots {
-            let playback = &d.slots[i].playback;
-            if playback.linked_speaker(track_id)? {
-                speakers.push((i, playback.current.clone().ok_or(STALE)?));
+        tracks: &[visual::LinkedTrack],
+    ) -> Result<Option<Self>, String> {
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+        let mut speakers = BTreeMap::new();
+        for track in tracks {
+            let mut routed = false;
+            for &i in slots {
+                let playback = &d.slots[i].playback;
+                if playback.linked_speaker(&track.id)? {
+                    let program = playback.current.as_ref().ok_or(STALE)?;
+                    speakers
+                        .entry(i)
+                        .or_insert_with(|| (program.clone(), Vec::new()))
+                        .1
+                        .push(track.clone());
+                    routed = true;
+                }
+            }
+            if !routed {
+                return Err(
+                    "The linked sound is not routed to these screens. Play visual only.".into(),
+                );
             }
         }
-        if speakers.is_empty() {
-            return Err(
-                "The linked sound is not routed to these screens. Play visual only.".into(),
-            );
-        }
-        Ok(Self {
-            track_id: track_id.to_owned(),
-            speakers,
-        })
+        Ok(Some(Self { speakers }))
     }
 
     pub(in super::super) fn validate(
@@ -399,7 +395,7 @@ impl LinkedSound {
         state: &AppState,
         campaign: &(String, String),
     ) -> Result<(), String> {
-        Program::validate_group(state, campaign, self.speakers.iter().map(|(_, p)| p))
+        Program::validate_group(state, campaign, self.speakers.values().map(|(p, _)| p))
     }
 
     pub(in super::super) fn commit(
@@ -407,38 +403,48 @@ impl LinkedSound {
         d: &mut Displays,
         owner: Option<&Controller>,
         now: u64,
-        weather: bool,
-        end_ms: Option<u64>,
+        incoming: &[scenes::VisualCue],
     ) -> Result<(), String> {
-        let ctl = Control {
-            op: Operation::Trigger,
-            track_id: Some(self.track_id.clone()),
-            id: None,
-            seq: None,
-            sequences: None,
-            value: None,
-            delay_ms: None,
-            muted: None,
-        };
-        for (i, p) in &mut self.speakers {
+        for (i, (p, tracks)) in &mut self.speakers {
             let playback = &d.slots[*i].playback;
             let live = playback.current.as_ref().ok_or(STALE)?;
-            if p.id != live.id || p.seq != live.seq || !playback.linked_speaker(&self.track_id)? {
+            if p.id != live.id || p.seq != live.seq {
                 return Err(STALE.into());
             }
             p.status = live.status;
             p.issued = live.issued;
-            p.adjust(
-                &ctl,
-                owner,
-                ControlTime {
-                    now,
-                    speaker_delay_ms: playback.calibration.delay_ms,
-                },
-                Some(d.slots[*i].visual.next_sound(weather, end_ms)),
-            )?;
+            // Stage replacements on the cloned mix. Count released channels
+            // before reserving new ones, even when a group restarts at capacity.
+            p.voices.retain(|v| {
+                !v.visual_link
+                    .is_some_and(|link| link.replaced_by(&d.slots[*i].visual, incoming))
+            });
+            for track in tracks {
+                if !playback.linked_speaker(&track.id)? {
+                    return Err(STALE.into());
+                }
+                let ctl = Control {
+                    op: Operation::Trigger,
+                    track_id: Some(track.id.clone()),
+                    id: None,
+                    seq: None,
+                    sequences: None,
+                    value: None,
+                    delay_ms: None,
+                    muted: None,
+                };
+                p.adjust(
+                    &ctl,
+                    owner,
+                    ControlTime {
+                        now,
+                        speaker_delay_ms: playback.calibration.delay_ms,
+                    },
+                    Some(track.link(&d.slots[*i].visual, now + LEAD_MS)),
+                )?;
+            }
         }
-        for (i, p) in self.speakers {
+        for (i, (p, _)) in self.speakers {
             d.slots[i].playback.current = Some(p);
         }
         Ok(())
@@ -531,7 +537,8 @@ impl ScreenHub {
             });
         }
         let id = ctl.id.as_deref().ok_or(STALE)?;
-        if target == 0 && cmd.presentation_id.is_some() && ctl.sequences.is_none() {
+        let occurrence = cmd.presentation_id.as_ref().ok_or(STALE)?;
+        if target == 0 && ctl.sequences.is_none() {
             return Err(STALE.into());
         }
         let snapshot = |d: &Displays| -> Result<Vec<(usize, Program, u64)>, String> {
@@ -545,10 +552,7 @@ impl ScreenHub {
                 }
                 // A one-TV edit splits picture audiences without restarting
                 // the media program. Scope Now playing to that presentation.
-                // The independent mixer can still address the full program.
-                if let Some(occurrence) = &cmd.presentation_id
-                    && s.item.as_ref().is_none_or(|p| &p.occurrence != occurrence)
-                {
+                if s.item.as_ref().is_none_or(|p| &p.occurrence != occurrence) {
                     continue;
                 }
                 let Some(p) = s.playback.current.as_ref().filter(|p| p.id == id) else {
@@ -622,6 +626,107 @@ impl ScreenHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(desktop)]
+    #[test]
+    fn manual_repeat_owns_its_range_and_stop_through_delay_pause_and_restarts() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(
+                directory.path().join("world").to_str().unwrap().to_owned(),
+                "Test".into(),
+                None,
+            )
+            .unwrap();
+        let (clip, cut, _) = clips::test_playback_clip(&state);
+        let mut picture = crate::table::server::screen::tests::picture_fixture();
+        let scene = &mut Arc::get_mut(picture.picture.as_mut().unwrap())
+            .unwrap()
+            .scene;
+        let group = Uuid::new_v4().to_string();
+        scene.version = scenes::LATEST_SCENE_VERSION;
+        scene.audio_groups = serde_json::from_value(json!([
+            {"id":group,"name":"Sounds","mode":"cues"}
+        ]))
+        .unwrap();
+        let mut repeating = json!({
+            "id":Uuid::new_v4().to_string(),"groupId":group,"clipId":clip,"cutId":cut,
+            "name":"Wind","kind":"ambience","lowerDuringCues":false,"level":1,"pan":0,"muted":false,
+            "manual":false,"loop":false,"repeatUntilStopped":true,"continueOnShow":true,
+            "loopStartMs":80,"loopEndMs":320,"delayMs":0,"fadeInMs":0,"fadeOutMs":0
+        });
+        let mut once = repeating.clone();
+        once["id"] = json!(Uuid::new_v4().to_string());
+        once["repeatUntilStopped"] = json!(false);
+        once["loop"] = json!(true);
+        // A dormant Together range must not even participate in cut checks.
+        once["loopEndMs"] = json!(1000);
+        repeating["delayMs"] = json!(250);
+        scene.tracks = serde_json::from_value(json!([repeating, once])).unwrap();
+        let voices = scene
+            .tracks
+            .iter()
+            .map(|t| Voice::resolve(&state, groups::effective_track(scene, t), false).unwrap())
+            .collect();
+        let mut program = Program::new("mix", &picture, voices).unwrap();
+        let manifest = program.manifest(Calibration::default(), false);
+        let tracks = &manifest["tracks"];
+        assert_eq!(tracks[0]["loop"], true);
+        assert_eq!(tracks[0]["manual"], true);
+        assert_eq!(tracks[0]["loopStartMs"], 80);
+        assert_eq!(tracks[0]["loopEndMs"], 320);
+        assert!(tracks[0]["triggerMs"].is_null());
+        assert!(tracks[0].get("repeatUntilStopped").is_none());
+        assert!(program.voices[0].track.continue_on_show.is_none());
+        assert_eq!(tracks[1]["loop"], false);
+        assert!(tracks[1]["loopEndMs"].is_null());
+        assert!(!program.trigger_event(CueEvent::Show, clock()));
+        assert!(!program.trigger_event(CueEvent::Turn, clock()));
+
+        let adjust = |p: &mut Program, op: &str, now| {
+            let input = json!({"op":op,"trackId":repeating["id"]});
+            let ctl = serde_json::from_value(input).unwrap();
+            let time = ControlTime {
+                now,
+                speaker_delay_ms: 30,
+            };
+            p.adjust(&ctl, None, time, None).unwrap();
+            p.summary(30)["tracks"][0]["cueActive"].clone()
+        };
+        let now = clock();
+        assert_eq!(program.summary(30)["tracks"][0]["cueActive"], false);
+        assert_eq!(adjust(&mut program, "trigger", now), true);
+        let first = program.voices[0].trigger.unwrap();
+        // Freeze the host clock beyond three full passes, without a sleep.
+        assert_eq!(adjust(&mut program, "pause", now + 1600), true);
+        assert_eq!(adjust(&mut program, "play", now + 3600), true);
+        assert_eq!(program.voices[0].trigger, Some(first + 2000));
+        assert_eq!(adjust(&mut program, "trigger", now + 4000), true);
+        assert_eq!(program.voices[0].trigger, Some(first + 4000));
+        assert_eq!(program.voices.len(), 2);
+        assert_eq!(adjust(&mut program, "pause", now + 6000), true);
+        assert_eq!(adjust(&mut program, "stopCue", now + 6100), false);
+        assert!(program.voices[0].trigger.is_none());
+
+        // Exclude a genuine loop even after its delay is removed, but allow
+        // the neighbouring single play despite its saved Together switch.
+        program.voices[0].track.delay_ms = 0;
+        let playback = Playback {
+            current: Some(program),
+            ..Default::default()
+        };
+        assert!(
+            playback
+                .linked_speaker(repeating["id"].as_str().unwrap())
+                .unwrap_err()
+                .contains("looping")
+        );
+        assert_eq!(
+            playback.linked_speaker(once["id"].as_str().unwrap()),
+            Ok(true)
+        );
+    }
 
     #[test]
     fn background_polls_deliver_controls_between_requests_without_spinning() {

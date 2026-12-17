@@ -1,4 +1,5 @@
 import { createDisplay } from "./screen-display.js";
+import { playbackRevision } from "./playback-revision.js";
 import { createSoundTest } from "./screen-sound.js";
 
 // The browser and installed app share pairing, screen leases and paint receipts.
@@ -18,7 +19,7 @@ export function startScreen(window, send, onView) {
     post,
     () => performance.now() < leaseUntil,
     undefined,
-    readArtwork,
+    readVisualImage,
   );
   const { playback, visuals, marks, canAnimate, supportsFade } = display;
   const requestLimit = 7000;
@@ -117,8 +118,8 @@ export function startScreen(window, send, onView) {
       : session.retryPaint;
     let keep = false;
     if (Number.isSafeInteger(painted)) {
-      // Older hosts and explicit clears return a plain conflict. Only a
-      // matching last-paint revision allows an image to stay on screen.
+      // Only a matching last-paint revision allows an image to stay on
+      // screen during a redraw.
       try {
         const data = await response.json();
         keep = data.retryPicture === painted;
@@ -163,30 +164,32 @@ export function startScreen(window, send, onView) {
     }
   }
 
-  async function readArtwork(artworkSeq, signal) {
+  async function readVisualImage(visualSeq, signal, frame) {
     const { token } = session;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const frame = session.frame;
-      const response = await post(
-        "frame",
-        { ...frame, artworkSeq },
-        signal,
-        token,
-      );
-      if (signal.aborted || token !== session?.token) break;
-      if (session.frame !== frame) continue;
-      if (!response.ok || response.headers?.get("Content-Type") !== "image/png")
-        break;
-      return new Uint8Array(await response.arrayBuffer());
+    const response = await post(
+      "frame",
+      { ...frame, visualSeq },
+      signal,
+      token,
+    );
+    if (!signal.aborted && token === session?.token) {
+      if (response.status === 409) return undefined;
+      if (
+        response.ok &&
+        response.headers?.get("Content-Type") === "image/png"
+      ) {
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (!signal.aborted && token === session?.token) return data;
+      }
     }
-    throw Error("This artwork is unavailable.");
+    throw Error("This visual image is unavailable.");
   }
 
   function post(action, body, signal, token) {
     if (send) return send(action, body, signal, token);
     const headers = { "Content-Type": "application/json" };
     if (token) headers.Authorization = "Bearer " + token;
-    return window.fetch("/api/screen/" + action, {
+    return window.fetch(`/api/screen/v${playbackRevision}/${action}`, {
       method: "POST",
       credentials: "omit",
       cache: "no-store",
@@ -227,6 +230,13 @@ export function startScreen(window, send, onView) {
     code.value = "";
     showStatus("Connecting…", "Checking the room code.");
     try {
+      // Never put a code in a request until the host confirms this protocol.
+      const check = await post("preflight", {}, attempt.signal);
+      const revision = check.ok ? (await check.json()).playbackRevision : null;
+      if (request !== attempt) return;
+      if (expired(started)) return interrupted();
+      if (revision !== playbackRevision)
+        return reset("Update the host and display, then reload this screen.");
       const response = await post("pair", { code: value }, attempt.signal);
       const data = await response.json();
       if (request !== attempt || expired(started)) {
@@ -420,8 +430,8 @@ export function startScreen(window, send, onView) {
       if (response.status === 409)
         return superseded(response, attempt, started);
       if (!response.ok) return interrupted();
-      // New hosts can return the approved PNG in this poll. Older
-      // hosts and same-revision renewals still return ordinary JSON.
+      // A poll can carry an approved PNG. Renewals and larger manifests
+      // use JSON and a separate image request.
       const metadata = response.headers?.get("X-Screen-Frame");
       const data = metadata ? JSON.parse(metadata) : await response.json();
       if (
@@ -441,8 +451,13 @@ export function startScreen(window, send, onView) {
       ) {
         return interrupted();
       }
+      if (background && data.state !== "closed" && data.background !== true)
+        return interrupted();
       const receivedAt = performance.now();
       const visible = !background && revision === ack && display.image;
+      // Sending a paint receipt is insufficient. Wait for a successful poll
+      // on that same frame before fetching any of its overlay images.
+      if (visible) visuals.approveFrame(session.frame);
       if (data.state === "visual") {
         // A visual-only poll has no playback manifest and grants no lease.
         if (visible) visuals.receive(data.visual, receivedAt, true);
@@ -495,9 +510,7 @@ export function startScreen(window, send, onView) {
           return interrupted();
         session.ack = data.state === "blank" ? revision : null;
         cancel();
-        // An older host immediately answers a poll without a receipt.
-        if (data.background === true) poll();
-        else timeout = window.setTimeout(poll, 500);
+        poll();
         return;
       }
       // A source check can renew the already painted revision. Listen for

@@ -11,10 +11,29 @@ pub(super) fn built_in(id: &str) -> bool {
     CATALOGUE.presets.contains_key(id) || CATALOGUE.variations.iter().any(|v| v == id)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VisualCueGroupMode {
+    Individual,
+    Together,
+}
+
+/// Private GM controls. Cue membership lives on each cue, so the order
+/// within a group is always the order of the scene's visual cues.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualCueGroup {
+    pub id: String,
+    pub name: String,
+    pub mode: VisualCueGroupMode,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualCue {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     pub name: String,
     pub kind: String,
     pub color: String,
@@ -29,7 +48,7 @@ pub struct VisualCue {
     pub center: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
-    /// Weather intensity in percent. Omit for the original rain and mist.
+    /// Weather intensity in percent. Omit to use the catalogue default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,13 +72,6 @@ impl VisualCue {
         CATALOGUE.presets.get(&self.kind).map(|p| p.family)
     }
 
-    pub(crate) fn version(&self) -> Option<u32> {
-        CATALOGUE
-            .presets
-            .get(&self.kind)
-            .map(|p| p.required_version(self))
-    }
-
     pub(crate) fn weather(&self) -> bool {
         self.family() == Some(VisualFamily::Weather)
     }
@@ -80,10 +92,6 @@ impl VisualCue {
         self.recipe
             .as_ref()
             .is_some_and(EffectRecipe::shows_artwork)
-    }
-
-    pub(crate) fn recipe_level(&self) -> u8 {
-        self.recipe.as_ref().map_or(0, |recipe| recipe.version)
     }
 
     fn valid_effect(&self, preset: &Preset) -> bool {
@@ -152,7 +160,7 @@ pub(super) fn default_duration() -> u32 {
     CATALOGUE.settings.duration_ms.default
 }
 
-pub(super) fn validate_appearance(cue: &VisualCue, scene_version: u32) -> Result<(), String> {
+pub(super) fn validate_appearance(cue: &VisualCue) -> Result<(), String> {
     if !CATALOGUE.settings.duration_ms.contains(cue.duration_ms) || !valid_color(&cue.color) {
         return Err("Use a six-digit hex colour and a visual duration of 1–30 seconds.".into());
     }
@@ -160,10 +168,6 @@ pub(super) fn validate_appearance(cue: &VisualCue, scene_version: u32) -> Result
         .presets
         .get(&cue.kind)
         .ok_or("Unknown visual preset.")?;
-    let version = preset.required_version(cue);
-    if scene_version < version {
-        return Err(format!("This visual cue needs scene version {version}."));
-    }
     if cue.strength.is_some_and(|n| {
         preset.family != VisualFamily::Weather || !CATALOGUE.settings.strength.contains(n)
     }) {
@@ -198,11 +202,12 @@ pub(super) fn validate_appearance(cue: &VisualCue, scene_version: u32) -> Result
 }
 
 pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
-    if scene.visual_cues.is_empty() {
+    let groups = &scene.visual_cue_groups;
+    if scene.visual_cues.is_empty() && groups.is_empty() {
         return Ok(());
     }
-    if scene.version < 5 || scene.visual_cues.len() > 12 {
-        return Err("Use scene version 5 or later and at most 12 visual cues.".into());
+    if groups.len() > 12 || scene.visual_cues.len() > 12 {
+        return Err("Use at most 12 visual cues and 12 visual cue groups.".into());
     }
     let mut ids: HashSet<_> = scene
         .items
@@ -211,13 +216,26 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         .chain(scene.tracks.iter().map(|t| &t.id))
         .chain(scene.audio_groups.iter().map(|g| &g.id))
         .collect();
+    let mut names = HashSet::new();
+    for group in groups {
+        check_id(&group.id)?;
+        check_name(&group.name)?;
+        if !ids.insert(&group.id) || !names.insert(group.name.trim().to_lowercase()) {
+            return Err("Use distinct IDs and names for visual cue groups.".into());
+        }
+    }
     for (index, cue) in scene.visual_cues.iter().enumerate() {
+        match &cue.group_id {
+            None if groups.is_empty() => {}
+            Some(id) if groups.iter().any(|g| g.id == *id) => {}
+            _ => return Err("Assign each visual cue to one visual cue group.".into()),
+        }
         check_id(&cue.id)?;
         check_name(&cue.name)?;
         if !ids.insert(&cue.id) {
             return Err("Each visual cue needs a unique ID.".into());
         }
-        validate_appearance(cue, scene.version)?;
+        validate_appearance(cue)?;
         if let Some(event) = cue.cue_event
             && (cue.track_id.is_some()
                 || scene.visual_cues[..index]
@@ -243,6 +261,23 @@ pub(super) fn preserve_cues(
     scene: &Scene,
     previous: &Scene,
 ) -> Result<(), String> {
+    if scene.visual_cue_groups.is_empty()
+        && let Some(map) = header.as_mapping_mut()
+    {
+        map.remove("visualCueGroups");
+    }
+    for (i, group) in scene.visual_cue_groups.iter().enumerate() {
+        if let Some(j) = previous
+            .visual_cue_groups
+            .iter()
+            .position(|g| g.id == group.id)
+        {
+            preserve_unknown(
+                &mut header["visualCueGroups"][i],
+                &old["visualCueGroups"][j],
+            );
+        }
+    }
     if scene.visual_cues.is_empty() {
         if let Some(map) = header.as_mapping_mut() {
             map.remove("visualCues");
@@ -279,7 +314,7 @@ pub(super) fn preserve_cues(
 }
 
 #[test]
-fn all_presets_enforce_their_field_and_version_contracts() {
+fn all_presets_enforce_their_field_and_projection_contracts() {
     use crate::table::share::scene::visual::simple_visual;
     use VisualFamily::*;
 
@@ -299,10 +334,6 @@ fn all_presets_enforce_their_field_and_version_contracts() {
     assert!(simple_visual(&scene.visual_cues[0]).is_none());
 
     for (kind, preset) in CATALOGUE.presets.iter() {
-        assert!(
-            (5..=LATEST_SCENE_VERSION).contains(&preset.version),
-            "{kind}"
-        );
         assert!(!preset.flash || preset.family == Weather, "{kind}");
         let mut item = cue(kind);
         match preset.family {
@@ -342,9 +373,7 @@ fn all_presets_enforce_their_field_and_version_contracts() {
         let manual = matches!(preset.family, Card | Highlight);
         assert_eq!(simple_visual(&item).is_none(), manual, "{kind}");
         scene.visual_cues[0] = item;
-        scene.version = preset.version - 1;
-        assert!(validate_cues(&scene).is_err(), "{kind}");
-        scene.version = preset.version;
+        assert_eq!(scene.visual_cues[0].family(), Some(preset.family), "{kind}");
         assert!(validate_cues(&scene).is_ok(), "{kind}");
         scene.visual_cues[0].cue_event = Some(CueEvent::Show);
         assert_eq!(
@@ -353,7 +382,6 @@ fn all_presets_enforce_their_field_and_version_contracts() {
             "{kind}"
         );
         scene.visual_cues[0].cue_event = None;
-        scene.version = LATEST_SCENE_VERSION;
         scene.visual_cues[0].strength = Some(42);
         assert_eq!(
             validate_cues(&scene).is_ok(),

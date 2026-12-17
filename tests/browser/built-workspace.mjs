@@ -99,7 +99,7 @@ try {
       },
       transformCallback: () => 0,
       unregisterCallback() {},
-      async invoke(command) {
+      async invoke(command, args) {
         switch (command) {
           case "get_campaign":
             return {
@@ -113,7 +113,14 @@ try {
           case "read_element":
             return note;
           case "scene_command":
-            return { scenes: [], media: [], sceneVersion: 3 };
+            return {
+              scenes: [],
+              records: [],
+              trash: [],
+              ...(!args.input.layoutsOnly && { media: [] }),
+              sceneVersion: 13,
+              playbackRevision: 2,
+            };
           case "table_discover":
           case "list_trash":
           case "list_conversations":

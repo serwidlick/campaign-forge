@@ -15,7 +15,10 @@ import {
 } from "../src-tauri/web/screen-media-stream.js";
 
 const program = { startMs: 1000, positionMs: 0, delayMs: 30 };
-const music = { durationMs: 4500, delayMs: 70, fadeInMs: 500, fadeOutMs: 400 };
+function samples(durationMs) {
+  return { durationMs, mediaEndMs: durationMs, lastSampleMs: durationMs - 1 };
+}
+const music = { ...samples(4500), delayMs: 70, fadeInMs: 500, fadeOutMs: 400 };
 
 test("calibration, trim-relative loops, playback rate and fades share a monotonic timeline", () => {
   const at = (now, track = music) => trackPosition(program, track, now);
@@ -56,9 +59,9 @@ test("playlist slots share exclusive boundaries and repeat after speaker calibra
   // either lose the delay or start playing a slot before the first round.
   const tv = { ...program, delayMs: 2000 };
   const slots = [
-    { durationMs: 800, delayMs: 100, fadeInMs: 200, fadeOutMs: 100 },
-    { durationMs: 600, delayMs: 900 },
-    { durationMs: 200, delayMs: 1600 },
+    { ...samples(800), delayMs: 100, fadeInMs: 200, fadeOutMs: 100 },
+    { ...samples(600), delayMs: 900 },
+    { ...samples(200), delayMs: 1600 },
   ];
   const cycle = 1800;
   const at = (time, repeat = true) =>
@@ -104,7 +107,7 @@ test("playlist slots share exclusive boundaries and repeat after speaker calibra
 });
 
 test("playlist pause, seeks and speaker changes stay on the selected round", () => {
-  const slot = { playlistMs: 5000, delayMs: 3000, durationMs: 2000 };
+  const slot = { playlistMs: 5000, delayMs: 3000, ...samples(2000) };
   const paused = { ...program, positionMs: 18230, paused: true };
   const cursor = trackPosition(paused, slot, 100000);
   assert.equal(cursor.at, 200);
@@ -131,15 +134,15 @@ test("playlist pause, seeks and speaker changes stay on the selected round", () 
 test("jumping or pausing one group leaves video, loops and triggered dialogue on the scene clock", () => {
   const mix = { startMs: 1000, positionMs: 500, delayMs: 0 };
   const track = {
-    durationMs: 2000,
+    ...samples(2000),
     playlistMs: 4000,
     delayMs: 2000,
     groupPositionMs: 2000,
     groupFromMs: 1500,
   };
-  const rain = { durationMs: 500, loop: true };
-  const film = { durationMs: 12000, video: { end: "hold" } };
-  const line = { durationMs: 1000, manual: true, triggerMs: 1750 };
+  const rain = { ...samples(500), loop: true };
+  const film = { ...samples(12000), video: { end: "hold" } };
+  const line = { ...samples(1000), manual: true, triggerMs: 1750 };
   assert.equal(trackPosition(mix, track, 1999).waiting, true);
   assert.equal(trackPosition(mix, track, 2000).playing, true);
   assert.equal(trackPosition(mix, track, 2100).at, 100);
@@ -165,7 +168,7 @@ test("calibrated jumps never borrow the end of the skipped recording", () => {
     for (const delayMs of [0, 1000, 2000]) {
       const tv = { ...program, delayMs };
       const tracks = [0, slot, target].map((start) => ({
-        durationMs: slot,
+        ...samples(slot),
         delayMs: start,
         playlistMs,
         groupFromMs: 1250,
@@ -190,7 +193,7 @@ test("calibrated jumps never borrow the end of the skipped recording", () => {
 
 test("playlist seek boundaries survive pause and Show without delaying continuous audio again", () => {
   const tv = { ...program, delayMs: 1000 };
-  const entry = { durationMs: 10000, delayMs: 10000, playlistSeekMs: 10000 };
+  const entry = { ...samples(10000), delayMs: 10000, playlistSeekMs: 10000 };
   const previous = { ...entry, delayMs: 0 };
   for (const groupFromMs of [0, 5000]) {
     // Continue on a new scene clock, or resume on the original one.
@@ -208,16 +211,16 @@ test("playlist seek boundaries survive pause and Show without delaying continuou
     assert.equal(at(11700, 0).playing, true);
   }
   // A scene-wide seek has no independent group origin.
-  const legacy = { ...tv, positionMs: 10000 };
-  assert.equal(trackPosition(legacy, previous, tv.startMs).playing, false);
-  assert.equal(trackPosition(legacy, entry, tv.startMs + 1000).playing, true);
+  const seeked = { ...tv, positionMs: 10000 };
+  assert.equal(trackPosition(seeked, previous, tv.startMs).playing, false);
+  assert.equal(trackPosition(seeked, entry, tv.startMs + 1000).playing, true);
 });
 
 test("ducking follows audible cues through delay, overlap, mute, pause and stop", () => {
   const cue = {
     manual: true,
     duckMusic: true,
-    durationMs: 400,
+    ...samples(400),
     delayMs: 25,
     triggerMs: 2000,
     level: 1,
@@ -248,7 +251,7 @@ test("ducking follows audible cues through delay, overlap, mute, pause and stop"
 test("linked sounds use the visual clock and stop ducking at the exact visual deadline", () => {
   const cue = {
     manual: true,
-    durationMs: 30000,
+    ...samples(30000),
     triggerMs: 2000,
     level: 1,
     duckMusic: true,
@@ -269,6 +272,43 @@ test("linked sounds use the visual clock and stop ducking at the exact visual de
     assert.equal(trackPosition(mix, held, 32030).finished, true);
     assert.equal(trackPosition(mix, music, 5000).playing, !paused);
   }
+});
+
+test("manual repeat honours speaker delay, wraps, pause, retrigger and Stop", () => {
+  const cue = {
+    ...music,
+    manual: true,
+    ...samples(400),
+    triggerMs: 2000,
+    loop: true,
+    loopStartMs: 80,
+    loopEndMs: 320,
+    level: 1,
+    duckMusic: true,
+  };
+  const mix = { ...program, tracks: [cue] };
+  assert.equal(trackPosition(mix, cue, 2099).waiting, true);
+  assert.equal(cueDucksMusic(mix, 2099), false);
+  assert.equal(trackPosition(mix, cue, 2100).playing, true);
+  for (const wrap of [2420, 2660, 2900, 3140]) {
+    assert.equal(trackPosition(mix, cue, wrap - 1).at, 319);
+    assert.equal(trackPosition(mix, cue, wrap).at, 80);
+    assert.equal(cueDucksMusic(mix, wrap), true);
+  }
+  const paused = { ...mix, paused: true, startMs: 3200 };
+  assert.equal(trackPosition(paused, cue, 9000).at, 140);
+  assert.equal(cueDucksMusic(paused, 9000), false);
+  const resumed = { ...cue, triggerMs: cue.triggerMs + 5800 };
+  assert.equal(trackPosition(mix, resumed, 9000).at, 140);
+  const retriggered = { ...cue, triggerMs: 9000 };
+  assert.equal(trackPosition(mix, retriggered, 9100).at, 0);
+  assert.equal(
+    cueDucksMusic({ ...mix, tracks: [{ ...cue, muted: true }] }, 9900),
+    false,
+  );
+  const stopped = { ...cue, triggerMs: null };
+  assert.equal(trackPosition(mix, stopped, 9900).playing, false);
+  assert.equal(cueDucksMusic({ ...mix, tracks: [stopped] }, 9900), false);
 });
 
 test("manual cues stay at the beginning until triggered, then freeze on pause", () => {
@@ -292,7 +332,7 @@ test("cinematics can hold the last sample, restore a poster or hide only the fil
   const at = (end, manual = false) =>
     trackPosition(
       program,
-      { ...music, manual, video: { end, posterMs: 900 } },
+      { ...music, manual, lastSampleMs: 4480, video: { end, posterMs: 900 } },
       60000,
     );
   assert.equal(at("poster").at, 900);
@@ -312,7 +352,7 @@ test("fragment boundaries skip init and choose the keyframe at or before a seek"
 });
 
 test("clock corrections and buffered rewinds keep useful transfers, missing groups take priority", async () => {
-  const track = { times: [0, 1000, 2000, 4500, 5500], durationMs: 6500 };
+  const track = { times: [0, 1000, 2000, 4500, 5500], ...samples(6500) };
   const requests = [];
   const buffer = new EventTarget();
   buffer.buffered = { length: 0 };
@@ -391,8 +431,8 @@ test("receivers report each AVC profile independently", () => {
       assert.equal(caps, undefined, codec);
       continue;
     }
-    assert.equal(caps.audioPlaylist, true);
-    assert.equal(caps.audioGroups, true);
+    for (const key of ["multiVideo", "audioPlaylist", "audioGroups"])
+      assert.ok(!(key in caps));
     assert.equal(caps.video, flag === "video", codec);
     for (const [, other] of videoCases) {
       if (!other || other === "video") continue;
@@ -409,7 +449,12 @@ test("a shorter picture holds without moving the Show clock, audio fades or loop
     lastSampleMs: 7_628_520,
     mediaEndMs: 7_628_554,
   };
-  const audio = { durationMs, lastSampleMs: 7_628_592, fadeOutMs: 100 };
+  const audio = {
+    durationMs,
+    mediaEndMs: durationMs,
+    lastSampleMs: 7_628_592,
+    fadeOutMs: 100,
+  };
   const at = (positionMs, track) =>
     trackPosition({ positionMs, startMs: 0, paused: true }, track, 8000);
   assert.equal(at(durationMs - 100, film).holdFrame, false);
@@ -426,11 +471,24 @@ test("a shorter picture holds without moving the Show clock, audio fades or loop
   assert.equal(at((durationMs - 5) / 2, fast).at, film.lastSampleMs);
   assert.equal(at((durationMs + 5) / 2, fast).at, 5);
   assert.equal(
-    at(durationMs, { ...audio, lastSampleMs: durationMs + 8 }).at,
+    at(durationMs, {
+      ...audio,
+      lastSampleMs: durationMs + 8,
+      mediaEndMs: durationMs + 20,
+    }).at,
     durationMs - 1,
   );
+  for (const mediaEndMs of [null, undefined, film.lastSampleMs, NaN]) {
+    assert.throws(
+      () => at(durationMs, { ...film, mediaEndMs }),
+      /sample bounds/,
+    );
+  }
   for (const lastSampleMs of [null, undefined, -1, "0", NaN]) {
-    assert.equal(at(durationMs, { ...film, lastSampleMs }).at, durationMs - 20);
+    assert.throws(
+      () => at(durationMs, { ...film, lastSampleMs }),
+      /sample bounds/,
+    );
   }
 });
 
@@ -549,6 +607,165 @@ test("the installed transport keeps the binary fragment and clock separate from 
       "paired",
     ]);
   }
+});
+
+test("a linked fragment retired before the next poll cannot close the mix", async () => {
+  const players = [];
+  const revoked = [];
+  const requests = new Map();
+  const window = {
+    AbortController,
+    performance: { now: () => 124 },
+    setTimeout() {},
+    clearTimeout() {},
+    document: {
+      getElementById: () => new EventTarget(),
+      createElement() {
+        const player = Object.assign(new EventTarget(), {
+          readyState: 4,
+          currentTime: 0,
+          paused: false,
+          async play() {},
+          pause() {},
+          removeAttribute() {},
+          load() {},
+        });
+        players.push(player);
+        return player;
+      },
+    },
+    MediaSource: class extends EventTarget {
+      static isTypeSupported() {
+        return true;
+      }
+      addSourceBuffer() {
+        return Object.assign(new EventTarget(), {
+          buffered: { length: 0 },
+          appendBuffer() {},
+        });
+      }
+    },
+    URL: {
+      createObjectURL(source) {
+        queueMicrotask(() => source.dispatchEvent(new Event("sourceopen")));
+        return "blob:" + players.length;
+      },
+      revokeObjectURL(url) {
+        revoked.push(url);
+      },
+    },
+  };
+  const receiver = createPlayback(window, async (_, { trackId }) => {
+    if (trackId === "music" || trackId === "sibling") return fragment();
+    return new Promise((resolve) => requests.set(trackId, resolve));
+  });
+  const music = {
+    id: "music",
+    kind: "music",
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    lowerDuringCues: true,
+    ...samples(10000),
+    times: [0],
+    level: 1,
+  };
+  const linked = (id) => ({
+    ...music,
+    kind: "effect",
+    id,
+    manual: true,
+    triggerMs: 0,
+    visualLinked: true,
+  });
+  const keep = [music, linked("sibling")];
+  const sync = (seq, extras = []) => {
+    const current = {
+      id: "show",
+      seq,
+      startMs: 0,
+      positionMs: 0,
+      volume: 1,
+      tracks: [...keep, ...extras],
+    };
+    receiver.sync(
+      { state: "present", frame: "picture", playback: { nowMs: 124, current } },
+      "paired",
+      15000,
+    );
+  };
+  sync(1);
+  receiver.paint({ naturalWidth: 1280, naturalHeight: 720 });
+  await setImmediate();
+  sync(1);
+  assert.equal(receiver.report().current.status, "playing");
+  const wave = { ...linked("wave"), duckMusic: true };
+  sync(2, [wave]);
+  await setImmediate();
+  requests.get("wave")(new Response("{}", { status: 409 }));
+  await setImmediate();
+  assert.deepEqual(revoked, ["blob:3"]);
+  // A delayed snapshot must not retry the missing stream or duck music.
+  sync(2, [wave]);
+  assert.equal(players.length, 3);
+  assert.equal(players[0].volume, 1);
+  assert.equal(receiver.report().current.status, "playing");
+  assert.deepEqual(receiver.report().current.failedLinks, ["wave"]);
+  sync(3);
+  assert.equal(receiver.report().current.failedLinks, undefined);
+  assert.equal(players.length, 3);
+  assert.equal(receiver.report().current.status, "playing");
+  // Drain failures in bounded batches as the host removes each voice.
+  const batch = ["a", "b", "c"].map(linked);
+  sync(4, batch);
+  await setImmediate();
+  for (const { id } of batch)
+    requests.get(id)(new Response("{}", { status: 409 }));
+  await setImmediate();
+  assert.deepEqual(receiver.report().current.failedLinks, ["a", "b"]);
+  sync(5, batch.slice(2));
+  assert.deepEqual(receiver.report().current.failedLinks, ["c"]);
+  sync(6);
+  assert.equal(receiver.report().current.status, "playing");
+  assert.equal(revoked.length, 4);
+  // A TV may also run out of decoders before a channel has been registered.
+  const create = window.document.createElement;
+  window.document.createElement = () => {
+    throw new Error("Decoder unavailable");
+  };
+  sync(7, [linked("unavailable")]);
+  window.document.createElement = create;
+  assert.deepEqual(receiver.report().current.failedLinks, ["unavailable"]);
+  assert.equal(receiver.report().current.status, "playing");
+  sync(8, [linked("broken")]);
+  await setImmediate();
+  Object.defineProperty(players.at(-1), "readyState", {
+    get() {
+      throw new Error("Decoder lost");
+    },
+  });
+  sync(8, [linked("broken")]);
+  assert.deepEqual(receiver.report().current.failedLinks, ["broken"]);
+  assert.equal(receiver.report().current.status, "playing");
+  sync(9);
+  // An incomplete repeat poll cannot fall back to a guessed end time
+  // or a kind-based ducking choice, even for an already open channel.
+  for (const [i, field] of [
+    "mediaEndMs",
+    "lastSampleMs",
+    "lowerDuringCues",
+  ].entries()) {
+    const id = "incomplete" + i;
+    const voice = linked(id);
+    sync(10 + i * 2, [voice]);
+    sync(11 + i * 2, [{ ...voice, [field]: undefined }]);
+    assert.deepEqual(receiver.report().current.failedLinks, [id]);
+    assert.equal(receiver.report().current.status, "playing");
+  }
+  sync(16);
+  // A real failure of the bed still reports a failed program.
+  players[0].dispatchEvent(new Event("error"));
+  assert.equal(receiver.report().current.status, "failed");
+  assert.equal(revoked.length, players.length);
+  receiver.dispose();
 });
 
 test("late commands and pointer traffic cannot resume an expired or interrupted mix", () => {

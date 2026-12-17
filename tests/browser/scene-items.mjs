@@ -107,6 +107,16 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   const crop = await page.evaluate(() => window.lastSavedScene.items[0].view);
   assert.equal(crop.zoom, 8);
   assert.ok(crop.center.every((n) => n > 0 && n < 0.5));
+  await button("Choose image", inspector).click();
+  await dialog.getByLabel("Keep framing").check();
+  await button("Import or review pictures", dialog).click();
+  await page.getByRole("dialog", { name: "Screen pictures" }).waitFor();
+  await button("Close", dialog).click();
+  assert.ok(await dialog.getByLabel("Keep framing").isChecked());
+  await button("Close", dialog).click();
+  await button("Choose image", inspector).click();
+  assert.ok(!(await dialog.getByLabel("Keep framing").isChecked()));
+  await button("Close", dialog).click();
   await button("Reset view", inspector).click();
   assert.equal(await slider.inputValue(), "1");
   assert.ok(await focus.isDisabled());
@@ -114,6 +124,111 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   await summary(/^Picture focus/).click();
   await slider.press("ArrowRight");
   assert.equal(await slider.inputValue(), "1.1");
+  await open(897, "items&camera", 820);
+  const layers = inspector.getByRole("group", { name: "Scene layers" });
+  await select("Battle map", "At the harbour");
+  await select("Turn order", "At the harbour");
+  const battleLabel = "Battle map · At the harbour";
+  const turnLabel = "Turn order · At the harbour";
+  const battle = button(battleLabel, canvas);
+  await button("Hide " + turnLabel, layers).tap();
+  await button(turnLabel, canvas).waitFor({ state: "hidden" });
+  await button(battleLabel, layers).tap();
+  await summary(/^Battle map controls/).click();
+  await button("Enlarge board", inspector).tap();
+  assert.equal(await slider.inputValue(), "2");
+  assert.equal(await summary(/^Camera bookmarks/).count(), 0);
+  assert.equal(await inspector.getByLabel(/Lock frame/).count(), 0);
+  await button("Interact").tap();
+  await battle.press("ArrowLeft");
+  await battle.press("+");
+  assert.equal(await slider.inputValue(), "2.5");
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene);
+  const savedBattle = await page.evaluate(() =>
+    window.lastSavedScene.items.find((i) => i.kind === "battle"),
+  );
+  assert.equal(savedBattle.sourceId, "encounter");
+  assert.ok(savedBattle.view.center[0] > 0.5);
+  assert.equal(await page.evaluate(() => window.battleReads), 1);
+  await button("Reset view").tap();
+  assert.equal(await slider.inputValue(), "1");
+  await button("Arrange").tap();
+  await button("Reveal " + turnLabel, layers).tap();
+  await button(turnLabel, canvas).waitFor();
+  assert.equal(
+    await inspector.evaluate((el) => el.scrollWidth - el.clientWidth),
+    0,
+  );
+
+  await open(897, "items&camera&smallGrid");
+  await select("Battle map", "At the harbour");
+  await inspector.getByText("Small grid").waitFor();
+  await summary(/^Battle map controls/).click();
+  await inspector.getByText(/^1\.63 px per cell/).waitFor();
+  await button("Enlarge board", inspector).click();
+  await inspector.getByText(/^2\.12 px per cell/).waitFor();
+  assert.equal(await slider.inputValue(), "1.3");
+  assert.equal(await inspector.getByText("Small grid").count(), 0);
+
+  await open(1280, "items&camera");
+  await select("Portrait", "Guide");
+  await select("Portrait", "Guide");
+  const portrait = button("Portrait 2 · Guide", canvas);
+  await button("Lock Portrait 1 · Guide", layers).click();
+  assert.ok(await button("Hide Portrait 1 · Guide", layers).isDisabled());
+  await button("Portrait 2 · Guide", layers).click();
+  await button("Layer options", inspector).click();
+  await page.getByRole("menuitem", { name: "Send backward" }).click();
+  const samePortrait = async () => {
+    assert.equal(await portrait.getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await button("Portrait 2 · Guide", layers).getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.ok(await button("Hide Portrait 1 · Guide", layers).isDisabled());
+    await inspector
+      .getByRole("heading", { name: "Portrait 2 · Guide" })
+      .waitFor();
+  };
+  await samePortrait();
+  await button("Hide Portrait 2 · Guide", layers).click();
+  await portrait.waitFor({ state: "hidden" });
+  await button("Undo").click();
+  await samePortrait();
+  await button("Undo").click();
+  await samePortrait();
+  await button("Redo").click();
+  await samePortrait();
+  await button("Undo").click();
+  await button("Interact").click();
+  await portrait.press("+");
+  await portrait.press("ArrowUp");
+  await button("Arrange").click();
+  await button("Choose portrait", inspector).click();
+  const alternative = button("Lookout", dialog);
+  await alternative.focus();
+  await dialog.getByRole("img", { name: "Lookout" }).waitFor();
+  await dialog.getByLabel("Keep framing").check();
+  await alternative.click();
+  await button("Undo").click();
+  await portrait.waitFor();
+  await button("Portrait 1 · Guide", layers).focus();
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await button("Portrait 1 · Guide", canvas).getAttribute("aria-pressed"),
+    "true",
+  );
+  await button("Redo").click();
+  await button("Lookout", canvas).waitFor();
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene);
+  const replacement = await page.evaluate(() =>
+    window.lastSavedScene.items.at(-1),
+  );
+  assert.equal(replacement.sourceId, "second-npc");
+  assert.equal(replacement.view.zoom, 1.25);
+  assert.ok(replacement.view.center[1] > 0.5);
   console.log(
     "Public turn boards, encounter controls, handouts, frame presets and picture focus passed",
   );

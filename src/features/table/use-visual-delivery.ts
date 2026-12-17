@@ -1,21 +1,23 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { itemId } from "@/features/scenes/model";
+import { isWeather } from "@/features/scenes/visual-presets";
 import { errorMessage } from "@/lib/tauri";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
 import { samePaint } from "./screen-status";
-import {
-  activeWeather,
-  type VisualAction,
-  type VisualChannel,
-} from "./screen-visuals";
+import type { VisualAction } from "./screen-visuals";
 import type { SceneTarget } from "./use-scene-target";
 
+type Receipt = {
+  before: ScreenSummary;
+  members: string[];
+};
 type Request = {
   id: string;
   clear: boolean;
+  kind: keyof typeof messages;
   targets: number[];
-  waiting: ScreenSummary[];
+  waiting: Receipt[];
   missing: number[];
 };
 
@@ -32,112 +34,258 @@ const messages = {
     missed: "No weather confirmation from ",
     unclear: "Weather stop unconfirmed on ",
   },
+  group: {
+    shown: "Group shown on ",
+    stopped: "Group stop sent to ",
+    missed: "Group playback unconfirmed on ",
+    unclear: "Group stop unconfirmed on ",
+  },
 };
 
-/** Remember each TV's first terminal result, even while a slower peer is
- * waiting. A new picture, pairing or Show cannot acknowledge the old cue. */
-function progress(
-  request: Request,
+function members(before: ScreenSummary, action?: VisualAction) {
+  const active = before.activeVisuals ?? [];
+  if (!action) return active.map((c) => c.id);
+  if ("cueId" in action) return [action.cueId];
+  if ("stopCueId" in action) return [action.stopCueId];
+  if ("groupId" in action)
+    return (
+      before.visualCues
+        ?.filter((c) => c.groupId === action.groupId)
+        .map((c) => c.id) ?? []
+    );
+  if ("stopGroupId" in action)
+    return active
+      .filter((c) => c.groupId === action.stopGroupId)
+      .map((c) => c.id);
+  const weather = before.visualCues?.filter((c) => isWeather(c.kind));
+  return active
+    .filter((c) => weather?.some((w) => w.id === c.id))
+    .map((c) => c.id);
+}
+
+/** Capture the exact cues on each TV. An earlier expiry or a solo restart
+ * can leave different subsets of a group playing across the audience. */
+export function visualRequest(
+  id: string,
   screens: ScreenSummary[],
-  channel: VisualChannel,
+  action?: VisualAction,
+): Request {
+  return {
+    id,
+    targets: screens.map((s) => s.target),
+    waiting: screens.map((before) => ({
+      before,
+      members: members(before, action),
+    })),
+    missing: [],
+    clear: !action || !("cueId" in action || "groupId" in action),
+    kind:
+      action && ("groupId" in action || "stopGroupId" in action)
+        ? "group"
+        : action && "stopWeather" in action
+          ? "weather"
+          : "visual",
+  };
+}
+
+// A pan or public turn can carry a play across picture revisions. Require
+// evidence of the original request from that same pairing and Show. This
+// applies only to receipts, never to authorising a new command.
+function sameVisualRequest(
+  before: ScreenSummary,
+  tv: ScreenSummary,
+  id: string,
 ) {
+  if (before.presentationId !== tv.presentationId) return false;
+  if (samePaint(before, tv)) return true;
+  return (
+    tv.keepVisuals &&
+    tv.revision > before.revision &&
+    tv.target === before.target &&
+    before.pairingRevision != null &&
+    before.pairingRevision === tv.pairingRevision &&
+    !!before.presentationId &&
+    (tv.visualResult?.requestId === id ||
+      tv.activeVisuals?.some((c) => c.requestId === id) ||
+      tv.visualReceipts?.some((c) => c.requestId === id))
+  );
+}
+
+/** Once a TV reports a member painted, its later expiry cannot undo that
+ * receipt. A new picture, pairing or Show cannot confirm the old request. */
+export function visualProgress(request: Request, screens: ScreenSummary[]) {
   let awaitingSequence = false;
-  const sequence = channel === "weather" ? "weatherSeq" : "visualSeq";
-  const missing = [...request.missing];
-  const waiting = request.waiting.filter((before) => {
+  const missing = new Set(request.missing);
+  const waiting: Receipt[] = [];
+  for (const receipt of request.waiting) {
+    const { before, members } = receipt;
     const tv = screens.find((s) => s.target === before.target);
-    if (
-      tv &&
-      samePaint(tv, before) &&
-      tv.presentationId === before.presentationId
-    ) {
-      if (tv[sequence] === before[sequence]) {
-        awaitingSequence = true;
-        return true;
-      }
-      // Another layer can take over the most recent weather receipt while
-      // this one is still painting. Follow the original occurrence only.
-      if (channel === "weather" && !request.clear) {
-        const layer = tv.weatherCues?.find(
-          (cue) => cue.requestId === request.id,
-        );
-        if (layer) return !layer.painted;
-      }
-      const result = channel === "weather" ? tv.weatherResult : tv.visualResult;
-      if (result?.requestId === request.id) {
-        if (result.state === "pending") return true;
-        if (result.state === (request.clear ? "cleared" : "painted"))
-          return false;
+    if (!tv?.activeVisuals || !sameVisualRequest(before, tv, request.id)) {
+      missing.add(before.target);
+      continue;
+    }
+    const result = tv.visualResult;
+    if (result?.requestId === request.id) {
+      if (result.state === (request.clear ? "cleared" : "painted")) continue;
+      if (result.state === "missed") {
+        missing.add(before.target);
+        continue;
       }
     }
-    missing.push(before.target);
-    return false;
-  });
+    // A timed cue may have expired before Stop reached the host.
+    if (
+      request.clear &&
+      !tv.activeVisuals.some(
+        (c) =>
+          members.includes(c.id) &&
+          before.activeVisuals?.some((old) => old.seq === c.seq),
+      )
+    )
+      continue;
+    if (tv.visualSeq === before.visualSeq) {
+      awaitingSequence = true;
+      waiting.push(receipt);
+      continue;
+    }
+    if (request.clear) {
+      missing.add(before.target);
+      continue;
+    }
+    // Another cue can take over the last-result field while this request
+    // still has live members. Check each outstanding occurrence separately.
+    const pending = members.filter((id) => {
+      const retired = tv.visualReceipts?.find(
+        (c) => c.requestId === request.id && c.id === id,
+      );
+      if (retired) {
+        // Another GM may have stopped a pending play before its first paint.
+        if (retired.state !== "painted") missing.add(before.target);
+        return false;
+      }
+      const member = tv.activeVisuals?.find(
+        (c) => c.id === id && c.requestId === request.id,
+      );
+      if (!member && result?.requestId !== request.id) {
+        missing.add(before.target);
+        return false;
+      }
+      return !member?.painted;
+    });
+    if (pending.length)
+      waiting.push(
+        pending.length === members.length
+          ? receipt
+          : { before, members: pending },
+      );
+  }
   return {
     awaitingSequence,
     next:
-      waiting.length === request.waiting.length
+      waiting.length === request.waiting.length &&
+      waiting.every((r, i) => r === request.waiting[i])
         ? request
-        : { ...request, waiting, missing },
+        : { ...request, waiting, missing: [...missing] },
   };
+}
+
+/** A deliberate stop or restart supersedes only those specific cue IDs on
+ * the selected screens. Other pending members retain their own deadlines. */
+export function addVisualRequest(requests: Request[], request: Request) {
+  const pending = requests.flatMap((prior) => {
+    const waiting = prior.waiting.flatMap((receipt) => {
+      const next = request.waiting.find((r) =>
+        sameVisualRequest(receipt.before, r.before, prior.id),
+      );
+      if (!next) return [receipt];
+      const members = receipt.members.filter(
+        (id) => !next.members.includes(id),
+      );
+      return members.length ? [{ ...receipt, members }] : [];
+    });
+    return waiting.length ? [{ ...prior, waiting }] : [];
+  });
+  return [...pending, request];
+}
+
+export function visualWarning(request: Request, timeout = false) {
+  const targets = new Set(request.missing);
+  if (timeout)
+    for (const { before } of request.waiting) targets.add(before.target);
+  const labels = messages[request.kind];
+  return targets.size
+    ? (request.clear ? labels.unclear : labels.missed) +
+        screenNames([...targets]) +
+        "."
+    : "";
 }
 
 /** The GM may change the selected audience or lose one TV while a request
  * is in flight. Keep the delivery report independent of the picker. */
-function useVisualRequest(live: SceneTarget, channel: VisualChannel) {
+export function useVisualDelivery(live: SceneTarget) {
   const { controller, status, screens } = live.playback;
-  const weather = channel === "weather";
-  const labels = messages[channel];
-  const [request, setRequest] = useState<Request>();
-  const [error, setError] = useState("");
+  const [requests, setRequests] = useState<Request[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const flight = useRef(false);
-  const result = request && progress(request, screens, channel);
-  if (result && result.next !== request) setRequest(result.next);
+  const results = requests.map((r) => visualProgress(r, screens));
+  if (results.some((r, i) => r.next !== requests[i]))
+    setRequests(results.map((r) => r.next));
 
-  const checking = !!request?.waiting.length;
+  const pending = new Set(
+    requests.flatMap((r) => r.waiting.map(({ before }) => before.target)),
+  );
+  const checking = pending.size > 0;
+  const latest = requests.at(-1);
+  const watching = live.target?.picture.some(
+    (s) => s.visualCues?.length || s.activeVisuals?.length,
+  );
+  const interval = checking ? 140 : watching ? 400 : 0;
+  useEffect(() => {
+    if (!interval) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void controller.poll();
+    }, interval);
+    return () => window.clearInterval(timer);
+  }, [controller, interval]);
 
   const finish = useEffectEvent((id: string) => {
-    if (request?.id !== id) return;
-    if (request.waiting.length) {
-      const missing = [
-        ...request.missing,
-        ...request.waiting.map((s) => s.target),
-      ];
-      setError(
-        (weather ? "Weather" : "Visual") +
-          " delivery unconfirmed on " +
-          screenNames(missing) +
-          ".",
-      );
+    const request = requests.find((r) => r.id === id);
+    if (request?.waiting.length) {
+      const warning = visualWarning(request, true);
+      setErrors((current) => [...current, warning]);
     }
-    setRequest(undefined);
+    setRequests((current) => current.filter((r) => r.id !== id));
   });
-  const id = request?.id;
+  // Keep the original deadline through partial confirmations and later
+  // requests. Once settled, give each report three seconds on screen.
+  const deadlines = useRef(new Map<string, number>());
   useEffect(() => {
-    if (!id) return;
-    const timer = window.setTimeout(() => finish(id), checking ? 4500 : 3000);
-    return () => window.clearTimeout(timer);
-  }, [id, checking]);
+    const now = performance.now();
+    const active = new Map<string, number>();
+    const timers = requests.map(({ id, waiting }) => {
+      const key = waiting.length ? "pending/" + id : "report/" + id;
+      const until =
+        deadlines.current.get(key) ?? now + (waiting.length ? 4500 : 3000);
+      active.set(key, until);
+      return window.setTimeout(() => finish(id), until - now);
+    });
+    deadlines.current = active;
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [requests]);
 
   async function send(group: ScreenSummary[], action?: VisualAction) {
     if (flight.current || !status) return;
     flight.current = true;
     setSending(true);
-    setError("");
+    setErrors([]);
     const id = itemId();
-    setRequest({
-      id,
-      targets: group.map((s) => s.target),
-      waiting: group,
-      missing: [],
-      clear: !action || "stopCueId" in action,
-    });
+    const request = visualRequest(id, group, action);
+    setRequests((current) => addVisualRequest(current, request));
     try {
-      await controller.visual(status.epoch, group, id, action, channel);
+      await controller.visual(status.epoch, group, id, action);
     } catch (e) {
-      setRequest(undefined);
-      setError(errorMessage(e));
+      setRequests((current) => current.filter((r) => r.id !== id));
+      setErrors((current) => [...current, errorMessage(e)]);
     } finally {
       flight.current = false;
       setSending(false);
@@ -147,45 +295,20 @@ function useVisualRequest(live: SceneTarget, channel: VisualChannel) {
   return {
     send,
     checking,
-    busy: sending || !!result?.awaitingSequence,
-    warning:
-      error ||
-      (request?.missing.length
-        ? (request.clear ? labels.unclear : labels.missed) +
-          screenNames(request.missing) +
-          "."
-        : ""),
-    message: request
-      ? (checking
-          ? "Sending to "
-          : request.clear
-            ? labels.stopped
-            : labels.shown) + screenNames(request.targets)
-      : "",
+    busy: sending || results.some((r) => r.awaitingSequence),
+    warning: [...new Set([...errors, ...requests.map((r) => visualWarning(r))])]
+      .filter(Boolean)
+      .join(" "),
+    message: checking
+      ? "Sending to " + screenNames([...pending])
+      : latest
+        ? (latest.clear
+            ? messages[latest.kind].stopped
+            : messages[latest.kind].shown) + screenNames(latest.targets)
+        : "",
     dismiss() {
-      setError("");
-      if (!checking) setRequest(undefined);
+      setErrors([]);
+      setRequests((current) => current.filter((r) => r.waiting.length));
     },
   };
-}
-
-// The two channels have independent sequences, acknowledgements and flight
-// guards. Share one poll loop so an active ambience never doubles the traffic.
-export function useVisualDelivery(live: SceneTarget) {
-  const { controller } = live.playback;
-  const visual = useVisualRequest(live, "visual");
-  const weather = useVisualRequest(live, "weather");
-  const watching = live.target?.picture.some(
-    (s) => s.visualCues?.length || s.visualCue || activeWeather(s).length,
-  );
-  const interval =
-    visual.checking || weather.checking ? 140 : watching ? 400 : 0;
-  useEffect(() => {
-    if (!interval) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void controller.poll();
-    }, interval);
-    return () => window.clearInterval(timer);
-  }, [controller, interval]);
-  return { visual, weather };
 }

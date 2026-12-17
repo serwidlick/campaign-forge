@@ -2,6 +2,7 @@
 // Drive the receiver through pair and poll and the GM through the real watch.
 import assert from "node:assert/strict";
 import message from "../fixtures/display-output.json" with { type: "json" };
+import { checkAtmosphere } from "./atmosphere.mjs";
 import { launchScenes } from "./scene-harness.mjs";
 import { checkMotion } from "./scene-visuals.mjs";
 
@@ -34,6 +35,7 @@ async function checkPixels(frame) {
 }
 try {
   await open(1280, "watch&count=2");
+  await checkAtmosphere(page);
   await page.evaluate(async (data) => {
     await window.testReceiver(data);
     window.changeVisualSeat(2, {
@@ -83,35 +85,78 @@ try {
     const startMs = Math.floor(performance.now());
     window.changeVisualSeat(1, {
       visualOutput: {
-        seq: 1,
-        startMs,
-        endMs: startMs + 5000,
-        weather: {
-          seq: 1,
-          layers: [
-            {
-              seq: 1,
-              startMs: Math.max(0, startMs - 500),
-              cue: { kind: "rain", color: "#77ccff", durationMs: 5000 },
+        seq: 2,
+        layers: [
+          {
+            seq: 1,
+            startMs: Math.max(0, startMs - 500),
+            cue: { kind: "rain", color: "#77ccff", durationMs: 5000 },
+          },
+          {
+            seq: 2,
+            startMs,
+            endMs: startMs + 5000,
+            cue: {
+              kind: "title",
+              placement: "middle",
+              color: "#ffae48",
+              text: "The tide turns",
+              durationMs: 5000,
             },
-          ],
-        },
-        cue: {
-          kind: "title",
-          placement: "middle",
-          color: "#ffae48",
-          text: "The tide turns",
-          durationMs: 5000,
-        },
+          },
+        ],
       },
     });
   });
   await monitor.getByText("The tide turns").waitFor();
   await checkMotion(monitor.locator('#visual [data-effect="rain"]'));
   await page.evaluate(() =>
-    window.changeVisualSeat(1, { visualOutput: { seq: 2 } }),
+    window.changeVisualSeat(1, { visualOutput: { seq: 3, layers: [] } }),
   );
   await monitor.getByText("The tide turns").waitFor({ state: "detached" });
+  // Saturate one display. Every cue remains present, while shaders and
+  // custom effect canvases share a bounded amount of rendering work.
+  await page.evaluate(() => {
+    const startMs = Math.floor(performance.now());
+    const layers = Array.from({ length: 12 }, (_, i) => ({
+      seq: 4 + i,
+      startMs,
+      cue: {
+        color: "#c3ebff",
+        durationMs: 5000,
+        ...(i < 6
+          ? { kind: "rain" }
+          : {
+              kind: "atmosphere",
+              recipe: {
+                version: 2,
+                layers: [{ renderer: "vignette", opacity: 20 }],
+              },
+            }),
+      },
+    }));
+    window.changeVisualSeat(1, { visualOutput: { seq: 15, layers } });
+  });
+  const visual = monitor.locator("#visual");
+  await visual.locator(":scope > span").nth(11).waitFor({ state: "attached" });
+  const budget = await visual.evaluate((root) => {
+    const custom = Array.from(
+      root.querySelectorAll('[data-effect="atmosphere"] canvas'),
+    );
+    return {
+      rain: root.querySelectorAll('[data-effect="rain"]').length,
+      shaders: root.querySelectorAll('[data-effect="rain"] canvas').length,
+      canvases: custom.length,
+      pixels: custom.reduce(
+        (sum, canvas) => sum + canvas.width * canvas.height,
+        0,
+      ),
+    };
+  });
+  assert.equal(budget.rain, 6);
+  assert.ok(budget.shaders <= 4);
+  assert.equal(budget.canvases, 6);
+  assert.ok(budget.pixels > 0 && budget.pixels <= 800000);
   await button("Close", panel).click();
   await page.evaluate(async () => {
     window.closeReceiver();
@@ -124,9 +169,26 @@ try {
     await window.testReceiver(
       { revision: 8, state: "present", frame: "picture" },
       "data:image/png;base64," + data,
+      ["waves", "rain", "thunder"],
     );
   });
   await checkPixels(screen);
+  // A static image or a simple animated placeholder can both pass a motion
+  // check. Require all three sets of shader passes on a capable receiver.
+  const supportsGL = await screen.locator("#visual").evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return !!gl;
+  });
+  for (const kind of ["waves", "rain", "thunder"]) {
+    const layer = screen.locator('#visual [data-effect="' + kind + '"]');
+    await layer.waitFor({ state: "attached" });
+    if (supportsGL)
+      await layer
+        .locator("canvas[data-weather-renderer]")
+        .waitFor({ state: "attached" });
+    await checkMotion(layer);
+  }
   await button("Preview for Screen 1").click();
   const rehearsal = page.frameLocator('iframe[title^="Public frame"]').first();
   await checkPixels(rehearsal);

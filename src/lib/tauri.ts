@@ -19,8 +19,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import type { ScreenAction } from "../../src-tauri/web/screen.js";
+import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type { WatchRequest, WatchReply, WatchAsset } from "./screen-watch";
-import type { Cut } from "@/features/scenes/model";
+import type { Cut, Scene } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
@@ -42,6 +43,7 @@ import type {
   PdfText,
   RosterEntry,
   SaveElementInput,
+  SceneCheckReport,
   ScreenRequest,
   ScreenStatus,
   SearchHit,
@@ -127,6 +129,12 @@ async function webCommand(
         args.sheet,
         args.baseVersion as string,
       );
+    case "table_move_token":
+      return web.moveToken(
+        args.encounter as string,
+        args.combatant as string,
+        args.cell as [number, number],
+      );
     case "table_create_note":
       return web.createNote(args.input as NoteInput);
     case "table_update_note":
@@ -184,23 +192,20 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return ipc<T>(command, args);
 }
 
-const sceneCapabilities = {
-  sceneVersion: 11,
-  effectLibrary: true,
-  recipeLevel: 3,
-  visualCuesV1: true,
-  visualCuesV2: true,
-  visualCuesV3: true,
-  visualCuesV4: true,
-  mapAnnotationsV1: true,
-  multiVideo: true,
-  audioPlaylist: true,
-  audioGroups: true,
-};
+const sceneCapabilities = { playbackRevision };
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
     input: { ...input, ...sceneCapabilities },
+  });
+}
+
+/** Read-only GM projection. The host still rechecks any publication. */
+export function checkSceneLayers(campaignId: string, scene: Scene) {
+  return sceneCommand<SceneCheckReport>({
+    action: "checkScene",
+    campaignId,
+    scene,
   });
 }
 
@@ -692,7 +697,7 @@ export const table = {
   watchScreen(input: WatchRequest, signal: AbortSignal) {
     signal.throwIfAborted();
     const request = {
-      input: { ...input, recipeLevel: sceneCapabilities.recipeLevel },
+      input: { ...input, playbackRevision },
     };
     return inTauri
       ? call<WatchReply>("table_watch_screen", request)
@@ -702,7 +707,7 @@ export const table = {
     signal.throwIfAborted();
     const bytes = inTauri
       ? await invoke<ArrayBuffer | number[]>("table_watch_asset", {
-          input,
+          input: { ...input, playbackRevision },
           remote: remoteGm,
         })
       : await web.gmScreenAsset(input, signal);
@@ -763,6 +768,10 @@ export const table = {
   /** Player: save the sheet of the character the GM assigned to you. */
   updateSheet(id: string, sheet: unknown, baseVersion: string) {
     return ipc<Element>("table_update_sheet", { id, sheet, baseVersion });
+  },
+  /** Player: move your own character's token on an encounter's battle map. */
+  moveToken(encounter: string, combatant: string, cell: [number, number]) {
+    return ipc<void>("table_move_token", { encounter, combatant, cell });
   },
   /** Player: write a note into the GM's campaign folder, as yours. */
   createNote(input: NoteInput) {

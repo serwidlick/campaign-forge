@@ -20,6 +20,7 @@ import { arrangeSelection, movable, type Guides } from "./arrangement";
 import { mapAspect, useMapWheel, zoomAtPointer } from "./use-map-wheel";
 import {
   describe,
+  hasCamera,
   placeholderAction,
   zoomMap,
   type Scene,
@@ -91,7 +92,7 @@ export function useSceneGestures(
         (item) =>
           item.id === selected &&
           !item.hidden &&
-          item.kind === "map" &&
+          (editor ? hasCamera(item) : item.kind === "map") &&
           !item.locked,
       )
     : undefined;
@@ -201,6 +202,7 @@ export function useSceneGestures(
     // shape before capture takes effect, but never follow it after a drag.
     if (
       mode === "pan" &&
+      item.kind === "map" &&
       campaignId &&
       source &&
       anyDetails(item.annotations) &&
@@ -251,7 +253,13 @@ export function useSceneGestures(
   function applyDrag(g: Gesture) {
     const { dx, dy } = g;
     const started = g.latest !== g.item;
-    if (!started && Math.abs(dx) + Math.abs(dy) < 0.004) return;
+    if (
+      !started &&
+      (editor
+        ? Math.abs(dx) + Math.abs(dy) < 0.004
+        : Math.abs(dx * g.bounds.width) + Math.abs(dy * g.bounds.height) < 1)
+    )
+      return;
     dragged.current = true;
     if (g.mode !== "pan") {
       if (!editor) return;
@@ -264,12 +272,13 @@ export function useSceneGestures(
       else update(result.active, started);
       return;
     }
+    const frame = frameSize(g.scene.canvas, g.item.rect);
     const next = move(
       g.item,
       g.mode,
       dx,
       dy,
-      g.bounds.width / g.bounds.height,
+      frame.width / frame.height,
       g.aspect,
       g.latest,
     );
@@ -286,6 +295,10 @@ export function useSceneGestures(
     g.dy = (event.clientY - g.y) / g.bounds.height;
     if (finish) {
       cancelDrag();
+      applyDrag(g);
+    } else if (!editor) {
+      // Now Playing has no snapping or undo work. Don't add a frame of
+      // latency between pointer input and moving the local camera.
       applyDrag(g);
     } else if (g.frame === undefined) {
       // Keep the newest sample only. Bounds were measured at pointerdown.
@@ -316,7 +329,12 @@ export function useSceneGestures(
       onLostPointerCapture: (event) => cancelDrag(event.pointerId),
       onFocus: () => select(item.id),
       onClick: (event) => {
-        if (navigable && !dragged.current && event.detail > 0) {
+        if (
+          navigable &&
+          item.kind === "map" &&
+          !dragged.current &&
+          event.detail > 0
+        ) {
           const mark = pressedMark.current;
           navigation.select(
             mark && mark.annotations === navigation.annotations
@@ -331,7 +349,7 @@ export function useSceneGestures(
         if (video || item.locked || choose || dragged.current) return;
         if (item.kind === "text") return editor?.editingText(item);
         if (!navigable) return editor?.swap(item);
-        if (pressedMark.current) {
+        if (item.kind === "map" && pressedMark.current) {
           // A file refresh can assign this index to a different link.
           const pressed = pressedMark.current;
           if (pressed.annotations !== navigation.annotations) return;
@@ -345,6 +363,7 @@ export function useSceneGestures(
           event.currentTarget,
           event,
           source?.aspect,
+          frame,
         );
         if (next !== item) update(next);
       },
@@ -360,6 +379,10 @@ export function useSceneGestures(
           const next = zoomMap(
             item,
             (item.view?.zoom ?? 1) * (event.key === "-" ? 0.8 : 1.25),
+            0.5,
+            0.5,
+            frame.width / frame.height,
+            mapAspect(event.currentTarget, source?.aspect),
           );
           if (next !== item) update(next, event.repeat);
           return;
@@ -405,5 +428,19 @@ export function useSceneGestures(
       },
     };
   }
-  return { guides, button, canvas, wheelTarget, activeMap, point };
+  function zoomTo(zoom: number) {
+    if (!activeMap || !wheelTarget.current) return;
+    cancelDrag();
+    const frame = frameSize(scene.canvas, activeMap.rect);
+    const next = zoomMap(
+      activeMap,
+      zoom,
+      0.5,
+      0.5,
+      frame.width / frame.height,
+      mapAspect(wheelTarget.current, activeLayer?.source?.aspect),
+    );
+    if (next !== activeMap) update(next);
+  }
+  return { guides, button, canvas, wheelTarget, activeMap, point, zoomTo };
 }

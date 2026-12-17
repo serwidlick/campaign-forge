@@ -1,3 +1,6 @@
+import { leafColor, particleField } from "./screen-particles.js";
+import { mistTexture } from "./screen-weather.js";
+
 // No campaign data or drawing instructions beyond this closed set of
 // controls. The same validator is used by the editor and the receiver.
 export function validRecipe(recipe, settings, editing = false) {
@@ -72,128 +75,48 @@ export function validRecipe(recipe, settings, editing = false) {
   );
 }
 
-// Generate samples by stable layer index. No frame-to-frame integration,
-// wall-clock randomness or private layer IDs are needed to join in progress.
-function recipeRandom(seed) {
-  let n = Math.imul(seed ^ (seed >>> 16), 0x7feb352d);
-  n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-}
-
-function recipeParticles(layer, index, budget) {
-  const count = Math.max(1, Math.round((budget * layer.density) / 100));
-  return Array.from({ length: count }, (_, i) => {
-    const seed = (index + 1) * 17389 + i * 7;
-    const depth = 0.32 + 0.68 * recipeRandom(seed);
-    return {
-      x: recipeRandom(seed + 1),
-      y: recipeRandom(seed + 2),
-      phase: recipeRandom(seed + 3) * Math.PI * 2,
-      spin: recipeRandom(seed + 4) * 2 - 1,
-      radius: (0.004 + layer.size * 0.00027) * depth,
-      velocity: (0.014 + 0.0016 * layer.speed) * depth,
-      depth,
-    };
-  });
-}
-
-function recipePoint(p, layer, time) {
-  const lift = layer.motion === "rise";
-  const across = layer.motion === "drift";
-  const t = time * p.velocity;
-  const wrap = (n) => (n - Math.floor(n)) * 1.1 - 0.05;
-  const flutter = Math.sin(p.phase + t * 17);
-  return {
-    x: wrap(
-      p.x +
-        t * (layer.drift / 100 + (across ? 0.65 : 0)) +
-        flutter * (across ? 0.04 : 0.012),
-    ),
-    y: wrap(
-      p.y +
-        t * (lift ? -1 : across ? 0.45 : 1) +
-        0.009 * Math.cos(p.phase + t * 13),
-    ),
-    angle: p.phase + p.spin * t * 12 + flutter * 0.45,
-    alpha: Math.max(0.08, p.depth * (0.8 + flutter * 0.2)),
-  };
-}
-
-function recipeSprite(doc, shape, color) {
-  const sprite = doc.createElement("canvas");
-  sprite.width = sprite.height = 64;
-  const ctx = sprite.getContext("2d");
-  if (!ctx) throw Error("Sprite canvas unavailable");
-  ctx.translate(32, 32);
-  if (shape === "glow") {
-    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 32);
-    glow.addColorStop(0, "#fff");
-    glow.addColorStop(0.12, color);
-    glow.addColorStop(0.35, color + "88");
-    glow.addColorStop(1, color + "00");
-    ctx.fillStyle = glow;
-    ctx.fillRect(-32, -32, 64, 64);
-  } else if (shape === "leaf") {
-    const gradient = ctx.createLinearGradient(-16, 0, 16, 0);
-    gradient.addColorStop(0, color + "88");
-    gradient.addColorStop(0.48, color);
-    gradient.addColorStop(1, color + "bb");
-    ctx.fillStyle = gradient;
-    ctx.beginPath();
-    ctx.moveTo(-2, 25);
-    ctx.bezierCurveTo(-25, 5, -13, -14, 10, -30);
-    ctx.bezierCurveTo(8, -16, 28, 7, -2, 25);
-    ctx.fill();
-    ctx.strokeStyle = "#42281299";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-6, 31);
-    ctx.quadraticCurveTo(4, 13, 6, -19);
-    ctx.stroke();
-  } else {
-    ctx.strokeStyle = color;
-    ctx.lineCap = "round";
-    ctx.lineWidth = 4;
-    for (let arm = 0; arm < 6; arm++) {
-      ctx.rotate(Math.PI / 3);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, 28);
-      ctx.moveTo(-7, 21);
-      ctx.lineTo(0, 15);
-      ctx.lineTo(7, 21);
-      ctx.stroke();
-    }
+// The first shadow, translucent texture upload and radial gradient can stall
+// video on a cold display. Exercise them once on a small, detached surface.
+export function warmCanvas(doc) {
+  try {
+    const canvas = doc.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 72;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const sparks = particleField(
+      {
+        shape: "glow",
+        motion: "rise",
+        speed: 40,
+        drift: 0,
+        size: 30,
+        density: 100,
+      },
+      0,
+      10,
+      "#ffac4a",
+    );
+    const mist = mistTexture(doc, "#c6d0d8");
+    if (mist) ctx.drawImage(mist.draw(1.75, 50), 0, 0, 128, 72);
+    ctx.save();
+    const vignette = recipeBrush(
+      doc,
+      { renderer: "vignette", opacity: 70 },
+      0,
+      "#061325",
+    );
+    vignette(ctx, 128, 72);
+    ctx.restore();
+    sparks.brush(doc)(ctx, 128, 72, 1.75, 0.5);
+  } catch {
+    // An actual cue can still use the static drawing.
   }
-  return sprite;
 }
 
-// All layers share a single bounded canvas. Cache the little sprites and
-// fog texture and only move them at paint time.
+// All active parts of a custom effect share the same canvas and clock.
 function recipeBrush(doc, layer, index, color, particles, image) {
-  if (layer.renderer === "particles") {
-    const stamp = recipeSprite(doc, layer.shape, color);
-    return (ctx, w, h, time) => {
-      const size = Math.min(w, h);
-      for (const p of particles) {
-        const { x, y, angle, alpha } = recipePoint(p, layer, time);
-        const r = size * p.radius * (layer.shape === "glow" ? 1.6 : 1);
-        ctx.globalAlpha = alpha;
-        // A round glow needs no rotation or per-particle matrix stack.
-        if (layer.shape === "glow") {
-          ctx.drawImage(stamp, x * w - r, y * h - r, r * 2, r * 2);
-          continue;
-        }
-        ctx.save();
-        ctx.translate(x * w, y * h);
-        ctx.rotate(angle);
-        if (layer.shape === "leaf")
-          ctx.scale(0.4 + 0.6 * Math.abs(Math.cos(angle * 1.5)), 1);
-        ctx.drawImage(stamp, -r, -r, r * 2, r * 2);
-        ctx.restore();
-      }
-    };
-  }
+  if (particles) return particles.brush(doc);
   if (layer.renderer === "artwork") {
     return (ctx, w, h) => {
       const scale = Math.min(w / image.naturalWidth, h / image.naturalHeight);
@@ -220,33 +143,11 @@ function recipeBrush(doc, layer, index, color, particles, image) {
       ctx.fillRect(0, 0, 1, 1);
     };
   }
-  const veil = doc.createElement("canvas");
-  veil.width = 384;
-  veil.height = 160;
-  const fog = veil.getContext("2d");
-  if (!fog) throw Error("Mist canvas unavailable");
-  // Scale one soft brush to form the clouds, including only the copies
-  // crossing an edge of this seamless texture.
-  const cloud = fog.createRadialGradient(0, 0, 0, 0, 0, 1);
-  cloud.addColorStop(0, color + "5c");
-  cloud.addColorStop(1, color + "00");
-  fog.fillStyle = cloud;
-  for (let i = 0; i < 30; i++) {
-    const seed = (index + 1) * 300 + i * 3;
-    const x = recipeRandom(seed) * veil.width,
-      y = 48 + recipeRandom(seed + 1) * 120;
-    const radius = 30 + recipeRandom(seed + 2) * 62;
-    for (const cx of [x - veil.width, x, x + veil.width]) {
-      if (cx + radius <= 0 || cx - radius >= veil.width) continue;
-      fog.setTransform(radius, 0, 0, radius, cx, y);
-      fog.fillRect(-1, -1, 2, 2);
-    }
-  }
-  return (ctx, w, h, time) => {
+  const mist = mistTexture(doc, color);
+  if (!mist) throw Error("Mist canvas unavailable");
+  return (ctx, w, h, time, strength) => {
     ctx.globalAlpha = layer.opacity / 100;
-    const x = Math.floor(((time / 76) % 1) * w);
-    ctx.drawImage(veil, x - w, 0, w, h);
-    ctx.drawImage(veil, x, 0, w, h);
+    ctx.drawImage(mist.draw(time + index * 17, strength * 100), 0, 0, w, h);
   };
 }
 
@@ -265,9 +166,9 @@ function recipeStill(doc, layers, image) {
       opacity: String((layer.opacity ?? 100) / 100),
     });
     if (layer.renderer === "particles") {
-      for (const p of particles.slice(0, 60)) {
+      for (const p of particles.still()) {
         const mark = doc.createElement("span");
-        const { x, y, angle, alpha } = recipePoint(p, layer, 1.75);
+        const { x, y, angle, alpha } = p;
         const leaf = layer.shape === "leaf";
         Object.assign(mark.style, {
           position: "absolute",
@@ -275,9 +176,11 @@ function recipeStill(doc, layers, image) {
           top: y * 100 + "%",
           width: p.radius * (leaf ? 110 : 92) + "cqmin",
           height: p.radius * (leaf ? 190 : 92) + "cqmin",
-          transform: "rotate(" + angle + "rad)",
+          transform: "translate(-50%, -50%) rotate(" + angle + "rad)",
           opacity: String(alpha),
-          background: color,
+          background: leaf
+            ? leafColor(color, Math.floor(p.variant / 3))
+            : color,
           borderRadius: leaf ? "90% 5%" : "50%",
           boxShadow: layer.shape === "glow" ? "0 0 1cqmin " + color : "none",
         });
@@ -325,21 +228,23 @@ export function drawAtmosphere(
     overflow: "hidden",
     pointerEvents: "none",
   });
-  const count = cue.recipe.layers.filter(
+  const particleLayers = cue.recipe.layers.filter(
     (l) => l.renderer === "particles",
   ).length;
-  const layers = cue.recipe.layers.map((layer, index) => ({
-    layer,
-    color: layer.color ?? cue.color,
-    particles:
+  const layers = cue.recipe.layers.map((layer, index) => {
+    const color = layer.color ?? cue.color;
+    const particles =
       layer.renderer === "particles"
-        ? recipeParticles(layer, index, Math.floor(240 / count))
-        : [],
-  }));
+        ? particleField(layer, index, Math.floor(240 / particleLayers), color)
+        : null;
+    return { layer, color, particles };
+  });
   let frame,
     canvas,
     resize,
     neighbours,
+    strength,
+    redraw,
     disposed = false,
     fallback = false;
   const current = () => !disposed && (!receipt || receipt.current());
@@ -348,6 +253,7 @@ export function drawAtmosphere(
     frame = undefined;
     resize?.disconnect();
     neighbours?.disconnect();
+    resize = neighbours = redraw = undefined;
     canvas?.removeEventListener?.("contextlost", recover);
     canvas?.remove?.();
     canvas = undefined;
@@ -374,8 +280,11 @@ export function drawAtmosphere(
       Number.isInteger(value) &&
       value >= settings.strength.min &&
       value <= settings.strength.max
-    )
-      node.style.opacity = String(value / 100);
+    ) {
+      strength = value / 100;
+      node.style.opacity = String(strength);
+      if (still && current() && !fallback) redraw?.();
+    }
   };
   remove.setStrength(cue.strength ?? settings.strength.default);
   try {
@@ -394,9 +303,16 @@ export function drawAtmosphere(
     const start = view.performance.now();
     // Reserve room for the existing shaders. A weather change must never
     // restart the composition, its elapsed time or its linked voice.
+    function occupants() {
+      const siblings = container.querySelectorAll?.(
+        '[data-effect="atmosphere"]',
+      );
+      return (siblings?.length ?? 0) + (node.parentNode === container ? 0 : 1);
+    }
     const hasWeather = () =>
       !!container.querySelector?.("[data-weather-drawing]");
-    let crowded = hasWeather(),
+    let count = occupants(),
+      crowded = count > 1 || hasWeather(),
       reduced = false;
     let last = start,
       slow = 0;
@@ -410,16 +326,28 @@ export function drawAtmosphere(
       ctx.clearRect(0, 0, w, h);
       for (const brush of brushes) {
         ctx.save();
-        brush(ctx, w, h, time);
+        brush(ctx, w, h, time, strength);
         ctx.restore();
       }
       if (ctx.isContextLost?.()) throw Error("Lost canvas");
     }
+    redraw = () => {
+      try {
+        paint();
+      } catch {
+        recover();
+      }
+    };
     function measure() {
       if (!current() || fallback) return;
       const width = container.clientWidth || 640,
         height = container.clientHeight || 360;
-      const limit = reduced ? 220000 : crowded ? 360000 : 800000;
+      // Share the overlay's raster budget across simultaneous atmospheres.
+      // Existing cues can resize without replacing nodes or restarting.
+      const limit = Math.min(
+        reduced ? 220000 : crowded ? 360000 : 800000,
+        800000 / count,
+      );
       const scale = Math.min(
         2,
         1600 / Math.max(width, height),
@@ -434,23 +362,15 @@ export function drawAtmosphere(
       canvas.width = w;
       canvas.height = h;
       sized = true;
-      try {
-        paint();
-      } catch {
-        recover();
-      }
+      redraw();
     }
     function tick(now) {
       if (!current() || fallback) return;
       const interval = 1000 / (reduced ? 15 : crowded ? 20 : 30);
       if (now - last >= interval - 1) {
         const started = view.performance.now();
-        try {
-          paint();
-        } catch {
-          recover();
-          return;
-        }
+        redraw();
+        if (fallback) return;
         const gap = now - last;
         if (
           (last > 0 && gap > Math.max(75, interval * 1.6) && gap < 500) ||
@@ -475,12 +395,11 @@ export function drawAtmosphere(
       resize = new view.ResizeObserver(measure);
       resize.observe(container);
     }
-    if (!still && !fallback && view.MutationObserver) {
+    if (!fallback && view.MutationObserver) {
       neighbours = new view.MutationObserver(() => {
-        if (crowded !== hasWeather()) {
-          crowded = !crowded;
-          measure();
-        }
+        count = occupants();
+        crowded = count > 1 || hasWeather();
+        measure();
       });
       neighbours.observe(container, { childList: true });
     }
@@ -489,7 +408,7 @@ export function drawAtmosphere(
     recover();
   }
   if (current()) {
-    if (receipt?.weather) container.prepend(node);
+    if (receipt?.insert) receipt.insert(node);
     else container.append(node);
     receipt?.drawn();
   }

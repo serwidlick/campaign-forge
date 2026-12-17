@@ -140,17 +140,20 @@ function UpNext({ order }: { order: PlayOrder }) {
   const next =
     order.position < 0 ? undefined : order.queue?.[order.position + 1];
   if (!next) {
-    if (order.position < 0) return null;
     return (
-      <p className="flex h-9 items-center text-xs text-ink-400 @min-[58rem]/now:h-14">
-        End of queue
+      <p className="flex h-9 shrink-0 items-center text-xs text-ink-400 @min-[58rem]/now:h-14">
+        {order.position >= 0
+          ? "End of queue"
+          : order.queue?.length
+            ? "No scene selected"
+            : null}
       </p>
     );
   }
   return (
     <section
       aria-label="Up next"
-      className="flex min-w-0 flex-1 items-center gap-2 @min-[58rem]/now:flex-none @min-[58rem]/now:py-1"
+      className="flex h-9 min-w-0 flex-1 items-center gap-2 @min-[58rem]/now:h-14 @min-[58rem]/now:flex-none"
     >
       {next.scene && !next.missing && (
         <SceneThumbnail
@@ -160,14 +163,23 @@ function UpNext({ order }: { order: PlayOrder }) {
         />
       )}
       <div className="min-w-0">
-        <div className="text-[11px] tracking-wide text-ink-300 uppercase">
+        <div
+          className={
+            "text-[11px] tracking-wide text-ink-300 uppercase" +
+            (next.missing && next.missing !== next.name
+              ? " @max-[58rem]/now:sr-only"
+              : "")
+          }
+        >
           Up next
         </div>
         <div className="truncate font-medium text-ink-100" title={next.name}>
           {next.name}
         </div>
         {next.missing && next.missing !== next.name && (
-          <p className="text-xs text-amber-300">{next.missing}</p>
+          <p className="truncate text-xs text-amber-300" title={next.missing}>
+            {next.missing}
+          </p>
         )}
       </div>
     </section>

@@ -7,13 +7,20 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import type { ScreenSummary } from "@/lib/types";
 import { ChannelsView } from "./ChannelsView";
-import { CueList, SceneMix, ScreenList, toolButton } from "./NowPlayingParts";
+import {
+  CueList,
+  SceneMix,
+  ScreenList,
+  ScreenWarning,
+  toolButton,
+} from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { screenNames } from "./now-playing-screens";
@@ -81,6 +88,9 @@ export function NowPlayingDialog({
   openScenes?: () => Promise<boolean>;
 }) {
   const live = useSceneTarget(playback);
+  const toolError = useStore(playback.controller.state, (s) =>
+    s.toolError?.source === "monitor" ? s.toolError.message : undefined,
+  );
   const cue = useShowCue(live);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
@@ -90,6 +100,7 @@ export function NowPlayingDialog({
     close,
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
+  const [alerts, setAlerts] = useState<HTMLDivElement | null>(null);
   const [large, setLarge] = useState(false);
   const [watched, watch] = useState(() => {
     const first =
@@ -193,20 +204,37 @@ export function NowPlayingDialog({
         </div>
       }
     >
-      {(error || cue.refused) && (
-        <div className="relative z-20 h-0 shrink-0">
-          <div className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain">
-            {error && (
-              <SceneAlert
-                inline
-                message={error}
-                dismiss={() => playback.setError("")}
-              />
-            )}
-            <CueWarning {...controls} />
-          </div>
+      <div className="relative z-20 h-0 shrink-0">
+        <div
+          ref={setAlerts}
+          className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain"
+        >
+          {error && (
+            <SceneAlert
+              inline
+              message={error}
+              dismiss={() => playback.setError("")}
+            />
+          )}
+          <CueWarning {...controls} />
+          {toolError && (
+            <SceneAlert
+              inline
+              message={toolError}
+              dismissLabel="Dismiss tool error"
+              dismiss={() =>
+                controller.state.setState({ toolError: undefined })
+              }
+            />
+          )}
+          {playback.screens.map((screen) => (
+            <ScreenWarning
+              key={displayKey(status.epoch, screen)}
+              screen={screen}
+            />
+          ))}
         </div>
-      )}
+      </div>
       <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
         <div
           className={
@@ -353,6 +381,7 @@ export function NowPlayingDialog({
           >
             <VisualCueControls
               key={status.epoch}
+              alerts={alerts}
               live={live}
               switching={!!cue.showing}
             />

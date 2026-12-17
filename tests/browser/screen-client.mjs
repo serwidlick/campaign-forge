@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
-export function screenClient({ origin, token, code }, sceneVersion) {
+import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
+
+export function screenClient({ origin, token, code }) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   async function gm(command, input) {
     const result = await fetch(origin + "/api/gm/call", {
@@ -18,22 +20,7 @@ export function screenClient({ origin, token, code }, sceneVersion) {
       body: JSON.stringify({
         command,
         args: {
-          input: {
-            multiVideo: sceneVersion >= 3,
-            audioPlaylist: sceneVersion >= 3,
-            audioGroups: sceneVersion >= 4,
-            visualCuesV1: sceneVersion >= 5,
-            visualCuesV2: sceneVersion >= 6,
-            visualCuesV3: sceneVersion >= 7,
-            visualCuesV4: sceneVersion >= 8,
-            ...(sceneVersion > 8 && {
-              effectLibrary: true,
-              recipeLevel: sceneVersion - 8,
-            }),
-            ...input,
-            sceneVersion,
-            mapAnnotationsV1: true,
-          },
+          input: { playbackRevision, ...input },
         },
       }),
     });
@@ -47,8 +34,12 @@ export function screenClient({ origin, token, code }, sceneVersion) {
       );
     return result.json();
   }
-  const status = (target) => gm("table_screen", { action: "status", target });
+  const status = (target) => {
+    assert.ok(Number.isInteger(target));
+    return gm("table_screen", { action: "status", target });
+  };
   async function send(action, target, input = {}, seen) {
+    assert.ok(Number.isInteger(target));
     const { epoch, revision } = seen ?? (await status(target));
     return gm("table_screen", { action, target, epoch, revision, ...input });
   }

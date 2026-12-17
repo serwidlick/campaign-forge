@@ -3,7 +3,7 @@
  * `src-tauri/src/storage/model.rs`. Keep the two in sync.
  */
 
-import type { Scene } from "@/features/scenes/model";
+import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
 
 export interface CampaignMeta {
@@ -416,6 +416,18 @@ export interface DeviceIdentity {
   label: string;
 }
 
+export type SceneLayerIssue = { itemId: string; code: string; message: string };
+
+export type SceneCheckReport = {
+  issues: SceneLayerIssue[];
+  layouts: {
+    itemId: string;
+    align?: FrameStyle["align"];
+    cellPx?: number;
+    wholeBody?: boolean;
+  }[];
+};
+
 export type PagedScreenSource =
   | { id: string; message?: never; scene?: never }
   | { message: string; id?: never; scene?: never };
@@ -479,23 +491,18 @@ export interface Playback {
   id: string;
   seq: number;
   sceneId: string;
-  /** Host timeline origin, independent of the elapsed position in this poll. */
-  videoPreview?: { startMs: number; positionMs: number };
   revision?: string | null;
   name: string;
   status: string;
   paused: boolean;
   stopped: boolean;
-  hasAudio?: boolean;
+  hasAudio: boolean;
   interrupted: boolean;
   positionMs: number;
   seekMaxMs: number;
-  playlistDurationMs?: number;
-  repeatPlaylist?: boolean;
   master: number;
   duck: boolean;
   controller: string | null;
-  groups: Record<string, number>;
   audioGroups?: PlaybackGroup[];
   tracks: {
     id: string;
@@ -507,23 +514,16 @@ export interface Playback {
     name: string;
     /** Original layer number for a video with a duplicate name. */
     videoNumber?: number;
-    /** The prepared copy and timing actually playing on this screen. */
-    videoTiming?: {
-      revision: string;
-      triggerMs: number | null;
-      offsetMs: number;
-      lastSampleMs?: number;
-    };
     /** A visible video can have no audio channel on this particular screen. */
-    hasAudio?: boolean;
+    hasAudio: boolean;
     playlistStartMs?: number;
     level: number;
     pan: number;
     muted: boolean;
     solo: boolean;
     manual: boolean;
-    /** Lowered by a cue or Duck. Absent from a host older than the setting. */
-    lowerDuringCues?: boolean;
+    /** Effective setting for both automatic and manual ducking. */
+    lowerDuringCues: boolean;
     durationMs: number;
     fadeInMs: number;
     fadeOutMs: number;
@@ -551,13 +551,20 @@ export type EffectDrawing = (
 export type EffectLayer = EffectDrawing & { id: string; hidden?: boolean };
 export type EffectRecipe = { version: 1 | 2 | 3; layers: EffectLayer[] };
 
+export interface VisualCueGroup {
+  id: string;
+  name: string;
+  mode: "individual" | "together";
+}
+
 /** Private scene definition. Only the host builds the smaller public effect. */
 export interface VisualCue {
   id: string;
+  groupId?: string;
   name: string;
   kind: VisualKind;
   recipe?: EffectRecipe;
-  /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
+  /** Weather intensity, 1–100. An omitted value uses the catalogue default. */
   strength?: number;
   /** Thunder only. Reduced motion always suppresses the flash. */
   flash?: boolean;
@@ -576,9 +583,6 @@ export interface VisualCue {
 }
 
 export type VisualCommand = {
-  /** Weather changes have a separate sequence from the foreground cue. */
-  weather?: boolean;
-  weatherTimed?: boolean;
   epoch: string;
   requestId: string;
   presentationId: string;
@@ -588,14 +592,21 @@ export type VisualCommand = {
     revision: number;
     pairingRevision: number;
     seq: number;
+    plays?: number[];
   }[];
 } & (
-  | { action: "triggerVisual"; cueId: string; visualOnly?: boolean }
+  | ({
+      action: "triggerVisual";
+      visualOnly?: boolean;
+      holdWeather?: boolean;
+    } & ({ cueId: string } | { groupId: string }))
   | { action: "clearVisual"; cueId?: string }
+  | { action: "clearVisual"; weather: true }
+  | { action: "clearVisual"; groupId: string }
 );
 
-/** Target 0 addresses the approved set. A missing target is the first TV. */
-export type ScreenRequest = { target?: number } & (
+/** Target 0 addresses the approved set. All other targets name one display. */
+export type ScreenRequest = { target: number } & (
   | VisualCommand
   | {
       action: "playback";
@@ -617,10 +628,10 @@ export type ScreenRequest = { target?: number } & (
       | { action: "page"; page: number }
       | { action: "editLive" }
       | { action: "beginTool"; tool: TableMark["kind"] | "pointer" }
-      | { action: "readLive"; includeFrame?: boolean }
+      | { action: "readLive" }
       | {
           action: "pointer";
-          sample?:
+          sample:
             | { op: "send"; id: string; seq: number }
             | { op: "renew" | "release" };
           point: [number, number] | null;
@@ -630,6 +641,7 @@ export type ScreenRequest = { target?: number } & (
         }
       | {
           action: "updateLive";
+          sceneChecks?: boolean;
           scene: Scene;
           proof: string;
           moving?: boolean;
@@ -642,36 +654,37 @@ export type ScreenRequest = { target?: number } & (
 export interface ScreenSummary {
   /** One committed Show, including the TVs without their own soundtrack. */
   presentationId?: string;
-  visualCuesV1?: boolean;
-  visualCuesV2?: boolean;
   visualBusy?: boolean;
-  visualSeq?: number;
-  weatherSeq?: number;
-  /** Highest weather preset version understood by a layered display. */
-  weatherVersion?: number;
-  recipeLevel?: number;
-  weatherFailure?: { id: string; requestId: string };
-  weatherCue?: {
+  visualSeq: number;
+  keepVisuals?: boolean;
+  visualFailures?: {
     id: string;
+    requestId: string;
+    seq: number;
+    sound?: boolean;
+  }[];
+  visualReceipts?: {
+    id: string;
+    seq: number;
+    requestId: string;
+    state: "painted" | "missed" | "cleared";
+  }[];
+  /** Present even when empty on displays supporting independent cue playback. */
+  activeVisuals?: {
+    id: string;
+    seq: number;
+    /** Present only when this occurrence was started by Play all. */
+    groupId?: string;
     requestId: string;
     painted: boolean;
     remainingMs?: number;
-  };
-  /** Present, including when empty, on displays able to layer weather. */
-  weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
-  weatherResult?: ScreenSummary["visualResult"];
+  }[];
+  visualCueGroups?: VisualCueGroup[];
   visualCues?: (VisualCue & {
-    recipeLevel?: number;
     speaker?: boolean;
     unavailableSound?: string;
     unavailableVisual?: string;
   })[];
-  visualCue?: {
-    id: string;
-    requestId: string;
-    remainingMs: number;
-    painted: boolean;
-  };
   visualResult?: {
     requestId: string;
     state: "pending" | "painted" | "missed" | "cleared";
@@ -690,10 +703,6 @@ export interface ScreenSummary {
     video: boolean;
     avcMain31?: boolean;
     avcHigh40?: boolean;
-    multiVideo?: boolean;
-    audioPlaylist?: boolean;
-    audioGroups?: boolean;
-    visualAudio?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
@@ -743,17 +752,15 @@ export interface ScreenSummary {
   pages: number;
 }
 
-export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
-  /** This host can supply its public display without pairing another TV. */
-  watchScreen?: boolean;
+export interface ScreenStatus extends ScreenSummary {
+  sceneChecks?: boolean;
+  editRejected?: SceneLayerIssue;
   nowMs?: number;
   groupRevision?: number;
   epoch: string;
   phrase: string | null;
-  /** Older hosts manage just one TV and do not advertise other targets. */
-  target?: number;
-  screens?: ScreenSummary[];
-  expiredTargets?: number[];
+  screens: ScreenSummary[];
+  expiredTargets: number[];
   /** Only the controller asking for a preview gets its private copy. */
   preview?: {
     title: string;
@@ -764,12 +771,8 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
     current?: Record<number, string>;
   };
   live?: Scene;
-  /** The approved picture, plus a composited still for moving backgrounds. */
-  liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
-  /** Host arbitrates short-lived live tools separately from layout editing. */
-  markOwnership?: boolean;
   toolProof?: string;
   cancelledRevision?: number;
 }
@@ -813,6 +816,7 @@ export interface FoundTable {
 export interface TableInfo {
   mapFogV1?: boolean;
   liveProtocol?: string | null;
+  playbackRevision?: number | null;
   name: string;
   system: string | null;
   calendar: unknown;

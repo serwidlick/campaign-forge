@@ -156,13 +156,11 @@ export function SceneQueue({
   live,
   edit,
   revision,
-  modern,
   media,
 }: Props & {
   rows: DisplayRow[];
   live: boolean;
   revision: number;
-  modern: boolean;
   media?: () => void;
 }) {
   const [search, setSearch] = useState("");
@@ -202,18 +200,16 @@ export function SceneQueue({
           onChange={select}
           disabled={loading}
         />
-        {modern && (
-          <button
-            type="button"
-            aria-label="New playlist"
-            title="New playlist"
-            className={icon}
-            disabled={loading}
-            onClick={() => edit(true)}
-          >
-            <Plus size={15} />
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label="New playlist"
+          title="New playlist"
+          className={icon}
+          disabled={loading}
+          onClick={() => edit(true)}
+        >
+          <Plus size={15} />
+        </button>
         {playlist && (
           <button
             type="button"

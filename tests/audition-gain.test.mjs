@@ -16,7 +16,12 @@ const { auditionMix } = await loadModule(
 const program = { startMs: 0, positionMs: 0 };
 function compare(track, samples) {
   const local = auditionGain(track.durationMs);
-  const live = { ...track, rate: track.video?.rate };
+  const live = {
+    ...track,
+    rate: track.video?.rate,
+    lastSampleMs: track.durationMs - 1,
+    mediaEndMs: track.durationMs,
+  };
   delete live.video;
   for (const [clock, position, gain] of samples) {
     if (track.loopEndMs && position === track.loopStartMs)
@@ -43,7 +48,14 @@ test("authored fades use playback time at different video speeds", () => {
 });
 
 test("a custom loop shorter than one mixer tick still completes its fade", () => {
-  const track = { durationMs: 1000, loop: true, loopEndMs: 20, fadeInMs: 1000 };
+  const track = {
+    durationMs: 1000,
+    lastSampleMs: 999,
+    mediaEndMs: 1000,
+    loop: true,
+    loopEndMs: 20,
+    fadeInMs: 1000,
+  };
   const local = auditionGain(track.durationMs);
   for (let elapsed = 32; elapsed <= 1024; elapsed += 32) {
     assert.equal(
@@ -169,6 +181,7 @@ async function privateMixer(t) {
       id: String(i),
       clipId: clip.id,
       cutId: cut.id,
+      lowerDuringCues: false,
       delayMs: 0,
       level: 1,
       pan: 0,
@@ -196,8 +209,15 @@ async function privateMixer(t) {
     playMix,
     play: (...settings) =>
       playMix(
-        { audioMode: settings.length > 1 ? "playlist" : "together" },
-        settings,
+        {
+          audioGroups: [
+            {
+              id: "sound",
+              mode: settings.length > 1 ? "playlist" : "together",
+            },
+          ],
+        },
+        settings.map((t) => (t.video ? t : { ...t, groupId: "sound" })),
       ),
   };
 }
@@ -345,6 +365,19 @@ test("independent auditions preserve loops, manual cues and per-group levels", a
   assert.equal(solo.players[0].loop, false);
   solo.players[0].end();
   assert.equal(solo.finish.mock.callCount(), 1);
+  const repeat = playMix(
+    { audioGroups },
+    [{ ...tracks[2], loop: false, repeatUntilStopped: true }],
+    "0",
+  );
+  const [looping] = repeat.players;
+  looping.metadata(10);
+  assert.equal(looping.loop, true);
+  looping.end();
+  assert.equal(looping.paused, false);
+  assert.equal(repeat.finish.mock.callCount(), 0);
+  repeat.stop();
+  assert.equal(looping.paused, true);
   assert.ok(
     tracks.every((t) => t.loop),
     "audition preserves authored defaults",
@@ -386,6 +419,8 @@ test("spaced ambience stays aligned on every speaker through silence, long seeks
     kind: "ambience",
     durationMs: 1000,
     loop: true,
+    lastSampleMs: 999,
+    mediaEndMs: 1000,
     loopGapMs: [1000, 2700],
     gapSeed: 0,
     delayMs: 150,
@@ -490,7 +525,13 @@ test("only automatic Show cues join the private mix and duck while playing", asy
     { id: "cues", mode: "cues", duckMusic: true },
   ];
   const tracks = [
-    { groupId: "music", kind: "music", loop: true, fadeInMs: 0 },
+    {
+      groupId: "music",
+      kind: "music",
+      lowerDuringCues: true,
+      loop: true,
+      fadeInMs: 0,
+    },
     {
       groupId: "cues",
       kind: "dialogue",
@@ -529,9 +570,9 @@ test("each track's own setting decides whether a cue lowers it", async (t) => {
   ];
   const loop = { groupId: "loops", loop: true, fadeInMs: 0 };
   const tracks = [
-    { ...loop, kind: "music" },
+    { ...loop, kind: "music", lowerDuringCues: true },
     { ...loop, kind: "music", lowerDuringCues: false },
-    { ...loop, kind: "ambience" },
+    { ...loop, kind: "ambience", lowerDuringCues: false },
     { ...loop, kind: "ambience", lowerDuringCues: true },
     { groupId: "cues", kind: "dialogue", cueEvent: "show", fadeInMs: 0 },
   ];

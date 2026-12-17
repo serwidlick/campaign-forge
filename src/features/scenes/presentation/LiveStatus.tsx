@@ -29,7 +29,13 @@ export function EditLiveButton({
   const restricted = liveRestriction(status);
   if (restricted)
     return retrying ? null : (
-      <span className="max-w-64 text-amber-300 leading-[14px]">
+      // Three lines is all the action row reserves. A wider system font
+      // would wrap to a fourth and push the canvas up, so clamp and keep
+      // the full sentence in the tooltip.
+      <span
+        className="line-clamp-3 max-w-64 text-amber-300 leading-[14px]"
+        title={restricted}
+      >
         {restricted}
       </span>
     );
@@ -60,11 +66,12 @@ export function EditLiveButton({
   );
 }
 
-type Status = { label: string; sending: boolean };
+type Status = { label: string; sending: boolean; held?: string };
 
 export function CompactLiveStatus({
   label,
   sending,
+  held,
   stop,
 }: Status & { stop: () => void }) {
   return (
@@ -72,10 +79,11 @@ export function CompactLiveStatus({
       <span
         className="flex items-center gap-2 font-semibold text-red-200"
         role="status"
-        aria-label={`Live · ${label}${sending ? " · Sending…" : ""}`}
+        aria-label={`Live · ${label}${held ? " · " + held : sending ? " · Sending…" : ""}`}
       >
         Live · {label}
-        <LiveIndicator sending={sending} />
+        <LiveIndicator sending={sending} held={held} />
+        {held && <span className="text-amber-300">Not sent</span>}
       </span>
       <Button size="sm" variant="ghost" onClick={() => stop()}>
         Stop live
@@ -84,14 +92,16 @@ export function CompactLiveStatus({
   );
 }
 
-function LiveIndicator({ sending }: { sending: boolean }) {
+function LiveIndicator({ sending, held }: Pick<Status, "sending" | "held">) {
   return (
     <span
       aria-hidden
-      title={sending ? "Sending changes…" : "Confirmed"}
+      title={held ?? (sending ? "Sending changes…" : "Confirmed")}
       className={
         "size-1.5 shrink-0 rounded-full " +
-        (sending ? "bg-amber-300 motion-safe:animate-pulse" : "bg-green-300")
+        (held || sending
+          ? "bg-amber-300 motion-safe:animate-pulse"
+          : "bg-green-300")
       }
     />
   );
@@ -101,6 +111,7 @@ export function LiveStatus({
   ref,
   label,
   sending,
+  held,
   moving,
 }: Status & { ref: Ref<HTMLDivElement>; moving?: boolean }) {
   return (
@@ -114,11 +125,17 @@ export function LiveStatus({
         <Radio size={16} /> Live on {label}
       </span>
       <span className="flex items-center gap-1.5 text-ink-200">
-        <LiveIndicator sending={sending} />
-        <span className="sr-only">
-          {sending ? "Sending changes…" : "Confirmed"}
-        </span>
-        {moving ? "Full quality on release" : "Players see your edits"}
+        <LiveIndicator sending={sending} held={held} />
+        {held ? (
+          <span className="text-amber-300">{held}</span>
+        ) : (
+          <>
+            <span className="sr-only">
+              {sending ? "Sending changes…" : "Confirmed"}
+            </span>
+            {moving ? "Full quality on release" : "Players see your edits"}
+          </>
+        )}
       </span>
     </div>
   );

@@ -1,4 +1,4 @@
-use super::{BTreeMap, Deserialize, VisualCue};
+use super::{BTreeMap, Deserialize};
 use std::sync::LazyLock;
 
 /// The editor and host read the same built-in catalogue. Campaign files
@@ -39,7 +39,6 @@ pub(super) struct Settings {
     pub(super) duration_ms: Bounds<u32>,
     pub(super) radius: Bounds<f64>,
     pub(super) strength: Bounds<u8>,
-    weather_settings_version: u32,
     pub(super) recipe: RecipeSettings,
 }
 
@@ -56,7 +55,6 @@ pub(super) struct RecipeSettings {
 
 pub(super) struct Preset {
     pub(super) family: VisualFamily,
-    pub(super) version: u32,
     pub(super) flash: bool,
 }
 
@@ -71,7 +69,6 @@ pub(super) struct Catalogue {
 pub(super) static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     #[derive(Deserialize)]
     struct Entry {
-        version: u32,
         #[serde(default)]
         flash: bool,
     }
@@ -92,12 +89,8 @@ pub(super) static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
         .expect("invalid built-in visual preset catalogue");
     let mut presets = BTreeMap::new();
     for (family, entries) in file.families {
-        for (kind, Entry { version, flash }) in entries {
-            let preset = Preset {
-                family,
-                version,
-                flash,
-            };
+        for (kind, Entry { flash }) in entries {
+            let preset = Preset { family, flash };
             assert!(
                 presets.insert(kind, preset).is_none(),
                 "duplicate built-in preset ID"
@@ -110,18 +103,3 @@ pub(super) static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
         variations: file.variations.into_iter().map(|v| v.id).collect(),
     }
 });
-
-impl Preset {
-    pub(super) fn required_version(&self, cue: &VisualCue) -> u32 {
-        if let Some(recipe) = &cue.recipe {
-            return recipe.scene_version();
-        }
-        // Untouched v6 weather keeps its original defaults and compatibility.
-        if cue.strength.is_some() || cue.flash.is_some() {
-            self.version
-                .max(CATALOGUE.settings.weather_settings_version)
-        } else {
-            self.version
-        }
-    }
-}

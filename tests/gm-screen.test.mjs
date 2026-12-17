@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { playbackRevision } from "../src-tauri/web/playback-revision.js";
 import { loadModule } from "./load-module.mjs";
 
 const { createScreenController, displayLabel, nextScreen } = await loadModule(
@@ -10,6 +11,9 @@ const { tableAddresses } = await loadModule(
 );
 
 const connected = {
+  target: 1,
+  screens: [],
+  expiredTargets: [],
   epoch: "session-a",
   revision: 4,
   phase: "connected",
@@ -55,19 +59,7 @@ test("screen and phone QR share the selected host, including HTTPS and non-stand
   );
 });
 
-const capabilities = {
-  sceneVersion: 11,
-  effectLibrary: true,
-  recipeLevel: 3,
-  visualCuesV1: true,
-  visualCuesV2: true,
-  visualCuesV3: true,
-  visualCuesV4: true,
-  mapAnnotationsV1: true,
-  multiVideo: true,
-  audioPlaylist: true,
-  audioGroups: true,
-};
+const capabilities = { playbackRevision };
 
 test("native host and remote GM route the same screen input to the host", async (t) => {
   const invoke = t.mock.fn(async () => connected);
@@ -76,13 +68,22 @@ test("native host and remote GM route the same screen input to the host", async 
     delete globalThis.window;
   });
   const native = await loadModule("/src/lib/tauri.ts");
-  const input = { action: "status" };
+  const input = { action: "status", target: 1 };
   const list = { action: "list", campaignId: "inn" };
+  const scene = { canvas: [16, 9], items: [] };
+  const check = {
+    action: "checkScene",
+    campaignId: "inn",
+    scene,
+    ...capabilities,
+  };
   await native.sceneCommand(list);
+  await native.checkSceneLayers("inn", scene);
   await native.table.screen(input);
   native.setRemoteGm(true);
   await native.table.screen(input);
   await native.sceneCommand(list);
+  await native.checkSceneLayers("inn", scene);
   const live = {
     action: "editLive",
     target: 1,
@@ -94,6 +95,7 @@ test("native host and remote GM route the same screen input to the host", async 
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
       ["scene_command", { input: { ...list, ...capabilities } }],
+      ["scene_command", { input: check }],
       ["table_screen", { input: { ...input, ...capabilities } }],
       [
         "table_gm_call",
@@ -109,6 +111,7 @@ test("native host and remote GM route the same screen input to the host", async 
           args: { input: { ...list, ...capabilities } },
         },
       ],
+      ["table_gm_call", { command: "scene_command", args: { input: check } }],
       [
         "table_gm_call",
         {
@@ -126,7 +129,7 @@ test("the GM browser uses the existing GM endpoint", async (t) => {
   );
   const web = await loadModule("/src/lib/tauri.ts");
   web.setRemoteGm(true);
-  const input = { action: "blank", epoch: "session-a", revision: 4 };
+  const input = { action: "blank", target: 1, epoch: "session-a", revision: 4 };
   assert.deepEqual(await web.table.screen(input), connected);
   const [path, init] = fetch.mock.calls[0].arguments;
   assert.equal(path, "/api/gm/call");
@@ -164,9 +167,9 @@ test("show requires confirmation of exactly the saved preview and waits for the 
       ...preview,
       source,
     });
-    const version = { epoch: connected.epoch, revision: 4 };
+    const version = { target: 1, epoch: connected.epoch, revision: 4 };
     assert.deepEqual(calls, [
-      { action: "status" },
+      { action: "status", target: 1 },
       "flush",
       { action: "preview", ...version, ...source },
     ]);
@@ -191,6 +194,7 @@ test("show requires confirmation of exactly the saved preview and waits for the 
     assert.deepEqual(calls.at(-1), {
       action: "page",
       page: 2,
+      target: 1,
       epoch: live.epoch,
       revision: 5,
     });
@@ -288,7 +292,7 @@ test("a delayed poll cannot undo a GM action or approve an old pairing", async (
   await controller.run(pending, { action: "deny" });
   assert.equal(controller.state.getState().status.phase, "connected");
   assert.deepEqual(commands, [
-    { action: "allow", epoch: pending.epoch, revision: 4 },
+    { action: "allow", target: 1, epoch: pending.epoch, revision: 4 },
   ]);
 });
 
@@ -357,13 +361,14 @@ test("replace waits for clearance and cancels across another pairing or a restar
     await controller.run(connected, { action: "disconnect", replace: true });
     await controller.poll();
     assert.deepEqual(commands, [
-      { action: "disconnect", epoch: connected.epoch, revision: 4 },
+      { action: "disconnect", target: 1, epoch: connected.epoch, revision: 4 },
     ]);
     live = next;
     await controller.poll();
     if (next.epoch === connected.epoch && next.revision === 6) {
       assert.deepEqual(commands[1], {
         action: "open",
+        target: 1,
         epoch: connected.epoch,
         revision: 6,
       });
@@ -541,6 +546,7 @@ test("a lost Show reply stays uncertain until recovery confirms a newer revision
     requests.slice(-3),
     Array(3).fill({
       action: "cancelShow",
+      target: 1,
       epoch: connected.epoch,
       revision: 4,
     }),
@@ -567,7 +573,13 @@ test("only an unconfirmed clear leaves a warning after automatic screen replacem
     );
     await controller.poll();
     await controller.run(connected, { action: "disconnect", replace: true });
-    live = { ...live, revision: 6, phase: "idle", display };
+    live = {
+      ...live,
+      revision: 6,
+      phase: "idle",
+      display,
+      expiredTargets: display === "expired" ? [1] : [],
+    };
     await controller.poll();
     await new Promise(setImmediate);
     assert.equal(controller.state.getState().status.phase, "pairing");
@@ -585,7 +597,12 @@ test("only an unconfirmed clear leaves a warning after automatic screen replacem
 });
 
 test("dismissal applies only to one expiry and the warning ends with hosting", async () => {
-  let live = { ...connected, phase: "idle", display: "expired" };
+  let live = {
+    ...connected,
+    phase: "idle",
+    display: "expired",
+    expiredTargets: [1],
+  };
   const controller = createScreenController(
     async () => live,
     async () => true,
@@ -595,7 +612,15 @@ test("dismissal applies only to one expiry and the warning ends with hosting", a
   controller.state.setState({ checkPreviousScreen: false });
   await controller.poll();
   assert.equal(controller.state.getState().checkPreviousScreen, false);
-  live = { ...live, revision: 9 };
+  live = { ...connected, revision: 8 };
+  await controller.poll();
+  live = {
+    ...live,
+    revision: 9,
+    phase: "idle",
+    display: "expired",
+    expiredTargets: [1],
+  };
   await controller.poll();
   assert.equal(controller.state.getState().checkPreviousScreen, true);
   live = { ...connected, epoch: "host-b", revision: 1 };
@@ -639,6 +664,7 @@ test("a late group playback reply refreshes the selected screen without replacin
   const second = multi(2);
   const group = first.screens.map((screen) => ({
     ...screen,
+    presentationId: "shared",
     playback: { id: "show", seq: 10 + screen.target },
   }));
   const pending = Promise.withResolvers();
@@ -659,6 +685,7 @@ test("a late group playback reply refreshes the selected screen without replacin
     epoch: first.epoch,
     target: 0,
     revision: 4,
+    presentationId: "shared",
     playback: { id: "show", seq: 11, op: "pause", sequences: { 1: 11, 2: 12 } },
   });
   await controller.select(first, 2);
@@ -669,6 +696,23 @@ test("a late group playback reply refreshes the selected screen without replacin
   assert.deepEqual(calls.at(-1), { action: "status", target: 2 });
   assert.equal(controller.state.getState().status.target, 2);
   assert.equal(controller.state.getState().preview.source, source);
+});
+
+test("playback cannot span two presentations or infer one from the media ID", async () => {
+  const seen = multi(1);
+  const controller = createScreenController(async () => seen);
+  controller.state.setState({ status: seen });
+  const speaker = { ...seen.screens[0], playback: { id: "shared", seq: 3 } };
+  const first = { ...speaker, presentationId: "first" };
+  const second = { ...speaker, target: 2, presentationId: "second" };
+  await assert.rejects(
+    controller.playback(seen, speaker, { op: "pause" }),
+    /presentation changed/,
+  );
+  await assert.rejects(
+    controller.playback(seen, first, { op: "pause" }, [first, second]),
+    /presentation changed/,
+  );
 });
 
 test("the sound check targets one blank TV or all eligible TVs with a single command", async () => {
@@ -884,7 +928,8 @@ test("connect opens an idle screen and resumes a pending phrase without creating
   const controller = createScreenController(
     async (command) => {
       calls.push([command.action, command.target]);
-      if (command.target === 2) return { ...status, ...waiting };
+      if (command.target === 2)
+        return { ...status, ...waiting, screens: status.screens };
       return status;
     },
     async () => true,
@@ -897,7 +942,7 @@ test("connect opens an idle screen and resumes a pending phrase without creating
   await controller.connect();
   assert.equal(controller.state.getState().status.phrase, waiting.phrase);
   assert.deepEqual(calls, [
-    ["status", undefined],
+    ["status", 1],
     ["open", 1],
     ["status", 1],
     ["status", 2],
@@ -915,7 +960,7 @@ test("saving a last live copy blocks replacement through both the read and the w
   const controller = createScreenController(
     async ({ action }) => {
       calls.push(action);
-      if (action === "editLive") return read.promise;
+      if (action === "readLive") return read.promise;
       if (action === "preview") return { ...status, preview };
       return status;
     },
@@ -935,7 +980,7 @@ test("saving a last live copy blocks replacement through both the read and the w
   read.resolve({ ...status, live: { name: "Inn" } });
   assert.deepEqual(await writing.promise, { name: "Inn" });
   await controller.run(status, { action: "show" });
-  assert.deepEqual(calls, ["status", "preview", "editLive"]);
+  assert.deepEqual(calls, ["status", "preview", "readLive"]);
   written.resolve(true);
   await saving;
   assert.deepEqual(controller.state.getState().preserved, ["inn"]);
@@ -951,7 +996,7 @@ test("a failed live copy save is visible and emergency blank interrupts a retry"
   const controller = createScreenController(
     async ({ action }) => {
       calls.push(action);
-      if (action === "editLive") return { ...status, live: { name: "Inn" } };
+      if (action === "readLive") return { ...status, live: { name: "Inn" } };
       return status;
     },
     async () => true,
@@ -976,7 +1021,7 @@ test("an unconfirmed live save releases polling and late completion cannot claim
   const result = Promise.withResolvers();
   const controller = createScreenController(
     async ({ action }) =>
-      action === "editLive" ? { ...status, live: { name: "Inn" } } : status,
+      action === "readLive" ? { ...status, live: { name: "Inn" } } : status,
     async () => true,
   );
   await controller.poll();
@@ -1026,7 +1071,7 @@ test("reading a confirmed live scene and blanking the group use their own screen
   const controller = createScreenController(
     async (input) => {
       calls.push(input);
-      if (input.action === "editLive")
+      if (input.action === "readLive")
         return { ...status, ...second, live: scene };
       return status;
     },
@@ -1035,7 +1080,7 @@ test("reading a confirmed live scene and blanking the group use their own screen
   await controller.poll();
   assert.deepEqual(await controller.live(status, second), scene);
   assert.deepEqual(calls.at(-1), {
-    action: "editLive",
+    action: "readLive",
     target: 2,
     epoch: status.epoch,
     revision: 9,
@@ -1072,7 +1117,7 @@ test("Add screen checks the free slot before opening one pairing window", async 
   await controller.select(first, "add");
   await controller.select(pairing, "add");
   assert.deepEqual(calls, [
-    { action: "status" },
+    { action: "status", target: 1 },
     { action: "status", target: 2 },
     { action: "open", epoch: first.epoch, revision: 0, target: 2 },
   ]);
@@ -1097,7 +1142,8 @@ test("switching targets discards the preview, stale GM actions and late polls ev
     async (input) => {
       calls.push(input);
       if (input.action === "preview") return { ...first, preview };
-      if (input.action === "status" && input.target === 1) return late.promise;
+      if (calls.length > 1 && input.action === "status" && input.target === 1)
+        return late.promise;
       return multi(input.target ?? 1);
     },
     async () => true,

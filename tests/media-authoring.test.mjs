@@ -25,13 +25,16 @@ const {
   trackCut,
   replaceTake,
   appendTrack,
-  activePlaylist,
-  playlistTracks,
-  movePlaylistTrack,
   availableTakes,
   mixDefaults,
   cutLabel,
 } = await loadModule("/src/features/scenes/media-model.ts");
+const { audioPlaylists } = await loadModule(
+  "/src/features/scenes/audio/audition-plan.ts",
+);
+const { moveGroupTrack } = await loadModule(
+  "/src/features/scenes/audio/groups.ts",
+);
 const { auditionScene, singleScreenRoute, quickShowRoute, playbackOptions } =
   await loadModule("/src/features/scenes/playback-routing.ts");
 const { channelLabel, groupedChannelLabel } = await loadModule(
@@ -45,6 +48,7 @@ const cut = {
   revision: "digest",
   audioTrack: 0,
   video: true,
+  videoCodec: "avc1.42C028",
   approved: true,
   status: "ready",
   size: 4000,
@@ -52,6 +56,7 @@ const cut = {
 const clip = {
   id: "original",
   name: "Ocean",
+  audioTracks: 1,
   cuts: [cut],
   revision: "file",
   status: "ready",
@@ -63,9 +68,15 @@ const saved = {
   revision: "v1",
   items: [{ ...newItem("text"), text: "Hello" }],
 };
-const music = newTrack({ clip, cut }, "music");
+const together = saved.audioGroups[1];
+const music = { ...newTrack({ clip, cut }, "music"), groupId: together.id };
+const playlist = (repeat = false) => ({
+  ...together,
+  mode: "playlist",
+  repeat,
+});
 const movie = newTrack({ clip, cut }, "video", true);
-const mixed = { ...saved, tracks: [music, movie], version: 3 };
+const mixed = { ...saved, tracks: [music, movie] };
 
 test("quick Show keeps picture-only TVs silent and checks each receiving speaker", () => {
   const silent = { target: 2 };
@@ -131,21 +142,33 @@ test("routing and defaults identify the same clip in different groups", () => {
 });
 
 test("playlist order keeps manual cues and video layers independent and undoable", () => {
-  const ambience = { ...newTrack({ clip, cut }, "ambience"), muted: true };
-  const manual = { ...newTrack({ clip, cut }, "dialogue"), manual: true };
-  const effect = { ...newTrack({ clip, cut }, "effect"), manual: false };
+  const ambience = {
+    ...newTrack({ clip, cut }, "ambience"),
+    groupId: together.id,
+    muted: true,
+  };
+  const cues = saved.audioGroups[2];
+  const manual = {
+    ...newTrack({ clip, cut }, "dialogue"),
+    groupId: cues.id,
+    manual: true,
+  };
+  const effect = {
+    ...newTrack({ clip, cut }, "effect"),
+    groupId: cues.id,
+    manual: false,
+  };
   const scene = { ...mixed, tracks: [music, manual, movie, effect, ambience] };
-  assert.deepEqual(activePlaylist(scene), []);
-  assert.deepEqual(playlistTracks(scene), [music, ambience]);
-  assert.ok(sameMix(scene, { ...scene, audioMode: "together" }));
-  const list = edit(openDraft(scene), { audioMode: "playlist" });
+  assert.deepEqual(audioPlaylists(scene), []);
+  const list = edit(openDraft(scene), { audioGroups: [playlist(), cues] });
+  assert.deepEqual(audioPlaylists(list.scene)[0].tracks, [music, ambience]);
   assert.ok(!sameLayout(scene, list.scene));
   assert.ok(samePicture(scene, list.scene));
   assert.notEqual(
     previewRevision(scene, library),
     previewRevision(list.scene, library),
   );
-  const second = edit(list, movePlaylistTrack(list.scene, ambience.id, -1));
+  const second = edit(list, moveGroupTrack(list.scene, ambience.id, -1));
   assert.deepEqual(second.scene.tracks, [
     ambience,
     manual,
@@ -154,25 +177,32 @@ test("playlist order keeps manual cues and video layers independent and undoable
     music,
   ]);
   assert.ok(music.loop && ambience.loop);
-  assert.deepEqual(movePlaylistTrack(second.scene, movie.id, 1), {});
-  assert.deepEqual(movePlaylistTrack(second.scene, music.id, 1), {});
-  assert.deepEqual(activePlaylist(undo(second).scene), [music, ambience]);
-  assert.equal(duplicate(second.scene, 4).audioMode, "playlist");
+  assert.deepEqual(moveGroupTrack(second.scene, movie.id, 1), {});
+  assert.deepEqual(moveGroupTrack(second.scene, music.id, 1), {});
+  assert.deepEqual(audioPlaylists(undo(second).scene)[0].tracks, [
+    music,
+    ambience,
+  ]);
+  assert.equal(duplicate(second.scene, 4).audioGroups[0].mode, "playlist");
   assert.equal(undo(list).scene, scene);
 });
 
 test("routed auditions retain silent playlist slots without changing the draft", () => {
-  const gap = { ...newTrack({ clip, cut }, "ambience"), delayMs: 800 };
-  const last = newTrack({ clip, cut }, "dialogue");
+  const gap = {
+    ...newTrack({ clip, cut }, "ambience"),
+    groupId: together.id,
+    delayMs: 800,
+  };
+  const last = { ...newTrack({ clip, cut }, "dialogue"), groupId: together.id };
   const scene = { ...saved, tracks: [music, gap, last] };
   const route = {
     audioTarget: 0,
     poster: false,
     tracks: { [music.id]: [1], [gap.id]: [], [last.id]: [2] },
   };
-  for (const audioMode of ["playlist", "repeatPlaylist"]) {
-    const draft = { ...scene, audioMode };
-    assert.deepEqual(activePlaylist(auditionScene(draft, route)), [
+  for (const repeat of [false, true]) {
+    const draft = { ...scene, audioGroups: [playlist(repeat)] };
+    assert.deepEqual(audioPlaylists(auditionScene(draft, route))[0].tracks, [
       music,
       { ...gap, muted: true },
       last,
@@ -191,26 +221,37 @@ test("routed auditions retain silent playlist slots without changing the draft",
   assert.deepEqual(auditionScene(scene, route).tracks, [music, last]);
 });
 
-test("repeat only needs playlist capability on screens receiving a playlist entry", () => {
-  const legacy = { target: 1, mediaCapabilities: { audio: true, video: true } };
+test("repeat and play once use the same hardware checks on receiving speakers", () => {
+  const silent = {
+    target: 1,
+    mediaCapabilities: { audio: false, video: true },
+  };
   const current = {
     target: 2,
-    mediaCapabilities: { audio: true, video: true, audioPlaylist: true },
+    mediaCapabilities: { audio: true, video: true },
   };
-  const once = { ...mixed, audioMode: "playlist" };
-  const repeat = { ...mixed, audioMode: "repeatPlaylist" };
+  const once = { ...mixed, audioGroups: [playlist()] };
+  const repeat = { ...mixed, audioGroups: [playlist(true)] };
   assert.ok(!sameMix(once, repeat));
-  assert.ok(singleScreenRoute(once, legacy));
-  assert.equal(singleScreenRoute(repeat, legacy), undefined);
-  assert.ok(singleScreenRoute(repeat, current));
+  for (const scene of [once, repeat]) {
+    assert.equal(
+      singleScreenRoute(scene, silent, undefined, library),
+      undefined,
+    );
+    assert.ok(singleScreenRoute(scene, current, undefined, library));
+  }
   const route = { poster: false, audioTarget: 0, tracks: { [music.id]: [2] } };
   assert.deepEqual(
-    playbackOptions(repeat, [legacy, current], route).unavailable,
+    playbackOptions(repeat, [silent, current], route, library).unavailable,
     [],
   );
   assert.equal(
-    playbackOptions(repeat, [legacy, current], { ...route, tracks: {} })
-      .unavailable.length,
+    playbackOptions(
+      repeat,
+      [silent, current],
+      { ...route, tracks: {} },
+      library,
+    ).unavailable.length,
     1,
   );
 });
@@ -228,18 +269,18 @@ test("group routes keep gaps only in heard queues and leave video-only screens c
     ],
     tracks: [intro, unused, song, movieAudio],
   };
-  const legacy = {
+  const silent = {
     target: 1,
-    mediaCapabilities: { audio: true, video: true, audioPlaylist: true },
+    mediaCapabilities: { audio: false, video: true },
   };
   const current = {
     target: 2,
-    mediaCapabilities: { audio: true, video: true, audioGroups: true },
+    mediaCapabilities: { audio: true, video: true },
   };
   const route = {
     audioTarget: 0,
     poster: false,
-    tracks: { intro: [], unused: [], song: [2] },
+    tracks: { intro: [], unused: [], song: [2], [movieAudio.id]: [2] },
   };
   assert.deepEqual(auditionScene(scene, route).tracks, [
     { ...intro, muted: true },
@@ -248,17 +289,18 @@ test("group routes keep gaps only in heard queues and leave video-only screens c
   ]);
   assert.equal(intro.muted, false);
   assert.deepEqual(
-    playbackOptions(scene, [legacy, current], route).unavailable,
+    playbackOptions(scene, [silent, current], route, library).unavailable,
     [],
   );
-  assert.ok(singleScreenRoute(scene, current));
-  assert.equal(singleScreenRoute(scene, legacy), undefined);
-  const allToLegacy = { ...route, audioTarget: 1 };
+  assert.ok(singleScreenRoute(scene, current, undefined, library));
+  assert.equal(singleScreenRoute(scene, silent, undefined, library), undefined);
+  const allToSilent = { ...route, audioTarget: 1 };
   assert.match(
-    playbackOptions(scene, [legacy, current], allToLegacy).unavailable[0],
-    /Screen 1.*audio groups/,
+    playbackOptions(scene, [silent, current], allToSilent, library)
+      .unavailable[0],
+    /Screen 1.*sound destinations/,
   );
-  assert.deepEqual(auditionScene(scene, allToLegacy).tracks, scene.tracks);
+  assert.deepEqual(auditionScene(scene, allToSilent).tracks, scene.tracks);
 });
 
 test("whole-video copies describe the streams actually copied or converted", () => {
@@ -297,7 +339,11 @@ test("each screen must advertise the exact AVC profile for direct and grouped pl
       mediaCapabilities: { audio: true, video: false, [flag]: true },
     }));
   const route = { poster: false, audioTarget: 0, tracks: {} };
-  for (const [codec, flag] of videoCases) {
+  for (const [codec, flag] of [
+    ...videoCases,
+    [undefined, null],
+    [null, null],
+  ]) {
     for (const screen of screens) {
       const direct = singleScreenRoute(mixed, screen, undefined, media(codec));
       assert.deepEqual(
@@ -331,11 +377,19 @@ test("direct screen preview needs compatible playback and respects excluded trac
   const caps = { audio: true, video: true, reducedMotion: false };
   const screen = { target: 1, mediaCapabilities: caps };
   const defaults = { audioTarget: 0, tracks: {}, poster: false };
-  assert.deepEqual(singleScreenRoute(mixed, screen), defaults);
-  const still = { ...defaults, poster: true };
-  assert.deepEqual(singleScreenRoute(mixed, screen, still), still);
   assert.deepEqual(
-    singleScreenRoute({ ...mixed, tracks: [movie] }, { target: 1 }, still),
+    singleScreenRoute(mixed, screen, undefined, library),
+    defaults,
+  );
+  const still = { ...defaults, poster: true };
+  assert.deepEqual(singleScreenRoute(mixed, screen, still, library), still);
+  assert.deepEqual(
+    singleScreenRoute(
+      { ...mixed, tracks: [movie] },
+      { target: 1 },
+      still,
+      library,
+    ),
     still,
   );
   for (const change of [
@@ -344,23 +398,41 @@ test("direct screen preview needs compatible playback and respects excluded trac
     { reducedMotion: true },
   ]) {
     assert.equal(
-      singleScreenRoute(mixed, {
-        ...screen,
-        mediaCapabilities: { ...caps, ...change },
-      }),
+      singleScreenRoute(
+        mixed,
+        {
+          ...screen,
+          mediaCapabilities: { ...caps, ...change },
+        },
+        undefined,
+        library,
+      ),
       undefined,
     );
   }
-  assert.equal(singleScreenRoute(mixed, { target: 1 }), undefined);
   assert.equal(
-    singleScreenRoute(mixed, screen, {
-      ...defaults,
-      tracks: { [music.id]: [] },
-    }),
+    singleScreenRoute(mixed, { target: 1 }, undefined, library),
+    undefined,
+  );
+  assert.equal(
+    singleScreenRoute(
+      mixed,
+      screen,
+      {
+        ...defaults,
+        tracks: { [music.id]: [] },
+      },
+      library,
+    ),
     undefined,
   );
   assert.deepEqual(
-    singleScreenRoute(mixed, screen, { ...defaults, tracks: { old: [] } }),
+    singleScreenRoute(
+      mixed,
+      screen,
+      { ...defaults, tracks: { old: [] } },
+      library,
+    ),
     defaults,
   );
 });
@@ -368,13 +440,13 @@ test("direct screen preview needs compatible playback and respects excluded trac
 test("adding or adjusting audio is a reversible private edit, independent of pictures", () => {
   const start = openDraft(saved);
   const first = edit(start, { tracks: [music] });
-  assert.equal(first.scene.version, 3);
+  assert.equal(first.scene.version, 13);
   assert.ok(samePicture(saved, first.scene));
   assert.ok(!sameLayout(saved, first.scene));
   assert.equal(undo(first).scene, saved);
   assert.equal(redo(undo(first)).scene, first.scene);
-  assert.equal(edit(first, { name: "other" }).scene.version, 3);
-  assert.equal(edit(first, { tracks: [] }).scene.version, 3);
+  assert.equal(edit(first, { name: "other" }).scene.version, 13);
+  assert.equal(edit(first, { tracks: [] }).scene.version, 13);
   assert.equal(pagedSource(first.scene, {}), undefined);
   const copy = duplicate(mixed, 5);
   assert.notEqual(copy.tracks[0].id, music.id);
@@ -480,15 +552,22 @@ test("every visible video participates in placement, redraw and playback routing
     ],
   };
   assert.ok(samePicture(mixed, hidden));
-  const legacy = { target: 1, mediaCapabilities: { audio: true, video: true } };
-  const modern = {
-    ...legacy,
-    mediaCapabilities: { ...legacy.mediaCapabilities, multiVideo: true },
+  const reduced = {
+    target: 1,
+    mediaCapabilities: { audio: true, video: true, reducedMotion: true },
   };
+  const modern = { target: 2, mediaCapabilities: { audio: true, video: true } };
   const still = { audioTarget: 0, tracks: {}, poster: true };
-  assert.equal(singleScreenRoute(scene, legacy), undefined);
-  assert.ok(singleScreenRoute(hidden, legacy));
-  assert.ok(singleScreenRoute(scene, modern));
+  const bothVideos = {
+    ...library,
+    clips: [{ ...clip, cuts: [cut, { ...cut, id: "other" }] }],
+  };
+  assert.equal(
+    singleScreenRoute(scene, reduced, undefined, bothVideos),
+    undefined,
+  );
+  assert.ok(singleScreenRoute(hidden, modern, undefined, library));
+  assert.ok(singleScreenRoute(scene, modern, undefined, bothVideos));
   assert.equal(
     singleScreenRoute(scene, modern, undefined, { media: [], scenes: [] }),
     undefined,
@@ -517,13 +596,20 @@ test("every visible video participates in placement, redraw and playback routing
       combined,
     ),
   );
-  assert.deepEqual(singleScreenRoute(scene, legacy, still), still);
+  assert.deepEqual(singleScreenRoute(scene, reduced, still, bothVideos), still);
   assert.equal(
-    playbackOptions(scene, [modern, legacy], { ...still, poster: false })
-      .unavailable.length,
+    playbackOptions(
+      scene,
+      [modern, reduced],
+      { ...still, poster: false },
+      bothVideos,
+    ).unavailable.length,
     1,
   );
-  assert.deepEqual(playbackOptions(scene, [legacy], still).tracks, [music]);
+  assert.deepEqual(
+    playbackOptions(scene, [reduced], still, bothVideos).tracks,
+    [music],
+  );
 });
 
 test("approval and file changes invalidate only the reviewed copies", () => {
@@ -557,11 +643,14 @@ test("approval and file changes invalidate only the reviewed copies", () => {
 
 test("mix defaults check scene, base revision, exact tracks and selected authored fields", () => {
   const live = {
+    hasAudio: true,
     sceneId: mixed.id,
     revision: mixed.revision,
     master: 0.3,
+    audioGroups: [together],
     tracks: mixed.tracks.map((t) => ({
       ...t,
+      hasAudio: true,
       pan: -0.5,
       muted: true,
       level: 0.4,
@@ -640,18 +729,18 @@ test("saving group levels checks membership and copies only the selected live co
   const locked = { ...movie, video: { ...movie.video, locked: true } };
   const scene = {
     ...mixed,
-    version: 4,
     audioGroups: [score, cues],
     tracks: [song, cue, locked],
   };
   const group = { ...score, level: 0.25, paused: true, positionMs: 10 };
-  const track = { ...song, level: 0.15, solo: true };
+  const track = { ...song, hasAudio: true, level: 0.15, solo: true };
   const live = {
+    hasAudio: true,
     sceneId: scene.id,
     revision: scene.revision,
     master: 0.5,
     audioGroups: [group],
-    tracks: [track, locked],
+    tracks: [track, { ...locked, hasAudio: false }],
   };
   const apply = (channels, patch = {}, draft = scene) =>
     mixDefaults(draft, scene, { ...live, ...patch }, channels);
@@ -667,6 +756,11 @@ test("saving group levels checks membership and copies only the selected live co
   assert.equal(undo(edit(openDraft(scene), both)).scene, scene);
   assert.equal(apply([score.id, locked.id]), undefined);
   assert.equal(apply([cues.id]), undefined, "unrouted group");
+  assert.equal(apply(["master"], { hasAudio: undefined }), undefined);
+  assert.equal(
+    apply([song.id], { tracks: [{ ...track, hasAudio: undefined }] }),
+    undefined,
+  );
   assert.equal(apply([score.id], { audioGroups: [] }), undefined);
   assert.equal(
     apply([score.id], { audioGroups: [{ ...group, mode: "together" }] }),

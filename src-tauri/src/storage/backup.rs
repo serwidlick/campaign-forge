@@ -37,7 +37,7 @@ impl AppState {
         }
         let version = self.version();
         let root = Path::new(&campaign.path);
-        let archive = build_archive(root, destination, &campaign.id)
+        let archive = build_archive(root, destination, &campaign.id, false)
             .map_err(|e| StorageError::io(destination, e))?;
         // Don't block the editor or a live table on a large asset copy.
         if self.version() != version {
@@ -60,14 +60,17 @@ struct Entry {
 }
 
 // Check the file list twice to catch edits by other apps as well as our own.
-fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
+fn contents(root: &Path, include_imports: bool) -> io::Result<BTreeMap<PathBuf, Entry>> {
     let mut entries = BTreeMap::new();
     for item in WalkDir::new(root)
         .min_depth(1)
         .into_iter()
         // A media import may still be copying, or be cancelled, during either
         // pass. Only its published original and record belong in the archive.
-        .filter_entry(|e| e.file_name() != ".git" && !scenes::is_import_temp(root, e.path()))
+        // Offline upgrades also preserve interrupted batches for recovery.
+        .filter_entry(|e| {
+            e.file_name() != ".git" && (include_imports || !scenes::is_import_temp(root, e.path()))
+        })
     {
         let item = item?;
         let path = item.path();
@@ -100,7 +103,12 @@ fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
     Ok(entries)
 }
 
-fn build_archive(root: &Path, destination: &Path, campaign_id: &str) -> io::Result<NamedTempFile> {
+pub(super) fn build_archive(
+    root: &Path,
+    destination: &Path,
+    campaign_id: &str,
+    include_imports: bool,
+) -> io::Result<NamedTempFile> {
     let root = root.canonicalize()?;
     let parent = destination
         .parent()
@@ -117,7 +125,7 @@ fn build_archive(root: &Path, destination: &Path, campaign_id: &str) -> io::Resu
         return Err(io::Error::other("Choose a new .zip filename."));
     }
 
-    let entries = contents(&root)?;
+    let entries = contents(&root, include_imports)?;
     let meta: CampaignMeta = serde_json::from_reader(File::open(root.join(CAMPAIGN_FILE))?)?;
     if meta.id != campaign_id {
         return Err(io::Error::other("The campaign folder changed."));
@@ -137,7 +145,7 @@ fn build_archive(root: &Path, destination: &Path, campaign_id: &str) -> io::Resu
         }
     }
     zip.finish()?.sync_all()?;
-    if contents(&root)? != entries {
+    if contents(&root, include_imports)? != entries {
         return Err(io::Error::other(
             "Campaign files changed during backup. Try again.",
         ));
@@ -180,17 +188,7 @@ mod tests {
         let (temp, state, campaign) = setup();
         let call = |mut input: Value| {
             input["campaignId"] = json!(campaign.id);
-            input["sceneVersion"] = json!(8);
-            for flag in [
-                "audioGroups",
-                "effectLibrary",
-                "visualCuesV1",
-                "visualCuesV2",
-                "visualCuesV3",
-                "visualCuesV4",
-            ] {
-                input[flag] = json!(true);
-            }
+            input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
             scenes::command(&state, input).unwrap()
         };
         let effects = |request: Value| call(json!({"action":"effects","request":request}));
@@ -206,10 +204,14 @@ mod tests {
             cue["id"] = json!(uuid::Uuid::new_v4().to_string());
             cue["name"] = json!("Fog");
             cue["strength"] = json!(strength);
-            copies.push(call(
-                json!({"action":"save","scene":{"version":7,"id":"","name":name,
-                "order":1,"canvas":[16,9],"items":[],"visualCues":[cue]}}),
-            ));
+            let mut scene = json!({"version":scenes::LATEST_SCENE_VERSION,"id":"","name":name,
+                "order":1,"canvas":[16,9],"items":[],"visualCues":[cue]});
+            if name == "Hill" {
+                let group_id = uuid::Uuid::new_v4().to_string();
+                scene["visualCueGroups"] = json!([{"id":group_id,"name":"Dawn","mode":"together"}]);
+                scene["visualCues"][0]["groupId"] = json!(group_id);
+            }
+            copies.push(call(json!({"action":"save","scene":scene})));
         }
         saved["effect"]["archived"] = json!(true);
         saved["effect"]["data"]["color"] = json!("#ababab");
@@ -239,12 +241,35 @@ mod tests {
         let (temp, state, campaign) = setup();
         let root = Path::new(&campaign.path);
         let page = state.create_element("note", "GM notes", None).unwrap();
+        let scene_id = uuid::Uuid::new_v4();
+        let template_id = uuid::Uuid::new_v4();
+        // The open check validates both folders. Use real Markdown, including
+        // private bodies, and compare the restored bytes with the source.
+        let documents = [
+            (
+                "scenes/.trash/old.md",
+                format!(
+                    "---\nid: {scene_id}\nname: Shore\nversion: {}\norder: 1\ncanvas: [16,9]\nitems: []\n---\nSecret\n",
+                    scenes::LATEST_SCENE_VERSION
+                ),
+            ),
+            (
+                "scenes/templates/layout.md",
+                format!(
+                    "---\nid: {template_id}\nname: Grid\nversion: {}\ndata: {{ kind: template, canvas: [16,9], slots: [] }}\n---\nLayout notes",
+                    scenes::TEMPLATE_VERSION
+                ),
+            ),
+        ];
+        for (name, contents) in &documents {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, contents).unwrap();
+        }
         for name in [
             "assets/maps/coast.png",
             "conversations/chat.json",
             ".trash/note/gone.md",
-            "scenes/.trash/old.md",
-            "scenes/templates/layout.md",
             "scenes/playlists/queue.md",
             "scenes/collections/favourites.md",
             "scenes/bookmarks/map.md",
@@ -256,12 +281,13 @@ mod tests {
         }
         let restored = backup_and_extract(&temp, &state, &campaign);
         assert!(!restored.join(".git").exists());
+        for (name, contents) in documents {
+            assert_eq!(fs::read(restored.join(name)).unwrap(), contents.as_bytes());
+        }
         for name in [
             "assets/maps/coast.png",
             "conversations/chat.json",
             ".trash/note/gone.md",
-            "scenes/.trash/old.md",
-            "scenes/templates/layout.md",
             "scenes/playlists/queue.md",
             "scenes/collections/favourites.md",
             "scenes/bookmarks/map.md",
@@ -284,13 +310,18 @@ mod tests {
         let original = scenes::clips::resolve(&state, &id, &cut, false).unwrap();
         let expected = original.segment(&state, 1).unwrap();
         let restored = backup_and_extract(&temp, &state, &campaign);
+        assert!(
+            scenes::upgrade::check_references(&restored)
+                .unwrap()
+                .is_empty()
+        );
         state
             .open_campaign(restored.to_str().unwrap().into())
             .unwrap();
         assert!(original.segment(&state, 1).is_err());
         let list = scenes::command(
             &state,
-            serde_json::json!({"action":"list","sceneVersion":3}),
+            serde_json::json!({"action":"list","playbackRevision":crate::table::PLAYBACK_REVISION}),
         )
         .unwrap();
         assert_eq!(list["clips"][0]["cuts"][0]["approved"], true);
@@ -331,7 +362,7 @@ mod tests {
             .unwrap();
         let list = scenes::command(
             &state,
-            serde_json::json!({"action":"list","sceneVersion":2}),
+            serde_json::json!({"action":"list","playbackRevision":crate::table::PLAYBACK_REVISION}),
         )
         .unwrap();
         assert_eq!(list["clips"][0]["id"], id);

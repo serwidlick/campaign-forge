@@ -18,7 +18,6 @@ export type DisplayAsset =
   | { frame: string }
   | { segment: { playbackId: string; trackId: string; index: number } }
   | { visualSeq: number }
-  | { artworkSeq: number }
   | { poster: true };
 
 interface VideoProgram {
@@ -49,7 +48,10 @@ export interface WatchReply extends WatchedScreen {
     state: string;
     revision: number;
     frame?: string;
-    visual?: { cue?: unknown };
+    /** Set by the GM watch independently of the TV's effect support. */
+    cameraOnly?: boolean;
+    keepVisuals?: boolean;
+    visual?: { seq: number; layers: { seq: number }[] };
     playback?: { current?: VideoProgram | null } | null;
     [field: string]: unknown;
   };
@@ -145,7 +147,12 @@ export function observeScreen(
       if (
         !last ||
         reply.version !== last.version ||
-        !!reply.output.visual?.cue !== !!last.output.visual?.cue ||
+        reply.output.visual?.seq !== last.output.visual?.seq ||
+        reply.output.visual?.layers.length !==
+          last.output.visual?.layers.length ||
+        reply.output.visual?.layers.some(
+          (layer, i) => layer.seq !== last?.output.visual?.layers[i]?.seq,
+        ) ||
         reply.output.poster !== last.output.poster ||
         reply.output.playback?.current?.id !==
           last.output.playback?.current?.id ||

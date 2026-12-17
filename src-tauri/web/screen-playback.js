@@ -13,9 +13,24 @@ function gapPosition(track, elapsedMs) {
   return schedule.position(elapsedMs);
 }
 
+// Bounds are mandatory even in compact updates. The selection can be
+// longer or shorter than the encoded samples in an individual channel.
+function hasSampleBounds({ durationMs, lastSampleMs, mediaEndMs }) {
+  return (
+    Number.isSafeInteger(durationMs) &&
+    durationMs > 0 &&
+    Number.isSafeInteger(lastSampleMs) &&
+    lastSampleMs >= 0 &&
+    Number.isSafeInteger(mediaEndMs) &&
+    mediaEndMs > lastSampleMs
+  );
+}
+
 // The host owns the transport timeline. Polls and picture redraws are not
 // clock ticks and do not themselves start, seek or restart a track.
 export function trackPosition(program, track, now) {
+  if (!hasSampleBounds(track))
+    throw new Error("Invalid playback sample bounds");
   const rate = track.rate ?? 1;
   // Speaker calibration applies to the separate soundtrack. The picture
   // stays on the group clock, including any authored delay for this clip.
@@ -71,12 +86,8 @@ export function trackPosition(program, track, now) {
   const video = track.video;
   if (video && (manual || (finished && video.end === "poster")))
     at = video.posterMs;
-  const last = track.lastSampleMs;
-  const known = Number.isSafeInteger(last) && last >= 0;
-  const limit = known
-    ? Math.min(last, track.durationMs - 1)
-    : track.durationMs - 20;
-  at = Math.min(at, Math.max(0, limit));
+  const limit = Math.min(track.lastSampleMs, track.durationMs - 1);
+  at = Math.min(at, limit);
   const waiting =
     !visualEnded &&
     !manual &&
@@ -88,12 +99,7 @@ export function trackPosition(program, track, now) {
       now < program.startMs);
   const playing = !paused && !finished && !manual && !waiting;
   // A seek into the silent tail must not replay the final AAC packet.
-  const audioEnded =
-    !video &&
-    known &&
-    Number.isSafeInteger(track.mediaEndMs) &&
-    track.mediaEndMs > last &&
-    position >= track.mediaEndMs;
+  const audioEnded = !video && position >= track.mediaEndMs;
   const gain = betweenRounds
     ? 0
     : fadeGain(
@@ -107,7 +113,7 @@ export function trackPosition(program, track, now) {
     waiting,
     finished,
     // Keep the final picture still if the soundtrack outlasts the video.
-    holdFrame: !!video && known && at === limit,
+    holdFrame: !!video && at === limit,
     audioEnded,
     manual,
     gain,
@@ -118,9 +124,10 @@ export function trackPosition(program, track, now) {
 // Each speaker only lowers its music for cues audible on that destination.
 // Test the shared clock instead of scheduling a browser timer, so a pause,
 // delayed cue, mute or overlapping trigger cannot leave music attenuated.
-export function cueDucksMusic(program, now) {
+export function cueDucksMusic(program, now, channels) {
   return program.tracks.some((track) => {
     if (
+      (channels && !channels.has(track.id)) ||
       !track.duckMusic ||
       track.muted ||
       !track.level ||
@@ -496,6 +503,45 @@ export function createPlayback(window, post, observer) {
     deck.status = status;
     deck.ended = true;
   }
+  // Each linked sound owns a unique voice. A fragment can be refused after
+  // Stop but before the next poll removes that voice. Only the host knows
+  // whether the cue is still live, so report its ID without failing the mix.
+  function failChannel(deck, track) {
+    if (deck.ended || !deck.program.tracks.some((t) => t.id === track.id))
+      return;
+    if (!track.visualLinked || track.kind === "video")
+      return close(deck, "failed");
+    const channel = deck.channels.get(track.id);
+    deck.channels.delete(track.id);
+    deck.failedLinks.add(track.id);
+    channel?.close();
+  }
+  function openChannel(deck, track) {
+    const key = token;
+    const fail = () => failChannel(deck, track);
+    try {
+      if (
+        !observer?.openLocal &&
+        (!track.times?.length ||
+          track.times.at(-1) >= track.mediaEndMs ||
+          !supported(track.mime))
+      )
+        return fail();
+      const channel = createChannel(
+        window,
+        deck.program,
+        track,
+        (body, signal) => queue(key, body, signal),
+        context,
+        fail,
+        observer?.openLocal,
+      );
+      if (deck.ended || deck.failedLinks.has(track.id)) channel.close();
+      else deck.channels.set(track.id, channel);
+    } catch {
+      fail();
+    }
+  }
   function receive(deck, program) {
     if (!program) {
       close(deck);
@@ -512,7 +558,12 @@ export function createPlayback(window, post, observer) {
       deck = undefined;
     }
     if (!deck || deck.ended)
-      deck = { channels: new Map(), status: "buffering", painted: false };
+      deck = {
+        channels: new Map(),
+        failedLinks: new Set(),
+        status: "buffering",
+        painted: false,
+      };
     // Keep the current timeline running until a coordinated transport
     // change. A stop or lost permission always takes effect immediately.
     if (
@@ -526,6 +577,8 @@ export function createPlayback(window, post, observer) {
     try {
       const tracks = program.tracks;
       if (tracks.length > 32) throw new Error("Too many simultaneous tracks");
+      for (const id of deck.failedLinks)
+        if (!tracks.some((t) => t.id === id)) deck.failedLinks.delete(id);
       for (const [id, channel] of deck.channels) {
         if (
           !tracks.some((t) => t.id === id) ||
@@ -537,29 +590,21 @@ export function createPlayback(window, post, observer) {
       }
       for (const track of tracks) {
         if (
+          !hasSampleBounds(track) ||
+          typeof track.lowerDuringCues !== "boolean"
+        ) {
+          failChannel(deck, track);
+          if (deck.ended) break;
+          continue;
+        }
+        if (
           deck.channels.has(track.id) ||
+          deck.failedLinks.has(track.id) ||
           (program.stopped && track.kind !== "video")
         )
           continue;
-        if (
-          (!observer?.openLocal &&
-            (!track.times?.length || !supported(track.mime))) ||
-          !(track.durationMs > 0)
-        )
-          throw new Error("Unsupported playback track");
-        const key = token;
-        deck.channels.set(
-          track.id,
-          createChannel(
-            window,
-            program,
-            track,
-            (body, signal) => queue(key, body, signal),
-            context,
-            () => close(deck, "failed"),
-            observer?.openLocal,
-          ),
-        );
+        openChannel(deck, track);
+        if (deck.ended) break;
       }
     } catch {
       close(deck, "failed");
@@ -574,22 +619,25 @@ export function createPlayback(window, post, observer) {
       const time = hostNow();
       if (time >= deck.program.startMs) deck.previous = undefined;
       const program = deck.previous ?? deck.program;
-      const duck = cueDucksMusic(program, time);
+      const duck = cueDucksMusic(program, time, deck.channels);
       for (const track of program.tracks) {
         const channel = deck.channels.get(track.id);
         if (channel) {
-          // A host from before the track setting sends only the kind.
-          const lowers = track.lowerDuringCues ?? track.kind === "music";
-          const lower = duck && lowers && !track.duckMusic;
-          statuses.push(
-            channel.tick(
-              program,
-              track,
-              time,
-              silent,
-              lower ? gain * 0.22 : gain,
-            ),
-          );
+          const lower = duck && track.lowerDuringCues && !track.duckMusic;
+          try {
+            statuses.push(
+              channel.tick(
+                program,
+                track,
+                time,
+                silent,
+                lower ? gain * 0.22 : gain,
+              ),
+            );
+          } catch {
+            failChannel(deck, track);
+            if (deck.ended) return;
+          }
         }
       }
       if (deck.ended) return;
@@ -668,6 +716,12 @@ export function createPlayback(window, post, observer) {
         id: deck.program.id,
         seq: deck.program.seq,
         status: deck.status,
+        // Keep the whole poll under 1 KiB even with 12 visual receipts and
+        // a pending Show. Each reply drops retired IDs and frees the next pair.
+        ...(!deck.ended &&
+          deck.failedLinks.size && {
+            failedLinks: [...deck.failedLinks].slice(0, 2),
+          }),
       };
   }
   return {
@@ -698,10 +752,6 @@ export function createPlayback(window, post, observer) {
       return {
         audio,
         ...videoCaps,
-        multiVideo: true,
-        audioPlaylist: true,
-        audioGroups: true,
-        visualAudio: true,
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),

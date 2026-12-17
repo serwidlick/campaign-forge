@@ -116,15 +116,13 @@ export function linkableSounds(scene: Scene) {
       !track.video &&
       !track.delayMs &&
       !track.cueEvent &&
-      // Cues groups play once even if a Together loop setting is retained.
-      // A legacy ungrouped manual track keeps its authored loop instead.
-      (!track.loop || !!track.groupId) &&
+      !track.repeatUntilStopped &&
       trackStart(scene, track) === "manual",
   );
 }
 
-// Reusing a visual elsewhere never sends a source-scene track ID or
-// installs an automatic trigger on the destination.
+// Imports leave group membership, linked tracks and automatic triggers
+// behind. The destination chooses its own group.
 export function copyVisualCue(
   cue: VisualCue,
   mode: "duplicate" | "import" = "duplicate",
@@ -150,6 +148,7 @@ export function copyVisualCue(
         : { layerId: undefined, sourceId: undefined, featureId: undefined })),
     id: itemId(),
     name: nextName(existing, cue.name, mode === "import"),
+    groupId: useSource ? cue.groupId : destination?.visualCueGroups?.at(-1)?.id,
     trackId: useSource ? cue.trackId : undefined,
     cueEvent: undefined,
   };

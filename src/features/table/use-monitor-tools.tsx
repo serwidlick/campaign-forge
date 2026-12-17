@@ -29,6 +29,7 @@ export function useMonitorTools(
   screen: ScreenSummary | undefined,
   ready: boolean,
   painting: boolean,
+  previewing: boolean,
 ) {
   const status = useStore(controller.state, (s) => s.status);
   const uncertain = useStore(controller.state, (s) => s.uncertain);
@@ -50,7 +51,8 @@ export function useMonitorTools(
   const target = all ? 0 : screen?.target;
   // Leave Stop timer and its dismissal handlers mounted across our paint.
   // No other gesture can start until the new preview has caught up.
-  const keepTimer = painting && activeTool?.tool.kind === "timer";
+  const keepTimer =
+    (painting || previewing) && activeTool?.tool.kind === "timer";
   const blocked = screens.find(
     (s) =>
       unavailable(s) ||
@@ -58,7 +60,7 @@ export function useMonitorTools(
       s.presentationId !== viewed?.presentationId,
   );
   const reason =
-    screen && viewed && status?.markOwnership
+    screen && viewed && viewed.presentationId
       ? (unavailable(viewed) ??
         ((!ready && !keepTimer) ||
         uncertain ||
@@ -69,46 +71,53 @@ export function useMonitorTools(
             ? (unavailable(blocked) ??
               "Screen " + blocked.target + " cannot join this tool.")
             : undefined))
-      : "Live tools need a compatible host and a connected screen.";
+      : "Live tools need a connected screen showing a scene.";
   const enabled = !reason && target !== undefined;
   useLayoutEffect(() => {
     if (!enabled) controller.stopTool("monitor");
   }, [controller, enabled]);
   const label = all ? "all screens" : "Screen " + screen?.target;
-  const toolbar = screen && status?.markOwnership && (
-    <div className="flex min-h-8.5 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-ink-300">
-      {screens.length > 1 ? (
-        <select
-          aria-label="Tool destination"
-          className="h-8 rounded-md border border-ink-700 bg-ink-900 px-1 text-xs text-ink-200"
-          value={all ? "all" : "one"}
-          onChange={(event) => {
-            controller.stopTool("monitor");
-            setGroup(event.target.value === "all" ? version : undefined);
-          }}
-        >
-          <option value="one">Tools on Screen {screen.target}</option>
-          <option value="all" disabled={!!blocked}>
-            Tools on all screens
-            {blocked ? " · check Screen " + blocked.target : ""}
-          </option>
-        </select>
-      ) : (
-        <span>Tools on {label}</span>
-      )}
-      {enabled ? (
-        <LiveTools
-          controller={controller}
-          monitorTarget={target}
-          disableDrawing={!ready}
-          label={label}
-          marks={
-            all ? screens.every((s) => s.tableMarks) : !!viewed?.tableMarks
-          }
-        />
-      ) : (
-        <span role="status">{reason}</span>
-      )}
+  const toolbar = screen && (
+    <div className="@container/tools shrink-0">
+      {/* Keep the live picture the same size while waiting for confirmation. */}
+      <div className="grid grid-cols-1 justify-center justify-items-center items-center gap-x-2 gap-y-1 text-xs text-ink-300 @min-[24.5rem]/tools:grid-cols-[8.5rem_15.5rem] @min-[32rem]/tools:grid-cols-[8.5rem_23rem]">
+        {screens.length > 1 ? (
+          <select
+            aria-label="Tool destination"
+            className="h-8 w-34 rounded-md border border-ink-700 bg-ink-900 px-1 text-xs text-ink-200"
+            value={all ? "all" : "one"}
+            onChange={(event) => {
+              controller.stopTool("monitor");
+              setGroup(event.target.value === "all" ? version : undefined);
+            }}
+          >
+            <option value="one">Tools on Screen {screen.target}</option>
+            <option value="all" disabled={!!blocked}>
+              Tools on all screens
+              {blocked ? " · check Screen " + blocked.target : ""}
+            </option>
+          </select>
+        ) : (
+          <span className="flex h-8 items-center">Tools on {label}</span>
+        )}
+        {enabled || previewing ? (
+          <div className="contents" inert={!enabled}>
+            <LiveTools
+              controller={controller}
+              monitorTarget={target}
+              disableDrawing={!ready}
+              label={label}
+              marks={
+                all ? screens.every((s) => s.tableMarks) : !!viewed?.tableMarks
+              }
+            />
+          </div>
+        ) : (
+          <span role="status" className="flex h-8.5 items-center text-center">
+            {reason}
+          </span>
+        )}
+      </div>
     </div>
   );
   return {

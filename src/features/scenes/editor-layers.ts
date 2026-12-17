@@ -5,8 +5,14 @@ import type { Point } from "@/features/map/map-model";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
-import { anyDetails, categories, type MapAnnotations } from "./map-details";
-import { newItem, type Kind, type SceneItem, type Source } from "./model";
+import { anyDetails, mapAnnotations, type MapAnnotations } from "./map-details";
+import {
+  cropCenter,
+  newItem,
+  type Kind,
+  type SceneItem,
+  type Source,
+} from "./model";
 
 export type Annotations = {
   routes: MapPath[];
@@ -47,7 +53,7 @@ export type TurnBoard = {
   current: number | null;
   cellWidth: number;
 };
-type Page = { text: string; wholeBody: boolean; board?: TurnBoard };
+type Page = { text: string; wholeBody: boolean } | { board: TurnBoard };
 export type Layer =
   Page | (Omit<Picture, "data" | "mime"> & { src: string }) | { error: string };
 export type KindWithSource = Exclude<Kind, "text">;
@@ -90,14 +96,41 @@ async function project({
     campaignId,
     item,
   });
-  if ("text" in layer) return layer;
-  const { data, mime, ...rest } = layer;
+  if (kind === "initiative") {
+    const board = layer && "board" in layer ? layer.board : undefined;
+    if (
+      !board ||
+      !Array.isArray(board.names) ||
+      !board.names.length ||
+      board.names.length > 24 ||
+      !board.names.every((name) => typeof name === "string" && name.trim()) ||
+      !Number.isFinite(board.cellWidth) ||
+      board.cellWidth <= 0 ||
+      (board.current !== null &&
+        (!Number.isInteger(board.current) ||
+          board.current < 0 ||
+          board.current >= board.names.length))
+    )
+      throw new Error("The host could not provide the turn order board.");
+    return { board };
+  }
+  if (kind === "handout") {
+    if (
+      !("text" in layer) ||
+      typeof layer.text !== "string" ||
+      typeof layer.wholeBody !== "boolean"
+    )
+      throw new Error("The host could not read this handout.");
+    return { text: layer.text, wholeBody: layer.wholeBody };
+  }
   if (
-    !data ||
-    !["image/jpeg", "image/png"].includes(mime) ||
-    !(rest.width > 0 && rest.height > 0)
+    !("data" in layer) ||
+    !layer.data ||
+    !["image/jpeg", "image/png"].includes(layer.mime) ||
+    !(layer.width > 0 && layer.height > 0)
   )
     throw new Error("The host could not read this picture.");
+  const { data, mime, ...rest } = layer;
   return { ...rest, src: "data:" + mime + ";base64," + data };
 }
 
@@ -110,9 +143,13 @@ type Entry = {
 
 // Share the host's render slots with scene previews and visual projections.
 // Permission and missing-source errors always return immediately.
-export function projectionRetryDelay(message: string, attempt: number) {
-  return attempt < 3 && message.includes("host is rendering two pictures")
-    ? 100 * 2 ** attempt
+export function projectionRetryDelay(
+  message: string,
+  attempt: number,
+  limit = 3,
+) {
+  return attempt < limit && message.includes("host is rendering two pictures")
+    ? 100 * 2 ** Math.min(attempt, 4)
     : 0;
 }
 
@@ -218,7 +255,7 @@ function subsetKey(
     !layer ||
     !("annotationError" in layer) ||
     !layer.annotationError ||
-    typeof setting === "boolean" ||
+    (setting.pins && setting.routes && setting.territories) ||
     !anyDetails(setting)
   )
     return;
@@ -238,7 +275,12 @@ function filterDetails(
   layer: Layer | undefined,
   setting: MapAnnotations,
 ): Layer | undefined {
-  if (!layer || !("src" in layer) || setting === true) return layer;
+  if (
+    !layer ||
+    !("src" in layer) ||
+    (setting.pins && setting.routes && setting.territories)
+  )
+    return layer;
   if (!anyDetails(setting))
     return {
       ...layer,
@@ -246,7 +288,7 @@ function filterDetails(
       hiddenMarks: undefined,
       annotationError: undefined,
     };
-  const { pins, routes, territories } = categories(setting);
+  const { pins, routes, territories } = setting;
   const marks = layer.annotations;
   // Omit entire categories so the host's per-kind link indexes stay valid.
   const annotations = marks && {
@@ -264,7 +306,7 @@ export function useLayer(
   campaignId: string | undefined,
   kind: KindWithSource,
   source: Source | undefined,
-  setting: MapAnnotations = true,
+  setting: MapAnnotations = mapAnnotations(true),
 ) {
   const key = useMemo(
     () =>
@@ -292,17 +334,18 @@ export function useLayer(
 export function frameSize(
   [w, h]: [number, number],
   [x, y, width, height]: SceneItem["rect"],
+  minimum = 1,
 ) {
   const scale = Math.min(1920 / Math.max(w, h), 1080 / Math.min(w, h));
   const horizontal = Math.round(w * scale);
   const vertical = Math.round(h * scale);
   return {
     width: Math.max(
-      1,
+      minimum,
       Math.round((x + width) * horizontal) - Math.round(x * horizontal),
     ),
     height: Math.max(
-      1,
+      minimum,
       Math.round((y + height) * vertical) - Math.round(y * vertical),
     ),
   };
@@ -310,11 +353,6 @@ export function frameSize(
 
 // Recompute the visible focus when the frame changes shape. The requested
 // point is still saved, so resizing back restores the original crop.
-export function cropCenter(point: number, fraction: number) {
-  const edge = Math.min(1, fraction) / 2;
-  return Math.max(edge, Math.min(1 - edge, point));
-}
-
 export function viewport(
   item: Pick<SceneItem, "fit" | "view"> & { kind?: Kind },
   w: number,

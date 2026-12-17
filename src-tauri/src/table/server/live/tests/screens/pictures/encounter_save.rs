@@ -57,9 +57,9 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
                 serde_json::from_value(json!({
                     "shared":true, "status":"running", "round":1, "turn":0,
                     "combatants":[
-                        {"name":"Mira","showOnScreen":true,"hp":17},
-                        {"name":"Secret name","screenName":"Guide","showOnScreen":true},
-                        {"name":"Ambush","showOnScreen":false}
+                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"guide","name":"Secret name","screenName":"Guide","showOnScreen":true},
+                        {"id":"ambush","name":"Ambush","showOnScreen":false}
                     ]
                 }))
                 .unwrap(),
@@ -67,23 +67,17 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
         )
         .unwrap();
     let mut scene = sample();
-    scene["version"] = json!(2);
     scene["items"][0]["rect"] = json!([0, 0, 0.5, 1]);
     scene["items"][1] = json!({
         "id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":encounter.meta.id,
-        "rect":[0.5,0.0,0.5,1.0],"fit":"contain"
+        "rect":[0.5,0.0,0.5,1.0],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let preview = || {
-        command(
-            host,
-            json!({"action":"preview","scene":scene,"sceneVersion":2}),
-        )
-    };
+    let preview = || command(host, json!({"action":"preview","scene":scene}));
     let first = preview().await.unwrap();
     command(
         host,
         json!({
-            "action":"show","scene":scene,"sceneVersion":2,"epoch":first["epoch"],
+            "action":"show","scene":scene,"epoch":first["epoch"],
             "revision":first["revision"],"proof":first["preview"]["proof"]
         }),
     )
@@ -109,9 +103,7 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
 
     // A non-public turn removes the current marker but keeps the public
     // names, the original caption and the two frames in their exact places.
-    let live = command(host, json!({"action":"readLive","sceneVersion":2}))
-        .await
-        .unwrap();
+    let live = command(host, json!({"action":"readLive"})).await.unwrap();
     assert_eq!(live["failed"], false);
     assert_eq!(live["live"]["items"][0]["text"], "Meet at dawn");
     assert_eq!(live["live"]["items"][1]["rect"], scene["items"][1]["rect"]);
@@ -135,12 +127,9 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
         .unwrap()
         .remove("sourceId");
     heading["items"][1]["text"] = json!("Turn order");
-    let expected = command(
-        host,
-        json!({"action":"preview","scene":heading,"sceneVersion":2}),
-    )
-    .await
-    .unwrap();
+    let expected = command(host, json!({"action":"preview","scene":heading}))
+        .await
+        .unwrap();
     let bytes = frame(&table, &token, &empty).await.bytes().await.unwrap();
     assert!(BASE64_STANDARD.encode(bytes) == expected["preview"]["data"].as_str().unwrap());
 
@@ -152,5 +141,87 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
     encounter.meta.extra.insert("shared".into(), json!(false));
     save(&table, &gm.token, encounter).await;
     assert!(!frame(&table, &token, &latest).await.status().is_success());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn the_65th_public_token_preserves_the_save_and_withdraws_only_the_affected_board() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let token = pair_display(host, &table.http, &table.origin).await;
+    let other = pending_display(&table, 2).await;
+    command(host, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &token, None).await;
+    poll_media(&table, &other, None).await;
+    let gm = table.seat("Encounter editor").await;
+    table.pair(&gm.token, "Encounter editor", true);
+    let state = table.app.state::<AppState>();
+    let path = "assets/maps/field.png";
+    let file = table._folder.path().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbImage::new(100, 100).save(file).unwrap();
+    let map = state
+        .create_element(
+            "map",
+            "Field",
+            Some(
+                serde_json::from_value(json!({
+                    "shared":true,"image":path,"width":100,"height":100,"grid":{"size":10}
+                }))
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+    let restricted = state.create_element("creature", "Secret", None).unwrap();
+    let mut rows: Vec<_> = (0..65)
+        .map(|i| {
+            json!({
+                "id":format!("row-{i}"),"name":format!("Guard {i}"),"pos":[i%10,i/10]
+            })
+        })
+        .collect();
+    rows[64]["hidden"] = json!(true);
+    rows.push(json!({"id":"outside","name":"Outside","pos":[55,52]}));
+    rows.push(json!({"id":"private","name":"Secret","pos":[9,9],"element":restricted.meta.id}));
+    let mut encounter = state.create_element("encounter", "Fight", Some(serde_json::from_value(json!({
+        "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},"combatants":rows
+    })).unwrap())).unwrap();
+    let mut scene = sample();
+    scene["items"][0] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"battle","sourceId":encounter.meta.id,
+        "rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
+    });
+    let (show, _) = review(&table, &scene, 1).await;
+    command(host, show).await.unwrap();
+    let first = paint(&table, 1, &token).await;
+    let (other_show, _) = review(&table, &sample(), 2).await;
+    command(host, other_show).await.unwrap();
+    let unchanged = paint(&table, 2, &other).await;
+    encounter.meta.extra.get_mut("combatants").unwrap()[64]["hidden"] = json!(false);
+    encounter = save(&table, &gm.token, encounter).await;
+    assert_eq!(encounter.meta.extra["combatants"][64]["hidden"], false);
+    assert!(!frame(&table, &token, &first).await.status().is_success());
+    assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
+    assert_eq!(poll_media(&table, &other, None).await, unchanged);
+    let check = crate::table::share::scene::check_scene(
+        &state,
+        &serde_json::from_value(scene.clone()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(check["issues"][0]["code"], "tokens");
+    assert!(
+        command(host, json!({"action":"preview","scene":scene}))
+            .await
+            .unwrap_err()
+            .contains("64")
+    );
+    encounter.meta.extra.get_mut("combatants").unwrap()[64]["hidden"] = json!(true);
+    save(&table, &gm.token, encounter).await;
+    assert_eq!(poll_media(&table, &token, None).await["state"], "blank");
+    let (fresh, _) = review(&table, &scene, 1).await;
+    command(host, fresh).await.unwrap();
+    paint(&table, 1, &token).await;
     table.close().await;
 }

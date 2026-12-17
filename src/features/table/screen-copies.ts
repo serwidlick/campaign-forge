@@ -28,11 +28,12 @@ export function createLiveCopies(
         hasLiveCopy(status, receipt)
       );
     }
-    if (!current()) return false;
+    const status = state.getState().status;
+    if (!status || !current()) return false;
     const timer = watchdog();
     try {
       const fresh = await timer.wait(
-        send({ action: "status", target: state.getState().status?.target }),
+        send({ action: "status", target: status.target }),
       );
       return current() && hasLiveCopy(fresh, receipt);
     } catch {
@@ -42,23 +43,12 @@ export function createLiveCopies(
     }
   }
 
-  async function read(
-    seen: ScreenStatus,
-    screen: ScreenSummary,
-    includeFrame = false,
-  ) {
+  async function live(seen: ScreenStatus, screen: ScreenSummary) {
     const timer = watchdog();
     try {
       const reply = await timer.wait(
         send({
-          // Old hosts have only a combined read/edit command. Ignore every
-          // returned proof on that path and never bind it to the editor.
-          ...(screen.liveEligibility === undefined
-            ? { action: "editLive" as const }
-            : {
-                action: "readLive" as const,
-                ...(includeFrame && { includeFrame }),
-              }),
+          action: "readLive",
           epoch: seen.epoch,
           target: screen.target,
           revision: screen.revision,
@@ -81,18 +71,10 @@ export function createLiveCopies(
         throw new Error(
           "The live picture changed. Check the screen and try again.",
         );
-      return { scene: reply.live, frame: reply.liveFrame };
+      return reply.live;
     } finally {
       timer.stop();
     }
-  }
-
-  async function live(seen: ScreenStatus, screen: ScreenSummary) {
-    return (await read(seen, screen)).scene;
-  }
-
-  function readPicture(seen: ScreenStatus, screen: ScreenSummary) {
-    return read(seen, screen, true);
   }
 
   // The scene editor and screen controls can both replace this frame.
@@ -134,5 +116,5 @@ export function createLiveCopies(
     }
   }
 
-  return { recoverable, live, readPicture, preserve };
+  return { recoverable, live, preserve };
 }

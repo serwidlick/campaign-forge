@@ -11,7 +11,7 @@ pub(super) async fn gm(table: &Table, token: &str, cmd: &str, input: Value) -> V
         .http
         .post(format!("{}/api/gm/call", table.origin))
         .bearer_auth(token)
-        .json(&json!({"command":cmd,"args":{"input":input}}))
+        .json(&json!({"command":cmd,"args":{"input":playback_input(input)}}))
         .send()
         .await
         .unwrap();
@@ -83,7 +83,7 @@ fn asset(table: &Table) -> Value {
         json!({"shared":true,"image":"assets/maps/shore.jpg","pins":[{"x":42,"y":50,"icon":"castle","label":"Inn","shared":true}]})
     ).unwrap())).unwrap();
     let mut scene = sample();
-    scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":map.meta.id,"rect":[0,0,1,1],"fit":"contain"});
+    scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":map.meta.id,"rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()});
     println!("WORKLOAD imageBytes={}", file.metadata().unwrap().len());
     scene
 }
@@ -113,7 +113,7 @@ async fn scene_source_work() {
         scene["items"][0]["rect"] = json!([0, 0, 0.5, 1]);
         scene["items"][1] = json!({
             "id":Uuid::new_v4().to_string(), "kind":"map","sourceId":id,
-            "rect":[0.5,0,0.5,1],"fit":"contain","annotations":true
+            "rect":[0.5,0,0.5,1],"fit":"contain","annotations":{"pins":true,"routes":true,"territories":true}
         });
         let (show, before) = review(&table, &scene, 0).await;
         command(host, show).await.unwrap();
@@ -218,7 +218,8 @@ impl Operator<'_> {
                 }
                 scene["items"][0]["view"] = json!({"center":[0.25+progress*0.5,0.5],"zoom":2.0});
                 let annotated = progress >= 0.5;
-                scene["items"][0]["annotations"] = json!(annotated);
+                scene["items"][0]["annotations"] =
+                    json!({"pins":annotated,"routes":annotated,"territories":annotated});
                 let kind = if progress >= 1. {
                     "stop"
                 } else if annotated {

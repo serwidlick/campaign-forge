@@ -15,6 +15,33 @@ mod receiver;
 mod server;
 pub mod share;
 
+/// Playback peers move together. The player socket and scene files have
+/// their own independent versions.
+pub(crate) const PLAYBACK_REVISION: u32 = 2;
+const PLAYBACK_UPDATE: &str =
+    "Update the host and Campaign Forge apps together, then reload the table and screen pages.";
+
+pub(crate) fn require_playback(revision: Option<u32>) -> Result<(), String> {
+    if revision == Some(PLAYBACK_REVISION) {
+        Ok(())
+    } else {
+        Err(PLAYBACK_UPDATE.to_owned())
+    }
+}
+
+#[test]
+fn native_and_web_clients_use_the_same_playback_revision() {
+    assert!(
+        include_str!("../../web/playback-revision.js").contains(&format!(
+            "export const playbackRevision = {PLAYBACK_REVISION};"
+        ))
+    );
+    assert!(
+        include_str!("../../web/player.html")
+            .contains(&format!("playbackRevision: {PLAYBACK_REVISION},"))
+    );
+}
+
 // Shared by the host clock and installed transport. The bundled MP3
 // contains forty 24 ms frames. Keep the browser's screen-sound.js in sync.
 mod sound_timing {
@@ -366,7 +393,7 @@ impl TableState {
         let host = guard
             .as_ref()
             .ok_or_else(|| "not hosting a table".to_owned())?;
-        let (device, join_name) = {
+        let (device, join_name, revision) = {
             let players = host
                 .players
                 .lock()
@@ -378,9 +405,16 @@ impl TableState {
             let d = p.device.clone().ok_or_else(|| {
                 "that device cannot be paired (it joined from a browser)".to_owned()
             })?;
-            (d, p.name.clone())
+            (d, p.name.clone(), p.playback_revision)
         };
         let state = app.state::<AppState>();
+        if revision != Some(PLAYBACK_REVISION)
+            && player_id.is_some_and(|id| {
+                players::find_by_id(&players::load(&state), id).is_some_and(|p| p.gm)
+            })
+        {
+            return Err(PLAYBACK_UPDATE.to_owned());
+        }
         let record = players::bind_device(
             &state,
             player_id,
@@ -788,6 +822,18 @@ pub async fn table_update_sheet(
 ) -> CommandResult<Element> {
     session(&table)?
         .update_sheet(&id, sheet, &base_version)
+        .await
+}
+
+#[tauri::command]
+pub async fn table_move_token(
+    table: State<'_, TableState>,
+    encounter: String,
+    combatant: String,
+    cell: [i64; 2],
+) -> CommandResult<()> {
+    session(&table)?
+        .move_token(&encounter, &combatant, cell)
         .await
 }
 

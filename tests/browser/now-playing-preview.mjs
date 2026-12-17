@@ -33,7 +33,7 @@ export async function checkNowPlayingPreview({ open, page, button }) {
         ?.contentDocument.querySelector("#picture img:last-child");
       return img?.complete && img.naturalWidth === 640 && img.src !== src;
     }, previous);
-  await open(1360, "watch&media&mix&film&videoPreview&count=1");
+  await open(1360, "watch&media&mix&film&monitorVideo&count=1");
   await loadClip(page);
   await button("Now playing").click();
   await movies.nth(1).waitFor();
@@ -109,11 +109,11 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   // resuming it, changing speakers or opening a second set of players.
   await page.evaluate(() => {
     const { playback } = window.controller.state.getState().status.screens[0];
+    window.monitorClock.positionMs = 450;
     window.changeVisualSeat(1, {
       playback: {
         ...playback,
         seq: playback.seq + 1,
-        videoPreview: { ...playback.videoPreview, positionMs: 450 },
       },
     });
     return window.controller.poll();
@@ -156,30 +156,33 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     window.previewMovies.every((v) => !v.isConnected && v.paused),
   );
 
-  // A remote GM sees the approved video background underneath the overlay.
-  await open(390, "mix&film&videoPreview&count=1");
+  // Withhold the video segments. A remote GM must see the approved
+  // poster beneath the live foreground once the decoder reports failure.
+  await open(390, "mix&film&monitorVideo&count=1");
   await button("Now playing").tap();
-  await layer.waitFor();
-  assert.equal(
-    await frame
-      .locator("#picture img")
-      .first()
-      .evaluate(async (img) => {
-        await img.decode();
-        return img.naturalWidth;
-      }),
-    320,
+  await panel.getByText(/Live video unavailable/).waitFor();
+  const still = frame.locator("#picture img");
+  await still.nth(1).waitFor();
+  assert.deepEqual(
+    await still.evaluateAll(async (images) => {
+      await Promise.all(images.map((img) => img.decode()));
+      return images.map((img) => img.naturalWidth);
+    }),
+    [320, 640],
   );
+  assert.ok(await page.evaluate(() => window.watchReads.some((r) => r.poster)));
   assert.equal(await movies.count(), 0);
   await button("Expand preview", panel).tap();
   if (shots) await page.screenshot({ path: shots + "/video-phone.png" });
   await button("Restore preview", panel).tap();
   await button("Close", panel).tap();
   console.log(
-    "The shared display keeps muted decoders through redraws, fails closed and supports legacy posters",
+    "The shared display keeps muted decoders through redraws and uses an approved poster when video fails",
   );
   await checkPlayingLayers({ open, page, button, panel, shots });
   await checkRemoteMapDrag({ open, page, button, panel });
+  await checkTransparentDrag({ open, page, button, panel });
+  await checkDelayedMap({ open, page, button, panel });
 }
 
 // When opening outside Scenes, the queue and the map can both arrive
@@ -245,7 +248,7 @@ async function checkDelayedLayout(page, panel, button) {
 async function checkRemoteMapDrag({ open, page, button, panel }) {
   await open(
     1360,
-    "watch&mix&film&videoPreview&count=1&items&details&linkMap&fog",
+    "watch&mix&film&monitorVideo&count=1&items&details&linkMap&fog",
   );
   await loadClip(page);
   await button("Now playing").click();
@@ -296,24 +299,340 @@ async function checkRemoteMapDrag({ open, page, button, panel }) {
   await button("Close", panel).click();
 }
 
+// Move a transparent, cropped map over live video while the first paint
+// is still outstanding. Check the actual composite, not just DOM positions.
+async function checkTransparentDrag({ open, page, button, panel }) {
+  await open(
+    1360,
+    "watch&media&mix&film&monitorVideo&count=1&items&details&linkMap&fog&transparentMap",
+  );
+  await loadClip(page);
+  await page.evaluate(() => {
+    const watch = window.watchScreen;
+    window.watchScreen = async (...args) => {
+      const reply = await watch(...args);
+      // This receiver does not advertise effect support or motion hints.
+      if (reply.output.revision > 8) reply.output.cameraOnly = true;
+      return reply;
+    };
+    window.beforeLiveReceipt = async ({ target }) => {
+      if (window.acceptDrag) return;
+      window.changeVisualSeat(target, { display: "sending" });
+      await new Promise((resolve) => (window.acceptDrag = resolve));
+      window.changeVisualSeat(target, { display: "showing" });
+    };
+  });
+  await button("Now playing").click();
+  await button("Expand preview", panel).click();
+  const monitor = panel.locator("[data-screen-monitor]");
+  const frame = monitor.frameLocator("iframe");
+  const map = button("Map · Harbour town", monitor);
+  await map.locator('[data-map-mark="pin:0"]').first().waitFor();
+  await frame.locator("#picture").evaluate((picture) => {
+    // Mark the old flattened foreground so even a narrow ghost is obvious.
+    picture.style.background = "#ff00ff";
+    window.movies = [...document.querySelectorAll("video")];
+  });
+  const box = await map.boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 16, y);
+    const local = frame.locator("[data-local-map] img");
+    await local.waitFor();
+    await panel.locator('[data-screen-monitor][data-revision="9"]').waitFor();
+    const start = await local.boundingBox();
+    await page.mouse.move(x + box.width * 0.3, y, { steps: 6 });
+    const end = await local.boundingBox();
+    assert.ok(
+      Math.abs(end.x - start.x - (box.width * 0.3 - 16)) < 1,
+      "Map follows the drag before the TV confirms",
+    );
+    const png = await map.screenshot();
+    const pixels = await page.evaluate(async (data) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + data;
+      await img.decode();
+      const ctx = document.createElement("canvas").getContext("2d");
+      return [0.08, 0.55].map((fraction) => {
+        ctx.drawImage(
+          img,
+          Math.floor(img.width * fraction),
+          Math.floor(img.height * 0.5),
+          1,
+          1,
+          0,
+          0,
+          1,
+          1,
+        );
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      });
+    }, png.toString("base64"));
+    const [[r, g, b], [mapRed, mapGreen, mapBlue]] = pixels;
+    assert.ok(
+      !(r > 230 && g < 20 && b > 230) && Math.max(r, g, b) > 90,
+      "Gap should show video, not the old map or a dark matte: " + pixels,
+    );
+    assert.ok(
+      Math.max(mapRed, mapGreen, mapBlue) < 90,
+      "The map itself should still cover the video: " + pixels,
+    );
+    assert.ok(
+      await frame
+        .locator("#picture")
+        .evaluate(
+          () =>
+            window.movies.length === 2 &&
+            window.movies.every((v) => v.isConnected && !v.paused),
+        ),
+    );
+  } finally {
+    await page.mouse.up();
+  }
+  try {
+    const local = frame.locator("[data-local-map] img");
+    const baseline = await local.evaluate(
+      (img) => img.getBoundingClientRect().width,
+    );
+    const expectZoom = (factor) =>
+      page.waitForFunction((width) => {
+        const image = document
+          .querySelector("[data-screen-monitor] iframe")
+          .contentDocument.querySelector("[data-local-map] img");
+        return (
+          image && Math.abs(image.getBoundingClientRect().width - width) < 1
+        );
+      }, baseline * factor);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -400);
+    await expectZoom(2);
+    await page.mouse.wheel(0, 400);
+    await expectZoom(1);
+    await button("Zoom in", panel).click();
+    await expectZoom(1.25);
+    await button("Zoom out", panel).click();
+    await expectZoom(1);
+    assert.equal(
+      await page.evaluate(
+        () => window.actions.filter((a) => a.action === "updateLive").length,
+      ),
+      1,
+    );
+  } finally {
+    await page.evaluate(() => window.acceptDrag?.());
+  }
+  await frame.locator("[data-local-map]").waitFor({ state: "detached" });
+  assert.equal(
+    await frame
+      .locator("#picture")
+      .evaluate((p) => getComputedStyle(p).clipPath),
+    "none",
+  );
+  await button("Close", panel).click();
+  console.log(
+    "Transparent map follows pan, wheel and zoom controls over video before the TV confirms",
+  );
+}
+
+// The monitor can see a camera frame before its TV receipt, or catch up
+// after the receipt. An annotated map has no motion hint in either order.
+async function checkDelayedMap({ open, page, button, panel }) {
+  await open(1360, "watch&liveMap&details&count=1");
+  await page.evaluate(() => {
+    window.holdReceipt = true;
+    window.beforeLiveReceipt = async ({ target }) => {
+      if (!window.holdReceipt) return;
+      window.holdReceipt = false;
+      window.changeVisualSeat(target, { display: "sending" });
+      await new Promise((resolve) => (window.confirmMap = resolve));
+      window.changeVisualSeat(target, { display: "showing" });
+    };
+    const watch = window.watchScreen;
+    window.watchScreen = async (...args) => {
+      const reply = await watch(...args);
+      if (reply.output.revision > 8) reply.output.keepVisuals = true;
+      if (!reply.confirmed && !window.firstWatch)
+        await new Promise((resolve) => (window.firstWatch = resolve));
+      if (reply.output.revision === 10 && !window.lastWatch)
+        await new Promise((resolve) => (window.lastWatch = resolve));
+      return reply;
+    };
+    const read = window.watchAsset;
+    window.watchAsset = async (...args) => {
+      if (args[0].frame && args[0].revision === 10)
+        await new Promise((resolve) => (window.finishPaint = resolve));
+      return read(...args);
+    };
+  });
+  await button("Now playing").click();
+  const monitor = panel.locator("[data-screen-monitor]");
+  const map = button("Map · The coast", monitor);
+  const frame = monitor.frameLocator("iframe");
+  const local = frame.locator("[data-local-map] img");
+  const ready = (revision) =>
+    panel
+      .locator(`[data-revision="${revision}"][data-paint="ready"]`)
+      .waitFor();
+  await map.locator('[data-map-mark="pin:0"]').first().waitFor();
+  await map.evaluate((button) => {
+    const monitor = button.closest("[data-screen-monitor]");
+    const iframe = monitor.querySelector("iframe");
+    button.addEventListener(
+      "pointerdown",
+      (event) => {
+        window.panPointer = event.pointerId;
+      },
+      { once: true },
+    );
+    const visible = (node) =>
+      node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    let frame, problem;
+    function check() {
+      const images = iframe.contentDocument.querySelectorAll(
+        "#picture img, #picture canvas, [data-local-map] img",
+      );
+      if (!button.isConnected || button.disabled) problem = "Map interrupted";
+      else if (
+        /Waiting for Screen|Refreshing picture/.test(monitor.textContent)
+      )
+        problem = monitor.textContent;
+      else if (!visible(iframe) || ![...images].some(visible))
+        problem = "Blank monitor";
+      if (!problem) frame = requestAnimationFrame(check);
+    }
+    check();
+    window.stopCheckingMap = () => {
+      cancelAnimationFrame(frame);
+      return problem;
+    };
+  });
+  const box = await map.boundingBox();
+  const move = (fraction) =>
+    page.mouse.move(box.x + box.width * fraction, box.y + box.height / 2);
+  await move(0.5);
+  await page.mouse.down();
+  try {
+    await move(0.45);
+    await page.waitForFunction(() => !!window.firstWatch);
+    await local.waitFor();
+    // The page metadata is square, but this approved image is 2:1. Check
+    // the grabbed point in parent CSS pixels, synchronously in the input
+    // event, including tiny reverse movements and vertical travel.
+    const errors = await map.evaluate((button) => {
+      const iframe = document.querySelector("[data-screen-monitor] iframe");
+      const image = iframe.contentDocument.querySelector(
+        "[data-local-map] img",
+      );
+      const scale =
+        iframe.getBoundingClientRect().width / iframe.contentWindow.innerWidth;
+      const box = button.getBoundingClientRect();
+      const start = image.getBoundingClientRect();
+      return [
+        [-1, 0],
+        [-17, 8],
+        [-4, -3],
+        [0, 0],
+      ].map(([dx, dy]) => {
+        button.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            pointerId: window.panPointer,
+            isPrimary: true,
+            pointerType: "mouse",
+            buttons: 1,
+            clientX: box.left + box.width * 0.45 + dx,
+            clientY: box.top + box.height / 2 + dy,
+          }),
+        );
+        const now = image.getBoundingClientRect();
+        return Math.hypot(
+          (now.x - start.x) * scale - dx,
+          (now.y - start.y) * scale - dy,
+        );
+      });
+    });
+    assert.ok(
+      errors.every((n) => n < 0.5),
+      "Map drift in CSS pixels: " + errors,
+    );
+    const start = await local.evaluate((img) => img.getBoundingClientRect().x);
+    await move(0.4);
+    await page.waitForFunction((x) => {
+      const image = document
+        .querySelector("[data-screen-monitor] iframe")
+        .contentDocument.querySelector("[data-local-map] img");
+      return image?.naturalWidth && image.getBoundingClientRect().x < x;
+    }, start);
+    assert.equal(await monitor.getAttribute("data-revision"), "8");
+    await page.evaluate(() => window.firstWatch());
+    await ready(9);
+    await move(0.3);
+  } finally {
+    await page.mouse.up();
+  }
+  // New gestures still belong to the same map while the first receipt is
+  // pending. The controller must coalesce them into one final camera.
+  const zoom = button("Zoom in", panel);
+  await zoom.click();
+  await zoom.click();
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((a) => a.action === "updateLive").length,
+    ),
+    1,
+  );
+  await page.evaluate(() => window.confirmMap());
+  await page.waitForFunction(() => !!window.lastWatch);
+  assert.equal(await monitor.getAttribute("data-revision"), "9");
+  assert.ok(await local.isVisible());
+  await page.evaluate(() => window.lastWatch());
+  await page.waitForFunction(() => !!window.finishPaint);
+  assert.ok(await local.isVisible());
+  await page.evaluate(() => window.finishPaint());
+  await ready(10);
+  await local.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.stopCheckingMap()), undefined);
+  const moves = await page.evaluate(() =>
+    window.actions.filter((a) => a.action === "updateLive"),
+  );
+  assert.equal(moves.length, 2);
+  assert.equal(moves[1].proof, "next-9");
+  assert.equal(moves[1].scene.items[0].view.zoom, 1.25 ** 2);
+  assert.ok(moves[1].scene.items[0].view.center[0] > 0.65);
+
+  // The local camera must still disappear on a real loss of the watch.
+  await page.evaluate(() => (window.holdReceipt = true));
+  await zoom.click();
+  await local.waitFor();
+  await page.evaluate(() => (window.watchError = true));
+  await monitor.getByText("Live picture unavailable").waitFor();
+  await local.waitFor({ state: "hidden" });
+  await frame.locator("#picture img").waitFor({ state: "detached" });
+  await page.evaluate(() => window.confirmMap());
+  await button("Close", panel).click();
+}
+
 // The saved draft is just text. The host's live copy has two maps, a
 // public turn board and moving video behind them, all on the same canvas.
 async function checkPlayingLayers({ open, page, button, panel, shots }) {
   await open(
     1360,
-    "watch&media&mix&film&videoPreview&count=1&items&details&linkMap&fog",
+    "watch&media&mix&film&monitorVideo&count=1&items&details&linkMap&fog",
   );
   await loadClip(page);
   // Open a scene that was paused before Now playing mounted. It should
   // show the paused frame behind the map even before the GM resumes it.
   await page.evaluate(() => {
     const { playback } = window.controller.state.getState().status.screens[0];
+    window.monitorClock.positionMs = 450;
     window.changeVisualSeat(1, {
       playback: {
         ...playback,
         seq: playback.seq + 1,
         paused: true,
-        videoPreview: { ...playback.videoPreview, positionMs: 450 },
       },
     });
     return window.controller.poll();

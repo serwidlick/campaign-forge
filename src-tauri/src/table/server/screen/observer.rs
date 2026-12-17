@@ -15,7 +15,7 @@ struct Key {
     dimensions: Option<[u32; 2]>,
     background: bool,
     refreshing: bool,
-    visual: (u64, bool, u64),
+    visual: u64,
     playback: (u64, Option<u64>, bool),
 }
 
@@ -35,6 +35,7 @@ pub(super) struct Output {
     source_revision: u64,
     advanced_at: u64,
     keep_visuals: bool,
+    pub(super) camera_only: bool,
     // Last successful TV validation. Observation can reuse this for
     // metadata while the receiver's own permission check is current.
     pub(super) checked_version: Option<u64>,
@@ -50,6 +51,7 @@ impl Default for Output {
             source_revision: 0,
             advanced_at: 0,
             keep_visuals: false,
+            camera_only: false,
             checked_version: None,
         }
     }
@@ -58,6 +60,7 @@ impl Default for Output {
 impl Output {
     pub(super) fn advance(&mut self, keep_visuals: bool) {
         self.keep_visuals = keep_visuals;
+        self.camera_only = false;
         self.advanced_at = playback::clock();
         self.source_changed();
     }
@@ -115,6 +118,20 @@ impl Session {
         }
     }
 
+    pub(super) fn keeps_visuals(&self) -> bool {
+        self.output.keep_visuals && self.visual.supported
+    }
+
+    // The GM needs to recognise a camera change even on a TV that cannot
+    // retain effects. Turn and battle redraws may keep effects too.
+    pub(super) fn watch_frame(&self) -> Value {
+        let mut frame = self.public_frame();
+        if frame.get("frame").is_some() {
+            frame["cameraOnly"] = json!(self.output.camera_only);
+        }
+        frame
+    }
+
     // Both TV delivery and GM observation start with exactly these fields.
     pub(super) fn public_frame(&self) -> Value {
         let revision = self.revision;
@@ -123,7 +140,7 @@ impl Session {
             Some(item) if item.picture.is_some() => {
                 let mut frame =
                     json!({"state":"present","revision":revision,"frame":self.frame_key});
-                if self.output.keep_visuals && self.visual.supported {
+                if self.keeps_visuals() {
                     frame["keepVisuals"] = json!(true);
                 }
                 frame
@@ -165,6 +182,7 @@ impl Session {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Address {
+    playback_revision: Option<u32>,
     epoch: String,
     target: usize,
     pairing_revision: u64,
@@ -173,8 +191,6 @@ struct Address {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
-    #[serde(default)]
-    recipe_level: u8,
     #[serde(flatten)]
     address: Address,
     version: Option<u64>,
@@ -236,11 +252,13 @@ impl ScreenHub {
                 || item
                     .as_ref()
                     .is_none_or(|i| i.verify_sources(state).is_ok());
-            let card_ok = reuse || item.as_ref().is_some_and(|i| visual.valid(state, i));
-            let art_ok = reuse
-                || item
-                    .as_ref()
-                    .is_some_and(|i| visual.artwork_valid(state, i));
+            let blocked = if reuse {
+                vec![]
+            } else {
+                item.as_ref()
+                    .map(|i| visual.blocked(state, i))
+                    .unwrap_or_default()
+            };
             let manifest = video.as_ref().and_then(|v| {
                 v.check(state, &self.campaign, !reuse).ok()?;
                 Some(v.manifest(watch.playback_id.as_deref()))
@@ -273,8 +291,7 @@ impl ScreenHub {
                     s.output.assets = (s.checked_picture(epoch)
                         && !s.revealing
                         && !s.background
-                        && card_ok
-                        && art_ok
+                        && blocked.is_empty()
                         && (video.is_none() || manifest.is_some()))
                     .then(|| AssetCheck {
                         epoch,
@@ -296,7 +313,7 @@ impl ScreenHub {
                 let mut frame = if s.revealing || s.background {
                     json!({"state":"blank","revision":s.revision})
                 } else {
-                    s.public_frame()
+                    s.watch_frame()
                 };
                 frame["nowMs"] = json!(now);
                 let picture = s.item.as_ref().and_then(|i| i.picture.as_ref());
@@ -310,11 +327,7 @@ impl ScreenHub {
                         frame["poster"] = json!(true);
                     }
                     s.attach_overlays(&mut frame, None);
-                    let mut effects = s.visual.monitor(watch.recipe_level, art_ok);
-                    if !card_ok {
-                        effects.as_object_mut().unwrap().remove("cue");
-                    }
-                    frame["visual"] = effects;
+                    frame["visual"] = s.visual.monitor(&blocked);
                     if let Some(current) = manifest {
                         let mut playback = json!({"nowMs": now});
                         playback["current"] = current;
@@ -351,6 +364,7 @@ pub(in crate::table) async fn watch_screen<R: tauri::Runtime>(
     owner: Option<Controller>,
     input: Watch,
 ) -> Result<Value, String> {
+    crate::table::require_playback(input.address.playback_revision)?;
     let mut updates = hub.observe(&input.address, |s| Ok(s.output.changed.subscribe()))?;
     let start = Instant::now();
     if input.version == Some(*updates.borrow_and_update()) {
@@ -401,7 +415,6 @@ pub(in crate::table::server) async fn remote_watch<R: tauri::Runtime>(
 enum Asset {
     Frame(String),
     VisualSeq(u64),
-    ArtworkSeq(u64),
     Poster(bool),
     Segment(playback::Segment),
 }
@@ -423,8 +436,7 @@ impl Read {
         match &self.asset {
             Asset::Frame(key) if key == &s.frame_key => {}
             Asset::Poster(true) => {}
-            Asset::VisualSeq(seq) if s.visual.card_asset(*seq).is_some() => {}
-            Asset::ArtworkSeq(seq) if s.visual.artwork_asset(*seq).is_some() => {}
+            Asset::VisualSeq(seq) if s.visual.visual_asset(*seq).is_some() => {}
             _ => return Err(STALE.into()),
         }
         s.item.as_ref().ok_or_else(|| STALE.into())
@@ -499,14 +511,14 @@ impl ScreenHub {
         req: &Read,
     ) -> Result<Option<Bytes>, String> {
         let version = state.version();
-        let (item, source, card) = self.observe(&req.address, |s| {
+        let (item, source, image) = self.observe(&req.address, |s| {
             let item = req.current(s)?.clone();
-            let card = if let Asset::VisualSeq(seq) = &req.asset {
-                Some((s.visual.check(), s.visual.card_asset(*seq).ok_or(STALE)?))
+            let image = if let Asset::VisualSeq(seq) = &req.asset {
+                Some((s.visual.check(), s.visual.visual_asset(*seq).ok_or(STALE)?))
             } else {
                 None
             };
-            Ok((item, s.output.source_revision, card))
+            Ok((item, s.output.source_revision, image))
         })?;
         drop(Controller::authorise_presentation(
             state,
@@ -527,20 +539,9 @@ impl ScreenHub {
                 let data = picture.video_poster.as_ref().unwrap_or(&picture.thumbnail);
                 BASE64_STANDARD.decode(data).map_err(|_| STALE)?.into()
             }
-            Asset::VisualSeq(_) => {
-                let (check, projected) = card.as_ref().ok_or(STALE)?;
-                if !check.valid(state, &item) {
-                    return Err(STALE.into());
-                }
-                let data = projected["data"].as_str().ok_or(STALE)?;
-                BASE64_STANDARD.decode(data).map_err(|_| STALE)?.into()
-            }
-            Asset::ArtworkSeq(seq) => {
-                let (check, bytes) = self.observe(&req.address, |s| {
-                    req.current(s)?;
-                    Ok((s.visual.check(), s.visual.artwork_asset(*seq).ok_or(STALE)?))
-                })?;
-                if !check.artwork_valid(state, &item) {
+            Asset::VisualSeq(seq) => {
+                let (check, bytes) = image.ok_or(STALE)?;
+                if !check.valid(state, &item, *seq) {
                     return Err(STALE.into());
                 }
                 bytes
@@ -568,8 +569,15 @@ pub(in crate::table) async fn read_asset<R: tauri::Runtime>(
 ) -> Result<Bytes, String> {
     // Independent capacity: monitor downloads cannot occupy receiver permits.
     static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let req = serde_json::from_value(input).map_err(|_| STALE)?;
-    let permit = tokio::time::timeout(WATCH_WAIT, READS.acquire())
+    static IMAGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let req: Read = serde_json::from_value(input).map_err(|_| STALE)?;
+    crate::table::require_playback(req.address.playback_revision)?;
+    let slots = if matches!(req.asset, Asset::VisualSeq(_)) {
+        &IMAGES
+    } else {
+        &READS
+    };
+    let permit = tokio::time::timeout(WATCH_WAIT, slots.acquire())
         .await
         .map_err(|_| STALE)?
         .map_err(|_| STALE)?;

@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import type { Scene } from "@/features/scenes/model";
+import { cameraOnly, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type { ScreenStatus } from "@/lib/types";
 import {
@@ -60,7 +60,10 @@ function sameShow(a: ScreenStatus, b: ScreenStatus) {
     sameDisplays(a, b) &&
     screenAudience(a).targets.every((s) =>
       screenAudience(b).targets.some(
-        (t) => s.target === t.target && s.presentationId === t.presentationId,
+        (t) =>
+          !!s.presentationId &&
+          s.target === t.target &&
+          s.presentationId === t.presentationId,
       ),
     )
   );
@@ -85,8 +88,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
           entry.expires = performance.now() + markLifetime;
         return reply;
       } catch (err) {
-        if (entry?.seen.markOwnership && entry.link?.proof === sample.proof)
-          fail(entry, err);
+        if (entry?.link?.proof === sample.proof) fail(entry, err);
         throw err;
       }
     },
@@ -118,10 +120,8 @@ export function createLiveTools({ state, send }: ScreenSession) {
     if (!entry || (source && source !== entry.source)) return;
     current = undefined;
     clearInterval(interval);
-    if (entry.seen.markOwnership) {
-      pointer.cancel();
-      if (entry.link) release(entry.link);
-    } else pointer.bind(null);
+    pointer.cancel();
+    if (entry.link) release(entry.link);
     toolFeedback.setState(undefined, true);
     state.setState({ activeTool: undefined });
   }
@@ -131,16 +131,15 @@ export function createLiveTools({ state, send }: ScreenSession) {
   function timerForUpdate(before: Scene, after: Scene, destination?: number) {
     const entry = current;
     if (
-      !entry?.seen.markOwnership ||
+      !entry ||
       entry.tool.kind !== "timer" ||
       !entry.link ||
       Math.min(entry.tool.until, entry.expires) <= performance.now() ||
       !followsRedraw(entry, destination) ||
-      !before.items.some((item) => item.kind === "map") ||
-      !sameMaps(before, after)
+      !cameraOnly(before, after)
     )
       return;
-    const { target = 1, proof } = entry.link;
+    const { target, proof } = entry.link;
     return {
       request: { target, proof },
       receive(reply: ScreenStatus, proof: string) {
@@ -180,7 +179,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
     const entry = current;
     if (!entry) return;
     const now = performance.now();
-    if (entry.seen.markOwnership && entry.expires <= now) {
+    if (entry.expires <= now) {
       // A broken transport must not block the next deliberate activation.
       acquiring = releasing = undefined;
       stopTool();
@@ -199,12 +198,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
       if (activeTool && seconds !== activeTool.seconds)
         state.setState({ activeTool: { ...activeTool, seconds } });
       if (entry.link) pointer.move([0.5, 0], { kind: "timer", seconds });
-    } else if (
-      entry.link &&
-      entry.seen.markOwnership &&
-      !entry.renewing &&
-      entry.expires - now < 1600
-    ) {
+    } else if (entry.link && !entry.renewing && entry.expires - now < 1600) {
       // A renewal keeps the user's tool available without replaying the
       // last ping or leaving a stroke on the screen beyond its deadline.
       entry.renewing = true;
@@ -244,7 +238,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
         tool: entry.tool.kind,
       });
       if (!reply.toolProof)
-        throw new Error("Update the table host to use live tools.");
+        throw new Error("Could not start the live tool. Select it again.");
       const link = { epoch, revision, target, proof: reply.toolProof };
       if (
         current !== entry ||
@@ -257,7 +251,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
         return;
       }
       entry.link = link;
-      pointer.bind(link, true, state.getState().toolColor, true);
+      pointer.bind(link, true, state.getState().toolColor);
       state.setState({
         activeTool: { tool: entry.tool, source: entry.source, ready: true },
       });
@@ -280,7 +274,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
   function selectTool(tool?: LiveTool, monitorTarget?: number) {
     const source = monitorTarget === undefined ? "edit" : "monitor";
     if (!tool) return stopTool(source);
-    const { status, liveEdit, uncertain, toolColor } = state.getState();
+    const { status, liveEdit, uncertain } = state.getState();
     if (!status || uncertain) return;
     if (source === "edit" && (!liveEdit || liveEdit.destination !== undefined))
       return;
@@ -289,12 +283,11 @@ export function createLiveTools({ state, send }: ScreenSession) {
       !seen ||
       seen.display !== "showing" ||
       liveRestriction(seen) ||
-      (seen.markOwnership &&
-        seen.target === 0 &&
+      screenAudience(seen).targets.some((s) => !s.presentationId) ||
+      (seen.target === 0 &&
         new Set(screenAudience(seen).targets.map((s) => s.presentationId))
           .size !== 1) ||
-      (tool.kind !== "pointer" && !seen.tableMarks) ||
-      (source === "monitor" && !seen.markOwnership)
+      (tool.kind !== "pointer" && !seen.tableMarks)
     )
       return;
     stopTool();
@@ -307,22 +300,11 @@ export function createLiveTools({ state, send }: ScreenSession) {
     };
     current = entry;
     state.setState({
-      activeTool: { source, tool, ready: !seen.markOwnership },
+      activeTool: { source, tool, ready: false },
       toolError: undefined,
     });
-    if (seen.markOwnership) {
-      interval = setInterval(tick, 500);
-      requestGrant(entry);
-    } else if (liveEdit) {
-      // An older host understands only the editor's live picture proof.
-      const { epoch, revision, target } = seen;
-      entry.link = { epoch, revision, target, proof: liveEdit.proof };
-      pointer.bind(entry.link, true, toolColor);
-      if (tool.kind === "timer") {
-        interval = setInterval(tick, 500);
-        tick();
-      }
-    }
+    interval = setInterval(tick, 500);
+    requestGrant(entry);
   }
 
   state.subscribe(({ status, uncertain, liveEdit, toolColor }, previous) => {
@@ -341,7 +323,6 @@ export function createLiveTools({ state, send }: ScreenSession) {
       !seen ||
       uncertain ||
       seen.display !== "showing" ||
-      (entry.seen.markOwnership && !seen.markOwnership) ||
       liveRestriction(seen) ||
       (editing && (!liveEdit || liveEdit.origin !== entry.origin)) ||
       !sameShow(entry.seen, seen) ||
@@ -360,49 +341,36 @@ export function createLiveTools({ state, send }: ScreenSession) {
         (entry.tool.kind !== "pointer" && entry.tool.kind !== "timer")
       )
         return stopTool();
-      if (seen.markOwnership) {
-        if (
-          entry.expires <= performance.now() ||
-          (!entry.link && !entry.resume)
-        )
+      if (entry.expires <= performance.now() || (!entry.link && !entry.resume))
+        return stopTool();
+      if (entry.rotated) {
+        const link = entry.rotated;
+        if (link.epoch !== seen.epoch || link.revision !== seen.revision)
           return stopTool();
-        if (entry.rotated) {
-          const link = entry.rotated;
-          if (link.epoch !== seen.epoch || link.revision !== seen.revision)
-            return stopTool();
-          entry.rotated = undefined;
-          entry.seen = seen;
-          entry.link = link;
-          pointer.cancel();
-          pointer.bind(link, true, toolColor, true);
-          tick();
-          return;
-        }
-        // The host retired the old grant with this picture. A second paint
-        // can arrive before the first renewal. Keep only the latest approved
-        // revision, the original expiry and the last stationary cursor.
-        const resume = entry.resume ?? {
-          point: toolFeedback.getState()?.point,
-        };
-        current = { ...entry, seen, link: undefined, renewing: false, resume };
+        entry.rotated = undefined;
+        entry.seen = seen;
+        entry.link = link;
         pointer.cancel();
-        toolFeedback.setState(undefined, true);
-        state.setState(({ activeTool }) => ({
-          activeTool: activeTool && { ...activeTool, ready: false },
-        }));
-        requestGrant(current);
+        pointer.bind(link, true, toolColor);
+        tick();
         return;
       }
-      entry.seen = seen;
-      entry.link = {
-        epoch: seen.epoch,
-        target: seen.target,
-        revision: seen.revision,
-        proof: liveEdit.proof,
+      // The host retired the old grant with this picture. A second paint
+      // can arrive before the first renewal. Keep only the latest approved
+      // revision, the original expiry and the last stationary cursor.
+      const resume = entry.resume ?? {
+        point: toolFeedback.getState()?.point,
       };
+      current = { ...entry, seen, link: undefined, renewing: false, resume };
+      pointer.cancel();
+      toolFeedback.setState(undefined, true);
+      state.setState(({ activeTool }) => ({
+        activeTool: activeTool && { ...activeTool, ready: false },
+      }));
+      requestGrant(current);
+      return;
     }
-    if (entry.link)
-      pointer.bind(entry.link, true, toolColor, !!seen.markOwnership);
+    if (entry.link) pointer.bind(entry.link, true, toolColor);
   });
 
   return {

@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+
+export async function checkSceneValidation({ open, button, canvas, page }) {
+  const text = page.getByLabel("Visible text");
+  const sent = () =>
+    page.evaluate(() =>
+      window.actions
+        .filter((c) => c.action === "updateLive")
+        .map((c) => c.scene.items[0].text),
+    );
+  await open(1400);
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  // A slow valid result cannot publish over a newer invalid input.
+  await page.evaluate(() => {
+    const project = window.project;
+    window.busyChecks = 0;
+    window.project = async (input) => {
+      if (
+        input.action === "checkScene" &&
+        input.scene.items[0]?.text === "1/2" &&
+        window.busyChecks++ < 4
+      )
+        throw Error(
+          "The host is rendering two pictures. Try again in a moment.",
+        );
+      if (
+        input.action === "checkScene" &&
+        input.scene.items[0]?.text === "Held"
+      )
+        await new Promise((resolve) => {
+          window.finishCaptionCheck = resolve;
+        });
+      return project(input);
+    };
+  });
+  await text.fill("Held");
+  await page.waitForFunction(() => !!window.finishCaptionCheck);
+  await page.getByText("Not sent · Checking layers…").waitFor();
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), "Held");
+  await text.fill("1/");
+  await page.getByText(/Not sent · Use plain text/).waitFor();
+  await page.evaluate(() => window.finishCaptionCheck());
+  assert.deepEqual(await sent(), []);
+  await button("Stop live").focus();
+  assert.equal(await text.inputValue(), "1/");
+  assert.ok(await button("Save scene").isDisabled());
+  await text.fill("1/2");
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (c) => c.action === "updateLive" && c.scene.items[0].text === "1/2",
+    ),
+  );
+  assert.equal(await page.evaluate(() => window.busyChecks), 5);
+  await text.fill("https://example.org");
+  await page.getByText(/Not sent · Use plain text/).waitFor();
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), "1/2");
+  assert.deepEqual(await sent(), ["1/2"]);
+  await button("Stop live").click();
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.items[0].text === "1/2",
+  );
+  await page.evaluate(() => window.offline(true));
+  await page
+    .getByText(/Host offline/)
+    .first()
+    .waitFor();
+  assert.equal(await page.evaluate(() => window.leaveScenes()), true);
+  await open(1400);
+  const directions = "North\nEast\nSouth\nWest";
+  await text.fill(directions);
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), directions);
+  await text.fill("");
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), directions);
+  await page.getByText("Frame style", { exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector(
+        'select[aria-label="Text alignment"] option:checked',
+      )?.textContent === "Auto · Left",
+  );
+  await page.getByLabel("Border", { exact: true }).selectOption("gold");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  await button("Reset style").click();
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
+  // Hidden frames have no fitted text measurement. A border or placement
+  // must never silently turn Auto · Left into a fixed centre alignment.
+  const layers = page.getByRole("group", { name: "Scene layers" });
+  await button(/^Hide North/, layers).click();
+  await page
+    .getByText(/Choose a text alignment to style this hidden frame/)
+    .waitFor();
+  assert.ok(await page.getByLabel("Border", { exact: true }).isDisabled());
+  assert.ok(await page.getByLabel("Text placement").isDisabled());
+  await button(/^Reveal North/, layers).click();
+  await page.getByLabel("Border", { exact: true }).selectOption("white");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.items[0].style?.border === "white",
+  );
+  await button(/^Last ferry/).click();
+  await button(/^Hill road/).click();
+  assert.equal(await text.inputValue(), directions);
+  const style = page.getByLabel("Text alignment");
+  if (!(await style.isVisible()))
+    await page.getByText("Frame style", { exact: true }).click();
+  assert.equal(await style.inputValue(), "left");
+  await text.fill("Short");
+  assert.equal(await style.inputValue(), "left");
+  // Position changes keep the fitted size. They should reach the host
+  // during the drag even when no new layer check can finish.
+  await open(1400, "drag");
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  await text.fill("The later ferry");
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (cmd) =>
+        cmd.action === "updateLive" &&
+        cmd.scene.items[0].text === "The later ferry",
+    ),
+  );
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = (input) =>
+      input.action === "checkScene" ? new Promise(() => {}) : project(input);
+  });
+  const tile = await button("The later ferry", canvas).boundingBox();
+  await page.mouse.move(tile.x + 18, tile.y + 18);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(tile.x + 98, tile.y + 45, { steps: 12 });
+    await page.waitForFunction(() =>
+      window.actions.some(
+        (cmd) =>
+          cmd.action === "updateLive" && cmd.scene.items[0].rect[0] > 0.11,
+      ),
+    );
+  } finally {
+    await page.mouse.up();
+  }
+  // A mixed group can show a paged clue even when a TV lacks image output.
+  await open(1400);
+  await page.evaluate(() => window.setScreenSizes([[1280, 720], null]));
+  await button(/^All screens/).click();
+  await page.getByText(/Choose More ways to preview/).waitFor();
+  const pages = page.getByRole("menuitem", { name: "Preview as pages" });
+  const clue = "A".repeat(1999) + "🌊";
+  await text.fill(clue + "B");
+  await button("More ways to preview").click();
+  await pages.waitFor();
+  assert.ok(await pages.isDisabled());
+  await page
+    .getByText(/Use 1–2,000 characters/)
+    .first()
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await text.fill(clue);
+  await page.evaluate((text) => {
+    window.previewFrame = {
+      title: "Clue",
+      text,
+      wholeBody: false,
+      proof: "approved",
+    };
+  }, clue);
+  await button("More ways to preview").click();
+  await pages.click();
+  await page.getByRole("article", { name: "Public text" }).waitFor();
+  const preview = await page.evaluate(() =>
+    window.actions.find((c) => c.action === "preview"),
+  );
+  assert.equal(preview.target, 0);
+  assert.equal(preview.message, clue);
+  assert.equal(preview.scene, undefined);
+  assert.equal(preview.id, undefined);
+  assert.equal(
+    await page.evaluate(() => window.actions.some((c) => c.action === "show")),
+    false,
+  );
+  await button("Show on all screens").click();
+  await page.waitForFunction(() =>
+    window.actions.some((c) => c.action === "show"),
+  );
+  const show = await page.evaluate(() =>
+    window.actions.find((c) => c.action === "show"),
+  );
+  assert.equal(show.target, 0);
+  assert.equal(show.proof, "approved");
+  assert.equal(show.message, clue);
+  assert.equal(show.scene, undefined);
+  await open(1400, "oldChecks");
+  await page
+    .getByText(/Update the host and reopen Scenes/)
+    .first()
+    .waitFor();
+  assert.ok(await button("Preview for Screen 1").isDisabled());
+  await button("Edit live").click();
+  await page.getByText(/current display is unchanged/).waitFor();
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((c) => c.action === "editLive"),
+    ),
+    false,
+  );
+  assert.deepEqual(await sent(), []);
+  await open(1400, "items&camera");
+  await button("New scene").click();
+  const modal = page.getByRole("dialog");
+  await modal.getByPlaceholder("The Lantern Inn").fill("Two boards");
+  await button("Encounter", modal).click();
+  await modal.locator("select").first().selectOption("encounter");
+  await button(/Portrait ·/, modal).click();
+  await modal.getByText("Battle map · Ready for preview").waitFor();
+  await modal.getByText("Turn order · Ready for preview").waitFor();
+  await button("Prepare scene", modal).click();
+  await modal.waitFor({ state: "hidden" });
+  await button(/Battle map.*harbour|harbour.*Battle map/i, canvas).waitFor();
+  await button(/Turn order.*harbour|harbour.*Turn order/i, canvas).waitFor();
+  await button("Undo").click();
+  await button("Add the first item", canvas).waitFor();
+  await button("Redo").click();
+  await button(/Turn order.*harbour|harbour.*Turn order/i, canvas).waitFor();
+  console.log(
+    "Rejected captions remain local, corrected edits resume, and two encounter boards undo together",
+  );
+}

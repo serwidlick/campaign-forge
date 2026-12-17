@@ -35,7 +35,7 @@ fn movie_scene(table: &Table) -> Value {
     assert!(result.success());
     let file = clips::import(&state, &campaign, &source, None, |_| Ok(())).unwrap();
     let id = file["id"].as_str().unwrap();
-    let library = scenes::command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let library = scenes::command(&state, json!({"action":"list"})).unwrap();
     let rev = library["clips"][0]["revision"].as_str().unwrap();
     let cut = clips::prepare(&state, &campaign, id, rev, 1000, 25000, Some(0)).unwrap();
     let cut_id = cut["id"].as_str().unwrap();
@@ -63,19 +63,15 @@ fn movie_scene(table: &Table) -> Value {
         )
         .unwrap();
     let scene = json!({
-        "name":"Bay","version":3,"canvas":[16,9],"order":1,"notes":"GM notes",
-        "items":[{"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":map.meta.id,
+        "name":"Bay","version":13,"canvas":[16,9],"order":1,"notes":"GM notes",
+        "items":[{"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":map.meta.id,"annotations":scenes::MapAnnotations::default(),
             "rect":[0,0,1,1],"fit":"contain","view":{"zoom":2,"center":[0.25,0.5]}}],
-        "tracks":[{"id":Uuid::new_v4().to_string(),"clipId":id,"cutId":cut_id,"name":"GM cue","kind":"video",
+        "tracks":[{"id":Uuid::new_v4().to_string(),"clipId":id,"cutId":cut_id,"name":"GM cue","kind":"video","lowerDuringCues":false,
             "level":0.2,"pan":0.0,"muted":false,"manual":false,"loop":false,"fadeInMs":0,"fadeOutMs":0,"delayMs":0,
             "video":{"rect":[0,0,0.4,0.4],"fit":"contain","hidden":false,"locked":false,"rate":1,
                 "posterMs":0,"end":"hold","audio":true}}]
     });
-    scenes::command(
-        &state,
-        json!({"action":"save","sceneVersion":3,"scene":scene}),
-    )
-    .unwrap()
+    scenes::command(&state, json!({"action":"save","scene":scene})).unwrap()
 }
 
 #[tokio::test]
@@ -104,11 +100,8 @@ async fn browser_media_walkthrough() {
         .unwrap();
     let seat = table.seat("Fixture GM").await;
     table.pair(&seat.token, "Fixture GM", true);
-    let library = scenes::command(
-        &table.app.state::<AppState>(),
-        json!({"action":"list","sceneVersion":3}),
-    )
-    .unwrap();
+    let library =
+        scenes::command(&table.app.state::<AppState>(), json!({"action":"list"})).unwrap();
     let fixture = json!({
         "builtInSounds":library["builtInSounds"],
         "scene":scene,"origin":table.origin,"token":seat.token,"code":table.served.code,

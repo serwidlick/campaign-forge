@@ -1,3 +1,4 @@
+mod checks;
 mod visuals;
 use std::fs;
 
@@ -38,7 +39,7 @@ fn item(kind: &str, id: &str) -> SceneItem {
         locked: false,
         frame_locked: false,
         style: None,
-        annotations: MapAnnotations::All(false),
+        annotations: MapAnnotations::all(false),
     }
 }
 
@@ -49,11 +50,11 @@ fn layout(items: Vec<SceneItem>) -> Scene {
         still: false,
         tracks: vec![],
         visual_cues: vec![],
-        audio_mode: None,
+        visual_cue_groups: vec![],
         audio_groups: vec![],
         master: None,
         crossfade_ms: None,
-        version: 1,
+        version: scenes::LATEST_SCENE_VERSION,
         order: 1.,
         canvas: [16, 9],
         items,
@@ -86,7 +87,7 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     let video = |id: &str, cut: &str, x: f64, hidden| {
         serde_json::from_value::<scenes::Track>(json!({
             "id": Uuid::new_v4().to_string(), "clipId": id, "cutId": cut,
-            "name":"Film", "kind":"video", "level":1, "pan":0, "muted":false, "manual":false,
+            "name":"Film", "kind":"video", "lowerDuringCues":false, "level":1, "pan":0, "muted":false, "manual":false,
             "loop":false, "fadeInMs":0, "fadeOutMs":0, "delayMs":0,
             "video":{"rect":[x,0,0.75,1],"fit":"cover","hidden":hidden,"locked":false,
                 "rate":1,"posterMs":0,"end":"hold","audio":false}
@@ -94,7 +95,6 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
         .unwrap()
     };
     let mut scene = layout(vec![]);
-    scene.version = 3;
     scene.tracks = vec![
         video(
             &Uuid::new_v4().to_string(),
@@ -211,12 +211,20 @@ fn a_live_swap_checks_the_source_it_removes_and_the_source_it_adds() {
 }
 
 #[test]
-fn removing_or_clearing_live_layers_replaces_the_previous_picture_with_matte() {
+fn only_removing_or_hiding_the_last_live_layer_replaces_the_picture_with_matte() {
     let (_dir, state) = campaign();
     let mut hidden = item("map", "secret");
     hidden.hidden = true;
     let mut caption = item("text", "");
     caption.text = Some("  \n ".into());
+    let blank = layout(vec![caption.clone()]);
+    assert!(render(&state, &blank).is_err());
+    assert!(matches!(
+        render_at(&state, &blank, false, TurnOrder::RequireNames),
+        Err(RenderError::Rejected(_))
+    ));
+    assert!(fingerprint(&state, &blank).is_err());
+    caption.hidden = true;
     for items in [vec![], vec![hidden], vec![caption]] {
         let mut scene = layout(items);
         scene.canvas = [1, 8];
@@ -459,7 +467,7 @@ fn scene_pins_use_only_bundled_glyphs_and_public_map_links() {
         ]}),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let editor = layer(&state, &scene.items[0]).unwrap();
     let pins = &editor["annotations"]["pins"];
     assert_eq!(pins.as_array().unwrap().len(), 4);
@@ -514,7 +522,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
     let off = fingerprint(&state, &scene).unwrap();
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let editor = layer(&state, &scene.items[0]).unwrap();
     let overlay = &editor["annotations"];
     assert_eq!(
@@ -541,7 +549,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
         layer(&state, &scene.items[0]).unwrap()["annotations"]["pins"],
         json!([])
     );
-    scene.items[0].annotations = MapAnnotations::All(false);
+    scene.items[0].annotations = MapAnnotations::all(false);
     assert_eq!(fingerprint(&state, &scene).unwrap(), off);
 }
 
@@ -562,7 +570,7 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
         (
             "encounter",
             json!({"shared":true,"status":"running","turn":0,"combatants":[
-                {"screenName":"Scout"},{"screenName":"Guard"}
+                {"showOnScreen":true,"screenName":"Scout"},{"showOnScreen":true,"screenName":"Guard"}
             ]}),
             "/turn",
             json!(1),
@@ -578,18 +586,17 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
             }),
         );
         let mut pins = layout(vec![item("map", &map.meta.id)]);
-        pins.items[0].annotations = MapAnnotations::All(true);
+        pins.items[0].annotations = MapAnnotations::all(true);
         let encounter = page(
             &state,
             "encounter",
             json!({
                 "shared":true,"combatants":[
-                    {"screenName":"Scout","element":target.meta.id},{"screenName":"Guard"}
+                    {"showOnScreen":true,"screenName":"Scout","element":target.meta.id},{"showOnScreen":true,"screenName":"Guard"}
                 ]
             }),
         );
-        let mut turns = layout(vec![item("initiative", &encounter.meta.id)]);
-        turns.version = 2;
+        let turns = layout(vec![item("initiative", &encounter.meta.id)]);
         let note = page(&state, "note", json!({"shared":true}));
         let note = state
             .save_element(SaveElementInput {
@@ -639,8 +646,8 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
         assert!(check_render(&state, &turns, &turn_proof, None).is_err());
         assert_eq!(overlay(), json!([]));
         assert_eq!(
-            layer(&state, &turns.items[0]).unwrap()["text"],
-            "Turn order\n\nGuard"
+            layer(&state, &turns.items[0]).unwrap()["board"]["names"],
+            json!(["Guard"])
         );
     }
 }
@@ -660,7 +667,7 @@ fn repeated_map_layers_share_checked_pixels_only_within_one_resolution() {
     let sources = Sources::read(&state, None, &HashSet::from([id])).unwrap();
     let layer = |annotations, reads: &mut FrameReads| {
         let mut layer = item("map", id);
-        layer.annotations = MapAnnotations::All(annotations);
+        layer.annotations = MapAnnotations::all(annotations);
         sources
             .picture(&state, &layer, &mut Sha256::new(), reads)
             .unwrap()
@@ -707,7 +714,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         let pins = flags & 1 != 0;
         let routes = flags & 2 != 0;
         let territories = flags & 4 != 0;
-        scene.items[0].annotations = MapAnnotations::Selected {
+        scene.items[0].annotations = MapAnnotations {
             pins,
             routes,
             territories,
@@ -734,7 +741,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         proof = next;
     }
     // The disabled pin's linked page no longer contributes to this proof.
-    scene.items[0].annotations = MapAnnotations::Selected {
+    scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
@@ -773,7 +780,7 @@ fn pin_shape_tracks_the_public_link_kind_even_without_a_caption() {
         }),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let pins = || layer(&state, &scene.items[0]).unwrap()["annotations"]["pins"].clone();
     let proof = fingerprint(&state, &scene).unwrap();
     assert_eq!(
@@ -818,7 +825,7 @@ fn scene_paths_crossing_the_map_border_keep_their_visible_sections() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert_eq!(editor["annotations"]["routes"].as_array().unwrap().len(), 1);
     assert_eq!(editor["navigation"]["route:0"]["label"], "Coast road");
@@ -901,7 +908,7 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
     );
     let mut frame = item("map", &map.meta.id);
     assert!(layer(&state, &frame).unwrap().get("navigation").is_none());
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert_eq!(
         editor["navigation"],
@@ -957,7 +964,7 @@ fn a_malformed_public_page_id_is_never_a_navigation_target() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert!(editor.get("navigation").is_none());
     assert!(!editor.to_string().contains("assets/secret"));
@@ -989,7 +996,7 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
         }),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let overlay = || layer(&state, &scene.items[0]).unwrap()["annotations"].clone();
     let projected = overlay();
     assert_eq!(projected["pins"][0]["label"], "Inn");
@@ -1107,7 +1114,7 @@ fn map_captions_reject_unsafe_text_and_never_expose_restricted_links() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let overlay = &layer(&state, &frame).unwrap()["annotations"];
     assert_eq!(overlay["pins"].as_array().unwrap().len(), 1);
     assert_eq!(overlay["territories"].as_array().unwrap().len(), 2);
@@ -1128,7 +1135,7 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
         json!({"shared":true,"image":path,"pins":many}),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let projected = layer(&state, &scene.items[0]).unwrap();
     assert!(projected["annotationError"].is_string());
     assert!(projected["annotations"].is_null());
@@ -1136,13 +1143,13 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
     assert!(fingerprint(&state, &scene).is_err());
     let mut tile = tiny_skia::Pixmap::new(200, 100).unwrap();
     assert!(resolve(&state, &scene, Some(&mut tile)).is_err());
-    scene.items[0].annotations = MapAnnotations::Selected {
+    scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
     };
     assert!(resolve(&state, &scene, Some(&mut tile)).is_ok());
-    scene.items[0].annotations = MapAnnotations::All(false);
+    scene.items[0].annotations = MapAnnotations::all(false);
     let (proof, _, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
 }
@@ -1420,7 +1427,7 @@ fn motion_uses_tile_local_map_offsets_and_absolute_pixel_bounds() {
         Some(json!({"from":[100,100,200,100],"to":[100,100,200,100],"pan":[-50.,50.,1.]}))
     );
     assert!(movement(&draw(&resized), &panned).is_none());
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let annotated = draw(&frame);
     assert!(movement(&original, &annotated).is_none());
     frame.view = None;
@@ -1439,7 +1446,7 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
             json!({"image":path,"shared":true,"pins":pins}),
         );
         let mut frame = item("map", &map.meta.id);
-        frame.annotations = MapAnnotations::All(true);
+        frame.annotations = MapAnnotations::all(true);
         frame.transparent = true;
         let mut hidden = item("text", "");
         hidden.text = Some("Inn".into());
@@ -1488,7 +1495,7 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
         ]}),
     );
     let mut map_item = item("map", &map.meta.id);
-    map_item.annotations = MapAnnotations::All(true);
+    map_item.annotations = MapAnnotations::all(true);
     let mut caption = item("text", "");
     caption.text = Some("At the inn".into());
     caption.rect = [0.25, 0.8, 0.5, 0.2];
@@ -1558,9 +1565,10 @@ fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
         {"name":"Bad alias","showOnScreen":true,"screenName":false}
     ]))
     .unwrap();
+    assert_eq!(order["board"]["current"], 0);
     assert_eq!(
-        order["text"],
-        "Turn order\n\nNow · Tavi\nMasked rider\nOne-off\nGuide"
+        order["board"]["names"],
+        json!(["Tavi", "Masked rider", "One-off"])
     );
 
     assert!(
@@ -1592,28 +1600,28 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
     let (_dir, state) = campaign();
     let hidden = page(&state, "character", json!({}));
     let mut extra = json!({"shared":true,"status":"running","turn":1,"combatants":[
-        {"screenName":"Secret","element":hidden.meta.id},
-        {"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
-        {"screenName":"Fisher","element":null},
-        {"screenName":"Hidden","hidden":true},
-        {"screenName":"Limited","audience":["abc"]},
+        {"showOnScreen":true,"screenName":"Secret","element":hidden.meta.id},
+        {"showOnScreen":true,"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
+        {"showOnScreen":true,"screenName":"Fisher","element":null},
+        {"showOnScreen":true,"screenName":"Hidden","hidden":true},
+        {"showOnScreen":true,"screenName":"Limited","audience":["abc"]},
         {"name":"Unapproved"}
     ]});
     let encounter = page(&state, "encounter", extra.clone());
     let board = item("initiative", &encounter.meta.id);
     let result = layer(&state, &board).unwrap();
-    assert_eq!(result["text"], "Turn order\n\nNow · Mira\nFisher");
-    assert_eq!(result["wholeBody"], false);
+    assert!(result.get("text").is_none());
     assert_eq!(result["board"]["current"], 0);
     assert_eq!(result["board"]["names"], json!(["Mira", "Fisher"]));
     assert!(result["board"]["cellWidth"].as_f64().unwrap() > 0.);
     assert_eq!(result["board"].as_object().unwrap().len(), 3);
-    assert_eq!(result.as_object().unwrap().len(), 3);
+    assert_eq!(result.as_object().unwrap().len(), 1);
     let mut scene = layout(vec![board]);
+    scene.version = 1;
     assert!(render(&state, &scene).is_err());
-    scene.version = 2;
+    scene.version = scenes::LATEST_SCENE_VERSION;
     let original = render(&state, &scene).unwrap();
-    extra["combatants"][1]["screenName"] = json!("");
+    extra["combatants"][1]["showOnScreen"] = json!(false);
     state
         .save_element(SaveElementInput {
             id: encounter.meta.id,
@@ -1626,7 +1634,7 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
         .unwrap();
     assert!(check_render(&state, &scene, &original.fingerprint, None).is_err());
     let updated = layer(&state, &scene.items[0]).unwrap();
-    assert_eq!(updated["text"], "Turn order\n\nFisher");
+    assert_eq!(updated["board"]["names"], json!(["Fisher"]));
     assert_eq!(updated["board"]["current"], Value::Null);
 }
 
@@ -1638,7 +1646,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
         "encounter",
         json!({
             "shared":true,"status":"running","turn":2,"combatants":[
-                {"screenName":"Now · Scout"}, {"name":"Hidden"}, {"screenName":"Scout"}
+                {"showOnScreen":true,"screenName":"Now · Scout"}, {"name":"Hidden"}, {"showOnScreen":true,"screenName":"Scout"}
             ]
         }),
     );
@@ -1647,7 +1655,6 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     assert_eq!(data["board"]["names"], json!(["Now · Scout", "Scout"]));
     assert_eq!(data["board"]["current"], 1);
     let mut scene = layout(vec![board]);
-    scene.version = 2;
     let mut tile = tiny_skia::Pixmap::new(480, 720).unwrap();
     resolve(&state, &scene, Some(&mut tile)).unwrap();
     let gold = |y| tile.pixel(48, y).unwrap().red() > 240;
@@ -1659,7 +1666,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
         &state,
         "encounter",
         json!({
-            "shared":true,"combatants":vec![json!({"screenName":"W".repeat(64)});24]
+            "shared":true,"combatants":vec![json!({"showOnScreen":true,"screenName":"W".repeat(64)});24]
         }),
     );
     scene.items[0].source_id = Some(crowded.meta.id);
@@ -1731,7 +1738,6 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
         placement: "bottom".into(),
     });
     let mut scene = layout(vec![caption]);
-    scene.version = 2;
     let mut canvas = tiny_skia::Pixmap::new(800, 450).unwrap();
     let (old, _, geometry) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
     assert_eq!(canvas.pixel(1, 1).unwrap().red(), 232);
@@ -1747,4 +1753,118 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     assert_ne!(new, old);
     assert!(print(&canvas) / 800 < 150 && print(&canvas) % 800 < 200);
     assert!(movement(&geometry, &moved).is_none());
+}
+
+#[test]
+fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":true,"image":path,"width":100,"height":50,"grid":{"size":25}}),
+    );
+    let secret = page(&state, "creature", json!({}));
+    let fight = |moved: [i64; 2]| {
+        json!({
+            "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},
+            "combatants":[
+                {"id":"a","name":"Ayla","showOnScreen":true,"initiative":15,"pos":[0,0]},
+                {"id":"b","name":"Bram","initiative":9,"pos":moved},
+                {"id":"h","name":"Lurker","hidden":true,"pos":[1,1]},
+                {"id":"p","name":"Spy","element":secret.meta.id,"pos":[2,0]},
+                {"id":"o","name":"Off the map","pos":[9,9]}
+            ]
+        })
+    };
+    let encounter = page(&state, "encounter", fight([3, 1]));
+    let board = item("battle", &encounter.meta.id);
+    let scene = layout(vec![board.clone()]);
+
+    let rendered = render(&state, &scene).unwrap();
+    let picture = image::load_from_memory(&rendered.png).unwrap().to_rgba8();
+    let (w, h) = (picture.width() as f64, picture.height() as f64);
+    let scale = (w / 100.).min(h / 50.);
+    let (left, top) = ((w - 100. * scale) / 2., (h - 50. * scale) / 2.);
+    let at = |col: f64, row: f64| {
+        let pixel = picture.get_pixel(
+            (left + (col + 0.5) * 25. * scale) as u32,
+            (top + (row + 0.5) * 25. * scale) as u32,
+        );
+        [pixel[0], pixel[1], pixel[2]]
+    };
+    let (red, blue, ink) = ([255, 0, 0], [0, 0, 255], [14, 15, 19]);
+    assert_eq!(at(3., 1.), ink, "a public combatant has a token");
+    assert_eq!(at(1., 1.), red, "a hidden combatant has none");
+    assert_eq!(at(2., 0.), blue, "nor has one linked to a private page");
+    assert_eq!(at(1., 0.), red, "an empty square shows the map");
+    // Only the combatant ticked Show on screen gets a letter in its token.
+    assert_ne!(at(0., 0.), red);
+    let lettered = |col: f64| {
+        (-8..=8).any(|dx| {
+            (-8..=8).any(|dy| {
+                let pixel = picture.get_pixel(
+                    (left + (col + 0.5) * 25. * scale + f64::from(dx) * scale * 0.6) as u32,
+                    (top + 12.5 * scale + f64::from(dy) * scale * 0.6) as u32,
+                );
+                pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200
+            })
+        })
+    };
+    assert!(lettered(0.), "Ayla's token carries her initial");
+
+    // The editor is shown the same board, drawn by the host over the map.
+    let preview = layer(&state, &board).unwrap();
+    assert_eq!(
+        (&preview["width"], &preview["height"]),
+        (&json!(100), &json!(50))
+    );
+    assert_eq!(preview["mime"], "image/png");
+
+    // A move changes the proof, so a screen never keeps a stale board.
+    let before = fingerprint(&state, &scene).unwrap();
+    assert_eq!(before, rendered.fingerprint);
+    let saved = state
+        .save_element(SaveElementInput {
+            id: encounter.meta.id.clone(),
+            name: encounter.meta.name.clone(),
+            tags: encounter.meta.tags.clone(),
+            body: encounter.body.clone(),
+            extra: Some(serde_json::from_value(fight([1, 0])).unwrap()),
+            base_version: Some(encounter.version.clone()),
+        })
+        .unwrap();
+    assert_ne!(fingerprint(&state, &scene).unwrap(), before);
+    assert!(prior_to_source_edit(
+        &state,
+        &scene,
+        &encounter,
+        &saved.version,
+        &before
+    ));
+    let moved = image::load_from_memory(&render(&state, &scene).unwrap().png)
+        .unwrap()
+        .to_rgba8();
+    let centre = moved.get_pixel(
+        (left + 1.5 * 25. * scale) as u32,
+        (top + 0.5 * 25. * scale) as u32,
+    );
+    assert_eq!([centre[0], centre[1], centre[2]], ink);
+
+    // A screen needs the map itself to be public; a player does not.
+    let mut private = map.meta.extra.clone();
+    private.insert("shared".into(), json!(false));
+    state
+        .save_element(SaveElementInput {
+            id: map.meta.id.clone(),
+            name: map.meta.name.clone(),
+            tags: map.meta.tags.clone(),
+            body: map.body.clone(),
+            extra: Some(private),
+            base_version: Some(map.version.clone()),
+        })
+        .unwrap();
+    assert!(render(&state, &scene).is_err_and(|e| e.contains("battle map")));
+    assert!(fingerprint(&state, &scene).is_err());
 }

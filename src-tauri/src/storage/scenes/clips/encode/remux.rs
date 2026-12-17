@@ -60,17 +60,9 @@ impl Encoder<'_> {
         };
         progress(window.end)?;
         let size = media.metadata().map_err(error)?.len();
-        let index: fragments::Index = serde_json::from_slice(&bytes).map_err(error)?;
-        let Some(timing) = index.timing(&media, size)? else {
-            return Ok(None);
-        };
-        let (last, end) = timing.bounds_ms();
-        if self.range.end.abs_diff(end) > 100
-            || last >= end
-            || index
-                .preview_index(size, video, self.range.end, Some(timing))
-                .is_err()
-        {
+        let index = fragments::Index::parse(&bytes, size)?;
+        let (last, end) = index.timing()?.bounds_ms();
+        if self.range.end.abs_diff(end) > 100 || last >= end || index.preview_index(size).is_err() {
             return Ok(None);
         }
         self.stage_track(video, media, sha256, bytes).map(Some)

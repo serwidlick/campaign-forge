@@ -39,7 +39,7 @@ pub(super) enum Sample {
 // exact audience. A random activation prevents stale clears on that picture.
 #[derive(Clone)]
 struct Grant {
-    activation: Option<String>, // Older senders only have an Edit live proof.
+    activation: String,
     // During a camera paint the old timer can still be displayed, but
     // neither picture accepts input until the new binding is confirmed.
     binding: Option<String>,
@@ -149,9 +149,10 @@ impl Pointer {
             result["remainingMs"] = json!(self.expires.map_or(0, |until| {
                 until.saturating_duration_since(now).as_millis()
             }));
-            // Older receivers use the latest point above. A slower poll can
-            // recover every recent click without restarting earlier effects.
+            // Each ping is sent only in the bounded snapshot. A slow poll
+            // can recover clicks without restarting previously drawn rings.
             if matches!(mark, Mark::Ping {}) {
+                result = json!({"seq":self.seq,"mark":mark});
                 result["pings"] = Value::Array(
                     self.pings
                         .iter()
@@ -261,7 +262,7 @@ impl Displays {
         for &i in slots {
             let s = &mut self.slots[i];
             s.pointer.grant = Some(Grant {
-                activation: Some(id.clone()),
+                activation: id.clone(),
                 binding: Some(binding.clone()),
                 group_revision,
                 dimensions: s.dimensions,
@@ -336,7 +337,7 @@ impl ScreenHub {
             let mut pointer = displays.slots[i].pointer.clone();
             let grant = pointer.grant.as_mut()?;
             if grant.tool != Tool::Timer
-                || grant.activation.as_ref() != Some(&timer.proof)
+                || grant.activation != timer.proof
                 || grant.binding.as_ref() != Some(&binding)
             {
                 return None;
@@ -362,9 +363,7 @@ impl ScreenHub {
                 .pointer
                 .grant
                 .as_ref()
-                .is_some_and(|grant| {
-                    grant.binding.is_none() && grant.activation.as_ref() == Some(&timer.proof)
-                })
+                .is_some_and(|grant| grant.binding.is_none() && grant.activation == timer.proof)
         }) {
             return None;
         }
@@ -375,7 +374,7 @@ impl ScreenHub {
         for &i in slots {
             let grant = displays.slots[i].pointer.grant.as_mut()?;
             grant.binding = Some(binding.clone());
-            grant.activation = Some(proof.clone());
+            grant.activation = proof.clone();
             grant.last_sample = 0;
         }
         Some(proof)
@@ -427,9 +426,7 @@ impl ScreenHub {
                 return Err(STALE.into());
             }
             let (picture, binding) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if !cmd.editor.supports_tracks(&picture.scene)
-                || picture.live_eligibility() != live_edit::LiveEligibility::Ready
-            {
+            if picture.live_eligibility() != live_edit::LiveEligibility::Ready {
                 return Err(STALE.into());
             }
             let tool = Tool::for_mark(cmd.mark.as_ref());
@@ -446,68 +443,40 @@ impl ScreenHub {
                 return Err("This mark is unavailable on the selected screens.".into());
             }
             let proof = cmd.proof.as_deref().ok_or(STALE)?;
+            let sample = cmd.sample.as_ref().ok_or(STALE)?;
+            // Check every member before applying a sample to any display.
             for &i in &slots {
-                let grant = displays.slots[i].pointer.grant.as_ref();
-                if let Some(sample) = &cmd.sample {
-                    let grant = grant.ok_or(STALE)?;
-                    if grant.binding.as_ref() != Some(&binding)
-                        || grant.activation.as_deref() != Some(proof)
-                    {
-                        return Err(STALE.into());
-                    }
-                    if let Sample::Send { seq, id } = sample
-                        && (*seq <= grant.last_sample
-                            || id.len() != 32
-                            || !id.bytes().all(|x| x.is_ascii_hexdigit())
-                            || (cmd.point.is_some() && grant.tool != tool))
-                    {
-                        return Err(STALE.into());
-                    }
-                } else if proof != binding
-                    || grant.is_some_and(|grant| {
-                        grant.activation.is_some() || grant.binding.as_ref() != Some(&binding)
-                    })
+                let grant = displays.slots[i].pointer.grant.as_ref().ok_or(STALE)?;
+                if grant.binding.as_ref() != Some(&binding) || grant.activation != proof {
+                    return Err(STALE.into());
+                }
+                if let Sample::Send { seq, id } = sample
+                    && (*seq <= grant.last_sample
+                        || id.len() != 32
+                        || !id.bytes().all(|x| x.is_ascii_hexdigit())
+                        || (cmd.point.is_some() && grant.tool != tool))
                 {
-                    // An older Edit client may only update its own live proof.
                     return Err(STALE.into());
                 }
             }
-            let group_revision = (target == 0).then(|| displays.group_revision());
             for i in slots {
                 let s = &mut displays.slots[i];
-                let sample_id = match &cmd.sample {
-                    Some(Sample::Release) => {
+                let Sample::Send { seq, id } = sample else {
+                    if matches!(sample, Sample::Release) {
                         s.release_tool(now);
-                        continue;
-                    }
-                    Some(Sample::Renew) => {
+                    } else {
                         s.pointer.grant.as_mut().ok_or(STALE)?.expires = now + LIFETIME;
-                        continue;
                     }
-                    Some(Sample::Send { seq, id }) => {
-                        let grant = s.pointer.grant.as_mut().ok_or(STALE)?;
-                        grant.last_sample = *seq;
-                        grant.expires = now + LIFETIME;
-                        Some(id.clone())
-                    }
-                    None => {
-                        s.pointer.grant = cmd.point.map(|_| Grant {
-                            activation: None,
-                            binding: Some(binding.clone()),
-                            group_revision,
-                            dimensions: s.dimensions,
-                            tool,
-                            last_sample: 0,
-                            expires: now + LIFETIME,
-                        });
-                        None
-                    }
+                    continue;
                 };
+                let grant = s.pointer.grant.as_mut().ok_or(STALE)?;
+                grant.last_sample = *seq;
+                grant.expires = now + LIFETIME;
                 s.apply_mark(
                     cmd.point,
                     cmd.mark.clone(),
                     cmd.color.clone(),
-                    sample_id,
+                    Some(id.clone()),
                     now,
                 );
             }
@@ -626,6 +595,12 @@ mod tests {
 
     #[test]
     fn camera_timer_keeps_the_original_group_and_expiry_until_the_last_paint() {
+        check_camera_timer("map", false);
+        check_camera_timer("battle", false);
+        check_camera_timer("battle", true);
+    }
+
+    fn check_camera_timer(kind: &str, mixed: bool) {
         let now = Instant::now();
         let hub = ScreenHub {
             epoch: "host".into(),
@@ -636,9 +611,21 @@ mod tests {
         let map = |x: f64| {
             let mut item = picture_fixture();
             let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+            if mixed {
+                for other in ["map", "initiative"] {
+                    picture.scene.items.push(
+                        serde_json::from_value(json!({
+                            "id":other,"kind":other,"sourceId":"coast","fit":"contain",
+                            "annotations":crate::storage::scenes::MapAnnotations::default(),
+                            "rect":[0,0,0.5,1]
+                        }))
+                        .unwrap(),
+                    );
+                }
+            }
             picture.scene.items.push(
                 serde_json::from_value(json!({
-                    "id":"layer","kind":"map","sourceId":"coast","fit":"contain",
+                    "id":"layer","kind":kind,"sourceId":"coast","fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default(),
                     "rect":[0,0,1,1],"view":{"center":[x,0.5],"zoom":2}
                 }))
                 .unwrap(),
@@ -681,6 +668,24 @@ mod tests {
             );
         }
         let cmd = update(0, &proof);
+        for lock in [true, false] {
+            let mut changed = map(0.6);
+            let layer = Arc::get_mut(changed.picture.as_mut().unwrap())
+                .unwrap()
+                .scene
+                .items
+                .last_mut()
+                .unwrap();
+            if lock {
+                layer.locked = true;
+            } else {
+                layer.source_id = Some("elsewhere".into());
+            }
+            assert!(
+                hub.carry_timer(&displays, both, None, &cmd, &changed)
+                    .is_none()
+            );
+        }
         let timer = cmd.timer.as_ref().unwrap();
         let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
         for s in &mut displays.slots[..2] {
@@ -710,9 +715,23 @@ mod tests {
         let (_, binding) = hub.confirmed_picture(&displays, both, 0, None).unwrap();
         for s in &displays.slots[..2] {
             let grant = s.pointer.grant.as_ref().unwrap();
-            assert_eq!(grant.activation.as_ref(), Some(&fresh));
+            assert_eq!(grant.activation, fresh);
             assert_eq!(grant.binding.as_ref(), Some(&binding));
             assert_eq!(grant.expires, now + LIFETIME);
+        }
+        let cmd = update(0, &fresh);
+        let next = map(0.7);
+        let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
+        for s in &mut displays.slots[..2] {
+            s.present(&next, true, later);
+            s.ack = Some(s.revision);
+        }
+        displays.restore_timer(kept);
+        hub.confirm_timer(&mut displays, both, None, cmd.timer.as_ref().unwrap())
+            .unwrap();
+        for s in &displays.slots[..2] {
+            assert_eq!(s.pointer.json_at(later)["remainingMs"], 1250);
+            assert_eq!(s.pointer.grant.as_ref().unwrap().expires, now + LIFETIME);
         }
         displays.expire_tools(now + LIFETIME);
         for s in &displays.slots[..2] {

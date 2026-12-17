@@ -26,6 +26,7 @@ The toolbar on the left of the map header holds the tools. One is active at a ti
 | Draw territory | Click around an area. Enter or **Finish territory** when done, then name it and say whose it is.                                                    |
 | Measure        | Click two points for the straight-line distance. Switch to **Along a route** and click two points near a route for the distance travelled along it. |
 | Set scale      | Click two points a known distance apart and type the distance and unit. Everything else uses this.                                                  |
+| Grid           | Draw a square grid over the image for a battle map. See [Grid](#grid).                                                                              |
 
 ## Pins
 
@@ -54,6 +55,16 @@ Double-clicking a territory linked to an element opens that element.
 Set the scale once with the Set scale tool. From then on routes show their length and measurements show distance in your unit, and both show how long the journey takes at each **travel pace**.
 
 Paces are a campaign setting: press **Paces** in the map toolbar to edit them. The defaults are on foot 24, on horseback 40 and by wagon 16 per day, with eight hours on the move. Add, rename, retune or remove paces; every map in the campaign uses the same list. Distances per day are in whatever unit your maps use.
+
+## Grid
+
+A battle map needs squares. Press **Grid** in the toolbar and set:
+
+- **Cell size** is the side of one square in image pixels. Many battle maps are drawn at 70 or 100 pixels per square.
+- **Offset right** and **Offset down** shift the grid so its lines sit on the walls and doorways of your art.
+- **Line colour**: black, white, or an accent for dark maps.
+
+The map redraws as you type, so you can line the grid up by eye. Nothing is written until you press **Save grid**. **Remove grid** takes it off again. The grid lives in the map's frontmatter as `grid`. Players using the Campaign Forge app see it on a shared map; the browser player page and TV scenes do not draw it yet.
 
 ## Nested maps
 

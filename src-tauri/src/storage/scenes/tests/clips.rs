@@ -6,11 +6,16 @@ const CLICK: &[u8] = include_bytes!("../../../../web/click.mp3");
 fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media() {
     let (_temp, state, root) = setup();
     let campaign = state.current_campaign().unwrap().id;
-    let catalog = command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let catalog = command(
+        &state,
+        json!({"action":"list","playbackRevision":crate::table::PLAYBACK_REVISION}),
+    )
+    .unwrap();
     let sounds = catalog["builtInSounds"].as_array().unwrap();
     assert_eq!(catalog["clips"], json!([]));
     let mut scene = draft();
-    scene["version"] = json!(3);
+    let group = Uuid::new_v4().to_string();
+    scene["audioGroups"] = json!([{"id":group,"mode":"together","name":"Storm"}]);
     let mut tracks = Vec::new();
     // Exercise every bundled asset. Only the three original loops belong to
     // this particular saved mix, regardless of catalog order or future size.
@@ -67,7 +72,7 @@ fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media(
         assert_eq!(duration, expected, "{name}");
         tracks.push(json!({
             "id":Uuid::new_v4().to_string(), "clipId":id, "cutId":cut_id, "name":name,
-            "kind":"ambience","loop":true,"manual":false,"muted":false,
+            "kind":"ambience","lowerDuringCues":false,"groupId":group,"loop":true,"manual":false,"muted":false,
             "level":0.8,"pan":0,"fadeInMs":0,"fadeOutMs":0,"delayMs":0
         }));
     }
@@ -75,10 +80,14 @@ fn built_in_sounds_are_ready_in_every_campaign_without_installing_private_media(
     scene["tracks"] = json!(tracks);
     let saved = command(
         &state,
-        json!({"action":"save","sceneVersion":3,"scene":scene}),
+        json!({"action":"save","playbackRevision":crate::table::PLAYBACK_REVISION,"scene":scene}),
     )
     .unwrap();
-    let reopened = command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let reopened = command(
+        &state,
+        json!({"action":"list","playbackRevision":crate::table::PLAYBACK_REVISION}),
+    )
+    .unwrap();
     assert_eq!(reopened["scenes"][0], saved);
     assert_eq!(reopened["builtInSounds"], catalog["builtInSounds"]);
     for dir in [RECORDS, ORIGINALS] {
@@ -366,7 +375,7 @@ fn imports_reuse_exact_files_and_keep_clip_bytes_private() {
     assert_eq!(list["media"], json!([]));
     let (remote, _) = command_with_guard(
         &state,
-        json!({"action":"list","sceneVersion":2}),
+        json!({"action":"list","playbackRevision":crate::table::PLAYBACK_REVISION}),
         false,
         || Ok(()),
     )

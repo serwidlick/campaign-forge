@@ -4,6 +4,7 @@ import {
   Film,
   Image,
   ListOrdered,
+  Swords,
   Lock,
   Map,
   TriangleAlert,
@@ -12,9 +13,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRevealRow } from "./use-reveal-row";
+import { useContext } from "react";
+import { SceneChecks } from "./scene-checks";
+import type { layerNames } from "./layer-names";
+import { canManageMedia } from "@/lib/tauri";
+import { trackCut } from "./media-model";
 import {
   describe,
   type Kind,
+  type Library,
   type SceneItem,
   type SceneTrack,
   type Sources,
@@ -28,11 +35,12 @@ const icons: Record<Kind | "video", LucideIcon> = {
   portrait: UserRound,
   handout: FileText,
   initiative: ListOrdered,
+  battle: Swords,
   text: Type,
   video: Film,
 };
 
-export function LayerIcon({ kind }: { kind: Kind }) {
+export function LayerIcon({ kind }: { kind: Kind | "video" }) {
   const Icon = icons[kind];
   return <Icon size={15} />;
 }
@@ -45,15 +53,16 @@ interface Layer {
   kind: Kind | "video";
   label: string;
   warning?: string | null;
-  number?: number;
   hidden: boolean;
   locked: boolean;
   change?: (key: Switch) => void;
 }
 
 export function SceneLayers({
+  identities,
   items,
   videos,
+  library,
   sources,
   selected,
   select,
@@ -65,7 +74,9 @@ export function SceneLayers({
   updateVideo,
 }: {
   items: SceneItem[];
+  identities: ReturnType<typeof layerNames>;
   videos: Video[];
+  library: Library;
   sources: Sources;
   selected?: string;
   select: (id?: string) => void;
@@ -78,12 +89,14 @@ export function SceneLayers({
 }) {
   // The stack reads front to back. Video layers always sit behind the
   // foreground, and cannot join a foreground selection.
+  const checks = useContext(SceneChecks);
   const layers: Layer[] = [...items].reverse().map((item) => {
     const { label, warning } = describe(item, sources);
     return {
       ...item,
       label,
-      warning,
+      warning:
+        warning || checks.issues.find((i) => i.itemId === item.id)?.message,
       change: (key) => update({ ...item, [key]: !item[key] }),
     };
   });
@@ -93,7 +106,10 @@ export function SceneLayers({
       id: track.id,
       kind: "video",
       label: track.name,
-      number: videos.length > 1 ? i + 1 : undefined,
+      warning:
+        canManageMedia() && !trackCut(track, library)
+          ? "Missing or private video. Select to relink."
+          : undefined,
       hidden: track.video.hidden,
       locked: track.video.locked,
       change: updateVideo && ((key) => updateVideo(track, key)),
@@ -137,11 +153,7 @@ export function SceneLayers({
           const active = selected === id;
           const included = group.includes(id);
           const groupable = kind !== "video" && !interacting;
-          const name =
-            kind === "video"
-              ? label +
-                (layer.number ? " Video " + layer.number : " Background")
-              : label;
+          const { name, type, title } = identities.get(id)!;
           const reveal = live && change ? "Reveal live" : "Reveal";
           const readOnly = !change
             ? live
@@ -169,7 +181,8 @@ export function SceneLayers({
                       : "opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100")
                   }
                   checked={included}
-                  aria-label={"Include " + label + " in selection"}
+                  aria-label={"Include " + name + " in selection"}
+                  aria-description={type}
                   onChange={() => toggle(id)}
                 />
               )}
@@ -180,19 +193,29 @@ export function SceneLayers({
                   (groupable ? "pl-1" : "pl-2.5")
                 }
                 aria-label={name}
+                aria-description={
+                  layer.warning ? type + " · " + layer.warning : type
+                }
                 aria-pressed={active}
-                title={name}
+                title={layer.warning ? title + " · " + layer.warning : title}
                 onClick={(event) =>
                   groupable && event.shiftKey ? toggle(id) : select(id)
                 }
               >
-                {layer.number && (
-                  <span className="shrink-0 text-[11px] tabular-nums">
-                    {layer.number}
-                  </span>
-                )}
-                <span className={"truncate " + (hidden ? "opacity-60" : "")}>
-                  {label}
+                <span className="shrink-0" aria-hidden>
+                  <LayerIcon kind={kind} />
+                </span>
+                <span
+                  className={
+                    "min-w-0 leading-4 " + (hidden ? "opacity-60" : "")
+                  }
+                >
+                  <span className="block truncate">{label}</span>
+                  {type !== label && (
+                    <span className="block truncate text-[11px] text-ink-300 tabular-nums">
+                      {type}
+                    </span>
+                  )}
                 </span>
                 {layer.warning && !hidden && (
                   <TriangleAlert
@@ -208,6 +231,7 @@ export function SceneLayers({
                   icon + " h-7 px-0! " + (live && change ? "w-16" : "w-11")
                 }
                 aria-label={(hidden ? reveal : "Hide") + " " + name}
+                aria-description={type}
                 title={
                   readOnly ??
                   (hidden
@@ -229,6 +253,7 @@ export function SceneLayers({
                 type="button"
                 className={icon + " p-1" + (locked ? " text-ember-300" : "")}
                 aria-label={(locked ? "Unlock " : "Lock ") + name}
+                aria-description={type}
                 title={readOnly ?? (locked ? "Unlock item" : "Lock item")}
                 disabled={!change}
                 onClick={() => change?.("locked")}

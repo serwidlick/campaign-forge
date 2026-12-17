@@ -100,7 +100,7 @@ fn connection_error(e: reqwest::Error) -> String {
 
 fn require_live_host(info: &TableInfo) -> Result<(), String> {
     if info.live_protocol.as_deref() == Some(super::server::LIVE_PROTOCOL) {
-        return Ok(());
+        return super::require_playback(info.playback_revision);
     }
     Err(
         "Update the GM’s host and your client to compatible WebSocket versions to join this table."
@@ -166,6 +166,7 @@ impl Session {
             .post(format!("{base}/api/join"))
             .json(&serde_json::json!({
                 "liveProtocol": super::server::LIVE_PROTOCOL,
+                "playbackRevision": super::PLAYBACK_REVISION,
                 "mapFogV1":true,
                 "name": player_name,
                 "code": code,
@@ -296,6 +297,30 @@ impl Session {
         resp.json().await.map_err(|e| e.to_string())
     }
 
+    /// Moves this player's own token to a cell of the battle map.
+    pub async fn move_token(
+        &self,
+        encounter: &str,
+        combatant: &str,
+        cell: [i64; 2],
+    ) -> Result<(), String> {
+        let resp = self
+            .http
+            .put(format!(
+                "{}/api/encounters/{encounter}/tokens/{combatant}",
+                self.base
+            ))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "cell": cell }))
+            .send()
+            .await
+            .map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        Ok(())
+    }
+
     // ---- Notes ------------------------------------------------------------
 
     /// Sends a JSON body and reads the element the table answers with.
@@ -389,7 +414,11 @@ impl Session {
     pub async fn watch_asset(&self, input: &Value) -> Result<Vec<u8>, String> {
         let mut response = self
             .http
-            .post(format!("{}/api/gm/screen-asset", self.base))
+            .post(format!(
+                "{}/api/gm/v{}/screen-asset",
+                self.base,
+                super::PLAYBACK_REVISION
+            ))
             .bearer_auth(&self.token)
             .json(input)
             .send()
@@ -622,6 +651,7 @@ mod tests {
             endpoints: Vec::new(),
             token: "token".into(),
             info: TableInfo {
+                playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
@@ -676,6 +706,23 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(change.acks.unwrap()[0].client_id, "m1");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_host_with_current_player_sockets_still_needs_current_playback() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = axum::Router::new().route(
+            "/api/table",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"name":"Old playback","version":1,
+                    "liveProtocol":crate::table::server::LIVE_PROTOCOL}))
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let result = Session::join(&address, "Mira", None, Vec::new()).await;
+        assert!(matches!(result, Err(message) if message == crate::table::PLAYBACK_UPDATE));
         task.abort();
     }
 
