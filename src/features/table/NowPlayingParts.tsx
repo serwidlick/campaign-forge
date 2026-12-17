@@ -296,7 +296,7 @@ export function SceneMix({
           <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
             <button
               type="button"
-              className={toolButton + " min-w-28 justify-center"}
+              className={toolButton + " w-32 justify-center"}
               onClick={() => send({ op: paused ? "play" : "pause" })}
             >
               {paused ? <Play size={14} /> : <Pause size={14} />}
