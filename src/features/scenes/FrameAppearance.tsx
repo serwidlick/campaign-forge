@@ -41,13 +41,7 @@ export function FrameAppearance({
         value={
           key === "align" && !item.style && automatic ? "auto" : style[key]
         }
-        disabled={
-          key !== "align" &&
-          automatic &&
-          !item.style &&
-          !resolved &&
-          !item.hidden
-        }
+        disabled={key !== "align" && automatic && !item.style && !resolved}
         onChange={(e) => change({ style: { ...style, [key]: e.target.value } })}
       >
         {key === "align" && !item.style && automatic && (
@@ -91,9 +85,11 @@ export function FrameAppearance({
       >
         Reset style
       </button>
-      {automatic && !item.style && !item.hidden && !resolved && (
+      {automatic && !item.style && !resolved && (
         <p className="text-ink-400">
-          Check text fit or choose an alignment before styling this frame.
+          {item.hidden
+            ? "Choose a text alignment to style this hidden frame."
+            : "Check text fit or choose an alignment before styling this frame."}
         </p>
       )}
       <p className="text-ink-400">Save as a template to reuse this style.</p>

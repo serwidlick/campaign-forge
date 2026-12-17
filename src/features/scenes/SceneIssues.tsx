@@ -46,6 +46,20 @@ function LayerIssue({
     hostIssue?.message ||
     (page && "error" in page && page.error) ||
     (page && "annotationError" in page && page.annotationError);
+  const battleMap = useCampaignStore(({ elements }) => {
+    if (!open || !problem || item.kind !== "battle" || !source) return;
+    const encounter = elements.find(
+      (element) => element.id === source.id && element.type === "encounter",
+    );
+    // A map with missing artwork still needs a way to open it for repair.
+    // Resolve its real ID from the GM's campaign, never from a token link.
+    const battle = encounter?.battle as { map?: unknown } | undefined;
+    const id = battle?.map;
+    if (typeof id !== "string" || !id.trim()) return;
+    return elements.find(
+      (element) => element.id === id && element.type === "map",
+    )?.id;
+  });
   const review = page && "wholeBody" in page && page.wholeBody;
   if (!problem && !review) return null;
   return (
@@ -73,13 +87,24 @@ function LayerIssue({
         (item.kind === "battle" ||
           item.kind === "initiative" ||
           item.kind === "map") && (
-          <button
-            type="button"
-            className={choice}
-            onClick={() => open(item.sourceId!)}
-          >
-            {item.kind === "map" ? "Open map" : "Open encounter"}
-          </button>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              className={choice}
+              onClick={() => open(source.id)}
+            >
+              {item.kind === "map" ? "Open map" : "Open encounter"}
+            </button>
+            {battleMap && (
+              <button
+                type="button"
+                className={choice}
+                onClick={() => open(battleMap)}
+              >
+                Open map
+              </button>
+            )}
+          </div>
         )}
       {!item.locked ? (
         <div className="flex flex-wrap">

@@ -22,6 +22,7 @@ import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 import {
   hasSceneMedia,
   hasSceneOutput,
+  samePicture,
   visibleVideos,
   type Library,
   type Scene,
@@ -217,6 +218,16 @@ function Output({
       (!status?.sceneChecks
         ? "Update the host before editing these layers live."
         : undefined));
+  const notice =
+    unsent || error
+      ? "Not sent"
+      : checks?.pending
+        ? "Not sent · Checking layers…"
+        : undefined;
+  const held =
+    liveEdit && notice && !samePicture(scene, liveEdit.confirmed)
+      ? notice
+      : undefined;
   useLiveFrames(
     controller,
     liveOrigin && liveEdit?.origin === liveOrigin ? liveOrigin : undefined,
@@ -368,6 +379,7 @@ function Output({
         <CompactLiveStatus
           label={label}
           sending={sending}
+          held={held}
           stop={controller.stopLive}
         />
       )}
@@ -386,6 +398,7 @@ function Output({
               ref={liveStatus}
               label={label}
               sending={sending}
+              held={held}
               moving={status?.motionFrame}
             />
           ) : (

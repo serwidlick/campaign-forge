@@ -14,7 +14,16 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   // A slow valid result cannot publish over a newer invalid input.
   await page.evaluate(() => {
     const project = window.project;
+    window.busyChecks = 0;
     window.project = async (input) => {
+      if (
+        input.action === "checkScene" &&
+        input.scene.items[0]?.text === "1/2" &&
+        window.busyChecks++ < 4
+      )
+        throw Error(
+          "The host is rendering two pictures. Try again in a moment.",
+        );
       if (
         input.action === "checkScene" &&
         input.scene.items[0]?.text === "Held"
@@ -27,6 +36,7 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   });
   await text.fill("Held");
   await page.waitForFunction(() => !!window.finishCaptionCheck);
+  await page.getByText("Not sent · Checking layers…").waitFor();
   await text.fill("1/");
   await page.getByText(/Not sent · Use plain text/).waitFor();
   await page.evaluate(() => window.finishCaptionCheck());
@@ -40,6 +50,7 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
       (c) => c.action === "updateLive" && c.scene.items[0].text === "1/2",
     ),
   );
+  assert.equal(await page.evaluate(() => window.busyChecks), 5);
   await text.fill("https://example.org");
   await page.getByText(/Not sent · Use plain text/).waitFor();
   await text.press("Escape");
@@ -69,6 +80,50 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
   await button("Reset style").click();
   assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
+  // Hidden frames have no fitted text measurement. A border or placement
+  // must never silently turn Auto · Left into a fixed centre alignment.
+  const layers = page.getByRole("group", { name: "Scene layers" });
+  await button(/^Hide North/, layers).click();
+  await page
+    .getByText(/Choose a text alignment to style this hidden frame/)
+    .waitFor();
+  assert.ok(await page.getByLabel("Border", { exact: true }).isDisabled());
+  assert.ok(await page.getByLabel("Text placement").isDisabled());
+  await button(/^Reveal North/, layers).click();
+  await page.getByLabel("Border", { exact: true }).selectOption("white");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  // Position changes keep the fitted size. They should reach the host
+  // during the drag even when no new layer check can finish.
+  await open(1400, "drag");
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  await text.fill("The later ferry");
+  await page.waitForFunction(() =>
+    window.actions.some(
+      (cmd) =>
+        cmd.action === "updateLive" &&
+        cmd.scene.items[0].text === "The later ferry",
+    ),
+  );
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = (input) =>
+      input.action === "checkScene" ? new Promise(() => {}) : project(input);
+  });
+  const tile = await button("The later ferry", canvas).boundingBox();
+  await page.mouse.move(tile.x + 18, tile.y + 18);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(tile.x + 98, tile.y + 45, { steps: 12 });
+    await page.waitForFunction(() =>
+      window.actions.some(
+        (cmd) =>
+          cmd.action === "updateLive" && cmd.scene.items[0].rect[0] > 0.11,
+      ),
+    );
+  } finally {
+    await page.mouse.up();
+  }
   await open(1400, "oldChecks");
   await page
     .getByText(/Update the host and reopen Scenes/)

@@ -344,30 +344,32 @@ for (const mixed of [false, true]) {
   });
 }
 
-test("a timer stopped while a group map is painting releases the returned grant on the original TV", async (t) => {
-  const redraw = Promise.withResolvers();
-  const { controller, commands, status, screens, scene, tick } = host(
-    t,
-    (cmd) => (cmd.action === "updateLive" ? redraw.promise : undefined),
-  );
-  controller.setTool({ kind: "timer", until: performance.now() + 3000 }, 1);
-  await settle();
-  await controller.startLive(status(), async () => () => true, undefined, {
-    target: 0,
+for (const stop of ["stopTool", "stopLive"]) {
+  test(`${stop} during a group pan releases the returned timer grant on the original TV`, async (t) => {
+    const redraw = Promise.withResolvers();
+    const { controller, commands, status, screens, scene, tick } = host(
+      t,
+      (cmd) => (cmd.action === "updateLive" ? redraw.promise : undefined),
+    );
+    controller.setTool({ kind: "timer", until: performance.now() + 3000 }, 1);
+    await settle();
+    await controller.startLive(status(), async () => () => true, undefined, {
+      target: 0,
+    });
+    const moving = pan(controller, scene, 0.45);
+    controller[stop]();
+    for (const screen of screens) screen.revision++;
+    redraw.resolve({ ...status(0), liveProof: "layout-5", toolProof: "late" });
+    await moving;
+    await tick(600);
+    assert.equal(controller.state.getState().activeTool, undefined);
+    const late = commands.filter((cmd) => cmd.proof === "late");
+    assert.equal(late.length, 1);
+    assert.equal(late[0].sample.op, "release");
+    assert.equal(late[0].target, 1);
+    assert.equal(late[0].revision, status(1).revision);
   });
-  const moving = pan(controller, scene, 0.45);
-  controller.stopTool();
-  for (const screen of screens) screen.revision++;
-  redraw.resolve({ ...status(0), liveProof: "layout-5", toolProof: "late" });
-  await moving;
-  await tick(600);
-  assert.equal(controller.state.getState().activeTool, undefined);
-  const late = commands.filter((cmd) => cmd.proof === "late");
-  assert.equal(late.length, 1);
-  assert.equal(late[0].sample.op, "release");
-  assert.equal(late[0].target, 1);
-  assert.equal(late[0].revision, status(1).revision);
-});
+}
 
 for (const [map, target] of [
   [1, 1],

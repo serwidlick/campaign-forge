@@ -1,5 +1,5 @@
 import { createContext, useEffect, useMemo, useState } from "react";
-import { projectionRetryDelay } from "./editor-layers";
+import { frameSize, projectionRetryDelay } from "./editor-layers";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { newScene, type FrameStyle, type Scene, type SceneItem } from "./model";
@@ -123,7 +123,12 @@ export function useSceneChecks(
       canvas,
       rows: items.map((item) => ({
         item,
-        key: JSON.stringify([canvas, item]),
+        // Translation can reuse the fitted result if both rounded edges
+        // still produce the same tile size. The host receives the real rect.
+        key: JSON.stringify([
+          canvas,
+          { ...item, rect: frameSize(canvas, item.rect, 0) },
+        ]),
       })),
     };
   }, [scope, key]);
@@ -163,7 +168,13 @@ export function useSceneChecks(
       } catch (error) {
         if (!active) return;
         const message = errorMessage(error);
-        const delay = projectionRetryDelay(message, retry);
+        // A live draft can outlast both render slots being busy. Back off
+        // until this check is superseded or the host has capacity again.
+        const delay = projectionRetryDelay(
+          message,
+          retry,
+          scope.origin ? Infinity : 3,
+        );
         if (delay) timer = window.setTimeout(() => void run(retry + 1), delay);
         else
           setResult({ scope, entries: cached, failed: { request, message } });

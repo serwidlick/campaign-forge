@@ -81,6 +81,11 @@ export async function checkVideoTrial({ page, open, button }) {
   await button("Prepare scene", create).click();
   const canvas = page.locator("[data-scene-canvas]");
   await canvas.locator("video").waitFor();
+  await button(
+    "Sea",
+    page.getByRole("group", { name: "Scene layers" }),
+  ).click();
+  await page.getByRole("combobox", { name: "At end" }).selectOption("loop");
   await button("Add item").click();
   await button("Text", page.getByRole("dialog")).click();
   await page.getByLabel("New caption").fill("At the docks");
@@ -117,6 +122,7 @@ export async function checkVideoTrial({ page, open, button }) {
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 2);
   const [base, inset] = await page.evaluate(() => window.lastSavedScene.tracks);
   assert.deepEqual(base, initial.tracks[0]);
+  assert.equal(base.loop, true);
   assert.deepEqual(inset.video.rect, [0.5, 0, 0.5, 1]);
   assert.equal(inset.cutId, base.cutId);
   assert.notEqual(inset.id, base.id);

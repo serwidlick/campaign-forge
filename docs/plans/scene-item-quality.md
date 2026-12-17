@@ -131,9 +131,16 @@ The five ideas below are proposals, in suggested order. Start with the existing 
 
 ### Local results on 17 December 2026
 
-- TypeScript, lint, Prettier, Rust check and Rust formatting passed. The Node suite passed 697 tests with one optional FFmpeg benchmark skipped. The standard Rust suite passed 539 tests and marked 15 as opt-in. The Windows run used a temporary GNU toolchain and a Common Controls v6 manifest for the test executable.
+- TypeScript, lint, Prettier, Rust check and Rust formatting passed. The Node suite passed 702 tests with one optional FFmpeg benchmark skipped. The standard Rust suite passed 540 tests and marked 15 as opt-in. The Windows run used a temporary GNU toolchain and a Common Controls v6 manifest for the test executable.
 - Edge exercised [live caption recovery and paired encounter layouts](../../tests/browser/scene-checks.mjs) and [a mixed scene with both encounter layers, a caption and two videos](../../tests/browser/scene-video.mjs). The latter used a decoded WebM fixture with portrait and landscape previews. It checked manual-first playback and verified that the private controls sent no live commands.
 - The separate opt-in [two-display walkthrough](../../tests/browser/displays.mjs) passed against a real Rust host on loopback. It covered simultaneous turn and map changes, a disconnect during an update and Blank after recovery. The FFmpeg media walkthrough and the physical Android TV rehearsal remain unverified.
+
+### Implementation review of PR #110
+
+- A delayed timer grant is now released if Stop live interrupts a pan. Discard and queued Undo clear a rejection when they restore the confirmed frame. Blank invalidates pending corrections.
+- When both host renderers are busy, a live draft retries with a capped delay. The status distinguishes unsent changes from confirmed frames. Moving a frame can reuse the last fit check while its rounded pixel size stays the same. Resizing still requires a fresh fit check before the new size can reach a display.
+- Hidden Text and Handout layers require an explicit alignment before the first border or placement edit. The editor cannot measure hidden content. A battle warning also offers **Open map** when the linked map exists in the GM’s campaign.
+- Editors connected to older hosts keep the update guidance and block operations that depend on the new checks. An older host can omit an undersized grid without warning. A running show stays in place.
 
 ### Repeat before release
 
