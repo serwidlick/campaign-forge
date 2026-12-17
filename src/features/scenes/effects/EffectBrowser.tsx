@@ -193,13 +193,29 @@ export function EffectBrowser({
     !library.scenes.some(
       (s) => s.id === source.id && s.revision === source.revision,
     );
+  const goBack = exchange
+    ? () => setExchange(undefined)
+    : detail && narrow
+      ? back
+      : undefined;
   return (
     <SceneDialog
       title="Effect library"
       close={close}
-      onDismiss={() =>
-        exchange ? setExchange(undefined) : detail && narrow ? back() : close()
-      }
+      onDismiss={goBack}
+      onKeyDown={(event) => {
+        // Repeated native dialog cancellations can become non-cancelable.
+        // Use Escape for the internal back step before the browser closes it.
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          !goBack
+        )
+          return;
+        event.preventDefault();
+        goBack();
+      }}
       tall
       flush
       width="w-[min(96vw,72rem)] max-sm:max-w-[calc(100vw-1rem)]"

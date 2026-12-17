@@ -106,6 +106,9 @@ pub(super) async fn pair_display(
         assert!(!html.contains("./screen-cues.js"));
         assert!(html.contains("const screenEffects ="));
         assert!(!html.contains("./screen-effects.js"));
+        assert!(html.contains("function particleField("));
+        assert!(!html.contains("./screen-particles.js"));
+        assert_eq!(html.matches("function mistTexture(").count(), 1);
         assert!(html.contains("const weatherDrawings ="));
         assert!(!html.contains("./screen-weather.js"));
         assert!(html.contains("function createWeatherCanvas("));

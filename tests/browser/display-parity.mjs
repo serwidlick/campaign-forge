@@ -2,6 +2,7 @@
 // Drive the receiver through pair and poll and the GM through the real watch.
 import assert from "node:assert/strict";
 import message from "../fixtures/display-output.json" with { type: "json" };
+import { checkAtmosphere } from "./atmosphere.mjs";
 import { launchScenes } from "./scene-harness.mjs";
 import { checkMotion } from "./scene-visuals.mjs";
 
@@ -34,6 +35,7 @@ async function checkPixels(frame) {
 }
 try {
   await open(1280, "watch&count=2");
+  await checkAtmosphere(page);
   await page.evaluate(async (data) => {
     await window.testReceiver(data);
     window.changeVisualSeat(2, {

@@ -73,6 +73,9 @@ export function SceneDialog({
         event.stopPropagation();
       }}
       onCancel={(event) => {
+        // Some platform Back requests cannot be intercepted. Keep React in
+        // sync with the dialog that the browser will close in that case.
+        if (!event.cancelable) return close();
         event.preventDefault();
         (onDismiss ?? close)();
       }}

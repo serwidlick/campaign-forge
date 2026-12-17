@@ -157,16 +157,19 @@ test("reduced motion shows one still wave and redraws it only when changed", () 
   stop();
 });
 
-test("a TV prepares the slow shaders once, after its first picture and out of sight", () => {
+test("a display prepares shaders and canvas brushes once, after its first picture and out of sight", () => {
   const tv = display();
+  const idle = [];
   const window = Object.assign(tv.document.defaultView, {
     document: tv.document,
     performance,
+    requestIdleCallback: (job) => idle.push(job),
     CSS: { supports: () => true },
   });
   const cues = createVisualCues(window, tv.container, () => true);
   cues.receive(undefined, 0, false);
   assert.equal(tv.canvases.length, 0);
+  assert.equal(idle.length, 0);
   cues.receive(undefined, 0, true);
   cues.receive(undefined, 1, true);
   const prepared = tv.canvases.length;
@@ -177,6 +180,9 @@ test("a TV prepares the slow shaders once, after its first picture and out of si
   const next = createVisualCues(window, tv.container, () => true);
   next.receive(undefined, 3, true);
   assert.equal(tv.canvases.length, prepared);
+  assert.equal(idle.length, 1);
+  idle[0]();
+  assert.ok(tv.canvases.length > prepared);
   assert.equal(tv.released, prepared);
   assert.equal(tv.frames.size, 0);
   assert.equal(tv.container.children.length, 0);

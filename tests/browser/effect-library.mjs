@@ -263,6 +263,12 @@ export async function checkEffectLibrary({ open, page, button }) {
   await button("Back to results", gallery).tap();
   assert.equal(await search.inputValue(), "winter");
   await search.fill("");
+  for (const name of ["Snowfall", "Embers", "Autumn leaves", "Mist / fog"]) {
+    await button(name + " · Built-in", gallery).tap();
+    await button("Back to results", gallery).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor();
+  }
   const results = gallery.getByRole("region", { name: "Effect results" });
   await results.evaluate((node) => (node.scrollTop = node.scrollHeight));
   const position = await results.evaluate((node) => node.scrollTop);

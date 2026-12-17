@@ -33,6 +33,12 @@ After a map pan or public turn, `keepVisuals` lets the GM accept a matching rece
 
 The receiver reports up to two failed linked voice IDs per poll in `playback.current.failedLinks` to stay within the 1 KiB request limit. A fresh mix drops retired IDs and makes room for the next pair. The host ignores voices that have already stopped. If the voice is still active, only its cue and sound end on that screen.
 
+## Change an atmosphere
+
+Snowfall, Embers and Autumn leaves are particle recipes. Edit the [shared particle brushes](../src-tauri/web/screen-particles.js) to change both the presets and effects made with the same shapes. Each brush draws its sprites once on a small detached canvas. The receiver samples depth, gusts, spin and spark trails at the current playback time, so a display joining halfway through can draw the same motion immediately. Keep the 240-particle budget shared across the recipe and draw distant particles first.
+
+The [mist texture](../src-tauri/web/screen-weather.js) serves both custom mist and the standalone fog cue when WebGL is unavailable. Its three moving banks sample one horizontally repeating strip. Keep the seam invisible and use the same tint and time when switching renderers.
+
 ## Add a drawing primitive
 
 Use **Together** groups to combine existing effects. To add a new drawing to **Create effect**, follow these steps.
@@ -71,7 +77,7 @@ When you change them:
 - Keep a light and a dark edge on anything small. White alone disappears on a parchment map.
 - Noise that bends other noise must stay gentle, or foam and fog smear into streaks.
 - Shaders compile in the background where the browser supports it. A TV compiles the slow ones once its first picture is up, so the first cue starts on time. A first **Try here** can start up to a second late. The clock starts with the first drawn frame, so the effect still plays from its beginning.
-- Live receivers try the full weather programs first. A major performance caveat or software WebGL starts the same passes with a smaller pixel budget and roughly 30 draws per second. A slow TV can further lower resolution. Browsers with no usable WebGL, an exhausted four-context budget or persistent stalls use the [animated SVG and CSS drawings](../src-tauri/web/screen-weather.js). Keep strength, elapsed time, single-flash limits and reduced motion consistent on both paths. A canvas gets `data-weather-renderer` after its first draw so a receiver test can distinguish a working shader from an empty layer.
+- Live receivers try the full weather programs first. A major performance caveat or software WebGL starts the same passes with a smaller pixel budget and roughly 30 draws per second. A slow TV can further lower resolution. Browsers with no usable WebGL, an exhausted four-context budget or persistent stalls use the [fallback drawings](../src-tauri/web/screen-weather.js). Mist uses Canvas 2D where available. SVG and CSS cover the other cases. Keep strength, elapsed time, single-flash limits and reduced motion consistent on both paths. A canvas gets `data-weather-renderer` after its first draw so a receiver test can distinguish a working shader from an empty layer.
 
 ## Add a control or family
 
