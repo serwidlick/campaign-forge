@@ -21,13 +21,13 @@ fn setup() -> (TempDir, AppState, PathBuf) {
 
 fn draft() -> Value {
     json!({
-        "id": "", "version": 1, "name": "The Lantern Inn", "canvas": [16,9], "order": 1.5,
+        "id": "", "version": LATEST_SCENE_VERSION, "name": "The Lantern Inn", "canvas": [16,9], "order": 1.5,
         "notes": "\r\n\n# Secret\n\n---\n\nA **clue** with no final newline",
         "items": [
             { "id": Uuid::new_v4().to_string(), "kind":"map", "sourceId": Uuid::new_v4().to_string(),
-               "rect":[0,0,0.7,1], "fit":"contain", "view":{"center":[0.5,0.5], "zoom":1} },
+               "rect":[0,0,0.7,1], "fit":"contain", "annotations":MapAnnotations::default(), "view":{"center":[0.5,0.5], "zoom":1} },
             { "id": Uuid::new_v4().to_string(), "kind":"text", "text":"Welcome!",
-              "rect":[0.7,0,0.3,1], "fit":"contain", "hidden": true },
+              "rect":[0.7,0,0.3,1], "fit":"contain", "annotations":MapAnnotations::default(), "hidden": true },
         ]
     })
 }
@@ -38,13 +38,12 @@ fn save_scene(state: &AppState, scene: &Value) -> Result<Value, String> {
 
 fn mixed_draft() -> Value {
     let mut scene = draft();
-    scene["version"] = json!(3);
     scene["master"] = json!(0.6);
     scene["crossfadeMs"] = json!(800);
     let track = |kind: &str| {
         json!({
             "id":Uuid::new_v4().to_string(),"clipId":Uuid::new_v4().to_string(),"cutId":Uuid::new_v4().to_string(),
-            "kind":kind,"name":"The harbour","level":0.5,"pan":-0.4,"muted":false,
+            "kind":kind,"lowerDuringCues":kind == "music","name":"The harbour","level":0.5,"pan":-0.4,"muted":false,
             "manual":false,"loop":true,"loopStartMs":120,"loopEndMs":500,
             "fadeInMs":100,"fadeOutMs":200,"delayMs":0,"continueOnShow":true
         })
@@ -55,18 +54,16 @@ fn mixed_draft() -> Value {
         "rate":1.5,"posterMs":120,"end":"poster","audio":false
     });
     scene["tracks"] = json!([track("ambience"), video]);
+    let group = Uuid::new_v4().to_string();
+    scene["audioGroups"] = json!([{"id":group,"mode":"together","name":"Weather"}]);
+    scene["tracks"][0]["groupId"] = json!(group);
     scene
 }
 
 #[test]
-fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes() {
+fn mix_survives_reordering_and_clears_removed_settings_without_losing_notes() {
     let (_dir, state, root) = setup();
-    let save = |scene: &Value| {
-        command(
-            &state,
-            json!({"action":"save","sceneVersion":3,"scene":scene}),
-        )
-    };
+    let save = |scene: &Value| command(&state, json!({"action":"save","scene":scene}));
     let first = save(&mixed_draft()).unwrap();
     let path = files(&root, SCENES).unwrap().pop().unwrap();
     let mut entry = layout(path.clone(), None).unwrap().unwrap();
@@ -74,7 +71,7 @@ fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes()
     entry.header["tracks"][1]["video"]["future"] = "retain".into();
     fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
     assert!(save(&first).unwrap_err().starts_with("conflict:"));
-    let list = || command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let list = || command(&state, json!({"action":"list"})).unwrap();
     let mut changed = list()["scenes"][0].clone();
     assert_eq!(changed["tracks"], first["tracks"]);
     changed["tracks"].as_array_mut().unwrap().reverse();
@@ -99,13 +96,9 @@ fn v3_mix_survives_reordering_and_clears_removed_settings_without_losing_notes()
 }
 
 #[test]
-fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
+fn grouped_mix_preserves_custom_metadata_and_requires_complete_groups() {
     let (_dir, state, root) = setup();
-    let call = |mut input: Value| {
-        input["sceneVersion"] = json!(4);
-        input["audioGroups"] = json!(true);
-        command(&state, input)
-    };
+    let call = |input| command(&state, input);
     let save = |scene: &Value| call(json!({"action":"save","scene":scene}));
     let mut scene = mixed_draft();
     let music = Uuid::new_v4().to_string();
@@ -115,8 +108,6 @@ fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
         {"id":atmosphere,"name":"Weather","mode":"together"}
     ]);
     scene["tracks"][0]["groupId"] = json!(atmosphere);
-    assert!(save(&scene).is_err());
-    scene["version"] = json!(4);
     for (field, invalid) in [
         ("groupId", json!(Uuid::new_v4().to_string())),
         ("groupId", Value::Null),
@@ -155,25 +146,12 @@ fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
     entry.header["audioGroups"][1]["weather"] = "showers".into();
     fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
     let mut list = call(json!({"action":"list"})).unwrap();
-    assert_eq!(list["audioGroups"], true);
     let mut changed = list["scenes"][0].take();
-    let legacy = command(
-        &state,
-        json!({"action":"list","sceneVersion":3,"audioPlaylist":true}),
-    )
-    .unwrap();
-    assert_eq!(legacy["scenes"], json!([]));
     let mut old = changed.clone();
     old["version"] = json!(3);
     old.as_object_mut().unwrap().remove("audioGroups");
     old["tracks"][0].as_object_mut().unwrap().remove("groupId");
-    assert!(
-        command(
-            &state,
-            json!({"action":"save","sceneVersion":3,"scene":old})
-        )
-        .is_err()
-    );
+    assert!(command(&state, json!({"action":"save","scene":old})).is_err());
     changed["audioGroups"].as_array_mut().unwrap().reverse();
     let mut saved = save(&changed).unwrap();
     let entry = layout(path.clone(), None).unwrap().unwrap();
@@ -181,10 +159,17 @@ fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
     assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
     assert_eq!(entry.scene.tracks[0].cue_event, Some(CueEvent::Turn));
     assert_eq!(entry.scene.notes, scene["notes"]);
-    for field in ["groupId", "loopGapMs", "cueEvent"] {
+    for field in ["loopGapMs", "cueEvent"] {
         saved["tracks"][0].as_object_mut().unwrap().remove(field);
     }
+    let mut saved = save(&saved).unwrap();
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    for field in ["loopGapMs", "cueEvent"] {
+        assert!(entry.header["tracks"][0].get(field).is_none());
+    }
     saved["audioGroups"] = json!([]);
+    assert!(save(&saved).is_err());
+    saved["tracks"].as_array_mut().unwrap().remove(0);
     save(&saved).unwrap();
     let entry = layout(path, None).unwrap().unwrap();
     assert!(entry.header.get("audioGroups").is_none());
@@ -196,19 +181,21 @@ fn grouped_mix_preserves_custom_metadata_and_blocks_older_editors() {
 #[test]
 fn loop_pauses_and_lowering_during_cues_are_track_settings_for_any_recording() {
     let (_dir, state, root) = setup();
-    let save = |scene: &Value| {
-        command(
-            &state,
-            json!({"action":"save","sceneVersion":4,"audioGroups":true,"scene":scene}),
-        )
-    };
+    let save = |scene: &Value| command(&state, json!({"action":"save","scene":scene}));
     let mut scene = mixed_draft();
     let group = Uuid::new_v4().to_string();
-    scene["version"] = json!(4);
     scene["audioGroups"] = json!([{"id":group,"name":"Weather","mode":"together"}]);
     let track = &mut scene["tracks"][0];
     track["kind"] = json!("music");
     track["groupId"] = json!(group);
+    track["lowerDuringCues"] = json!(true);
+    let mut missing = scene.clone();
+    missing["tracks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("lowerDuringCues");
+    assert!(save(&missing).is_err());
+    let track = &mut scene["tracks"][0];
     track["loopStartMs"] = Value::Null;
     track["loopEndMs"] = Value::Null;
     track["loopGapMs"] = json!([2000, 5000]);
@@ -216,82 +203,50 @@ fn loop_pauses_and_lowering_during_cues_are_track_settings_for_any_recording() {
     let path = files(&root, SCENES).unwrap().pop().unwrap();
     let entry = layout(path.clone(), None).unwrap().unwrap();
     assert_eq!(entry.scene.tracks[0].loop_gap_ms, Some([2000, 5000]));
-    // An unset choice is not written and keeps the old rule: music is lowered.
-    assert!(entry.header["tracks"][0].get("lowerDuringCues").is_none());
-    assert!(entry.scene.tracks[0].lowers_during_cues());
+    assert_eq!(entry.header["tracks"][0]["lowerDuringCues"], true);
+    assert!(entry.scene.tracks[0].lower_during_cues);
     saved["tracks"][0]["lowerDuringCues"] = json!(false);
     saved["tracks"][1]["lowerDuringCues"] = json!(true);
     save(&saved).unwrap();
     let entry = layout(path, None).unwrap().unwrap();
     assert_eq!(entry.header["tracks"][0]["lowerDuringCues"], false);
-    assert!(!entry.scene.tracks[0].lowers_during_cues());
-    assert!(entry.scene.tracks[1].lowers_during_cues());
+    assert!(!entry.scene.tracks[0].lower_during_cues);
+    assert!(entry.scene.tracks[1].lower_during_cues);
 }
 
 #[test]
-fn audio_playlists_round_trip_without_losing_track_defaults_or_allowing_a_legacy_overwrite() {
+fn audio_playlists_round_trip_with_track_defaults_and_no_scene_wide_mode() {
     let (_dir, state, root) = setup();
-    let call = |mut input: Value, capable: bool| {
-        input["sceneVersion"] = json!(3);
-        input["multiVideo"] = json!(true);
-        input["audioPlaylist"] = json!(capable);
-        command(&state, input)
-    };
-    let save = |scene: &Value, capable| call(json!({"action":"save","scene":scene}), capable);
-    let list = |capable| call(json!({"action":"list"}), capable).unwrap();
     let mut scene = mixed_draft();
-    scene["audioMode"] = json!("shuffle");
-    assert!(save(&scene, true).is_err());
-    scene["audioMode"] = json!("playlist");
-    assert!(save(&scene, false).is_err());
-    let mut saved = save(&scene, true).unwrap();
-    let library = list(true);
-    assert_eq!(library["audioPlaylist"], true);
-    assert_eq!(library["scenes"][0], saved);
-    assert_eq!(list(false)["scenes"], json!([]));
-    let mut dropped = saved.clone();
-    dropped.as_object_mut().unwrap().remove("audioMode");
-    assert!(save(&dropped, false).is_err());
-
-    saved["audioMode"] = json!("repeatPlaylist");
-    let mut repeating = save(&saved, true).unwrap();
-    let transfer = |action: &str, capable| {
-        call(
-            json!({"action":action,"id":repeating["id"],"revision":repeating["revision"]}),
-            capable,
-        )
-    };
-    assert!(transfer("delete", false).is_err());
-    assert_eq!(transfer("delete", true).unwrap(), repeating);
-    assert_eq!(list(false)["trash"], json!([]));
-    assert!(transfer("restore", false).is_err());
-    assert_eq!(transfer("restore", true).unwrap(), repeating);
+    for mode in [
+        json!("shuffle"),
+        json!("playlist"),
+        json!("together"),
+        Value::Null,
+    ] {
+        scene["audioMode"] = mode;
+        assert!(save_scene(&state, &scene).is_err());
+    }
+    scene.as_object_mut().unwrap().remove("audioMode");
+    scene["audioGroups"][0]["mode"] = json!("playlist");
+    let mut saved = save_scene(&state, &scene).unwrap();
+    assert_eq!(library(&state)["scenes"][0], saved);
+    saved["audioGroups"][0]["repeat"] = json!(true);
+    let repeating = save_scene(&state, &saved).unwrap();
+    for action in ["delete", "restore"] {
+        let input = json!({"action":action,"id":repeating["id"],"revision":repeating["revision"]});
+        assert_eq!(command(&state, input).unwrap(), repeating);
+    }
     let path = files(&root, SCENES).unwrap().pop().unwrap();
-    let entry = layout(path.clone(), None).unwrap().unwrap();
-    assert_eq!(entry.header["audioMode"], "repeatPlaylist");
+    let entry = layout(path, None).unwrap().unwrap();
+    assert!(entry.header.get("audioMode").is_none());
+    assert!(entry.scene.audio_groups[0].repeat);
     assert_eq!(entry.scene.notes, scene["notes"]);
     assert_eq!(json!(entry.scene.tracks), scene["tracks"]);
-
-    repeating.as_object_mut().unwrap().remove("audioMode");
-    let mut cleared = save(&repeating, true).unwrap();
-    assert_eq!(list(false)["scenes"][0], cleared);
-    assert!(
-        layout(path, None)
-            .unwrap()
-            .unwrap()
-            .header
-            .get("audioMode")
-            .is_none()
-    );
-    cleared["audioMode"] = json!("together");
-    assert_eq!(save(&cleared, false).unwrap()["audioMode"], "together");
-    let mut older = draft();
-    older["audioMode"] = json!("playlist");
-    assert!(save(&older, true).is_err());
 }
 
 #[test]
-fn multiple_video_layers_preserve_order_and_require_a_capable_editor() {
+fn multiple_video_layers_preserve_order_and_visibility() {
     let (_dir, state, _root) = setup();
     let mut scene = mixed_draft();
     let mut second = mixed_draft()["tracks"][1].take();
@@ -299,17 +254,8 @@ fn multiple_video_layers_preserve_order_and_require_a_capable_editor() {
     second["video"]["audio"] = json!(true);
     scene["tracks"][1]["video"]["hidden"] = json!(true);
     scene["tracks"].as_array_mut().unwrap().push(second);
-    let call = |mut input: Value, multi: bool| {
-        input["sceneVersion"] = json!(3);
-        input["multiVideo"] = json!(multi);
-        command(&state, input)
-    };
-    let save = |scene: &Value, multi| call(json!({"action":"save","scene":scene}), multi);
-    let list = |multi| call(json!({"action":"list"}), multi).unwrap();
-    assert!(save(&scene, false).is_err());
-    let mut saved = save(&scene, true).unwrap();
-    let library = list(true);
-    assert_eq!(library["multiVideo"], true);
+    let mut saved = save_scene(&state, &scene).unwrap();
+    let library = library(&state);
     assert_eq!(library["scenes"][0]["tracks"], scene["tracks"]);
     let loaded = read_scene(&state, saved["id"].as_str().unwrap()).unwrap();
     assert_eq!(loaded.visible_videos().count(), 1);
@@ -319,29 +265,23 @@ fn multiple_video_layers_preserve_order_and_require_a_capable_editor() {
     );
     saved["tracks"][1]["video"]["hidden"] = json!(false);
     saved["tracks"].as_array_mut().unwrap().swap(1, 2);
-    let reordered = save(&saved, true).unwrap();
-    assert_eq!(list(true)["scenes"][0]["tracks"], saved["tracks"]);
-    assert_eq!(list(false)["scenes"], json!([]));
-
+    let reordered = save_scene(&state, &saved).unwrap();
+    assert_eq!(
+        read_scene(&state, saved["id"].as_str().unwrap())
+            .unwrap()
+            .tracks,
+        serde_json::from_value::<Vec<Track>>(saved["tracks"].clone()).unwrap()
+    );
     let mut truncated = reordered.clone();
     truncated["tracks"].as_array_mut().unwrap().pop();
-    assert!(save(&truncated, false).is_err());
-    let transfer = |action: &str, multi| {
-        call(
-            json!({"action":action,"id":reordered["id"],"revision":reordered["revision"]}),
-            multi,
-        )
-    };
-    assert!(transfer("delete", false).is_err());
-    assert_eq!(transfer("delete", true).unwrap(), reordered);
-    assert_eq!(list(false)["trash"], json!([]));
-    assert!(transfer("restore", false).is_err());
-    assert_eq!(transfer("restore", true).unwrap(), reordered);
+    for action in ["delete", "restore"] {
+        let input = json!({"action":action,"id":reordered["id"],"revision":reordered["revision"]});
+        assert_eq!(command(&state, input).unwrap(), reordered);
+    }
     assert_eq!(
-        save(&truncated, true).unwrap()["tracks"],
+        save_scene(&state, &truncated).unwrap()["tracks"],
         truncated["tracks"]
     );
-    assert_eq!(list(false)["scenes"][0]["tracks"], truncated["tracks"]);
 }
 
 #[test]
@@ -362,58 +302,35 @@ fn every_video_obeys_the_frame_and_shared_mix_limits() {
 }
 
 #[test]
-fn older_scene_editors_cannot_save_downgrade_delete_or_restore_a_mix() {
-    let (_dir, state, _root) = setup();
-    let scene = mixed_draft();
-    let save = |scene: &Value, version: u32| {
-        command(
-            &state,
-            json!({"action":"save","sceneVersion":version,"scene":scene}),
-        )
-    };
-    let legacy = || {
-        command(
-            &state,
-            json!({"action":"list","sceneVersion":2,"mapAnnotationsV1":true}),
-        )
-        .unwrap()
-    };
-    let plain = save_scene(&state, &draft()).unwrap();
-    assert!(plain.get("tracks").is_none());
-    assert!(save(&scene, 2).is_err());
-    let mut earlier = scene.clone();
-    earlier["version"] = json!(2);
-    assert!(save(&earlier, 3).is_err());
-    let saved = save(&scene, 3).unwrap();
-    let list = legacy();
-    assert_eq!(list["scenes"], json!([plain]));
-    assert!(list["warnings"][0].is_string());
-    let mut downgraded = draft();
-    downgraded["id"] = saved["id"].clone();
-    downgraded["revision"] = saved["revision"].clone();
-    assert!(save(&downgraded, 2).is_err());
-    let move_scene = |action: &str, version: u32| {
-        command(
-            &state,
-            json!({"action":action,"id":saved["id"],"revision":saved["revision"],"sceneVersion":version}),
-        )
-    };
-    assert!(move_scene("delete", 2).is_err());
-    assert_eq!(move_scene("delete", 3).unwrap(), saved);
-    assert_eq!(legacy()["trash"], json!([]));
-    assert!(move_scene("restore", 2).is_err());
-    assert_eq!(move_scene("restore", 3).unwrap(), saved);
+fn missing_and_mismatched_revisions_cannot_list_save_delete_or_restore() {
+    let (_dir, state, _) = setup();
+    let saved = save_scene(&state, &mixed_draft()).unwrap();
+    for action in ["list", "save", "delete", "restore"] {
+        let input =
+            json!({"action":action,"scene":saved,"id":saved["id"],"revision":saved["revision"]});
+        for revision in [None, Some(0), Some(crate::table::PLAYBACK_REVISION + 1)] {
+            let mut stale = input.clone();
+            if let Some(v) = revision {
+                stale["playbackRevision"] = json!(v);
+            }
+            assert!(
+                command_with_guard(&state, stale, false, || Ok(()))
+                    .unwrap_err()
+                    .contains("Update")
+            );
+        }
+        if matches!(action, "delete" | "restore") {
+            assert_eq!(command(&state, input).unwrap(), saved);
+        }
+    }
+    assert_eq!(library(&state)["scenes"][0], saved);
 }
 
 #[cfg(desktop)]
 #[test]
 fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
     let (_dir, state, root) = setup();
-    let scene = command(
-        &state,
-        json!({"action":"save","sceneVersion":3,"scene":mixed_draft()}),
-    )
-    .unwrap();
+    let scene = command(&state, json!({"action":"save","scene":mixed_draft()})).unwrap();
     let clip = scene["tracks"][0]["clipId"].as_str().unwrap();
     let cut = scene["tracks"][0]["cutId"].as_str().unwrap();
     let other = Uuid::new_v4().to_string();
@@ -427,7 +344,7 @@ fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
     let move_scene = |action: &str| {
         command(
             &state,
-            json!({"action":action,"id":scene["id"],"revision":scene["revision"],"sceneVersion":3}),
+            json!({"action":action,"id":scene["id"],"revision":scene["revision"]}),
         )
         .unwrap()
     };
@@ -440,11 +357,7 @@ fn clip_deletion_checks_active_and_trashed_scenes_by_cut_and_clip_id() {
     );
     let mut restored = move_scene("restore");
     restored["tracks"].as_array_mut().unwrap().remove(0);
-    command(
-        &state,
-        json!({"action":"save","sceneVersion":3,"scene":restored}),
-    )
-    .unwrap();
+    command(&state, json!({"action":"save","scene":restored})).unwrap();
     assert!(check_clip_references(&root, clip, None).is_ok());
 }
 
@@ -483,29 +396,31 @@ fn decoded(state: &AppState) -> Arc<Pixmap> {
 }
 
 #[test]
-fn map_annotations_round_trip_legacy_switches_and_require_complete_selections() {
+fn map_annotations_require_complete_selections() {
     let (_dir, state, _) = setup();
     let mut scene = save_scene(&state, &draft()).unwrap();
-    assert_eq!(scene["items"][0]["annotations"], false);
+    assert_eq!(
+        scene["items"][0]["annotations"],
+        json!(MapAnnotations::default())
+    );
     for settings in [
-        json!(true),
+        json!(MapAnnotations::all(true)),
         json!({"pins":false,"routes":true,"territories":true}),
-        json!(false),
+        json!(MapAnnotations::default()),
     ] {
         scene["items"][0]["annotations"] = settings.clone();
         scene = save_scene(&state, &scene).unwrap();
         let saved = library(&state);
-        assert_eq!(saved["mapAnnotationsV1"], true);
         assert_eq!(saved["scenes"][0]["items"][0]["annotations"], settings);
-        let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
-        if settings.is_object() {
-            assert_eq!(legacy["scenes"], json!([]));
-            assert!(legacy["warnings"][0].is_string());
-        } else {
-            assert_eq!(legacy["scenes"], saved["scenes"]);
-        }
     }
+    scene["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("annotations");
+    assert!(save_scene(&state, &scene).is_err());
     for invalid in [
+        json!(true),
+        json!(false),
         json!(null),
         json!([true, false, true]),
         json!({"pins":true,"routes":false}),
@@ -523,11 +438,11 @@ fn layout_reads_skip_the_media_directory_and_clip_changes_force_a_full_read() {
     let saved = save_scene(&state, &draft()).unwrap();
     // A full catalog scan would reject this directory before returning a list.
     fs::write(root.join(RECORDS), "not a directory").unwrap();
-    assert!(command(&state, json!({"action":"list","sceneVersion":3})).is_err());
+    assert!(command(&state, json!({"action":"list"})).is_err());
     let layouts = command(
         &state,
         json!({
-            "action":"list","sceneVersion":3,"layoutsOnly":true
+            "action":"list","layoutsOnly":true
         }),
     )
     .unwrap();
@@ -553,7 +468,7 @@ fn scene_edits_only_invalidate_other_thumbnails_if_sources_also_changed() {
     let pixels = decoded(&state);
     let (_, local) = command_with_guard(
         &state,
-        json!({"action":"save", "scene":draft()}),
+        json!({"action":"save", "scene":draft(),"playbackRevision":crate::table::PLAYBACK_REVISION}),
         true,
         || Ok(()),
     )
@@ -714,11 +629,7 @@ fn playlist_edits_keep_pixels_but_revocation_and_campaign_switch_evict_them() {
     let approved = approve(&state, &import(&state, &picture(11)), true).unwrap();
     let pixels = decoded(&state);
     let playlist = json!({"name":"Queue","version":1,"data":{"kind":"playlist","cues":[]}});
-    command(
-        &state,
-        json!({"action":"saveRecord","sceneVersion":2,"record":playlist}),
-    )
-    .unwrap();
+    command(&state, json!({"action":"saveRecord","record":playlist})).unwrap();
     let path = files(&root, "scenes/playlists").unwrap().pop().unwrap();
     state.apply_disk_changes(&[path]).unwrap();
     assert!(Arc::ptr_eq(&pixels, &decoded(&state)));
@@ -858,7 +769,7 @@ fn unsupported_or_broken_siblings_do_not_replace_or_retire_a_valid_scene() {
     let id = current["id"].as_str().unwrap();
     let next_id = Uuid::new_v4().to_string();
     let newer = root.join("scenes/future.md");
-    let future = format!("---\nversion: 2\nid: {next_id}\n---\nPrivate text");
+    let future = format!("---\nversion: 99\nid: {next_id}\n---\nPrivate text");
     fs::write(&newer, &future).unwrap();
     fs::write(root.join("scenes/unreadable.md"), "unfinished").unwrap();
     fs::write(root.join("scenes/binary.md"), [0xff, 0xfe]).unwrap();
@@ -945,7 +856,7 @@ fn deleting_pictures_rechecks_confirmed_scene_revisions() {
         command(
             &state,
             json!({
-                "action":"remove", "id":id, "revision":media["revision"], "references":references
+                "action":"remove", "id":id, "revision":media["revision"], "trashReferences":[],"references":references
             }),
         )
     };
@@ -987,7 +898,7 @@ fn picture_deletion_requires_current_confirmation_for_recoverable_scenes() {
     let move_scene = |action: &str| {
         command(
             &state,
-            json!({"action":action,"sceneVersion":2,"id":deleted["id"],"revision":deleted["revision"]}),
+            json!({"action":action,"id":deleted["id"],"revision":deleted["revision"]}),
         )
         .unwrap()
     };
@@ -996,7 +907,13 @@ fn picture_deletion_requires_current_confirmation_for_recoverable_scenes() {
         "action":"remove", "id":id, "revision":media["revision"],
         "references":[[active["id"],active["revision"]]]
     });
-    // An older client is unaware that restoring a scene would leave it broken.
+    // The client must acknowledge both sets, even if one is empty.
+    assert!(
+        command(&state, request.clone())
+            .unwrap_err()
+            .contains("trashReferences")
+    );
+    request["trashReferences"] = json!([]);
     assert!(
         command(&state, request.clone())
             .unwrap_err()
@@ -1117,7 +1034,7 @@ fn approval_binds_the_inspected_original_and_fails_closed_for_aliases() {
     assert!(!matches_screen_media(&state, &image, Some(id)).unwrap());
     command(
         &state,
-        json!({"action":"remove","id":other["id"], "revision":other["revision"], "references":[]}),
+        json!({"action":"remove","id":other["id"], "revision":other["revision"], "references":[], "trashReferences":[]}),
     )
     .unwrap();
     assert!(read_media(&state, other["id"].as_str().unwrap()).is_err());
@@ -1229,11 +1146,7 @@ fn symlinks_are_rejected_for_reads_and_writes() {
 }
 
 fn library(state: &AppState) -> Value {
-    command(
-        state,
-        json!({"action":"list","sceneVersion":2,"mapAnnotationsV1":true}),
-    )
-    .unwrap()
+    command(state, json!({"action":"list"})).unwrap()
 }
 
 #[test]
@@ -1246,12 +1159,7 @@ fn trash_moves_exact_bytes_and_restore_refuses_collisions_and_conflicts() {
         .unwrap()
         .replacen("---\n", "---\nprivate: preserve\n", 1);
     fs::write(&path, &raw).unwrap();
-    let delete = |r: &Value| {
-        command(
-            &state,
-            json!({"action":"delete","id":id,"revision":r,"sceneVersion":2}),
-        )
-    };
+    let delete = |r: &Value| command(&state, json!({"action":"delete","id":id,"revision":r}));
     assert!(delete(&saved["revision"]).is_err());
     let refreshed = library(&state)["scenes"][0].clone();
     let trash = delete(&refreshed["revision"]).unwrap();
@@ -1260,12 +1168,7 @@ fn trash_moves_exact_bytes_and_restore_refuses_collisions_and_conflicts() {
     assert!(library(&state)["scenes"].as_array().unwrap().is_empty());
     let trashed = root.join("scenes/.trash").join(path.file_name().unwrap());
     assert_eq!(fs::read(&trashed).unwrap(), raw.as_bytes());
-    let restore = |r: &Value| {
-        command(
-            &state,
-            json!({"action":"restore","id":id,"revision":r,"sceneVersion":2}),
-        )
-    };
+    let restore = |r: &Value| command(&state, json!({"action":"restore","id":id,"revision":r}));
     assert!(restore(&saved["revision"]).is_err());
     fs::write(&path, &raw).unwrap();
     assert!(restore(&trash["revision"]).is_err());
@@ -1278,15 +1181,12 @@ fn trash_moves_exact_bytes_and_restore_refuses_collisions_and_conflicts() {
 }
 
 #[test]
-fn scene_v2_requires_capability_and_cannot_be_downgraded() {
+fn frame_lock_round_trips_and_cannot_be_downgraded() {
     let (_dir, state, root) = setup();
     let original = save_scene(&state, &draft()).unwrap();
     let mut scene = original.clone();
     scene["items"][0]["frameLocked"] = json!(true);
-    assert!(save_scene(&state, &scene).is_err());
-    scene["version"] = json!(2);
-    assert!(save_scene(&state, &scene).is_err());
-    let save = |s: &Value| command(&state, json!({"action":"save","sceneVersion":2,"scene":s}));
+    let save = |s: &Value| command(&state, json!({"action":"save","scene":s}));
     let current = save(&scene).unwrap();
     assert!(current["items"][0]["frameLocked"].as_bool().unwrap());
     let path = find(&root, current["id"].as_str().unwrap())
@@ -1294,12 +1194,6 @@ fn scene_v2_requires_capability_and_cannot_be_downgraded() {
         .unwrap()
         .path;
     let raw = fs::read(&path).unwrap();
-    assert!(
-        command(&state, json!({"action":"list"})).unwrap()["scenes"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
     assert_eq!(library(&state)["scenes"][0], current);
     let mut old = current.clone();
     old["version"] = json!(1);
@@ -1308,7 +1202,7 @@ fn scene_v2_requires_capability_and_cannot_be_downgraded() {
     assert!(
         command(
             &state,
-            json!({"action":"delete","id":old["id"],"revision":old["revision"]})
+            json!({"action":"delete","playbackRevision":0,"id":old["id"],"revision":old["revision"]})
         )
         .is_err()
     );
@@ -1326,14 +1220,9 @@ fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     let mut layout = draft();
     layout["items"][0]["annotations"] = settings.clone();
     let scene = save_scene(&state, &layout).unwrap();
-    let save = |record: &Value| {
-        command(
-            &state,
-            json!({"action":"saveRecord","sceneVersion":2,"record":record}),
-        )
-    };
+    let save = |record: &Value| command(&state, json!({"action":"saveRecord","record":record}));
     let slot = json!({"kind":"map","id":Uuid::new_v4().to_string(),"rect":[0,0,1,1],"fit":"cover","transparent":true,"annotations":settings,"sourceId":"SECRET","text":"GUARD"});
-    let template=save(&json!({"name":"Frames","version":1,"data":{"kind":"template","canvas":[16,9],"slots":[slot]}})).unwrap();
+    let template=save(&json!({"name":"Frames","version":TEMPLATE_VERSION,"data":{"kind":"template","canvas":[16,9],"slots":[slot]}})).unwrap();
     assert_eq!(template["data"]["slots"][0]["annotations"], settings);
     assert!(template["data"]["slots"][0].get("sourceId").is_none());
     assert!(!template.to_string().contains("GUARD"));
@@ -1366,7 +1255,13 @@ fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     let mut invalid = queue.clone();
     invalid["data"]["cues"][1]["id"] = invalid["data"]["cues"][0]["id"].clone();
     assert!(save(&invalid).is_err());
-    assert!(command(&state, json!({"action":"saveRecord","record":queue})).is_err());
+    assert!(
+        command(
+            &state,
+            json!({"action":"saveRecord","record":queue,"playbackRevision":0})
+        )
+        .is_err()
+    );
     command(
         &state,
         json!({"action":"delete","id":scene["id"],"revision":scene["revision"]}),
@@ -1376,10 +1271,7 @@ fn companions_round_trip_private_notes_and_ids_through_backup_and_rename() {
     assert!(before["scenes"].as_array().unwrap().is_empty());
     assert_eq!(before["trash"][0], scene);
     assert_eq!(before["records"][0], template);
-    let legacy = command(&state, json!({"action":"list","sceneVersion":2})).unwrap();
-    assert_eq!(legacy["records"], json!([queue]));
-    assert_eq!(legacy["trash"], json!([]));
-    assert!(legacy["warnings"][0].is_string());
+    assert_eq!(before["records"][1], queue);
     assert!(state.table_entries().unwrap().is_empty());
     let path = dir.path().join("backup.zip");
     state

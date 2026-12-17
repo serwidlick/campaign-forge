@@ -45,11 +45,12 @@ pub(super) fn check_picture_references(
         Ok(())
     })?;
     // A move preserves the file revision but changes what the GM reviewed.
-    // Legacy clients can still delete pictures without any trash references.
     trash.sort_unstable();
     confirmed_trash.sort_unstable();
     if trash != confirmed_trash {
-        return Err("Review this picture's use in Recently deleted on the latest GM app before deleting it.".into());
+        return Err(
+            "Review this picture's use in Recently deleted again before deleting it.".into(),
+        );
     }
     saved.sort_unstable();
     confirmed.sort_unstable();

@@ -12,7 +12,6 @@ const explicit = JSON.parse(
   await readFile(new URL("./scene-layout.json", import.meta.url), "utf8"),
 );
 const omitted = structuredClone(explicit);
-delete omitted.audioMode;
 delete omitted.master;
 delete omitted.crossfadeMs;
 delete omitted.tracks[0].loopStartMs;
@@ -28,10 +27,11 @@ test("saved layouts accept omitted mix defaults but still require a matching rev
 
 test("mix changes, hidden content and GM notes still distinguish live copies", () => {
   for (const change of [
-    { audioMode: "playlist" },
+    { audioGroups: [{ ...explicit.audioGroups[0], mode: "playlist" }] },
     { master: 0 },
     { crossfadeMs: 1000 },
     ...[
+      { repeatUntilStopped: true },
       { loopStartMs: 100 },
       { loopEndMs: 2000 },
       { overlap: true },

@@ -17,11 +17,11 @@ pub mod share;
 
 /// Playback peers move together. The player socket and scene files have
 /// their own independent versions.
-pub(crate) const PLAYBACK_REVISION: u32 = 1;
+pub(crate) const PLAYBACK_REVISION: u32 = 2;
 const PLAYBACK_UPDATE: &str =
     "Update the host and Campaign Forge apps together, then reload the table and screen pages.";
 
-fn require_playback(revision: Option<u32>) -> Result<(), String> {
+pub(crate) fn require_playback(revision: Option<u32>) -> Result<(), String> {
     if revision == Some(PLAYBACK_REVISION) {
         Ok(())
     } else {

@@ -137,9 +137,6 @@ impl ScreenHub {
         let (snapshot, proof) = self.change(|displays, _| {
             let slots = displays.recipients(&self.epoch, cmd, target)?;
             let (picture, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
-            if !cmd.editor.can_open(&picture.scene) {
-                return Err("Update the GM app to open this scene.".into());
-            }
             if editing || marking {
                 match picture.live_eligibility() {
                     LiveEligibility::Ready => {}
@@ -161,35 +158,10 @@ impl ScreenHub {
                 .ok_or(STALE)?;
             Ok((item.clone(), proof))
         })?;
-        let include_frame = matches!(cmd.action, Action::ReadLive) && cmd.include_frame;
-        let check_sources = editing || marking || include_frame;
+        let check_sources = editing || marking;
         let valid = !check_sources || snapshot.verify_sources(state).is_ok();
-        // Now playing needs the exact painted PNG, including its transparent
-        // overlay for video. Encode once outside both locks. Recovery and
-        // live editing keep their lightweight responses.
-        let frame = if include_frame {
-            if !valid {
-                // A preview read must never interrupt a redraw on the TVs.
-                return Err(STALE.into());
-            }
-            let picture = snapshot.picture.as_ref().ok_or(STALE)?;
-            let moving = !picture.scene.still && picture.scene.visible_videos().next().is_some();
-            let frame = LiveFrame {
-                data: BASE64_STANDARD.encode(&picture.png),
-                poster: moving.then(|| {
-                    picture
-                        .video_poster
-                        .as_ref()
-                        .unwrap_or(&picture.thumbnail)
-                        .clone()
-                }),
-            };
-            Some(frame)
-        } else {
-            None
-        };
         self.check_campaign(state)?;
-        let presenter = if marking || include_frame {
+        let presenter = if marking {
             snapshot.owner.as_ref()
         } else {
             None
@@ -218,15 +190,14 @@ impl ScreenHub {
                 return Ok(status);
             }
             status.live = Some(picture.scene.clone());
-            status.live_frame = frame;
             // Recovery includes whole-body handouts but never authorises a send.
             status.live_proof = editing.then_some(proof);
             Ok(status)
         })
     }
 
-    // Both a pointer sample and a live edit must refer to this exact
-    // confirmed picture. Neither can bypass a whole-body handout preview.
+    // An edit grant belongs to this confirmed picture and cannot bypass
+    // a whole-body handout preview.
     pub(super) fn live_picture<'a>(
         &self,
         displays: &'a Displays,
@@ -236,8 +207,7 @@ impl ScreenHub {
         cmd: &Command,
     ) -> Result<&'a Picture, String> {
         let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
-        if !cmd.editor.supports_tracks(&picture.scene)
-            || picture.live_eligibility() != LiveEligibility::Ready
+        if picture.live_eligibility() != LiveEligibility::Ready
             || cmd.proof.as_ref() != Some(&proof)
         {
             return Err(STALE.into());
@@ -266,15 +236,18 @@ impl ScreenHub {
             else {
                 return Err("Wait for a confirmed picture on each selected screen.".into());
             };
-            let current = shared.get_or_insert((picture, &item.fingerprint));
-            if current.0.digest != picture.digest || current.1 != &item.fingerprint {
+            let current = shared.get_or_insert((picture, &item.fingerprint, &item.occurrence));
+            if current.0.digest != picture.digest
+                || current.1 != &item.fingerprint
+                || current.2 != &item.occurrence
+            {
                 return Err(
                     "Choose a single screen or show the same scene on all screens first.".into(),
                 );
             }
             audience.push((i, &s.token, s.revision, s.dimensions));
         }
-        let (picture, _) = shared.ok_or(STALE)?;
+        let (picture, _, occurrence) = shared.ok_or(STALE)?;
         // Separate from the proof for a single preview + Show. A TV only
         // receives its own opaque frame key, never the GM's approval.
         let binding = serde_json::to_vec(&(
@@ -284,6 +257,7 @@ impl ScreenHub {
             target,
             (target == 0).then(|| displays.group_revision()),
             audience,
+            occurrence,
             owner.map(|o| (&o.token, o.epoch, &o.player)),
             &picture.digest,
             // The approved picture stays the same across a pixel-identical

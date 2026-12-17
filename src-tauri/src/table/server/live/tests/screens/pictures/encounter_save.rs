@@ -67,23 +67,17 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
         )
         .unwrap();
     let mut scene = sample();
-    scene["version"] = json!(2);
     scene["items"][0]["rect"] = json!([0, 0, 0.5, 1]);
     scene["items"][1] = json!({
         "id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":encounter.meta.id,
-        "rect":[0.5,0.0,0.5,1.0],"fit":"contain"
+        "rect":[0.5,0.0,0.5,1.0],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let preview = || {
-        command(
-            host,
-            json!({"action":"preview","scene":scene,"sceneVersion":2}),
-        )
-    };
+    let preview = || command(host, json!({"action":"preview","scene":scene}));
     let first = preview().await.unwrap();
     command(
         host,
         json!({
-            "action":"show","scene":scene,"sceneVersion":2,"epoch":first["epoch"],
+            "action":"show","scene":scene,"epoch":first["epoch"],
             "revision":first["revision"],"proof":first["preview"]["proof"]
         }),
     )
@@ -109,9 +103,7 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
 
     // A non-public turn removes the current marker but keeps the public
     // names, the original caption and the two frames in their exact places.
-    let live = command(host, json!({"action":"readLive","sceneVersion":2}))
-        .await
-        .unwrap();
+    let live = command(host, json!({"action":"readLive"})).await.unwrap();
     assert_eq!(live["failed"], false);
     assert_eq!(live["live"]["items"][0]["text"], "Meet at dawn");
     assert_eq!(live["live"]["items"][1]["rect"], scene["items"][1]["rect"]);
@@ -135,12 +127,9 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
         .unwrap()
         .remove("sourceId");
     heading["items"][1]["text"] = json!("Turn order");
-    let expected = command(
-        host,
-        json!({"action":"preview","scene":heading,"sceneVersion":2}),
-    )
-    .await
-    .unwrap();
+    let expected = command(host, json!({"action":"preview","scene":heading}))
+        .await
+        .unwrap();
     let bytes = frame(&table, &token, &empty).await.bytes().await.unwrap();
     assert!(BASE64_STANDARD.encode(bytes) == expected["preview"]["data"].as_str().unwrap());
 

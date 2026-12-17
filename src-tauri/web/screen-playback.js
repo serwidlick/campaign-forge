@@ -13,9 +13,24 @@ function gapPosition(track, elapsedMs) {
   return schedule.position(elapsedMs);
 }
 
+// Bounds are mandatory even in compact updates. The selection can be
+// longer or shorter than the encoded samples in an individual channel.
+function hasSampleBounds({ durationMs, lastSampleMs, mediaEndMs }) {
+  return (
+    Number.isSafeInteger(durationMs) &&
+    durationMs > 0 &&
+    Number.isSafeInteger(lastSampleMs) &&
+    lastSampleMs >= 0 &&
+    Number.isSafeInteger(mediaEndMs) &&
+    mediaEndMs > lastSampleMs
+  );
+}
+
 // The host owns the transport timeline. Polls and picture redraws are not
 // clock ticks and do not themselves start, seek or restart a track.
 export function trackPosition(program, track, now) {
+  if (!hasSampleBounds(track))
+    throw new Error("Invalid playback sample bounds");
   const rate = track.rate ?? 1;
   // Speaker calibration applies to the separate soundtrack. The picture
   // stays on the group clock, including any authored delay for this clip.
@@ -71,12 +86,8 @@ export function trackPosition(program, track, now) {
   const video = track.video;
   if (video && (manual || (finished && video.end === "poster")))
     at = video.posterMs;
-  const last = track.lastSampleMs;
-  const known = Number.isSafeInteger(last) && last >= 0;
-  const limit = known
-    ? Math.min(last, track.durationMs - 1)
-    : track.durationMs - 20;
-  at = Math.min(at, Math.max(0, limit));
+  const limit = Math.min(track.lastSampleMs, track.durationMs - 1);
+  at = Math.min(at, limit);
   const waiting =
     !visualEnded &&
     !manual &&
@@ -88,12 +99,7 @@ export function trackPosition(program, track, now) {
       now < program.startMs);
   const playing = !paused && !finished && !manual && !waiting;
   // A seek into the silent tail must not replay the final AAC packet.
-  const audioEnded =
-    !video &&
-    known &&
-    Number.isSafeInteger(track.mediaEndMs) &&
-    track.mediaEndMs > last &&
-    position >= track.mediaEndMs;
+  const audioEnded = !video && position >= track.mediaEndMs;
   const gain = betweenRounds
     ? 0
     : fadeGain(
@@ -107,7 +113,7 @@ export function trackPosition(program, track, now) {
     waiting,
     finished,
     // Keep the final picture still if the soundtrack outlasts the video.
-    holdFrame: !!video && known && at === limit,
+    holdFrame: !!video && at === limit,
     audioEnded,
     manual,
     gain,
@@ -515,9 +521,10 @@ export function createPlayback(window, post, observer) {
     const fail = () => failChannel(deck, track);
     try {
       if (
-        (!observer?.openLocal &&
-          (!track.times?.length || !supported(track.mime))) ||
-        !(track.durationMs > 0)
+        !observer?.openLocal &&
+        (!track.times?.length ||
+          track.times.at(-1) >= track.mediaEndMs ||
+          !supported(track.mime))
       )
         return fail();
       const channel = createChannel(
@@ -583,6 +590,14 @@ export function createPlayback(window, post, observer) {
       }
       for (const track of tracks) {
         if (
+          !hasSampleBounds(track) ||
+          typeof track.lowerDuringCues !== "boolean"
+        ) {
+          failChannel(deck, track);
+          if (deck.ended) break;
+          continue;
+        }
+        if (
           deck.channels.has(track.id) ||
           deck.failedLinks.has(track.id) ||
           (program.stopped && track.kind !== "video")
@@ -608,9 +623,7 @@ export function createPlayback(window, post, observer) {
       for (const track of program.tracks) {
         const channel = deck.channels.get(track.id);
         if (channel) {
-          // A host from before the track setting sends only the kind.
-          const lowers = track.lowerDuringCues ?? track.kind === "music";
-          const lower = duck && lowers && !track.duckMusic;
+          const lower = duck && track.lowerDuringCues && !track.duckMusic;
           try {
             statuses.push(
               channel.tick(
@@ -739,9 +752,6 @@ export function createPlayback(window, post, observer) {
       return {
         audio,
         ...videoCaps,
-        multiVideo: true,
-        audioPlaylist: true,
-        audioGroups: true,
         reducedMotion: !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
           ?.matches,
         current: receipt(current),

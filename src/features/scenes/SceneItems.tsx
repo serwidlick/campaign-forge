@@ -228,10 +228,8 @@ export function Inspector({
   canvas,
   offline,
   live,
-  separateDetails,
   checkingMap,
   cancelCheck,
-  modern,
   camera,
   items,
   navigation,
@@ -250,10 +248,8 @@ export function Inspector({
   canvas: Scene["canvas"];
   offline: boolean;
   live: boolean;
-  separateDetails: boolean;
   checkingMap?: SceneItem;
   cancelCheck: () => void;
-  modern: boolean;
   camera?: (item: SceneItem) => ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
   invalid?: (value: boolean) => void;
@@ -408,7 +404,7 @@ export function Inspector({
               transparent={item.transparent}
               onChange={(transparent) => change({ transparent })}
             />
-            {modern && <FrameAppearance item={item} change={change} />}
+            <FrameAppearance item={item} change={change} />
             {item.kind === "map" && (
               <>
                 <MapVisibility
@@ -420,7 +416,6 @@ export function Inspector({
                       ? checkingMap.annotations
                       : undefined
                   }
-                  separateDetails={separateDetails}
                   onChange={(annotations) => change({ annotations })}
                   cancelCheck={cancelCheck}
                   hidden={navigation.hiddenMarks}
@@ -431,7 +426,6 @@ export function Inspector({
                 />
                 <MapControls
                   item={item}
-                  modern={modern}
                   interacting={interacting}
                   endBurst={endBurst}
                   change={change}

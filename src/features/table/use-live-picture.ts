@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { visibleVideos, type Scene } from "@/features/scenes/model";
+import type { Scene } from "@/features/scenes/model";
 import {
   observeScreen,
   type WatchedScreen,
@@ -10,7 +10,6 @@ import type { ScreenSummary } from "@/lib/types";
 import type { DisplayReader } from "./PlayerDisplay";
 import type { Controller } from "./use-playback";
 
-const png = (data: string) => "data:image/png;base64," + data;
 interface Observation {
   address: WatchedScreen;
   reply: WatchReply;
@@ -76,16 +75,13 @@ export function useScreenOutput(
 interface Layout {
   key: string;
   scene: Scene;
-  still?: WatchReply["output"];
 }
 
 /** The hit layer uses only the approved live layout, even when the open
- * editor has an unrelated draft. Read no artwork from a modern host here.
- * Older hosts can return a complete approved still in this same read. */
+ * editor has an unrelated draft. The monitor reads approved pixels separately. */
 export function useLivePicture(
   controller: Controller,
   screen: ScreenSummary,
-  modern: boolean,
   reply: WatchReply | undefined,
   offline: boolean,
 ) {
@@ -94,13 +90,12 @@ export function useLivePicture(
     !offline &&
     !!sceneId &&
     screen.display === "showing" &&
-    screen.liveEligibility !== undefined &&
-    (!modern ||
-      (reply?.confirmed &&
-        !reply.refreshing &&
-        reply.output.revision === revision &&
-        reply.sceneId === sceneId &&
-        reply.presentationId === presentationId));
+    !!presentationId &&
+    reply?.confirmed &&
+    !reply.refreshing &&
+    reply.output.revision === revision &&
+    reply.sceneId === sceneId &&
+    reply.presentationId === presentationId;
   const key = eligible
     ? JSON.stringify([
         target,
@@ -130,28 +125,9 @@ export function useLivePicture(
       )
         return;
       try {
-        const { scene, frame } = modern
-          ? { scene: await controller.live(status, seat), frame: undefined }
-          : await controller.readPicture(status, seat);
+        const scene = await controller.live(status, seat);
         if (!active || scene.id !== sceneId) return;
-        if (
-          !modern &&
-          (!frame?.data || (visibleVideos(scene).length && !frame.poster))
-        ) {
-          setFailed(key);
-          return;
-        }
-        setLayout({
-          key,
-          scene,
-          still: frame && {
-            state: "present",
-            revision,
-            frame: "legacy-" + revision,
-            still: png(frame.data),
-            ...(frame.poster && { poster: png(frame.poster) }),
-          },
-        });
+        setLayout({ key, scene });
         setFailed("");
       } catch {
         if (!active) return;
@@ -163,7 +139,7 @@ export function useLivePicture(
       active = false;
       window.clearTimeout(timer);
     };
-  }, [controller, key, modern, presentationId, revision, target, sceneId]);
+  }, [controller, key, presentationId, revision, target, sceneId]);
   return {
     layout: layout?.key === key ? layout : undefined,
     failed: !!key && failed === key,

@@ -1,5 +1,4 @@
 //! Timing for the one-track fragmented MP4s produced by our encoder.
-//! Only the init and last verified fragment are needed for a legacy copy.
 //! Browser seeks use presentation time, which can differ from decode time.
 use super::{Deserialize, Serialize, prepared};
 
@@ -65,11 +64,12 @@ pub(super) fn start(traf: &[u8]) -> Option<u64> {
     }
 }
 
+#[cfg(any(desktop, test))]
 pub(super) fn tail(traf: &[u8], scale: u32) -> Option<Timing> {
     samples(traf, scale, |_, _, _, _| Some(()))
 }
 
-// Parse each run once. Encoded and legacy copies only need the bounds.
+// Parse each run once. Encoded copies only need the bounds.
 // Stream copies must additionally match the input packet by packet.
 pub(super) fn samples(
     traf: &[u8],

@@ -2,7 +2,7 @@ import { AudioLines, Film, Replace, Trash2 } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { Button } from "@/components/Button";
 import { moveToGroup } from "./audio/groups";
-import { supportsTurnCue, trackStart } from "./audio/audition-plan";
+import { supportsTurnCue } from "./audio/audition-plan";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
 import { cutLabel, trackCut, withoutTrack, withTrack } from "./media-model";
@@ -25,12 +25,10 @@ type Settings = TrackProps & { track: SceneTrack } & (
           editSoundtrack: () => void;
         };
         editVideo?: never;
-        playlist?: never;
       }
     | {
         visual?: never;
         editVideo: () => void;
-        playlist?: SceneTrack[];
       }
   );
 
@@ -152,7 +150,6 @@ export function TrackInspector({
   replace,
   visual,
   editVideo,
-  playlist,
 }: Settings) {
   const { scene, patch, endBurst, library } = editor;
   const [editing, setEditing] = useState<string>();
@@ -162,10 +159,8 @@ export function TrackInspector({
   const audible = !visual && (!video || (video.audio && !video.hidden));
   const linked = !!video && !visual;
   const group = scene.audioGroups?.find((g) => g.id === track.groupId);
-  const queued = group ? group.mode === "playlist" : playlist?.includes(track);
+  const queued = group?.mode === "playlist";
   const cue = group?.mode === "cues";
-  // Without groups a manual track is a soundboard cue that can also loop.
-  const manual = cue || (!group && trackStart(scene, track) === "manual");
   const supportsGap = group?.mode === "together";
   const customLoop =
     !!track.loopStartMs ||
@@ -179,7 +174,7 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
-  const retrigger = manual && !video && (
+  const retrigger = cue && !video && !track.repeatUntilStopped && (
     <label className="block space-y-1">
       <span>When triggered again</span>
       <select
@@ -197,37 +192,33 @@ export function TrackInspector({
       <CueStart
         scene={scene}
         value={track.cueEvent}
-        change={(cueEvent) => update({ cueEvent })}
+        change={(cueEvent) =>
+          update({
+            cueEvent,
+            repeatUntilStopped: cueEvent ? undefined : track.repeatUntilStopped,
+          })
+        }
       />
+      {!track.cueEvent && (
+        <label className="flex items-center gap-2">
+          <input
+            className="accent-ember-400"
+            type="checkbox"
+            checked={!!track.repeatUntilStopped}
+            onChange={(e) =>
+              update({
+                repeatUntilStopped: e.target.checked || undefined,
+                overlap: e.target.checked ? false : track.overlap,
+              })
+            }
+          />{" "}
+          Repeat until stopped
+        </label>
+      )}
       {retrigger}
     </>
   ) : (
     <>
-      {!group && (
-        <label className="flex items-center gap-2">
-          <span>Start</span>
-          <select
-            aria-label="Track start"
-            className={field}
-            value={manual ? "manual" : "show"}
-            onChange={(e) => {
-              const show = e.target.value === "show";
-              // An effect saved before Track start existed is always manual.
-              // Ambience shares its other defaults.
-              update({
-                manual: !show,
-                ...(show && track.kind === "effect" && { kind: "ambience" }),
-              });
-            }}
-          >
-            <option value="show">
-              {playlist ? "In playlist" : "Start on Show"}
-            </option>
-            <option value="manual">Manual</option>
-          </select>
-        </label>
-      )}
-      {retrigger}
       {video ? (
         <div className="grid grid-cols-2 gap-2">
           <label>
@@ -293,7 +284,7 @@ export function TrackInspector({
         />
       )}
       {!queued &&
-        track.loop &&
+        (cue ? track.repeatUntilStopped : track.loop) &&
         !!duration &&
         !(supportsGap && track.loopGapMs) && (
           <InspectorSection

@@ -451,6 +451,8 @@ export function startScreen(window, send, onView) {
       ) {
         return interrupted();
       }
+      if (background && data.state !== "closed" && data.background !== true)
+        return interrupted();
       const receivedAt = performance.now();
       const visible = !background && revision === ack && display.image;
       // Sending a paint receipt is insufficient. Wait for a successful poll
@@ -508,9 +510,7 @@ export function startScreen(window, send, onView) {
           return interrupted();
         session.ack = data.state === "blank" ? revision : null;
         cancel();
-        // An older host immediately answers a poll without a receipt.
-        if (data.background === true) poll();
-        else timeout = window.setTimeout(poll, 500);
+        poll();
         return;
       }
       // A source check can renew the already painted revision. Listen for

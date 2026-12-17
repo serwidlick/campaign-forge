@@ -38,7 +38,7 @@ fn item(kind: &str, id: &str) -> SceneItem {
         locked: false,
         frame_locked: false,
         style: None,
-        annotations: MapAnnotations::All(false),
+        annotations: MapAnnotations::all(false),
     }
 }
 
@@ -50,11 +50,10 @@ fn layout(items: Vec<SceneItem>) -> Scene {
         tracks: vec![],
         visual_cues: vec![],
         visual_cue_groups: vec![],
-        audio_mode: None,
         audio_groups: vec![],
         master: None,
         crossfade_ms: None,
-        version: 1,
+        version: scenes::LATEST_SCENE_VERSION,
         order: 1.,
         canvas: [16, 9],
         items,
@@ -87,7 +86,7 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     let video = |id: &str, cut: &str, x: f64, hidden| {
         serde_json::from_value::<scenes::Track>(json!({
             "id": Uuid::new_v4().to_string(), "clipId": id, "cutId": cut,
-            "name":"Film", "kind":"video", "level":1, "pan":0, "muted":false, "manual":false,
+            "name":"Film", "kind":"video", "lowerDuringCues":false, "level":1, "pan":0, "muted":false, "manual":false,
             "loop":false, "fadeInMs":0, "fadeOutMs":0, "delayMs":0,
             "video":{"rect":[x,0,0.75,1],"fit":"cover","hidden":hidden,"locked":false,
                 "rate":1,"posterMs":0,"end":"hold","audio":false}
@@ -95,7 +94,6 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
         .unwrap()
     };
     let mut scene = layout(vec![]);
-    scene.version = 3;
     scene.tracks = vec![
         video(
             &Uuid::new_v4().to_string(),
@@ -460,7 +458,7 @@ fn scene_pins_use_only_bundled_glyphs_and_public_map_links() {
         ]}),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let editor = layer(&state, &scene.items[0]).unwrap();
     let pins = &editor["annotations"]["pins"];
     assert_eq!(pins.as_array().unwrap().len(), 4);
@@ -515,7 +513,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
     let off = fingerprint(&state, &scene).unwrap();
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let editor = layer(&state, &scene.items[0]).unwrap();
     let overlay = &editor["annotations"];
     assert_eq!(
@@ -542,7 +540,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
         layer(&state, &scene.items[0]).unwrap()["annotations"]["pins"],
         json!([])
     );
-    scene.items[0].annotations = MapAnnotations::All(false);
+    scene.items[0].annotations = MapAnnotations::all(false);
     assert_eq!(fingerprint(&state, &scene).unwrap(), off);
 }
 
@@ -579,7 +577,7 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
             }),
         );
         let mut pins = layout(vec![item("map", &map.meta.id)]);
-        pins.items[0].annotations = MapAnnotations::All(true);
+        pins.items[0].annotations = MapAnnotations::all(true);
         let encounter = page(
             &state,
             "encounter",
@@ -589,8 +587,7 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
                 ]
             }),
         );
-        let mut turns = layout(vec![item("initiative", &encounter.meta.id)]);
-        turns.version = 2;
+        let turns = layout(vec![item("initiative", &encounter.meta.id)]);
         let note = page(&state, "note", json!({"shared":true}));
         let note = state
             .save_element(SaveElementInput {
@@ -661,7 +658,7 @@ fn repeated_map_layers_share_checked_pixels_only_within_one_resolution() {
     let sources = Sources::read(&state, None, &HashSet::from([id])).unwrap();
     let layer = |annotations, reads: &mut FrameReads| {
         let mut layer = item("map", id);
-        layer.annotations = MapAnnotations::All(annotations);
+        layer.annotations = MapAnnotations::all(annotations);
         sources
             .picture(&state, &layer, &mut Sha256::new(), reads)
             .unwrap()
@@ -708,7 +705,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         let pins = flags & 1 != 0;
         let routes = flags & 2 != 0;
         let territories = flags & 4 != 0;
-        scene.items[0].annotations = MapAnnotations::Selected {
+        scene.items[0].annotations = MapAnnotations {
             pins,
             routes,
             territories,
@@ -735,7 +732,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         proof = next;
     }
     // The disabled pin's linked page no longer contributes to this proof.
-    scene.items[0].annotations = MapAnnotations::Selected {
+    scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
@@ -774,7 +771,7 @@ fn pin_shape_tracks_the_public_link_kind_even_without_a_caption() {
         }),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let pins = || layer(&state, &scene.items[0]).unwrap()["annotations"]["pins"].clone();
     let proof = fingerprint(&state, &scene).unwrap();
     assert_eq!(
@@ -819,7 +816,7 @@ fn scene_paths_crossing_the_map_border_keep_their_visible_sections() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert_eq!(editor["annotations"]["routes"].as_array().unwrap().len(), 1);
     assert_eq!(editor["navigation"]["route:0"]["label"], "Coast road");
@@ -902,7 +899,7 @@ fn gm_navigation_uses_the_final_visible_geometry_indexes_and_never_marks_private
     );
     let mut frame = item("map", &map.meta.id);
     assert!(layer(&state, &frame).unwrap().get("navigation").is_none());
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert_eq!(
         editor["navigation"],
@@ -958,7 +955,7 @@ fn a_malformed_public_page_id_is_never_a_navigation_target() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let editor = layer(&state, &frame).unwrap();
     assert!(editor.get("navigation").is_none());
     assert!(!editor.to_string().contains("assets/secret"));
@@ -990,7 +987,7 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
         }),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let overlay = || layer(&state, &scene.items[0]).unwrap()["annotations"].clone();
     let projected = overlay();
     assert_eq!(projected["pins"][0]["label"], "Inn");
@@ -1108,7 +1105,7 @@ fn map_captions_reject_unsafe_text_and_never_expose_restricted_links() {
         }),
     );
     let mut frame = item("map", &map.meta.id);
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let overlay = &layer(&state, &frame).unwrap()["annotations"];
     assert_eq!(overlay["pins"].as_array().unwrap().len(), 1);
     assert_eq!(overlay["territories"].as_array().unwrap().len(), 2);
@@ -1129,7 +1126,7 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
         json!({"shared":true,"image":path,"pins":many}),
     );
     let mut scene = layout(vec![item("map", &map.meta.id)]);
-    scene.items[0].annotations = MapAnnotations::All(true);
+    scene.items[0].annotations = MapAnnotations::all(true);
     let projected = layer(&state, &scene.items[0]).unwrap();
     assert!(projected["annotationError"].is_string());
     assert!(projected["annotations"].is_null());
@@ -1137,13 +1134,13 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
     assert!(fingerprint(&state, &scene).is_err());
     let mut tile = tiny_skia::Pixmap::new(200, 100).unwrap();
     assert!(resolve(&state, &scene, Some(&mut tile)).is_err());
-    scene.items[0].annotations = MapAnnotations::Selected {
+    scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
     };
     assert!(resolve(&state, &scene, Some(&mut tile)).is_ok());
-    scene.items[0].annotations = MapAnnotations::All(false);
+    scene.items[0].annotations = MapAnnotations::all(false);
     let (proof, _, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
 }
@@ -1421,7 +1418,7 @@ fn motion_uses_tile_local_map_offsets_and_absolute_pixel_bounds() {
         Some(json!({"from":[100,100,200,100],"to":[100,100,200,100],"pan":[-50.,50.,1.]}))
     );
     assert!(movement(&draw(&resized), &panned).is_none());
-    frame.annotations = MapAnnotations::All(true);
+    frame.annotations = MapAnnotations::all(true);
     let annotated = draw(&frame);
     assert!(movement(&original, &annotated).is_none());
     frame.view = None;
@@ -1440,7 +1437,7 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
             json!({"image":path,"shared":true,"pins":pins}),
         );
         let mut frame = item("map", &map.meta.id);
-        frame.annotations = MapAnnotations::All(true);
+        frame.annotations = MapAnnotations::all(true);
         frame.transparent = true;
         let mut hidden = item("text", "");
         hidden.text = Some("Inn".into());
@@ -1489,7 +1486,7 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
         ]}),
     );
     let mut map_item = item("map", &map.meta.id);
-    map_item.annotations = MapAnnotations::All(true);
+    map_item.annotations = MapAnnotations::all(true);
     let mut caption = item("text", "");
     caption.text = Some("At the inn".into());
     caption.rect = [0.25, 0.8, 0.5, 0.2];
@@ -1611,8 +1608,9 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
     assert_eq!(result["board"].as_object().unwrap().len(), 3);
     assert_eq!(result.as_object().unwrap().len(), 3);
     let mut scene = layout(vec![board]);
+    scene.version = 1;
     assert!(render(&state, &scene).is_err());
-    scene.version = 2;
+    scene.version = scenes::LATEST_SCENE_VERSION;
     let original = render(&state, &scene).unwrap();
     extra["combatants"][1]["screenName"] = json!("");
     state
@@ -1648,7 +1646,6 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     assert_eq!(data["board"]["names"], json!(["Now · Scout", "Scout"]));
     assert_eq!(data["board"]["current"], 1);
     let mut scene = layout(vec![board]);
-    scene.version = 2;
     let mut tile = tiny_skia::Pixmap::new(480, 720).unwrap();
     resolve(&state, &scene, Some(&mut tile)).unwrap();
     let gold = |y| tile.pixel(48, y).unwrap().red() > 240;
@@ -1732,7 +1729,6 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
         placement: "bottom".into(),
     });
     let mut scene = layout(vec![caption]);
-    scene.version = 2;
     let mut canvas = tiny_skia::Pixmap::new(800, 450).unwrap();
     let (old, _, geometry) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
     assert_eq!(canvas.pixel(1, 1).unwrap().red(), 232);
@@ -1775,8 +1771,7 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
     };
     let encounter = page(&state, "encounter", fight([3, 1]));
     let board = item("battle", &encounter.meta.id);
-    let mut scene = layout(vec![board.clone()]);
-    scene.version = 2;
+    let scene = layout(vec![board.clone()]);
 
     let rendered = render(&state, &scene).unwrap();
     let picture = image::load_from_memory(&rendered.png).unwrap().to_rgba8();

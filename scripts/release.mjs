@@ -1,0 +1,229 @@
+// The release job alone can write to GitHub. Each builder contributes
+// only its own installers and signed updater bundles to this workflow run.
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import console from "node:console";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+const config = readJson("src-tauri/tauri.conf.json");
+const { version } = config;
+const tag = "v" + version;
+const masterRef = "refs/heads/master";
+const tagRef = "refs/tags/" + tag;
+const stem = "Campaign.Forge_" + version + "_";
+const installers = {
+  windows: [
+    {
+      folder: "nsis",
+      suffix: "-setup.exe",
+      name: stem + "x64-setup.exe",
+      target: "windows-x86_64",
+    },
+  ],
+  macos: [
+    {
+      folder: "macos",
+      suffix: ".app.tar.gz",
+      name: stem + "aarch64.app.tar.gz",
+      target: "darwin-aarch64",
+    },
+    { folder: "dmg", suffix: ".dmg", name: stem + "aarch64.dmg" },
+  ],
+  // The updater checks the installer-specific key before the OS/arch key.
+  // Debian installations must receive a .deb, even alongside an AppImage.
+  linux: [
+    {
+      folder: "appimage",
+      suffix: ".AppImage",
+      name: stem + "amd64.AppImage",
+      target: "linux-x86_64",
+    },
+    {
+      folder: "deb",
+      suffix: ".deb",
+      name: stem + "amd64.deb",
+      target: "linux-x86_64-deb",
+    },
+  ],
+  android: [{ name: stem + "arm64.apk" }],
+};
+
+function names(os) {
+  return installers[os].flatMap(({ name, target }) =>
+    target ? [name, name + ".sig"] : [name],
+  );
+}
+
+export function verifySource(ref, head, master, existingTag) {
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(version, readJson("package.json").version);
+  const cargo = readFileSync("src-tauri/Cargo.toml", "utf8");
+  assert.equal(version, cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]);
+  assert.equal(config.bundle.createUpdaterArtifacts, true);
+  assert.ok(ref === masterRef || ref === tagRef, "Wrong release ref");
+  assert.match(head, /^[0-9a-f]{40}$/);
+  assert.equal(head, master, "The release must be the promoted master commit");
+  if (existingTag || ref === tagRef)
+    assert.equal(
+      existingTag,
+      head,
+      "The version tag must name the promoted commit",
+    );
+  return tag;
+}
+
+// Tauri's macOS updater archive does not include an architecture suffix.
+// The workflow also checks the Rust host triple for every desktop builder.
+export function stageDesktop(os, bundle, out) {
+  mkdirSync(out);
+  for (const { folder, suffix, name, target } of installers[os]) {
+    const dir = join(bundle, folder);
+    const matches = readdirSync(dir).filter((f) => f.endsWith(suffix));
+    assert.equal(matches.length, 1, "Expected one " + suffix);
+    const src = join(dir, matches[0]);
+    copyFileSync(src, join(out, name));
+    if (target) copyFileSync(src + ".sig", join(out, name + ".sig"));
+  }
+}
+
+function verifySignature(file, signature, key, dir) {
+  // Keep decoded inputs in the incoming artifact directory, outside
+  // the exact set of files that will be attached to the draft.
+  const pub = join(dir, "updater.pub");
+  const sig = join(dir, "bundle.minisig");
+  writeFileSync(pub, Buffer.from(key, "base64"));
+  writeFileSync(sig, Buffer.from(signature, "base64"));
+  execFileSync("minisign", ["-V", "-m", file, "-p", pub, "-x", sig]);
+}
+
+export function prepareRelease(
+  root,
+  out,
+  repository,
+  sha,
+  verify = verifySignature,
+) {
+  const url = "https://github.com/" + repository + "/releases/";
+  assert.ok(
+    config.plugins.updater.endpoints.some(
+      (endpoint) =>
+        endpoint.toLowerCase() ===
+        (url + "latest/download/latest.json").toLowerCase(),
+    ),
+    "The updater must use this repository",
+  );
+  const platforms = {};
+  mkdirSync(out);
+  for (const os of Object.keys(installers)) {
+    const dir = join(root, "release-" + sha + "-" + os);
+    const expected = names(os);
+    assert.deepEqual(readdirSync(dir).sort(), [...expected].sort());
+    for (const name of expected) {
+      const src = join(dir, name);
+      assert.ok(
+        statSync(src).isFile() && statSync(src).size > 0,
+        "Empty release file " + name,
+      );
+      copyFileSync(src, join(out, name));
+    }
+    for (const { name, target } of installers[os]) {
+      if (!target) continue;
+      const file = join(out, name);
+      const signature = readFileSync(file + ".sig", "utf8").trim();
+      assert.ok(signature, "Missing updater signature");
+      verify(file, signature, config.plugins.updater.pubkey, dir);
+      platforms[target] = {
+        signature,
+        url: url + "download/" + tag + "/" + name,
+      };
+    }
+  }
+  const metadata = { version, pub_date: new Date().toISOString(), platforms };
+  writeFileSync(join(out, "latest.json"), JSON.stringify(metadata, null, 2));
+}
+
+// GitHub ignores target_commitish for existing tags. Read both live refs
+// together because a fetch can leave a deleted tag in the local checkout.
+export function verifyTarget(ref, sha, target, remoteRefs) {
+  const refs = new Map();
+  for (const line of remoteRefs.trim().split(/\r?\n/)) {
+    const [oid, name] = line.split("\t");
+    assert.match(oid, /^[0-9a-f]{40}$/);
+    assert.ok(!refs.has(name), "Duplicate remote ref");
+    refs.set(name, oid);
+  }
+  const tagged = refs.get(tagRef);
+  const peeled = refs.get(tagRef + "^{}");
+  assert.ok(!peeled || tagged, "Missing remote tag");
+  verifySource(ref, sha, refs.get(masterRef), peeled ?? tagged);
+  // Only a manual dispatch on master may create a new tag at publish time.
+  if (!tagged) assert.equal(target, sha, "Wrong target for new release tag");
+}
+
+// Compare the entire draft, including the updater manifest and APK, with
+// the bytes we just checked. A partial upload or a different draft fails.
+export function verifyDraft(draft, out, sha, ref, remoteRefs) {
+  assert.equal(draft.draft, true);
+  assert.equal(draft.prerelease, false);
+  assert.equal(draft.tag_name, tag);
+  verifyTarget(ref, sha, draft.target_commitish, remoteRefs);
+  const expected = Object.keys(installers).flatMap(names).concat("latest.json");
+  assert.deepEqual(
+    draft.assets.map((asset) => asset.name).sort(),
+    expected.sort(),
+  );
+  for (const asset of draft.assets) {
+    const file = join(out, asset.name);
+    assert.equal(asset.state, "uploaded");
+    assert.equal(asset.size, statSync(file).size);
+    const digest = createHash("sha256")
+      .update(readFileSync(file))
+      .digest("hex");
+    assert.equal(asset.digest, "sha256:" + digest, asset.name);
+  }
+}
+
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [, , command, arg] = process.argv;
+  const { GITHUB_REF, GITHUB_REPOSITORY, RELEASE_SHA } = process.env;
+  if (command === "source") {
+    const git = (ref) =>
+      execFileSync("git", ["rev-parse", ref], { encoding: "utf8" }).trim();
+    const tagged = execFileSync("git", ["tag", "--list", tag], {
+      encoding: "utf8",
+    }).trim();
+    console.log(
+      verifySource(
+        GITHUB_REF,
+        git("HEAD"),
+        git("origin/master"),
+        tagged && git("refs/tags/" + tag + "^{commit}"),
+      ),
+    );
+  } else if (command === "desktop") {
+    stageDesktop(arg, "src-tauri/target/release/bundle", "release-assets");
+  } else if (command === "prepare") {
+    prepareRelease("bundles", "release-assets", GITHUB_REPOSITORY, RELEASE_SHA);
+  } else if (command === "verify") {
+    const draft = readJson(0);
+    const remoteRefs = execFileSync(
+      "git",
+      ["ls-remote", "origin", masterRef, tagRef, tagRef + "^{}"],
+      { encoding: "utf8" },
+    );
+    verifyDraft(draft, "release-assets", RELEASE_SHA, GITHUB_REF, remoteRefs);
+  } else throw Error("Unknown release operation");
+}

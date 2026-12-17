@@ -7,7 +7,7 @@ import { sceneClipUrl } from "@/lib/tauri";
 
 import { ClipPreparation } from "./ClipPreparation";
 import { copiesBytes, length } from "./media-list";
-import { audioTrackCount, type TakeAction } from "./media-model";
+import type { TakeAction } from "./media-model";
 import type { Clip, Library, Scene } from "./model";
 import { usePrivatePlayer } from "./private-playback";
 
@@ -63,7 +63,7 @@ export function ClipPreview({
   usePrivatePlayer(player);
   const video = clip.extension === "mp4";
   const copies = clip.cuts?.length ?? 0;
-  const sound = audioTrackCount(clip);
+  const sound = clip.audioTracks;
 
   const controls = {
     "aria-label": "Preview " + clip.name,

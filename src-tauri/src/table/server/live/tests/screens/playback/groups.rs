@@ -12,17 +12,8 @@ fn track(scene: &Value, group: &Value, kind: &str) -> Value {
     t
 }
 
-async fn grouped_poll(table: &Table, token: &str, current: Value, pending: Value) -> Value {
-    // A groups-capable receiver can repeat queues without also advertising
-    // the legacy scene-wide audioPlaylist flag.
-    let input = json!({"pages":1,"dimensions":[1280,720],
-        "playback":{"audio":true,"video":true,"audioGroups":true,
-            "current":current,"pending":pending}});
-    read(request(&table.http, &table.origin, "poll", token, input).await).await
-}
-
 fn preview(scene: &Value, target: u8) -> Value {
-    json!({"action":"preview", "sceneVersion":4, "audioGroups":true,"scene":scene,"target":target})
+    json!({"action":"preview", "scene":scene,"target":target})
 }
 
 async fn show(table: &Table, mut req: Value) {
@@ -53,18 +44,19 @@ async fn music_jumps_keep_the_movie_ambience_and_overlapping_cues_running() {
     cue["overlap"] = json!(true);
     let music = track(&scene, &songs, "music");
     let other = track(&scene, &songs, "ambience");
-    scene["version"] = json!(4);
+
     scene["audioGroups"] = json!([songs, bed, cues]);
     scene["tracks"] = json!([music, rain, cue, other, film]);
     let tv = connect(&table, 1).await;
     let req = preview(&scene, 1);
+    poll_capabilities(&table, &tv, false, true, Value::Null, Value::Null).await;
     assert!(
         command(host, req.clone())
             .await
             .unwrap_err()
-            .contains("audio groups")
+            .contains("cannot play this audio")
     );
-    let poll = |current, pending| grouped_poll(&table, &tv, current, pending);
+    let poll = |current, pending| poll(&table, &tv, current, pending);
     poll(Value::Null, Value::Null).await;
     show(&table, req).await;
     let waiting = poll(Value::Null, Value::Null).await;
@@ -95,6 +87,7 @@ async fn music_jumps_keep_the_movie_ambience_and_overlapping_cues_running() {
         })
     };
     for (op, target) in [
+        ("group", &json!({"id":"music"})),
         ("trigger", &rain),
         ("groupSeek", &bed),
         ("groupPause", &cues),
@@ -112,6 +105,7 @@ async fn music_jumps_keep_the_movie_ambience_and_overlapping_cues_running() {
     ] {
         p = command(host, adjust(&p, op, target)).await.unwrap()["playback"].clone();
     }
+    assert!(p.get("groups").is_none());
     assert!(p.get("playlistDurationMs").is_none());
     let info = &p["audioGroups"][0];
     assert_eq!(info["paused"], true);
@@ -165,19 +159,19 @@ async fn independent_shuffled_playlists_share_slots_before_routing() {
     let b = track(&scene, &two, "effect");
     let c = track(&scene, &one, "music");
     let d = track(&scene, &two, "music");
-    scene["version"] = json!(4);
+
     scene["audioGroups"] = json!([one, two]);
     scene["tracks"] = json!([a, b, c, d]);
     let left = connect(&table, 1).await;
     let right = connect(&table, 2).await;
     for tv in [&left, &right] {
-        grouped_poll(&table, tv, Value::Null, Value::Null).await;
+        poll(&table, tv, Value::Null, Value::Null).await;
     }
     let mut req = preview(&scene, 0);
     req["routing"] = json!({"tracks":{(b["id"].as_str().unwrap()):[1]}});
     show(&table, req).await;
-    let l = grouped_poll(&table, &left, Value::Null, Value::Null).await;
-    let r = grouped_poll(&table, &right, Value::Null, Value::Null).await;
+    let l = poll(&table, &left, Value::Null, Value::Null).await;
+    let r = poll(&table, &right, Value::Null, Value::Null).await;
     let left = &l["playback"]["pending"]["tracks"];
     let right = &r["playback"]["pending"]["tracks"];
     assert_eq!(left[0], right[0]);
@@ -210,11 +204,11 @@ async fn loop_gaps_share_one_seed_and_only_show_cues_trigger_at_commit() {
     welcome["cueEvent"] = json!("show");
     let mut turn = track(&scene, &cues, "effect");
     turn["cueEvent"] = json!("turn");
-    scene["version"] = json!(4);
+
     scene["audioGroups"] = json!([bed, cues]);
     scene["tracks"] = json!([thunder, welcome, turn]);
     let screens = [connect(&table, 1).await, connect(&table, 2).await];
-    let poll = |i: usize, pending| grouped_poll(&table, &screens[i], Value::Null, pending);
+    let poll = |i: usize, pending| poll(&table, &screens[i], Value::Null, pending);
     poll(0, Value::Null).await;
     poll(1, Value::Null).await;
     show(&table, preview(&scene, 0)).await;
@@ -267,23 +261,23 @@ async fn encounter_edits_trigger_only_public_turn_changes_on_an_active_screen() 
     let cues = group("Rotations", "cues");
     let mut line = track(&scene, &cues, "dialogue");
     line["cueEvent"] = json!("turn");
-    scene["version"] = json!(4);
+
     scene["items"] = json!([{"id":Uuid::new_v4().to_string(),"kind":"initiative",
-        "sourceId":encounter.meta.id,"rect":[0,0,1,1],"fit":"contain"}]);
+        "sourceId":encounter.meta.id,"rect":[0,0,1,1],"fit":"contain","annotations":scenes::MapAnnotations::default()}]);
     scene["audioGroups"] = json!([cues]);
     scene["tracks"] = json!([line]);
     let tv = connect(&table, 1).await;
-    grouped_poll(&table, &tv, Value::Null, Value::Null).await;
+    poll(&table, &tv, Value::Null, Value::Null).await;
     show(&table, preview(&scene, 1)).await;
-    let waiting = grouped_poll(&table, &tv, Value::Null, Value::Null).await;
+    let waiting = poll(&table, &tv, Value::Null, Value::Null).await;
     let ready = report(&waiting["playback"]["pending"], "ready");
-    let first = grouped_poll(&table, &tv, Value::Null, ready).await;
+    let first = poll(&table, &tv, Value::Null, ready).await;
     let mut live = first["playback"]["current"].clone();
     assert!(live["tracks"][0]["triggerMs"].is_null());
     // A confirmed frame is required for any encounter save to renew the
     // screen. Keep reporting the active playback as the roster redraws.
     let ack = json!({"pages":1,"dimensions":[1280,720],"ack":first["revision"],
-        "playback":{"audio":true,"video":true,"audioGroups":true,"current":report(&live,"ready")}});
+        "playback":{"audio":true,"video":true,"current":report(&live,"ready")}});
     read(request(&table.http, &table.origin, "poll", &tv, ack).await).await;
     let save = async |encounter: Element, live: &mut Value| {
         let input = SaveElementInput {
@@ -297,7 +291,7 @@ async fn encounter_edits_trigger_only_public_turn_changes_on_an_active_screen() 
         let saved = screen::save_scene_source(host.app.clone(), host.screen.clone(), None, input)
             .await
             .unwrap();
-        let frame = grouped_poll(&table, &tv, report(live, "ready"), Value::Null).await;
+        let frame = poll(&table, &tv, report(live, "ready"), Value::Null).await;
         let updated = &frame["playback"]["current"];
         assert_eq!(updated["id"], live["id"]);
         *live = updated.clone();
@@ -365,7 +359,7 @@ async fn switch_pair(
     request: Value,
     current: [Value; 2],
 ) -> [Value; 2] {
-    let poll = |i: usize, pending| grouped_poll(table, &screens[i], current[i].clone(), pending);
+    let poll = |i: usize, pending| poll(table, &screens[i], current[i].clone(), pending);
     show(table, request).await;
     let waiting = poll(0, Value::Null).await;
     let ready = report(&waiting["playback"]["pending"], "ready");
@@ -390,14 +384,10 @@ async fn finished_speaker_keeps_the_shared_playhead_for_a_split_playlist() {
         scene["id"] = json!("");
         scene["revision"] = Value::Null;
         scene["name"] = json!(name);
-        scene["version"] = json!(4);
+
         scene["audioGroups"] = json!([queue]);
         scene["tracks"] = json!([first, second]);
-        let saved = scenes::command(
-            &state,
-            json!({"action":"save","sceneVersion":4,"audioGroups":true,"scene":scene}),
-        )
-        .unwrap();
+        let saved = scenes::command(&state, json!({"action":"save","scene":scene})).unwrap();
         let mut request = preview(&saved, 0);
         request["routing"] = json!({"tracks":{
             (first["id"].as_str().unwrap()): [1],
@@ -407,7 +397,7 @@ async fn finished_speaker_keeps_the_shared_playhead_for_a_split_playlist() {
     };
     let screens = [connect(&table, 1).await, connect(&table, 2).await];
     for screen in &screens {
-        grouped_poll(&table, screen, Value::Null, Value::Null).await;
+        poll(&table, screen, Value::Null, Value::Null).await;
     }
     let first = split("Entrance");
     let next = split("Hall");
@@ -430,6 +420,7 @@ async fn finished_speaker_keeps_the_shared_playhead_for_a_split_playlist() {
             &table.served,
             json!({"action":"playback","target":0,
                 "playback":{"id":live["id"],"seq":live["seq"],"op":op,
+                    "sequences":{"1":live["seq"],"2":live["seq"]},
                     "trackId":queue,"muted":true,"value":560}
             }),
         )
@@ -460,7 +451,7 @@ async fn playlist_continuation_requires_the_same_order_timing_and_shared_positio
         scene["id"] = json!("");
         scene["revision"] = Value::Null;
         scene["name"] = json!(name);
-        scene["version"] = json!(4);
+
         let bed = group("Other loop", "together");
         let mut tracks = vec![track(&source, &bed, "ambience")];
         let mut groups = vec![bed];
@@ -480,7 +471,7 @@ async fn playlist_continuation_requires_the_same_order_timing_and_shared_positio
         scenes::command(
             &state,
             json!({
-                "action":"save","sceneVersion":4,"audioGroups":true,"scene":scene
+                "action":"save","scene":scene
             }),
         )
         .unwrap()
@@ -492,7 +483,7 @@ async fn playlist_continuation_requires_the_same_order_timing_and_shared_positio
     let duplicate = make_scene("Comparison", 20, true, 2);
     let screens = [connect(&table, 1).await, connect(&table, 2).await];
     for screen in &screens {
-        grouped_poll(&table, screen, Value::Null, Value::Null).await;
+        poll(&table, screen, Value::Null, Value::Null).await;
     }
     let mut active =
         switch_pair(&table, &screens, preview(&a, 0), [Value::Null, Value::Null]).await;

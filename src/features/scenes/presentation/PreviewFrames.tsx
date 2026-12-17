@@ -12,7 +12,12 @@ import {
   defaultWeatherStrength,
 } from "../visual-presets";
 import { members } from "../visual-groups";
-import { visibleVideos, type Library, type Scene } from "../model";
+import {
+  lowersDuringCues,
+  visibleVideos,
+  type Library,
+  type Scene,
+} from "../model";
 
 // Only the letterboxing depends on the display. Match integer dimensions
 // exactly so nearby aspect ratios still get separate previews.
@@ -79,13 +84,15 @@ function privateVideo(scene: Scene, library: Library, campaignId?: string) {
   const tracks = [];
   for (const track of visibleVideos(scene)) {
     const cut = trackCut(track, library);
-    if (!cut) continue;
+    if (!cut?.video || !cut.videoTiming) continue;
     sources.set(track.id, {
       src: sceneCutUrl(campaignId, track.clipId, cut.id, cut.revision, "video"),
       label: "Poster for " + track.name,
     });
     tracks.push({
       ...track,
+      ...cut.videoTiming,
+      lowerDuringCues: lowersDuringCues(track),
       rate: track.video.rate,
       durationMs: cut.endMs - cut.startMs,
     });

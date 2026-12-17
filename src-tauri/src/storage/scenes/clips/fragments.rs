@@ -5,11 +5,12 @@ use super::*;
 use std::io::{Seek, SeekFrom};
 
 mod timing;
-pub(super) use timing::Timing;
+use timing::Timing;
 use timing::child;
 
 const MAX_FRAGMENT: u64 = 2 * 1024 * 1024;
 const MAX_PARTS: usize = 4 * 3600 + 4;
+pub(super) const MAX_INDEX: usize = MAX_PARTS * 160;
 pub(super) const INVALID: &str = "Invalid playback fragments. Prepare the clip again.";
 pub(super) const TOO_LARGE: &str =
     "A playback segment exceeds 2 MiB. Reduce the source resolution.";
@@ -69,16 +70,10 @@ struct Fragment {
     offset: u64,
     ms: u64,
     sha256: String,
-    // Optional additions to the digest-bound sidecar. Old readers ignore
-    // them and existing approvals retain their original bytes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ticks: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ticks: u64,
+    // Only the init has track-wide sample bounds.
+    #[serde(skip_serializing_if = "Option::is_none")]
     timing: Option<Timing>,
-    // The init keeps the track clock even if the final sample run cannot
-    // supply a complete Timing record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    scale: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -92,13 +87,25 @@ pub(super) struct PreviewIndex {
 
 impl Index {
     pub(super) fn load(path: &Path, hash: &str, size: u64) -> Result<Self, String> {
-        let raw = bytes(path, MAX_PARTS * 160)?;
+        let raw = bytes(path, MAX_INDEX)?;
         if digest(&raw) != hash {
             return Err(INVALID.into());
         }
-        let index: Self = serde_json::from_slice(&raw).map_err(error)?;
+        Self::parse(&raw, size)
+    }
+
+    pub(super) fn parse(raw: &[u8], size: u64) -> Result<Self, String> {
+        let index: Self = serde_json::from_slice(raw).map_err(error)?;
+        let timing = index.timing()?;
         if !(2..=MAX_PARTS).contains(&index.0.len())
             || index.0[0].offset != 0
+            || index.0[0].ticks != 0
+            || index.0[0].ms != 0
+            || index.0[1..].iter().any(|p| {
+                p.timing.is_some()
+                    || p.ticks >= timing.end
+                    || p.ticks * 1000 / u64::from(timing.scale) != p.ms
+            })
             || index.0[1].ms != 0
             || index.0[1..].windows(2).any(|w| w[0].ms >= w[1].ms)
         {
@@ -123,23 +130,12 @@ impl Index {
         self.0[1..].iter().map(|part| part.ms).collect()
     }
 
-    pub(super) fn timing(&self, path: &Path, size: u64) -> Result<Option<Timing>, String> {
-        if let Some(t) = self.0[0].timing {
-            return t
-                .valid()
-                .then_some(Some(t))
-                .ok_or_else(|| INVALID.to_string());
-        }
-        // Legacy copies have only millisecond starts. Read two bounded,
-        // verified fragments once when opening a track, never on each poll.
-        let init = self.read(path, size, 0)?;
-        let Some(scale) = timing::timescale(&init) else {
-            return Ok(None);
-        };
-        let last = self.read(path, size, self.0.len() - 1)?;
-        Ok(child(&last, b"moof")
-            .and_then(|m| child(m, b"traf"))
-            .and_then(|t| timing::tail(t, scale)))
+    pub(super) fn timing(&self) -> Result<Timing, String> {
+        self.0
+            .first()
+            .and_then(|p| p.timing)
+            .filter(|t| t.valid())
+            .ok_or_else(|| INVALID.to_string())
     }
 
     // The desktop player opens one file, unlike the screen player which
@@ -148,26 +144,13 @@ impl Index {
     // Our encoder uses one track per file, zero-based timestamps and
     // moof-relative offsets. None of the original boxes need rewriting.
     #[cfg(desktop)]
-    pub(super) fn preview_index(
-        &self,
-        size: u64,
-        video: bool,
-        duration_ms: u64,
-        timing: Option<Timing>,
-    ) -> Result<PreviewIndex, String> {
+    pub(super) fn preview_index(&self, size: u64) -> Result<PreviewIndex, String> {
+        let timing = self.timing()?;
         let parts = &self.0[1..]; // Index::load validated the init and all ranges.
         let len = 32 + 12 * parts.len();
         let mut bytes = Vec::with_capacity(len);
-        let track_scale = timing.map(|t| t.scale).or(self.0[0].scale);
-        let scale = track_scale.unwrap_or(if video { 90_000 } else { 48_000 });
-        if scale == 0 {
-            return Err(INVALID.into());
-        }
-        // Without the original clock, use absolute millisecond endpoints.
-        // Rounding each duration would accumulate seconds of error.
-        let from_ms = |ms: u64| ms.saturating_mul(u64::from(scale)) / 1000;
-        let start = |p: &Fragment| track_scale.and(p.ticks).unwrap_or_else(|| from_ms(p.ms));
-        let earliest = u32::try_from(start(&parts[0])).map_err(|_| INVALID)?;
+        let scale = timing.scale;
+        let earliest = u32::try_from(parts[0].ticks).map_err(|_| INVALID)?;
         bytes.extend_from_slice(&(len as u32).to_be_bytes());
         bytes.extend_from_slice(b"sidx");
         bytes.extend_from_slice(&0_u32.to_be_bytes()); // version 0, no flags
@@ -179,12 +162,9 @@ impl Index {
         for (i, part) in parts.iter().enumerate() {
             let next = parts.get(i + 1);
             let length = next.map_or(size, |p| p.offset) - part.offset;
-            let end = next
-                .map(start)
-                .or_else(|| timing.map(|t| t.end))
-                .unwrap_or_else(|| from_ms(duration_ms).max(start(part).saturating_add(1)));
+            let end = next.map_or(timing.end, |p| p.ticks);
             let ticks = u32::try_from(
-                end.checked_sub(start(part))
+                end.checked_sub(part.ticks)
                     .filter(|n| *n > 0)
                     .ok_or(INVALID)?,
             )
@@ -389,7 +369,7 @@ mod build {
             let mut parts: Vec<Fragment> = Vec::new();
             let mut data = Vec::new();
             let mut offset = 0_u64;
-            let mut scale = if video { 90_000 } else { 48_000 };
+            let mut scale = 0;
             let mut timing: Option<Timing> = None;
             let mut samples = 0;
             let mut group = Sha256::new();
@@ -400,7 +380,7 @@ mod build {
                 let ticks = if offset == 0 {
                     read_box(&mut file, &mut data, b"ftyp")?;
                     read_box(&mut file, &mut data, b"moov")?;
-                    scale = timing::timescale(&data).unwrap_or(scale);
+                    scale = timing::timescale(&data).ok_or(INVALID)?;
                     match input {
                         Input::Remux(expected) => expected.check_init(&data).ok_or(INVALID)?,
                         Input::Encoded => {
@@ -432,7 +412,7 @@ mod build {
                         return Err(INVALID.into());
                     }
                     timing = match input {
-                        Input::Encoded => timing::tail(traf, scale),
+                        Input::Encoded => Some(timing::tail(traf, scale).ok_or(INVALID)?),
                         Input::Remux(expected) => {
                             let (tail, sync) =
                                 verify_run(moof, traf, payload, expected, &mut samples, video)
@@ -458,9 +438,8 @@ mod build {
                     parts.push(Fragment {
                         offset,
                         ms: ticks.checked_mul(1000).ok_or(INVALID)? / u64::from(scale),
-                        ticks: Some(ticks),
+                        ticks,
                         timing: None,
-                        scale: None,
                         sha256: String::new(),
                     });
                 } else if parts.len() < 2 {
@@ -490,9 +469,6 @@ mod build {
                 return Err("The selected range has no usable samples or frames.".into());
             }
             parts[0].timing = timing;
-            if timing.is_none() {
-                parts[0].scale = Some(scale);
-            }
             let bytes = serde_json::to_vec(&Index(parts)).map_err(error)?;
             Ok((hex_digest(&sha.finalize().into()), bytes))
         }

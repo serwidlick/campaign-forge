@@ -13,10 +13,9 @@ import { Button } from "@/components/Button";
 import { AudioChannel } from "./AudioChannel";
 import { useTrackReorder } from "./audio/use-track-reorder";
 import { AudioGroupSection, AudioGroupTools } from "./AudioGroups";
-import { AudioPlayback } from "./AudioPlayback";
 import type { AudioTrackTarget } from "./audio/track-order";
-import { hasManualLoops, lastAudioGroup } from "./audio/groups";
-import { playlistTracks, withoutTrack } from "./media-model";
+import { lastAudioGroup } from "./audio/groups";
+import { withoutTrack } from "./media-model";
 import { AuditionButton, MediaPreview } from "./MediaPreview";
 import { useAudition } from "./use-audition";
 import { useRevealRow } from "./use-reveal-row";
@@ -70,9 +69,6 @@ function VideoShortcut({
 
 export function AudioWorkspace(
   props: TrackProps & {
-    // The draft itself. `editor` shows it grouped and saves the grouping
-    // with the first audio edit.
-    draft: TrackProps["editor"];
     inspector: RefObject<HTMLElement | null>;
     // The sidebar shows one tool at a time: the recordings to add, or the
     // selected track's settings.
@@ -85,8 +81,7 @@ export function AudioWorkspace(
     editVideo: (id: string) => void;
   },
 ) {
-  const { editor, draft, add, replace, open, media, editVideo, inspector } =
-    props;
+  const { editor, add, replace, open, media, editVideo, inspector } = props;
   const { showSettings } = props;
   const sidebar = useRef<HTMLElement>(null);
   const recordings = useRef<HTMLDivElement>(null);
@@ -99,8 +94,6 @@ export function AudioWorkspace(
   const tracks = scene.tracks ?? [];
   const groups = scene.audioGroups ?? [];
   const grouped = groups.length > 0;
-  // Grouping turns manual loops into one-shot cues once it is saved.
-  const loopsBecomeCues = scene !== draft.scene && hasManualLoops(draft.scene);
   const [created, setCreated] = useState<string>();
   const target = lastAudioGroup(scene);
   // Keep fixed video rows outside the drop zone, even in an ungrouped mix.
@@ -119,12 +112,6 @@ export function AudioWorkspace(
   const reorder = useTrackReorder(sortable, editor, recordings, (key, place) =>
     dropRecording.current?.(key, place),
   );
-  const mode =
-    !grouped && library.audioPlaylist
-      ? (scene.audioMode ?? "together")
-      : "together";
-  const eligible = playlistTracks(scene);
-  const playlist = mode === "together" ? undefined : eligible;
   const tool = track && props.settings ? "settings" : "add";
   // Show one sidebar tool and bring it into view. The panel may be hidden
   // until this renders, so render before scrolling.
@@ -169,7 +156,7 @@ export function AudioWorkspace(
             editor={editor}
             preview={preview}
             group={group}
-            order={group ? items : playlist}
+            order={group ? items : undefined}
             reorder={reorder}
             inspect={() => {
               editor.selectTrack(t.id);
@@ -194,7 +181,7 @@ export function AudioWorkspace(
       added.current = undefined;
     }
   }, [target?.id, mixer]);
-  const groupTools = library.audioGroups && (
+  const groupTools = (
     <fieldset
       disabled={offline || editor.loading || editor.pending}
       className="min-w-0 disabled:opacity-60"
@@ -286,12 +273,6 @@ export function AudioWorkspace(
         className="@container/mixer relative flex min-w-0 flex-col gap-3 p-3 @max-[56rem]:[overflow-anchor:none] @min-[56rem]:overflow-auto @min-[70rem]:px-5"
       >
         {reorder.feedback}
-        {loopsBecomeCues && (
-          <p className="text-amber-200">
-            Manual loops will play once as cues after you change this mix. Move
-            them to a Together group to keep them looping.
-          </p>
-        )}
         {/* Without groups, a recording dropped anywhere here joins the mix. */}
         <div
           data-drop-zone
@@ -309,40 +290,27 @@ export function AudioWorkspace(
               disabled={offline}
               className="min-w-0 space-y-3 disabled:opacity-60"
             >
-              {!grouped &&
-                library.audioPlaylist &&
-                (eligible.length > 0 || playlist) && (
-                  <AudioPlayback
-                    mode={mode}
-                    count={eligible.length}
-                    patch={patch}
-                  />
-                )}
               <div ref={sortable} className="space-y-3 empty:hidden">
-                {!grouped
-                  ? audio.length > 0 && channelRows(audio)
-                  : groups.map((group) => {
-                      const members = audio.filter(
-                        (t) => t.groupId === group.id,
-                      );
-                      return (
-                        <AudioGroupSection
-                          key={group.id}
-                          group={group}
-                          editor={editor}
-                          fresh={created === group.id}
-                          count={members.length}
-                          receiving={
-                            reorder.target?.groupId === group.id &&
-                            !reorder.target.anchorId
-                          }
-                        >
-                          {channelRows(members, group)}
-                        </AudioGroupSection>
-                      );
-                    })}
+                {groups.map((group) => {
+                  const members = audio.filter((t) => t.groupId === group.id);
+                  return (
+                    <AudioGroupSection
+                      key={group.id}
+                      group={group}
+                      editor={editor}
+                      fresh={created === group.id}
+                      count={members.length}
+                      receiving={
+                        reorder.target?.groupId === group.id &&
+                        !reorder.target.anchorId
+                      }
+                    >
+                      {channelRows(members, group)}
+                    </AudioGroupSection>
+                  );
+                })}
               </div>
-              {grouped && groupTools}
+              {groupTools}
               {soundtracks.length > 0 && (
                 <>
                   <h3 className="border-t border-ink-800 pt-3 font-semibold">
@@ -357,6 +325,7 @@ export function AudioWorkspace(
               ref={sortable}
               className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-2 py-3 text-center @min-[56rem]:py-8"
             >
+              {groupTools}
               <Music2 size={26} className="text-ink-400" />
               <h3 className="font-semibold text-sm">No tracks in this scene</h3>
               <p className="text-ink-300">
@@ -367,7 +336,7 @@ export function AudioWorkspace(
           )}
         </div>
         {/* Live mixes are compared with, and applied to, the saved layout. */}
-        <SaveMix editor={draft} open={open} />
+        <SaveMix editor={editor} open={open} />
       </div>
       <aside
         ref={sidebar}
@@ -421,7 +390,6 @@ export function AudioWorkspace(
           <AvailableTracks
             key={scene.id}
             library={library}
-            playlist={!!playlist}
             groups={groups}
             target={target}
             disabled={offline || editor.loading || editor.pending}
@@ -459,7 +427,6 @@ export function AudioWorkspace(
                 key={track.id}
                 track={track}
                 editor={editor}
-                playlist={playlist}
                 replace={replace}
                 editVideo={() => editVideo(track.id)}
               />

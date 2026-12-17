@@ -82,7 +82,7 @@ function withCanvas(fallback) {
 }
 
 // Weather moves pre-painted textures. Only their transforms or opacity
-// change per frame. Old scenes use the original mid-strength values.
+// change per frame. The shared renderer supplies the default strength.
 function weatherTint(color, alpha) {
   return color + Math.round(alpha).toString(16).padStart(2, "0");
 }

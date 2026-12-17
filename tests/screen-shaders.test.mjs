@@ -8,7 +8,12 @@ import {
 const cue = { kind: "waves", color: "#8fc4d6", durationMs: 4000, strength: 60 };
 
 // Just enough of a browser to follow the canvas through its whole life.
-function display({ webgl = true, linked = true, compiled = true } = {}) {
+function display({
+  webgl = true,
+  linked = true,
+  compiled = true,
+  renderer,
+} = {}) {
   const state = {
     linked,
     compiled,
@@ -32,10 +37,15 @@ function display({ webgl = true, linked = true, compiled = true } = {}) {
         if (name === "flash") state.flashes.push(value);
       },
       drawArrays: (_mode, _first, count) => state.counts.push(count),
+      getParameter: (key) => (key === "renderer" ? renderer : null),
       getExtension: (name) =>
         name === "WEBGL_lose_context"
           ? { loseContext: () => ++state.released }
-          : { COMPLETION_STATUS_KHR: "compiled" },
+          : name === "WEBGL_debug_renderer_info"
+            ? renderer
+              ? { UNMASKED_RENDERER_WEBGL: "renderer" }
+              : null
+            : { COMPLETION_STATUS_KHR: "compiled" },
     },
     { get: (target, name) => target[name] ?? (() => ({})) },
   );
@@ -161,6 +171,30 @@ test("a TV prepares the slow shaders once, after its first picture and out of si
   assert.equal(tv.released, prepared);
   assert.equal(tv.frames.size, 0);
   assert.equal(tv.container.children.length, 0);
+});
+
+test("software WebGL falls back once on its own screen and preserves motion settings", () => {
+  const software = display({
+    renderer: "ANGLE (Vulkan, SwiftShader Device (Subzero))",
+  });
+  for (const reduced of [true, false]) {
+    const stop = renderVisualCue(software.container, cue, reduced);
+    assert.ok(isCss(software.surface()));
+    assert.ok(
+      software
+        .surface()
+        .children.every((sheet) => !!sheet.animated === !reduced),
+    );
+    stop();
+  }
+  assert.equal(software.canvases.length, 1);
+  assert.equal(software.released, 1);
+  assert.equal(software.frames.size, 0);
+  const accelerated = display({ renderer: "ANGLE (Vulkan, GPU)" });
+  const stop = renderVisualCue(accelerated.container, cue, false);
+  accelerated.frame(1000);
+  assert.ok(accelerated.counts.length);
+  stop();
 });
 
 test("displays without working WebGL use the simpler waves", () => {

@@ -218,10 +218,10 @@ function television(media = false, reduced = false, send, audio) {
     async requestPair() {
       this.submit();
       const check = calls.pop();
-      assert.equal(check.url, "/api/screen/v1/preflight");
+      assert.equal(check.url, "/api/screen/v2/preflight");
       assert.equal(check.headers.Authorization, undefined);
       assert.deepEqual(check.body, {});
-      await check.respond({ playbackRevision: 1 });
+      await check.respond({ playbackRevision: 2 });
     },
     async pair(target = 1) {
       await this.requestPair();
@@ -322,7 +322,7 @@ async function soundScreen() {
   assert.equal(poll.body.soundTest.status, "buffering");
   source.dispatchEvent(new Event("sourceopen"));
   const download = tv.calls.at(-1);
-  assert.equal(download.url, "/api/screen/v1/segment");
+  assert.equal(download.url, "/api/screen/v2/segment");
   assert.equal(download.headers.Authorization, "Bearer tv-only");
   assert.deepEqual(download.body, { revision: 3, index: 0 });
   return {
@@ -408,12 +408,12 @@ test("hiding the TV cancels the pending clip and a reconnect cannot replay it", 
 test("a mismatched display gets an update hint before sharing a code or creating a seat", async () => {
   for (const [reply, status] of [
     [{}, 404],
-    [{ playbackRevision: 2 }, 200],
+    [{ playbackRevision: 1 }, 200],
   ]) {
     const tv = television();
     tv.submit();
     const check = tv.calls.at(-1);
-    assert.equal(check.url, "/api/screen/v1/preflight");
+    assert.equal(check.url, "/api/screen/v2/preflight");
     assert.deepEqual(check.body, {});
     await check.respond(reply, status);
     assert.equal(tv.calls.length, 1);
@@ -427,7 +427,7 @@ test("stopping a receiver removes its handlers and releases an interrupted pairi
   const requests = [];
   const tv = television(false, false, async (action, body, signal, token) => {
     requests.push({ action, body, signal, token });
-    if (action === "preflight") return Response.json({ playbackRevision: 1 });
+    if (action === "preflight") return Response.json({ playbackRevision: 2 });
     if (action === "pair")
       return Response.json({ target: 1, token: "pending", phrase: "Ivy 0012" });
     return new Promise(() => {});
@@ -509,13 +509,13 @@ test("installed screen pairs without a seat, reports a confirmed frame and relea
   const last = () => requests.at(-1);
   assert.equal(last().action, "preflight");
   assert.deepEqual(last().body, {});
-  await last().reply({ playbackRevision: 1 });
+  await last().reply({ playbackRevision: 2 });
   assert.equal(last().action, "pair");
   assert.deepEqual(last().body, { code: "012345" });
   await last().reply({ error: "Wrong room code" }, undefined, 403);
   assert.equal(tv.error.textContent, "Wrong room code");
   tv.submit();
-  await last().reply({ playbackRevision: 1 });
+  await last().reply({ playbackRevision: 2 });
   await last().reply({ target: 2, token: "display-only", phrase: "Ivy 1234" });
   assert.equal(tv.phrase.textContent, "Ivy 1234");
   assert.equal(tv.picture.hidden, true);
@@ -594,7 +594,7 @@ test("installed screen pairs without a seat, reports a confirmed frame and relea
   }
   const leaving = television(true, false, screenTransport(host));
   leaving.submit();
-  await last().reply({ playbackRevision: 1 });
+  await last().reply({ playbackRevision: 2 });
   const pairing = last();
   leaving.stop();
   await pairing.reply({ target: 3, token: "late", phrase: "Maple 1818" });
@@ -644,7 +644,7 @@ test("inline polls skip the image request but still require post-decode confirma
   assert.equal(poll.body.inlineFrame, true);
   await poll.respond(png, 200, picture);
   const confirm = tv.calls.at(-1);
-  assert.equal(confirm.url, "/api/screen/v1/frame");
+  assert.equal(confirm.url, "/api/screen/v2/frame");
   assert.deepEqual(confirm.body, {
     frame: "opaque",
     revision: 4,
@@ -680,7 +680,7 @@ test("rapid redraws keep one painted picture until the latest confirmation", asy
   await tv.calls.at(-1).respond(conflict, 409);
   tv.advance(100);
   assert.equal(tv.picture.children[0], original);
-  assert.equal(tv.calls.at(-1).url, "/api/screen/v1/poll");
+  assert.equal(tv.calls.at(-1).url, "/api/screen/v2/poll");
   await tv.calls.at(-1).respond(png, 200, { ...picture, revision: 7 });
   assert.equal(tv.picture.children[0], original);
   await tv.receive({ valid: true });
@@ -919,8 +919,8 @@ test("pointer uses the fitted image, clears on leave, timeout and Blank, and nev
   assert.deepEqual(
     tv.calls.slice(count).map((c) => [c.url, c.body.ack, c.body.pointerSeq]),
     [
-      ["/api/screen/v1/poll", 4, 2],
-      ["/api/screen/v1/poll", 4, 3],
+      ["/api/screen/v2/poll", 4, 2],
+      ["/api/screen/v2/poll", 4, 3],
     ],
   );
   tv.advance(2001);
@@ -2318,7 +2318,7 @@ test("ordinary redraw holds only the picture, and Blank, hiding or a disconnect 
     } else {
       await tv.calls.at(-1).respond({ ...picture, revision: 5 });
       assert.equal(tv.visual.children.length, 0); // before decode
-      assert.equal(tv.calls.at(-1).url, "/api/screen/v1/frame");
+      assert.equal(tv.calls.at(-1).url, "/api/screen/v2/frame");
       continue;
     }
     assert.equal(tv.visual.children.length, 0, reason);
@@ -2390,7 +2390,7 @@ test("TV downloads a private approved frame once, confirms after paint and relea
   await tv.receive(message);
   await tv.receive(picture);
   const download = tv.calls.at(-1);
-  assert.equal(download.url, "/api/screen/v1/frame");
+  assert.equal(download.url, "/api/screen/v2/frame");
   assert.equal(download.headers.Authorization, "Bearer tv-only");
   assert.equal(download.cache, "no-store");
   assert.equal(download.mode, "same-origin");
@@ -2413,7 +2413,7 @@ test("TV downloads a private approved frame once, confirms after paint and relea
   const count = tv.calls.length;
   await tv.receive(picture);
   assert.equal(tv.calls.length, count + 1);
-  assert.equal(tv.calls.at(-1).url, "/api/screen/v1/poll");
+  assert.equal(tv.calls.at(-1).url, "/api/screen/v2/poll");
   await tv.receive({ state: "blank", revision: 5 });
   assert.deepEqual(tv.revoked, ["blob:1"]);
   assert.equal(tv.picture.hidden, true);
@@ -2434,7 +2434,7 @@ test("a dropped frame download or confirmation retries from a fresh poll without
 
     tv.advance(2000);
     const retry = tv.calls.at(-1);
-    assert.equal(retry.url, "/api/screen/v1/poll");
+    assert.equal(retry.url, "/api/screen/v2/poll");
     assert.equal(retry.body.ack, null);
     assert.equal(retry.body.failed, undefined);
     await retry.respond(picture);
@@ -2461,7 +2461,7 @@ test("Blank racing a frame download or confirmation clears and repolls without a
     assert.equal(tv.text.textContent, "");
     assert.deepEqual(tv.revoked, stage === "confirm" ? ["blob:1"] : []);
     const refresh = tv.calls.at(-1);
-    assert.equal(refresh.url, "/api/screen/v1/poll");
+    assert.equal(refresh.url, "/api/screen/v2/poll");
     assert.equal(refresh.body.ack, null);
     assert.equal(refresh.body.failed, undefined);
     await tv.receive({ state: "blank", revision: 5 });
@@ -2524,7 +2524,7 @@ test("TV pairs by six-digit room code and waits for approval before displaying a
   assert.equal(tv.calls.length, 0);
   await tv.requestPair();
   const [pair] = tv.calls;
-  assert.equal(pair.url, "/api/screen/v1/pair");
+  assert.equal(pair.url, "/api/screen/v2/pair");
   assert.equal(pair.method, "POST");
   assert.equal(pair.credentials, "omit");
   assert.equal(pair.referrerPolicy, "same-origin");
@@ -2537,7 +2537,7 @@ test("TV pairs by six-digit room code and waits for approval before displaying a
   await tv.pair();
   assert.equal(tv.phrase.textContent, "Golden oak");
   const poll = tv.calls.at(-1);
-  assert.equal(poll.url, "/api/screen/v1/poll");
+  assert.equal(poll.url, "/api/screen/v2/poll");
   assert.equal(poll.method, "POST");
   assert.equal(poll.credentials, "omit");
   assert.equal(poll.cache, "no-store");
@@ -2586,7 +2586,7 @@ test("a TV cannot be paired as the All screens target", async () => {
 test("an unusable installed pairing immediately releases its pending slot", async () => {
   const requests = [];
   const tv = television(false, false, async (action, body, signal, token) => {
-    if (action === "preflight") return Response.json({ playbackRevision: 1 });
+    if (action === "preflight") return Response.json({ playbackRevision: 2 });
     requests.push({ action, body, token });
     return Response.json({ token: "pending", phrase: "Golden oak", target: 0 });
   });
@@ -2830,7 +2830,7 @@ test("a hidden TV keeps polling without fetching or acknowledging pictures until
   assert.equal(visible.signal.aborted, true);
   const hidden = tv.calls.at(-1);
   assert.equal(hidden.method, "POST");
-  assert.equal(hidden.url, "/api/screen/v1/poll");
+  assert.equal(hidden.url, "/api/screen/v2/poll");
   assert.equal(hidden.body.background, true);
   assert.equal(hidden.body.ack, null);
   assert.deepEqual(hidden.body.dimensions, [1280, 720]);
@@ -2842,7 +2842,7 @@ test("a hidden TV keeps polling without fetching or acknowledging pictures until
   await hidden.respond({ ...latest, background: true });
   assert.equal(tv.calls.length, count + 1);
   const renewal = tv.calls.at(-1);
-  assert.equal(renewal.url, "/api/screen/v1/poll");
+  assert.equal(renewal.url, "/api/screen/v2/poll");
   assert.equal(renewal.body.background, true);
   assert.equal(renewal.body.ack, null);
   assert.deepEqual(renewal.body.dimensions, [1280, 720]);
@@ -2856,7 +2856,7 @@ test("a hidden TV keeps polling without fetching or acknowledging pictures until
   tv.document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(renewal.signal.aborted, true);
   const restored = tv.calls.at(-1);
-  assert.equal(restored.url, "/api/screen/v1/poll");
+  assert.equal(restored.url, "/api/screen/v2/poll");
   assert.equal(restored.body.background, undefined);
   assert.equal(restored.body.ack, null);
   assert.deepEqual(restored.body.dimensions, [1920, 1080]);
@@ -2869,6 +2869,23 @@ test("a hidden TV keeps polling without fetching or acknowledging pictures until
   tv.tick();
   assert.equal(tv.calls.at(-1).body.ack, 5);
   assert.equal(tv.picture.hidden, false);
+  tv.stop();
+});
+
+test("a background renewal without a host receipt stops until the display returns", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.pictureFrame(picture);
+  tv.document.hidden = true;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  const count = tv.calls.length;
+  await tv.calls.at(-1).respond({ ...picture, revision: 5 });
+  tv.advance(2100);
+  assert.equal(tv.calls.length, count);
+  assert.equal(tv.picture.hidden, true);
+  tv.document.hidden = false;
+  tv.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(tv.calls.at(-1).body.ack, null);
   tv.stop();
 });
 
@@ -2933,7 +2950,7 @@ test("ping batches preserve colour, location and expiry across clicks, resizes a
     point: [0.25, 0.75],
   });
   const batch = (...pings) => ({
-    ...pings.at(-1),
+    seq: pings.at(-1).seq,
     mark: { kind: "ping" },
     pings,
   });
@@ -2976,21 +2993,36 @@ test("ping batches preserve colour, location and expiry across clicks, resizes a
   assert.equal(tv.pings.children.length, 0);
 });
 
-test("legacy pings overlap, reject untrusted colours and clear on Hide, replacement and Blank", async () => {
+test("only bounded ping batches overlap, reject untrusted colours and clear on Hide, replacement and Blank", async () => {
   const tv = television(true, true);
   await tv.pair();
   await tv.pictureFrame(picture);
+  await tv.calls.at(-1).respond({
+    state: "pointer",
+    revision: 4,
+    seq: 1,
+    point: [0.5, 0.5],
+    mark: { kind: "ping" },
+    remainingMs: 2000,
+  });
+  assert.equal(tv.pings.children.length, 0);
   const ping = (seq, revision = 4) =>
     tv.calls.at(-1).respond({
       state: "pointer",
       revision,
       seq,
-      point: [0.5, 0.5],
       mark: { kind: "ping" },
-      color: "url(untrusted)",
-      remainingMs: 2000,
+      pings: Array.from(
+        { length: seq === 17 ? 1 : Math.min(12, seq) },
+        (_, i) => ({
+          seq: seq - i,
+          point: [0.5, 0.5],
+          color: "url(untrusted)",
+          remainingMs: 2000,
+        }),
+      ).reverse(),
     });
-  for (let seq = 1; seq <= 15; seq++) await ping(seq);
+  for (let seq = 2; seq <= 15; seq++) await ping(seq);
   assert.equal(tv.pings.children.length, 12);
   assert.equal(tv.pings.children[0].style.color, "#ffb347");
   await tv.calls
@@ -3125,6 +3157,9 @@ test("pings, bounded ink and timers expire with the public picture", async () =>
       seq,
       point: [0.5, 0.5],
       mark: value,
+      ...(value?.kind === "ping" && {
+        pings: [{ seq, point: [0.5, 0.5], color, remainingMs }],
+      }),
       remainingMs,
       color,
     });
@@ -3236,11 +3271,15 @@ test("a late GM joins ongoing weather without reviving a missed strike or voting
     mark: { kind: "ping" },
     remainingMs: 2000,
   };
-  display.update(data, first);
+  display.update(data, { ...first, pings: [first] });
   const ring = tv.pings.children[0];
   assert.ok(ring);
   tv.advance(100);
-  const confirmed = { ...data, nowMs: 605200, pointer: { ...first, seq: 6 } };
+  const confirmed = {
+    ...data,
+    nowMs: 605200,
+    pointer: { mark: first.mark, seq: 6, pings: [{ ...first, seq: 6 }] },
+  };
   display.update(confirmed);
   assert.equal(tv.pings.children[0], ring);
   const second = { ...first, sampleId: "second", seq: 2 };
@@ -3292,6 +3331,9 @@ test("consecutive unsupported videos each request their approved poster and stay
               kind: "video",
               video: { rect: [0, 0, 1, 1] },
               mime: "video/unsupported",
+              lowerDuringCues: false,
+              lastSampleMs: 4959,
+              mediaEndMs: 5000,
               times: [0],
               durationMs: 5000,
             },

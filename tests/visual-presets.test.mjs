@@ -4,11 +4,13 @@ import { screenEffects } from "../src-tauri/web/screen-effects.js";
 import fixtures from "./effect-recipes.json" with { type: "json" };
 import { loadModule } from "./load-module.mjs";
 
-const [presets, cues, screens, recipes] = await loadModule([
+const [presets, cues, screens, recipes, model, catalogue] = await loadModule([
   "/src/features/scenes/visual-presets.ts",
   "/src/features/scenes/visual-cues.ts",
   "/src/features/table/screen-visuals.ts",
   "/src/features/scenes/effects/recipes.ts",
+  "/src/features/scenes/model.ts",
+  "/src/features/scenes/effects/catalogue.ts",
 ]);
 
 test("every editor preset has a matching display effect and weather options", () => {
@@ -16,13 +18,18 @@ test("every editor preset has a matching display effect and weather options", ()
   const weatherKinds = new Set();
   const original = cues.newVisualCue();
   const ids = new Set();
-  for (const { kind, family, label, flash, version } of presets.visualPresets) {
+  for (const preset of presets.visualPresets) {
+    const { kind, family, label, flash } = preset;
     assert.ok(!ids.has(kind), "Duplicate preset ID " + kind);
     ids.add(kind);
     assert.ok(label.trim(), kind);
-    assert.ok(version <= presets.latestVisualVersion, kind);
+    assert.equal("version" in preset, false, kind);
     const cue = presets.changePreset(original, kind);
-    assert.equal(presets.visualCueVersion(cue), version, kind);
+    assert.equal(
+      model.editedScene(model.newScene(), { visualCues: [cue] }).version,
+      model.sceneVersion,
+      kind,
+    );
     // Only the host can resolve artwork and map features. Model its public
     // output here and exercise real permission checks in the Rust tests.
     let effect = cue;
@@ -72,7 +79,7 @@ test("the editor and receiver accept only their own projection of validated reci
     const effect = project(recipe);
     if (recipe.version === 3) effect.visualSeq = 5;
     assert.equal(typeof screenEffects.prepare(effect), "function");
-    assert.equal(presets.visualCueVersion(privateCue), 8 + recipe.version);
+    assert.equal("minimum" in catalogue.currentTile(privateCue), false);
   }
   for (const recipe of fixtures.invalid) {
     assert.ok(cues.cueProblem({ ...cue, recipe }), JSON.stringify(recipe));
@@ -160,10 +167,13 @@ test("unknown presets are unavailable at every boundary, including on a modern d
 });
 
 test("the editor requires a current scene format and unified visual playback", () => {
-  const host = { sceneVersion: 12, playbackRevision: 1 };
-  assert.equal(presets.editorVisualVersion(host), presets.latestVisualVersion);
-  assert.equal(presets.editorVisualVersion({ ...host, sceneVersion: 11 }), 0);
-  assert.equal(presets.editorVisualVersion({ sceneVersion: 12 }), 0);
+  const host = { sceneVersion: 13, playbackRevision: 2 };
+  assert.equal(model.isCurrentLibrary(host), true);
+  assert.equal(model.isCurrentLibrary({ ...host, sceneVersion: 12 }), false);
+  assert.equal(model.isCurrentLibrary({ sceneVersion: 13 }), false);
+  assert.equal(model.isCurrentLibrary({ ...host, playbackRevision: 1 }), false);
+  for (const tile of catalogue.builtIns)
+    assert.equal("minimum" in tile, false, tile.key);
 });
 
 test("every selected display must support the shared overlay, including for Waves", () => {

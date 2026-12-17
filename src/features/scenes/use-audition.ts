@@ -17,7 +17,6 @@ function playbackKey(
   return JSON.stringify([
     campaignId,
     mix.id,
-    mix.audioMode ?? "together",
     mix.audioGroups?.map((g) => [g.id, g.mode, g.repeat, g.shuffle]),
     mix.tracks?.map((t) => [
       t.id,

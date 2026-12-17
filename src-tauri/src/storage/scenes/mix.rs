@@ -2,15 +2,6 @@
 //! properties of a Show and are never saved with the campaign.
 use super::*;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AudioMode {
-    #[default]
-    Together,
-    Playlist,
-    RepeatPlaylist,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GroupMode {
@@ -67,6 +58,9 @@ pub struct Track {
     pub muted: bool,
     pub manual: bool,
     pub r#loop: bool,
+    /// Manual repeats are independent of a Together track's saved loop switch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_until_stopped: bool,
     pub fade_in_ms: u64,
     pub fade_out_ms: u64,
     pub delay_ms: u64,
@@ -78,17 +72,9 @@ pub struct Track {
     pub overlap: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_on_show: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lower_during_cues: Option<bool>,
+    pub lower_during_cues: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Video>,
-}
-
-impl Track {
-    /// Tracks saved before this was a setting were lowered only as music.
-    pub(crate) fn lowers_during_cues(&self) -> bool {
-        self.lower_during_cues.unwrap_or(self.kind == "music")
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,14 +107,6 @@ impl Scene {
 }
 
 pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
-    if scene.version < 3
-        && (!scene.tracks.is_empty()
-            || scene.audio_mode.is_some()
-            || scene.master.is_some()
-            || scene.crossfade_ms.is_some())
-    {
-        return Err("Audio and video need scene version 3.".into());
-    }
     if scene.tracks.len() > 16
         || !(0.0..=1.0).contains(&scene.master.unwrap_or(1.))
         || scene.crossfade_ms.unwrap_or(0) > 60_000
@@ -139,9 +117,6 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
         );
     }
     let groups = &scene.audio_groups;
-    if !groups.is_empty() && (scene.version < 4 || scene.audio_mode.is_some()) {
-        return Err("Audio groups need scene version 4 and replace scene-wide playback.".into());
-    }
     if groups.len() > 16 {
         return Err("Use at most 16 audio groups.".into());
     }
@@ -154,6 +129,15 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
         }
     }
     for t in &scene.tracks {
+        if t.repeat_until_stopped
+            && (t.cue_event.is_some()
+                || t.overlap == Some(true)
+                || !groups
+                    .iter()
+                    .any(|g| t.group_id.as_ref() == Some(&g.id) && g.mode == GroupMode::Cues))
+        {
+            return Err("Repeat until stopped needs a manual Cues track without overlap.".into());
+        }
         if (t.cue_event.is_some() || t.loop_gap_ms.is_some()) && t.group_id.is_none() {
             return Err("Automatic cues and loop pauses require an audio group.".into());
         }
@@ -169,7 +153,7 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
         }
         match &t.group_id {
             Some(id) if t.video.is_none() && groups.iter().any(|g| &g.id == id) => {}
-            None if groups.is_empty() || t.video.is_some() => {}
+            None if t.video.is_some() => {}
             _ => return Err(
                 "Assign every audio track to one group. Keep video sound linked to its picture."
                     .into(),
@@ -219,13 +203,9 @@ pub(super) fn preserve_tracks(
     scene: &Scene,
     previous: &Scene,
 ) {
-    if scene.version < 3 {
-        return;
-    }
     for (key, remove) in [
         ("tracks", scene.tracks.is_empty()),
         ("audioGroups", scene.audio_groups.is_empty()),
-        ("audioMode", scene.audio_mode.is_none()),
         ("master", scene.master.is_none()),
         ("crossfadeMs", scene.crossfade_ms.is_none()),
     ] {
@@ -251,6 +231,7 @@ pub(super) fn preserve_tracks(
                 "groupId",
                 "cueEvent",
                 "loopGapMs",
+                "repeatUntilStopped",
                 "loopStartMs",
                 "loopEndMs",
                 "continueOnShow",

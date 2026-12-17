@@ -10,7 +10,7 @@ import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 export function destinationKey(status: ScreenStatus | null) {
   return JSON.stringify([
     status?.epoch,
-    status?.target ?? 1,
+    status?.target,
     screenAudience(status).targets.map((s) => [s.target, s.pairingRevision]),
   ]);
 }
@@ -46,8 +46,7 @@ export function displayRows(
           : last.variant
             ? "Live only"
             : "Saved";
-      const selected =
-        status?.target === 0 || (status?.target ?? 1) === s.target;
+      const selected = status?.target === 0 || status?.target === s.target;
       const pending = s.display === "sending" || (selected && updating);
       return {
         key: [status?.epoch, s.target, s.pairingRevision, s.revision].join("/"),

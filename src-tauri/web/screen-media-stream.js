@@ -100,11 +100,10 @@ export function fragmentAt(times, ms) {
   return Math.max(1, lo);
 }
 
-// Reuse a decoded range for short loops or a repeated seek. MP4 times
-// are rounded to milliseconds and individual tracks can end one frame
-// before the exact trim boundary.
-function retained(ranges, from, to, legacyEnd = false) {
-  const tolerance = Math.min(legacyEnd ? 50 : 2, (to - from) / 2);
+// Reuse a decoded range for short loops or a repeated seek. Allow only
+// rounding differences between MP4 timestamps and millisecond bounds.
+function retained(ranges, from, to) {
+  const tolerance = Math.min(2, (to - from) / 2);
   for (let i = 0; i < ranges.length; i++) {
     if (
       ranges.start(i) * 1000 <= from + 2 &&
@@ -141,11 +140,7 @@ export function openStream(window, track, request, fail) {
     keepThrough = 1,
     trimFuture = false,
     lastDiscard = 0;
-  const mediaEnd =
-    Number.isSafeInteger(track.mediaEndMs) &&
-    track.mediaEndMs > times[times.length - 1]
-      ? track.mediaEndMs
-      : track.durationMs;
+  const mediaEnd = track.mediaEndMs;
   function error() {
     if (!signal.aborted) fail();
   }
@@ -175,12 +170,7 @@ export function openStream(window, track, request, fail) {
         }
         while (
           next <= through &&
-          retained(
-            ranges,
-            times[next - 1],
-            times[next] ?? mediaEnd,
-            next === times.length && track.mediaEndMs == null,
-          )
+          retained(ranges, times[next - 1], times[next] ?? mediaEnd)
         )
           next++;
         if (next > through) return;

@@ -11,15 +11,14 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     let seat = table.seat("GM").await;
     let (show, png) = review(&table, &sample(), 1).await;
     let status = command(host, show).await.unwrap();
-    assert_eq!(status["watchScreen"], true);
     let address = json!({
-        "playbackRevision":1, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]
+        "playbackRevision":crate::table::PLAYBACK_REVISION, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]
     });
     let watch = |input| performance::gm(&table, &seat.token, "table_watch_screen", input);
     let read_asset = |input: &Value| {
         table
             .http
-            .post(format!("{}/api/gm/v1/screen-asset", table.origin))
+            .post(format!("{}/api/gm/v2/screen-asset", table.origin))
             .bearer_auth(&seat.token)
             .json(input)
             .send()
@@ -72,10 +71,13 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     assert_eq!(confirmed["confirmed"], true);
     assert_eq!(confirmed["lastPaint"]["revision"], shown["revision"]);
     assert!(confirmed["version"].as_u64() > first["version"].as_u64());
-    let edit = command(host, json!({"action":"editLive"})).await.unwrap();
+    let grant = command(host, json!({"action":"beginTool","tool":"pointer"}))
+        .await
+        .unwrap();
     command(
         host,
-        json!({"action":"pointer","proof":edit["liveProof"],"point":[0.27,0.81]}),
+        json!({"action":"pointer","proof":grant["toolProof"],"point":[0.27,0.81],
+        "sample":{"op":"send","seq":1,"id":format!("{:032x}",1)}}),
     )
     .await
     .unwrap();
@@ -128,7 +130,7 @@ async fn watch_screen_rechecks_gm_authority_and_pairing_after_waiting() {
     let seat = table.seat("GM").await;
     table.pair(&seat.token, "Remote GM", true);
     let status = command(host, json!({"action":"status"})).await.unwrap();
-    let mut input = json!({"playbackRevision":1, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
+    let mut input = json!({"playbackRevision":crate::table::PLAYBACK_REVISION, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
     let first = performance::gm(&table, &seat.token, "table_watch_screen", input.clone()).await;
     input["version"] = first["version"].clone();
     let watching = table

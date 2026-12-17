@@ -83,7 +83,7 @@ Players can join from a browser on the same network, the desktop app or the Andr
 
 Read the [guide in this checkout](docs/README.md) or the [published guide](https://serwidlick.github.io/campaign-forge/guide/). The website reads the guide from `master`. Features on `development` can be ahead of the latest installer.
 
-**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. Nothing else is contacted. On Windows and with the Linux AppImage the update installs itself; the `.deb` is reinstalled by hand.
+**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. Nothing else is contacted. The Linux updater offers the matching signed AppImage or Debian package.
 
 ### Making a release
 
@@ -94,6 +94,8 @@ git fetch origin
 git tag v0.5.0 origin/master
 git push origin v0.5.0
 ```
+
+All desktop builds, signed updater packages, updater metadata and the signed Android APK must come from the same promoted commit. The workflow verifies the files, stages one draft and checks the uploaded digests before publication. A failure leaves the previous release available. Inspect any existing draft for that tag before retrying.
 
 **Update signing.** Every release must be signed with the updater key or the workflow fails, because installed copies would refuse the update. The key pair was made with `pnpm tauri signer generate`; the public half is in `src-tauri/tauri.conf.json`, the private half lives outside the repository and in these secrets:
 
@@ -115,7 +117,7 @@ Losing the private key means installed copies can never update again; a new key 
 | `APPLE_PASSWORD`             | An app-specific password for that Apple ID, made at appleid.apple.com                                                                 |
 | `APPLE_TEAM_ID`              | The ten-character team ID from developer.apple.com → Membership                                                                       |
 
-**Android signing.** The APK is signed with a release keystore when these secrets exist. Without them it is signed with a debug key made on the runner: it installs, but a phone will not upgrade from it to a properly signed build without uninstalling first, so set them before the first release you expect players to keep. Make the keystore once with `keytool -genkeypair -v -keystore campaign-forge.jks -alias campaign-forge -keyalg RSA -keysize 4096 -validity 10000` and keep it safe: a lost keystore means every phone must reinstall. For a local signed build, put the same values in `src-tauri/gen/android/keystore.properties` (gitignored; `storeFile` is relative to that folder).
+**Android signing.** All four Android secrets below are required for a release. Keep the same signing key so installed displays can update in place. Make the keystore once with `keytool -genkeypair -v -keystore campaign-forge.jks -alias campaign-forge -keyalg RSA -keysize 4096 -validity 10000` and keep it safe: a lost keystore means every phone must reinstall. For a local signed build, put the same values in `src-tauri/gen/android/keystore.properties` (gitignored; `storeFile` is relative to that folder).
 
 | Secret                      | Value                                                           |
 | --------------------------- | --------------------------------------------------------------- |

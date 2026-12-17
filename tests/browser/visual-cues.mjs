@@ -37,7 +37,8 @@ function visualControls({ status, send }) {
     await dispatch();
     if (cueId) {
       for (let attempt = 0; attempt < 50; ++attempt) {
-        const current = (await status(0)).screens.filter((s) =>
+        const snapshot = await status(0);
+        const current = snapshot.screens.filter((s) =>
           targets.includes(s.target),
         );
         if (
@@ -47,7 +48,7 @@ function visualControls({ status, send }) {
             return cue?.requestId === request.requestId && cue.painted;
           })
         )
-          return { current, dispatch, sentAt };
+          return { current, dispatch, sentAt, nowMs: snapshot.nowMs };
         await delay(50);
       }
       assert.fail("Missing visual paint receipt");
@@ -245,16 +246,53 @@ async function measureWeather(pages, action, weather) {
     };
   });
   const starts = [];
+  const active = new Map();
   const timed = { visualOnly: true };
   for (let i = 0; i < 30; ++i) {
     const cue = weather[i % weather.length];
-    const { sentAt, current } = await action(cue.id, [1, 2], timed);
+    const { sentAt, current, nowMs } = await action(cue.id, [1, 2], timed);
     starts.push(sentAt);
-    for (const screen of current)
-      assert.equal(
-        screen.activeVisuals.length,
-        new Set(weather.slice(0, i + 1).map((c) => c.id)).size,
+    // Thunder has a short lifetime. Use the receipt clock to distinguish
+    // natural expiry during a slow frame from a lost or replaced play.
+    for (const screen of current) {
+      const previous = active.get(screen.target) ?? new Map();
+      const byId = new Map(screen.activeVisuals.map((row) => [row.id, row]));
+      assert.equal(byId.size, screen.activeVisuals.length);
+      for (const [id, play] of previous) {
+        if (id === cue.id) continue;
+        const row = byId.get(id);
+        if (!row)
+          assert.ok(nowMs >= play.end, "A cue disappeared before its deadline");
+        else {
+          assert.equal(
+            row.seq,
+            play.seq,
+            "Another trigger replaced a different cue",
+          );
+          assert.ok(
+            row.remainingMs <= play.remainingMs,
+            "Another trigger extended a different cue",
+          );
+        }
+      }
+      assert.ok(byId.get(cue.id)?.painted);
+      for (const row of byId.values()) {
+        assert.ok(
+          row.id === cue.id || previous.has(row.id),
+          "Unexpected visual play",
+        );
+        assert.ok(row.remainingMs != null);
+      }
+      active.set(
+        screen.target,
+        new Map(
+          [...byId].map(([id, row]) => [
+            id,
+            { ...row, end: nowMs + row.remainingMs },
+          ]),
+        ),
       );
+    }
     if (i < weather.length) {
       const effects = await onScreens(pages, () => {
         const first = document.querySelector("#visual > span");
@@ -380,7 +418,7 @@ export async function checkVisualCues(left, right, scene, client) {
     },
   };
   const visualCues = [ring, title, ...weather, card, ...recipes, art];
-  const layout = { ...scene, version: 11, visualCues };
+  const layout = { ...scene, visualCues };
   async function show(target) {
     const approved = await send("preview", target, { scene: layout });
     await send(
@@ -602,7 +640,6 @@ export async function checkTogetherCues(left, right, scene, client) {
   const cues = [rain, mist, ...atmosphereCues(), title, drizzle, focus];
   const layout = {
     ...scene,
-    version: 12,
     visualCueGroups: [group],
     visualCues: cues.map((cue) => ({ ...cue, groupId: group.id })),
   };
@@ -888,7 +925,6 @@ async function checkCardsWithMedia(pages, scene, client) {
   const payload = {
     scene: {
       ...scene,
-      version: 12,
       visualCueGroups: [group],
       visualCues: cues,
     },
@@ -993,8 +1029,10 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
   const { gm, send, receipt, status, control } = client;
   const [speaker, silent] = pages;
   const action = visualControls(client);
+  const cues = { id: randomUUID(), name: "Sounds", mode: "cues" };
   const sound = {
     ...scene.tracks[0],
+    groupId: cues.id,
     name: recording.name,
     clipId: recording.id,
     cutId: recording.cuts[0].id,
@@ -1021,10 +1059,10 @@ export async function checkLinkedVisuals(pages, scene, client, recording) {
     action: "save",
     scene: {
       ...scene,
-      version: 10,
       id: "",
       revision: null,
       name: "Signal",
+      audioGroups: [...(scene.audioGroups ?? []), cues],
       tracks: [...scene.tracks, sound],
       visualCues: [bell, ...weather, waves, ...recipes],
     },

@@ -17,71 +17,6 @@ export function newAudioGroup(
   return { id: itemId(), name, mode, level: 1, repeat: mode === "playlist" };
 }
 
-/** Group a scene saved without groups. Automatic tracks stay together or in
- * their queue; manual tracks and effects become cues, so a manual loop plays
- * once. An empty mix gets three groups. The Audio tab shows this grouping
- * and saves it with the first audio edit (see `pendingAudioGroups`). The
- * original loop and timing fields stay on each track when switching modes. */
-export function enableAudioGroups(scene: Scene): Partial<Scene> {
-  if (scene.audioGroups?.length) return {};
-  const playlist = newAudioGroup("playlist");
-  const together = newAudioGroup("together");
-  const cues = newAudioGroup("cues");
-  const audioGroups = [playlist, together, cues];
-  const automatic =
-    !scene.audioMode || scene.audioMode === "together" ? together : playlist;
-  const assigned = new Set<string>();
-  const tracks = scene.tracks?.map((track) => {
-    if (track.video) return track;
-    const group = track.manual || track.kind === "effect" ? cues : automatic;
-    assigned.add(group.id);
-    if (group === playlist)
-      playlist.repeat = scene.audioMode === "repeatPlaylist";
-    return { ...track, groupId: group.id };
-  });
-  if (assigned.has(together.id)) together.name = "Together";
-  if (assigned.has(playlist.id)) playlist.name = "Playlist";
-  return {
-    audioMode: undefined,
-    audioGroups: assigned.size
-      ? audioGroups.filter((g) => assigned.has(g.id))
-      : audioGroups,
-    tracks,
-  };
-}
-
-/** Manual loops that grouping would turn into one-shot cues. */
-export function hasManualLoops(scene: Scene) {
-  return !!scene.tracks?.some((t) => !t.video && t.manual && t.loop);
-}
-
-/** The Audio tab always shows groups. Opening it must not change a scene
- * saved without them, so the grouping stays pending until an audio edit.
- * Reuse it while the mix is unchanged to keep group ids stable. */
-export function pendingAudioGroups() {
-  let last: { id: string; tracks?: SceneTrack[]; mode?: string } | undefined;
-  let grouping: Partial<Scene> = {};
-  return (scene: Scene): Partial<Scene> | undefined => {
-    if (scene.audioGroups?.length) return undefined;
-    const { id, tracks, audioMode: mode } = scene;
-    if (last?.id !== id || last.tracks !== tracks || last.mode !== mode) {
-      last = { id, tracks, mode };
-      grouping = enableAudioGroups(scene);
-    }
-    return grouping;
-  };
-}
-
-/** Save a pending grouping in the same undo step as the edit made in it. */
-export function withPendingGroups(
-  grouping: Partial<Scene> | undefined,
-  change: Partial<Scene>,
-): Partial<Scene> {
-  return grouping && Object.keys(change).length
-    ? { ...grouping, ...change }
-    : change;
-}
-
 function unusedGroupName(groups: AudioGroup[], base: string) {
   let name = base;
   for (let index = 2; groups.some((g) => g.name === name); index++) {
@@ -101,7 +36,14 @@ export function addToGroup(
 ): Partial<Scene> {
   const groups = scene.audioGroups ?? [];
   const tracks = scene.tracks ?? [];
-  if (!groups.length || track.video || tracks.length >= maxTracks) return {};
+  if (track.video || tracks.length >= maxTracks) return {};
+  if (!groups.length && !groupId) {
+    const group = newAudioGroup("together");
+    return {
+      audioGroups: [group],
+      tracks: [...tracks, { ...track, groupId: group.id }],
+    };
+  }
   if (!groups.some((group) => group.id === groupId)) return {};
   return { tracks: [...tracks, { ...track, groupId }] };
 }
@@ -131,16 +73,7 @@ export function cueTrackLimit(scene: Scene) {
 export function addCueTrack(scene: Scene, take: Take) {
   if (cueTrackLimit(scene)) return;
   const tracks = scene.tracks ?? [];
-  let groups = scene.audioGroups;
-  if (!groups?.length) {
-    // Don't migrate a legacy soundtrack (including manual loops) as a side
-    // effect of linking a visual. A fresh mix gets the usual starter groups.
-    if (tracks.some((t) => !t.video)) {
-      const track = newTrack(take, "effect");
-      return { id: track.id, patch: { tracks: [...tracks, track] } };
-    }
-    groups = enableAudioGroups(scene).audioGroups ?? [];
-  }
+  let groups = scene.audioGroups ?? [];
   let group = groups.find((g) => g.mode === "cues");
   if (!group) {
     group = newAudioGroup("cues", unusedGroupName(groups, names.cues));
@@ -151,7 +84,6 @@ export function addCueTrack(scene: Scene, take: Take) {
     id: track.id,
     patch: {
       audioGroups: groups,
-      audioMode: undefined,
       tracks: [...tracks, { ...track, groupId: group.id }],
     },
   };

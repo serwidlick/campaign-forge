@@ -383,7 +383,7 @@ pub(crate) fn prepare_selected(
     {
         return Err("Choose a range within the clip, up to four hours.".into());
     }
-    if audio_track.is_some_and(|i| i >= info.audio_tracks())
+    if audio_track.is_some_and(|i| i >= info.audio_tracks)
         || audio_track.is_none() && demuxer != "mov"
     {
         return Err("Choose an available audio track.".into());
@@ -457,7 +457,7 @@ pub(crate) fn prepare_selected(
         return Err("The original changed. Relink it or import a new file.".into());
     }
     let record = Record::for_screens(Spec {
-        version: if remux.is_some() { 2 } else { 1 },
+        version: prepared::CURRENT_VERSION,
         remux,
         id: cut_id.clone(),
         clip_id: id.to_owned(),
@@ -481,7 +481,7 @@ pub(crate) fn prepare_selected(
         progress(99)?;
         encoder.publish(&text)
     })?;
-    let cut = prepared::load(state, &root, &item, &cut_id, Mode::Deliver)?.cut;
+    let cut = prepared::load(state, &root, &item, &cut_id, Mode::Inspect)?.cut;
     Ok(json!(cut))
 }
 
@@ -495,7 +495,6 @@ pub(crate) fn approve(
 ) -> Result<(), String> {
     let root = desktop::campaign(state, campaign_id)?;
     if approved {
-        // Older private copies and revoked copies may have changed on disk.
         // Verify the bytes outside the campaign lock before restoring access.
         let item = media::original(&root, id)?;
         let verified = prepared::load(state, &root, &item, cut_id, Mode::Verify)?;

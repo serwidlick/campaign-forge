@@ -425,7 +425,8 @@ try {
   await page.waitForFunction(() =>
     window.actions.some(
       (c) =>
-        c.action === "updateLive" && c.scene.items[0].annotations === false,
+        c.action === "updateLive" &&
+        Object.values(c.scene.items[0].annotations).every((v) => !v),
     ),
   );
   // Hold both checks so a second click must include the pending first click.
@@ -469,13 +470,13 @@ try {
     [both],
   );
   console.log("Overlapping map checks publish only the final live selection");
-  await open(1400, "template&legacyMap");
+  await open(1400, "template");
   await page.getByText("Campaign sources", { exact: true }).click();
   await button("The coast").dragTo(button("Choose map", canvas));
   await button("The coast", canvas).waitFor();
-  await unfold(page, "Map details");
-  await page.getByLabel("Shared pins, routes and territories").waitFor();
-  assert.equal(await details.count(), 0);
+  await unfold(page, "Shared map details");
+  await details.waitFor();
+  assert.ok(await pins.isChecked());
   assert.equal(await canvas.getByRole("button").count(), 2);
   await button("Undo").click();
   await button("Choose map", canvas).waitFor();
@@ -531,7 +532,7 @@ try {
   const approved = await page.evaluate(
     () => window.actions.find((c) => c.action === "show").scene,
   );
-  assert.equal(approved.version, 2);
+  assert.equal(approved.version, 13);
   assert.deepEqual(approved.items[0].style, {
     border: "gold",
     align: "left",

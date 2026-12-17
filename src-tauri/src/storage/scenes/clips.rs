@@ -23,12 +23,14 @@ mod prepared;
 #[cfg(all(test, desktop))]
 mod tests;
 #[cfg(desktop)]
+pub(crate) mod upgrade;
+#[cfg(desktop)]
 pub(crate) mod youtube;
 #[cfg(all(test, desktop))]
 pub(crate) use encode::ffmpeg as test_ffmpeg;
 pub(crate) use prepared::{Checks, Stream, poster, resolve};
 #[cfg(all(test, desktop))]
-pub(crate) use tests::{test_playback_clip, test_video_clip};
+pub(crate) use tests::{make_legacy_clip, test_playback_clip, test_video_clip};
 #[cfg(desktop)]
 mod encode;
 #[cfg(desktop)]
@@ -91,8 +93,7 @@ pub(super) struct Metadata {
     modified_ns: u64,
     codec: String,
     duration_ms: u64,
-    #[serde(default)]
-    audio_tracks: Option<usize>,
+    audio_tracks: usize,
 }
 
 #[derive(Serialize)]
@@ -110,6 +111,25 @@ pub(super) struct Clip {
     cuts: Vec<prepared::Cut>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unreadable_cuts: Vec<String>,
+}
+
+#[cfg(desktop)]
+impl Clip {
+    /// Availability for an offline link check. A private or revoked cut can
+    /// still be referenced. Its permission is never a consequence of a link.
+    pub(super) fn available_cuts(&self) -> Result<impl Iterator<Item = &str>, String> {
+        if let Some(name) = self.unreadable_cuts.first() {
+            return Err(format!(
+                "Unreadable playback record: {RECORDS}/cuts/{}/{name}",
+                self.id
+            ));
+        }
+        Ok(self
+            .cuts
+            .iter()
+            .filter(|cut| self.status == "ready" && cut.status == "ready")
+            .map(|cut| cut.id.as_str()))
+    }
 }
 
 fn modified(meta: &fs::Metadata) -> Result<u64, String> {
@@ -171,13 +191,6 @@ fn metadata(item: &media::Original) -> Result<&Metadata, String> {
         .ok_or_else(|| "Invalid private clip record.".into())
 }
 
-impl Metadata {
-    fn audio_tracks(&self) -> usize {
-        self.audio_tracks
-            .unwrap_or_else(|| usize::from(self.codec != "H.264"))
-    }
-}
-
 fn revision(item: &media::Original, current: Option<(u64, u64)>) -> String {
     digest(format!("{}:{current:?}", item.record_revision).as_bytes())
 }
@@ -197,7 +210,7 @@ pub(super) fn summary(state: &AppState, item: &media::Original) -> Result<Clip, 
         status,
         codec: info.codec.clone(),
         duration_ms: info.duration_ms,
-        audio_tracks: info.audio_tracks(),
+        audio_tracks: info.audio_tracks,
         cuts,
         unreadable_cuts,
     })

@@ -15,19 +15,19 @@ const make = (id) =>
     scene,
   );
 
-test("grouping a legacy scene is explicit and undo restores the original order and version", () => {
+test("grouping an ungrouped scene is explicit and undo restores the original order and version", () => {
   const rain = make("rain"),
     waves = make("waves");
   const draft = model.openDraft({
     ...scene,
-    version: 8,
+    version: 13,
     visualCues: [rain, waves],
   });
   const first = groups.stepVisualCue(draft.scene, waves, -1);
   assert.deepEqual(first.visualCues, [waves, rain]);
-  assert.equal(model.edit(draft, first).scene.version, 8);
+  assert.equal(model.edit(draft, first).scene.version, 13);
   const grouped = model.edit(draft, groups.addVisualGroup(draft.scene));
-  assert.equal(grouped.scene.version, 12);
+  assert.equal(grouped.scene.version, 13);
   const [individual, together] = grouped.scene.visualCueGroups;
   assert.equal(individual.mode, "individual");
   assert.equal(together.mode, "together");

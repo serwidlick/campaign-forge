@@ -37,7 +37,7 @@ async fn tool_ownership_is_atomic_bound_to_the_gm_and_safe_after_a_delayed_clear
     assert!(begin(0).await.is_err());
     let _ = read(poll(&b, &two).await).await;
     let first = begin(2).await.unwrap();
-    assert!(first["markOwnership"].as_bool().unwrap());
+    assert!(first["toolProof"].is_string());
     assert!(first.get("live").is_none() && first.get("liveProof").is_none());
     assert!(first["toolProof"].is_string());
     assert!(
@@ -114,7 +114,8 @@ async fn tool_ownership_is_atomic_bound_to_the_gm_and_safe_after_a_delayed_clear
         let received = read(response).await;
         assert_eq!(received["pings"].as_array().unwrap().len(), 2);
         assert_eq!(received["pings"][0]["sampleId"], format!("{:032x}", 1));
-        assert_eq!(received["sampleId"], format!("{:032x}", 2));
+        assert_eq!(received["pings"][1]["sampleId"], format!("{:032x}", 2));
+        assert!(received.get("point").is_none());
         assert!(
             !received
                 .to_string()

@@ -28,9 +28,7 @@ impl AvcProfile {
         Self::ALL.into_iter().find(|p| p.id() == id)
     }
 
-    // Existing converted copies have no explicit codec.
-    pub(super) fn cut_mime(codec: Option<&str>) -> String {
-        let codec = codec.unwrap_or(Self::Baseline.codec());
+    pub(super) fn cut_mime(codec: &str) -> String {
         format!(r#"video/mp4; codecs="{codec}""#)
     }
 
@@ -70,14 +68,11 @@ impl AvcProfile {
 #[test]
 fn delivery_and_receiver_checks_agree_on_the_exact_mime() {
     for (codec, flag) in AvcProfile::cases() {
-        let mime = AvcProfile::cut_mime(Some(codec));
+        let mime = AvcProfile::cut_mime(codec);
         assert_eq!(mime, format!(r#"video/mp4; codecs="{codec}""#));
         assert_eq!(
             AvcProfile::from_mime(&mime).map(AvcProfile::codec),
             flag.map(|_| codec)
         );
-        if flag == Some("video") {
-            assert_eq!(AvcProfile::cut_mime(None), mime);
-        }
     }
 }

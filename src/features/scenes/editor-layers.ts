@@ -5,7 +5,7 @@ import type { Point } from "@/features/map/map-model";
 import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
-import { anyDetails, categories, type MapAnnotations } from "./map-details";
+import { anyDetails, mapAnnotations, type MapAnnotations } from "./map-details";
 import { newItem, type Kind, type SceneItem, type Source } from "./model";
 
 export type Annotations = {
@@ -218,7 +218,7 @@ function subsetKey(
     !layer ||
     !("annotationError" in layer) ||
     !layer.annotationError ||
-    typeof setting === "boolean" ||
+    (setting.pins && setting.routes && setting.territories) ||
     !anyDetails(setting)
   )
     return;
@@ -238,7 +238,12 @@ function filterDetails(
   layer: Layer | undefined,
   setting: MapAnnotations,
 ): Layer | undefined {
-  if (!layer || !("src" in layer) || setting === true) return layer;
+  if (
+    !layer ||
+    !("src" in layer) ||
+    (setting.pins && setting.routes && setting.territories)
+  )
+    return layer;
   if (!anyDetails(setting))
     return {
       ...layer,
@@ -246,7 +251,7 @@ function filterDetails(
       hiddenMarks: undefined,
       annotationError: undefined,
     };
-  const { pins, routes, territories } = categories(setting);
+  const { pins, routes, territories } = setting;
   const marks = layer.annotations;
   // Omit entire categories so the host's per-kind link indexes stay valid.
   const annotations = marks && {
@@ -264,7 +269,7 @@ export function useLayer(
   campaignId: string | undefined,
   kind: KindWithSource,
   source: Source | undefined,
-  setting: MapAnnotations = true,
+  setting: MapAnnotations = mapAnnotations(true),
 ) {
   const key = useMemo(
     () =>

@@ -674,6 +674,10 @@ function weatherQuads(count) {
   return data;
 }
 
+// Some Chromium WebViews accept failIfMajorPerformanceCaveat even when the
+// CPU runs every shader. Remember the fallback for this document only.
+const softwareWeather = new WeakSet();
+
 // Returns nothing when this display has no WebGL. lost reports a later
 // failure, so the caller can put a simpler drawing in its place. Choose
 // between still and animated water before the next frame. settled runs once
@@ -686,7 +690,12 @@ export function createWeatherCanvas(
 ) {
   const { passes, common, still, pixels } = weatherEffects[kind];
   const view = element.ownerDocument.defaultView;
-  if (!view.WebGLRenderingContext || !view.ResizeObserver) return;
+  if (
+    !view.WebGLRenderingContext ||
+    !view.ResizeObserver ||
+    softwareWeather.has(element.ownerDocument)
+  )
+    return;
   const canvas = element.ownerDocument.createElement("canvas");
   canvas.width = canvas.height = 0;
   const gl = canvas.getContext("webgl", {
@@ -699,6 +708,15 @@ export function createWeatherCanvas(
   });
   if (!gl) return;
   const release = () => gl.getExtension("WEBGL_lose_context")?.loseContext();
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  if (
+    info &&
+    /SwiftShader/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  ) {
+    softwareWeather.add(element.ownerDocument);
+    release();
+    return;
+  }
   // Compiling can take half a second the first time. Where the browser can do
   // it in the background, wait for it without holding up the picture.
   const parallel = gl.getExtension("KHR_parallel_shader_compile");

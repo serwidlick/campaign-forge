@@ -26,12 +26,11 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
     let image = gm(json!({"action":"import","name":"Private.jpg","data":BASE64_STANDARD.encode(bytes.get_ref())})).await.unwrap();
     let mut scene = sample();
     let id = Uuid::new_v4().to_string();
-    scene["version"] = json!(6);
     scene["visualCues"] = json!([{
         "id":id, "kind":"image", "sourceId":image["id"], "placement":"left",
         "durationMs":8000, "name":"Secret notes", "color":"#00AAAA"
     }]);
-    let preview = json!({"action":"preview","scene":scene,"sceneVersion":6,"audioGroups":true,"playbackRevision":1});
+    let preview = json!({"action":"preview","scene":scene,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let mut show = preview.clone();
     show["action"] = json!("show");
     show["proof"] = command(host, preview.clone()).await.unwrap()["preview"]["proof"].clone();
@@ -53,7 +52,7 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
     let trigger = async || {
         let status = command(host, json!({"action":"status"})).await.unwrap();
         let screen = &status["screens"][0];
-        command(host,json!({"playbackRevision":1,"action":"triggerVisual","cueId":id,"requestId":Uuid::new_v4().to_string(),
+        command(host,json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","cueId":id,"requestId":Uuid::new_v4().to_string(),
             "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+3000,
             "visualTargets":[{"target":1,"seq":screen["visualSeq"],"pairingRevision":screen["pairingRevision"],"revision":revision}]
         })).await
@@ -85,7 +84,7 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
     let bytes = response.bytes().await.unwrap();
     assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     let status = command(host, json!({"action":"status"})).await.unwrap();
-    let address = json!({"playbackRevision":1,"epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
+    let address = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
     let watch = screen::watch_screen(
         host.app.clone(),
         host.screen.clone(),
@@ -175,14 +174,13 @@ async fn installed_display_reads_twelve_large_cards_outside_the_control_poll() {
         .unwrap();
     let group = Uuid::new_v4().to_string();
     let mut scene = sample();
-    scene["version"] = json!(12);
     scene["visualCueGroups"] = json!([{"id":group, "mode":"together", "name":"Private group"}]);
     scene["visualCues"] = Value::Array((1..=12).map(|n|json!({
         "id":Uuid::new_v4().to_string(),"groupId":group, "kind":"image", "sourceId":image["id"],
         "placement":"left", "durationMs":30000,"name":format!("Private {n}"),"color":"#0055BB"
     })).collect());
     visual_poll(&table, &token, Value::Null, 0).await;
-    let mut show = json!({"action":"preview","scene":scene,"sceneVersion":12,"audioGroups":true});
+    let mut show = json!({"action":"preview","scene":scene});
     show["proof"] = command(host, show.clone()).await.unwrap()["preview"]["proof"].clone();
     show["action"] = json!("show");
     command(host, show).await.unwrap();
@@ -241,12 +239,11 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
     let poll = |ack, seq| visual_poll(&table, &token, ack, seq);
     poll(Value::Null, 0).await;
     let mut scene = sample();
-    scene["version"] = json!(5);
     scene["visualCues"] = json!([{
        "id":Uuid::new_v4().to_string(),"name":"GM-only guide","cueEvent":"show",
        "kind":"focus","center":[0.3,0.5],"radius":0.2,"durationMs":4000,"color":"#aa5500"
     }]);
-    let mut input = json!({"action":"preview","scene":scene,"sceneVersion":5,"audioGroups":true,"playbackRevision":1});
+    let mut input = json!({"action":"preview","scene":scene,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let review = command(s, input.clone()).await.unwrap();
     input["action"] = json!("show");
     input["proof"] = review["preview"]["proof"].clone();
@@ -266,7 +263,7 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
         s.screen.clone(),
         None,
         serde_json::from_value(
-            json!({"playbackRevision":1,"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]}),
+            json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"epoch":status["epoch"],"target":1,"pairingRevision":status["pairingRevision"]}),
         )
         .unwrap(),
     )
@@ -280,7 +277,7 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
     assert!(!effect.to_string().contains("GM-only guide"));
     let link = command(
         s,
-        json!({"action":"editLive","sceneVersion":5,"audioGroups":true,"playbackRevision":1}),
+        json!({"action":"editLive","playbackRevision":crate::table::PLAYBACK_REVISION}),
     )
     .await
     .unwrap();
@@ -288,7 +285,7 @@ async fn a_still_keeps_approved_visuals_and_fires_show_only_on_its_first_paint()
         command(
             s,
             json!({"action":"updateLive","scene":draft,"proof":link["liveProof"],
-        "sceneVersion":5,"audioGroups":true,"playbackRevision":1}),
+        "playbackRevision":crate::table::PLAYBACK_REVISION}),
         )
     };
     scene["visualCues"][0]["center"] = json!([0.4, 0.3]);
@@ -355,12 +352,11 @@ async fn a_player_token_move_keeps_cue_clocks_without_announcing_a_turn() {
         }),
     );
     let mut scene = sample();
-    scene["version"] = json!(5);
     scene["items"] = json!([
         {"id":Uuid::new_v4().to_string(),"kind":"battle","sourceId":fight.meta.id,
-         "rect":[0,0,0.6,1],"fit":"contain"},
+         "rect":[0,0,0.6,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()},
         {"id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":other.meta.id,
-         "rect":[0.6,0,0.4,1],"fit":"contain"}
+         "rect":[0.6,0,0.4,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()}
     ]);
     scene["visualCues"] = json!([
         {"id":Uuid::new_v4().to_string(),"name":"Guide","cueEvent":"show","kind":"focus",
@@ -368,7 +364,7 @@ async fn a_player_token_move_keeps_cue_clocks_without_announcing_a_turn() {
         {"id":Uuid::new_v4().to_string(),"name":"Turn","cueEvent":"turn","kind":"edge",
          "icon":"star","durationMs":4000,"color":"#aa5500"}
     ]);
-    let mut show = json!({"action":"preview","scene":scene,"sceneVersion":5,"audioGroups":true});
+    let mut show = json!({"action":"preview","scene":scene});
     show["proof"] = command(host, show.clone()).await.unwrap()["preview"]["proof"].clone();
     show["action"] = json!("show");
     command(host, show).await.unwrap();
@@ -467,14 +463,13 @@ async fn public_turn_visual_waits_for_the_new_board_and_drops_superseded_turns()
         .unwrap()
     };
     let mut scene = sample();
-    scene["version"] = json!(5);
     scene["items"] = json!([{"id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":encounter.meta.id,
-        "rect":[0,0,1,1],"fit":"contain"}]);
+        "rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()}]);
     scene["visualCues"] = json!([{
         "id":Uuid::new_v4().to_string(),"name":"Private","cueEvent":"turn",
         "kind":"edge","icon":"star","durationMs":4000,"color":"#aa5500"
     }]);
-    let mut show = json!({"action":"preview","scene":scene,"sceneVersion":5,"audioGroups":true,"playbackRevision":1});
+    let mut show = json!({"action":"preview","scene":scene,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let review = command(host, show.clone()).await.unwrap();
     show["action"] = json!("show");
     show["proof"] = review["preview"]["proof"].clone();
@@ -554,12 +549,11 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
     let mut scene = sample();
     let id = Uuid::new_v4().to_string();
     let rain = Uuid::new_v4().to_string();
-    scene["version"] = json!(11);
     scene["visualCues"] = json!([
         {"id":id,"kind":"atmosphere","sourceId":image["id"],"recipe":data["valid"][2],
         "name":"Private sigil","durationMs":8000,"color":"#eeeeee"},
         {"id":rain,"kind":"rain","name":"Storm","durationMs":4000,"color":"#5479af"}]);
-    let editor = json!({"target":1,"sceneVersion":11,"audioGroups":true,"playbackRevision":1});
+    let editor = json!({"target":1,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let mut show = editor.clone();
     show["action"] = json!("preview");
     show["scene"] = scene;
@@ -578,7 +572,7 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
         let snapshot = status().await;
         let seat = &snapshot["screens"][0];
         let mut input = editor.clone();
-        let fields = json!({"playbackRevision":1,"action":"triggerVisual","holdWeather":true,"cueId":cue,"requestId":Uuid::new_v4().to_string(),
+        let fields = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","holdWeather":true,"cueId":cue,"requestId":Uuid::new_v4().to_string(),
             "presentationId":seat["presentationId"],"acceptByMs":snapshot["nowMs"].as_u64().unwrap()+3000,
             "visualTargets":[{"target":1,"seq":seat["visualSeq"],"pairingRevision":seat["pairingRevision"],"revision":rev}]});
         input
@@ -626,7 +620,7 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
     assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 512);
     assert!(!fetch(seq + 1, rev.clone()).await.status().is_success());
     assert!(!fetch(seq, json!(0)).await.status().is_success());
-    let address = json!({"playbackRevision":1,"target":1,"epoch":snapshot["epoch"],"pairingRevision":snapshot["pairingRevision"],
+    let address = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"target":1,"epoch":snapshot["epoch"],"pairingRevision":snapshot["pairingRevision"],
         "revision":rev,"visualSeq":seq});
     let observe =
         || screen::read_asset(host.app.clone(), host.screen.clone(), None, address.clone());

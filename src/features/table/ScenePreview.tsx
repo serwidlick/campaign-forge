@@ -68,24 +68,13 @@ export function ScenePreview({
   const updating = useStore(controller.state, (s) => s.busy === "updateLive");
   const offline = !!useContext(SceneScreens)?.offline || uncertain;
   const [paint, setPaint] = useState<Paint>();
-  const modern = !!status.watchScreen;
   const { reply, read, now, disconnected, stale } = useScreenOutput(
     status.epoch,
     screen,
-    modern && !offline,
+    !offline,
   );
-  const { layout, failed } = useLivePicture(
-    controller,
-    screen,
-    modern,
-    reply,
-    offline,
-  );
-  const output = modern
-    ? reply?.expired
-      ? undefined
-      : reply?.output
-    : layout?.still;
+  const { layout, failed } = useLivePicture(controller, screen, reply, offline);
+  const output = reply?.expired ? undefined : reply?.output;
   const prepared =
     !!output?.frame &&
     paint?.frame === output.frame &&
@@ -94,21 +83,21 @@ export function ScenePreview({
   const sameShow =
     !offline &&
     !screen.pendingPlayback &&
-    (!modern ||
-      (!!reply &&
-        !!output?.frame &&
-        reply.presentationId === screen.presentationId &&
-        !reply.pending &&
-        !reply.interrupted &&
-        !reply.refreshing &&
-        !reply.expired));
+    !!screen.presentationId &&
+    !!reply &&
+    !!output?.frame &&
+    reply.presentationId === screen.presentationId &&
+    !reply.pending &&
+    !reply.interrupted &&
+    !reply.refreshing &&
+    !reply.expired;
   const confirmed =
     prepared &&
     sameShow &&
     !output?.poster &&
     screen.display === "showing" &&
     screen.revision === output?.revision &&
-    (!modern || !!reply?.confirmed);
+    !!reply?.confirmed;
 
   // Map movement retains its existing presentation audience. Selecting a
   // different TV to inspect never changes the command destination.
@@ -133,7 +122,6 @@ export function ScenePreview({
   // The watch can run ahead of our map receipt or lag behind it. A video
   // loop can also briefly buffer on an otherwise confirmed picture.
   const painting =
-    modern &&
     sameShow &&
     !!output &&
     !output.poster &&
@@ -143,12 +131,7 @@ export function ScenePreview({
         !!reply?.confirmed &&
         !!output.playback?.current &&
         paint?.state === "loading"));
-  const tools = useMonitorTools(
-    controller,
-    screen,
-    modern && confirmed,
-    painting,
-  );
+  const tools = useMonitorTools(controller, screen, confirmed, painting);
   // Our camera receipt can beat the monitor stream. Leave the current
   // countdown visible until its next frame arrives, with inputs disabled.
   const hideStale = stale && !(map.active && tools.retainingTimer);
@@ -156,7 +139,7 @@ export function ScenePreview({
     selected &&
     liveRestriction({
       ...status,
-      target: selected.length > 1 ? 0 : selected[0],
+      target: selected.length > 1 ? 0 : selected[0]!,
     });
   const mapHint = map.foreign
     ? "Editing live in Scenes · the map here is view-only."
@@ -175,17 +158,14 @@ export function ScenePreview({
   const hasMap = scene?.items.some(
     (i) => i.kind === "map" && !i.hidden && !i.locked,
   );
-  const notice = modern
-    ? (monitorNotice(
-        screen,
-        reply,
-        paint?.state,
-        offline || disconnected,
-        stale,
-      ) ?? (failed ? "Map controls unavailable" : undefined))
-    : layout?.still
-      ? "Still preview · older host"
-      : "Live picture unavailable · older host";
+  const notice =
+    monitorNotice(
+      screen,
+      reply,
+      paint?.state,
+      offline || disconnected,
+      stale,
+    ) ?? (failed ? "Map controls unavailable" : undefined);
   const destinations = selected && screenNames(selected);
   return (
     <div className="relative flex min-h-[15rem] min-w-0 flex-1 flex-col gap-1.5 @max-[46rem]/now:aspect-video @max-[46rem]/now:flex-auto">

@@ -1,7 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { QueueEntry } from "@/features/scenes/cue-list";
 import { SceneScreens } from "@/features/scenes/screen-context";
-import type { ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   sameTargets,
@@ -9,28 +8,7 @@ import {
   type CueAudience,
 } from "./now-playing-screens";
 import { presentCue, type Refusal } from "./present-cue";
-import { screenAudience } from "./screen-status";
 import type { SceneTarget } from "./use-scene-target";
-
-/**
- * A scene with no audio or video has no playback, yet it is what the screens
- * show. It is the dialog's scene when every screen with a picture shows it;
- * screens showing different scenes are never guessed between.
- */
-function pictureOnly(status: ScreenStatus | null): CueAudience | undefined {
-  const showing = screenAudience(status).screens.filter(
-    (s) => s.display === "showing" && s.sceneId,
-  );
-  const sceneId = showing[0]?.sceneId;
-  if (
-    !sceneId ||
-    showing.some(
-      (s) => s.sceneId !== sceneId || s.playback || s.pendingPlayback,
-    )
-  )
-    return;
-  return { sceneId, targets: showing.map((s) => s.target) };
-}
 
 /** Track the live picture independently from the editor's private cue. */
 export function useShowCue(live: SceneTarget) {
@@ -80,9 +58,7 @@ export function useShowCue(live: SceneTarget) {
       }
     : shown && !shown.playback && stillPlaying(status, shown)
       ? shown
-      : live.playback.scenes.length
-        ? undefined
-        : pictureOnly(status);
+      : undefined;
 
   // Cancel an in-flight Show even when the user switches away and back
   // before a slow catalog read or save has completed.

@@ -1,7 +1,5 @@
-# Builds installers for every desktop platform plus the Android APK
-# and attaches them to a GitHub release. Trigger by pushing a tag like `v0.2.0`, or by hand from the
-# Actions tab. The release is published as soon as the installers are up, so
-# the download page picks it up without a further step.
+# Only the final job can write a release. A failed build or verification
+# leaves the current public installers and updater manifest in place.
 name: Release
 
 on:
@@ -9,28 +7,33 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release-source:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify release comes from master
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the promoted master commit and versions
+        id: source
         run: |
-          case "$GITHUB_REF" in
-            refs/heads/master|refs/tags/v*) ;;
-            *) echo "::error::Select master or a version tag on master to publish a release."; exit 1 ;;
-          esac
-          if ! git merge-base --is-ancestor HEAD origin/master; then
-            echo "::error::Merge development into master before releasing this commit."
-            exit 1
-          fi
+          tag=$(node scripts/release.mjs source)
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          node --test tests/release.test.mjs
 
   build:
     needs: release-source
@@ -39,140 +42,180 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            args: ""
-          - platform: macos-latest # Apple Silicon only; Intel Macs are not supported
-            args: ""
+            os: windows
+            host: x86_64-pc-windows-msvc
+          - platform: macos-latest
+            os: macos
+            host: aarch64-apple-darwin
           - platform: ubuntu-22.04
-            args: ""
+            os: linux
+            host: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: ${{ needs.release-source.outputs.sha }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
       - name: Linux build dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
       - run: pnpm install --frozen-lockfile
-
-      # Sign and notarise the macOS build when the Apple secrets are set.
-      # Without them the build still succeeds, just unsigned (Gatekeeper then
-      # calls the app "damaged" until the quarantine flag is removed).
-      - name: macOS signing secrets
-        if: startsWith(matrix.platform, 'macos') && env.APPLE_CERTIFICATE != ''
+      - name: Build and sign desktop installer and updater
+        shell: bash
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-        run: |
-          {
-            echo "APPLE_CERTIFICATE=${{ secrets.APPLE_CERTIFICATE }}"
-            echo "APPLE_CERTIFICATE_PASSWORD=${{ secrets.APPLE_CERTIFICATE_PASSWORD }}"
-            echo "APPLE_SIGNING_IDENTITY=${{ secrets.APPLE_SIGNING_IDENTITY }}"
-            echo "APPLE_ID=${{ secrets.APPLE_ID }}"
-            echo "APPLE_PASSWORD=${{ secrets.APPLE_PASSWORD }}"
-            echo "APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}"
-            echo "KEYCHAIN_PASSWORD=${{ secrets.APPLE_CERTIFICATE_PASSWORD }}"
-          } >> "$GITHUB_ENV"
-
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signs the update packages the app's updater verifies. Without it
-          # the build fails on purpose: an unsigned release could not update.
+          EXPECTED_HOST: ${{ matrix.host }}
+          PLATFORM: ${{ matrix.os }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ matrix.os == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.os == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.os == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ matrix.os == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ matrix.os == 'macos' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.os == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          rustc -vV | tr -d '\r' | grep -Fx "host: $EXPECTED_HOST"
+          if [[ -n "$APPLE_CERTIFICATE" ]]; then
+            export KEYCHAIN_PASSWORD="$APPLE_CERTIFICATE_PASSWORD"
+          else
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          pnpm tauri build
+          node scripts/release.mjs desktop "$PLATFORM"
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: "Campaign Forge ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
-          releaseBody: |
-            Installers for Windows, macOS and Linux.
+          name: release-${{ needs.release-source.outputs.sha }}-${{ matrix.os }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
 
-            - **Windows:** run the `.exe` installer. It installs for the current user, no admin rights needed. Windows SmartScreen may warn because the build is not code-signed; choose *More info → Run anyway*.
-            - **macOS (Apple Silicon):** open the `.dmg` and drag Campaign Forge to Applications. If macOS calls the app damaged, it is an unsigned build: run `xattr -cr "/Applications/Campaign Forge.app"` once and open it again.
-            - **Linux:** the `.AppImage` runs anywhere (make it executable first); the `.deb` is for Debian and Ubuntu.
-            - **Android** supports players and shared screens. Install the arm64 `.apk` on a compatible phone, tablet or Android TV. To pair a display, choose **Join as screen** on the welcome page.
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
-
-  # The Android app, as one arm64 APK. It is uploaded to the release
-  # the desktop jobs created, so it runs after them. Signed with the release
-  # keystore when the ANDROID_KEYSTORE_* secrets are set (see README.md),
-  # otherwise with a throwaway debug key: that APK installs, but a phone will
-  # not upgrade from it to a later, properly signed one without a reinstall.
   android:
-    needs: [release-source, build]
-    if: ${{ !cancelled() && needs.release-source.result == 'success' }}
+    needs: release-source
     runs-on: ubuntu-latest
     env:
       NDK_VERSION: 27.0.12077973
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: ${{ needs.release-source.outputs.sha }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           key: android
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
       - uses: android-actions/setup-android@v3
         with:
           packages: ndk;${{ env.NDK_VERSION }} platform-tools
-
       - name: Point Tauri at the NDK
         run: echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-
       - run: pnpm install --frozen-lockfile
-
-      - name: Release keystore
-        if: env.ANDROID_KEYSTORE_BASE64 != ''
+      - name: Require the release keystore
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: src-tauri/gen/android
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/release.jks
+          : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
           {
-            echo "storeFile=release.jks"
-            echo "storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
-            echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}"
-            echo "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}"
-          } > src-tauri/gen/android/keystore.properties
-
+            printf 'storeFile=release.jks\nstorePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\nkeyPassword=%s\n' "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"
+          } > keystore.properties
+          cert=$(keytool -exportcert -keystore release.jks -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum)
+          echo "RELEASE_CERT=${cert%% *}" >> "$GITHUB_ENV"
       - run: pnpm tauri android build --apk --target aarch64
-
-      - name: Attach the APK to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the APK against the release certificate
+        shell: bash
         run: |
+          mapfile -t files < <(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk')
+          test "${#files[@]}" -eq 1
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "${files[0]}" | grep -Fxi "Signer #1 certificate SHA-256 digest: $RELEASE_CERT"
           version=$(node -p "require('./package.json').version")
-          tag="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
-          tag="${tag:-v$version}"
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)
-          test -n "$apk" || { echo "no release APK found"; exit 1; }
-          cp "$apk" "Campaign.Forge_${version}_arm64.apk"
-          gh release upload "$tag" "Campaign.Forge_${version}_arm64.apk" --clobber
+          mkdir release-assets
+          cp "${files[0]}" "release-assets/Campaign.Forge_${version}_arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ needs.release-source.outputs.sha }}-android
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [release-source, build, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_SHA: ${{ needs.release-source.outputs.sha }}
+      TAG: ${{ needs.release-source.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.release-source.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-${{ needs.release-source.outputs.sha }}-*
+          path: bundles
+      - name: Verify all bundles and generate the signed update manifest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          node scripts/release.mjs prepare
+      - name: Stage a single draft and verify every uploaded digest before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          tags=$(gh api --paginate "$repo/releases" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$tags"; then
+            echo "::error::A release or draft already exists for this tag. Review it before retrying."
+            exit 1
+          fi
+          gh release create "$TAG" release-assets/* --draft --target "$RELEASE_SHA" \
+            --title "Campaign Forge $TAG" --notes-file - <<'NOTES'
+          Installers for Windows, macOS (Apple Silicon), Linux and Android.
+
+          Update the host, GMs and installed displays together and reload browser displays. On the desktop, open older campaigns with sync paused. Keep the original and the private backup, then use the upgraded copy for future sessions.
+
+          - **Windows** — Run the `.exe` installer. Windows SmartScreen may warn about unsigned builds.
+          - **macOS** — Open the `.dmg` and drag Campaign Forge to Applications.
+          - **Linux** — Make the `.AppImage` executable, or install the `.deb` on Debian or Ubuntu.
+          - **Android** — Install the arm64 `.apk` on a compatible phone, tablet or Android TV. To pair a display, choose **Join as screen**.
+          NOTES
+          id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
+          git fetch --tags origin master:refs/remotes/origin/master
+          test "$(node scripts/release.mjs source)" = "$TAG"
+          gh api "$repo/releases/$id" | node scripts/release.mjs verify
+          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --silent

@@ -15,6 +15,7 @@ const cut = {
   revision: "one",
   status: "ready",
   video: true,
+  videoCodec: "avc1.42C028",
   audioTrack: 0,
   approved: true,
 };

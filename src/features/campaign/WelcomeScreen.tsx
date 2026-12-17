@@ -346,7 +346,7 @@ export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
                           {latest.name}
                         </span>
                         <span
-                          className={`truncate font-mono text-xs text-ink-400 ${
+                          className={`break-all font-mono text-xs text-ink-400 ${
                             latestMissing ? "line-through" : ""
                           }`}
                         >
@@ -462,7 +462,7 @@ export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
                                 {c.name}
                               </span>
                               <span
-                                className={`truncate font-mono text-xs text-ink-400 ${
+                                className={`break-all font-mono text-xs text-ink-400 ${
                                   gone ? "line-through" : ""
                                 }`}
                               >

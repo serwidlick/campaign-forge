@@ -6,12 +6,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/Button";
-import { sceneCommand, errorMessage } from "@/lib/tauri";
+import { readSceneLibrary } from "@/features/scenes/library/read-library";
+import { errorMessage } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { groupedChannelLabel } from "./channel-label";
 import { mixChannelLocked, mixDefaults, mixMatches } from "./media-model";
-import type { Library, Scene } from "./model";
+import type { Scene } from "./model";
 import { SceneScreens } from "./screen-context";
 import type { useScenes } from "./use-scenes";
 
@@ -50,9 +51,7 @@ export function SaveMix({
       active.current = null;
     };
   }, [scene, blocked, campaignId]);
-  const targets = screens?.filter(
-    (s) => s.playback && s.playback.hasAudio !== false,
-  );
+  const targets = screens?.filter((s) => s.playback?.hasAudio);
   if (!targets?.length) return null;
   const matching = targets.filter(
     (s) => s.playback?.sceneId === scene.id && scene.id,
@@ -102,10 +101,7 @@ export function SaveMix({
           try {
             // Re-read the file revision after the GM has chosen channels. A
             // changed document or replacement Show must cancel the whole edit.
-            const files = await sceneCommand<Library>({
-              action: "list",
-              campaignId,
-            });
+            const files = await readSceneLibrary(campaignId);
             const state = controller.state.getState();
             const live = state.status?.screens?.find(
               (s) => s.target === target,
@@ -167,7 +163,7 @@ export function SaveMix({
                     level: g.level,
                     muted: false,
                   })),
-                  ...playback.tracks.filter((t) => t.hasAudio !== false),
+                  ...playback.tracks.filter((t) => t.hasAudio),
                 ].map((t) => {
                   const locked = mixChannelLocked(scene, t.id);
                   return (

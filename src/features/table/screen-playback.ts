@@ -1,18 +1,6 @@
 import { errorMessage } from "@/lib/tauri";
-import type {
-  Playback,
-  PlaybackControl,
-  PlaybackGroup,
-  ScreenStatus,
-  ScreenSummary,
-} from "@/lib/types";
+import type { PlaybackControl, ScreenStatus, ScreenSummary } from "@/lib/types";
 import { watchdog, type ScreenSession } from "./screen-session";
-
-export function playlistPosition(mix: Playback, group?: PlaybackGroup) {
-  const { positionMs, playlistDurationMs: duration } = group ?? mix;
-  const repeat = group ? group.repeat : mix.repeatPlaylist;
-  return repeat && duration ? positionMs % duration : positionMs;
-}
 
 export function createPlaybackControls({
   state,
@@ -29,6 +17,14 @@ export function createPlaybackControls({
   ) {
     if (state.getState().status?.epoch !== seen.epoch)
       throw new Error("The table changed.");
+    const { presentationId } = screen;
+    if (
+      command.op !== "calibrate" &&
+      command.op !== "cancel" &&
+      (!presentationId ||
+        group?.some((s) => s.presentationId !== presentationId))
+    )
+      throw new Error("The presentation changed. Select its screens again.");
     const timer = watchdog();
     try {
       await timer.wait(
@@ -39,13 +35,7 @@ export function createPlaybackControls({
           target: group ? 0 : screen.target,
           // A TV can leave a shared picture without restarting its media.
           // Bind a single speaker as well as a complete presentation.
-          ...(screen.presentationId &&
-            (!group ||
-              group.every(
-                (s) => s.presentationId === screen.presentationId,
-              )) && {
-              presentationId: screen.presentationId,
-            }),
+          presentationId,
           playback: {
             id: screen.playback?.id,
             seq: screen.playback?.seq,

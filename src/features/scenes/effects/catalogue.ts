@@ -4,7 +4,6 @@ import { editedScene, type Scene } from "../model";
 import { itemId } from "../scene-id";
 import {
   changePreset,
-  visualCueVersion,
   visualPreset,
   visualPresets,
   type VisualKind,
@@ -50,7 +49,6 @@ export type Summary = Pick<
   kind: VisualKind;
   color: string;
   revision: string;
-  minimum: number;
   artwork: boolean;
   pack: boolean;
   swatches?: Swatch[];
@@ -89,7 +87,6 @@ type TileDetails = {
   tags: string[];
   kind: VisualKind;
   color: string;
-  minimum: number;
   subtitle: string;
 };
 export type EffectTile = TileDetails &
@@ -141,22 +138,18 @@ export function builtInTiles(
 ): EffectTile[] {
   const base: EffectTile[] = visualPresets
     .filter((p) => p.kind !== "atmosphere")
-    .map(({ kind, label, color, version }) => ({
+    .map(({ kind, label, color }) => ({
       origin: "built-in",
       key: "built-in/" + kind,
       id: kind,
       kind,
       name: label,
       color,
-      minimum: version,
       subtitle: "Built-in",
       tags: searchTags[kind],
     }));
   for (const variation of variations) {
     const { id, name, tags, data } = variation;
-    const minimum = data.recipe
-      ? 8 + data.recipe.version
-      : visualCueVersion(data as VisualCue);
     base.push({
       origin: "built-in",
       key: "built-in/" + id,
@@ -166,7 +159,6 @@ export function builtInTiles(
       tags,
       color: data.color,
       swatches: swatchesFor(data),
-      minimum,
       subtitle: "Built-in",
       variation,
     });
@@ -195,7 +187,6 @@ export function currentTile(cue: VisualCue): EffectTile {
     kind: cue.kind,
     color: cue.color,
     swatches: swatchesFor(cue),
-    minimum: visualCueVersion(cue),
     subtitle: "Current cue",
   };
 }
@@ -214,7 +205,6 @@ export function sceneTiles(scenes: Scene[], destination: Scene): EffectTile[] {
         kind: cue.kind,
         color: cue.color,
         swatches: swatchesFor(cue),
-        minimum: visualCueVersion(cue),
         subtitle: scene.name,
       })),
     );
@@ -396,8 +386,7 @@ export function candidateScene(
   const visualCues = replacing
     ? cues.map((c) => (c.id === replacing.id ? cue : c))
     : [...cues.slice(0, maxVisualCues - 1), cue];
-  const next = editedScene(scene, { visualCues });
-  return { ...next, version: Math.max(scene.version, next.version) };
+  return editedScene(scene, { visualCues });
 }
 
 export function editedTags(tags: string) {

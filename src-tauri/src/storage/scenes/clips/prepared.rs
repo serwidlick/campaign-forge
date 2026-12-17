@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 const PRIVATE: &str = "Enable screen access for this playback copy in Media.";
 const CHANGED: &str = "The approved media changed. Check the file in Media.";
+pub(super) const CURRENT_VERSION: u32 = 3;
 pub(super) const MAX_DURATION: u64 = 4 * 60 * 60 * 1000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,9 +44,51 @@ pub(super) struct Spec {
     pub video: Option<Output>,
     pub audio: Option<Output>,
     pub poster: Option<Fingerprint>,
-    // Omit this entirely from the canonical bytes of existing v1 approvals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remux: Option<Remux>,
+}
+
+impl Spec {
+    pub(super) fn validate(
+        &self,
+        clip: &str,
+        id: &str,
+        duration: u64,
+    ) -> Result<Option<AvcProfile>, String> {
+        let profile = match &self.remux {
+            Some(remux) => {
+                Some(AvcProfile::from_id(&remux.video_codec).ok_or("Unsupported video codec.")?)
+            }
+            None => self.video.as_ref().map(|_| AvcProfile::Baseline),
+        };
+        if self.remux.as_ref().is_some_and(|remux| {
+            self.video.is_none()
+                || self.start_ms != 0
+                || self.end_ms != duration
+                || remux.audio_rate.is_some_and(|rate| {
+                    self.audio_track.is_none() || !matches!(rate, 44100 | 48000)
+                })
+        }) || self.id != id
+            || self.clip_id != clip
+            || self.end_ms <= self.start_ms
+            || self.end_ms - self.start_ms > MAX_DURATION
+            || self.audio_track.is_some() != self.audio.is_some()
+            || self.video.is_some() != self.poster.is_some()
+            || self.video.is_none() && self.audio.is_none()
+        {
+            return Err("Invalid playback copy record.".into());
+        }
+        Ok(profile)
+    }
+    pub(super) fn matches_source(&self, info: &Metadata, extension: &str) -> bool {
+        self.source.sha256 == info.sha256
+            && self.source.size == info.size
+            && self.end_ms <= info.duration_ms
+            && self.video.is_some() == (extension == "mp4")
+            && self
+                .audio_track
+                .is_none_or(|track| track < info.audio_tracks)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,6 +127,13 @@ impl Record {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VideoTiming {
+    last_sample_ms: u64,
+    media_end_ms: u64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Cut {
@@ -97,6 +147,8 @@ pub(super) struct Cut {
     pub remuxed_audio: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_codec: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_timing: Option<VideoTiming>,
     pub approved: bool,
     pub previous_approval: bool,
     pub size: u64,
@@ -164,28 +216,13 @@ struct CachedIndex {
     derived: Arc<DerivedIndex>,
 }
 
-// Keep only the derived timing and desktop seek table. LAN playback must
-// still verify its sidecar and each requested fragment against the record.
+// Private rehearsal uses the same sample clock as delivery. LAN playback
+// always verifies its own digest-bound index before serving a fragment.
 #[derive(Default)]
 struct DerivedIndex {
-    timing: std::sync::OnceLock<Option<fragments::Timing>>,
+    timing: Mutex<Option<VideoTiming>>,
     #[cfg(desktop)]
     header: Mutex<Option<Arc<fragments::PreviewIndex>>>,
-}
-
-impl DerivedIndex {
-    fn timing(
-        &self,
-        index: &fragments::Index,
-        media: &Path,
-        size: u64,
-    ) -> Result<Option<fragments::Timing>, String> {
-        if let Some(value) = self.timing.get() {
-            return Ok(*value);
-        }
-        let value = index.timing(media, size)?;
-        Ok(*self.timing.get_or_init(|| value))
-    }
 }
 
 #[derive(Default)]
@@ -214,8 +251,8 @@ impl Checks {
         }
     }
 
-    // Every request passes load(Deliver) first. Its revision binds the
-    // cut, source and output fingerprints. Never hold this lock for I/O.
+    // The revision binds cut, source and output fingerprints. Never hold
+    // the global cache lock for I/O.
     fn derived_index(
         &self,
         source: &Path,
@@ -246,6 +283,29 @@ impl Checks {
         Ok(derived)
     }
 
+    fn video_timing(
+        &self,
+        source: &Path,
+        revision: &str,
+        files: &Files,
+        video: &Output,
+    ) -> Result<VideoTiming, String> {
+        let derived = self.derived_index(source, revision, true)?;
+        let mut cached = derived.timing.lock().map_err(error)?;
+        if let Some(timing) = *cached {
+            return Ok(timing);
+        }
+        let index =
+            fragments::Index::load(&files.index(true), &video.index.sha256, video.media.size)?;
+        let (last_sample_ms, media_end_ms) = index.timing()?.bounds_ms();
+        let timing = VideoTiming {
+            last_sample_ms,
+            media_end_ms,
+        };
+        *cached = Some(timing);
+        Ok(timing)
+    }
+
     #[cfg(desktop)]
     pub(super) fn preview_index(
         &self,
@@ -262,13 +322,7 @@ impl Checks {
         }
         let size = output.media.size;
         let index = fragments::Index::load(&data.files.index(video), &output.index.sha256, size)?;
-        let timing = derived.timing(&index, &data.files.media(video), size)?;
-        let header = Arc::new(index.preview_index(
-            size,
-            video,
-            data.cut.end_ms - data.cut.start_ms,
-            timing,
-        )?);
+        let header = Arc::new(index.preview_index(size)?);
         *cached = Some(header.clone());
         Ok(header)
     }
@@ -390,35 +444,14 @@ pub(super) fn load(
         .ok_or("Missing cut record.")?;
     let record: Record = yaml::from_str(header).map_err(error)?;
     let spec = &record.spec;
-    let profile = spec
-        .remux
-        .as_ref()
-        .and_then(|r| AvcProfile::from_id(&r.video_codec));
-    let valid_format = match (spec.version, &spec.remux) {
-        (1, None) => true,
-        (2, Some(remux)) => {
-            spec.video.is_some()
-                && spec.start_ms == 0
-                && spec.end_ms == info.duration_ms
-                && profile.is_some()
-                && remux
-                    .audio_rate
-                    .is_none_or(|rate| spec.audio_track.is_some() && matches!(rate, 44100 | 48000))
-                && (record.approval.is_some() || record.revoked_binding.is_some())
-        }
-        _ => false,
-    };
-    if !valid_format
-        || spec.id != id
-        || spec.clip_id != item.record.id
-        || spec.end_ms <= spec.start_ms
-        || spec.end_ms - spec.start_ms > MAX_DURATION
-        || spec.audio_track.is_some() != spec.audio.is_some()
-        || spec.video.is_some() != spec.poster.is_some()
-        || spec.video.is_none() && spec.audio.is_none()
-    {
-        return Err("Invalid playback copy record.".into());
+    if spec.version != CURRENT_VERSION {
+        return Err("Unsupported playback copy version. Close the campaign and reopen it to check for an upgrade.".into());
     }
+    let binding = match (&record.approval, &record.revoked_binding) {
+        (Some(binding), None) | (None, Some(binding)) => binding,
+        _ => return Err("Invalid playback copy binding.".into()),
+    };
+    let profile = spec.validate(&item.record.id, id, info.duration_ms)?;
     let mut checked = verify(
         state,
         &item.path,
@@ -428,22 +461,31 @@ pub(super) fn load(
         &item.record_revision,
         &raw,
     )?;
-    if spec.source.sha256 != info.sha256
-        || spec.end_ms > info.duration_ms
-        || spec.video.is_some() != (item.record.extension == "mp4")
-        || spec
-            .audio_track
-            .is_some_and(|track| track >= info.audio_tracks())
-    {
+    if !spec.matches_source(info, &item.record.extension) {
         checked.status = "changed";
     }
-    // Legacy private copies have no binding until first enabled.
-    if checked.status == "ready"
-        && let Some(binding) = record.approval.as_ref().or(record.revoked_binding.as_ref())
-        && *binding != record.binding()?
-    {
+    if checked.status == "ready" && *binding != record.binding()? {
         checked.status = "settingsChanged";
     }
+    // Only library and preparation results leave this module as Cut JSON.
+    // Polling and serving segments must not pay for another catalog lookup.
+    let video_timing = if mode == Mode::Inspect
+        && checked.status == "ready"
+        && let Some(video) = &spec.video
+    {
+        match state
+            .clip_checks
+            .video_timing(&item.path, &checked.revision, &files, video)
+        {
+            Ok(timing) => Some(timing),
+            Err(_) => {
+                checked.status = "changed";
+                None
+            }
+        }
+    } else {
+        None
+    };
     let cut = Cut {
         id: spec.id.clone(),
         revision: checked.revision,
@@ -454,6 +496,7 @@ pub(super) fn load(
         remuxed_video: spec.remux.is_some(),
         remuxed_audio: spec.remux.as_ref().is_some_and(|r| r.audio_rate.is_some()),
         video_codec: profile.map(AvcProfile::codec),
+        video_timing,
         size: checked.size,
         previous_approval: record.approval.is_some(),
         status: checked.status,
@@ -562,7 +605,7 @@ pub(super) fn list(
 pub(crate) struct Stream {
     pub mime: String,
     pub duration_ms: u64,
-    pub sample_bounds_ms: Option<(u64, u64)>,
+    pub sample_bounds_ms: (u64, u64),
     pub times: Vec<u64>,
     pub revision: String,
     root: PathBuf,
@@ -598,7 +641,7 @@ pub(crate) fn resolve(
         return Ok(Stream {
             mime: AUDIO_MIME.into(),
             duration_ms: sound.bounds_ms.1,
-            sample_bounds_ms: Some(sound.bounds_ms),
+            sample_bounds_ms: sound.bounds_ms,
             times: vec![0],
             revision: sound.revision.clone(),
             root,
@@ -620,18 +663,14 @@ pub(crate) fn resolve(
         output.media.size,
     )?;
     let mime = if video {
-        AvcProfile::cut_mime(data.cut.video_codec)
+        AvcProfile::cut_mime(data.cut.video_codec.ok_or(CHANGED)?)
     } else {
         AUDIO_MIME.to_owned()
     };
     Ok(Stream {
         mime,
         duration_ms: data.cut.end_ms - data.cut.start_ms,
-        sample_bounds_ms: state
-            .clip_checks
-            .derived_index(&item.path, &data.cut.revision, video)?
-            .timing(&index, &data.files.media(video), output.media.size)?
-            .map(|t| t.bounds_ms()),
+        sample_bounds_ms: index.timing()?.bounds_ms(),
         times: index.times(),
         revision: data.cut.revision,
         root,

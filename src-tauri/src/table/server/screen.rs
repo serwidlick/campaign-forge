@@ -72,8 +72,6 @@ enum Action {
 pub struct Command {
     #[serde(rename = "presentationId")]
     presentation_id: Option<String>,
-    #[serde(default, rename = "includeFrame")]
-    include_frame: bool,
     #[serde(flatten)]
     visual: visual::Request,
     #[serde(flatten)]
@@ -115,7 +113,6 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    watch_screen: bool,
     now_ms: u64,
     group_revision: u64,
     epoch: String,
@@ -129,21 +126,11 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<Scene>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    live_frame: Option<LiveFrame>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     live_proof: Option<String>,
-    mark_ownership: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_proof: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_revision: Option<u64>,
-}
-
-#[derive(Serialize)]
-struct LiveFrame {
-    data: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    poster: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -683,14 +670,7 @@ impl ScreenHub {
         received: Instant,
     ) -> Result<Status, String> {
         self.check_campaign(state)?;
-        if cmd
-            .scene
-            .as_ref()
-            .is_some_and(|scene| !cmd.editor.supports_tracks(scene))
-        {
-            return Err("Update the GM app to present this scene.".into());
-        }
-        let target = cmd.target.unwrap_or(1);
+        let target = cmd.target.ok_or("Choose an available screen.")?;
         if target > MAX_SCREENS {
             return Err("Choose an available screen.".into());
         }
@@ -776,8 +756,6 @@ impl ScreenHub {
                         || scene.visual_cue_groups != picture.scene.visual_cue_groups
                         || scene.tracks != picture.scene.tracks
                         || scene.audio_groups != picture.scene.audio_groups
-                        || scene.audio_mode.unwrap_or_default()
-                            != picture.scene.audio_mode.unwrap_or_default()
                         || scene.master != picture.scene.master
                         || scene.crossfade_ms != picture.scene.crossfade_ms
                 }) {

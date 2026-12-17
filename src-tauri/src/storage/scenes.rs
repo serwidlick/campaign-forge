@@ -8,7 +8,7 @@ mod effects;
 pub(crate) use effects::file_dialog as effect_pack_dialog;
 mod media;
 mod mix;
-pub(crate) use mix::{AudioGroup, AudioMode, CueEvent, GroupMode, Track};
+pub(crate) use mix::{AudioGroup, CueEvent, GroupMode, Track};
 mod pixels;
 #[cfg(desktop)]
 mod probe;
@@ -21,6 +21,8 @@ use references::check_clip_references;
 #[cfg(test)]
 mod tests;
 mod trash;
+#[cfg(any(desktop, test))]
+pub(crate) mod upgrade;
 mod visual;
 pub(crate) use visual::VisualFamily;
 pub(crate) use visual::reference_id as valid_visual_reference;
@@ -48,8 +50,9 @@ const SCENES: &str = "scenes";
 const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
-const MAX_DOCUMENT: usize = 1024 * 1024;
-pub(crate) const LATEST_SCENE_VERSION: u32 = 12;
+pub(super) const MAX_DOCUMENT: usize = 1024 * 1024;
+pub(crate) const LATEST_SCENE_VERSION: u32 = 13;
+pub(crate) const TEMPLATE_VERSION: u32 = 2;
 const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,8 +78,6 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_groups: Vec<AudioGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_mode: Option<AudioMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossfade_ms: Option<u64>,
@@ -85,56 +86,16 @@ pub struct Scene {
     pub revision: Option<String>,
 }
 
-/// Capabilities of a GM editor, separate from a TV's playback capabilities.
+/// Scene commands and presentation commands require the same playback revision.
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct EditorSupport {
-    scene_version: Option<u32>,
-    map_annotations_v1: bool,
-    multi_video: bool,
-    audio_playlist: bool,
-    audio_groups: bool,
     pub(crate) playback_revision: Option<u32>,
-    effect_library: bool,
 }
 
 impl EditorSupport {
-    pub(crate) fn version(self) -> u32 {
-        // The file version still limits which fields an editor can preserve.
-        // There is just one capability for visual authoring and playback.
-        let supported = if !self.audio_groups {
-            3
-        } else if self.playback_revision == Some(crate::table::PLAYBACK_REVISION) {
-            LATEST_SCENE_VERSION
-        } else {
-            4
-        };
-        self.scene_version.unwrap_or(1).clamp(1, supported)
-    }
-
-    /// Older version 3 editors cannot preserve more than one video or
-    /// distinguish a playlist from simultaneous tracks.
-    pub(crate) fn supports_tracks(self, scene: &Scene) -> bool {
-        scene.version <= self.version()
-            && (self.audio_playlist || scene.audio_mode.unwrap_or_default() == AudioMode::Together)
-            && (self.multi_video
-                || scene
-                    .tracks
-                    .iter()
-                    .filter(|t| t.video.is_some())
-                    .nth(1)
-                    .is_none())
-    }
-
-    // An older GM editor treats any object as "show everything". Keep
-    // the whole scene out of that editor, including hidden layers.
-    pub(crate) fn can_open(self, scene: &Scene) -> bool {
-        self.supports_tracks(scene)
-            && (self.map_annotations_v1
-                || !scene
-                    .items
-                    .iter()
-                    .any(|item| item.annotations.is_selective()))
+    fn require_current(self) -> Result<(), String> {
+        crate::table::require_playback(self.playback_revision)
     }
 }
 
@@ -158,43 +119,47 @@ pub struct SceneItem {
     pub frame_locked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<FrameStyle>,
-    #[serde(default)]
     pub annotations: MapAnnotations,
 }
 
-/// Older layouts use one switch for every category. A selective layout
-/// must specify all three choices so a missing field cannot enable a mark.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum MapAnnotations {
-    All(bool),
-    Selected {
-        pins: bool,
-        routes: bool,
-        territories: bool,
-    },
+/// Visibility is always explicit. A partial selection could reveal a private mark.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "BTreeMap<String, bool>")]
+pub struct MapAnnotations {
+    pub pins: bool,
+    pub routes: bool,
+    pub territories: bool,
 }
 
-impl Default for MapAnnotations {
-    fn default() -> Self {
-        Self::All(false)
+impl TryFrom<BTreeMap<String, bool>> for MapAnnotations {
+    type Error = &'static str;
+    fn try_from(settings: BTreeMap<String, bool>) -> Result<Self, Self::Error> {
+        match (
+            settings.get("pins"),
+            settings.get("routes"),
+            settings.get("territories"),
+        ) {
+            (Some(&pins), Some(&routes), Some(&territories)) if settings.len() == 3 => Ok(Self {
+                pins,
+                routes,
+                territories,
+            }),
+            _ => Err("Specify pins, routes and territories for each layer."),
+        }
     }
 }
 
 impl MapAnnotations {
-    fn is_selective(self) -> bool {
-        matches!(self, Self::Selected { .. })
+    pub(crate) fn all(value: bool) -> Self {
+        Self {
+            pins: value,
+            routes: value,
+            territories: value,
+        }
     }
 
     pub fn any(self) -> bool {
-        match self {
-            Self::All(value) => value,
-            Self::Selected {
-                pins,
-                routes,
-                territories,
-            } => pins || routes || territories,
-        }
+        self.pins || self.routes || self.territories
     }
 }
 
@@ -251,7 +216,7 @@ enum Action {
         id: String,
         revision: String,
         references: Vec<(String, String)>,
-        #[serde(default, rename = "trashReferences")]
+        #[serde(rename = "trashReferences")]
         trash_references: Vec<(String, String)>,
     },
 }
@@ -292,13 +257,15 @@ pub fn validate(scene: &Scene) -> Result<(), String> {
 
 /// The feature picker must also work on a draft before a cue has a target.
 pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
+    if scene.version != LATEST_SCENE_VERSION {
+        return Err(
+            "Unsupported scene version. Upgrade older files with the offline converter.".into(),
+        );
+    }
     if !scene.id.is_empty() {
         check_id(&scene.id)?;
     }
     check_name(&scene.name)?;
-    if !(1..=LATEST_SCENE_VERSION).contains(&scene.version) {
-        return Err("Unsupported scene version.".into());
-    }
     mix::validate_tracks(scene)?;
     let [width, height] = scene.canvas;
     if !(1..=8192).contains(&width)
@@ -324,13 +291,6 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         ) || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
-        }
-        if scene.version == 1
-            && (matches!(item.kind.as_str(), "initiative" | "battle")
-                || item.frame_locked
-                || item.style.is_some())
-        {
-            return Err("This layout needs scene version 2.".into());
         }
         if item.frame_locked && item.kind != "map" {
             return Err("Only a map can lock its frame separately.".into());
@@ -519,7 +479,7 @@ fn folder(root: &Path, rel: &str, create: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn files(root: &Path, dir: &str) -> Result<Vec<PathBuf>, String> {
+pub(super) fn files(root: &Path, dir: &str) -> Result<Vec<PathBuf>, String> {
     let dir = folder(root, dir, false)?;
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -564,7 +524,7 @@ fn check_size(data: &[u8], limit: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(super) fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let data = prefix(path, limit)?;
     check_size(&data, limit)?;
     Ok(data)
@@ -643,6 +603,33 @@ fn parse_layout(
     check_size(data, MAX_DOCUMENT)?;
     text.map_err(error)?;
     let (header, notes) = parsed?;
+    let mut scene = current_scene(&header, notes)?;
+    scene.revision = Some(digest(data));
+    Ok(Some(Layout {
+        path,
+        header,
+        scene,
+    }))
+}
+
+/// Check the version before decoding individual fields. A sync restore can
+/// introduce an older file after the campaign has already been opened.
+fn current_scene(header: &yaml::Value, notes: &str) -> Result<Scene, String> {
+    if header["version"].as_u64() != Some(u64::from(LATEST_SCENE_VERSION)) {
+        return Err(
+            "Unsupported scene version. Close the campaign and reopen it to check for an upgrade."
+                .into(),
+        );
+    }
+    if header.get("audioMode").is_some() {
+        return Err("Current scenes use audio groups instead of audioMode.".into());
+    }
+    let scene = decode_scene(header, notes)?;
+    validate(&scene)?;
+    Ok(scene)
+}
+
+fn decode_scene(header: &yaml::Value, notes: &str) -> Result<Scene, String> {
     let mut editable = header.clone();
     if let Some(cues) = editable
         .get_mut("visualCues")
@@ -656,14 +643,8 @@ fn parse_layout(
     }
     let mut scene: Scene = yaml::from_value(editable).map_err(error)?;
     scene.notes = notes.to_owned();
-    scene.revision = Some(digest(data));
     check_id(&scene.id)?;
-    validate(&scene)?;
-    Ok(Some(Layout {
-        path,
-        header,
-        scene,
-    }))
+    Ok(scene)
 }
 
 fn find(root: &Path, id: &str) -> Result<Option<Layout>, String> {
@@ -733,7 +714,7 @@ fn preserve_unknown_except(current: &mut yaml::Value, old: &yaml::Value, optiona
     }
 }
 
-fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Result<Value, String> {
+fn save(open: &mut OpenCampaign, mut scene: Scene) -> Result<Value, String> {
     let root = &open.root;
     if scene.id.is_empty() {
         scene.id = Uuid::new_v4().to_string();
@@ -745,12 +726,6 @@ fn save(open: &mut OpenCampaign, mut scene: Scene, editor: EditorSupport) -> Res
     }
     let mut header = yaml::to_value(&scene).map_err(error)?;
     let path = if let Some(old) = old {
-        if !editor.supports_tracks(&old.scene) {
-            return Err("Update the GM app before editing this scene.".into());
-        }
-        if old.scene.version > scene.version {
-            return Err("A scene cannot be downgraded.".into());
-        }
         preserve_unknown(&mut header, &old.header);
         mix::preserve_tracks(&mut header, &old.header, &scene, &old.scene);
         visual::preserve_cues(&mut header, &old.header, &scene, &old.scene)?;
@@ -866,14 +841,7 @@ impl LayoutScan {
     }
 }
 
-fn list(
-    state: &AppState,
-    local: bool,
-    root: &Path,
-    editor: EditorSupport,
-    layouts_only: bool,
-) -> Result<Value, String> {
-    let version = editor.version();
+fn list(state: &AppState, local: bool, root: &Path, layouts_only: bool) -> Result<Value, String> {
     let mut warnings = vec![];
     let mut scenes = vec![];
     let mut ids = HashSet::new();
@@ -886,11 +854,7 @@ fn list(
                         "Two scenes have the same ID. Resolve the duplicate files first.".into(),
                     );
                 }
-                if !editor.can_open(&scene) {
-                    warnings.push("A scene needs a newer version of Campaign Forge.".to_string());
-                } else {
-                    scenes.push(scene);
-                }
+                scenes.push(scene);
             }
             Err(e) => warnings.push(format!(
                 "{}: {e}",
@@ -905,15 +869,13 @@ fn list(
             .then(a.id.cmp(&b.id))
     });
     let mut result = json!({
-        "scenes":scenes, "sceneVersion":version.max(2),
-        "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
-        "audioGroups":version >= 4, "playbackRevision":crate::table::PLAYBACK_REVISION,
-        "effectLibrary":editor.effect_library && version >= 5
+        "scenes":scenes, "sceneVersion":LATEST_SCENE_VERSION,
+        "playbackRevision":crate::table::PLAYBACK_REVISION
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".
     if !layouts_only {
-        let clip_host = (local && version >= 2).then_some(state);
+        let clip_host = local.then_some(state);
         let mut media_warnings = Vec::new();
         let (media, clips) = media::list(clip_host, root, &mut media_warnings)?;
         result["media"] = json!(media);
@@ -926,26 +888,17 @@ fn list(
             warnings.extend(media_warnings);
         }
     }
-    if version >= 2 {
-        let mut records = records::list(root, &mut warnings)?;
-        let mut trash = trash::entries(root, &mut warnings)?;
-        let total = records.len() + trash.len();
-        records.retain(|record| editor.map_annotations_v1 || !record.needs_map_annotations());
-        trash.retain(|scene| editor.can_open(scene));
-        if records.len() + trash.len() != total {
-            warnings.push(
-                "A template or deleted scene needs a newer version of Campaign Forge.".into(),
-            );
-        }
-        result["records"] = json!(records);
-        result["trash"] = json!(trash);
-    }
+    result["records"] = json!(records::list(root, &mut warnings)?);
+    result["trash"] = json!(trash::entries(root, &mut warnings)?);
     result["warnings"] = json!(warnings);
     Ok(result)
 }
 
 #[cfg(test)]
-pub fn command(state: &AppState, input: Value) -> Result<Value, String> {
+pub fn command(state: &AppState, mut input: Value) -> Result<Value, String> {
+    if input.get("playbackRevision").is_none() {
+        input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
+    }
     command_with_guard(state, input, true, || Ok(())).map(|(output, _)| output)
 }
 
@@ -963,23 +916,22 @@ pub fn command_with_guard<G>(
     {
         return Err("The open campaign changed.".into());
     }
-    let editor = EditorSupport::deserialize(&input).map_err(error)?;
+    EditorSupport::deserialize(&input)
+        .map_err(error)?
+        .require_current()?;
     if input["action"] == "effects" && input["campaignId"] != campaign.id {
         return Err("The open campaign changed.".into());
     }
-    let version = editor.version();
-    let action: Action = serde_json::from_value(input).map_err(error)?;
-    if (version < 2 && matches!(&action, Action::SaveRecord { .. } | Action::Restore { .. }))
-        || matches!(&action, Action::Save { scene } if !editor.supports_tracks(scene))
-    {
-        return Err("Update the GM app before editing this scene.".into());
+    if input["action"] == "save" && input["scene"].get("audioMode").is_some() {
+        return Err("Current scenes use audio groups instead of audioMode.".into());
     }
+    let action: Action = serde_json::from_value(input).map_err(error)?;
     let root = Path::new(&campaign.path);
     // Read-only work and expensive image validation need no campaign lock.
     let import = match &action {
         Action::List { layouts_only } => {
             return Ok((
-                list(state, local, root, editor, *layouts_only)?,
+                list(state, local, root, *layouts_only)?,
                 DiskChanges::default(),
             ));
         }
@@ -997,7 +949,7 @@ pub fn command_with_guard<G>(
     };
     let _seat = authorise()?;
     let effect_query = match &action {
-        Action::Effects { request } => effects::query(root, editor, local, request)?,
+        Action::Effects { request } => effects::query(root, local, request)?,
         _ => None,
     };
     let mut guard = state.lock().map_err(error)?;
@@ -1009,7 +961,7 @@ pub fn command_with_guard<G>(
         if let Some(output) = effect_query {
             return Ok((output, DiskChanges::default()));
         }
-        let output = effects::commit(open, editor, local, request)?;
+        let output = effects::commit(open, local, request)?;
         let changes = DiskChanges::effects();
         drop(guard);
         state.bump_with(changes.clone());
@@ -1025,11 +977,11 @@ pub fn command_with_guard<G>(
         _ => DiskChanges::scene_assets(),
     };
     let output = match action {
-        Action::Save { scene } => save(open, scene, editor)?,
+        Action::Save { scene } => save(open, scene)?,
         Action::SaveRecord { record } => records::save(root, record)?,
-        Action::Restore { id, revision } => trash::transfer(root, &id, &revision, true, editor)?,
+        Action::Restore { id, revision } => trash::transfer(root, &id, &revision, true)?,
         Action::Delete { id, revision } => {
-            let moved = trash::transfer(root, &id, &revision, false, editor)?;
+            let moved = trash::transfer(root, &id, &revision, false)?;
             // Sync can restore an older version before the deletion event
             // arrives. Discard only layout hints, never element versions.
             let layouts = root.join(SCENES);

@@ -191,15 +191,7 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return ipc<T>(command, args);
 }
 
-const sceneCapabilities = {
-  sceneVersion: 12,
-  playbackRevision,
-  effectLibrary: true,
-  mapAnnotationsV1: true,
-  multiVideo: true,
-  audioPlaylist: true,
-  audioGroups: true,
-};
+const sceneCapabilities = { playbackRevision };
 
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {

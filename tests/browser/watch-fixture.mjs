@@ -26,20 +26,23 @@ export function installDisplay(seat, scene, poster) {
       output.frame = "frame-" + s.target + "-" + s.revision;
       output.pointer = s.pointer;
       output.visual = s.visualOutput;
-      if (s.playback?.videoPreview) {
+      if (s.playback && window.monitorClock) {
         const p = s.playback;
         output.playback = {
           nowMs,
           current: {
             id: p.id,
             seq: p.seq,
-            ...p.videoPreview,
+            ...window.monitorClock,
             paused: p.paused,
             tracks: scene()
               .tracks.filter((t) => t.video)
               .map((track) => ({
                 ...track,
                 rate: track.video.rate,
+                lowerDuringCues: false,
+                lastSampleMs: track.durationMs - 1,
+                mediaEndMs: track.durationMs,
                 times: input.playbackId === p.id ? undefined : [0],
                 mime: 'video/webm; codecs="vp8"',
               })),

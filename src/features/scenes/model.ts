@@ -1,9 +1,14 @@
+import { playbackRevision } from "../../../src-tauri/web/playback-revision.js";
 import { createIdLookup } from "./library/by-id";
 import { itemId } from "./scene-id";
 export { itemId } from "./scene-id";
 import { cloneAppearance, hasArtwork } from "./effects/recipes";
-import { sameVisualCue, visualCueVersion } from "./visual-presets";
-import { sameDetails, type MapAnnotations } from "./map-details";
+import { sameVisualCue } from "./visual-presets";
+import {
+  mapAnnotations,
+  sameDetails,
+  type MapAnnotations,
+} from "./map-details";
 import type { SceneRecord } from "./records";
 import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
@@ -66,7 +71,6 @@ export interface Scene {
   visualCueGroups?: VisualCueGroup[];
   tracks?: SceneTrack[];
   audioGroups?: AudioGroup[];
-  audioMode?: "together" | "playlist" | "repeatPlaylist";
   master?: number;
   crossfadeMs?: number;
   revision?: string | null;
@@ -103,14 +107,14 @@ export interface SceneTrack {
   loopStartMs?: number | null;
   loopEndMs?: number | null;
   overlap?: boolean;
+  repeatUntilStopped?: boolean;
   continueOnShow?: boolean;
-  lowerDuringCues?: boolean;
+  lowerDuringCues: boolean;
   video?: VideoSettings | null;
 }
 
-/** Tracks saved before this was a setting were lowered only as music. */
 export function lowersDuringCues(track: SceneTrack) {
-  return track.lowerDuringCues ?? track.kind === "music";
+  return track.lowerDuringCues;
 }
 
 export interface Media {
@@ -130,25 +134,39 @@ export interface Clip {
   durationMs: number;
   size: number;
   status: "ready" | "missing" | "changed";
-  audioTracks?: number;
+  audioTracks: number;
   cuts?: Cut[];
   unreadableCuts?: string[];
 }
 
-export interface Cut {
+export type Cut = {
   id: string;
   revision: string;
   startMs: number;
   endMs: number;
   audioTrack: number | null;
-  video: boolean;
-  videoCodec?: string;
   remuxedVideo?: boolean;
   remuxedAudio?: boolean;
   approved: boolean;
   previousApproval?: boolean;
   size: number;
   status: Clip["status"] | "settingsChanged";
+} & (
+  | {
+      video: true;
+      videoCodec: string;
+      videoTiming?: { lastSampleMs: number; mediaEndMs: number };
+    }
+  | { video: false; videoCodec?: never }
+);
+
+export const sceneVersion = 13;
+
+export function isCurrentLibrary(library: Library) {
+  return (
+    library.sceneVersion === sceneVersion &&
+    library.playbackRevision === playbackRevision
+  );
 }
 
 export interface Library {
@@ -159,12 +177,7 @@ export interface Library {
   builtInSounds?: Clip[];
   warnings?: string[];
   sceneVersion?: number;
-  mapAnnotationsV1?: boolean;
-  multiVideo?: boolean;
-  audioPlaylist?: boolean;
-  audioGroups?: boolean;
   playbackRevision?: number;
-  effectLibrary?: boolean;
   records?: SceneRecord[];
   trash?: Scene[];
 }
@@ -196,7 +209,7 @@ export function newItem(
     transparent: false,
     hidden: false,
     locked: false,
-    annotations: kind === "map",
+    annotations: mapAnnotations(kind === "map"),
   };
 }
 
@@ -242,7 +255,12 @@ export function newScene(
   }
   return {
     id: "",
-    version: template === "introduction" ? 2 : 1,
+    version: sceneVersion,
+    audioGroups: [
+      { id: itemId(), name: "Music", mode: "playlist", level: 1, repeat: true },
+      { id: itemId(), name: "Ambience", mode: "together", level: 1 },
+      { id: itemId(), name: "Cues", mode: "cues", level: 1 },
+    ],
     name,
     order,
     canvas: portrait ? [9, 16] : [16, 9],
@@ -316,8 +334,9 @@ export function swap(
     fit: "contain",
     view: null,
     annotations:
-      kind === "map" &&
-      (item.kind !== "map" || !item.sourceId || item.annotations),
+      kind === "map" && item.kind === "map" && item.sourceId
+        ? item.annotations
+        : mapAnnotations(kind === "map"),
     text: null,
   };
 }
@@ -595,7 +614,6 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.master,
     scene.visualCues,
     scene.visualCueGroups,
-    scene.audioMode ?? "together",
     scene.audioGroups,
     scene.crossfadeMs,
     ...(scene.tracks ?? []).map((track) => {
@@ -686,7 +704,6 @@ function sameGroups(a: AudioGroup[] = [], b: AudioGroup[] = []) {
 export function sameMix(a: Scene, b: Scene) {
   if (
     !sameGroups(a.audioGroups, b.audioGroups) ||
-    (a.audioMode ?? "together") !== (b.audioMode ?? "together") ||
     (a.master ?? 1) !== (b.master ?? 1) ||
     (a.crossfadeMs ?? 0) !== (b.crossfadeMs ?? 0)
   )
@@ -713,6 +730,7 @@ export function sameMix(a: Scene, b: Scene) {
           t.pan === s.pan &&
           t.muted === s.muted &&
           t.loop === s.loop &&
+          !!t.repeatUntilStopped === !!s.repeatUntilStopped &&
           t.manual === s.manual &&
           t.fadeInMs === s.fadeInMs &&
           t.fadeOutMs === s.fadeOutMs &&
@@ -838,56 +856,8 @@ export function openDraft(scene: Scene, saved: Scene | null = scene): Draft {
   return { scene, saved, past: [], future: [] };
 }
 
-function requiredVersion(patch: Partial<Scene>) {
-  if (patch.visualCues?.length)
-    return Math.max(...patch.visualCues.map(visualCueVersion));
-  if (patch.audioGroups?.length) return 4;
-  if (
-    patch.tracks ||
-    patch.audioMode != null ||
-    patch.master != null ||
-    patch.crossfadeMs != null
-  )
-    return 3;
-  if (
-    patch.items?.some(
-      (i) =>
-        i.frameLocked ||
-        i.style ||
-        i.kind === "initiative" ||
-        i.kind === "battle",
-    )
-  )
-    return 2;
-  return 1;
-}
-
-// A history entry remembers the floor before the first unsaved recipe
-// or cue group. Only an edit can raise the legacy floor. Saving or reloading
-// starts a new history at the persisted version, including v9+ files.
-const legacyFloors = new WeakMap<Scene, number>();
-
-export function editedScene(
-  scene: Scene,
-  patch: Partial<Scene>,
-  saved?: Scene | null,
-) {
-  const next = { ...scene, ...patch };
-  const floor = Math.max(
-    saved?.version ?? 1,
-    legacyFloors.get(scene) ?? scene.version,
-    requiredVersion({
-      ...patch,
-      visualCues: patch.visualCues?.filter((cue) => cue.kind !== "atmosphere"),
-    }),
-  );
-  next.version = Math.max(
-    floor,
-    next.visualCueGroups?.length ? 12 : 1,
-    ...(next.visualCues ?? []).map(visualCueVersion),
-  );
-  if (floor < next.version) legacyFloors.set(next, floor);
-  return next;
+export function editedScene(scene: Scene, patch: Partial<Scene>): Scene {
+  return { ...scene, ...patch, version: sceneVersion };
 }
 
 // Coalesce pointer streams. Commits start a new history,
@@ -905,7 +875,7 @@ export function edit(
   return {
     ...draft,
     burst: typeof coalesce === "string" ? { key: coalesce, time } : undefined,
-    scene: editedScene(draft.scene, patch, draft.saved),
+    scene: editedScene(draft.scene, patch),
     past:
       merge && draft.past.length
         ? draft.past

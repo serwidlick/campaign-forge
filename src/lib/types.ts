@@ -479,23 +479,18 @@ export interface Playback {
   id: string;
   seq: number;
   sceneId: string;
-  /** Host timeline origin, independent of the elapsed position in this poll. */
-  videoPreview?: { startMs: number; positionMs: number };
   revision?: string | null;
   name: string;
   status: string;
   paused: boolean;
   stopped: boolean;
-  hasAudio?: boolean;
+  hasAudio: boolean;
   interrupted: boolean;
   positionMs: number;
   seekMaxMs: number;
-  playlistDurationMs?: number;
-  repeatPlaylist?: boolean;
   master: number;
   duck: boolean;
   controller: string | null;
-  groups: Record<string, number>;
   audioGroups?: PlaybackGroup[];
   tracks: {
     id: string;
@@ -507,23 +502,16 @@ export interface Playback {
     name: string;
     /** Original layer number for a video with a duplicate name. */
     videoNumber?: number;
-    /** The prepared copy and timing actually playing on this screen. */
-    videoTiming?: {
-      revision: string;
-      triggerMs: number | null;
-      offsetMs: number;
-      lastSampleMs?: number;
-    };
     /** A visible video can have no audio channel on this particular screen. */
-    hasAudio?: boolean;
+    hasAudio: boolean;
     playlistStartMs?: number;
     level: number;
     pan: number;
     muted: boolean;
     solo: boolean;
     manual: boolean;
-    /** Lowered by a cue or Duck. Absent from a host older than the setting. */
-    lowerDuringCues?: boolean;
+    /** Effective setting for both automatic and manual ducking. */
+    lowerDuringCues: boolean;
     durationMs: number;
     fadeInMs: number;
     fadeOutMs: number;
@@ -564,7 +552,7 @@ export interface VisualCue {
   name: string;
   kind: VisualKind;
   recipe?: EffectRecipe;
-  /** Weather intensity, 1–100. Older scenes use the original 50% setting. */
+  /** Weather intensity, 1–100. An omitted value uses the catalogue default. */
   strength?: number;
   /** Thunder only. Reduced motion always suppresses the flash. */
   flash?: boolean;
@@ -605,8 +593,8 @@ export type VisualCommand = {
   | { action: "clearVisual"; groupId: string }
 );
 
-/** Target 0 addresses the approved set. A missing target is the first TV. */
-export type ScreenRequest = { target?: number } & (
+/** Target 0 addresses the approved set. All other targets name one display. */
+export type ScreenRequest = { target: number } & (
   | VisualCommand
   | {
       action: "playback";
@@ -628,10 +616,10 @@ export type ScreenRequest = { target?: number } & (
       | { action: "page"; page: number }
       | { action: "editLive" }
       | { action: "beginTool"; tool: TableMark["kind"] | "pointer" }
-      | { action: "readLive"; includeFrame?: boolean }
+      | { action: "readLive" }
       | {
           action: "pointer";
-          sample?:
+          sample:
             | { op: "send"; id: string; seq: number }
             | { op: "renew" | "release" };
           point: [number, number] | null;
@@ -702,9 +690,6 @@ export interface ScreenSummary {
     video: boolean;
     avcMain31?: boolean;
     avcHigh40?: boolean;
-    multiVideo?: boolean;
-    audioPlaylist?: boolean;
-    audioGroups?: boolean;
     reducedMotion: boolean;
   };
   calibration?: { volume: number; muted: boolean; delayMs: number };
@@ -754,17 +739,13 @@ export interface ScreenSummary {
   pages: number;
 }
 
-export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
-  /** This host can supply its public display without pairing another TV. */
-  watchScreen?: boolean;
+export interface ScreenStatus extends ScreenSummary {
   nowMs?: number;
   groupRevision?: number;
   epoch: string;
   phrase: string | null;
-  /** Older hosts manage just one TV and do not advertise other targets. */
-  target?: number;
-  screens?: ScreenSummary[];
-  expiredTargets?: number[];
+  screens: ScreenSummary[];
+  expiredTargets: number[];
   /** Only the controller asking for a preview gets its private copy. */
   preview?: {
     title: string;
@@ -775,12 +756,8 @@ export interface ScreenStatus extends Omit<ScreenSummary, "target"> {
     current?: Record<number, string>;
   };
   live?: Scene;
-  /** The approved picture, plus a composited still for moving backgrounds. */
-  liveFrame?: { data: string; poster?: string };
   /** GM-only permission for the next edit of this particular display revision. */
   liveProof?: string;
-  /** Host arbitrates short-lived live tools separately from layout editing. */
-  markOwnership?: boolean;
   toolProof?: string;
   cancelledRevision?: number;
 }

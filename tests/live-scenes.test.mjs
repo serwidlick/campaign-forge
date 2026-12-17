@@ -37,6 +37,7 @@ async function host(target = 1) {
       display: "showing",
       liveEligibility: "ready",
       revision,
+      presentationId: "show-A",
       sceneId: "inn",
       dimensions: dimensions.get(t) ?? [1920, 1080],
     })),
@@ -47,6 +48,8 @@ async function host(target = 1) {
       switch (request.action) {
         case "status":
           return { ...snapshot(), target: request.target ?? 1 };
+        case "beginTool":
+          return { ...snapshot(), toolProof: "tool" + revision };
         case "editLive":
           return {
             ...snapshot(),
@@ -162,7 +165,7 @@ test("opening another TV checks the last live copy before the next status poll",
   }
 });
 
-test("legacy, whole-body and poster screens allow recovery without entering live", async () => {
+test("unconfirmed, whole-body and poster screens allow recovery without entering live", async () => {
   for (const state of [undefined, "wholeBody", "poster"]) {
     const commands = [];
     const status = {
@@ -187,7 +190,6 @@ test("legacy, whole-body and poster screens allow recovery without entering live
       return {
         ...status,
         live: original,
-        ...(!state && { liveProof: "legacy" }),
       };
     });
     controller.state.setState({ status });
@@ -195,10 +197,10 @@ test("legacy, whole-body and poster screens allow recovery without entering live
       controller.startLive(status, async () => () => true),
       state === "poster"
         ? /first frame only/i
-        : /whole body|update the table host/i,
+        : /whole body|wait for the screen/i,
     );
     assert.equal(await controller.live(status, status.screens[0]), original);
-    assert.deepEqual(commands, [state ? "readLive" : "editLive"]);
+    assert.deepEqual(commands, ["readLive"]);
     assert.equal(controller.state.getState().liveEdit, null);
   }
 });
@@ -580,14 +582,17 @@ test("pointer is opt-in for the current live edit and uses the latest group proo
   controller.point([0.2, 0.3]);
   assert.deepEqual(samples(), []);
   controller.togglePointer();
+  await settle();
   controller.point([0.25, 0.5]);
+  assert.match(samples()[0].sample.id, /^[0-9a-f]{32}$/);
   assert.deepEqual(samples(), [
     {
       action: "pointer",
       epoch: "a",
       target: 0,
       revision: 8,
-      proof: "proof8",
+      proof: "tool8",
+      sample: { op: "send", seq: 1, id: samples()[0].sample.id },
       point: [0.25, 0.5],
       color: "#ffb347",
     },
@@ -598,7 +603,7 @@ test("pointer is opt-in for the current live edit and uses the latest group proo
   paint();
   await sending;
   await settle();
-  assert.equal(samples().at(-1).proof, "proof9");
+  assert.equal(samples().at(-1).proof, "tool9");
   assert.equal(samples().at(-1).revision, 9);
   controller.point(null);
   assert.equal(samples().at(-1).point, null);
@@ -623,6 +628,7 @@ test("one live colour applies to the stationary pointer, pings and ink while tim
   t.after(() => controller.stopLive());
   await open();
   controller.togglePointer();
+  await settle();
   const point = [0.3, 0.4];
   controller.point(point);
   await settle();

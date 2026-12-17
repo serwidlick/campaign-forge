@@ -18,15 +18,11 @@ export type CueAudience = {
   targets: number[];
 };
 
-/** Group by the Show, never by a mutable library document. Older hosts
- * stamp only media presentations, leaving their stills to pictureOnly. */
+/** Each Show has one host-assigned identity across all its receivers. */
 export function presentationChoices(screens: ScreenSummary[], epoch?: string) {
   const pictures = new Map<string, ScreenSummary[]>();
   for (const s of screens) {
-    const media = s.playback?.id ?? s.mediaShow;
-    const key =
-      s.presentationId ??
-      (media && JSON.stringify([media, s.playback?.sceneId ?? s.sceneId]));
+    const key = s.presentationId;
     if (!key) continue;
     const group = pictures.get(key);
     if (group) group.push(s);
@@ -52,7 +48,7 @@ export function presentationChoices(screens: ScreenSummary[], epoch?: string) {
       picture,
       playback,
       targets,
-      presentationId: first.presentationId,
+      presentationId: id,
       sceneId: playback?.sceneId ?? first.sceneId ?? "",
     };
   }).filter(
@@ -63,46 +59,22 @@ export function presentationChoices(screens: ScreenSummary[], epoch?: string) {
   );
 }
 
-// The host stamps a coordinated presentation even on a TV with no local
-// channels. A separate showing of the same scene has a different stamp.
-export function pictureTargets(
-  screens: ScreenSummary[],
-  playbackId: string,
-  sceneId: string,
-) {
-  return screens
-    .filter((s) =>
-      s.playback
-        ? s.playback.id === playbackId
-        : s.mediaShow === playbackId && s.sceneId === sceneId,
-    )
-    .map((s) => s.target);
-}
-
 export function stillPlaying(
   status: ScreenStatus | null,
   audience: CueAudience,
 ) {
   const { screens } = screenAudience(status);
-  const { playback, sceneId, targets } = audience;
-  if (audience.presentationId)
-    return matchesTargets(
+  return (
+    !!audience.presentationId &&
+    matchesTargets(
       screens.filter(
         (s) =>
           s.presentationId === audience.presentationId &&
           s.display === "showing",
       ),
-      targets,
-    );
-  return playback
-    ? sameTargets(pictureTargets(screens, playback, sceneId), targets)
-    : matchesTargets(
-        screens.filter(
-          (s) =>
-            !s.playback && s.sceneId === sceneId && s.display === "showing",
-        ),
-        targets,
-      );
+      audience.targets,
+    )
+  );
 }
 
 /** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
@@ -124,7 +96,7 @@ export function screenNames(targets: number[]) {
 export function destinationFor(status: ScreenStatus, targets: number[]) {
   if (!targets.length) return;
   const { screens, targets: selected } = screenAudience(status);
-  if (matchesTargets(selected, targets)) return status.target ?? 1;
+  if (matchesTargets(selected, targets)) return status.target;
   if (targets.length === 1)
     return screens.find((s) => s.target === targets[0])?.target;
   if (matchesTargets(screens, targets)) return 0;
@@ -152,6 +124,7 @@ export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
       s.dimensions,
       s.display,
       s.sceneId,
+      s.presentationId,
       s.mediaShow,
       s.playback?.id,
       s.playback?.sceneId,

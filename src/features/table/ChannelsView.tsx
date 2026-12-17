@@ -2,11 +2,15 @@ import { ArrowLeft, Ellipsis, Pause, Play } from "lucide-react";
 import { useState, type Ref } from "react";
 import { channelLabel } from "@/features/scenes/channel-label";
 import type { Playback, PlaybackControl, PlaybackGroup } from "@/lib/types";
-import { mixState, sharedGroups, type PlaybackTrack } from "./playback-mix";
+import {
+  cueActive,
+  mixState,
+  sharedGroups,
+  type PlaybackTrack,
+} from "./playback-mix";
 import { Slider } from "./PlaybackSlider";
 import { playlistQueue } from "./playlist-queue";
 import { squareButton, toolButton } from "./NowPlayingParts";
-import { playlistPosition } from "./screen-playback";
 import type { SceneTarget } from "./use-scene-target";
 
 type Send = (control: PlaybackControl) => void;
@@ -47,20 +51,15 @@ function Flag({
   );
 }
 
-/** Jump to a track. A film's own playlist moves with Seek instead. */
+/** Jump within one playlist without moving the rest of the scene. */
 function TrackPicker({
   mixes,
   send,
   group,
-  label,
-  disabled,
 }: {
   mixes: Playback[];
   send: Send;
-  group?: PlaybackGroup;
-  /** A visible name, for a picker outside a group heading. */
-  label?: string;
-  disabled?: boolean;
+  group: PlaybackGroup;
 }) {
   const playlist = playlistQueue(mixes, send, group);
   if (!playlist) return null;
@@ -68,28 +67,20 @@ function TrackPicker({
     const hint = "Choose one screen to see its playlist.";
     return (
       <p
-        className={
-          "h-7 min-w-0 content-center truncate text-xs text-ink-300" +
-          (group ? " max-w-72 flex-1" : "")
-        }
+        className="h-7 min-w-0 max-w-72 flex-1 content-center truncate text-xs text-ink-300"
         title={hint}
       >
         {hint}
       </p>
     );
   }
-  const { queue, current, film, status, jump } = playlist;
-  const picker = (
+  const { queue, current, status, jump } = playlist;
+  return (
     <select
       className="h-7 min-w-0 max-w-72 flex-1 truncate rounded-[7px] border border-ink-700 bg-ink-950 px-2 text-xs text-ink-100 disabled:opacity-40"
-      aria-label={group ? group.name + " playlist track" : "Playlist track"}
-      title={
-        film
-          ? "Use Seek to move the video and playlist together"
-          : "Jump to a track"
-      }
+      aria-label={group.name + " playlist track"}
+      title="Jump to a track"
       value={current ?? ""}
-      disabled={film || disabled}
       onChange={(e) => jump(queue.find((t) => t.id === e.target.value))}
     >
       {!current && (
@@ -104,14 +95,6 @@ function TrackPicker({
         </option>
       ))}
     </select>
-  );
-  return label ? (
-    <div className="flex min-w-0 items-center gap-2 text-xs text-ink-300">
-      {label}
-      {picker}
-    </div>
-  ) : (
-    picker
   );
 }
 
@@ -342,7 +325,6 @@ function ChannelsBody({
     speakers,
     video,
     channels,
-    grouped,
     interrupted,
     stopped,
     paused,
@@ -351,18 +333,9 @@ function ChannelsBody({
   } = state;
   // A cue routed to fewer screens is missing from the Cues list.
   const extra = single ? cues.filter((t) => !listed.includes(t.id)) : [];
-  const music = speakers.filter((m) =>
-    m.tracks.some((t) => t.lowerDuringCues ?? t.kind === "music"),
-  );
+  const music = speakers.filter((m) => m.tracks.some((t) => t.lowerDuringCues));
   const total = Math.min(...mixes.map((m) => m.seekMaxMs));
-  // A group fader adds nothing for a single channel. Keep a previously
-  // adjusted group reachable if a routing change leaves only one channel.
-  const kinds = [...new Set(channels.map(({ track }) => track.kind))].filter(
-    (kind) =>
-      channels.filter(({ track }) => track.kind === kind).length > 1 ||
-      mixes.some((m) => (m.groups[kind] ?? 1) !== 1),
-  );
-  const groups = grouped ? sharedGroups(mixes) : [];
+  const groups = sharedGroups(mixes);
   const inGroup = (t: PlaybackTrack) =>
     groups.some((g) => g.group.id === t.groupId);
   const loose = channels.filter((c) => !inGroup(c.track));
@@ -465,46 +438,46 @@ function ChannelsBody({
               commit={(v) => send({ op: "level", value: v / 100 })}
             />
           )}
-          {(!grouped || video) && (
-            <Slider
-              look="mix"
-              label={grouped ? "Seek entire scene" : "Seek"}
-              value={(video ? mix.positionMs : playlistPosition(mix)) / 1000}
-              max={total / 1000}
-              step={0.01}
-              unit=" s"
-              commit={(s) => send({ op: "seek", value: Math.round(s * 1000) })}
-            />
-          )}
+          <Slider
+            look="mix"
+            label={groups.length ? "Seek entire scene" : "Seek"}
+            value={mix.positionMs / 1000}
+            max={total / 1000}
+            step={0.01}
+            unit=" s"
+            commit={(s) => send({ op: "seek", value: Math.round(s * 1000) })}
+          />
           {extra.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-300">
               Cues on this screen
               {extra.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={toolButton}
-                  disabled={t.groupId ? paused || stopped : cueDisabled(t.kind)}
-                  onClick={() => send({ op: "trigger", trackId: t.id })}
-                >
-                  {channelLabel(mix, t)}
-                </button>
+                <span key={t.id} className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    className={toolButton}
+                    disabled={cueDisabled(t.kind)}
+                    onClick={() => send({ op: "trigger", trackId: t.id })}
+                  >
+                    {channelLabel(mix, t)}
+                  </button>
+                  {cueActive(mixes, t) && (
+                    <button
+                      type="button"
+                      className={toolButton}
+                      aria-label={"Stop " + channelLabel(mix, t)}
+                      onClick={() => send({ op: "stopCue", trackId: t.id })}
+                    >
+                      Stop
+                    </button>
+                  )}
+                </span>
               ))}
             </div>
-          )}
-          {!grouped && (
-            <TrackPicker
-              mixes={mixes}
-              send={send}
-              label="Playlist"
-              disabled={stopped}
-            />
           )}
           {!!speakers.length &&
             speakers.some(
               (m) =>
-                m.tracks.filter((t) => t.hasAudio !== false).length !==
-                channels.length,
+                m.tracks.filter((t) => t.hasAudio).length !== channels.length,
             ) && (
               <p className="text-xs text-ink-300">
                 Choose one screen to adjust tracks routed to fewer screens.
@@ -578,8 +551,10 @@ function ChannelsBody({
               );
             })}
             {loose.length > 0 && (
-              <section aria-label={grouped ? "Other channels" : "Channels"}>
-                {grouped && (
+              <section
+                aria-label={groups.length ? "Other channels" : "Channels"}
+              >
+                {groups.length > 0 && (
                   <h4 className="border-b border-ink-800 pb-1 text-xs font-semibold text-ink-100">
                     Other channels
                   </h4>
@@ -588,26 +563,6 @@ function ChannelsBody({
               </section>
             )}
           </div>
-          {!grouped && kinds.length > 0 && (
-            <details className="space-y-2">
-              <summary className="cursor-pointer text-xs text-ink-300">
-                Group levels
-              </summary>
-              <div className="grid gap-3 @min-[26rem]/channels:grid-cols-2">
-                {kinds.map((kind) => (
-                  <Slider
-                    key={kind}
-                    look="small"
-                    label={kind + " group"}
-                    value={mixes.map((m) => (m.groups[kind] ?? 1) * 100)}
-                    commit={(v) =>
-                      send({ op: "group", trackId: kind, value: v / 100 })
-                    }
-                  />
-                ))}
-              </div>
-            </details>
-          )}
           <p className="text-xs text-ink-400">
             Changes apply to this playback. Set saved levels in Scenes → Audio.
           </p>

@@ -100,7 +100,8 @@ impl Displays {
         };
         group.phase = Phase::Connected;
         let same_item = connected.all(|s| {
-            s.item.as_ref().map(|p| &p.fingerprint) == first.item.as_ref().map(|p| &p.fingerprint)
+            s.item.as_ref().map(|p| (&p.occurrence, &p.fingerprint))
+                == first.item.as_ref().map(|p| (&p.occurrence, &p.fingerprint))
         });
         group.title = if same_item {
             first.item.as_ref().map(|p| p.title.clone())
@@ -143,7 +144,6 @@ impl Displays {
             (slot.summary(target), slot.phrase.clone())
         };
         Status {
-            watch_screen: true,
             now_ms: playback::clock(),
             group_revision: self.group_revision(),
             epoch: epoch.to_owned(),
@@ -153,9 +153,7 @@ impl Displays {
             phrase,
             preview: None,
             live: None,
-            live_frame: None,
             live_proof: None,
-            mark_ownership: true,
             tool_proof: None,
             cancelled_revision: None,
         }

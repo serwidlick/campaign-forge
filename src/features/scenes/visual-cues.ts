@@ -116,9 +116,7 @@ export function linkableSounds(scene: Scene) {
       !track.video &&
       !track.delayMs &&
       !track.cueEvent &&
-      // Cues groups play once even if a Together loop setting is retained.
-      // A legacy ungrouped manual track keeps its authored loop instead.
-      (!track.loop || !!track.groupId) &&
+      !track.repeatUntilStopped &&
       trackStart(scene, track) === "manual",
   );
 }

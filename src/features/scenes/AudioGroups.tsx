@@ -130,6 +130,14 @@ export function AudioGroupSection({
   function update(change: Partial<AudioGroup>, key?: string) {
     patch(
       {
+        ...(change.mode &&
+          change.mode !== "cues" && {
+            tracks: scene.tracks?.map((t) =>
+              t.groupId === group.id && t.repeatUntilStopped
+                ? { ...t, repeatUntilStopped: undefined }
+                : t,
+            ),
+          }),
         audioGroups: groups.map((g) =>
           g.id === group.id ? { ...g, ...change } : g,
         ),

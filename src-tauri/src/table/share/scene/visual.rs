@@ -62,7 +62,7 @@ fn card<'a>(
             &cue.kind
         },
         cue.source_id.as_deref().ok_or(CHANGED)?,
-        MapAnnotations::All(false),
+        MapAnnotations::all(false),
         &mut hash,
         reads,
     )?;

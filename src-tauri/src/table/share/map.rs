@@ -28,17 +28,10 @@ impl Kind {
     pub const ALL: [Self; 3] = [Self::Pin, Self::Route, Self::Territory];
 
     fn enabled(self, settings: MapAnnotations) -> bool {
-        match settings {
-            MapAnnotations::All(value) => value,
-            MapAnnotations::Selected {
-                pins,
-                routes,
-                territories,
-            } => match self {
-                Self::Pin => pins,
-                Self::Route => routes,
-                Self::Territory => territories,
-            },
+        match self {
+            Self::Pin => settings.pins,
+            Self::Route => settings.routes,
+            Self::Territory => settings.territories,
         }
     }
 

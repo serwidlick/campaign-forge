@@ -90,7 +90,7 @@ struct Appearance {
 }
 
 impl Record {
-    fn validate(&self, editor: Option<EditorSupport>) -> Result<u32, String> {
+    fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
             return Err(UPDATE.into());
         }
@@ -134,12 +134,7 @@ impl Record {
             value["sourceId"] = json!(id);
         }
         let cue: VisualCue = serde_json::from_value(value).map_err(error)?;
-        let version = cue.version().ok_or(UPDATE)?;
-        if editor.is_some_and(|e| e.version() < version) {
-            return Err(UPDATE.into());
-        }
-        visual::validate_appearance(&cue, LATEST_SCENE_VERSION)?;
-        Ok(version)
+        visual::validate_appearance(&cue)
     }
 }
 
@@ -147,7 +142,6 @@ struct Entry {
     path: PathBuf,
     revision: String,
     record: Record,
-    minimum: u32,
     pack: bool,
 }
 
@@ -160,7 +154,6 @@ fn front(data: &[u8]) -> Result<(yaml::Value, &str), String> {
 fn read(
     path: PathBuf,
     root: &Path,
-    editor: Option<EditorSupport>,
     identified: &mut Option<String>,
     only: Option<&str>,
 ) -> Result<Option<Entry>, String> {
@@ -184,13 +177,12 @@ fn read(
         visual::recipe::strip_extensions(recipe)?;
     }
     let record: Record = yaml::from_value(editable).map_err(error)?;
-    let minimum = record.validate(editor)?;
+    record.validate()?;
     Ok(Some(Entry {
         pack: path.starts_with(root.join(packs::DIR)),
         path,
         revision: digest(&data),
         record,
-        minimum,
     }))
 }
 
@@ -202,15 +194,11 @@ struct Index {
 }
 
 impl Index {
-    fn scan(root: &Path, editor: Option<EditorSupport>) -> Result<Self, String> {
-        Self::matching(root, editor, None)
+    fn scan(root: &Path) -> Result<Self, String> {
+        Self::matching(root, None)
     }
 
-    fn matching(
-        root: &Path,
-        editor: Option<EditorSupport>,
-        only: Option<&str>,
-    ) -> Result<Self, String> {
+    fn matching(root: &Path, only: Option<&str>) -> Result<Self, String> {
         let mut index = Self::default();
         let mut paths = files(root, DIR)?;
         paths.retain(|p| {
@@ -228,7 +216,7 @@ impl Index {
                 .to_string_lossy()
                 .into_owned();
             let mut identified = None;
-            let result = read(path, root, editor, &mut identified, only);
+            let result = read(path, root, &mut identified, only);
             if let Some(id) = identified
                 && !seen.insert(id.clone())
             {
@@ -265,7 +253,7 @@ impl Index {
             .map(|entry| {
                 let r = &entry.record;
                 let mut summary = json!({"id":r.id,"revision":entry.revision,"name":r.name,"archived":r.archived,
-                "tags":r.tags,"kind":r.data.kind,"color":r.data.color,"minimum":entry.minimum,
+                "tags":r.tags,"kind":r.data.kind,"color":r.data.color,
                 "pack":entry.pack,"artwork":r.artwork_id.is_some()});
                 if let Some(recipe) = &r.data.recipe {
                     summary["swatches"] = json!(recipe.swatches(&r.data.color));
@@ -282,7 +270,6 @@ fn response(record: &Record, revision: &str) -> Value {
 
 fn save(
     open: &mut OpenCampaign,
-    editor: EditorSupport,
     mut effect: Record,
     revision: Option<String>,
 ) -> Result<Value, String> {
@@ -293,13 +280,13 @@ fn save(
             None
         }
         (false, Some(r)) => {
-            let mut index = Index::matching(root, Some(editor), Some(&effect.id))?;
+            let mut index = Index::matching(root, Some(&effect.id))?;
             index.get(&effect.id, r)?;
             index.entries.remove(&effect.id)
         }
         _ => return Err(CONFLICT.into()),
     };
-    effect.validate(Some(editor))?;
+    effect.validate()?;
     let mut header = yaml::to_value(&effect).map_err(error)?;
     let (path, body) = if let Some(entry) = old {
         let data = bytes(&entry.path, MAX_DOCUMENT)?;
@@ -371,7 +358,6 @@ fn preferences(root: &Path) -> Result<Preferences, String> {
 
 fn toggle(
     open: &mut OpenCampaign,
-    editor: EditorSupport,
     id: String,
     enabled: bool,
     revision: Option<String>,
@@ -384,7 +370,7 @@ fn toggle(
     previous.file.ids.retain(|old| *old != id);
     if enabled {
         if !visual::built_in(&id)
-            && Index::matching(root, Some(editor), Some(&id))?
+            && Index::matching(root, Some(&id))?
                 .entries
                 .get(&id)
                 .is_none_or(|e| e.record.archived)
@@ -405,15 +391,7 @@ fn toggle(
 
 // Read-only requests hold the GM seat guard, never the campaign I/O
 // lock. Validate the open campaign again before returning the result.
-pub(super) fn query(
-    root: &Path,
-    editor: EditorSupport,
-    local: bool,
-    request: &Request,
-) -> Result<Option<Value>, String> {
-    if !editor.effect_library || editor.version() < 5 {
-        return Err(UPDATE.into());
-    }
+pub(super) fn query(root: &Path, local: bool, request: &Request) -> Result<Option<Value>, String> {
     let read = |value| Ok(Some(value));
     match request {
         Request::Check { scenes, effect } => {
@@ -422,12 +400,12 @@ pub(super) fn query(
             }
             for proof in scenes {
                 let saved = find(root, &proof.id)?.ok_or(CONFLICT)?.scene;
-                if !editor.can_open(&saved) || saved.revision.as_deref() != Some(&proof.revision) {
+                if saved.revision.as_deref() != Some(&proof.revision) {
                     return Err("A scene changed. Close the gallery and reopen the scene.".into());
                 }
             }
             if let Some(proof) = effect {
-                let index = Index::matching(root, Some(editor), Some(&proof.id))?;
+                let index = Index::matching(root, Some(&proof.id))?;
                 if index.get(&proof.id, &proof.revision)?.record.archived {
                     return Err(CONFLICT.into());
                 }
@@ -435,7 +413,7 @@ pub(super) fn query(
             read(json!({"current":true}))
         }
         Request::List => {
-            let mut index = Index::scan(root, Some(editor))?;
+            let mut index = Index::scan(root)?;
             let mut output = json!({"effects": index.summaries(), "packs":local && cfg!(desktop)});
             match preferences(root) {
                 Ok(p) => {
@@ -448,12 +426,12 @@ pub(super) fn query(
             read(output)
         }
         Request::Read { id, revision } => {
-            let index = Index::matching(root, Some(editor), Some(id))?;
+            let index = Index::matching(root, Some(id))?;
             let entry = index.get(id, revision)?;
             read(response(&entry.record, &entry.revision))
         }
         Request::PreviewExport { selection } if local && cfg!(desktop) => {
-            read(packs::preview(root, editor, selection)?)
+            read(packs::preview(root, selection)?)
         }
         Request::PreviewExport { .. } => {
             Err("Only the campaign host can exchange effect packs.".into())
@@ -464,26 +442,51 @@ pub(super) fn query(
 
 pub(super) fn commit(
     open: &mut OpenCampaign,
-    editor: EditorSupport,
     local: bool,
     request: Request,
 ) -> Result<Value, String> {
     match request {
-        Request::Save { effect, revision } => save(open, editor, *effect, revision),
+        Request::Save { effect, revision } => save(open, *effect, revision),
         Request::Favourite {
             id,
             enabled,
             revision,
-        } => toggle(open, editor, id, enabled, revision),
-        Request::ImportPack { pack } if local && cfg!(desktop) => {
-            packs::import(&open.root, editor, pack)
-        }
+        } => toggle(open, id, enabled, revision),
+        Request::ImportPack { pack } if local && cfg!(desktop) => packs::import(&open.root, pack),
         _ => Err("Only the campaign host can exchange effect packs.".into()),
     }
 }
 
+/// The upgrade reads through the normal library index, including imported
+/// packs and archived effects. No pending import is published here.
+#[cfg(desktop)]
+pub(super) fn check_references(
+    root: &Path,
+    pictures: &HashSet<String>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    let index = Index::scan(root)?;
+    if let Some(error) = index.warnings.first() {
+        return Err(format!("{DIR}: {error}"));
+    }
+    for entry in index.entries.values() {
+        if let Some(id) = &entry.record.artwork_id
+            && !pictures.contains(id)
+        {
+            warnings.push(format!("Effect {}: missing artwork {id}.", entry.record.id));
+        }
+    }
+    let prefs = preferences(root).map_err(|e| format!("{DIR}/{FAVOURITES}: {e}"))?;
+    for id in prefs.file.ids {
+        if !visual::built_in(&id) && !index.entries.contains_key(&id) {
+            warnings.push(format!("{DIR}/{FAVOURITES}: missing effect {id}."));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check_picture(root: &Path, id: &str) -> Result<(), String> {
-    let index = Index::scan(root, None)?;
+    let index = Index::scan(root)?;
     if let Some(entry) = index
         .entries
         .values()

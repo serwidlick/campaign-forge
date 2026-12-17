@@ -6,13 +6,11 @@ import type { MapNavigation } from "./use-scene-map";
 
 export function MapControls({
   item,
-  modern,
   interacting,
   endBurst,
   change,
 }: {
   item: SceneItem;
-  modern: boolean;
   interacting: boolean;
   endBurst?: () => void;
   change: (patch: Partial<SceneItem>, merge?: boolean | string) => void;
@@ -24,17 +22,15 @@ export function MapControls({
 
   return (
     <InspectorSection label="Map controls" value={view.zoom.toFixed(1) + "×"}>
-      {modern && (
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="accent-ember-400"
-            checked={!!item.frameLocked}
-            onChange={(e) => change({ frameLocked: e.target.checked })}
-          />
-          <span>Lock frame · keep map controls</span>
-        </label>
-      )}
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="accent-ember-400"
+          checked={!!item.frameLocked}
+          onChange={(e) => change({ frameLocked: e.target.checked })}
+        />
+        <span>Lock frame · keep map controls</span>
+      </label>
       <p className="text-[11px] text-ink-300">
         {interacting
           ? "Double-click a location to open or focus it."

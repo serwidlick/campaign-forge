@@ -53,7 +53,6 @@ import type { useScenes } from "./use-scenes";
 export function NewScene({
   order,
   templates = [],
-  modern,
   library,
   media,
   create,
@@ -61,7 +60,6 @@ export function NewScene({
 }: {
   order: number;
   templates?: RecordOf<"template">[];
-  modern?: boolean;
   library: Library;
   media: RenderMedia;
   create: (scene: Scene) => void;
@@ -102,7 +100,6 @@ export function NewScene({
             if (selected)
               create({
                 ...newScene("blank", name.trim(), order, portrait),
-                version: 3,
                 tracks: [newTrack(selected, "video")],
               });
             return;
@@ -133,12 +130,7 @@ export function NewScene({
               ["video", "Video", Video],
             ] as const
           )
-            .filter(([id]) => id !== "introduction" || modern)
-            .filter(
-              ([id]) =>
-                id !== "video" ||
-                ((library.sceneVersion ?? 1) >= 3 && canManageMedia()),
-            )
+            .filter(([id]) => id !== "video" || canManageMedia())
             .map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -334,9 +326,9 @@ export function SceneLibrary({
     scene,
     library: { scenes, warnings, media, clips },
     loaded,
+    libraryUnavailable,
   } = editor;
   const [filter, setFilter] = useState("");
-  const modern = (editor.library.sceneVersion ?? 1) >= 2;
   const { groups, favourites, starred } = useMemo(() => {
     const groups = recordsOf(editor.library.records, "collection");
     const favourites =
@@ -405,37 +397,33 @@ export function SceneLibrary({
                 </>
               )}
             </MenuItem>
-            {modern && (
-              <MenuItem
-                onClick={organise}
-                title="Collections, templates and recently deleted"
-              >
-                <FolderOpen size={14} aria-hidden /> Organise scenes
-              </MenuItem>
-            )}
+            <MenuItem
+              onClick={organise}
+              title="Collections, templates and recently deleted"
+            >
+              <FolderOpen size={14} aria-hidden /> Organise scenes
+            </MenuItem>
             <MenuItem onClick={() => void editor.refresh()}>
               <RefreshCw size={14} aria-hidden /> Refresh scenes
             </MenuItem>
           </SceneMenu>
         </div>
-        {modern && (
-          <select
-            className="h-7 w-full min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-1.5 text-xs text-ink-200 focus:border-ember-400"
-            aria-label="Filter collections"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="">All scenes</option>
-            <option value="stars">Favourites</option>
-            {groups
-              .filter((g) => !g.data.favourites)
-              .map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-          </select>
-        )}
+        <select
+          className="h-7 w-full min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-1.5 text-xs text-ink-200 focus:border-ember-400"
+          aria-label="Filter collections"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="">All scenes</option>
+          <option value="stars">Favourites</option>
+          {groups
+            .filter((g) => !g.data.favourites)
+            .map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+        </select>
       </header>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-auto px-3 pb-3">
         {warnings?.map((warning, i) => (
@@ -446,7 +434,9 @@ export function SceneLibrary({
         {!matches.length && (
           <p className="px-1 py-1 text-xs text-ink-400">
             {!loaded
-              ? "Loading scenes…"
+              ? libraryUnavailable
+                ? "Could not load scenes. Refresh to try again."
+                : "Loading scenes…"
               : search
                 ? "No matching scenes."
                 : scenes.length
@@ -469,26 +459,24 @@ export function SceneLibrary({
                 onScreen={onScreens(live, s.id)}
               />
             </button>
-            {modern && (
-              <button
-                type="button"
-                aria-label={"Favourite " + s.name}
-                aria-pressed={starred.has(s.id)}
-                title="Favourite scene"
-                onClick={() =>
-                  void editor.saveRecord(toggleMember(favourites, s.id))
-                }
-                className={
-                  icon +
-                  " absolute right-0.5 p-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100"
-                }
-              >
-                <Star
-                  size={13}
-                  fill={starred.has(s.id) ? "currentColor" : "none"}
-                />
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label={"Favourite " + s.name}
+              aria-pressed={starred.has(s.id)}
+              title="Favourite scene"
+              onClick={() =>
+                void editor.saveRecord(toggleMember(favourites, s.id))
+              }
+              className={
+                icon +
+                " absolute right-0.5 p-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100"
+              }
+            >
+              <Star
+                size={13}
+                fill={starred.has(s.id) ? "currentColor" : "none"}
+              />
+            </button>
           </div>
         ))}
       </div>
@@ -508,13 +496,11 @@ export function SceneLibrary({
             setQuery("");
           }}
         >
-          {(Object.keys(sources) as (keyof Sources)[])
-            .filter((k) => (k !== "initiative" && k !== "battle") || modern)
-            .map((k) => (
-              <option key={k} value={k}>
-                {labels[k]}
-              </option>
-            ))}
+          {(Object.keys(sources) as (keyof Sources)[]).map((k) => (
+            <option key={k} value={k}>
+              {labels[k]}
+            </option>
+          ))}
         </select>
         <input
           type="search"

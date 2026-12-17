@@ -62,13 +62,11 @@ export function ItemPicker({
   choose,
   close,
   pictures,
-  modern,
   problem,
   live,
   video,
   full,
 }: {
-  modern?: boolean;
   problem?: string;
   live?: boolean;
   item?: SceneItem;
@@ -111,8 +109,6 @@ export function ItemPicker({
           >
             {!videoOnly &&
               (Object.keys(labels) as Kind[]).map((type) => {
-                if ((type === "initiative" || type === "battle") && !modern)
-                  return null;
                 return (
                   <button
                     type="button"
