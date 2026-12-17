@@ -29,6 +29,7 @@ export function useMonitorTools(
   screen: ScreenSummary | undefined,
   ready: boolean,
   painting: boolean,
+  previewing: boolean,
 ) {
   const status = useStore(controller.state, (s) => s.status);
   const uncertain = useStore(controller.state, (s) => s.uncertain);
@@ -50,7 +51,8 @@ export function useMonitorTools(
   const target = all ? 0 : screen?.target;
   // Leave Stop timer and its dismissal handlers mounted across our paint.
   // No other gesture can start until the new preview has caught up.
-  const keepTimer = painting && activeTool?.tool.kind === "timer";
+  const keepTimer =
+    (painting || previewing) && activeTool?.tool.kind === "timer";
   const blocked = screens.find(
     (s) =>
       unavailable(s) ||
@@ -96,16 +98,18 @@ export function useMonitorTools(
       ) : (
         <span>Tools on {label}</span>
       )}
-      {enabled ? (
-        <LiveTools
-          controller={controller}
-          monitorTarget={target}
-          disableDrawing={!ready}
-          label={label}
-          marks={
-            all ? screens.every((s) => s.tableMarks) : !!viewed?.tableMarks
-          }
-        />
+      {enabled || previewing ? (
+        <div className="contents" inert={!enabled}>
+          <LiveTools
+            controller={controller}
+            monitorTarget={target}
+            disableDrawing={!ready}
+            label={label}
+            marks={
+              all ? screens.every((s) => s.tableMarks) : !!viewed?.tableMarks
+            }
+          />
+        </div>
       ) : (
         <span role="status">{reason}</span>
       )}

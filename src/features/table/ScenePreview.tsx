@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { SceneMapControls } from "@/features/scenes/SceneMapControls";
 import { SceneScreens } from "@/features/scenes/screen-context";
@@ -8,6 +8,7 @@ import { MapSurface } from "./MapSurface";
 import {
   PlayerDisplay,
   type DisplayBounds,
+  type DisplayPlane,
   type DisplayStatus,
 } from "./PlayerDisplay";
 import { screenNames } from "./now-playing-screens";
@@ -20,8 +21,21 @@ import type { Controller } from "./use-playback";
 interface Paint {
   state: DisplayStatus;
   bounds?: DisplayBounds;
+  plane: DisplayPlane;
   frame?: string;
   revision?: number;
+}
+
+// A normal round trip should never flash a notice over the GM's gesture.
+// Restart the grace period on real progress, not on every pointer sample.
+function useSlowCamera(revision: number | undefined) {
+  const [slow, setSlow] = useState<number>();
+  useEffect(() => {
+    if (revision === undefined) return;
+    const timeout = window.setTimeout(() => setSlow(revision), 1200);
+    return () => window.clearTimeout(timeout);
+  }, [revision]);
+  return revision !== undefined && slow === revision;
 }
 
 function monitorNotice(
@@ -51,8 +65,8 @@ function monitorNotice(
   if (paint === "loading" && video) return "Loading video…";
 }
 
-/** A silent monitor of one physical display. The frame stays mounted through
- * camera moves, cue changes, new Shows and resizing. React adds only inputs. */
+/** A silent monitor of one physical display. Only an edit owned by this
+ * monitor may move a public map ahead of the received picture. */
 export function ScenePreview({
   controller,
   screen,
@@ -73,7 +87,12 @@ export function ScenePreview({
     screen,
     !offline,
   );
-  const { layout, failed } = useLivePicture(controller, screen, reply, offline);
+  const { layout, failed } = useLivePicture(
+    controller,
+    screen,
+    updating ? undefined : reply,
+    offline,
+  );
   const output = reply?.expired ? undefined : reply?.output;
   const prepared =
     !!output?.frame &&
@@ -119,6 +138,29 @@ export function ScenePreview({
       ]),
     ),
   });
+  // Only one live request can be in flight. A watch beyond that revision
+  // belongs to a different change, even if the Show itself hasn't changed.
+  const ownCamera =
+    map.cameraOnly &&
+    sameShow &&
+    !!selected &&
+    screen.sceneId === map.scene?.id &&
+    reply.sceneId === screen.sceneId &&
+    !screen.failed &&
+    !reply.failed &&
+    !reply.background &&
+    !output.poster &&
+    !failed &&
+    paint?.state !== "unavailable" &&
+    (output.revision <= screen.revision ||
+      (updating &&
+        (output.cameraOnly ?? output.keepVisuals) === true &&
+        output.revision === screen.revision + 1));
+  const previewing =
+    ownCamera && (map.pendingCamera || map.moving || updating || !confirmed);
+  const slow = useSlowCamera(
+    previewing && !confirmed ? screen.revision : undefined,
+  );
   // The watch can run ahead of our map receipt or lag behind it. A video
   // loop can also briefly buffer on an otherwise confirmed picture.
   const painting =
@@ -135,10 +177,17 @@ export function ScenePreview({
         !!reply?.confirmed &&
         !!output.playback?.current &&
         paint?.state === "loading"));
-  const tools = useMonitorTools(controller, screen, confirmed, painting);
+  const tools = useMonitorTools(
+    controller,
+    screen,
+    confirmed && !previewing,
+    painting,
+    previewing,
+  );
   // Our camera receipt can beat the monitor stream. Leave the current
   // countdown visible until its next frame arrives, with inputs disabled.
-  const hideStale = stale && !(map.active && tools.retainingTimer);
+  const hideStale =
+    stale && !previewing && !(map.active && tools.retainingTimer);
   const restriction =
     selected &&
     liveRestriction({
@@ -150,11 +199,10 @@ export function ScenePreview({
     : !selected
       ? "Choose the playing scene for this screen to move its map."
       : restriction;
-  // A pan can span our own intermediate paints. A new gesture still needs a
-  // matching layout, and any external change invalidates the live proof.
-  const continuing = map.active && map.moving && sameShow;
+  // The live grant already covers this camera. Consecutive drags and wheel
+  // turns can share it while the monitor fetches the matching raster.
   const disabled =
-    !!mapHint || tools.active || (!continuing && (!confirmed || !layout));
+    !!mapHint || tools.active || (!ownCamera && (!confirmed || !layout));
   const update = (next: Parameters<typeof map.change>[0], more?: boolean) => {
     if (!disabled) void map.change(next, more);
   };
@@ -163,13 +211,15 @@ export function ScenePreview({
     (i) => i.kind === "map" && !i.hidden && !i.locked,
   );
   const notice =
-    monitorNotice(
-      screen,
-      reply,
-      paint?.state,
-      offline || disconnected,
-      stale,
-    ) ?? (failed ? "Map controls unavailable" : undefined);
+    previewing && !slow
+      ? undefined
+      : (monitorNotice(
+          screen,
+          reply,
+          paint?.state,
+          offline || disconnected,
+          stale,
+        ) ?? (failed ? "Map controls unavailable" : undefined));
   const destinations = selected && screenNames(selected);
   return (
     <div className="relative flex min-h-[15rem] min-w-0 flex-1 flex-col gap-1.5 @max-[46rem]/now:aspect-video @max-[46rem]/now:flex-auto">
@@ -177,20 +227,26 @@ export function ScenePreview({
         className="relative min-h-36 flex-1 overflow-hidden rounded-sm bg-black"
         data-screen-monitor={screen.target}
         data-revision={output?.revision}
-        data-paint={paint?.state}
+        data-paint={previewing && !prepared ? "loading" : paint?.state}
       >
         {/* Keep the decoder through a redraw but hide a superseded frame. */}
         <div className={hideStale ? "invisible" : undefined}>
           <PlayerDisplay
             output={output}
+            camera={
+              previewing
+                ? { revision: screen.revision, updating, moving: map.moving }
+                : undefined
+            }
             dimensions={reply?.dimensions ?? screen.dimensions ?? [1920, 1080]}
             title={"Preview of Screen " + screen.target}
             read={read}
             now={now}
-            onStatus={(state, bounds, current) =>
+            onStatus={(state, bounds, current, plane) =>
               setPaint({
                 state,
                 bounds,
+                plane,
                 frame: current?.frame,
                 revision: current?.revision,
               })
@@ -207,6 +263,9 @@ export function ScenePreview({
             {scene && hasMap && (
               <MapSurface
                 scene={scene}
+                plane={paint.plane}
+                previewing={previewing}
+                moving={map.moving}
                 navigation={map.navigation}
                 sources={map.sources}
                 selected={item?.id}

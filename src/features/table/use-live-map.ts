@@ -132,6 +132,15 @@ export function useLiveMap({
     if (error) setProblem(error);
   }
   const scene = local ?? base;
+  // Only moving the camera on an existing source can run ahead of the TV.
+  // Following a map link still needs a fresh, approved picture.
+  const reference = active ? liveEdit.confirmed : starting ? base : undefined;
+  const cameraOnly =
+    !!local &&
+    !!reference &&
+    local.items.every(
+      (item, i) => item.sourceId === reference.items[i]?.sourceId,
+    );
   const item =
     selected === null ? undefined : movableMap(scene, sources, selected);
   const targetKey = [...(targets ?? [])].sort((a, b) => a - b).join(",");
@@ -329,6 +338,8 @@ export function useLiveMap({
 
   return {
     scene,
+    cameraOnly,
+    pendingCamera: cameraOnly && !samePicture(local, reference),
     item,
     select,
     sources,

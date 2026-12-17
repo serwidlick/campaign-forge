@@ -48,6 +48,9 @@ export interface WatchReply extends WatchedScreen {
     state: string;
     revision: number;
     frame?: string;
+    /** Set by the GM watch independently of the TV's effect support. */
+    cameraOnly?: boolean;
+    keepVisuals?: boolean;
     visual?: { seq: number; layers: { seq: number }[] };
     playback?: { current?: VideoProgram | null } | null;
     [field: string]: unknown;

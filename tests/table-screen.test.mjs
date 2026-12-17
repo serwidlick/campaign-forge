@@ -3385,6 +3385,49 @@ test("observer motion cuts directly if the preceding revision never finished dec
   display.dispose();
 });
 
+test("local camera holds through a retired frame but clears on current failure or Blank", async () => {
+  const tv = television(true);
+  tv.stop();
+  const camera = { revision: 4, updating: true, projected: true };
+  const states = [];
+  const display = observeDisplay(tv.window, {
+    localCamera: () => camera,
+    status: (state) => states.push(state),
+    read: async (_, _signal, revision) => {
+      if (revision === 5 || revision === 7) throw Error("Unavailable");
+      return new Uint8Array([1]).buffer;
+    },
+  });
+  display.update(picture);
+  await setImmediate();
+  camera.revision = 5;
+  display.update(moving);
+  await setImmediate();
+  assert.equal(tv.picture.children[0].src, "blob:1");
+  camera.revision = 6;
+  tv.advance(300);
+  await setImmediate();
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(states.at(-1), "loading");
+  display.update({ ...moving, revision: 6 });
+  await setImmediate();
+  assert.equal(tv.picture.children[0].src, "blob:2");
+  assert.deepEqual(tv.draws, [], "No second pan after handoff");
+  camera.revision = 7;
+  display.update({ ...picture, revision: 7 });
+  await setImmediate();
+  tv.advance(300);
+  await setImmediate();
+  assert.equal(states.at(-1), "unavailable");
+  assert.equal(tv.picture.hidden, true);
+  display.update({ ...picture, revision: 8 });
+  await setImmediate();
+  display.update({ state: "blank", revision: 9 });
+  assert.equal(states.at(-1), "blank");
+  assert.equal(tv.picture.hidden, true);
+  display.dispose();
+});
+
 test("monitor cards load independently, stack in sequence order and abort on withdrawal", async () => {
   const tv = television(true);
   tv.stop();

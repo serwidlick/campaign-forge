@@ -4,7 +4,7 @@ import { createDisplay } from "./screen-display.js";
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
   window,
-  { read, now, status, localVideo, onPages, onVisualFailure },
+  { read, now, status, localVideo, localCamera, onPages, onVisualFailure },
 ) {
   const { performance } = window;
   let output, picture, feedback, paintedRevision;
@@ -150,7 +150,11 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     await playback.beforePaint(attempt.signal);
     if (attempt.signal.aborted) return;
-    display.paint(image, { ...output, nowMs: time() }, paintedRevision);
+    // The GM has already moved this map. Interpolating again on handoff
+    // would rewind the camera to its previous position for one animation.
+    const frame = { ...output, nowMs: time() };
+    if (attempt.localCamera && localCamera()?.projected) delete frame.motion;
+    display.paint(image, frame, paintedRevision);
     paintedRevision = output.revision;
     attempt.ready = true;
     visuals.approveFrame({ revision: paintedRevision });
@@ -202,6 +206,18 @@ export function observeDisplay(
     visuals.receive({ ...visual, nowMs: host }, timestamp, true);
   }
 
+  async function failedPaint(attempt, revision) {
+    if (attempt.signal.aborted) return;
+    // A later pan can retire this PNG just before either the receipt or
+    // the next watch arrives. Give that outstanding edit a short head start.
+    // Blank, disconnection and replacement still abort the attempt at once.
+    const current = attempt.localCamera && localCamera();
+    if (current?.updating && current.revision === revision)
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+    if (current && localCamera()?.revision > revision) return;
+    return poster(attempt);
+  }
+
   function update(data, local) {
     feedback = local;
     if (data === output) return overlays();
@@ -239,15 +255,18 @@ export function observeDisplay(
       camera && marks.retainTimer(data.pointer, received - age(time()));
     if (changed) {
       cancel(camera, timer);
+      const editing = paintedRevision !== undefined && !!localCamera?.();
       // A skipped or still-decoding snapshot cannot authorise interpolation
       // from the older raster. Ongoing cues can still run until a direct cut.
       if (
+        !editing &&
         !retained &&
         !timer &&
         (!data.motion || data.motion.previous !== paintedRevision)
       )
         hidePicture();
       picture = new window.AbortController();
+      picture.localCamera = editing;
       report();
     }
     const attempt = picture;
@@ -260,7 +279,7 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     if (changed) {
       void paint(attempt, { frame: data.frame }, data.still).catch(() =>
-        poster(attempt),
+        failedPaint(attempt, data.revision),
       );
     } else {
       overlays();

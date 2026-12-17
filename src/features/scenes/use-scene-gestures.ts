@@ -251,7 +251,13 @@ export function useSceneGestures(
   function applyDrag(g: Gesture) {
     const { dx, dy } = g;
     const started = g.latest !== g.item;
-    if (!started && Math.abs(dx) + Math.abs(dy) < 0.004) return;
+    if (
+      !started &&
+      (editor
+        ? Math.abs(dx) + Math.abs(dy) < 0.004
+        : Math.abs(dx * g.bounds.width) + Math.abs(dy * g.bounds.height) < 1)
+    )
+      return;
     dragged.current = true;
     if (g.mode !== "pan") {
       if (!editor) return;
@@ -286,6 +292,10 @@ export function useSceneGestures(
     g.dy = (event.clientY - g.y) / g.bounds.height;
     if (finish) {
       cancelDrag();
+      applyDrag(g);
+    } else if (!editor) {
+      // Now Playing has no snapping or undo work. Don't add a frame of
+      // latency between pointer input and moving the local camera.
       applyDrag(g);
     } else if (g.frame === undefined) {
       // Keep the newest sample only. Bounds were measured at pointerdown.

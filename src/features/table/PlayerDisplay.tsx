@@ -27,12 +27,21 @@ const marksPage = displayPage.replace(
   "<style>:root,main{background:transparent}</style></head>",
 );
 
+export interface DisplayPlane {
+  node: HTMLElement;
+  /** Scene bounds as fractions of the whole iframe, including letterboxing. */
+  fit?: DisplayBounds;
+}
+
 type Props = Omit<DisplayOptions, "status"> & {
   output?: DisplayOutput;
+  camera?: { revision: number; updating: boolean; moving: boolean };
   dimensions: readonly [number, number];
   title?: string;
   feedback?: ToolFeedback;
-  onStatus?: DisplayOptions["status"];
+  onStatus?: (
+    ...args: [...Parameters<DisplayOptions["status"]>, plane: DisplayPlane]
+  ) => void;
 };
 
 export function PlayerDisplay({
@@ -41,6 +50,7 @@ export function PlayerDisplay({
   read,
   now,
   output,
+  camera,
   onStatus,
   onPages,
   onVisualFailure,
@@ -51,14 +61,22 @@ export function PlayerDisplay({
   const iframe = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
   const display = useRef<ReturnType<typeof observeDisplay>>(undefined);
-  const report = useEffectEvent<DisplayOptions["status"]>(
-    (state, bounds, current) => onStatus?.(state, bounds, current),
+  const report = useEffectEvent<NonNullable<Props["onStatus"]>>(
+    (state, bounds, current, plane) =>
+      onStatus?.(state, bounds, current, plane),
   );
   const asset = useEffectEvent<NonNullable<Props["read"]>>((...args) => {
     if (!read) return Promise.reject(new Error("No approved resource"));
     return read(...args);
   });
   const time = useEffectEvent(() => now?.());
+  const localCamera = useEffectEvent(
+    (plane: HTMLElement) =>
+      camera && {
+        ...camera,
+        projected: !!plane.querySelector("[data-local-map]"),
+      },
+  );
   const pages = useEffectEvent((count: number) => onPages?.(count));
   const trialFailed = useEffectEvent((seq: number) => onVisualFailure?.(seq));
   const rehearsal = !!onVisualFailure;
@@ -69,6 +87,15 @@ export function PlayerDisplay({
     const view = frame?.contentWindow;
     const parent = box.current;
     if (!view || !parent || !frame) return;
+    // Keep the GM's temporary camera below the TV's effects, marks and
+    // countdown. The renderer owns and replaces the contents of #picture.
+    const plane = view.document.createElement("div");
+    plane.style.cssText = "position:fixed;overflow:hidden;pointer-events:none";
+    const style = view.document.createElement("style");
+    style.textContent =
+      "[data-local-map] div > svg{position:absolute;inset:0;width:100%;height:100%}";
+    plane.append(style);
+    view.document.getElementById("visual")!.before(plane);
     let previous: string | undefined;
     function status(
       ...[state, bounds, current]: Parameters<DisplayOptions["status"]>
@@ -92,12 +119,29 @@ export function PlayerDisplay({
       ]);
       if (key !== previous) {
         previous = key;
-        report(state, fit, current);
+        plane.hidden = !bounds;
+        if (bounds)
+          Object.assign(plane.style, {
+            left: bounds.left + "px",
+            top: bounds.top + "px",
+            width: bounds.width + "px",
+            height: bounds.height + "px",
+          });
+        report(state, fit, current, {
+          node: plane,
+          fit: bounds && {
+            left: bounds.left / width,
+            top: bounds.top / height,
+            width: bounds.width / width,
+            height: bounds.height / height,
+          },
+        });
       }
     }
     const surface = observeDisplay(view, {
       read: asset,
       now: time,
+      localCamera: () => localCamera(plane),
       localVideo,
       onPages: pages,
       onVisualFailure: rehearsal ? trialFailed : undefined,
@@ -115,14 +159,51 @@ export function PlayerDisplay({
     resize();
     return () => {
       observer.disconnect();
+      plane.remove();
       surface.dispose();
       display.current = undefined;
     };
   }, [loaded, width, height, localVideo, rehearsal]);
 
+  const dragging = !!camera?.moving;
   useLayoutEffect(() => {
-    display.current?.update(output, feedback);
-  }, [output, feedback, loaded, width, height, localVideo, rehearsal]);
+    const surface = display.current;
+    if (!surface) return;
+    const pointer = output?.pointer as
+      { point?: unknown; mark?: unknown } | undefined;
+    // The GM already sees this map. Skip downloading and decoding obsolete
+    // PNGs under it. A pause, release, replacement or live overlay flushes
+    // immediately or after the same settling interval as the live camera.
+    if (
+      dragging &&
+      output?.state === "present" &&
+      output.frame &&
+      (output.cameraOnly ?? output.keepVisuals) &&
+      !output.poster &&
+      !output.playback?.current &&
+      !output.visual?.layers?.length &&
+      !pointer?.point &&
+      !pointer?.mark &&
+      !feedback &&
+      iframe.current?.contentDocument?.querySelector("[data-local-map]")
+    ) {
+      const timer = window.setTimeout(
+        () => surface.update(output, feedback),
+        160,
+      );
+      return () => window.clearTimeout(timer);
+    }
+    surface.update(output, feedback);
+  }, [
+    output,
+    feedback,
+    dragging,
+    loaded,
+    width,
+    height,
+    localVideo,
+    rehearsal,
+  ]);
 
   return (
     <div

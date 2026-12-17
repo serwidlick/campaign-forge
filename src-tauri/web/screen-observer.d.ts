@@ -13,6 +13,9 @@ export type DisplayBounds = Pick<
 >;
 export type DisplayOptions = {
   read?: DisplayReader;
+  /** Present only during a GM camera edit of this exact Show. */
+  localCamera?: () =>
+    { revision: number; updating: boolean; projected: boolean } | undefined;
   onPages?: (count: number) => void;
   /** Only a local rehearsal supplies its own images and handles failures. */
   onVisualFailure?: (seq: number) => void;

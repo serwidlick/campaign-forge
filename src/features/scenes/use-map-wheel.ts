@@ -5,6 +5,10 @@ import { zoomMap, type Scene, type SceneItem } from "./model";
 type Update = (item: SceneItem, merge?: boolean) => void;
 
 export function mapAspect(node: HTMLButtonElement, fallback?: number) {
+  // In Now Playing the approved image lives in the display iframe, outside
+  // its input button. Its dimensions can differ from the saved page's.
+  const projected = node.querySelector<HTMLElement>("[data-map-aspect]");
+  if (projected) return Number(projected.dataset.mapAspect);
   const image = node.querySelector("img");
   return image?.naturalWidth && image.naturalHeight
     ? image.naturalWidth / image.naturalHeight
