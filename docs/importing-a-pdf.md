@@ -1,12 +1,38 @@
 # Importing a PDF
 
-Start a campaign from a book instead of a blank page. Give the app an adventure module, a setting guide, a bestiary or your own notes as a PDF, and it builds the characters, factions, creatures, locations, items, quests, events and lore the text describes, as ordinary elements you can read, edit and share like any other.
+Choose **Import a PDF** above the element list in the desktop app. In a 5e campaign, choose **5e character sheet** for a playable character or **Book** for campaign notes. Other rulesets open the book importer.
 
-It uses the [assistant](assistant.md): the model reads the book's text with your own API key. Without a key the import cannot run.
+## 5e character sheet
 
-## Steps
+1. Choose a PDF of up to 32 MiB and 20 pages, or choose **Enter by hand**. The app reads form fields and printed text locally. It can sometimes recover a full form value behind a clipped heading.
+2. Select the pages that belong to this character. Check each preview for missing or cropped text. **Review locally** needs no API key. For image-only pages you can enter details yourself or use [optional scan help](#optional-scan-help).
+3. Choose the destination. A new PC starts private and unassigned. To repair an existing character, select the correct file and ID, check the audience and owner, then tick only the changes you want. Use **Change NPC to PC** if an earlier book import made an NPC. The name, sharing settings, owner, links and notes stay in place.
+4. Check the rows and any unclassified text against the source. Change a field type, edit values, add a row or untick an uncertain entry. Filter by name or value to find a specific row. You can open the page preview again during review.
+5. Confirm the review and save. If another player changed the sheet, refresh the comparison, check the new values and select the changes again. If the PDF itself changed, reopen it.
 
-1. Press the **import** button (the arrow-out-of-a-page icon) next to **New** above the element list.
+### What to check
+
+- Enter each class and its level in order, starting class first. Put the subclass on the relevant row. When repairing a character, selecting class rows replaces the entire class list. Do not infer a multiclass split just from features or slots.
+- Use all six final ability scores, including species bonuses. Check skills and casting ability if passive Perception or save DC differ. A modifier alone cannot establish a score. Blank current HP stays unknown. Enter 0 if the character has no HP left.
+- Check the spell list separately from attacks. Use level 0 for cantrips. Preparation can stay unknown. Enter each tracker or slot pool as maximum and used. Zero capacity is distinct from an unreported level. Automatic slots can change capacities, so reconcile spending before enabling them. Pact Magic has its own pool.
+- Record a written attack bonus as a total. For a target save, choose **Action**, **save**, the ability and DC. For direct healing, choose **direct**, **healing** and the formula. A Shillelagh variant uses the casting ability and links to the selected weapon. Its damage uses the modifier at the time you add it.
+- During a repair, blank details on a matching row keep their saved values. Check each proposed change to spent uses, recovery schedules and reduced capacities. Leave the row unticked to keep the saved pool.
+- If a corrected action matches an old d20 attack, choose the attack to replace or keep both entries. Check the formula and notes first. Compound healing expressions stay visible for a manual roll.
+- Keep tools separate from owned equipment. Verify assumed quantities. Match duplicate items to different saved rows or choose **Add a separate entry**.
+
+The source and review stay in memory by default. You can keep the entire original PDF as a separate private document, including any pages you excluded. Keeping the selected pages’ local text and form values is a second choice. If this step fails after the character saves, retry only the document.
+
+### Optional scan help
+
+Tick **Include image in optional scan help** on the pages that need it. Review the images and cost estimate before sending. This action sends the selected page previews to Anthropic using your assistant key. Anything visible on those pages is included. The original PDF, file path, hidden form values and other pages stay local. Scan suggestions replace the local reading for the chosen pages. Check each result before saving. Cancel stops the next request and discards pending results. It cannot recall a page already sent.
+
+## Book import
+
+Use a book to create linked notes for characters, factions, creatures, locations, items, quests, events and lore. This workflow requires an [assistant](assistant.md) API key. A book character starts as an NPC. If a model response contains sheet details, use **Review as 5e character** to inspect them separately. The book writer omits proposed sheet fields.
+
+### Steps
+
+1. Press the **import** button (the arrow-out-of-a-page icon) next to **New** above the element list and choose **Book** if prompted.
 2. **Choose a file**: a PDF, or a plain-text file (`.txt`, `.md`). The app pulls the text out and shows how many pages and how much text it found. A text file is cut into parts of a few thousand characters, or at its form-feed page marks when it has them, and those parts stand in for pages everywhere below.
 3. Say what to look for:
    - **What to look for**: the kinds of element to build. Arcs, sessions, journal entries and maps are never proposed; those are yours.

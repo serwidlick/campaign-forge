@@ -1,4 +1,16 @@
 import { rowId } from "@/lib/row-id";
+import { characterLevel, modifier, proficiencyBonus } from "@/lib/sheet-5e.js";
+export {
+  ABILITY_NAMES,
+  modifier,
+  proficiencyBonus,
+  passivePerception,
+  attackAbility,
+  parseBonus,
+  attackRoll,
+  classSummary,
+  sheetSummary,
+} from "@/lib/sheet-5e.js";
 
 /**
  * A D&D 5e character sheet, stored on a character element as `sheet`.
@@ -8,15 +20,6 @@ import { rowId } from "@/lib/row-id";
 
 export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 export type Ability = (typeof ABILITIES)[number];
-
-export const ABILITY_NAMES: Record<Ability, string> = {
-  str: "Strength",
-  dex: "Dexterity",
-  con: "Constitution",
-  int: "Intelligence",
-  wis: "Wisdom",
-  cha: "Charisma",
-};
 
 export interface Skill {
   id: string;
@@ -59,9 +62,8 @@ export const ALIGNMENTS = [
 ];
 
 /**
- * How an attack's to-hit is worked out. Empty means the typed bonus is the
- * whole story; otherwise proficiency plus the kind's ability, and anything
- * typed in `bonus` is an extra on top (a +1 weapon, say).
+ * For legacy rows the typed bonus is an extra when a kind is present.
+ * A written total always wins when bonusMode is explicit.
  */
 export type AttackKind =
   "" | "melee" | "finesse" | "ranged" | "thrown" | "spell";
@@ -75,30 +77,60 @@ export const ATTACK_KINDS: { id: AttackKind; label: string }[] = [
   { id: "spell", label: "Spell attack" },
 ];
 
-export interface Attack {
+interface RowIdentity {
   id: string;
+  /** Position in the reviewed raw list. Used only when adopting a legacy row. */
+  _fromIndex?: number;
+}
+
+interface ActionLinks {
+  spellId?: string;
+  itemId?: string;
+}
+
+export interface Resource extends RowIdentity, SlotRow {
   name: string;
-  /** "+7", or whatever the table says; an extra when `kind` is set. */
+  recovery: "manual" | "short" | "long";
+}
+
+export interface Proficiencies {
+  armor: string[];
+  weapons: string[];
+  tools: string[];
+}
+
+export interface Action extends RowIdentity, ActionLinks {
+  name: string;
+  resolution: "save" | "direct" | "info";
+  saveAbility: Ability | "";
+  /** With no override, use the sheet's spell save DC. */
+  dc: number | null;
+  effect: "damage" | "healing" | "";
+  formula: string;
+  notes: string;
+}
+
+export interface Attack extends RowIdentity, ActionLinks {
+  bonusMode?: "extra" | "total";
+  name: string;
   bonus: string;
   damage: string;
   notes: string;
   kind: AttackKind;
 }
 
-export interface Feature {
-  id: string;
+export interface Feature extends RowIdentity {
   name: string;
   /** Where it comes from: "Fighter 1", "Elf", a feat. */
   source: string;
   notes: string;
 }
 
-export interface Spell {
-  id: string;
+export interface Spell extends RowIdentity {
   name: string;
   /** 0 for a cantrip. */
   level: number;
-  prepared: boolean;
+  prepared: boolean | null;
   notes: string;
 }
 
@@ -123,6 +155,61 @@ export interface Spellcasting {
   spells: Spell[];
 }
 
+/** A suggestion only. The player reviews the original wording and every
+ * field before moving a row. The attack's name is never a rules cue. */
+export function previewAction(attack: Attack): Action {
+  const text = [attack.bonus, attack.damage, attack.notes].join(" ");
+  const dc = /\bDC\s*(\d{1,2})\b/i.exec(text);
+  const save = !!dc || /\bsav(?:e|ing throw)\b/i.test(text);
+  const ability =
+    /\b(str(?:ength)?|dex(?:terity)?|con(?:stitution)?|int(?:elligence)?|wis(?:dom)?|cha(?:risma)?)\b/i.exec(
+      text,
+    );
+  const healing = /\b(?:heal(?:s|ing)?|regains?\b.*\bhit points)\b/i.test(text);
+  const damage = /\bdamage\b/i.test(text);
+  return {
+    id: newId(),
+    name: attack.name,
+    ...(attack.spellId && { spellId: attack.spellId }),
+    ...(attack.itemId && { itemId: attack.itemId }),
+    resolution: save ? "save" : healing || attack.damage ? "direct" : "info",
+    saveAbility:
+      save && ability ? (ability[1]!.slice(0, 3).toLowerCase() as Ability) : "",
+    dc: dc ? Number(dc[1]) : null,
+    effect: healing && !damage ? "healing" : damage && !healing ? "damage" : "",
+    formula: attack.damage,
+    notes: [attack.bonus, attack.notes].filter(Boolean).join(" · "),
+  };
+}
+
+/** Add a spell-linked variant without touching the weapon or its attack.
+ * The damage is a snapshot so later hand edits are never overwritten. */
+export function shillelaghAttack(
+  sheet: Sheet5e,
+  spellId: string,
+  itemId: string,
+): Attack | null {
+  const ability = sheet.spellcasting.ability;
+  const spell = sheet.spellcasting.spells.find((s) => s.id === spellId);
+  if (
+    !ability ||
+    !spell ||
+    (itemId && !sheet.inventory.some((i) => i.id === itemId))
+  )
+    return null;
+  return {
+    id: newId(),
+    name: spell.name,
+    spellId,
+    ...(itemId && { itemId }),
+    kind: "spell",
+    bonusMode: "extra",
+    bonus: "",
+    damage: "1d8" + signed(modifier(sheet.abilities[ability])),
+    notes: "",
+  };
+}
+
 export function inventoryWeight(items: InventoryItem[]): number {
   return items.reduce((total, item) => {
     const weight = parseFloat(item.weight);
@@ -130,8 +217,7 @@ export function inventoryWeight(items: InventoryItem[]): number {
   }, 0);
 }
 
-export interface InventoryItem {
-  id: string;
+export interface InventoryItem extends RowIdentity {
   name: string;
   qty: number;
   /** Free text; summed when numeric. */
@@ -209,6 +295,8 @@ export interface Sheet5e {
   background: string;
   alignment: string;
   abilities: Record<Ability, number>;
+  /** Already includes species bonuses. Never infer their allocation. */
+  abilitiesFinal: boolean;
   ac: number | null;
   hp: { max: number | null; current: number | null; temp: number | null };
   speed: string;
@@ -224,6 +312,9 @@ export interface Sheet5e {
   asiChosen: Partial<Record<Ability, number>>;
   senses: string;
   languages: string;
+  actions: Action[];
+  resources: Resource[];
+  proficiencies: Proficiencies;
   attacks: Attack[];
   features: Feature[];
   spellcasting: Spellcasting;
@@ -242,6 +333,7 @@ export const EMPTY_SHEET: Sheet5e = {
   species: "",
   background: "",
   alignment: "",
+  abilitiesFinal: false,
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   ac: null,
   hp: { max: null, current: null, temp: null },
@@ -253,6 +345,9 @@ export const EMPTY_SHEET: Sheet5e = {
   asiChosen: {},
   senses: "",
   languages: "",
+  actions: [],
+  resources: [],
+  proficiencies: { armor: [], weapons: [], tools: [] },
   attacks: [],
   features: [],
   spellcasting: {
@@ -290,9 +385,20 @@ function isAttackKind(v: unknown): v is AttackKind {
   return typeof v === "string" && ATTACK_KINDS.some((k) => k.id === v);
 }
 
+function identity(row: Record<string, unknown>, index: number): RowIdentity {
+  const id = str(row.id);
+  return id.trim() ? { id } : { id: newId(), _fromIndex: index };
+}
+
+function links(row: Record<string, unknown>): ActionLinks {
+  const spellId = str(row.spellId);
+  const itemId = str(row.itemId);
+  return { ...(spellId && { spellId }), ...(itemId && { itemId }) };
+}
+
 /** Reads a sheet defensively; `null` when the element has none. */
 export function readSheet5e(v: unknown): Sheet5e | null {
-  if (!v || typeof v !== "object") return null;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   const ab =
     o.abilities && typeof o.abilities === "object"
@@ -308,12 +414,19 @@ export function readSheet5e(v: unknown): Sheet5e | null {
   const skillIds = new Set(SKILLS.map((s) => s.id));
   const list = (x: unknown, keep: (s: unknown) => boolean) =>
     Array.isArray(x) ? (x.filter(keep) as string[]) : [];
+  const prof = obj(o.proficiencies);
+  const strings = (x: unknown) => list(x, (s) => typeof s === "string");
+  const alignment = str(o.alignment);
   return withClasses({
     owner: str(o.owner),
     ...readClasses(o),
     species: str(o.species),
     background: str(o.background),
-    alignment: str(o.alignment),
+    alignment:
+      ALIGNMENTS.find(
+        (a) => a.toLowerCase() === alignment.trim().toLowerCase(),
+      ) ?? alignment,
+    abilitiesFinal: o.abilitiesFinal === true,
     abilities,
     ac: int(o.ac),
     hp: { max: int(hp.max), current: int(hp.current), temp: int(hp.temp) },
@@ -328,23 +441,59 @@ export function readSheet5e(v: unknown): Sheet5e | null {
     asiChosen: readAsiChosen(o.asiChosen),
     senses: str(o.senses),
     languages: str(o.languages),
-    attacks: readList(o.attacks, (r) => ({
-      id: str(r.id) || newId(),
+    proficiencies: {
+      armor: strings(prof.armor),
+      weapons: strings(prof.weapons),
+      tools: strings(prof.tools),
+    },
+    resources: readList<Resource>(o.resources, (r, i) => {
+      const max = Math.max(0, int(r.max) ?? 0);
+      return {
+        ...identity(r, i),
+        name: str(r.name),
+        max,
+        used: Math.max(0, Math.min(max, int(r.used) ?? 0)),
+        recovery:
+          r.recovery === "short" || r.recovery === "long"
+            ? r.recovery
+            : "manual",
+      };
+    }),
+    actions: readList<Action>(o.actions, (r, i) => ({
+      ...identity(r, i),
+      ...links(r),
+      name: str(r.name),
+      resolution:
+        r.resolution === "save" || r.resolution === "direct"
+          ? r.resolution
+          : "info",
+      saveAbility: isAbility(r.saveAbility) ? r.saveAbility : "",
+      dc: int(r.dc),
+      effect: r.effect === "damage" || r.effect === "healing" ? r.effect : "",
+      formula: str(r.formula),
+      notes: str(r.notes),
+    })),
+    attacks: readList<Attack>(o.attacks, (r, i) => ({
+      ...links(r),
+      ...(r.bonusMode === "total" || r.bonusMode === "extra"
+        ? { bonusMode: r.bonusMode }
+        : {}),
+      ...identity(r, i),
       name: str(r.name),
       bonus: str(r.bonus),
       damage: str(r.damage),
       notes: str(r.notes),
       kind: isAttackKind(r.kind) ? r.kind : "",
     })),
-    features: readList(o.features, (r) => ({
-      id: str(r.id) || newId(),
+    features: readList(o.features, (r, i) => ({
+      ...identity(r, i),
       name: str(r.name),
       source: str(r.source),
       notes: str(r.notes),
     })),
     spellcasting: readSpellcasting(o.spellcasting),
-    inventory: readList(o.inventory, (r) => ({
-      id: str(r.id) || newId(),
+    inventory: readList(o.inventory, (r, i) => ({
+      ...identity(r, i),
       name: str(r.name),
       qty: Math.max(0, int(r.qty) ?? 1),
       weight: str(r.weight),
@@ -384,13 +533,7 @@ function readClasses(
 
 /** Character level: every class's levels added up. */
 export function totalLevel(classes: ClassLevel[]): number {
-  return Math.max(
-    1,
-    Math.min(
-      20,
-      classes.reduce((n, c) => n + c.level, 0),
-    ),
-  );
+  return characterLevel({ classes });
 }
 
 /**
@@ -434,10 +577,14 @@ function obj(v: unknown): Record<string, unknown> {
 
 function readList<T>(
   v: unknown,
-  read: (row: Record<string, unknown>) => T,
+  read: (row: Record<string, unknown>, index: number) => T,
 ): T[] {
   return Array.isArray(v)
-    ? v.filter((r) => r && typeof r === "object").map((r) => read(obj(r)))
+    ? v.flatMap((r, i) =>
+        r && typeof r === "object" && !Array.isArray(r)
+          ? [read(obj(r), i)]
+          : [],
+      )
     : [];
 }
 
@@ -449,12 +596,12 @@ function readSpellcasting(v: unknown): Spellcasting {
     const row = obj(raw[String(l)]);
     const max = Math.max(0, int(row.max) ?? 0);
     const used = Math.max(0, Math.min(max, int(row.used) ?? 0));
-    if (max > 0 || used > 0) slots[String(l)] = { max, used };
+    if (int(row.max) !== null) slots[String(l)] = { max, used };
   }
   const pactRaw = obj(o.pact);
   const pactMax = Math.max(0, int(pactRaw.max) ?? 0);
   const pact: PactSlots | null =
-    pactMax > 0
+    int(pactRaw.max) !== null
       ? {
           level: Math.max(1, Math.min(5, int(pactRaw.level) ?? 1)),
           max: pactMax,
@@ -466,11 +613,11 @@ function readSpellcasting(v: unknown): Spellcasting {
     slotsAuto: o.slotsAuto !== false,
     slots,
     pact,
-    spells: readList(o.spells, (r) => ({
-      id: str(r.id) || newId(),
+    spells: readList(o.spells, (r, i) => ({
+      ...identity(r, i),
       name: str(r.name),
       level: Math.max(0, Math.min(9, int(r.level) ?? 0)),
-      prepared: r.prepared !== false,
+      prepared: typeof r.prepared === "boolean" ? r.prepared : null,
       notes: str(r.notes),
     })),
   };
@@ -626,16 +773,8 @@ export function slotsForClasses(
   };
 }
 
-export function modifier(score: number): number {
-  return Math.floor((score - 10) / 2);
-}
-
 export function signed(n: number): string {
   return n >= 0 ? `+${n}` : `${n}`;
-}
-
-export function proficiencyBonus(level: number): number {
-  return 2 + Math.floor((Math.max(1, level) - 1) / 4);
 }
 
 export function saveBonus(sheet: Sheet5e, ability: Ability): number {
@@ -652,16 +791,6 @@ export function skillBonus(sheet: Sheet5e, skill: Skill): number {
   if (sheet.skills.includes(skill.id)) return base + pb;
   return base;
 }
-
-export function passivePerception(sheet: Sheet5e): number {
-  const perception = SKILLS.find((s) => s.id === "perception")!;
-  return 10 + skillBonus(sheet, perception);
-}
-
-// ---- What to roll -------------------------------------------------------------
-//
-// Players do not roll in the app. Instead the sheet spells out which dice to
-// pick up and what to add, part by part: "1d20 + 2 (prof) + 2 (dex)".
 
 export interface RollPart {
   value: number;
@@ -739,86 +868,4 @@ export function spellSaveDcRoll(sheet: Sheet5e): RollFormula | null {
   const ability = sheet.spellcasting.ability;
   if (!ability) return null;
   return { die: "8", parts: [profPart(sheet), abilityPart(sheet, ability)] };
-}
-
-/**
- * The ability an attack kind adds to hit; `null` for a typed bonus, or a
- * spell attack before a casting ability is chosen.
- */
-export function attackAbility(
-  sheet: Sheet5e,
-  kind: AttackKind,
-): Ability | null {
-  switch (kind) {
-    case "melee":
-    case "thrown":
-      return "str";
-    case "finesse":
-    case "ranged":
-      return "dex";
-    case "spell":
-      return sheet.spellcasting.ability || null;
-    default:
-      return null;
-  }
-}
-
-/** The leading signed integer of "+5", "-1" or "+1 magic"; `null` otherwise. */
-export function parseBonus(text: string): number | null {
-  const m = /^\s*([+-]?)\s*(\d+)/.exec(text);
-  if (!m) return null;
-  const n = Number(m[2]);
-  return m[1] === "-" ? -n : n;
-}
-
-/**
- * To hit for a listed attack. With a kind: proficiency, the kind's ability,
- * and whatever extra is typed. Without one: the typed bonus as it stands,
- * which is nothing at all while the row is blank.
- */
-export function attackRoll(sheet: Sheet5e, attack: Attack): RollFormula {
-  const extra = parseBonus(attack.bonus);
-  if (!attack.kind) {
-    return {
-      die: "1d20",
-      parts: extra === null ? [] : [{ value: extra, label: "" }],
-    };
-  }
-  const parts: RollPart[] = [profPart(sheet)];
-  const ability = attackAbility(sheet, attack.kind);
-  if (ability) parts.push(abilityPart(sheet, ability));
-  if (extra !== null && extra !== 0) {
-    parts.push({ value: extra, label: "extra" });
-  }
-  return { die: "1d20", parts };
-}
-
-/**
- * "Fighter (Champion)" for one class; "Fighter 3 (Champion) / Rogue 1" once
- * there are more, each with its own levels.
- */
-export function classSummary(classes: ClassLevel[]): string {
-  const named = classes.filter((c) => c.name.trim());
-  const multi = named.length > 1;
-  return named
-    .map(
-      (c) =>
-        c.name.trim() +
-        (multi ? ` ${c.level}` : "") +
-        (c.subclass.trim() ? ` (${c.subclass.trim()})` : ""),
-    )
-    .join(" / ");
-}
-
-/**
- * "Level 5 Human Fighter (Champion)", or "Level 4 Human Fighter 3 (Champion)
- * / Rogue 1" for a multiclass character; whatever parts are filled in.
- */
-export function sheetSummary(sheet: Sheet5e): string {
-  const parts = [
-    `Level ${sheet.level}`,
-    sheet.species,
-    classSummary(sheet.classes),
-  ].filter((p) => p.trim());
-  return parts.join(" ");
 }

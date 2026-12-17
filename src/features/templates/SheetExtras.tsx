@@ -1,29 +1,29 @@
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
+import { SheetActions } from "./SheetActions";
+import { Proficiencies, Resources } from "./SheetResources";
+import {
+  Section,
+  AddButton,
+  FIELD,
+  SMALL,
+  ICON_BTN,
+  type Update,
+} from "./SheetSection";
+import { withClassSlots } from "./dnd5e-build";
 
 import {
   ABILITIES,
-  ATTACK_KINDS,
   CONDITIONS,
-  attackRoll,
-  formatRoll,
   inventoryWeight,
   modifier,
   newId,
   proficiencyBonus,
-  rollTotal,
   signed,
   spellAttackBonus,
   spellSaveDc,
   type Ability,
-  type AttackKind,
   type Sheet5e,
 } from "./dnd5e-model";
-
-const FIELD =
-  "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
-const SMALL = `${FIELD} w-full min-w-0 py-0.5 text-xs`;
-const ICON_BTN =
-  "flex h-7 w-7 shrink-0 items-center justify-center justify-self-end rounded text-ink-600 hover:bg-ink-800 hover:text-red-300";
 
 // The tables below lay a row out in named columns when the sheet is wide.
 // In a narrow sheet (a phone, or a tall monitor where the editor pane is
@@ -33,18 +33,14 @@ const ICON_BTN =
 // are container queries against the sheet itself, not the window.
 const ROW = "grid items-center gap-x-2 gap-y-1";
 const HEAD = "hidden gap-x-2 text-[10px] text-ink-500 uppercase @2xl:grid";
-const ATTACK_COLS =
-  "grid-cols-[1fr_7.5rem_4.5rem] @2xl:grid-cols-[1fr_7.5rem_4.5rem_8rem_1fr_auto]";
 const FEATURE_COLS =
   "grid-cols-[1fr_1fr_auto] @2xl:grid-cols-[12rem_8rem_1fr_auto]";
 const SPELL_COLS =
-  "grid-cols-[1fr_6rem_4rem] @2xl:grid-cols-[1fr_6rem_4rem_1fr_auto]";
+  "grid-cols-[1fr_5.5rem_6rem] @2xl:grid-cols-[1fr_5.5rem_6rem_1fr_auto]";
 const ITEM_COLS =
   "grid-cols-[1fr_4rem_5rem] @2xl:grid-cols-[1fr_4rem_5rem_1fr_auto]";
 /** The free-text cell: the whole line on a phone, one column otherwise. */
 const WIDE_CELL = "col-span-2 @2xl:col-span-1";
-
-type Update = (fn: (s: Sheet5e) => Sheet5e) => void;
 
 /**
  * The rest of a player character's sheet, below the stats: what they fight
@@ -60,7 +56,9 @@ export function SheetExtras({
 }) {
   return (
     <div className="space-y-3">
-      <Attacks sheet={sheet} update={update} />
+      <Proficiencies sheet={sheet} update={update} />
+      <Resources sheet={sheet} update={update} />
+      <SheetActions sheet={sheet} update={update} />
       <Features sheet={sheet} update={update} />
       <Spellcasting sheet={sheet} update={update} />
       <Inventory sheet={sheet} update={update} />
@@ -70,156 +68,15 @@ export function SheetExtras({
   );
 }
 
-function Section({
-  title,
-  count,
-  right,
-  open = true,
-  children,
-}: {
-  title: string;
-  count?: number;
-  right?: React.ReactNode;
-  open?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <details
-      open={open}
-      className="rounded-lg border border-ink-800 bg-ink-900/60"
-    >
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[11px] font-semibold tracking-wider text-ink-500 uppercase select-none [&::-webkit-details-marker]:hidden">
-        <span>{title}</span>
-        {count !== undefined && count > 0 && (
-          <span className="font-normal normal-case tracking-normal text-ink-600">
-            {count}
-          </span>
-        )}
-        <span className="flex-1" />
-        {right}
-      </summary>
-      <div className="space-y-2 px-3 pb-3">{children}</div>
-    </details>
-  );
-}
-
-function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      data-edit-only
-      className="inline-flex items-center gap-1 rounded-md border border-ink-700 px-2 py-1 text-xs text-ink-300 hover:bg-ink-800 hover:text-ink-100"
-    >
-      <Plus size={12} /> {label}
-    </button>
-  );
-}
-
-// ---- Attacks ----------------------------------------------------------------
-
-function Attacks({ sheet, update }: { sheet: Sheet5e; update: Update }) {
-  const set = (id: string, patch: Partial<Sheet5e["attacks"][number]>) =>
-    update((s) => ({
-      ...s,
-      attacks: s.attacks.map((a) => (a.id === id ? { ...a, ...patch } : a)),
-    }));
-  return (
-    <Section title="Attacks" count={sheet.attacks.length}>
-      {sheet.attacks.length > 0 && (
-        <div className={`${HEAD} ${ATTACK_COLS}`}>
-          <span>Name</span>
-          <span>Kind</span>
-          <span>To hit</span>
-          <span>Damage</span>
-          <span>Notes</span>
-          <span />
-        </div>
-      )}
-      {sheet.attacks.map((a) => (
-        <div key={a.id} className={`${ROW} ${ATTACK_COLS}`}>
-          <input
-            value={a.name}
-            onChange={(e) => set(a.id, { name: e.target.value })}
-            placeholder="Longsword"
-            className={SMALL}
-          />
-          <select
-            value={a.kind}
-            onChange={(e) =>
-              // A typed total would double up with the kind's parts, so the
-              // field starts over as an extra when a kind is chosen.
-              set(a.id, { kind: e.target.value as AttackKind, bonus: "" })
-            }
-            aria-label={`${a.name || "Attack"} kind`}
-            title="With a kind, to hit is proficiency plus the kind's ability; anything typed under To hit is added on top"
-            className={SMALL}
-          >
-            {ATTACK_KINDS.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-          <input
-            value={a.bonus}
-            onChange={(e) => set(a.id, { bonus: e.target.value })}
-            placeholder={a.kind ? "extra" : "+5"}
-            title={
-              a.kind
-                ? `${formatRoll(attackRoll(sheet, a))} = 1d20 ${signed(rollTotal(attackRoll(sheet, a)))}`
-                : "The whole to-hit bonus, or pick a kind to have it worked out"
-            }
-            className={`${SMALL} text-center font-mono`}
-          />
-          <input
-            value={a.damage}
-            onChange={(e) => set(a.id, { damage: e.target.value })}
-            placeholder="1d8+3 slashing"
-            className={`${SMALL} font-mono`}
-          />
-          <input
-            value={a.notes}
-            onChange={(e) => set(a.id, { notes: e.target.value })}
-            placeholder="Versatile (1d10)"
-            className={SMALL}
-          />
-          <button
-            type="button"
-            onClick={() =>
-              update((s) => ({
-                ...s,
-                attacks: s.attacks.filter((x) => x.id !== a.id),
-              }))
-            }
-            aria-label={`Remove ${a.name || "attack"}`}
-            className={ICON_BTN}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      ))}
-      <AddButton
-        label="Add attack"
-        onClick={() =>
-          update((s) => ({
-            ...s,
-            attacks: [
-              ...s.attacks,
-              {
-                id: newId(),
-                name: "",
-                bonus: "",
-                damage: "",
-                notes: "",
-                kind: "",
-              },
-            ],
-          }))
-        }
-      />
-    </Section>
-  );
+/** Removing an item or spell leaves the actual action intact. An empty
+ * link explicitly clears it when the host merges surviving rows by ID. */
+function unlink(sheet: Sheet5e, key: "itemId" | "spellId", id: string) {
+  const clear = <T extends { itemId?: string; spellId?: string }>(row: T) =>
+    row[key] === id ? { ...row, [key]: "" } : row;
+  return {
+    actions: sheet.actions.map(clear),
+    attacks: sheet.attacks.map(clear),
+  };
 }
 
 // ---- Features and traits -----------------------------------------------------
@@ -292,6 +149,10 @@ const SLOT_LEVELS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
   const sc = sheet.spellcasting;
   const ability = sc.ability || null;
+  const canAuto =
+    !sc.slotsAuto &&
+    withClassSlots({ ...sheet, spellcasting: { ...sc, slotsAuto: true } })
+      .spellcasting.slotsAuto;
   const pb = proficiencyBonus(sheet.level);
   const hasSlots =
     SLOT_LEVELS.some((l) => (sc.slots[l]?.max ?? 0) > 0) || sc.pact !== null;
@@ -325,7 +186,7 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
     <Section
       title="Spellcasting"
       count={sc.spells.length}
-      open={ability !== null || sc.spells.length > 0}
+      open={ability !== null || sc.spells.length > 0 || hasSlots}
       right={
         hasSlots ? (
           <button
@@ -350,7 +211,7 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
             }}
             className="rounded border border-ink-700 px-2 py-0.5 text-[10px] font-normal normal-case tracking-normal text-ink-300 hover:bg-ink-800"
           >
-            Long rest: restore slots
+            Long rest · restore slots
           </button>
         ) : undefined
       }
@@ -399,12 +260,33 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
         <div className="mb-1 text-[11px] text-ink-400">
           Spell slots
           <span className="ml-2 text-ink-600">
-            used / max · max follows the classes and their levels until you
-            change it
-            {sheet.classes.length > 1
-              ? " · casting classes pool their levels; Pact Magic stays apart"
-              : ""}
+            used / max ·{" "}
+            {sc.slotsAuto ? "maximums follow classes" : "manual maximums"}
+            {sheet.classes.length > 1 ? " · Pact Magic stays separate" : ""}
           </span>
+          {!sc.slotsAuto &&
+            (canAuto ? (
+              <button
+                type="button"
+                data-edit-only
+                className="ml-2 text-ember-200 underline"
+                onClick={() =>
+                  update((s) =>
+                    withClassSlots({
+                      ...s,
+                      spellcasting: { ...s.spellcasting, slotsAuto: true },
+                    }),
+                  )
+                }
+              >
+                Recalculate from classes
+              </button>
+            ) : (
+              <span className="ml-2 text-amber-200">
+                Automatic slots would remove spent uses. Review the used counts
+                first.
+              </span>
+            ))}
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(4.75rem,1fr))] gap-1.5">
           {SLOT_LEVELS.map((l) => {
@@ -433,7 +315,8 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
                     type="number"
                     min={0}
                     max={row.max}
-                    value={row.used}
+                    value={sc.slots[l] ? row.used : ""}
+                    placeholder="—"
                     onChange={(e) =>
                       update((s) => ({
                         ...s,
@@ -445,7 +328,10 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
                               ...row,
                               used: Math.max(
                                 0,
-                                Math.min(row.max, Number(e.target.value) || 0),
+                                Math.min(
+                                  row.max,
+                                  Math.round(Number(e.target.value)) || 0,
+                                ),
                               ),
                             },
                           },
@@ -458,9 +344,10 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
                   <span className="text-ink-600">/</span>
                   <input
                     type="number"
-                    min={0}
-                    max={9}
-                    value={row.max}
+                    min={row.used}
+                    max={999}
+                    value={sc.slots[l] ? row.max : ""}
+                    placeholder="—"
                     onChange={(e) =>
                       update((s) => ({
                         ...s,
@@ -470,11 +357,14 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
                           slots: {
                             ...s.spellcasting.slots,
                             [l]: {
-                              max: Math.max(0, Number(e.target.value) || 0),
-                              used: Math.min(
+                              max: Math.max(
                                 row.used,
-                                Math.max(0, Number(e.target.value) || 0),
+                                Math.min(
+                                  999,
+                                  Math.round(Number(e.target.value)) || 0,
+                                ),
                               ),
+                              used: row.used,
                             },
                           },
                         },
@@ -505,7 +395,10 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
                   ...sc.pact!,
                   used: Math.max(
                     0,
-                    Math.min(sc.pact!.max, Number(e.target.value) || 0),
+                    Math.min(
+                      sc.pact!.max,
+                      Math.round(Number(e.target.value)) || 0,
+                    ),
                   ),
                 })
               }
@@ -515,11 +408,14 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
             <span className="text-ink-600">/</span>
             <input
               type="number"
-              min={0}
-              max={9}
+              min={sc.pact.used}
+              max={999}
               value={sc.pact.max}
               onChange={(e) => {
-                const max = Math.max(0, Number(e.target.value) || 0);
+                const max = Math.max(
+                  sc.pact!.used,
+                  Math.min(999, Math.round(Number(e.target.value)) || 0),
+                );
                 setPact(
                   max === 0
                     ? null
@@ -560,7 +456,7 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
             data-edit-only
             className="rounded border border-ink-700 px-2 py-0.5 text-[10px] text-ink-300 hover:bg-ink-800"
           >
-            Short rest: restore pact slots
+            Short rest · restore pact slots
           </button>
         </div>
       ) : (
@@ -576,6 +472,7 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
         )
       )}
 
+      <h4 className="text-xs font-semibold text-ink-300">Spell list</h4>
       {spells.length > 0 && (
         <div className={`${HEAD} ${SPELL_COLS}`}>
           <span>Spell</span>
@@ -605,13 +502,21 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
               </option>
             ))}
           </select>
-          <input
-            type="checkbox"
-            checked={sp.prepared}
-            onChange={(e) => setSpell(sp.id, { prepared: e.target.checked })}
+          <select
+            value={sp.prepared === null ? "" : sp.prepared ? "yes" : "no"}
+            onChange={(e) =>
+              setSpell(sp.id, {
+                prepared:
+                  e.target.value === "" ? null : e.target.value === "yes",
+              })
+            }
             aria-label={`${sp.name || "Spell"} prepared`}
-            className="h-4 w-4 justify-self-center accent-ember-500"
-          />
+            className={SMALL}
+          >
+            <option value="">Unknown</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
           <input
             value={sp.notes}
             onChange={(e) => setSpell(sp.id, { notes: e.target.value })}
@@ -623,6 +528,7 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
             onClick={() =>
               update((s) => ({
                 ...s,
+                ...unlink(s, "spellId", sp.id),
                 spellcasting: {
                   ...s.spellcasting,
                   spells: s.spellcasting.spells.filter((x) => x.id !== sp.id),
@@ -745,6 +651,7 @@ function Inventory({ sheet, update }: { sheet: Sheet5e; update: Update }) {
             onClick={() =>
               update((s) => ({
                 ...s,
+                ...unlink(s, "itemId", i.id),
                 inventory: s.inventory.filter((x) => x.id !== i.id),
               }))
             }

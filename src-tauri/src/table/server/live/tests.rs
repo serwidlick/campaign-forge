@@ -1,5 +1,6 @@
 use super::*;
 mod screens;
+mod sheets;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -490,6 +491,7 @@ async fn plain_table_with_code(code: &str) -> Table {
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
         .merge(screen::routes())
+        .merge(player_routes())
         .route("/api/gm/call", post(scene_call))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))

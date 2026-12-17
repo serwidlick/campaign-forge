@@ -485,7 +485,11 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     }
     sheet_owner(&e.meta.extra).is_some_and(|o| {
         let o = o.trim();
-        !o.is_empty() && (viewer.player_id == Some(o) || o.eq_ignore_ascii_case(viewer.name.trim()))
+        // A paired player's stable identifier is never a guest name.
+        !o.is_empty()
+            && (viewer.player_id == Some(o)
+                || (!crate::storage::looks_like_uuid(o)
+                    && o.eq_ignore_ascii_case(viewer.name.trim())))
     })
 }
 
@@ -497,39 +501,19 @@ fn sheet_owner(extra: &Extra) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// Replaces a character's sheet on behalf of its owning player. The owner
-/// field itself stays as the GM set it. `None` when the player may not.
+/// Only the owner of a visible sheet can submit edits. The check and the
+/// write both run under the campaign lock. Respond with the player projection.
 pub fn update_sheet(
     state: &AppState,
     id: &str,
     viewer: &Viewer<'_>,
-    mut sheet: Value,
-    base_version: String,
+    sheet: Value,
+    base_version: &str,
+    patch: bool,
 ) -> Result<Option<Element>, StorageError> {
-    let element = match state.read_element(id) {
-        Ok(e) => e,
-        Err(StorageError::ElementNotFound(_)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    if !can_edit_sheet(&element, viewer) {
+    let Some(saved) = state.save_player_sheet(id, viewer, sheet, base_version, patch)? else {
         return Ok(None);
-    }
-    let Some(new) = sheet.as_object_mut() else {
-        return Err(StorageError::InvalidInput("sheet must be an object".into()));
     };
-    if let Some(owner) = sheet_owner(&element.meta.extra) {
-        new.insert("owner".to_owned(), Value::String(owner.to_owned()));
-    }
-    let mut extra = element.meta.extra.clone();
-    extra.insert("sheet".to_owned(), sheet);
-    let saved = state.save_element_unseen(SaveElementInput {
-        id: element.meta.id.clone(),
-        name: element.meta.name.clone(),
-        tags: element.meta.tags.clone(),
-        body: element.body.clone(),
-        extra: Some(extra),
-        base_version: Some(base_version),
-    })?;
     let all = state.list_elements()?;
     let visible = shared_ids(&all, Some(viewer));
     Ok(Some(sanitize_element(saved, &visible, false)))

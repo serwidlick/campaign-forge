@@ -14,6 +14,7 @@
  * `web-table.ts` over `fetch`, and the campaign's commands go the same way
  * once the GM has made that browser a GM.
  */
+import type { SheetPatch } from "./sheet-edits.js";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -73,6 +74,7 @@ const LOCAL_ONLY = new Set([
   "open_campaign",
   "probe_campaigns",
   "extract_document_text",
+  "character_pdf_bytes",
 ]);
 
 /**
@@ -123,10 +125,10 @@ async function webCommand(
       return web.fetchElement(args.id as string);
     case "table_fetch_asset":
       return web.fetchAsset(args.path as string);
-    case "table_update_sheet":
+    case "table_patch_sheet":
       return web.updateSheet(
         args.id as string,
-        args.sheet,
+        args.patch,
         args.baseVersion as string,
       );
     case "table_move_token":
@@ -474,6 +476,22 @@ export const storage = {
     });
   },
 
+  characterPdfBytes(source: string) {
+    return call<ArrayBuffer>("character_pdf_bytes", { source });
+  },
+  commitCharacter(input: {
+    campaignId: string;
+    campaignPath: string;
+    id: string;
+    patch: SheetPatch;
+    role?: "pc" | "npc";
+    name?: string;
+    body?: string;
+    baseVersion?: string;
+  }) {
+    return call<Element>("commit_character", { input });
+  },
+
   listElements() {
     return call<ElementSummary[]>("list_elements");
   },
@@ -767,7 +785,7 @@ export const table = {
   },
   /** Player: save the sheet of the character the GM assigned to you. */
   updateSheet(id: string, sheet: unknown, baseVersion: string) {
-    return ipc<Element>("table_update_sheet", { id, sheet, baseVersion });
+    return ipc<Element>("table_patch_sheet", { id, patch: sheet, baseVersion });
   },
   /** Player: move your own character's token on an encounter's battle map. */
   moveToken(encounter: string, combatant: string, cell: [number, number]) {

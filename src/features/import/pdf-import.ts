@@ -18,6 +18,8 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { bookFields, characterEvidence } from "./book-fields";
+import type { Row } from "./character-draft";
 
 import { createClient, describeError } from "@/features/agent/agent";
 import {
@@ -274,7 +276,9 @@ const ReplySchema = z.object({
   text: z.record(z.string(), z.string()).optional(),
 });
 
-export type RawProposal = z.infer<typeof ProposalSchema>;
+export type RawProposal = z.infer<typeof ProposalSchema> & {
+  characterRows?: Row[];
+};
 
 /** Text the model read off pages, by page number. */
 export type PageText = Record<number, string>;
@@ -366,7 +370,17 @@ export function parseReply(text: string): Reply {
     const n = Number.parseInt(page, 10);
     if (Number.isInteger(n) && n >= 1 && body.trim()) pageText[n] = body.trim();
   }
-  return { elements: result.data.elements, text: pageText };
+  return {
+    elements: result.data.elements.map((p) => ({
+      ...p,
+      fields: bookFields(p.kind, p.fields),
+      characterRows:
+        p.kind === "character" && p.fields?.sheet
+          ? characterEvidence(p.fields.sheet, p.pages[0] ?? 0)
+          : undefined,
+    })),
+    text: pageText,
+  };
 }
 
 const MAX_TOKENS = 16_000;
@@ -490,6 +504,8 @@ export interface Proposal {
   body: string;
   pages: number[];
   fields?: Record<string, unknown>;
+  characterRows?: Row[];
+  ambiguous?: boolean;
   /** An element of this kind and name already exists: writing appends. */
   existingId: string | null;
   selected: boolean;
@@ -522,6 +538,14 @@ export function mergeProposals(
     if (!name) continue;
     const key = proposalKey(raw.kind, name);
     const prev = byKey.get(key);
+    const safe = bookFields(raw.kind, raw.fields);
+    const characterRows =
+      raw.kind === "character"
+        ? (raw.characterRows ??
+          (raw.fields?.sheet
+            ? characterEvidence(raw.fields.sheet, raw.pages[0] ?? 0)
+            : undefined))
+        : undefined;
     const tags = raw.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
     const pages = raw.pages.slice().sort((a, b) => a - b);
     if (prev) {
@@ -531,11 +555,15 @@ export function mergeProposals(
         tags: unique([...prev.tags, ...tags]),
         body: joinBodies(prev.body, raw.body),
         pages: unique([...prev.pages, ...pages]).sort((a, b) => a - b),
-        fields: prev.fields ?? raw.fields,
+        fields: bookFields(prev.kind, prev.fields) ?? safe,
+        characterRows:
+          prev.characterRows || characterRows
+            ? [...(prev.characterRows ?? []), ...(characterRows ?? [])]
+            : undefined,
       });
       continue;
     }
-    const match = existing.find(
+    const matches = existing.filter(
       (e) =>
         e.type === raw.kind && normaliseName(e.name) === normaliseName(name),
     );
@@ -547,10 +575,12 @@ export function mergeProposals(
       tags: unique(tags),
       body: raw.body.trim(),
       pages,
-      fields: raw.fields,
-      existingId: match?.id ?? null,
+      fields: safe,
+      characterRows,
+      ambiguous: matches.length > 1,
+      existingId: matches.length === 1 ? matches[0]!.id : null,
       // Things already in the campaign are opt-in: the GM wrote those.
-      selected: !match,
+      selected: matches.length === 0,
     });
     order.push(key);
   }
@@ -624,6 +654,13 @@ async function keepPageText(
  * every file exists, plain-text mentions of other imported elements become
  * id links, and each body cites the source pages.
  */
+function version(element: { version?: string }) {
+  if (!element.version)
+    throw new Error(
+      "Refresh before writing. The file has no reviewed version.",
+    );
+  return element.version;
+}
 export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
   const { campaign } = opts;
   const chosen = opts.proposals.filter((p) => p.selected);
@@ -647,6 +684,7 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
     });
     await storage.saveElement({
       id: doc.id,
+      baseVersion: version(doc),
       name: doc.name,
       tags: ["imported"],
       body: `# ${doc.name}\n\nImported on ${today()}. The elements built from this book cite it by page.${
@@ -669,22 +707,34 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
     body: string;
     tags: string[];
     isNew: boolean;
+    version: string;
   }[] = [];
 
   for (const p of chosen) {
     const cite = citation(p, sourceLabel, documentId);
+    const approved =
+      rules === "dnd5e" ? bookFields(p.kind, p.fields) : undefined;
     if (p.existingId) {
       const existing = await storage.readElement(p.existingId);
+      if (
+        existing.type !== p.kind ||
+        existing.id !== p.existingId ||
+        normaliseName(existing.name) !== normaliseName(p.name)
+      )
+        throw new Error(
+          "The append target changed. Refresh and choose it again.",
+        );
       const section = `\n\n## From ${sourceLabel}\n\n${p.body || p.summary}\n\n${cite}\n`;
       const body = `${existing.body.trimEnd()}${section}`;
       const extra = { ...extraOf(existing) };
-      if (p.fields) {
-        for (const [k, v] of Object.entries(p.fields)) {
+      if (approved) {
+        for (const [k, v] of Object.entries(approved)) {
           if (!(k in extra) && v !== null && v !== undefined) extra[k] = v;
         }
       }
       const saved = await storage.saveElement({
         id: existing.id,
+        baseVersion: version(existing),
         name: existing.name,
         tags: unique([...existing.tags, ...p.tags]),
         body,
@@ -697,17 +747,19 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
         body,
         tags: saved.tags,
         isNew: false,
+        version: version(saved),
       });
     } else {
       const template = templateFor(rules, p.kind);
       const extra: Record<string, unknown> = { ...template.extra };
-      for (const [k, v] of Object.entries(p.fields ?? {})) {
+      for (const [k, v] of Object.entries(approved ?? {})) {
         if (v !== null && v !== undefined) extra[k] = v;
       }
       const created = await storage.createElement(p.kind, p.name, extra);
       const body = `${p.body || p.summary || `# ${p.name}`}\n\n${cite}\n\n## Players know\n\n`;
       const saved = await storage.saveElement({
         id: created.id,
+        baseVersion: version(created),
         name: created.name,
         tags: unique(["imported", ...p.tags]),
         body,
@@ -720,6 +772,7 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
         body,
         tags: saved.tags,
         isNew: true,
+        version: version(saved),
       });
     }
     tick();
@@ -730,12 +783,19 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
   for (const w of written) {
     const linked = linkMentions(w.body, targets, w.id);
     if (linked !== w.body) {
+      const latest = await storage.readElement(w.id);
+      if (version(latest) !== w.version)
+        throw new Error(
+          w.name +
+            " changed before links could be added. Its edits have been kept.",
+        );
       await storage.saveElement({
         id: w.id,
         name: w.name,
         tags: w.tags,
         body: linked,
-        extra: extraOf(await storage.readElement(w.id)),
+        extra: extraOf(latest),
+        baseVersion: w.version,
       });
     }
   }

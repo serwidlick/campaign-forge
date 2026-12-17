@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import { characterRoleOf, type Element } from "@/lib/types";
+import type { Element } from "@/lib/types";
 import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 import { playersOf } from "@/features/table/players-model";
 import { createPlayerSave } from "@/features/player/player-saves";
@@ -10,7 +10,7 @@ import {
   sameSet,
   shiftAbilities,
   subclassLevel,
-  withAutoSlots,
+  withClassSlots,
   withGrantedSkills,
 } from "./dnd5e-build";
 import {
@@ -40,6 +40,7 @@ import {
   type Sheet5e,
 } from "./dnd5e-model";
 import { RollGuide } from "./RollGuide";
+import { SheetDraftError, type SheetFailure } from "./SheetDraftError";
 import { SheetExtras } from "./SheetExtras";
 import { ChoiceChip } from "./ChoiceChip";
 
@@ -56,11 +57,18 @@ const AUTOSAVE_MS = 400;
 export function CharacterSheet5e({
   element,
   onSave,
+  onReadLatest,
   readOnly = false,
 }: {
   element: Element;
   /** Where edits go; the GM's store by default, the table for a player. */
-  onSave?: (sheet: Sheet5e, baseVersion: string) => Promise<Element>;
+  onSave?: (
+    sheet: Sheet5e,
+    baseVersion: string,
+    base: Sheet5e,
+  ) => Promise<Element>;
+  /** Obtain the conflicting host copy if the live update is still in transit. */
+  onReadLatest?: () => Promise<Element | null>;
   /**
    * A player looking at a character that is not theirs: the whole sheet,
    * scores, saves, skills and what to roll, with nothing to change.
@@ -82,13 +90,15 @@ export function CharacterSheet5e({
   // whenever the file changes outside this window (a player's save at the
   // table, say), so edits made in the 400 ms before that must still land.
   const latest = useRef(sheet);
+  const acknowledgedSheet = useRef(sheet);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef(false);
 
   const baseVersion = useRef(element.version ?? "");
   const [playerSave] = useState(() => createPlayerSave(AUTOSAVE_MS));
   const acknowledgedFrom = useRef<string | undefined | null>(null);
-  const [saveError, setSaveError] = useState("");
+  const [saveError, setSaveError] = useState<SheetFailure | null>(null);
+  const hostCopy = saveError?.host ?? element;
   const [pending, setPending] = useState(false);
   const [seenVersion, setSeenVersion] = useState(element.version);
   if (onSave && seenVersion !== element.version) {
@@ -102,6 +112,7 @@ export function CharacterSheet5e({
       if (acknowledgedFrom.current !== element.version)
         baseVersion.current = element.version ?? "";
       latest.current = sheet;
+      acknowledgedSheet.current = sheet;
     }
     latest.current = fn(latest.current);
     setSheet(latest.current);
@@ -109,14 +120,31 @@ export function CharacterSheet5e({
       setPending(true);
       playerSave.queue(async () => {
         try {
-          const saved = await onSave(latest.current, baseVersion.current);
+          const sent = latest.current;
+          const saved = await onSave(
+            sent,
+            baseVersion.current,
+            acknowledgedSheet.current,
+          );
+          acknowledgedSheet.current = sent;
           acknowledgedFrom.current = element.version;
           baseVersion.current = saved.version ?? "";
-          setSaveError("");
+          setSaveError(null);
           if (!playerSave.queued()) setPending(false);
           return true;
         } catch (err) {
-          setSaveError(String(err));
+          const message = String(err);
+          const host = /conflict:|\b409\b/i.test(message)
+            ? await onReadLatest?.().catch(() => null)
+            : null;
+          setSaveError({
+            message: /\b405\b/.test(message)
+              ? "Update the GM’s copy of Campaign Forge before retrying."
+              : message,
+            base: acknowledgedSheet.current,
+            version: baseVersion.current,
+            host: host?.id === element.id ? host : undefined,
+          });
           return false;
         }
       });
@@ -135,11 +163,8 @@ export function CharacterSheet5e({
     }
     if (!dirty.current) return;
     dirty.current = false;
-    // Preserve the role of older characters whose role lived inside the sheet.
-    void saveElement(element.id, {
-      sheet: latest.current,
-      role: characterRoleOf(element),
-    });
+    // The role has its own control and may have changed since this render.
+    void saveElement(element.id, { sheet: latest.current });
   }
 
   const flushRef = useRef(flush);
@@ -157,7 +182,7 @@ export function CharacterSheet5e({
   /** Replaces one class row, keeping the mirrors and slots in step. */
   function patchClass(index: number, fn: (c: ClassLevel) => ClassLevel) {
     update((s) =>
-      withAutoSlots(
+      withClassSlots(
         withClasses(
           s,
           s.classes.map((c, i) => (i === index ? fn(c) : c)),
@@ -187,7 +212,7 @@ export function CharacterSheet5e({
           ? { ...c, name: value, subclass: subclassStale ? "" : c.subclass }
           : c,
       );
-      if (index !== 0) return withAutoSlots(withClasses(s, classes));
+      if (index !== 0) return withClassSlots(withClasses(s, classes));
       const savesUntouched =
         s.saves.length === 0 ||
         (prev !== undefined && sameSet(s.saves, prev.saves));
@@ -195,10 +220,10 @@ export function CharacterSheet5e({
         ? Math.max(1, next.hitDie + modifier(s.abilities.con))
         : null;
       const hp =
-        s.hp.max === null && startingHp !== null
+        !s.abilitiesFinal && s.hp.max === null && startingHp !== null
           ? { ...s.hp, max: startingHp, current: s.hp.current ?? startingHp }
           : s.hp;
-      return withAutoSlots(
+      return withClassSlots(
         withClasses(
           {
             ...s,
@@ -219,7 +244,7 @@ export function CharacterSheet5e({
         0,
       );
       const level = Math.max(1, Math.min(20 - others, value || 1));
-      return withAutoSlots(
+      return withClassSlots(
         withClasses(
           s,
           s.classes.map((c, i) => (i === index ? { ...c, level } : c)),
@@ -239,7 +264,7 @@ export function CharacterSheet5e({
 
   function removeClass(index: number) {
     update((s) =>
-      withAutoSlots(
+      withClassSlots(
         withClasses(
           s,
           s.classes.filter((_, i) => i !== index),
@@ -256,6 +281,9 @@ export function CharacterSheet5e({
    */
   function setSpecies(value: string) {
     update((s) => {
+      // A final score already includes any species adjustment. Without a
+      // recorded allocation, switching species must leave it untouched.
+      if (s.abilitiesFinal) return { ...s, species: value };
       const prev = speciesByName(s.species);
       const next = speciesByName(value);
       let abilities = s.abilities;
@@ -353,7 +381,7 @@ export function CharacterSheet5e({
   );
   const multiclass = sheet.classes.length > 1;
   const speciesInfo = speciesByName(sheet.species);
-  const pool = speciesInfo?.asiChoice;
+  const pool = sheet.abilitiesFinal ? undefined : speciesInfo?.asiChoice;
   const choiceUsed = Object.values(sheet.asiChosen).reduce(
     (n, v) => n + (v ?? 0),
     0,
@@ -383,26 +411,22 @@ export function CharacterSheet5e({
       }`}
     >
       {saveError && (
-        <div role="alert" className="text-sm text-ember-300">
-          Sheet not saved. {saveError}{" "}
-          <button type="button" onClick={playerSave.retry}>
-            Retry
-          </button>{" "}
-          <button
-            type="button"
-            onClick={() => {
-              playerSave.discard();
-              latest.current = readSheet5e(element.sheet) ?? EMPTY_SHEET;
-              setSheet(latest.current);
-              baseVersion.current = element.version ?? "";
-              acknowledgedFrom.current = null;
-              setPending(false);
-              setSaveError("");
-            }}
-          >
-            Discard draft and use host copy
-          </button>
-        </div>
+        <SheetDraftError
+          failure={saveError}
+          draft={sheet}
+          host={hostCopy}
+          retry={playerSave.retry}
+          discard={() => {
+            playerSave.discard();
+            latest.current = readSheet5e(hostCopy.sheet) ?? EMPTY_SHEET;
+            acknowledgedSheet.current = latest.current;
+            setSheet(latest.current);
+            baseVersion.current = hostCopy.version ?? "";
+            acknowledgedFrom.current = element.version;
+            setPending(false);
+            setSaveError(null);
+          }}
+        />
       )}
       {/* Identity */}
       <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
@@ -461,6 +485,9 @@ export function CharacterSheet5e({
             className={`mt-1 block ${FIELD}`}
           >
             <option value="">—</option>
+            {sheet.alignment && !ALIGNMENTS.includes(sheet.alignment) && (
+              <option>{sheet.alignment}</option>
+            )}
             {ALIGNMENTS.map((a) => (
               <option key={a} value={a}>
                 {a}
@@ -530,7 +557,33 @@ export function CharacterSheet5e({
           </span>
         </div>
       )}
-      {speciesInfo && !fixedApplied && fixedText && (
+      {sheet.abilitiesFinal && (
+        <div
+          data-edit-only
+          className="flex flex-wrap items-center gap-2 text-xs text-ink-400"
+        >
+          <span>
+            These scores include species bonuses. Changing species keeps them as
+            entered.
+          </span>
+          <button
+            type="button"
+            className="rounded border border-ink-700 px-2 py-1 text-ink-200 hover:bg-ink-800"
+            title="Treat these scores as base scores and enable species adjustments"
+            onClick={() =>
+              update((s) => ({
+                ...s,
+                abilitiesFinal: false,
+                asiFrom: "",
+                asiChosen: {},
+              }))
+            }
+          >
+            Use as base scores
+          </button>
+        </div>
+      )}
+      {!sheet.abilitiesFinal && speciesInfo && !fixedApplied && fixedText && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-xs text-ink-300">
           <span>
             {speciesInfo.name} gives {fixedText}. These scores do not include it
@@ -893,10 +946,10 @@ function Grants({ sheet }: { sheet: Sheet5e }) {
       })}
       {sp && (
         <GrantRow label={sp.name}>
-          {fixed
+          {!sheet.abilitiesFinal && fixed
             ? `Ability scores ${fixed}${sheet.asiFrom === sp.name ? " (applied)" : ""} · `
             : ""}
-          {sp.asiChoice
+          {!sheet.abilitiesFinal && sp.asiChoice
             ? `${sp.asiChoice.points} bonus ${sp.asiChoice.points === 1 ? "point" : "points"} of your choice, at most +${sp.asiChoice.maxPer} per score · `
             : ""}
           Speed {sp.speed} ft. · {sp.size}

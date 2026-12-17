@@ -821,7 +821,19 @@ pub async fn table_update_sheet(
     base_version: String,
 ) -> CommandResult<Element> {
     session(&table)?
-        .update_sheet(&id, sheet, &base_version)
+        .update_sheet(&id, sheet, &base_version, false)
+        .await
+}
+
+#[tauri::command]
+pub async fn table_patch_sheet(
+    table: State<'_, TableState>,
+    id: String,
+    patch: serde_json::Value,
+    base_version: String,
+) -> CommandResult<Element> {
+    session(&table)?
+        .update_sheet(&id, patch, &base_version, true)
         .await
 }
 

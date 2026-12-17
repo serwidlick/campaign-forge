@@ -48,6 +48,7 @@ import {
 } from "@/features/encounters/encounter-model";
 import { EncounterOrderView } from "@/features/encounters/EncounterOrderView";
 import { PlayerBoard } from "@/features/battle/PlayerBoard";
+import { editorPatch } from "@/features/templates/sheet-save";
 import { readSheet5e, sheetSummary } from "@/features/templates/dnd5e-model";
 import { PdfViewer } from "@/features/documents/PdfViewer";
 
@@ -493,7 +494,7 @@ export function PlayerScreen({
   const myHp = useMemo(() => {
     const mine = ownCharacter(elements, me);
     const hp = mine ? hitPoints(mine) : null;
-    return hp ? `${hp.current}/${hp.max}` : undefined;
+    return hp ? `${hp.current ?? "—"}/${hp.max}` : undefined;
   }, [elements, me]);
   const railCounts: Partial<Record<PlayerView, string>> = {
     character: myHp,
@@ -920,8 +921,9 @@ function PlayerElementView({
               </p>
               <CharacterSheet5e
                 element={element}
-                onSave={(sheet, baseVersion) =>
-                  saveSheet(element.id, sheet, baseVersion)
+                onReadLatest={() => source.readElement(element.id)}
+                onSave={(sheet, baseVersion, base) =>
+                  saveSheet(element.id, editorPatch(base, sheet), baseVersion)
                 }
               />
             </>
@@ -1134,7 +1136,7 @@ function detailsFor(
           value:
             sheet.hp.current !== null
               ? `${sheet.hp.current} / ${sheet.hp.max}`
-              : String(sheet.hp.max),
+              : `— / ${sheet.hp.max}`,
         });
       }
       break;

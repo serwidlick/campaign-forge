@@ -10,6 +10,9 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { CharacterImport } from "./CharacterImport";
+import { makeRow, type Row } from "./character-draft";
+import { rulesOf } from "@/features/templates/rulesets";
 import { Button } from "@/components/Button";
 import {
   MODELS,
@@ -49,6 +52,11 @@ export function ImportPdfPanel({ onClose }: { onClose: () => void }) {
   const error = useImportStore((s) => s.error);
   const clearError = useImportStore((s) => s.clearError);
   const reset = useImportStore((s) => s.reset);
+  const campaign = useCampaignStore((s) => s.campaign);
+  const enabled = inTauri && campaign && rulesOf(campaign) === "dnd5e";
+  const [route, setRoute] = useState<"sheet" | "book" | "choose">("choose");
+  const [seed, setSeed] = useState<Row[]>();
+  const reading = enabled && route === "sheet";
 
   return (
     <div className="flex h-full flex-col">
@@ -56,11 +64,21 @@ export function ImportPdfPanel({ onClose }: { onClose: () => void }) {
         <BookOpenCheck size={15} className="text-ember-400" />
         <h2 className="text-sm font-semibold">Import a PDF</h2>
         <span className="flex-1" />
-        {stage !== "idle" && stage !== "building" && stage !== "writing" && (
-          <Button size="sm" variant="ghost" onClick={reset}>
-            Start over
-          </Button>
-        )}
+        {!reading &&
+          stage !== "idle" &&
+          stage !== "building" &&
+          stage !== "writing" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                reset();
+                setRoute("choose");
+              }}
+            >
+              Start over
+            </Button>
+          )}
         <button
           type="button"
           onClick={onClose}
@@ -86,14 +104,69 @@ export function ImportPdfPanel({ onClose }: { onClose: () => void }) {
 
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-3xl">
-          {stage === "idle" || stage === "extracting" ? (
-            <ChooseStep />
+          {reading ? (
+            <CharacterImport
+              key={campaign.id + campaign.path}
+              campaign={campaign}
+              seed={seed}
+              onClose={onClose}
+              onBack={() => {
+                setSeed(undefined);
+                setRoute("choose");
+              }}
+            />
+          ) : enabled && route === "choose" && stage === "idle" ? (
+            <section className="space-y-4">
+              <h3 className="text-base font-semibold">
+                What are you importing?
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["sheet", "book"] as const).map((k) => (
+                  <button
+                    type="button"
+                    key={k}
+                    onClick={() => setRoute(k)}
+                    className="rounded-lg border border-ink-700 bg-ink-900/60 p-5 text-left hover:border-ember-500 hover:bg-ink-800"
+                  >
+                    <span className="block font-medium text-ink-100">
+                      {k === "sheet" ? "5e character sheet" : "Book"}
+                    </span>
+                    <span className="mt-2 block text-sm text-ink-400">
+                      {k === "sheet"
+                        ? "Read a PDF locally. Review classes, spells and equipment, then create or update a character."
+                        : "Build linked campaign notes from a PDF or text file using your assistant key."}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : stage === "idle" || stage === "extracting" ? (
+            <>
+              {enabled && stage === "idle" && (
+                <Button variant="ghost" onClick={() => setRoute("choose")}>
+                  Back
+                </Button>
+              )}
+              <ChooseStep />
+            </>
           ) : stage === "ready" ? (
             <OptionsStep />
           ) : stage === "building" ? (
             <BuildingStep />
           ) : stage === "review" || stage === "writing" ? (
-            <ReviewStep />
+            <ReviewStep
+              transfer={
+                enabled
+                  ? (p) => {
+                      setSeed([
+                        makeRow("name", [p.name]),
+                        ...(p.characterRows ?? []),
+                      ]);
+                      setRoute("sheet");
+                    }
+                  : undefined
+              }
+            />
           ) : (
             <DoneStep onClose={onClose} />
           )}
@@ -527,7 +600,7 @@ function FailureList({ failures }: { failures: string[] }) {
 
 // ---- 4. Review --------------------------------------------------------------------
 
-function ReviewStep() {
+function ReviewStep({ transfer }: { transfer?: (p: Proposal) => void }) {
   const stage = useImportStore((s) => s.stage);
   const proposals = useImportStore((s) => s.proposals);
   const failures = useImportStore((s) => s.failures);
@@ -605,6 +678,7 @@ function ReviewStep() {
               <ProposalRow
                 key={p.key}
                 proposal={p}
+                transfer={transfer}
                 disabled={writing}
                 onToggle={() => toggle(p.key)}
               />
@@ -642,10 +716,12 @@ function ReviewStep() {
 
 function ProposalRow({
   proposal: p,
+  transfer,
   disabled,
   onToggle,
 }: {
   proposal: Proposal;
+  transfer?: (p: Proposal) => void;
   disabled: boolean;
   onToggle: () => void;
 }) {
@@ -678,6 +754,34 @@ function ProposalRow({
               </span>
             )}
           </div>
+          {p.ambiguous && (
+            <p className="text-xs text-amber-200">
+              Several names match. Selecting creates a separate note.
+            </p>
+          )}
+          {p.existingId && (
+            <p className="text-xs text-ink-400">
+              Append target · {p.existingId}
+            </p>
+          )}
+          {p.characterRows && (
+            <div className="my-2 text-xs text-amber-200">
+              Book notes omit proposed sheet fields.{" "}
+              {transfer && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (p.selected) onToggle();
+                    transfer(p);
+                  }}
+                >
+                  Review as 5e character
+                </Button>
+              )}
+            </div>
+          )}
           {p.summary && (
             <p className="mt-0.5 text-xs text-ink-400">{p.summary}</p>
           )}

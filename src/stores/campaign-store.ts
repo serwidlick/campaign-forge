@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { editSheet, previewSheetPatch } from "@/features/templates/sheet-save";
+import { readSheet5e, type Sheet5e } from "@/features/templates/dnd5e-model";
 import {
   sameTurn,
   sceneTurn,
@@ -14,6 +16,8 @@ import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
+  characterRoleOf,
+  isCharacterRole,
   extraOf,
   isConflictError,
   type CampaignMeta,
@@ -273,6 +277,56 @@ export function shownElement(
   return state.selected?.id === id ? state.selected : state.loaded[id];
 }
 
+// A sheet list patch replaces membership but includes only the changed cells
+// of each existing row. Replay cell edits on the host's latest order by ID.
+// Never interpret an absent row as an insertion, or replay stale indexes.
+function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
+  const patch = editSheet(base, next);
+  for (const change of patch.changes) {
+    if (!("value" in change) || !Array.isArray(change.value)) continue;
+    const rows = change.value;
+    if (rows.some((row) => row?._fromIndex !== undefined))
+      throw new Error(
+        "The legacy rows changed. Reload the saved sheet before editing them.",
+      );
+    const at = (sheet: unknown) =>
+      change.path.reduce<unknown>(
+        (v, key) => (v as Record<string, unknown> | undefined)?.[key],
+        sheet,
+      );
+    const before = at(base);
+    const after = at(latest);
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+
+    const identified = (value: unknown): value is { id: string }[] =>
+      Array.isArray(value) &&
+      value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
+      new Set(value.map((r) => r.id)).size === value.length;
+    const conflict = new Error(
+      "Both copies changed " +
+        change.path.join(".") +
+        ". Check your draft and reload the saved sheet before editing these rows.",
+    );
+    if (
+      !identified(before) ||
+      !identified(after) ||
+      before.length !== rows.length ||
+      before.some((r, i) => r.id !== rows[i]?.id)
+    )
+      throw conflict;
+    const edits = new Map(
+      rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
+    );
+    change.value = after.map(({ id }) => {
+      const row = edits.get(id);
+      edits.delete(id);
+      return row ?? { id };
+    });
+    if (edits.size) throw conflict; // The host removed a locally edited row.
+  }
+  return previewSheetPatch(latest, patch);
+}
+
 export const useCampaignStore = create<CampaignState>((set, get) => {
   let settingsWrites = Promise.resolve(true);
   const settingsBatches = new WeakMap<CampaignMeta, { saved: CampaignMeta }>();
@@ -310,8 +364,21 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   // that write until it starts. A move or forced save changes the tail.
   const queuedEncounterSaves = new WeakSet<Promise<void>>();
 
-  /** Only "keep mine" may skip the version check. */
-  const writeShown = (id: string, force = false): Promise<void> => {
+  // A failed patch stays a patch. Keep its original raw base so a retry
+  // includes intervening keystrokes and cannot silently replace the file.
+  const pendingSheets = new Map<
+    string,
+    { base: unknown; next: Sheet5e; role?: "pc" | "npc" }
+  >();
+  // Only fields actually edited here may override a refreshed character.
+  const pendingPages = new Map<string, ElementPatch>();
+  /** Only "keep mine" may skip the version check for page edits. */
+  const writeShown = (
+    id: string,
+    force = false,
+    sheetOnly = false,
+  ): Promise<void> => {
+    const campaign = get().campaign;
     const encounter = !force && shown(id)?.type === "encounter";
     const tail = saveChains.get(id);
     if (encounter && tail && queuedEncounterSaves.has(tail)) return tail;
@@ -322,14 +389,59 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         const current = shown(id);
         if (!current) return;
         if (!force && get().conflicts[id]) return;
+        let acknowledged: Element | undefined;
+        const pending = pendingSheets.get(id);
+        if (pending) {
+          if (!campaign || !current.version)
+            throw new Error(
+              "Refresh the character before saving a sheet edit.",
+            );
+          const patch = editSheet(pending.base, pending.next);
+          const baseVersion = current.version;
+          const saved = await storage.commitCharacter({
+            campaignId: campaign.id,
+            campaignPath: campaign.path,
+            id,
+            baseVersion,
+            patch,
+            role: pending.role,
+          });
+          acknowledged = saved;
+          const newest = pendingSheets.get(id);
+          if (newest === pending) pendingSheets.delete(id);
+          else if (newest) newest.base = saved.sheet;
+          // A role change can be queued independently while this request
+          // is in flight. Only acknowledge the sheet we sent.
+          applySaved(saved, newest === pending ? ["sheet"] : []);
+          if (!pendingPages.has(id)) failedWrites.delete(id);
+        }
+        if (sheetOnly) return;
+        const page = shown(id);
+        if (!page) return;
+        // Never let a newer, unvalidated sheet hitch a ride with a notes save.
+        const sent = pendingPages.get(id);
+        const extra = extraOf(page);
+        if (acknowledged && pendingSheets.has(id)) {
+          extra.sheet = acknowledged.sheet;
+          if (!sent || !("role" in sent)) {
+            if (acknowledged.role === undefined) delete extra.role;
+            else extra.role = acknowledged.role;
+          }
+        }
         const saved = await storage.saveElement({
-          id: current.id,
-          name: current.name,
-          tags: current.tags,
-          body: current.body,
-          extra: extraOf(current),
-          baseVersion: force ? undefined : current.version,
+          id: page.id,
+          name: page.name,
+          tags: page.tags,
+          body: page.body,
+          extra,
+          baseVersion: force ? undefined : page.version,
         });
+        const queued = pendingPages.get(id);
+        if (queued && sent) {
+          for (const key of Object.keys(sent))
+            if (queued[key] === sent[key]) delete queued[key];
+          if (!Object.keys(queued).length) pendingPages.delete(id);
+        }
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
         failedWrites.delete(id);
@@ -550,6 +662,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       // The Rust side keeps its state until another campaign is opened; that
       // is fine because every command checks the open campaign explicitly.
       failedWrites.clear();
+      pendingSheets.clear();
+      pendingPages.clear();
       set({
         campaign: null,
         backupNotice: null,
@@ -697,7 +811,38 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     async saveElement(id, patch) {
       const current = shown(id);
       if (!current) return;
-      const next: Element = { ...current, ...patch };
+      const retrySheet =
+        Object.keys(patch).length === 0 &&
+        pendingSheets.has(id) &&
+        !pendingPages.has(id);
+      const sheetEdit =
+        current.type === "character" &&
+        patch.sheet &&
+        Object.keys(patch).every((k) => k === "sheet" || k === "role")
+          ? editSheet(current.sheet, patch.sheet as Sheet5e)
+          : undefined;
+      if (sheetEdit) {
+        const prior = pendingSheets.get(id);
+        // A typed draft omits the legacy sheet.role. Its absence never
+        // implies the default NPC role on an existing PC.
+        const role = patch.role;
+        pendingSheets.set(id, {
+          base: prior ? prior.base : current.sheet,
+          next: patch.sheet as Sheet5e,
+          role:
+            isCharacterRole(role) && role !== characterRoleOf(current)
+              ? role
+              : prior?.role,
+        });
+      } else if (current.type === "character" && !retrySheet)
+        pendingPages.set(id, { ...pendingPages.get(id), ...patch });
+      const next: Element = {
+        ...current,
+        ...patch,
+        ...(sheetEdit
+          ? { sheet: previewSheetPatch(current.sheet, sheetEdit) }
+          : {}),
+      };
       // Optimistic update so typing never waits on disk. While a conflict is
       // open the edit stays in memory only, so "keep mine" still has it.
       set((st) => ({
@@ -705,7 +850,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         loaded: st.loaded[id] ? { ...st.loaded, [id]: next } : st.loaded,
       }));
       if (get().conflicts[id]) return;
-      await writeShown(id);
+      await writeShown(id, false, !!sheetEdit || retrySheet);
     },
 
     async advanceEncounter(encounter, action) {
@@ -1099,12 +1244,75 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async resolveConflict(id, keep) {
+      if (shown(id)?.type === "character") {
+        try {
+          // Keep autosaves paused until every editor has handed over its
+          // latest changes, including typing during the fresh read.
+          const latest = await storage.readElement(id);
+          if (!get().conflicts[id]) return;
+          if (
+            latest.id !== id ||
+            latest.type !== "character" ||
+            !latest.version
+          )
+            throw new Error(
+              "Reload the character before resolving this conflict.",
+            );
+          for (const flush of editorFlushes) flush();
+          const pending = pendingSheets.get(id);
+          let page = latest;
+          if (keep === "mine") {
+            page = { ...latest, ...pendingPages.get(id) };
+            if (pending) {
+              page.sheet = rebaseSheet(
+                pending.base,
+                pending.next,
+                latest.sheet,
+              );
+              if (pending.role && !pendingPages.get(id)?.role)
+                page.role = pending.role;
+              pendingSheets.set(id, {
+                ...pending,
+                base: latest.sheet,
+                next: readSheet5e(page.sheet)!,
+              });
+            }
+          } else {
+            pendingSheets.delete(id);
+            pendingPages.delete(id);
+            failedWrites.delete(id);
+          }
+          // Remount both the Markdown editor and the sheet from the same
+          // rebased page. Later edits must start with its data and version.
+          set((s) => {
+            const conflicts = { ...s.conflicts };
+            const saveStates = { ...s.saveStates };
+            delete conflicts[id];
+            delete saveStates[id];
+            return {
+              conflicts,
+              saveStates,
+              selected: s.selectedId === id ? page : s.selected,
+              loaded: s.loaded[id] ? { ...s.loaded, [id]: page } : s.loaded,
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            };
+          });
+          if (keep === "mine")
+            await writeShown(id, false, !pendingPages.has(id));
+          await get().refreshElements();
+        } catch (err) {
+          set({ error: errorMessage(err) });
+        }
+        return;
+      }
       set((s) => {
         const conflicts = { ...s.conflicts };
         delete conflicts[id];
         return { conflicts };
       });
       if (keep === "theirs") {
+        pendingSheets.delete(id);
+        pendingPages.delete(id);
         await get().reloadElement(id);
         failedWrites.delete(id);
       } else {

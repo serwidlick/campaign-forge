@@ -167,6 +167,18 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             let a: Id = args(args_json)?;
             ok(state.read_element(&a.id).map_err(storage_error)?)
         }
+        "commit_character" => {
+            #[derive(serde::Deserialize)]
+            struct Commit {
+                input: crate::storage::CharacterCommit,
+            }
+            let a: Commit = args(args_json)?;
+            let element = state.commit_character(a.input).map_err(storage_error)?;
+            let mut note = DiskChanges::element(&element.meta.id, &element.version);
+            note.list_changed = true;
+            notify(app, note);
+            ok(element)
+        }
         "create_element" => {
             let a: CreateElement = args(args_json)?;
             let element = state

@@ -31,6 +31,7 @@ mod links;
 mod model;
 pub(crate) mod scenes;
 mod search;
+mod sheets;
 mod slug;
 mod trash;
 #[cfg(desktop)]
@@ -52,6 +53,7 @@ pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
 pub use search::SearchHit;
+pub(crate) use sheets::CharacterCommit;
 pub use trash::TrashedElement;
 
 /// Whether `path` still holds a campaign (its `campaign.json` is present).

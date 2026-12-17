@@ -81,6 +81,24 @@ export function withAutoSlots(s: Sheet5e): Sheet5e {
   };
 }
 
+/** A class edit must not erase expended slots, including Pact Magic.
+ * Leave the pool manual until the player reconciles the expenditure. */
+export function withClassSlots(s: Sheet5e): Sheet5e {
+  const next = withAutoSlots(s);
+  const old = s.spellcasting;
+  const proposed = next.spellcasting;
+  const spentTooMany =
+    Object.entries(old.slots).some(
+      ([level, row]) => row.used > (proposed.slots[level]?.max ?? 0),
+    ) || (old.pact?.used ?? 0) > (proposed.pact?.max ?? 0);
+  return spentTooMany
+    ? {
+        ...next,
+        spellcasting: { ...old, ability: proposed.ability, slotsAuto: false },
+      }
+    : next;
+}
+
 export function shiftAbilities(
   abilities: Sheet5e["abilities"],
   asi: Asi,

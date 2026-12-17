@@ -496,7 +496,9 @@ function CombatantRow({
     if (value !== c[key]) onChange({ [key]: value }, "immediate");
   }
 
+  const needsStart = c.hp === null && /^[+-]/.test(hpText.trim());
   function commitHp() {
+    if (needsStart) return;
     const value = applyHpInput(c.hp, hpText);
     setHpText(value === null ? "" : String(value));
     if (value !== c.hp) onChange({ hp: value }, "immediate");
@@ -616,6 +618,7 @@ function CombatantRow({
           HP
           <input
             value={hpText}
+            aria-invalid={needsStart}
             onChange={(e) => setHpText(e.target.value)}
             onBlur={commitHp}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
@@ -695,6 +698,12 @@ function CombatantRow({
           <Trash2 size={13} />
         </button>
       </div>
+
+      {needsStart && (
+        <p role="alert" className="mt-1 text-xs text-amber-200">
+          Enter current HP before adding healing or damage.
+        </p>
+      )}
 
       {/* ---- Conditions and notes ---------------------------------------- */}
       <div className="mt-1.5 ml-[4.75rem] flex flex-wrap items-center gap-1.5">

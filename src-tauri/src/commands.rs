@@ -156,6 +156,14 @@ pub fn delete_conversation(state: State<'_, AppState>, id: String) -> CommandRes
 }
 
 #[tauri::command]
+pub fn commit_character(
+    state: State<'_, AppState>,
+    input: crate::storage::CharacterCommit,
+) -> CommandResult<Element> {
+    state.commit_character(input).map_err(to_command_error)
+}
+
+#[tauri::command]
 pub fn create_element(
     state: State<'_, AppState>,
     kind: String,
