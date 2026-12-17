@@ -2,47 +2,34 @@
 //! comes from its group. Keep the saved settings intact when applying it.
 use super::*;
 
-fn legacy_slot(scene: &Scene, track: &Track) -> bool {
-    scene.audio_mode.unwrap_or_default() != AudioMode::Together
-        && !track.manual
-        && matches!(track.kind.as_str(), "music" | "ambience" | "dialogue")
-}
-
 pub(super) fn effective_track(scene: &Scene, original: &Track) -> Track {
     let mut track = original.clone();
-    let mode = scene
+    let Some(group) = scene
         .audio_groups
         .iter()
         .find(|g| track.group_id.as_ref() == Some(&g.id))
-        .map(|g| g.mode);
-    if let Some(mode) = mode {
-        track.manual = mode == GroupMode::Cues;
-    } else if track.kind == "effect" {
-        track.manual = true;
-    }
-    // Disable the entire loop range before checking playback bounds. Those
-    // settings belong to Together and are restored when switching back.
-    if mode.map_or_else(
-        || legacy_slot(scene, &track),
-        |mode| mode != GroupMode::Together,
-    ) {
-        track.r#loop = false;
-        track.loop_start_ms = None;
-        track.loop_end_ms = None;
+    else {
+        // Only the soundtrack of a validated video has no group. Its
+        // playback flags must match the picture on every destination.
+        return track;
+    };
+    track.manual = group.mode == GroupMode::Cues;
+    // A Cues track can retain a dormant Together loop. Only its explicit
+    // manual repeat keeps the trim-relative range active. Gaps and automatic
+    // continuation still belong to Together, never a manual start.
+    if group.mode != GroupMode::Together {
+        track.r#loop = track.manual && track.repeat_until_stopped;
+        if !track.r#loop {
+            track.loop_start_ms = None;
+            track.loop_end_ms = None;
+        }
+        track.loop_gap_ms = None;
         track.continue_on_show = None;
     }
     track
 }
 
 pub(super) fn schedule(scene: &Scene, voices: &mut [Voice]) {
-    if scene.audio_groups.is_empty() {
-        let repeat = scene.audio_mode == Some(AudioMode::RepeatPlaylist);
-        queue(
-            voices.iter_mut().filter(|v| legacy_slot(scene, &v.track)),
-            repeat,
-            false,
-        );
-    }
     for group in &scene.audio_groups {
         if group.mode == GroupMode::Playlist {
             let entries = voices
@@ -55,10 +42,9 @@ pub(super) fn schedule(scene: &Scene, voices: &mut [Voice]) {
 
 fn queue<'a>(entries: impl Iterator<Item = &'a mut Voice>, repeat: bool, shuffle: bool) {
     let mut slots: Vec<_> = entries.collect();
-    let Some(first) = slots.first() else { return };
     // Include the complete order before routing. The same recording may
     // occupy several slots and a speaker can receive only a subset.
-    let mut signature = (!shuffle && first.track.group_id.is_some()).then(Sha256::new);
+    let mut signature = (!shuffle).then(Sha256::new);
     // Randomise time slots only, once per Show, so every screen agrees.
     // The reviewed streams, their order in the proof and video stacking
     // remain unchanged. Live controls can sort by playlistStartMs.

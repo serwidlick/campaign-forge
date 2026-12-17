@@ -16,11 +16,7 @@ import { type Scene, type Sources } from "../model";
 import { VisualCueFields } from "../VisualCueFields";
 import { useVisualFeatures } from "../use-visual-features";
 import { cueProblem, maxVisualCues, nextName } from "../visual-cues";
-import {
-  visualCueVersion,
-  visualPreset,
-  visualSettings,
-} from "../visual-presets";
+import { visualPreset, visualSettings } from "../visual-presets";
 import {
   builtIns,
   instantiate,
@@ -55,7 +51,6 @@ export type Destination = {
   scene: Scene;
   current?: VisualCue;
   sources: Sources;
-  version: number;
   artVersion: number;
   conflict: boolean;
   apply: (next: VisualCue) => void;
@@ -89,8 +84,7 @@ export function EffectDetails({
   busy: boolean;
 }) {
   const { tile, initial, saved: file } = selection;
-  const { scene, current, sources, version, artVersion, conflict } =
-    destination;
+  const { scene, current, sources, artVersion, conflict } = destination;
   const [draft, edit] = useState(initial);
   const [name, setName] = useState(file?.effect.name ?? tile.name);
   const [tags, setTags] = useState(tile.tags.join(", "));
@@ -115,9 +109,7 @@ export function EffectDetails({
     else queueMicrotask(focus);
   }, [saving, file, active]);
   const create = tile.origin === "create";
-  const templates = builtIns.filter(
-    (t) => t.kind === "atmosphere" && t.minimum <= version,
-  );
+  const templates = builtIns.filter((t) => t.kind === "atmosphere");
   const [template, setTemplate] = useState("");
   function startWith(key: string) {
     const from = templates.find((t) => t.key === key) ?? tile;
@@ -150,17 +142,14 @@ export function EffectDetails({
   const stale =
     !!file && !!library.index && file.revision !== summary?.revision;
   const archived = !!file?.effect.archived;
-  const newer = visualCueVersion(cue) > version;
   const full = !current && (scene.visualCues?.length ?? 0) >= maxVisualCues;
   const unavailable = conflict
     ? "The scene changed. Close this window and review the current draft."
-    : newer
-      ? "Update the campaign host and GM app for this effect."
-      : stale
-        ? "This effect changed elsewhere. Reload it or save your changes as a new copy."
-        : archived
-          ? "Restore this effect to use it in a scene."
-          : undefined;
+    : stale
+      ? "This effect changed elsewhere. Reload it or save your changes as a new copy."
+      : archived
+        ? "Restore this effect to use it in a scene."
+        : undefined;
   const requirement =
     unavailable ?? features.problem ?? cueProblem(cue, preview, sources);
   const ready = !requirement && !features.loading;
@@ -193,8 +182,7 @@ export function EffectDetails({
       latest.destination.scene !== scene ||
       latest.destination.current !== current ||
       latest.destination.artVersion !== artVersion ||
-      latest.destination.conflict ||
-      latest.destination.version < visualCueVersion(cue)
+      latest.destination.conflict
     )
       throw Error(
         "The destination or its sources changed. Check the effect and try again.",
@@ -254,7 +242,6 @@ export function EffectDetails({
   const canSave =
     library.enabled &&
     !conflict &&
-    !newer &&
     !busy &&
     !!name.trim() &&
     !recipeProblem(cue);
@@ -372,7 +359,7 @@ export function EffectDetails({
           </div>
         )}
         <fieldset
-          disabled={busy || newer || archived}
+          disabled={busy || archived}
           className="min-w-0 space-y-3 [&_input]:accent-ember-400"
         >
           {cue.recipe && (
@@ -386,7 +373,6 @@ export function EffectDetails({
           <VisualCueFields
             scene={preview}
             sources={sources}
-            version={version}
             features={features.features}
             cue={cue}
             change={change}
@@ -419,7 +405,7 @@ export function EffectDetails({
             )}
           </div>
         </fieldset>
-        {library.enabled && !newer && (
+        {library.enabled && (
           <section className="space-y-2 border-t border-ink-700 pt-3">
             {!archived && (
               <>

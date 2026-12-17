@@ -11,8 +11,7 @@ fn setup() -> (tempfile::TempDir, AppState, PathBuf) {
 }
 
 fn request(state: &AppState, payload: Value) -> Value {
-    json!({"action":"effects","campaignId":state.current_campaign().unwrap().id,"effectLibrary":true,
-        "sceneVersion":11,"audioGroups":true,"playbackRevision":1,"request":payload})
+    json!({"action":"effects","campaignId":state.current_campaign().unwrap().id,"playbackRevision":crate::table::PLAYBACK_REVISION,"request":payload})
 }
 
 fn call(state: &AppState, payload: Value) -> Result<Value, String> {
@@ -83,6 +82,7 @@ fn edits_preserve_private_extensions_by_id_and_conflict_on_external_changes() {
     let gallery = list();
     assert_eq!(gallery["effects"].as_array().unwrap().len(), 1);
     assert!(gallery["effects"][0].get("data").is_none());
+    assert!(gallery["effects"][0].get("minimum").is_none());
     assert_eq!(
         gallery["effects"][0]["swatches"],
         json!([
@@ -119,12 +119,11 @@ fn only_capable_gms_can_save_and_effect_writes_do_not_invalidate_layouts() {
     let (_dir, state, root) = setup();
     let mut input = request(&state, json!({"action":"save","effect":effect()}));
     let send = |v: Value| super::super::command_with_guard(&state, v, false, || Ok(()));
-    input["sceneVersion"] = json!(9);
+    input["playbackRevision"] = json!(0);
     assert!(send(input.clone()).is_err());
-    input["sceneVersion"] = json!(10);
-    input["effectLibrary"] = json!(false);
+    input.as_object_mut().unwrap().remove("playbackRevision");
     assert!(send(input.clone()).is_err());
-    input["effectLibrary"] = json!(true);
+    input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
     assert!(
         super::super::command_with_guard(&state, input.clone(), false, || Err::<(), String>(
             "Seat changed".into()

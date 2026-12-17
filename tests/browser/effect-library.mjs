@@ -154,7 +154,7 @@ export async function checkEffectLibrary({ open, page, button }) {
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const scene = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(scene.version, 9);
+  assert.equal(scene.version, 13);
   assert.equal(scene.visualCues[0].recipe.layers[0].motion, "fall");
   assert.equal(
     scene.visualCues[0].recipe.layers[0].id,
@@ -389,13 +389,13 @@ export async function checkEffectLibrary({ open, page, button }) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
 
   await open(1320, "visuals&oldEffects");
+  await page
+    .getByText("Update the campaign host and GM app, then reopen Scenes.")
+    .waitFor();
   assert.equal(
     await page.getByRole("tab", { name: "Cues", exact: true }).count(),
     0,
   );
-  await page
-    .getByText("Update the campaign host to edit visual cues.")
-    .waitFor();
   assert.deepEqual(await page.evaluate(() => window.effectReads), []);
   console.log(
     "Effect library · 500 entries, snapshots, revision conflicts, keyboard, touch and host update guidance",

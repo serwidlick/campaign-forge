@@ -157,7 +157,7 @@ export async function checkCueGroups({ open, page, button }) {
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.version, 12);
+  assert.equal(saved.version, 13);
   assert.deepEqual(
     saved.visualCueGroups.map((g) => [g.name, g.mode]),
     [

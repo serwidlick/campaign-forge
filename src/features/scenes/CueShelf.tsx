@@ -26,7 +26,6 @@ const presets = [...builtIns].sort(
 export function CueShelf({
   scene,
   enabled,
-  version,
   groupId,
   target,
   browse,
@@ -35,7 +34,6 @@ export function CueShelf({
 }: {
   scene: Scene;
   enabled: boolean;
-  version: number;
   groupId?: string;
   target: (id: string) => void;
   browse: (groupId?: string, create?: boolean) => void;
@@ -71,7 +69,7 @@ export function CueShelf({
     [scene, enabled, campaignId],
   );
   async function add(tile: EffectTile, to: ListDrop) {
-    if (full || reading || tile.minimum > version) return;
+    if (full || reading) return;
     report("");
     const token = Symbol();
     pending.current = token;
@@ -185,7 +183,7 @@ export function CueShelf({
             className="flex min-h-12 min-w-0 select-none items-center gap-1.5 rounded-md border border-ink-700 bg-ink-950 p-1.5 text-left enabled:cursor-grab enabled:hover:border-ember-400 disabled:opacity-50"
             aria-label={"Add " + t.name + " · " + t.subtitle}
             title={t.name + " · " + t.subtitle}
-            disabled={full || !!reading || t.minimum > version}
+            disabled={full || !!reading}
             onClick={() => void add(t, { groupId })}
           >
             <span className="relative h-8 w-10 shrink-0 overflow-hidden rounded">

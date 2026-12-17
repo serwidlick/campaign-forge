@@ -2,12 +2,12 @@ import { cueStillAvailable, type QueueEntry } from "@/features/scenes/cue-list";
 import {
   hasSceneMedia,
   hasSceneOutput,
-  type Library,
   type Scene,
 } from "@/features/scenes/model";
 import { quickShowRoute } from "@/features/scenes/playback-routing";
 import { changesPreview } from "@/features/scenes/use-scene-preview";
-import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
+import { readSceneLibrary } from "@/features/scenes/library/read-library";
+import { errorMessage, storage } from "@/lib/tauri";
 import type { ElementSummary, ScreenSource, ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { recordShownCue } from "@/stores/scene-queue-store";
@@ -173,7 +173,7 @@ export async function presentCue(
         stale = true;
     });
     if (!current()) return screensChanged(name);
-    const library = await sceneCommand<Library>({ action: "list", campaignId });
+    const library = await readSceneLibrary(campaignId);
     scene = library.scenes.find((s) => s.id === entry.cue.sceneId);
     if (!scene)
       return { reason: `${name} is no longer saved. Nothing was shown.` };

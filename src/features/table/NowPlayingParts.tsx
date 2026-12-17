@@ -132,7 +132,7 @@ function GroupCell({
         ]
           .filter(Boolean)
           .join(" · ") || "All muted";
-  } else detail = group.duckMusic ? "Lowers the music" : "One-shots";
+  } else detail = group.duckMusic ? "Lowers the music" : "Cue sounds";
   return (
     <Cell
       name={group.name}
@@ -197,53 +197,55 @@ function GroupCell({
   );
 }
 
-/** One cell per channel for a scene saved before audio groups. */
-function ChannelCells({ live }: { live: SceneTarget }) {
+/** A video soundtrack stays attached to its picture. */
+function SoundtrackCells({ live }: { live: SceneTarget }) {
   const { mixes, send, state } = live;
-  return state!.channels.map(({ track, label, copies }) => {
-    const { muted, partialMute } = trackMute(mixes, track);
-    return (
-      <Cell
-        key={track.id}
-        name={label}
-        detail={
-          partialMute
-            ? "Muted on some screens"
-            : muted
-              ? "Muted"
-              : track.kind[0]!.toUpperCase() + track.kind.slice(1)
-        }
-        buttons={
-          <button
-            type="button"
-            className={squareButton + (muted ? " text-red-300" : "")}
-            aria-label={
-              partialMute
-                ? "Mute " + label + " on all selected screens"
-                : (muted ? "Unmute " : "Mute ") + label
-            }
-            title={muted ? "Unmute" : "Mute"}
-            onClick={() =>
-              send({ op: "mute", trackId: track.id, muted: !muted })
-            }
-          >
-            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          </button>
-        }
-      >
-        <Slider
-          hideLabel
-          look="mix"
-          off={muted}
-          label={label + " level"}
-          value={copies.map((v) => 100 * v.level)}
-          commit={(v) =>
-            send({ op: "level", trackId: track.id, value: v / 100 })
+  return state!.channels
+    .filter(({ track }) => track.kind === "video")
+    .map(({ track, label, copies }) => {
+      const { muted, partialMute } = trackMute(mixes, track);
+      return (
+        <Cell
+          key={track.id}
+          name={label}
+          detail={
+            partialMute
+              ? "Muted on some screens"
+              : muted
+                ? "Muted"
+                : "Video sound"
           }
-        />
-      </Cell>
-    );
-  });
+          buttons={
+            <button
+              type="button"
+              className={squareButton + (muted ? " text-red-300" : "")}
+              aria-label={
+                partialMute
+                  ? "Mute " + label + " on all selected screens"
+                  : (muted ? "Unmute " : "Mute ") + label
+              }
+              title={muted ? "Unmute" : "Mute"}
+              onClick={() =>
+                send({ op: "mute", trackId: track.id, muted: !muted })
+              }
+            >
+              {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+            </button>
+          }
+        >
+          <Slider
+            hideLabel
+            look="mix"
+            off={muted}
+            label={label + " level"}
+            value={copies.map((v) => 100 * v.level)}
+            commit={(v) =>
+              send({ op: "level", trackId: track.id, value: v / 100 })
+            }
+          />
+        </Cell>
+      );
+    });
 }
 
 /** Volumes for the playing scene: a cell per audio group, scene controls below. */
@@ -256,7 +258,7 @@ export function SceneMix({
 }) {
   const { state, mixes, send, playback } = live;
   if (!state) return null;
-  const { grouped, stopped, paused, speakers } = state;
+  const { stopped, paused, speakers } = state;
   return (
     <fieldset
       aria-label="Scene volumes"
@@ -278,19 +280,16 @@ export function SceneMix({
         <>
           {!compact && (
             <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
-              {grouped ? (
-                sharedGroups(mixes).map(({ group, copies }) => (
-                  <GroupCell
-                    key={group.id}
-                    live={live}
-                    group={group}
-                    copies={copies}
-                    disabled={paused || stopped}
-                  />
-                ))
-              ) : (
-                <ChannelCells live={live} />
-              )}
+              {sharedGroups(mixes).map(({ group, copies }) => (
+                <GroupCell
+                  key={group.id}
+                  live={live}
+                  group={group}
+                  copies={copies}
+                  disabled={paused || stopped}
+                />
+              ))}
+              <SoundtrackCells live={live} />
             </div>
           )}
           <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
@@ -341,9 +340,7 @@ export function CueList({ live }: { live: SceneTarget }) {
         {state.cues.map((t, i) => {
           const label = channelLabel(mixes[0]!, t);
           const active = cueActive(mixes, t);
-          const disabled = t.groupId
-            ? state.paused || state.stopped || state.interrupted
-            : state.cueDisabled(t.kind);
+          const disabled = state.cueDisabled(t.kind);
           return (
             <div
               key={t.id}
@@ -402,7 +399,7 @@ function screenState(s: ScreenSummary): [keyof typeof tones, string] {
   const pending = pendingCue(s);
   if (pending) return ["waiting", pending];
   if (p?.status === "buffering") return ["waiting", "Buffering"];
-  if (p?.stopped && p.hasAudio !== false) return ["idle", "Audio stopped"];
+  if (p?.stopped && p.hasAudio) return ["idle", "Audio stopped"];
   if (p) return p.paused ? ["idle", "Paused"] : ["playing", "Playing"];
   if (s.display === "showing") return ["playing", "Showing"];
   if (s.display === "clearing" || s.display === "expired")

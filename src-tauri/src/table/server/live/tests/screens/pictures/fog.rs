@@ -109,7 +109,7 @@ async fn browser_display_walkthrough() {
     let page = apply(&table, &map(&table, true), left()).await;
     let mut scene = sample();
     scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
-        "annotations":false,"rect":[0,0,1,1],"fit":"contain"});
+        "annotations":{"pins":false,"routes":false,"territories":false},"rect":[0,0,1,1],"fit":"contain"});
     let encounter = table
         .app
         .state::<AppState>()
@@ -120,8 +120,8 @@ async fn browser_display_walkthrough() {
                 serde_json::from_value(json!({
                     "shared":true,"status":"running","round":1,"turn":0,
                     "combatants":[
-                        {"name":"Mira","showOnScreen":true,"hp":17},
-                        {"name":"Guide","showOnScreen":true}
+                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"guide","name":"Guide","showOnScreen":true}
                     ]
                 }))
                 .unwrap(),
@@ -161,7 +161,7 @@ async fn browser_display_walkthrough() {
 }
 
 #[tokio::test]
-async fn selective_map_live_copies_require_a_capable_gm_editor() {
+async fn selective_map_live_copies_preserve_visibility_for_reads_and_edits() {
     let table = plain_table().await;
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
@@ -177,15 +177,8 @@ async fn selective_map_live_copies_require_a_capable_gm_editor() {
     command(s, show).await.unwrap();
     paint(&table, 1, &token).await;
     for action in ["readLive", "editLive"] {
-        let mut request = json!({"action":action,"sceneVersion":2});
-        assert!(
-            command(s, request.clone())
-                .await
-                .unwrap_err()
-                .contains("Update the GM app")
-        );
-        request["mapAnnotationsV1"] = json!(true);
-        let status = command(s, request).await.unwrap();
+        let status = command(s, json!({"action":action})).await.unwrap();
+        assert_eq!(status.get("liveProof").is_some(), action == "editLive");
         assert_eq!(status["live"]["items"][0]["annotations"], settings);
     }
     table.close().await;
@@ -199,7 +192,7 @@ async fn fog_thumbnail_only_renders_saved_public_pixels_while_the_host_is_idle()
     let mut scene = sample();
     scene["items"][0] = json!({
         "id":Uuid::new_v4().to_string(), "kind":"map", "sourceId":page.meta.id,
-        "rect":[0,0,1,1], "fit":"contain", "annotations":false
+        "rect":[0,0,1,1], "fit":"contain", "annotations":{"pins":false,"routes":false,"territories":false}
     });
     let saved = gm(&table, json!({"action":"save","scene":scene}))
         .await
@@ -332,7 +325,7 @@ async fn fog_projects_only_verified_pixels_links_and_labels_to_capable_clients()
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     pixels(&response.bytes().await.unwrap());
     pixels(&preview_asset(&state, image, None).map_err(|e| e.1).unwrap());
-    let item = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":id,"annotations":true,"rect":[0,0,1,1],"fit":"contain"});
+    let item = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":id,"annotations":{"pins":true,"routes":true,"territories":true},"rect":[0,0,1,1],"fit":"contain"});
     let readiness = gm(&table, json!({"action":"checkLayer","item":item}))
         .await
         .unwrap();
@@ -641,7 +634,7 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let live = command(
         host,
         json!({
-            "action":"readLive","target":2,"sceneVersion":2,"mapAnnotationsV1":true
+            "action":"readLive","target":2
         }),
     )
     .await
@@ -695,7 +688,7 @@ async fn only_apply_refreshes_the_confirmed_framing_and_concurrent_blank_wins() 
     for (target, token, x) in [(1, &a, 0.25), (2, &b, 0.75)] {
         poll_media(&table, token, None).await;
         let mut scene = sample();
-        scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,"rect":[0,0,1,1],"fit":"contain","view":{"center":[x,0.5],"zoom":2}});
+        scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,"rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default(),"view":{"center":[x,0.5],"zoom":2}});
         let (show, _) = review(&table, &scene, target).await;
         command(host, show).await.unwrap();
         paint(&table, target.into(), token).await;

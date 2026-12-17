@@ -1,6 +1,6 @@
 # One way to combine visual cues
 
-**Implemented in this checkout.** Cues, Preview, the GM monitor and TVs use the same drawing order. Together groups support independent stops, repeated effects and separate copies of linked sounds. The host and clients require playback revision 1. Scene and effect files keep their existing format. Physical TV timing, Wi-Fi recovery and the coordinated upgrade and rollback exercise remain release checks.
+**Shipped on development before [playback unification](scene-playback-unification.md).** Together groups introduced independent stops, repeated effects and separate copies of linked sounds. The revision 1 and file format references below describe that earlier milestone. Use the unification plan for the current release checks.
 
 **Custom effect check.** Use **Create effect** to make drifting lantern ash. Choose **Save as new**, then add it twice from **My effects** alongside Waves in a Together group. Give Waves 30 seconds. Set the first copy to 25% for 10 seconds and the second to 75% for 20 seconds. During **Try all**, change the first copy to 40%, then stop it. The second and Waves must continue on their original clocks. Save and reopen the scene. Verify the copies reopen at 40% and 75%, with their respective durations, and the saved library effect is unchanged.
 

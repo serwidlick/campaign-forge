@@ -4,6 +4,9 @@ fn track(scene: &Value, kind: &str, delay_ms: u64) -> Value {
     let mut track = scene["tracks"][0].clone();
     track["id"] = json!(Uuid::new_v4().to_string());
     track["kind"] = json!(kind);
+    if kind == "video" {
+        track.as_object_mut().unwrap().remove("groupId");
+    }
     track["delayMs"] = json!(delay_ms);
     track["continueOnShow"] = json!(true);
     track["loopStartMs"] = json!(100);
@@ -18,8 +21,7 @@ async fn preview(
     routing: Value,
 ) -> Result<Value, String> {
     let mut input = json!({
-        "action":"preview", "target":target, "sceneVersion":3,
-        "audioPlaylist":true, "scene":scene, "routing":routing,
+        "action":"preview", "target":target, "scene":scene, "routing":routing,
     });
     let status = command(&table.served, input.clone()).await?;
     input["action"] = json!("show");
@@ -30,7 +32,7 @@ async fn preview(
 }
 
 #[tokio::test]
-async fn playlist_slots_include_muted_and_separately_routed_tracks_on_legacy_speakers() {
+async fn playlist_slots_include_muted_and_separately_routed_tracks_across_speakers() {
     let table = plain_table().await;
     let host = &table.served;
     let state = table.app.state::<AppState>();
@@ -40,10 +42,20 @@ async fn playlist_slots_include_muted_and_separately_routed_tracks_on_legacy_spe
     first["muted"] = json!(true);
     let mut manual = track(&scene, "music", 50);
     manual["manual"] = json!(true);
-    let effect = track(&scene, "effect", 60);
+    let mut effect = track(&scene, "effect", 60);
+    let cues = Uuid::new_v4().to_string();
+    for sound in [&mut manual, &mut effect] {
+        sound["groupId"] = json!(cues);
+        sound["repeatUntilStopped"] = json!(true);
+        sound["loop"] = json!(false);
+    }
+    scene["audioGroups"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":cues,"mode":"cues","name":"Cues"}));
     let second = track(&scene, "ambience", 20);
     let third = track(&scene, "dialogue", 30);
-    scene["audioMode"] = json!("playlist");
+    scene["audioGroups"][0]["mode"] = json!("playlist");
     scene["tracks"] = json!([first, manual, effect, second, third]);
     let routing = json!({"tracks":{
         (first["id"].as_str().unwrap()):[1],
@@ -54,7 +66,7 @@ async fn playlist_slots_include_muted_and_separately_routed_tracks_on_legacy_spe
     let b = connect(&table, 2).await;
     let show = preview(&table, &scene, 0, routing).await.unwrap();
     let mut changed = show.clone();
-    changed["scene"]["audioMode"] = json!("together");
+    changed["scene"]["audioGroups"][0]["mode"] = json!("together");
     assert!(command(host, changed).await.is_err());
     command(host, show).await.unwrap();
     let waiting = poll(&table, &a, Value::Null, Value::Null).await;
@@ -82,15 +94,17 @@ async fn playlist_slots_include_muted_and_separately_routed_tracks_on_legacy_spe
         assert_eq!(voice["manual"], true);
         assert_eq!(voice["loop"], true);
         assert_eq!(voice["delayMs"], delay);
+        assert_eq!(voice["loopStartMs"], 100);
+        assert_eq!(voice["loopEndMs"], 200);
     }
     let status = command(host, json!({"action":"status","target":0}))
         .await
         .unwrap();
     for screen in status["screens"].as_array().unwrap() {
         let playback = &screen["playback"];
-        assert_eq!(playback["playlistDurationMs"], 1260);
+        assert_eq!(playback["audioGroups"][0]["playlistDurationMs"], 1260);
         assert_eq!(playback["seekMaxMs"], 1260);
-        assert_eq!(playback["repeatPlaylist"], false);
+        assert_eq!(playback["audioGroups"][0]["repeat"], false);
     }
     let mixes = &status["screens"];
     assert_eq!(mixes[0]["playback"]["tracks"][0]["playlistStartMs"], 10);
@@ -109,6 +123,10 @@ async fn playlist_slots_include_muted_and_separately_routed_tracks_on_legacy_spe
     )
     .await
     .unwrap();
+    let seeked = poll(&table, &a, report(left, "playing"), Value::Null).await;
+    let tracks = &seeked["playback"]["current"]["tracks"];
+    assert_eq!(tracks[0]["playlistSeekMs"], 1200);
+    assert!(tracks[1].get("playlistSeekMs").is_none());
     table.close().await;
 }
 
@@ -125,28 +143,36 @@ async fn repeating_playlists_require_support_only_where_scheduled_audio_is_route
     video["cutId"] = json!(sound);
     video["video"] = json!({"rect":[0,0,1,1],"fit":"cover","hidden":false,
         "locked":false,"rate":1,"posterMs":0,"end":"hold","audio":true});
-    scene["audioMode"] = json!("repeatPlaylist");
+    scene["audioGroups"][0]["mode"] = json!("playlist");
+    scene["audioGroups"][0]["repeat"] = json!(true);
     let music = track(&scene, "music", 100);
     scene["tracks"] = json!([music, video]);
-    let routing = json!({"tracks":{(music["id"].as_str().unwrap()):[1]}});
+    let routing = json!({"audioTarget":1});
     let a = connect(&table, 1).await;
     let b = connect(&table, 2).await;
+    for tv in [&a, &b] {
+        poll_capabilities(&table, tv, false, true, Value::Null, Value::Null).await;
+    }
     let unsupported = preview(&table, &scene, 0, routing.clone())
         .await
         .unwrap_err();
-    assert!(unsupported.contains("Screen 1") && unsupported.contains("repeat"));
-    let capable = async |pending: Value| {
-        let input = json!({"pages":1,"dimensions":[1280,720],
-            "playback":{"audio":true,"audioPlaylist":true,"video":true,"pending":pending}});
-        read(request(&table.http, &table.origin, "poll", &a, input).await).await
-    };
+    assert!(unsupported.contains("Screen 1") && unsupported.contains("cannot play this audio"));
+    let capable = |pending| poll(&table, &a, Value::Null, pending);
     capable(Value::Null).await;
     command(host, preview(&table, &scene, 0, routing).await.unwrap())
         .await
         .unwrap();
     let waiting = capable(Value::Null).await;
     let pending = &waiting["playback"]["pending"];
-    poll(&table, &b, Value::Null, report(pending, "ready")).await;
+    poll_capabilities(
+        &table,
+        &b,
+        false,
+        true,
+        Value::Null,
+        report(pending, "ready"),
+    )
+    .await;
     let frame = capable(report(pending, "ready")).await;
     let active = &frame["playback"]["current"];
     let tracks = active["tracks"].as_array().unwrap();
@@ -162,14 +188,25 @@ async fn repeating_playlists_require_support_only_where_scheduled_audio_is_route
     let status = command(host, json!({"action":"status","target":0}))
         .await
         .unwrap();
-    assert_eq!(status["screens"][0]["playback"]["repeatPlaylist"], true);
+    assert_eq!(
+        status["screens"][0]["playback"]["audioGroups"][0]["repeat"],
+        true
+    );
     assert!(
         status["screens"][1]["playback"]
-            .get("playlistDurationMs")
+            .get("audioGroups")
             .is_none()
     );
-    let legacy = poll(&table, &a, report(active, "playing"), Value::Null).await;
-    assert!(legacy["playback"]["current"].is_null());
+    let interrupted = poll_capabilities(
+        &table,
+        &a,
+        false,
+        true,
+        report(active, "playing"),
+        Value::Null,
+    )
+    .await;
+    assert!(interrupted["playback"]["current"].is_null());
     assert!(!fetch(&table, &a, active, 1).await.status().is_success());
     table.close().await;
 }
@@ -195,13 +232,12 @@ async fn playlist_mode_requires_a_new_show_and_cannot_inherit_or_export_a_music_
             ack.clone(),
         )
         .await;
-        let editor =
-            json!({"sceneVersion":3, "audioPlaylist":true, "action":"editLive","target":1});
+        let editor = json!({"action":"editLive","target":1});
         let editing = command(host, editor).await.unwrap();
         assert_eq!(editing["live"]["tracks"], scene["tracks"]);
-        scene["audioMode"] = json!(mode);
-        let update = json!({"action":"updateLive","sceneVersion":3,"audioPlaylist":true,
-            "scene":scene,"proof":editing["liveProof"],"target":1});
+        scene["audioGroups"][0]["mode"] = json!(mode);
+        let update =
+            json!({"action":"updateLive","scene":scene,"proof":editing["liveProof"],"target":1});
         assert!(command(host, update).await.is_err());
         for op in ["pause", "seek"] {
             let reply = command(

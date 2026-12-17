@@ -33,7 +33,7 @@ export async function checkNowPlayingPreview({ open, page, button }) {
         ?.contentDocument.querySelector("#picture img:last-child");
       return img?.complete && img.naturalWidth === 640 && img.src !== src;
     }, previous);
-  await open(1360, "watch&media&mix&film&videoPreview&count=1");
+  await open(1360, "watch&media&mix&film&monitorVideo&count=1");
   await loadClip(page);
   await button("Now playing").click();
   await movies.nth(1).waitFor();
@@ -109,11 +109,11 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   // resuming it, changing speakers or opening a second set of players.
   await page.evaluate(() => {
     const { playback } = window.controller.state.getState().status.screens[0];
+    window.monitorClock.positionMs = 450;
     window.changeVisualSeat(1, {
       playback: {
         ...playback,
         seq: playback.seq + 1,
-        videoPreview: { ...playback.videoPreview, positionMs: 450 },
       },
     });
     return window.controller.poll();
@@ -156,27 +156,28 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     window.previewMovies.every((v) => !v.isConnected && v.paused),
   );
 
-  // A remote GM sees the approved video background underneath the overlay.
-  await open(390, "mix&film&videoPreview&count=1");
+  // Withhold the video segments. A remote GM must see the approved
+  // poster beneath the live foreground once the decoder reports failure.
+  await open(390, "mix&film&monitorVideo&count=1");
   await button("Now playing").tap();
-  await layer.waitFor();
-  assert.equal(
-    await frame
-      .locator("#picture img")
-      .first()
-      .evaluate(async (img) => {
-        await img.decode();
-        return img.naturalWidth;
-      }),
-    320,
+  await panel.getByText(/Live video unavailable/).waitFor();
+  const still = frame.locator("#picture img");
+  await still.nth(1).waitFor();
+  assert.deepEqual(
+    await still.evaluateAll(async (images) => {
+      await Promise.all(images.map((img) => img.decode()));
+      return images.map((img) => img.naturalWidth);
+    }),
+    [320, 640],
   );
+  assert.ok(await page.evaluate(() => window.watchReads.some((r) => r.poster)));
   assert.equal(await movies.count(), 0);
   await button("Expand preview", panel).tap();
   if (shots) await page.screenshot({ path: shots + "/video-phone.png" });
   await button("Restore preview", panel).tap();
   await button("Close", panel).tap();
   console.log(
-    "The shared display keeps muted decoders through redraws, fails closed and supports legacy posters",
+    "The shared display keeps muted decoders through redraws and uses an approved poster when video fails",
   );
   await checkPlayingLayers({ open, page, button, panel, shots });
   await checkRemoteMapDrag({ open, page, button, panel });
@@ -245,7 +246,7 @@ async function checkDelayedLayout(page, panel, button) {
 async function checkRemoteMapDrag({ open, page, button, panel }) {
   await open(
     1360,
-    "watch&mix&film&videoPreview&count=1&items&details&linkMap&fog",
+    "watch&mix&film&monitorVideo&count=1&items&details&linkMap&fog",
   );
   await loadClip(page);
   await button("Now playing").click();
@@ -301,19 +302,19 @@ async function checkRemoteMapDrag({ open, page, button, panel }) {
 async function checkPlayingLayers({ open, page, button, panel, shots }) {
   await open(
     1360,
-    "watch&media&mix&film&videoPreview&count=1&items&details&linkMap&fog",
+    "watch&media&mix&film&monitorVideo&count=1&items&details&linkMap&fog",
   );
   await loadClip(page);
   // Open a scene that was paused before Now playing mounted. It should
   // show the paused frame behind the map even before the GM resumes it.
   await page.evaluate(() => {
     const { playback } = window.controller.state.getState().status.screens[0];
+    window.monitorClock.positionMs = 450;
     window.changeVisualSeat(1, {
       playback: {
         ...playback,
         seq: playback.seq + 1,
         paused: true,
-        videoPreview: { ...playback.videoPreview, positionMs: 450 },
       },
     });
     return window.controller.poll();

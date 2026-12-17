@@ -11,7 +11,6 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { trackStart } from "./audio/audition-plan";
 import type { useTrackReorder } from "./audio/use-track-reorder";
-import { PlaylistPosition } from "./AudioPlayback";
 import { channelLabel } from "./channel-label";
 import { clock, trackCut, withTrack } from "./media-model";
 import type { AudioGroup, SceneTrack } from "./model";
@@ -48,7 +47,7 @@ export function AudioChannel({
   const selected = track === editor.track;
   const cut = trackCut(track, library);
   const position = (order?.indexOf(track) ?? -1) + 1;
-  const queued = position > 0 && (!group || group.mode === "playlist");
+  const queued = position > 0 && group?.mode === "playlist";
   const status = track.video?.hidden
     ? "Hidden"
     : track.video && !track.video.audio
@@ -83,7 +82,8 @@ export function AudioChannel({
   if (!status && !queued) {
     if (!group) note("start", start === "show" ? "On show" : "Manual");
     else if (group.mode === "cues") {
-      if (start !== "manual")
+      if (track.repeatUntilStopped) note("repeat", "Repeats until stopped");
+      else if (start !== "manual")
         note("start", start === "show" ? "On show" : "Turn change");
     } else if (!track.loop) note("start", "Plays once");
     else if (gap)
@@ -236,5 +236,27 @@ export function AudioChannel({
         </fieldset>
       )}
     </div>
+  );
+}
+
+// Order is changed by dragging the row or with the arrow keys on its grip,
+// so the position is only a number here.
+function PlaylistPosition({
+  track,
+  position,
+  total,
+}: {
+  track: SceneTrack;
+  position: number;
+  total: number;
+}) {
+  return (
+    <span
+      role="group"
+      aria-label={`Playlist position ${position} of ${total} · ${track.name}`}
+      className="min-w-4 shrink-0 text-center font-semibold tabular-nums text-ember-300"
+    >
+      {position}
+    </span>
   );
 }

@@ -503,8 +503,7 @@ function CombatantRow({
   }
 
   const show = shownOnScreen(c);
-  // Older hosts use a non-empty screenName as consent. Clear it on disk
-  // when unticked and remember the alias locally for a quick undo.
+  // Clear the published label when hidden. Keep it locally for a quick undo.
   const [lastAlias, setLastAlias] = useState("");
   const alias =
     typeof c.screenName === "string" && c.screenName.trim() ? c.screenName : "";

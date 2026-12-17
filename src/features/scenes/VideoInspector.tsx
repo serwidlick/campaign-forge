@@ -227,7 +227,8 @@ export function VideoInspector({
         value={
           video.rate +
           "× · " +
-          (track.loop ? "Loop" : track.manual ? "Manual" : "On show")
+          (track.manual ? "Manual" : "On show") +
+          (track.loop ? " · Loop" : "")
         }
       >
         {children}

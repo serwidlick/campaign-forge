@@ -19,7 +19,7 @@ The [roadmap](../../ROADMAP.md) tracks progress on [development at `b237cce`](ht
 
 ## Engineering work
 
-The [scene playback unification plan](scene-playback-unification.md) proposes one current format and playback protocol for Scenes, Screens, Audio and Cues, with an offline upgrade and recovery checks for existing campaigns.
+The [scene playback unification plan](scene-playback-unification.md) describes the current format and playback protocol for Scenes, Screens, Audio and Cues, with an offline upgrade and recovery checks for existing campaigns.
 
 The [project structure plan](project-structure.md) tracks work on playback consistency, library refreshes, editor navigation and shared storage rules. The [architecture guide](../architecture.md) describes where each responsibility belongs.
 

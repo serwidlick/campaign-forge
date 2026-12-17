@@ -57,7 +57,7 @@ const EncounterControls = memo(function EncounterControls({
     if (current) return "Now · " + current;
     if (board) return "No public turn";
     if (checking) return "Checking turn…";
-    return disabled ? "Turn unavailable" : "See turn order on canvas";
+    return "Turn unavailable";
   }
   const action = running ? "next" : "start";
   async function step(direction: TurnAction) {
@@ -164,17 +164,18 @@ export function ReadingControls({
     source,
   );
   const page = layer && "text" in layer ? layer : undefined;
+  const board = layer && "board" in layer ? layer.board : undefined;
   const size = frameSize(canvas, item.rect);
-  const grid = page?.board && turnGrid(page.board, size.width, size.height);
+  const grid = board && turnGrid(board, size.width, size.height);
   return (
     <>
       {turns && source?.available && !item.hidden && (
         <EncounterControls
           id={source.id}
-          board={page?.board}
+          board={board}
           checking={!layer}
           live={live}
-          disabled={offline || !page}
+          disabled={offline || !board}
         />
       )}
       {item.kind === "handout" && page && (

@@ -263,7 +263,12 @@ export function createVisualControls(
               ...(stopGroup !== undefined && { groupId: stopGroup }),
             }),
       };
-      await timer.wait(send(command));
+      await timer.wait(
+        send({
+          ...command,
+          target: visualTargets.length === 1 ? visualTargets[0]!.target : 0,
+        }),
+      );
     } finally {
       timer.stop();
       // Never advance the picture controller or steal an editor selection.

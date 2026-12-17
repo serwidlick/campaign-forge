@@ -301,10 +301,6 @@ export function useScenes(
       destructive: "Delete scene",
     });
     if (answer !== "discard" || !currentDraft()) return;
-    if ((library.sceneVersion ?? 1) < 2) {
-      setError("Update the host to use recoverable scene deletion.");
-      return;
-    }
     async function keep(title: string, read: () => Promise<Scene>) {
       if (!currentDraft()) return false;
       const choice = await ask({

@@ -44,7 +44,7 @@ fn active_combatant(encounter: &Element) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
-fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: &Element) -> bool {
+fn public_turn_changed(new: &Picture, previous: &Element, saved: &Element) -> bool {
     if new.active_turn.is_none()
         || saved.meta.kind != "encounter"
         || !new.scene.items.iter().any(|item| {
@@ -58,15 +58,8 @@ fn public_turn_changed(old: &Picture, new: &Picture, previous: &Element, saved: 
     if previous.meta.extra.get("status") != saved.meta.extra.get("status") {
         return true;
     }
-    match (active_combatant(previous), active_combatant(saved)) {
-        (Some(a), Some(b)) => a != b,
-        // Older campaigns may lack row IDs. Don't announce a changed
-        // public index caused by editing labels or visibility alone.
-        _ => {
-            new.active_turn != old.active_turn
-                && previous.meta.extra.get("turn") != saved.meta.extra.get("turn")
-        }
-    }
+    // Reordering or changing a public label must not trigger a turn cue.
+    matches!((active_combatant(previous), active_combatant(saved)), (Some(a), Some(b)) if a != b)
 }
 
 impl Redraw {
@@ -100,7 +93,7 @@ impl Redraw {
         ) {
             return None;
         }
-        let turn_changed = public_turn_changed(old, &picture, previous, saved);
+        let turn_changed = public_turn_changed(&picture, previous, saved);
         // Moving a token repaints this encounter without starting a turn.
         // If a public turn disappears, still discard its queued announcement.
         let battle_redraw = saved.meta.kind == "encounter"

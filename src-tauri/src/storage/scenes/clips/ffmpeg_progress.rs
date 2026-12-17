@@ -10,22 +10,22 @@ use std::time::{Duration, Instant};
 pub(super) const ENCODE_TIMEOUT: Duration = Duration::from_secs(12 * 3600);
 const STALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-fn read(input: impl BufRead, output_us: &AtomicU64) {
+fn read(input: impl BufRead, output_us: &AtomicU64) -> bool {
+    let mut has_clock = false;
     // Ignore diagnostics and missing or negative timestamps. Never forward
     // arbitrary FFmpeg output to the user.
     for line in input.split(b'\n').map_while(Result::ok) {
-        // Both fields contain microseconds, including the legacy out_time_ms.
-        let Some(us) = line
-            .strip_prefix(b"out_time_us=")
-            .or_else(|| line.strip_prefix(b"out_time_ms="))
-        else {
+        let Some(us) = line.strip_prefix(b"out_time_us=") else {
             continue;
         };
+        // Single-frame outputs can report N/A. Require the field even then.
+        has_clock = true;
         let Ok(us) = std::str::from_utf8(us).unwrap_or("").trim().parse::<u64>() else {
             continue;
         };
         output_us.fetch_max(us, Ordering::Relaxed);
     }
+    has_clock
 }
 
 // A duration estimate can be missing or too short. Use the actual output
@@ -80,12 +80,22 @@ pub(super) fn wait_for_output(
     let pipe = child.stderr.take().expect("piped FFmpeg progress");
     let output_us = AtomicU64::new(0);
     let mut progress = Progress::new(Instant::now());
-    let status = std::thread::scope(|scope| {
-        scope.spawn(|| read(BufReader::new(pipe), &output_us));
-        wait_for_child(child, timeout, || {
+    let status = std::thread::scope(|scope| -> Result<ExitStatus, String> {
+        let reader = scope.spawn(|| read(BufReader::new(pipe), &output_us));
+        let status = wait_for_child(child, timeout, || {
             let us = output_us.load(Ordering::Relaxed);
             check(progress.sample(us, Instant::now())?)
-        })
+        })?;
+        let has_clock = reader
+            .join()
+            .map_err(|_| "Could not read FFmpeg progress.")?;
+        if status.success() && !has_clock {
+            return Err(
+                "Update FFmpeg to a version that reports out_time_us for playback preparation."
+                    .into(),
+            );
+        }
+        Ok(status)
     })?;
     // A short conversion may exit before the reader drains the final report.
     let final_us = output_us.into_inner();
@@ -122,12 +132,13 @@ mod tests {
     }
 
     #[test]
-    fn legacy_timestamps_report_elapsed_media_even_without_a_duration() {
+    fn progress_requires_the_microsecond_clock_even_without_a_duration() {
         let output = AtomicU64::new(0);
-        read(
-            &b"out_time_ms=12345678\r\nout_time_ms=N/A\nout_time_ms=-50\nout_time_ms=1000\n"[..],
-            &output,
-        );
+        assert!(!read(&b"out_time_ms=12345678\n"[..], &output));
+        assert!(read(
+            &b"out_time_us=12345678\r\nout_time_us=N/A\nout_time_us=-50\nout_time_us=1000\n"[..],
+            &output
+        ));
         let now = Instant::now();
         let ms = Progress::new(now).sample(output.into_inner(), now).unwrap();
         assert_eq!(ms, 12_345);

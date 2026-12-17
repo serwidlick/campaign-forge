@@ -6,10 +6,7 @@ import {
   type QueueEntry,
 } from "@/features/scenes/cue-list";
 import type { Library } from "@/features/scenes/model";
-import {
-  committedMediaId,
-  presentedMediaId,
-} from "@/features/table/screen-status";
+import { presentedMediaId } from "@/features/table/screen-status";
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
 import { useCampaignStore } from "./campaign-store";
 
@@ -21,7 +18,7 @@ export type EditorRequest = CuePlace | { sceneId: string };
 type Shown = CuePlace & {
   epoch: string;
   pairingRevision?: number;
-  occurrenceId?: string;
+  occurrenceId: string;
 };
 
 interface QueueState {
@@ -72,8 +69,7 @@ function matchingReceipt(
     (receipt) =>
       receipt.epoch === epoch &&
       receipt.pairingRevision === screen.pairingRevision &&
-      receipt.occurrenceId ===
-        (committedMediaId(screen) ?? screen.presentationId),
+      receipt.occurrenceId === (screen.mediaShow ?? screen.presentationId),
   );
 }
 
@@ -89,6 +85,8 @@ export function recordShownCue(
     for (const screen of next.screens ?? []) {
       if (!targets.includes(screen.target) || screen.phase !== "connected")
         continue;
+      const occurrenceId = presentedMediaId(screen) ?? screen.presentationId;
+      if (!occurrenceId) continue;
       const previous =
         screen.pendingPlayback &&
         matchingReceipt(state.shown, next.epoch, screen);
@@ -98,7 +96,7 @@ export function recordShownCue(
         pairingRevision: screen.pairingRevision,
         // A still has no media program. Its Show ID survives a redraw,
         // but changes when another GM presents the same document again.
-        occurrenceId: presentedMediaId(screen) ?? screen.presentationId,
+        occurrenceId,
       };
       shown[screen.target] = previous ? [receipt, previous] : [receipt];
     }

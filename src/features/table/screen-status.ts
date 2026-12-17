@@ -76,17 +76,17 @@ export function nextScreen(status: ScreenStatus) {
 }
 
 export function sameTarget(a: ScreenStatus, b: ScreenStatus) {
-  return a.epoch === b.epoch && (a.target ?? 1) === (b.target ?? 1);
+  return a.epoch === b.epoch && a.target === b.target;
 }
 
 export function sameRevision(a: ScreenStatus, b: ScreenStatus) {
   return sameTarget(a, b) && a.revision === b.revision;
 }
 
-/** Target zero includes all connected TVs. Older hosts default to TV one. */
+/** Target zero includes all connected TVs. */
 export function screenAudience(status: ScreenStatus | null) {
   const screens = status?.screens?.filter((s) => s.phase === "connected") ?? [];
-  const target = status?.target ?? 1;
+  const target = status?.target;
   const targets =
     target === 0 ? screens : screens.filter((s) => s.target === target);
   return { screens, targets };
@@ -94,12 +94,8 @@ export function screenAudience(status: ScreenStatus | null) {
 
 // The host stamps every member of a coordinated cut, including receivers
 // with no media channels. Only receivers with channels also have playback.
-export function committedMediaId(screen: ScreenSummary) {
-  return screen.mediaShow ?? screen.playback?.id;
-}
-
 export function presentedMediaId(screen: ScreenSummary) {
-  return screen.pendingPlayback?.id ?? committedMediaId(screen);
+  return screen.pendingPlayback?.id ?? screen.mediaShow;
 }
 
 /** After buffering, the host advances each member exactly one revision.
@@ -128,7 +124,7 @@ export function commandStatus(
   status: ScreenStatus,
   target = status.target,
 ): ScreenStatus | undefined {
-  if ((target ?? 1) === (status.target ?? 1)) return status;
+  if (target === status.target) return status;
   if (target === 0 && status.groupRevision !== undefined) {
     const connected = screenAudience(status).screens;
     if (!connected.length) return;
@@ -150,8 +146,6 @@ export function commandStatus(
   return {
     ...screen,
     epoch: status.epoch,
-    ...(status.markOwnership && { markOwnership: true }),
-    ...(status.watchScreen && { watchScreen: true }),
     groupRevision: status.groupRevision,
     screens: status.screens,
     expiredTargets: status.expiredTargets,
@@ -217,7 +211,7 @@ export function liveRestriction(status: ScreenStatus) {
   if (targets.some((s) => s.liveEligibility === "wholeBody"))
     return "A handout uses its whole body. Preview changes before Show.";
   if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
-    return "Update the table host to check which scenes can be edited live.";
+    return "Wait for the screen to confirm a live scene.";
 }
 
 // Send a disconnect acknowledgement only for a copy the GM was warned about.
@@ -273,8 +267,6 @@ export function hasLiveCopy(status: ScreenStatus, receipt: ScreenReceipt) {
 // Dimensions can change without a revision bump, including while the host
 // waits for paint. Match by TV so reordering the summaries is harmless.
 export function sameDisplays(before: ScreenStatus, after: ScreenStatus) {
-  if (!before.screens || !after.screens)
-    return before.screens === after.screens;
   const previous = screenAudience(before).targets;
   const current = screenAudience(after).targets;
   return (
@@ -313,13 +305,6 @@ export function screenSnapshot(
     if (!sameHost || !last.expiredTargets?.includes(target))
       targets.add(target);
   }
-  if (
-    !status.expiredTargets &&
-    status.phase === "idle" &&
-    status.display === "expired" &&
-    (!last || !sameRevision(last, status))
-  )
-    targets.add(status.target ?? 1);
   return {
     status,
     preserved: sameHost

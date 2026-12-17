@@ -26,7 +26,6 @@ fn portrait_cards_bind_the_reviewed_public_pixels_and_omit_all_source_metadata()
         json!({"sourceId":person.meta.id,"placement":"middle"}),
     );
     let mut scene = layout(vec![item("text", "")]);
-    scene.version = 6;
     scene.visual_cues = vec![cue.clone()];
     let approved = visual_approvals(&state, &scene);
     let proof = &approved[&cue.id];
@@ -95,9 +94,8 @@ fn highlights_use_only_unambiguous_visible_features_and_follow_the_layer_camera(
         }),
     );
     let mut map = item("map", &page.meta.id);
-    map.annotations = MapAnnotations::All(true);
+    map.annotations = MapAnnotations::all(true);
     let mut scene = layout(vec![map.clone()]);
-    scene.version = 6;
     let features = |s: &Scene| visual_features(&state, s, &map.id).unwrap();
     let cue = |feature: &str| {
         effect(
@@ -171,7 +169,7 @@ fn highlights_use_only_unambiguous_visible_features_and_follow_the_layer_camera(
             .is_empty()
     );
     scene.items[0].view = None;
-    scene.items[0].annotations = MapAnnotations::Selected {
+    scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: false,

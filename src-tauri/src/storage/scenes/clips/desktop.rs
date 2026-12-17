@@ -381,7 +381,7 @@ fn import_file(
             modified_ns: modified(&fs::metadata(&tmp).map_err(error)?)?,
             codec: info.codec,
             duration_ms: info.duration_ms,
-            audio_tracks: Some(info.audio_tracks),
+            audio_tracks: info.audio_tracks,
         })
     };
     let existing = if relink_id.is_none() {

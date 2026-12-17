@@ -131,13 +131,10 @@ export const SceneLayer = memo(function SceneLayer({
         {layer.error}
       </span>
     );
-  if ("text" in layer) {
-    if (kind === "initiative" && layer.board)
-      return <TurnOrderLayer board={layer.board} {...frame} />;
-    return (
-      <LayerText text={layer.text} handout={kind === "handout"} {...frame} />
-    );
-  }
+  if ("board" in layer)
+    return <TurnOrderLayer board={layer.board} {...frame} />;
+  if ("text" in layer)
+    return <LayerText text={layer.text} handout {...frame} />;
   return (
     <PictureLayer
       key={key}

@@ -1,5 +1,5 @@
+import { mapAnnotations } from "./map-details";
 import type { Playback } from "@/lib/types";
-import { stepAudioTrack } from "./audio/track-order";
 
 import {
   cutById,
@@ -77,18 +77,10 @@ export interface TakeAction {
   choose: (take: Take) => void;
 }
 
-export function audioTrackCount(clip: Clip) {
-  // Older clips may only have codec information.
-  return (
-    clip.audioTracks ??
-    Number(clip.extension !== "mp4" || clip.codec.includes("AAC"))
-  );
-}
-
 export function canPrepareClip(clip: Clip, video: boolean) {
   return (
     clip.status === "ready" &&
-    (video ? clip.extension === "mp4" : audioTrackCount(clip) > 0)
+    (video ? clip.extension === "mp4" : clip.audioTracks > 0)
   );
 }
 
@@ -144,6 +136,7 @@ export function newTrack(
     muted: false,
     loop: kind === "music" || kind === "ambience" || background,
     manual: kind === "effect",
+    lowerDuringCues: kind === "music",
     fadeInMs: 0,
     fadeOutMs: 0,
     delayMs: 0,
@@ -195,7 +188,7 @@ export function backgroundFrame(
     locked: video.locked,
     hidden: video.hidden,
     transparent: false,
-    annotations: false,
+    annotations: mapAnnotations(),
   };
 }
 
@@ -205,31 +198,6 @@ export function withTrack(scene: Scene, track: SceneTrack) {
 
 export function withoutTrack(scene: Scene, id: string) {
   return { tracks: scene.tracks?.filter((t) => t.id !== id) };
-}
-
-// A soundtrack follows its video. Manual cues and effects stay on the
-// soundboard. Muting a channel doesn't move the rest of the playlist.
-function inPlaylist(t: SceneTrack) {
-  return !t.video && t.kind !== "effect" && !t.manual;
-}
-
-export function playlistTracks(scene: Scene) {
-  return (scene.tracks ?? []).filter(inPlaylist);
-}
-
-export function activePlaylist(scene: Scene) {
-  return scene.audioMode === "playlist" || scene.audioMode === "repeatPlaylist"
-    ? playlistTracks(scene)
-    : [];
-}
-
-/** Swap only the eligible slots, keeping video stacking and cue order intact. */
-export function movePlaylistTrack(
-  scene: Scene,
-  trackId: string,
-  direction: -1 | 1,
-): Partial<Scene> {
-  return stepAudioTrack(scene, trackId, direction, inPlaylist);
 }
 
 // Leave the first video full-size. Stagger later ones in the corners so a
@@ -293,7 +261,7 @@ export function mixMatches(
     routedGroups.every(
       (g) =>
         matchesGroup(g) &&
-        live.tracks.some((t) => t.groupId === g.id && t.hasAudio !== false),
+        live.tracks.some((t) => t.groupId === g.id && t.hasAudio),
     )
   );
 }
@@ -313,7 +281,7 @@ export function mixDefaults(
   const selectedGroups =
     live.audioGroups?.filter((g) => channels.includes(g.id)) ?? [];
   if (
-    live.hasAudio === false ||
+    !live.hasAudio ||
     !mixMatches(scene, disk, live) ||
     !channels.length ||
     !channels.every(
@@ -322,7 +290,7 @@ export function mixDefaults(
         selectedGroups.some(
           (g) => g.id === id && g.level >= 0 && g.level <= 1,
         ) ||
-        (live.tracks.some((t) => t.id === id && t.hasAudio !== false) &&
+        (live.tracks.some((t) => t.id === id && t.hasAudio) &&
           !mixChannelLocked(scene, id)),
     )
   )

@@ -79,6 +79,7 @@ function fixture() {
       phase: "connected",
       target,
       pairingRevision: 1,
+      mediaShow: "music",
       playback: { id: "music" },
     })),
   };
@@ -111,8 +112,17 @@ test("only the current playback moves a repeated cue, including during failed bu
   screen.pendingPlayback = { id: "retry" };
   recordShownCue(queue[0], [1], status);
   screen.playback = screen.pendingPlayback;
+  screen.mediaShow = screen.pendingPlayback.id;
   delete screen.pendingPlayback;
   assert.equal(position([1]), 0);
+});
+
+test("an unconfirmed playback channel cannot move the queue on its own", () => {
+  const { status, position } = fixture();
+  delete status.screens[0].mediaShow;
+  recordShownCue(queue[2], [1], status);
+  assert.equal(position([1]), 0);
+  assert.equal(useSceneQueueStore.getState().shown[1], undefined);
 });
 
 test("a silent TV follows the same repeated cue as the TV playing the soundtrack", () => {
@@ -146,6 +156,7 @@ test("a still keeps its queue position across redraw and buffering but not a sep
   const [left, right] = status.screens;
   for (const screen of status.screens) {
     delete screen.playback;
+    delete screen.mediaShow;
     screen.presentationId = "both";
   }
   recordShownCue(queue[2], [1, 2], status);

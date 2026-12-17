@@ -41,7 +41,7 @@ fn layers(data: &mut Value) -> impl Iterator<Item = &mut Value> {
 }
 
 impl Pack {
-    fn records(&self, editor: EditorSupport) -> Result<Vec<Record>, String> {
+    fn records(&self) -> Result<Vec<Record>, String> {
         if self.version != 1
             || !(1..=COUNT).contains(&self.effects.len())
             || serde_json::to_vec(self).map_err(error)?.len() > LIMIT
@@ -67,22 +67,18 @@ impl Pack {
                     artwork_id: None,
                     archived: false,
                 };
-                record.validate(Some(editor))?;
+                record.validate()?;
                 Ok(record)
             })
             .collect()
     }
 }
 
-pub(super) fn preview(
-    root: &Path,
-    editor: EditorSupport,
-    selection: &[Selection],
-) -> Result<Value, String> {
+pub(super) fn preview(root: &Path, selection: &[Selection]) -> Result<Value, String> {
     if !(1..=COUNT).contains(&selection.len()) {
         return Err(INVALID.into());
     }
-    let index = Index::scan(root, Some(editor))?;
+    let index = Index::scan(root)?;
     let mut effects = Vec::new();
     let mut seen = HashSet::new();
     for selected in selection {
@@ -109,7 +105,7 @@ pub(super) fn preview(
         version: 1,
         effects,
     };
-    pack.records(editor)?;
+    pack.records()?;
     Ok(json!(pack))
 }
 
@@ -183,14 +179,14 @@ fn publish(root: &Path, stage: &Path, batch: &str) -> Result<(), String> {
     if real_path(&dest, true)? {
         return Err(CONFLICT.into());
     }
-    let current = Index::scan(root, None)?;
+    let current = Index::scan(root)?;
     for (id, expected) in manifest.files {
         if current.entries.contains_key(&id) || current.duplicates.contains(&id) {
             return Err(CONFLICT.into());
         }
         check_id(&id)?;
         let path = stage.join(format!("{id}.md"));
-        let entry = read(path, root, None, &mut None, None)?.ok_or(INTERRUPTED)?;
+        let entry = read(path, root, &mut None, None)?.ok_or(INTERRUPTED)?;
         if entry.record.id != id || entry.revision != expected || entry.record.artwork_id.is_some()
         {
             return Err(INTERRUPTED.into());
@@ -199,7 +195,8 @@ fn publish(root: &Path, stage: &Path, batch: &str) -> Result<(), String> {
     fs::rename(stage, dest).map_err(error)
 }
 
-pub(super) fn recover(root: &Path) {
+pub(super) fn recover(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut moved = Vec::new();
     if let Ok(dirs) = folders(root) {
         for dir in dirs {
             if let Some(batch) = dir
@@ -208,10 +205,14 @@ pub(super) fn recover(root: &Path) {
                 .and_then(|s| s.strip_prefix(STAGE))
             {
                 // discover() reports a conflict. Never remove changed files.
-                let _ = publish(root, &dir, batch);
+                if publish(root, &dir, batch).is_ok() {
+                    let dest = root.join(DIR).join(batch);
+                    moved.push((dir, dest));
+                }
             }
         }
     }
+    moved
 }
 
 fn stage(root: &Path, records: &[Record]) -> Result<(PathBuf, String), String> {
@@ -241,6 +242,42 @@ fn stage(root: &Path, records: &[Record]) -> Result<(PathBuf, String), String> {
     Ok((dir, batch))
 }
 
+#[cfg(all(test, desktop))]
+#[test]
+fn offline_upgrade_recovers_a_verified_pack_only_on_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Campaign");
+    AppState::default()
+        .create_campaign(root.display().to_string(), "Pack".into(), None)
+        .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let record: Record = serde_json::from_value(
+        json!({"name":"Drizzle", "id":id,"version":1,"data":{"kind":"rain","color":"#6789aa"}}),
+    )
+    .unwrap();
+    let (pending, batch) = stage(&root, &[record]).unwrap();
+    fs::write(
+        root.join("scenes/Old.md"),
+        format!(
+            "---\nid: {}\nversion: 12\nname: Storm\norder: 1\ncanvas: [16,9]\nitems: []\n---\n",
+            Uuid::new_v4()
+        ),
+    )
+    .unwrap();
+    let (copy, _) = crate::storage::upgrade::inspect(&root)
+        .unwrap()
+        .publish(dir.path())
+        .unwrap();
+    assert!(pending.is_dir());
+    assert!(
+        copy.join(DIR)
+            .join(batch)
+            .join(format!("{id}.md"))
+            .is_file()
+    );
+    assert!(Index::scan(&copy).unwrap().entries.contains_key(&id));
+}
+
 #[test]
 fn interrupted_publication_recovers_as_one_batch_and_preserves_conflicts() {
     let dir = tempfile::tempdir().unwrap();
@@ -257,17 +294,17 @@ fn interrupted_publication_recovers_as_one_batch_and_preserves_conflicts() {
     let (second, _) = stage(root, &records).unwrap();
     let changed = second.join(format!("{}.md", records[0].id));
     fs::write(&changed, "edited").unwrap();
-    assert!(Index::scan(root, None).unwrap().entries.is_empty());
+    assert!(Index::scan(root).unwrap().entries.is_empty());
     recover(root);
-    let index = Index::scan(root, None).unwrap();
+    let index = Index::scan(root).unwrap();
     assert_eq!(index.entries.len(), 2);
     assert_eq!(index.warnings.len(), 1);
     assert_eq!(fs::read_to_string(&changed).unwrap(), "edited");
     assert!(!first.exists());
 }
 
-pub(super) fn import(root: &Path, editor: EditorSupport, pack: Pack) -> Result<Value, String> {
-    let records = pack.records(editor)?;
+pub(super) fn import(root: &Path, pack: Pack) -> Result<Value, String> {
+    let records = pack.records()?;
     let (dir, batch) = stage(root, &records)?;
     publish(root, &dir, &batch)?;
     Ok(json!({"ids":records.iter().map(|r| &r.id).collect::<Vec<_>>()}))
@@ -282,10 +319,9 @@ pub(crate) fn file_dialog<R: tauri::Runtime>(
     mut input: Value,
 ) -> Result<Value, String> {
     use tauri_plugin_dialog::DialogExt;
-    let editor = EditorSupport::deserialize(&input).map_err(error)?;
-    if !editor.effect_library || editor.version() < 5 {
-        return Err(UPDATE.into());
-    }
+    EditorSupport::deserialize(&input)
+        .map_err(error)?
+        .require_current()?;
     let campaign = state.current_campaign().ok_or("No open campaign.")?;
     if input["campaignId"] != campaign.id {
         return Err(CONFLICT.into());
@@ -323,7 +359,7 @@ pub(crate) fn file_dialog<R: tauri::Runtime>(
         }
         let selection: Vec<Selection> =
             serde_json::from_value(input["selection"].take()).map_err(error)?;
-        let pack = preview(&open.root, editor, &selection)?;
+        let pack = preview(&open.root, &selection)?;
         if pack != input["pack"] {
             return Err(CONFLICT.into());
         }
@@ -336,7 +372,7 @@ pub(crate) fn file_dialog<R: tauri::Runtime>(
             return Err(INVALID.into());
         }
         let pack: Pack = serde_json::from_slice(&data).map_err(error)?;
-        pack.records(editor)?;
+        pack.records()?;
         Ok(json!(pack))
     }
 }

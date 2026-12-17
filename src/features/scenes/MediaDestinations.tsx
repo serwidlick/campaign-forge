@@ -13,10 +13,7 @@ const triggerLabels = { manual: "· manual", show: "", turn: "· turn change" };
 
 function PlaylistSummary({ scene }: { scene: Scene }) {
   return audioPlaylists(scene).map(({ group, tracks, repeat }) => (
-    <p
-      key={group?.id ?? "legacy"}
-      className="text-xs text-ink-300 wrap-anywhere"
-    >
+    <p key={group.id} className="text-xs text-ink-300 wrap-anywhere">
       <b>
         {group && group.name + " · "}
         {repeat ? "Repeating playlist" : "Playlist"}

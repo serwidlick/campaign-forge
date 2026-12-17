@@ -58,7 +58,7 @@ export function useMonitorTools(
       s.presentationId !== viewed?.presentationId,
   );
   const reason =
-    screen && viewed && status?.markOwnership
+    screen && viewed && viewed.presentationId
       ? (unavailable(viewed) ??
         ((!ready && !keepTimer) ||
         uncertain ||
@@ -69,13 +69,13 @@ export function useMonitorTools(
             ? (unavailable(blocked) ??
               "Screen " + blocked.target + " cannot join this tool.")
             : undefined))
-      : "Live tools need a compatible host and a connected screen.";
+      : "Live tools need a connected screen showing a scene.";
   const enabled = !reason && target !== undefined;
   useLayoutEffect(() => {
     if (!enabled) controller.stopTool("monitor");
   }, [controller, enabled]);
   const label = all ? "all screens" : "Screen " + screen?.target;
-  const toolbar = screen && status?.markOwnership && (
+  const toolbar = screen && (
     <div className="flex min-h-8.5 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-ink-300">
       {screens.length > 1 ? (
         <select

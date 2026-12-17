@@ -768,7 +768,7 @@ test("a crowded map retries just the selected details and keeps click targets on
   }
   const render = (setting) =>
     act(async () => root.render(createElement(Probe, { setting })));
-  await render(true);
+  await render({ pins: true, routes: true, territories: true });
   assert.equal(current.layer.annotationError, "Too many routes");
   await render(pinsOnly);
   assert.equal(current.layer.annotations.pins[0].label, "Dock");
@@ -776,7 +776,7 @@ test("a crowded map retries just the selected details and keeps click targets on
     peekMap(reader, layerKey("campaign", "map", source), pinsOnly),
     current.raw,
   );
-  await render(false);
+  await render({ pins: false, routes: false, territories: false });
   assert.equal(current.layer.src, "map");
   assert.equal(current.layer.annotationError, undefined);
   assert.equal(current.layer.annotations, undefined);

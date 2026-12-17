@@ -23,6 +23,7 @@ let saved = window.initialEncounter ?? {
     {
       id: "count",
       name: "Count",
+      showOnScreen: true,
       screenName: "Masked rider",
       hp: 17,
       notes: "Private",

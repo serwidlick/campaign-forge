@@ -1077,9 +1077,11 @@ pub(crate) fn inspect_layer(
             if check_only {
                 json!({"wholeBody":false})
             } else {
-                // Older GM apps still consume the plain-text projection.
-                json!({"text":roster.plain(),"wholeBody":false,
-                    "board":{"names":roster.names,"current":roster.current,"cellWidth":board::cell_width(&roster)}})
+                json!({"board":{
+                    "names":roster.names,
+                    "current":roster.current,
+                    "cellWidth":board::cell_width(&roster)
+                }})
             }
         }
         "handout" => {

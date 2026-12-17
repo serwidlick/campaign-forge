@@ -41,7 +41,8 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
     let (id, cut, _) = clips::test_playback_clip(&state);
     let mut scene = save_mix(&state, &id, &cut);
     let cue = Uuid::new_v4().to_string();
-    scene["version"] = json!(5);
+
+    scene["audioGroups"][0]["mode"] = json!("cues");
     scene["tracks"][0]["kind"] = json!("effect");
     scene["tracks"][0]["manual"] = json!(true);
     scene["tracks"][0]["loop"] = json!(false);
@@ -49,21 +50,21 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
         "id":cue,"name":"GM secret","kind":"edge","color":"#aa4499","icon":"bell",
         "durationMs":4000,"trackId":scene["tracks"][0]["id"],
     }]);
-    let mut legacy = scene["tracks"][0].clone();
-    legacy["id"] = json!(Uuid::new_v4().to_string());
-    legacy["loop"] = json!(true);
+    let mut repeating = scene["tracks"][0].clone();
+    repeating["id"] = json!(Uuid::new_v4().to_string());
+    repeating["repeatUntilStopped"] = json!(true);
     let mut linked = scene["visualCues"][0].clone();
     linked["id"] = json!(Uuid::new_v4().to_string());
-    linked["trackId"] = legacy["id"].clone();
-    scene["tracks"].as_array_mut().unwrap().push(legacy);
+    linked["trackId"] = repeating["id"].clone();
+    scene["tracks"].as_array_mut().unwrap().push(repeating);
     scene["visualCues"]
         .as_array_mut()
         .unwrap()
         .push(linked.clone());
     let a = connect(&table, 1).await;
     let b = connect(&table, 2).await;
-    let mut show = json!({"action":"preview","sceneVersion":5,"playbackRevision":1,
-        "audioGroups":true,"scene":scene,"target":0,"routing":{"audioTarget":1}});
+    let mut show = json!({"action":"preview","playbackRevision":crate::table::PLAYBACK_REVISION,
+        "scene":scene,"target":0,"routing":{"audioTarget":1}});
     let preview = command(host, show.clone()).await.unwrap();
     show["action"] = json!("show");
     show["proof"] = preview["preview"]["proof"].clone();
@@ -91,7 +92,7 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
             .get("speaker")
             .is_none()
     );
-    let mut trigger = json!({"playbackRevision":1,"action":"triggerVisual","epoch":status["epoch"],"revision":status["revision"],
+    let mut trigger = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","epoch":status["epoch"],"revision":status["revision"],
         "presentationId":status["presentationId"],"requestId":"first","cueId":cue,
         "visualTargets":[targets[1]],"acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
     assert!(
@@ -147,7 +148,7 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
     assert!(symbol.get("playback").is_none());
     assert!(!symbol.to_string().contains("GM secret"));
     assert!(!symbol.to_string().contains(&cue));
-    let clear = json!({"playbackRevision":1,"action":"clearVisual","presentationId":accepted["presentationId"],
+    let clear = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"clearVisual","presentationId":accepted["presentationId"],
         "requestId":"clear","acceptByMs":accepted["nowMs"].as_u64().unwrap()+4000,
         "visualTargets":[{"target":1,"revision":targets[0]["revision"],
             "pairingRevision":targets[0]["pairingRevision"],"seq":accepted["visualSeq"],"plays":[accepted["activeVisuals"][0]["seq"]]}]});
@@ -175,7 +176,7 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
     let state = table.app.state::<AppState>();
     let (id, cut, _) = clips::test_playback_clip(&state);
     let mut scene = save_mix(&state, &id, &cut);
-    scene["version"] = json!(12);
+
     let uuid = || Uuid::new_v4().to_string();
     let good = uuid();
     let bad = uuid();
@@ -188,6 +189,7 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
         {"id":bad,"name":"Missing track","mode":"together"}
     ]);
     let mut first = scene["tracks"][0].clone();
+    scene["audioGroups"][0]["mode"] = json!("cues");
     first["manual"] = json!(true);
     first["kind"] = json!("effect");
     first["loop"] = json!(false);
@@ -214,7 +216,7 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
         }));
     }
     let tv = connect(&table, 1).await;
-    let editor = json!({"target":1,"sceneVersion":12,"audioGroups":true,"playbackRevision":1});
+    let editor = json!({"target":1,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let mut show = editor.clone();
     show["action"] = json!("preview");
     show["scene"] = scene;
@@ -238,7 +240,7 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
     let status = command(host, json!({"action":"status"})).await.unwrap();
     let request_group = |status: &Value, group: &str, action: &str| {
         let mut input = editor.clone();
-        let fields = json!({"playbackRevision":1,"action":action,"groupId":group,
+        let fields = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":action,"groupId":group,
             "requestId":uuid(),"presentationId":status["presentationId"],
             "visualTargets":[{"target":1,"revision":status["revision"],"pairingRevision":status["pairingRevision"],
                 "seq":status["visualSeq"],"plays":status["activeVisuals"].as_array().unwrap().iter().map(|a|&a["seq"]).collect::<Vec<_>>()}],
@@ -361,7 +363,7 @@ async fn check_weather_voices(check: VoiceCheck) {
     let table = plain_table().await;
     let host = &table.served;
     let state = table.app.state::<AppState>();
-    let library = scenes::command(&state, json!({"action":"list","sceneVersion":3})).unwrap();
+    let library = scenes::command(&state, json!({"action":"list"})).unwrap();
     let sound = &library["builtInSounds"][0];
     let mut scene = save_mix(
         &state,
@@ -370,7 +372,7 @@ async fn check_weather_voices(check: VoiceCheck) {
     );
     let track = scene["tracks"][0]["id"].clone();
     let group = Uuid::new_v4().to_string();
-    scene["version"] = json!(8);
+
     scene["audioGroups"] = json!([{"id":group,"name":"Cues","mode":"cues"}]);
     scene["tracks"][0]["groupId"] = json!(group);
     scene["tracks"][0]["kind"] = json!("dialogue");
@@ -391,7 +393,7 @@ async fn check_weather_voices(check: VoiceCheck) {
             "/../tests/effect-recipes.json"
         )))
         .unwrap();
-        scene["version"] = json!(10);
+
         ash["recipe"] = data["valid"][1].clone();
         scene["visualCues"]
             .as_array_mut()
@@ -402,15 +404,13 @@ async fn check_weather_voices(check: VoiceCheck) {
     let poll = |current: Value, pending: Value, ack: Value| {
         let input = json!({"pages":1,"dimensions":[1280,720],"ack":ack,"pointerSeq":999,
             "visualSeq":0,"visualLayers":[],
-            "playback":{"audio":true,"video":true,"audioGroups":true,
-                "current":current,"pending":pending}});
+            "playback":{"audio":true,"video":true,"current":current,"pending":pending}});
         let table = &table;
         let tv = &tv;
         async move { read(request(&table.http, &table.origin, "poll", tv, input).await).await }
     };
     poll(Value::Null, Value::Null, Value::Null).await;
-    let editor =
-        json!({"target":1,"sceneVersion":scene["version"],"audioGroups":true,"playbackRevision":1});
+    let editor = json!({"target":1,"playbackRevision":crate::table::PLAYBACK_REVISION});
     let mut show = editor.clone();
     show["action"] = json!("preview");
     show["scene"] = scene;
@@ -436,7 +436,7 @@ async fn check_weather_voices(check: VoiceCheck) {
     let weather = |status: &Value, cue: &Value, action: &str, timed: bool| {
         let mut req = editor.clone();
         let slot = &status["screens"][0];
-        let fields = json!({"playbackRevision":1,"action":action,"holdWeather":!timed && action=="triggerVisual",
+        let fields = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":action,"holdWeather":!timed && action=="triggerVisual",
             "requestId":Uuid::new_v4().to_string(),"cueId":cue["id"],"presentationId":slot["presentationId"],
             "visualTargets":[{"target":1,"revision":ack,"pairingRevision":slot["pairingRevision"],"seq":slot["visualSeq"],"plays":slot["activeVisuals"].as_array().unwrap().iter().map(|a|&a["seq"]).collect::<Vec<_>>()}],
             "acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
@@ -458,8 +458,7 @@ async fn check_weather_voices(check: VoiceCheck) {
         assert_eq!(tracks.len(), 4);
         let mut receipt = json!({"pages":1,"dimensions":[1280,720],"ack":ack,
             "visualSeq":both["visualSeq"],"visualLayers":[],
-            "playback":{"audio":true,"video":true,"audioGroups":true,
-                "current":report(mix,"paused")}});
+            "playback":{"audio":true,"video":true,"current":report(mix,"paused")}});
         let send =
             async |input| read(request(&table.http, &table.origin, "poll", &tv, input).await).await;
         // Rain's fragment was still in flight when the GM stopped and
@@ -524,7 +523,11 @@ async fn check_weather_voices(check: VoiceCheck) {
         let address = json!({"epoch":accepted["epoch"],"target":1,"pairingRevision":accepted["pairingRevision"]});
         let watch = async |current: bool| {
             let mut input = address.clone();
-            input["playbackRevision"] = json!(u32::from(current));
+            input["playbackRevision"] = json!(if current {
+                crate::table::PLAYBACK_REVISION
+            } else {
+                0
+            });
             let reply = screen::watch_screen(
                 host.app.clone(),
                 host.screen.clone(),
@@ -545,8 +548,7 @@ async fn check_weather_voices(check: VoiceCheck) {
         let mut receipt = json!({"pages":1,"dimensions":[1280,720],"ack":ack,"pointerSeq":999,
             "visualSeq":accepted["visualSeq"],
             "visualLayers":[layers[0]["seq"],layers[1]["seq"]],
-            "playback":{"audio":true,"video":true,"audioGroups":true,
-                "current":report(mix,"paused")}});
+            "playback":{"audio":true,"video":true,"current":report(mix,"paused")}});
         let _ = read(request(&table.http, &table.origin, "poll", &tv, receipt.clone()).await).await;
         let mut status = editor.clone();
         status["action"] = json!("status");
@@ -572,7 +574,7 @@ async fn check_weather_voices(check: VoiceCheck) {
         .unwrap();
     let both = poll(report(program, "paused"), Value::Null, ack.clone()).await;
     let observe = || {
-        let input = json!({"playbackRevision":1,"epoch":timed["epoch"],"target":1,"pairingRevision":timed["pairingRevision"]});
+        let input = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"epoch":timed["epoch"],"target":1,"pairingRevision":timed["pairingRevision"]});
         screen::watch_screen(
             host.app.clone(),
             host.screen.clone(),

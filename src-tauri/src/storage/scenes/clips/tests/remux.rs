@@ -84,6 +84,11 @@ fn whole_movie_remux_preserves_seekable_picture_and_only_selected_sound() {
     let id = copied["id"].as_str().unwrap();
     let video = resolve(&c.state, &clip.id, id, true).unwrap();
     assert_eq!(video.mime, r#"video/mp4; codecs="avc1.4D401F""#);
+    let (last, end) = video.sample_bounds_ms;
+    assert_eq!(
+        copied["videoTiming"],
+        json!({"lastSampleMs": last, "mediaEndMs":end})
+    );
     assert_eq!(video.times, [0, 1000, 2000, 3000]);
     let init = video.segment(&c.state, 0).unwrap();
     assert!(!init.windows(4).any(|w| w == b"soun"));

@@ -17,7 +17,7 @@ import type { ListDrop } from "@/components/use-list-drag";
 import { members, placeVisualCue, stepVisualCue } from "./visual-groups";
 import { addCueTrack } from "./audio/groups";
 import type { Take } from "./media-model";
-import type { Scene, Sources } from "./model";
+import { isCurrentLibrary, type Scene, type Sources } from "./model";
 import { icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 import { copyVisualCue, cueProblem, maxVisualCues } from "./visual-cues";
@@ -25,7 +25,7 @@ import { VisualCueSettings } from "./VisualCueSettings";
 import { PlaceFocus, TrialSound, VisualCueTrial } from "./VisualCueTrial";
 import { useVisualTrial } from "./use-visual-trial";
 import { useVisualFeatures } from "./use-visual-features";
-import { editorVisualVersion, visualPreset } from "./visual-presets";
+import { visualPreset } from "./visual-presets";
 
 type Selection = {
   id: string;
@@ -50,8 +50,8 @@ export function useVisualCues(
     initial?: EffectSelection;
     intent?: "edit" | "save" | "create";
   }>();
-  const version = editorVisualVersion(library);
-  const enabled = !broadcasting && version > 0;
+  const available = isCurrentLibrary(library);
+  const enabled = !broadcasting && available;
   const index = enabled ? cues.findIndex(({ id }) => id === selection?.id) : -1;
   const cue = cues[index];
   if (selection && !cue) select(undefined);
@@ -105,7 +105,7 @@ export function useVisualCues(
   function change(
     next: VisualCue,
     merge?: string,
-    audio?: Pick<Scene, "tracks" | "audioGroups" | "audioMode">,
+    audio?: Pick<Scene, "tracks" | "audioGroups">,
   ) {
     if (!cue || cue.id !== next.id) return;
     select({
@@ -294,11 +294,10 @@ export function useVisualCues(
         )}
         <VisualCueSettings
           browse={browse}
-          canSave={!!library.effectLibrary}
+          canSave
           scene={scene}
           builtInSounds={trackEditing ? library.builtInSounds : undefined}
           addSound={addSound}
-          version={version}
           features={details.features}
           sources={sources}
           cue={cue}
@@ -318,7 +317,6 @@ export function useVisualCues(
       destination={{
         scene,
         sources,
-        version,
         current: cue,
         artVersion: editor.artVersion,
         conflict:
@@ -354,6 +352,6 @@ export function useVisualCues(
     close,
     open,
     add,
-    version,
+    available,
   };
 }

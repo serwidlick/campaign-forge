@@ -286,18 +286,200 @@ pub(crate) fn test_playback_clip(state: &AppState) -> (String, String, String) {
     (clip.id, cut.id.clone(), stream.revision)
 }
 
+// Turn a real fixture into an authenticated pre-timing v1 playback copy.
+pub(crate) fn make_legacy_clip(state: &AppState, clip_id: &str, cut_id: &str) {
+    let root = state.root().unwrap();
+    let files = Files::new(&root, clip_id, cut_id, false).unwrap();
+    let raw = fs::read_to_string(&files.record).unwrap();
+    let (head, body) = frontmatter::split(&raw).unwrap();
+    let mut record: Record = yaml::from_str(head).unwrap();
+    let approved = record.approval.is_some();
+    record.spec.version = 1;
+    for (video, stream) in [
+        (false, &mut record.spec.audio),
+        (true, &mut record.spec.video),
+    ] {
+        if let Some(stream) = stream {
+            let path = files.index(video);
+            let mut parts: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            for part in &mut parts {
+                let fields = part.as_object_mut().unwrap();
+                fields.remove("ticks");
+                fields.remove("timing");
+            }
+            let raw = serde_json::to_vec(&parts).unwrap();
+            fs::write(&path, &raw).unwrap();
+            stream.index = encode::describe(&path, digest(&raw)).unwrap();
+        }
+    }
+    let binding = record.binding().unwrap();
+    if approved {
+        record.approval = Some(binding);
+    } else {
+        record.revoked_binding = Some(binding);
+    }
+    fs::write(&files.record, document(&record, body).unwrap()).unwrap();
+}
+
+fn convert_fixture(c: &Campaign) {
+    assert!(upgrade::needs_upgrade(&c.root).unwrap());
+    let changes = upgrade::inspect(&c.root).unwrap();
+    assert_eq!(changes, upgrade::inspect(&c.root).unwrap());
+    for (relative, content) in changes {
+        assert!(relative.is_relative());
+        let path = c.root.join(relative);
+        let time = path.metadata().unwrap().modified().unwrap();
+        fs::write(&path, content).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    assert!(!upgrade::needs_upgrade(&c.root).unwrap());
+    assert!(upgrade::inspect(&c.root).unwrap().is_empty());
+}
+
+#[test]
+fn offline_clip_upgrade_preserves_identity_authority_and_exact_timing() {
+    for approved in [true, false] {
+        let c = Campaign::new();
+        let (id, cut, _) = test_video_clip(&c.state, [42, 84, 126]);
+        let files = Files::new(&c.root, &id, &cut, false).unwrap();
+        let current = c.clip(&id);
+        assert_eq!(
+            json!(&current.cuts[0])["videoTiming"],
+            json!({"lastSampleMs":300,"mediaEndMs":400})
+        );
+        assert_eq!(
+            current.cuts[0].video_codec,
+            Some(AvcProfile::Baseline.codec())
+        );
+        if !approved {
+            c.set_approval(&id, &current.cuts[0], false).unwrap();
+        }
+        make_legacy_clip(&c.state, &id, &cut);
+        let raw = fs::read_to_string(&files.record)
+            .unwrap()
+            .replace("spec:\n", "spec:\n  extra: retain\n");
+        fs::write(&files.record, raw).unwrap();
+        assert!(resolve(&c.state, &id, &cut, true).is_err());
+        convert_fixture(&c);
+        let record = fs::read_to_string(&files.record).unwrap();
+        assert!(record.ends_with("private notes") && record.contains("extra: retain"));
+        let clip = c.clip(&id);
+        assert_eq!(clip.cuts[0].approved, approved);
+        assert_eq!(
+            json!(&clip.cuts[0])["videoTiming"],
+            json!({"lastSampleMs":300,"mediaEndMs":400})
+        );
+        for video in [false, true] {
+            let stream = resolve(&c.state, &id, &cut, video);
+            if approved {
+                let stream = stream.unwrap();
+                assert_eq!(stream.sample_bounds_ms, (300, 400));
+                assert!(stream.segment(&c.state, 1).unwrap().ends_with(b"segment"));
+            } else {
+                assert!(stream.is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn upgrade_probes_the_original_when_audio_track_count_is_absent() {
+    let c = Campaign::new();
+    let (clip, _) = test_cut(&c.state);
+    let path = c.root.join(format!("{RECORDS}/{}.md", clip.id));
+    let text = fs::read_to_string(&path).unwrap();
+    let old = text.replace("  audioTracks: 1\n", "");
+    assert_ne!(old, text);
+    fs::write(&path, old).unwrap();
+    assert!(media::original(&c.root, &clip.id).is_err());
+    convert_fixture(&c);
+    assert_eq!(c.clip(&clip.id).audio_tracks, 1);
+    assert!(resolve(&c.state, &clip.id, &clip.cuts[0].id, false).is_ok());
+}
+
+#[test]
+fn upgrade_reports_orphans_and_invalid_tracks_before_publication() {
+    let c = Campaign::new();
+    let (clip, files) = test_cut(&c.state);
+    let id = &clip.id;
+    make_legacy_clip(&c.state, id, &clip.cuts[0].id);
+    let raw = fs::read_to_string(&files.record).unwrap();
+    // Even a formerly private cut must refer to a real track and range.
+    let (header, body) = frontmatter::split(&raw).unwrap();
+    let mut cut: yaml::Value = yaml::from_str(header).unwrap();
+    cut["approval"] = yaml::Value::Null;
+    cut["spec"]["audioTrack"] = 1.into();
+    fs::write(&files.record, document(&cut, body).unwrap()).unwrap();
+    assert!(
+        upgrade::inspect(&c.root)
+            .unwrap_err()
+            .contains("Mismatched playback")
+    );
+    fs::remove_file(c.root.join(format!("{RECORDS}/{id}.md"))).unwrap();
+    assert!(upgrade::needs_upgrade(&c.root).unwrap_err().contains(id));
+    assert!(upgrade::inspect(&c.root).unwrap_err().contains(id));
+}
+
+#[test]
+fn remux_upgrade_preserves_approved_profile_and_hashed_sidecars() {
+    let c = Campaign::new();
+    let (clip, id, _) = test_video_clip(&c.state, [1, 2, 3]);
+    let files = Files::new(&c.root, &clip, &id, false).unwrap();
+    let raw = fs::read_to_string(&files.record).unwrap();
+    let (header, body) = frontmatter::split(&raw).unwrap();
+    let mut old: Record = yaml::from_str(header).unwrap();
+    old.spec.version = 2;
+    old.spec.remux = Some(prepared::Remux {
+        video_codec: AvcProfile::Baseline.id().to_owned(),
+        audio_rate: Some(48_000),
+    });
+    old.approval = Some(old.binding().unwrap());
+    fs::write(&files.record, document(&old, body).unwrap()).unwrap();
+    assert!(resolve(&c.state, &clip, &id, true).is_err());
+    assert_eq!(upgrade::inspect(&c.root).unwrap().len(), 1);
+    convert_fixture(&c);
+    let cut = &c.clip(&clip).cuts[0];
+    assert!(cut.approved && cut.remuxed_audio && cut.remuxed_video);
+    assert_eq!(cut.video_codec, Some(AvcProfile::Baseline.codec()));
+    assert!(resolve(&c.state, &clip, &id, true).is_ok());
+}
+
+#[test]
+fn offline_conversion_rejects_changed_bytes_and_changed_approvals() {
+    let c = Campaign::new();
+    let (clip, files) = test_cut(&c.state);
+    make_legacy_clip(&c.state, &clip.id, &clip.cuts[0].id);
+    let valid = fs::read_to_string(&files.record).unwrap();
+    fs::write(&files.record, valid.replace("endMs: 400", "endMs: 401")).unwrap();
+    assert!(upgrade::inspect(&c.root).is_err());
+    fs::write(&files.record, valid).unwrap();
+    change_bytes_without_changing_stamp(&files.media(false));
+    assert!(upgrade::inspect(&c.root).is_err());
+}
+
 // Small indexed fragments let the loopback suite exercise routing without
 // depending on a platform decoder. The browser suite uses actual FFmpeg.
 fn test_output(files: &Files, video: bool) -> Output {
-    let init: &[u8] = if video {
-        b"avcC\x01\x42\xc0\x28"
-    } else {
-        b"init"
-    };
+    let scale = if video { 90_000 } else { 48_000 };
+    let mut init = atom(b"trak", &atom(b"mdia", &words(b"mdhd", &[0, 0, 0, scale])));
+    if video {
+        init.extend(atom(b"avcC", &[1, 66, 192, 40]));
+    }
+    let traf = [
+        words(b"tfdt", &[0, 0]),
+        words(b"tfhd", &[8, 1, scale / 10]),
+        words(b"trun", &[0, 4]),
+    ]
+    .concat();
     let data = [
         atom(b"ftyp", b"test"),
-        atom(b"moov", init),
-        atom(b"moof", &atom(b"traf", &atom(b"tfdt", &[0; 8]))),
+        atom(b"moov", &init),
+        atom(b"moof", &atom(b"traf", &traf)),
         atom(b"mdat", b"segment"),
     ]
     .concat();
@@ -318,7 +500,7 @@ pub(crate) fn test_video_clip(state: &AppState, color: [u8; 3]) -> (String, Stri
         modified_ns: 0,
         codec: "H.264 + AAC".into(),
         duration_ms: 400,
-        audio_tracks: Some(1),
+        audio_tracks: 1,
     };
     let id = media::store(&root, "Private.mp4".into(), "mp4", Some(info), |path| {
         write(path, &color, None)
@@ -333,7 +515,7 @@ pub(crate) fn test_video_clip(state: &AppState, color: [u8; 3]) -> (String, Stri
         .unwrap();
     fs::write(files.poster(), &jpeg).unwrap();
     let record = Record::for_screens(Spec {
-        version: 1,
+        version: prepared::CURRENT_VERSION,
         clip_id: id.clone(),
         id: cut.clone(),
         start_ms: 0,
@@ -369,7 +551,7 @@ fn test_cut(state: &AppState) -> (Clip, Files) {
     let id = Uuid::new_v4().to_string();
     let files = Files::new(&root, &item.record.id, &id, true).unwrap();
     let record = Record::for_screens(Spec {
-        version: 1,
+        version: prepared::CURRENT_VERSION,
         clip_id: item.record.id.clone(),
         id,
         start_ms: 0,
@@ -410,32 +592,37 @@ fn words(name: &[u8; 4], values: &[u32]) -> Vec<u8> {
 }
 
 #[test]
-fn preview_uses_the_track_clock_when_the_last_sample_run_is_unavailable() {
+fn index_requires_real_sample_bounds_and_preserves_the_track_clock() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("track.mp4");
     let sidecar = temp.path().join("index.json");
     let header = atom(b"trak", &atom(b"mdia", &words(b"mdhd", &[0, 0, 0, 44_100])));
-    let fragment = |start| {
+    let fragment = |start, duration| {
+        let mut traf = words(b"tfdt", &[0, start]);
+        if duration > 0 {
+            traf.extend(words(b"tfhd", &[8, 1, duration]));
+            traf.extend(words(b"trun", &[0, 1]));
+        }
         [
-            atom(b"moof", &atom(b"traf", &words(b"tfdt", &[0, start]))),
+            atom(b"moof", &atom(b"traf", &traf)),
             atom(b"mdat", b"audio"),
         ]
         .concat()
     };
-    // tfdt starts a fraction of a millisecond after zero. No trun is
-    // available, so the last reference must end at the 100 ms selection.
-    let first = fragment(1);
-    let second = fragment(1025);
+    // The first presentation slot starts a fraction of a millisecond after zero.
+    let first = fragment(1, 1024);
+    let second = fragment(1025, 3385);
     let init = [atom(b"ftyp", b"test"), atom(b"moov", &header)].concat();
+    fs::write(&file, [&init[..], &first, &fragment(1025, 0)].concat()).unwrap();
+    assert!(fragments::Index::build(&file, false, |_| Ok(())).is_err());
     let track = [&init[..], &first, &second].concat();
     let size = track.len() as u64;
     fs::write(&file, &track).unwrap();
     let (_, json) = fragments::Index::build(&file, false, |_| Ok(())).unwrap();
     fs::write(&sidecar, &json).unwrap();
     let index = fragments::Index::load(&sidecar, &digest(&json), size).unwrap();
-    let timing = index.timing(&file, size).unwrap();
-    assert!(timing.is_none());
-    let local = index.preview_index(size, false, 100, timing).unwrap();
+    assert_eq!(index.timing().unwrap().bounds_ms(), (24, 100));
+    let local = index.preview_index(size).unwrap();
     assert_sidx(&local.bytes, 44_100, &[first.len(), second.len()]);
     assert_eq!(local.bytes[20..24], 1u32.to_be_bytes());
     assert_eq!(local.bytes[36..40], 1024u32.to_be_bytes());
@@ -484,9 +671,9 @@ fn index_preserves_fractional_endpoints_and_groups_a_dependent_tail() {
         index.read(&file, size, 2).unwrap(),
         [second.clone(), tail.clone()].concat()
     );
-    let timing = index.timing(&file, size).unwrap().unwrap();
+    let timing = index.timing().unwrap();
     assert_eq!(timing.bounds_ms(), (67, 101));
-    let local = index.preview_index(size, true, 120, Some(timing)).unwrap();
+    let local = index.preview_index(size).unwrap();
     assert_sidx(
         &local.bytes,
         90_000,
@@ -523,15 +710,15 @@ fn local_cut_ranges_include_the_seek_index_without_reenabling_a_private_copy() {
             .unwrap();
         crate::scene_media::response(&c.state, &req).unwrap()
     };
-    // test_cut has a 24-byte init segment and one 44-byte sidx box.
-    let index = request("bytes=24-67").into_body();
-    assert_sidx(&index, 48_000, &[original.len() - 24]);
+    // test_cut has a 60-byte init segment and one 44-byte sidx box.
+    let index = request("bytes=60-103").into_body();
+    assert_sidx(&index, 48_000, &[original.len() - 60]);
     assert!(resolve(&c.state, &clip.id, &cut.id, false).is_err());
-    let local = [&original[..24], &index, &original[24..]].concat();
-    assert_eq!(request("bytes=0-67").body(), &local[..68]);
+    let local = [&original[..60], &index, &original[60..]].concat();
+    assert_eq!(request("bytes=0-103").body(), &local[..104]);
     for (range, expected) in [
-        ("bytes=22-26", &local[22..27]),
-        ("bytes=65-70", &local[65..71]),
+        ("bytes=58-62", &local[58..63]),
+        ("bytes=101-106", &local[101..107]),
         ("bytes=-7", &local[local.len() - 7..]),
         ("bytes=0-", &local[..]),
     ] {
@@ -627,8 +814,11 @@ fn legacy_private_copy_can_be_enabled_and_a_later_trim_edit_prevents_reenabling(
     let raw = fs::read_to_string(&files.record).unwrap();
     let (header, body) = frontmatter::split(&raw).unwrap();
     let mut legacy: yaml::Value = yaml::from_str(header).unwrap();
+    legacy["spec"]["version"] = 1.into();
     legacy["approval"] = yaml::Value::Null;
     fs::write(&files.record, document(&legacy, body).unwrap()).unwrap();
+    assert!(c.clip(&clip.id).cuts.is_empty());
+    convert_fixture(&c);
     let private = &c.clip(&clip.id).cuts[0];
     assert!(!private.approved && !private.previous_approval);
     c.set_approval(&clip.id, private, true).unwrap();
@@ -812,7 +1002,7 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
     for (video, local) in [(true, picture), (false, sound)] {
         let stream = resolve(&c.state, &clip.id, &cut.id, video).unwrap();
         assert_eq!(stream.duration_ms, 1500);
-        let (last, end) = stream.sample_bounds_ms.unwrap();
+        let (last, end) = stream.sample_bounds_ms;
         assert!(last < end);
         if video {
             assert_eq!((last, end), (1467, 1500));
@@ -837,8 +1027,7 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
             .unwrap()
             .media(video);
         assert_eq!(bytes, fs::read(&file).unwrap());
-        // Remove optional timing fields to simulate an old sidecar. A cold
-        // open must recover the same endpoints without regenerating media.
+        // Only offline conversion can recover timing from an old sidecar.
         let files = Files::new(&c.root, &clip.id, &cut.id, false).unwrap();
         let mut legacy: Vec<Value> =
             serde_json::from_slice(&fs::read(files.index(video)).unwrap()).unwrap();
@@ -851,15 +1040,10 @@ fn ffmpeg_cut_omits_private_frames_tracks_tags_and_out_of_range_audio() {
         let body = serde_json::to_vec(&legacy).unwrap();
         let path = c.dir.path().join("legacy.json");
         fs::write(&path, &body).unwrap();
-        let index = fragments::Index::load(&path, &digest(&body), bytes.len() as u64).unwrap();
-        assert_eq!(
-            index
-                .timing(&file, bytes.len() as u64)
-                .unwrap()
-                .unwrap()
-                .bounds_ms(),
-            (last, end)
-        );
+        assert!(fragments::Index::load(&path, &digest(&body), bytes.len() as u64).is_err());
+        let fixed = upgrade::rebuild(&body, &file, video, &digest(&bytes)).unwrap();
+        let index = fragments::Index::parse(&fixed, bytes.len() as u64).unwrap();
+        assert_eq!(index.timing().unwrap().bounds_ms(), (last, end));
         assert!(!bytes.windows(11).any(|w| w == b"PRIVATE_TAG"));
         assert!(
             !bytes

@@ -37,7 +37,7 @@ export type RecordData =
     };
 export type SceneRecord<T extends RecordData = RecordData> = {
   id: string;
-  version: 1;
+  version: 1 | 2;
   revision?: string | null;
   name: string;
   archived?: boolean;
@@ -59,7 +59,12 @@ export function record<T extends RecordData>(
   name: string,
   data: T,
 ): SceneRecord<T> {
-  return { id: "", version: 1, name: name.trim(), data };
+  return {
+    id: "",
+    version: data.kind === "template" ? 2 : 1,
+    name: name.trim(),
+    data,
+  };
 }
 
 export function templateFor(scene: Scene, name: string) {
@@ -89,11 +94,6 @@ export function instantiate(
   return {
     ...newScene("blank", name, order),
     canvas,
-    version: slots.some(
-      (s) => s.style || s.kind === "initiative" || s.kind === "battle",
-    )
-      ? 2
-      : 1,
     items: slots.map(
       ({ kind, rect, fit, transparent, annotations, style }) => ({
         ...newItem(kind, undefined, [...rect]),

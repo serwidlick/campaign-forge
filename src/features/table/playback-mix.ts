@@ -6,9 +6,11 @@ export type PlaybackTrack = Playback["tracks"][number];
 /** What every targeted copy of one playback has in common. */
 export function mixState(mixes: Playback[]) {
   const mix = mixes[0]!;
-  const speakers = mixes.filter((m) => m.hasAudio !== false);
+  const speakers = mixes.filter((m) => m.hasAudio);
   const common = mix.tracks.filter((t) =>
-    mixes.every((m) => m.tracks.some((v) => v.id === t.id)),
+    mixes.every((m) =>
+      m.tracks.some((v) => v.id === t.id && v.groupId === t.groupId),
+    ),
   );
   const video = common.some((t) => t.kind === "video");
   // A silent video still needs transport and trigger controls. A mixer
@@ -18,14 +20,11 @@ export function mixState(mixes: Playback[]) {
       track,
       label: groupedChannelLabel(mix, track),
       copies: speakers.flatMap((m) =>
-        m.tracks.filter((t) => t.id === track.id && t.hasAudio !== false),
+        m.tracks.filter((t) => t.id === track.id && t.hasAudio),
       ),
     }))
     .filter(({ copies }) => copies.length === mixes.length);
-  const grouped = mixes.some((m) => m.audioGroups?.length);
-  const cues = common.filter(
-    (t) => t.manual || (!t.groupId && t.kind === "effect"),
-  );
+  const cues = common.filter((t) => t.manual);
   const interrupted = mixes.some((m) => m.interrupted);
   // Stop audio leaves a film running. Only an explicit Resume audio can
   // restore its soundtrack, even if the GM pauses or restarts the picture.
@@ -39,7 +38,6 @@ export function mixState(mixes: Playback[]) {
     common,
     video,
     channels,
-    grouped,
     cues,
     interrupted,
     stopped,
@@ -52,7 +50,11 @@ export function mixState(mixes: Playback[]) {
 export function cueActive(mixes: Playback[], track: PlaybackTrack) {
   return (
     !!track.groupId &&
-    mixes.some((m) => m.tracks.some((v) => v.id === track.id && v.cueActive))
+    mixes.some((m) =>
+      m.tracks.some(
+        (v) => v.id === track.id && v.groupId === track.groupId && v.cueActive,
+      ),
+    )
   );
 }
 

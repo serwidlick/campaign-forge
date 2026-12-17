@@ -32,7 +32,6 @@ export function createLivePointer(
   feedback?: (value: ToolFeedback) => void,
 ) {
   let link: ToolLink | null = null;
-  let owned = false;
   let seq = 0;
   let pings: NonNullable<ToolFeedback["pings"]> = [];
   let lastAt = 0;
@@ -53,11 +52,8 @@ export function createLivePointer(
     if (inFlight.size >= 2) return false;
     for (const sent of inFlight) {
       if (sent.epoch !== current.epoch) continue;
-      if (owned && sent.proof !== current.proof) continue;
-      if (
-        (sent.target ?? 1) !== (current.target ?? 1) ||
-        sent.revision >= current.revision
-      )
+      if (sent.proof !== current.proof) continue;
+      if (sent.target !== current.target || sent.revision >= current.revision)
         return false;
     }
     return true;
@@ -129,7 +125,7 @@ export function createLivePointer(
       sample: {
         ...link,
         action: "pointer",
-        ...(owned && { sample }),
+        sample,
         point,
         ...(mark && { mark }),
         ...(point && mark?.kind !== "timer" && color && { color }),
@@ -147,16 +143,10 @@ export function createLivePointer(
     queue();
   }
 
-  function bind(
-    current: ToolLink | null,
-    show = true,
-    selectedColor?: string,
-    managed = false,
-  ) {
+  function bind(current: ToolLink | null, show = true, selectedColor?: string) {
     const changed = current?.proof !== link?.proof;
     if (!current || !show || (changed && mark)) move(null);
     link = current;
-    owned = managed;
     enabled = !!link && show;
     const recolor = color !== selectedColor && point && !mark;
     color = selectedColor;

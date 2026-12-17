@@ -128,7 +128,7 @@ export function observeDisplay(
     playback.reset();
     hidePicture();
   }
-  // Stills are only used by the older host fallback or local draft. Decode
+  // Stills are only used by the local draft. Decode
   // bounded PNGs through the same path as streamed public pictures.
   function png(url) {
     const prefix = "data:image/png;base64,";
@@ -191,7 +191,8 @@ export function observeDisplay(
     const timestamp = performance.now();
     // Retain each optimistic ring's original node and expiry when the
     // authoritative sample arrives with a different transport sequence.
-    const local = feedback && pointer?.sampleId !== feedback.sampleId;
+    const echoed = pointer?.pings?.at(-1) ?? pointer;
+    const local = feedback && echoed?.sampleId !== feedback.sampleId;
     marks.receive(
       local ? feedback : pointer,
       timestamp - (local ? 0 : age(host)),

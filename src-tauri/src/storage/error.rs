@@ -4,6 +4,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[cfg(desktop)]
+    #[error("This campaign needs an offline scene upgrade.")]
+    NeedsUpgrade,
     #[error("no campaign is open")]
     NoCampaignOpen,
 

@@ -63,10 +63,7 @@ export function createScreenController(
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const { recoverable, live, readPicture, preserve } = createLiveCopies(
-    session,
-    invalidate,
-  );
+  const { recoverable, live, preserve } = createLiveCopies(session, invalidate);
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
   let presentingTo: number | undefined;
@@ -136,7 +133,7 @@ export function createScreenController(
     const version = {
       epoch: addressed.epoch,
       revision: addressed.revision,
-      ...(addressed.target !== undefined && { target: addressed.target }),
+      target: addressed.target,
     };
     if (action === "preview") previewing = intent.source;
     presentingTo = scope?.target;
@@ -228,7 +225,7 @@ export function createScreenController(
 
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
-    if (target === (seen.target ?? 1)) return run(seen, { action: "blank" });
+    if (target === seen.target) return run(seen, { action: "blank" });
     const revision = commandStatus(seen, target)?.revision;
     if (revision === undefined || state.getState().status?.epoch !== seen.epoch)
       return;
@@ -269,7 +266,6 @@ export function createScreenController(
     connect,
     run,
     live,
-    readPicture,
     hostNow,
     ...editing.controls,
     preserve,

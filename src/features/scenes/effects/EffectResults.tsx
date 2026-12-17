@@ -36,7 +36,6 @@ export function EffectResults({
   stars,
   pick,
   selected,
-  version,
   star,
   exchange,
   disabled,
@@ -47,7 +46,6 @@ export function EffectResults({
   stars: Set<string>;
   pick: (tile: EffectTile) => void;
   selected?: string;
-  version: number;
   star: (id: string) => void;
   exchange: (mode: "import" | "export") => void;
   disabled: boolean;
@@ -210,7 +208,7 @@ export function EffectResults({
         {!results.length && (
           <div className="mx-auto flex h-full max-w-xs flex-col items-center justify-center gap-2 text-center text-sm text-ink-300">
             {!enabled && privateSection
-              ? "Update or reconnect to the campaign host to use the effect library."
+              ? "Reconnect to the campaign and resolve any changes to use the effect library."
               : waiting
                 ? "Loading effects…"
                 : filtered
@@ -239,7 +237,6 @@ export function EffectResults({
           {results.slice(page * pageSize, (page + 1) * pageSize).map((tile) => {
             const id = "id" in tile ? tile.id : undefined;
             const favourite = id && stars.has(id);
-            const available = tile.minimum <= version;
             const label = tile.name + " · " + tile.subtitle;
             return (
               <div className="relative min-w-0" key={tile.key}>
@@ -253,12 +250,7 @@ export function EffectResults({
                   onClick={() => pick(tile)}
                   className="group block h-full w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 text-left transition-colors hover:border-ink-400 focus-visible:outline-2 focus-visible:outline-ember-300 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/10 aria-pressed:ring-1 aria-pressed:ring-ember-400"
                 >
-                  <span
-                    className={
-                      "relative block aspect-[2.1] overflow-hidden bg-ink-850 " +
-                      (available ? "" : "opacity-50")
-                    }
-                  >
+                  <span className="relative block aspect-[2.1] overflow-hidden bg-ink-850">
                     <EffectStill
                       kind={tile.kind}
                       color={tile.color}
@@ -273,7 +265,7 @@ export function EffectResults({
                       {tile.name}
                     </span>
                     <span className="block truncate text-[11px] text-ink-400">
-                      {available ? tile.subtitle : "Needs a newer host"}
+                      {tile.subtitle}
                     </span>
                   </span>
                 </button>

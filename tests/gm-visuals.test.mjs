@@ -202,6 +202,7 @@ test("Play all addresses a confirmed group with one command and one sequence", a
   assert.ok(acceptByMs >= 3300);
   assert.deepEqual(command, {
     action: "triggerVisual",
+    target: 0,
     epoch: "table",
     presentationId: "show-A",
     requestId: "start",
@@ -631,16 +632,16 @@ test("a late response from a previous host cannot reset the current visual clock
   assert.throws(() => clock.deadline("old"), /fresh screen status/);
 });
 
-test("an older host must match both the media show and the silent scene", () => {
+test("a playback or scene ID never substitutes for a missing presentation ID", () => {
   const one = {
     target: 1,
     playback: { id: "one", sceneId: "inn", name: "Inn" },
   };
-  const other = { target: 2, mediaShow: "one", sceneId: "elsewhere" };
-  assert.deepEqual(presentationChoices([one, other])[0].targets, [1]);
+  const other = { target: 2, mediaShow: "one", sceneId: "inn" };
+  assert.deepEqual(presentationChoices([one, other]), []);
   assert.deepEqual(
-    presentationChoices([one, { ...other, sceneId: "inn" }])[0].targets,
-    [1, 2],
+    presentationChoices([{ ...one, presentationId: "show" }, other])[0].targets,
+    [1],
   );
 });
 
@@ -657,6 +658,7 @@ test("a subgroup stays pinned to the approved speakers and never changes the edi
   assert.ok(acceptByMs >= 3300 && acceptByMs < 5300);
   assert.deepEqual(payload, {
     action: "triggerVisual",
+    target: 0,
     epoch: "table",
     presentationId: "show-A",
     requestId: "one",

@@ -5,7 +5,7 @@ fn grouped(ids: &[&str]) -> Displays {
     for screen in &mut d.slots[..2] {
         let item = screen.item.as_mut().unwrap();
         let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
-        scene.version = 12;
+        scene.version = crate::storage::scenes::LATEST_SCENE_VERSION;
         scene.visual_cue_groups = serde_json::from_value(json!([
             {"id":"private-storm","mode":"together","name":"Ambush"},
             {"id":"individual","mode":"individual","name":"Loose cues"}
@@ -45,7 +45,7 @@ fn audience_request(d: &Displays, action: &str, count: usize) -> Command {
         })
         .collect();
     serde_json::from_value(json!({
-        "sceneVersion":12,"audioGroups":true,"playbackRevision":1,
+        "playbackRevision":crate::table::PLAYBACK_REVISION,
         "epoch":"host","action":action,"presentationId":"test","groupId":"private-storm",
         "requestId":Uuid::new_v4().to_string(),"acceptByMs":playback::clock()+3000,
         "visualTargets":targets

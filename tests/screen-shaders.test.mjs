@@ -8,7 +8,14 @@ import {
 const cue = { kind: "waves", color: "#8fc4d6", durationMs: 4000, strength: 60 };
 
 // Just enough of a browser to follow the canvas through its whole life.
-function display({ webgl = true, linked = true, compiled = true } = {}) {
+function display({
+  webgl = true,
+  linked = true,
+  compiled = true,
+  renderer,
+  caveat = false,
+  restricted = false,
+} = {}) {
   const state = {
     linked,
     compiled,
@@ -32,10 +39,18 @@ function display({ webgl = true, linked = true, compiled = true } = {}) {
         if (name === "flash") state.flashes.push(value);
       },
       drawArrays: (_mode, _first, count) => state.counts.push(count),
+      getParameter: (key) => {
+        if (restricted) throw new Error("Restricted renderer information");
+        return key === "renderer" ? renderer : null;
+      },
       getExtension: (name) =>
         name === "WEBGL_lose_context"
           ? { loseContext: () => ++state.released }
-          : { COMPLETION_STATUS_KHR: "compiled" },
+          : name === "WEBGL_debug_renderer_info"
+            ? renderer
+              ? { UNMASKED_RENDERER_WEBGL: "renderer" }
+              : null
+            : { COMPLETION_STATUS_KHR: "compiled" },
     },
     { get: (target, name) => target[name] ?? (() => ({})) },
   );
@@ -64,7 +79,8 @@ function display({ webgl = true, linked = true, compiled = true } = {}) {
       addEventListener: (type, fn) => listeners.set(type, fn),
       removeEventListener: (type) => listeners.delete(type),
       emit: (type) => listeners.get(type)?.(),
-      getContext: () => (webgl ? gl : null),
+      getContext: (_, options) =>
+        webgl && !(caveat && options.failIfMajorPerformanceCaveat) ? gl : null,
     };
     if (tag === "canvas") canvases.push(node);
     return node;
@@ -157,17 +173,77 @@ test("a TV prepares the slow shaders once, after its first picture and out of si
   assert.ok(prepared > 0);
   tv.frame(1000);
   cues.receive(undefined, 2, true);
+  // The Cues workspace can remount its trial surface between plays.
+  const next = createVisualCues(window, tv.container, () => true);
+  next.receive(undefined, 3, true);
   assert.equal(tv.canvases.length, prepared);
   assert.equal(tv.released, prepared);
   assert.equal(tv.frames.size, 0);
   assert.equal(tv.container.children.length, 0);
 });
 
-test("displays without working WebGL use the simpler waves", () => {
+test("limited WebGL retains every weather pass, with fewer pixels and a bounded draw rate", () => {
+  for (const [kind, passes] of Object.entries({
+    waves: 4,
+    rain: 3,
+    thunder: 1,
+    mist: 1,
+  })) {
+    for (const options of [
+      { renderer: "ANGLE (Vulkan, SwiftShader Device (Subzero))" },
+      { caveat: true },
+    ]) {
+      const tv = display(options);
+      for (const reduced of [true, false]) {
+        const stop = renderVisualCue(tv.container, { ...cue, kind }, reduced);
+        tv.frame(1000);
+        const canvas = tv.canvases.at(-1);
+        assert.equal(canvas.dataset.weatherRenderer, "webgl-limited");
+        assert.ok(canvas.width * canvas.height < 410_000);
+        assert.ok(canvas.height > 200);
+        assert.equal(tv.counts.length, passes, kind);
+        tv.frame(1017);
+        assert.equal(tv.counts.length, passes);
+        tv.frame(1034);
+        assert.equal(tv.counts.length, passes * (reduced ? 1 : 2));
+        assert.equal(tv.frames.size, reduced ? 0 : 1);
+        if (reduced) assert.ok(tv.flashes.every((n) => n === 0));
+        else assert.equal(tv.times.at(-1), 0.034);
+        stop();
+        assert.equal(tv.frames.size, 0);
+        tv.counts.length = 0;
+      }
+      assert.equal(tv.released, 2);
+    }
+  }
+});
+
+test("missing or restricted renderer details preserve full resolution on a working display", () => {
+  for (const options of [
+    {},
+    { renderer: "GPU", restricted: true },
+    { renderer: "ANGLE (Vulkan, GPU)" },
+  ]) {
+    const tv = display(options);
+    const stop = renderVisualCue(tv.container, cue, false);
+    tv.frame(1000);
+    tv.frame(1017);
+    assert.equal(tv.canvases[0].dataset.weatherRenderer, "webgl");
+    assert.equal(tv.canvases[0].width, 1280);
+    assert.equal(tv.counts.length, 8);
+    stop();
+  }
+});
+
+test("displays without working WebGL animate the water, spray and droplets", () => {
   const none = display({ webgl: false });
   renderVisualCue(none.container, cue, false);
   assert.ok(isCss(none.surface()));
   assert.ok(none.surface().children.every((sheet) => sheet.animated));
+  for (const sheet of none.surface().children) {
+    assert.ok(sheet.children.length > 3);
+    assert.ok(sheet.children.every((path) => path.animated));
+  }
 
   const broken = display({ linked: false });
   renderVisualCue(broken.container, cue, false);
@@ -185,14 +261,42 @@ test("a lost context keeps the current strength and the motion preference", () =
     tv.canvases[0].emit("webglcontextlost");
     const surface = tv.surface();
     assert.ok(isCss(surface));
-    const top = () => Math.round(parseFloat(surface.style.inset));
-    assert.equal(top(), 0);
+    assert.equal(surface.style.inset, "-30% 0 -10%");
+    assert.ok(surface.children.every((sheet) => sheet.style.width === "140%"));
     assert.ok(surface.children.every((c) => !!c.animated === !reduced));
     assert.equal(tv.frames.size, 0);
     stop.setStrength(50);
-    assert.equal(top(), 25);
+    assert.equal(surface.style.inset, "0% 0 0%");
+    assert.ok(surface.children.every((sheet) => sheet.style.width === "100%"));
     stop();
     assert.equal(tv.container.children.length, 0);
+  }
+});
+
+test("losing WebGL mid-strike keeps the elapsed time and flash preference", () => {
+  for (const flash of [true, false]) {
+    const tv = display();
+    let now = 1000;
+    tv.document.defaultView.performance = { now: () => now };
+    const stop = renderVisualCue(
+      tv.container,
+      { ...cue, kind: "thunder", flash },
+      false,
+      {
+        elapsed: () => 650,
+        drawn() {},
+      },
+    );
+    tv.frame(now);
+    const [layer] = tv.container.children;
+    const clock = { cancel() {} };
+    layer.getAnimations = ({ subtree }) => (subtree ? [clock] : []);
+    now += 1200;
+    tv.canvases[0].emit("webglcontextlost");
+    assert.equal(clock.currentTime, 1850);
+    assert.equal(layer.children.length, flash ? 2 : 1);
+    assert.equal(tv.surface().children.length, 2, "Alternating bolts");
+    stop();
   }
 });
 

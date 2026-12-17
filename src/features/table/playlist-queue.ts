@@ -1,7 +1,11 @@
 import type { Playback, PlaybackControl, PlaybackGroup } from "@/lib/types";
-import { playlistPosition } from "./screen-playback";
 
 type Track = Playback["tracks"][number];
+
+function playlistPosition(group: PlaybackGroup) {
+  const { positionMs, playlistDurationMs: duration, repeat } = group;
+  return repeat && duration ? positionMs % duration : positionMs;
+}
 
 /**
  * The shared queue of a playlist across every targeted copy. Undefined when
@@ -10,21 +14,22 @@ type Track = Playback["tracks"][number];
 export function playlistQueue(
   mixes: Playback[],
   send: (control: PlaybackControl) => void,
-  group?: PlaybackGroup,
+  group: PlaybackGroup,
 ) {
-  const mix = mixes[0]!;
+  if (group.mode !== "playlist") return;
+  const copies = mixes.map((m) =>
+    m.audioGroups?.find((g) => g.id === group.id && g.mode === "playlist"),
+  );
+  if (copies.some((copy) => !copy)) return;
   const queues = mixes.map((m) =>
     m.tracks
-      .filter((t) => t.playlistStartMs != null && t.groupId === group?.id)
+      .filter((t) => t.playlistStartMs != null && t.groupId === group.id)
       .sort((a, b) => a.playlistStartMs! - b.playlistStartMs!),
   );
   if (!queues.some((queue) => queue.length)) return;
   const queue = queues[0]!;
   const current = queues.map((entries, i) => {
-    const position = playlistPosition(
-      mixes[i]!,
-      group && mixes[i]!.audioGroups?.find((g) => g.id === group.id),
-    );
+    const position = playlistPosition(copies[i]!);
     return entries.find(
       (track) =>
         position >= track.playlistStartMs! &&
@@ -44,10 +49,8 @@ export function playlistQueue(
     )
   )
     return { mixed: true as const };
-  const film =
-    !group && mixes.some((m) => m.tracks.some((t) => t.kind === "video"));
-  const position = playlistPosition(mix, group);
-  const repeat = group ? group.repeat : mix.repeatPlaylist;
+  const position = playlistPosition(copies[0]!);
+  const repeat = copies[0]!.repeat;
   const previous =
     queue
       .filter((t) => t.playlistStartMs! < position && t.id !== current[0])
@@ -59,17 +62,12 @@ export function playlistQueue(
   function jump(track?: Track) {
     const value = track?.playlistStartMs;
     if (value == null) return;
-    send(
-      group
-        ? { op: "groupSeek", trackId: group.id, value }
-        : { op: "seek", value },
-    );
+    send({ op: "groupSeek", trackId: group.id, value });
   }
   return {
     mixed: false as const,
     queue,
     current: current[0],
-    film,
     repeat,
     previous,
     next,

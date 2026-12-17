@@ -1,9 +1,7 @@
 import catalogue from "../../../src-tauri/visual-presets.json";
-import { playbackRevision } from "../../../src-tauri/web/playback-revision.js";
 import type { VisualCue } from "@/lib/types";
 import { defaultToolColor } from "@/features/table/live-pointer";
 import { newLayer, recipeFor } from "./effects/recipes";
-import type { Library } from "./model";
 
 type Families = typeof catalogue.families;
 export type VisualFamily = keyof Families;
@@ -13,8 +11,6 @@ export type VisualKind = {
 
 export const visualSettings = catalogue.settings;
 export const defaultWeatherStrength = visualSettings.strength.default;
-export const weatherSettingsVersion = visualSettings.weatherSettingsVersion;
-export const latestVisualVersion = 8 + visualSettings.recipe.levels;
 
 // Each factory owns its mutable values. The catalogue supplies the default
 // strength until the GM chooses an explicit value.
@@ -34,13 +30,12 @@ export const visualPresets = (
 ).flatMap((family) => {
   const entries: Record<
     string,
-    { label: string; version: number; flash?: boolean; color?: string }
+    { label: string; flash?: boolean; color?: string }
   > = catalogue.families[family];
   return Object.entries(entries).map(([kind, entry]) => ({
     kind: kind as VisualKind,
     family,
     label: entry.label,
-    version: entry.version,
     flash: entry.flash === true,
     color: entry.color ?? defaultToolColor,
     usesSource: family === "card" || family === "highlight",
@@ -78,23 +73,6 @@ function equalSetting(a: unknown, b: unknown): boolean {
   for (const key of keys)
     if (!equalSetting(Reflect.get(a, key), Reflect.get(b, key))) return false;
   return true;
-}
-
-export function visualCueVersion({ kind, strength, flash, recipe }: VisualCue) {
-  if (kind === "atmosphere" && recipe) return 8 + recipe.version;
-  // Unknown cues must stay unavailable without introducing a non-finite
-  // scene version that would serialize as null.
-  const version = visualPreset(kind)?.version ?? latestVisualVersion + 1;
-  return strength === undefined && flash === undefined
-    ? version
-    : Math.max(weatherSettingsVersion, version);
-}
-
-export function editorVisualVersion(library: Library) {
-  return library.playbackRevision === playbackRevision &&
-    (library.sceneVersion ?? 0) >= 12
-    ? latestVisualVersion
-    : 0;
 }
 
 // Start with the shared settings only. A preset switch must never carry

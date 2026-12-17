@@ -6,7 +6,6 @@ import { choice, field } from "./scene-style";
 import type { VisualFeature } from "./use-visual-features";
 import {
   defaultWeatherStrength,
-  weatherSettingsVersion,
   visualPreset,
   visualSettings,
   type VisualFamily,
@@ -16,7 +15,6 @@ import { CardSource, HighlightSource } from "./VisualCueSource";
 export type VisualFieldProps = {
   scene: Scene;
   sources: Sources;
-  version: number;
   features?: VisualFeature[];
   cue: VisualCue;
   change: (cue: VisualCue, merge?: string) => void;
@@ -67,8 +65,7 @@ const strengths = [
   ["Heavy", visualSettings.strength.max],
 ] as const;
 
-function WeatherFields({ cue, change, finish, version }: VisualFieldProps) {
-  if (version < weatherSettingsVersion) return null;
+function WeatherFields({ cue, change, finish }: VisualFieldProps) {
   const strength = cue.strength ?? defaultWeatherStrength;
   return (
     <div className="space-y-1.5">

@@ -182,7 +182,7 @@ pub(super) struct Summary {
 
 impl State {
     fn supports(&self, cue: &VisualCue) -> bool {
-        self.supported && cue.version().is_some()
+        self.supported && cue.family().is_some()
     }
 
     fn manual_active(&self, id: &str) -> bool {

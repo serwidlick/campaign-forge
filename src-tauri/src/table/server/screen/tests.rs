@@ -55,7 +55,7 @@ fn observing_output_never_extends_a_receiver_lease() {
         hub.snapshot(&state, None, &input, Duration::ZERO).unwrap()
     };
     let input = json!({"epoch":hub.epoch,"target":1,"pairingRevision":status["pairingRevision"]});
-    let mut message = json!({"action":"preview","epoch":hub.epoch,"revision":status["revision"],"message":"Three bells."});
+    let mut message = json!({"action":"preview","target":1,"epoch":hub.epoch,"revision":status["revision"],"message":"Three bells."});
     let send = |message| {
         let cmd = serde_json::from_value(message).unwrap();
         hub.command(&state, None, cmd, Instant::now()).unwrap()
@@ -564,7 +564,7 @@ pub(super) fn picture_fixture() -> Presentation {
             thumbnail: String::new(),
             video_poster: None,
             scene: serde_json::from_value(json!({
-                "version":1,"order":0,"name":"GM only","canvas":[16,9],"items":[]
+                "version":crate::storage::scenes::LATEST_SCENE_VERSION,"order":0,"name":"GM only","canvas":[16,9],"items":[]
             }))
             .unwrap(),
             saved: true.into(),
@@ -769,7 +769,7 @@ fn a_late_show_cannot_commit_after_its_deadline_or_a_recovery_read() {
         .unwrap();
     let send = |action: &str, rev: u64, proof: Option<&str>, received| {
         let cmd = serde_json::from_value(json!({
-            "action": action, "epoch": hub.epoch, "revision": rev,
+            "action": action, "target":1, "epoch": hub.epoch, "revision": rev,
             "message": "A clue", "proof": proof
         }))
         .unwrap();
@@ -833,10 +833,12 @@ fn changing_campaign_retires_the_previous_session() {
         hub.command(
             &state,
             None,
-            serde_json::from_value(json!({"action":"status"})).unwrap(),
+            serde_json::from_value(json!({"action":"status","target":1})).unwrap(),
             Instant::now(),
         )
     };
+    let missing = serde_json::from_value(json!({"action":"status"})).unwrap();
+    assert!(hub.command(&state, None, missing, Instant::now()).is_err());
     assert!(status().is_ok());
     state
         .create_campaign(b.path().to_str().unwrap().into(), "B".into(), None)
@@ -951,7 +953,8 @@ fn pings_expire_individually_and_a_burst_keeps_only_the_latest_twelve() {
         later["pings"],
         json!([{"seq":2,"point":[0.2,0.5],"remainingMs":500}])
     );
-    assert_eq!(later["remainingMs"], 500);
+    assert!(later.get("remainingMs").is_none());
+    assert!(later.get("point").is_none());
     for _ in 0..14 {
         ping(&mut tv, 2000, None);
     }

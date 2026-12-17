@@ -694,14 +694,12 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
           ) : (
             <CueShelf
               enabled={
-                !!library.effectLibrary &&
                 !visual.gallery &&
                 !editor.conflict &&
                 !editor.offline &&
                 !blocked
               }
               scene={scene}
-              version={visual.version}
               groupId={destination?.id}
               target={target}
               browse={(groupId, create) => {

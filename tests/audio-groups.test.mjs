@@ -14,7 +14,6 @@ const {
   lowersDuringCues,
 } = await loadModule("/src/features/scenes/model.ts");
 const {
-  enableAudioGroups,
   addToGroup,
   addCueTrack,
   moveToGroup,
@@ -23,15 +22,18 @@ const {
   newAudioGroup,
   newAudioTrack,
   lastAudioGroup,
-  pendingAudioGroups,
-  withPendingGroups,
-  hasManualLoops,
 } = await loadModule("/src/features/scenes/audio/groups.ts");
 const { trackStart, auditionMix } = await loadModule(
   "/src/features/scenes/audio/audition-plan.ts",
 );
 const { placeAudioTrack, stepAudioTrack } = await loadModule(
   "/src/features/scenes/audio/track-order.ts",
+);
+const { mixState, cueActive, sharedGroups } = await loadModule(
+  "/src/features/table/playback-mix.ts",
+);
+const { playlistQueue } = await loadModule(
+  "/src/features/table/playlist-queue.ts",
 );
 
 const scene = newScene("blank", "Inn", 0);
@@ -41,7 +43,7 @@ const effect = { id: "door", kind: "effect", manual: true, loop: false };
 const line = { id: "speech", kind: "dialogue", manual: true, loop: false };
 
 test("placing tracks before, after or at the end uses stable IDs and one undo", () => {
-  const grouped = { ...scene, version: 4, ...enableAudioGroups(scene) };
+  const grouped = scene;
   const [music, weather] = grouped.audioGroups;
   const a = { ...song, groupId: music.id };
   const b = { ...a, id: "b" };
@@ -66,7 +68,7 @@ test("placing tracks before, after or at the end uses stable IDs and one undo", 
 });
 
 test("moving groups changes only the membership and target order, including empty groups", () => {
-  const grouped = { ...scene, version: 4, ...enableAudioGroups(scene) };
+  const grouped = scene;
   const [music, weather, cues] = grouped.audioGroups;
   const a = { ...song, groupId: music.id };
   const b = { ...a, id: "b" };
@@ -112,41 +114,40 @@ test("moving groups changes only the membership and target order, including empt
   assert.equal(rain.groupId, weather.id);
 });
 
-test("legacy audio drags include manual cues and leave every video in its original slot", () => {
+test("within-group drags include cues and leave both videos in their original slots", () => {
   const second = { ...video, id: "second" };
-  for (const audioMode of ["together", "playlist"]) {
-    const mix = {
-      ...scene,
-      version: 3,
-      audioMode,
-      tracks: [song, video, line, effect, second],
-    };
+  for (const { id: groupId } of scene.audioGroups) {
+    const [a, b, c] = [song, line, effect].map((t) => ({ ...t, groupId }));
+    const mix = { ...scene, tracks: [a, video, b, c, second] };
     assert.deepEqual(
-      placeAudioTrack(mix, effect.id, { anchorId: song.id }).tracks,
-      [effect, video, song, line, second],
+      placeAudioTrack(mix, c.id, { groupId, anchorId: a.id }).tracks,
+      [c, video, a, b, second],
     );
-    assert.deepEqual(placeAudioTrack(mix, line.id, {}).tracks, [
-      song,
+    assert.deepEqual(placeAudioTrack(mix, b.id, { groupId }).tracks, [
+      a,
       video,
-      effect,
-      line,
+      c,
+      b,
       second,
     ]);
-    assert.deepEqual(placeAudioTrack(mix, song.id, { anchorId: video.id }), {});
-    assert.deepEqual(placeAudioTrack(mix, song.id, { groupId: "missing" }), {});
+    assert.deepEqual(
+      placeAudioTrack(mix, a.id, { groupId, anchorId: video.id }),
+      {},
+    );
+    assert.deepEqual(placeAudioTrack(mix, a.id, {}), {});
     assert.deepEqual(stepAudioTrack(mix, video.id, 1), {});
-    assert.deepEqual(stepAudioTrack(mix, song.id, 1).tracks, [
-      line,
+    assert.deepEqual(stepAudioTrack(mix, a.id, 1).tracks, [
+      b,
       video,
-      song,
-      effect,
+      a,
+      c,
       second,
     ]);
   }
 });
 
 test("stale, self and unchanged drops do not produce undo entries", () => {
-  const grouped = { ...scene, version: 4, ...enableAudioGroups(scene) };
+  const grouped = scene;
   const [music, , cues] = grouped.audioGroups;
   const a = { ...song, groupId: music.id };
   const b = { ...a, id: "b" };
@@ -169,35 +170,37 @@ test("stale, self and unchanged drops do not produce undo entries", () => {
   assert.deepEqual(moveToGroup(mix, a.id, groupId), {});
 });
 
-test("grouping existing queues preserves order and recording defaults, with a single undo", () => {
-  for (const audioMode of ["together", "playlist", "repeatPlaylist"]) {
-    const previous = {
-      ...scene,
-      version: 3,
-      tracks: [song, video, line, effect],
-      audioMode,
-    };
-    const draft = edit(openDraft(previous), enableAudioGroups(previous));
-    const current = draft.scene;
-    const [auto, cues] = current.audioGroups;
-    assert.equal(current.version, 4);
-    assert.equal(current.audioMode, undefined);
-    assert.equal(auto.mode, audioMode === "together" ? "together" : "playlist");
-    assert.equal(auto.repeat, audioMode === "repeatPlaylist");
-    assert.equal(cues.mode, "cues");
-    assert.deepEqual(current.tracks, [
-      { ...song, groupId: auto.id },
-      video,
-      { ...line, groupId: cues.id },
-      { ...effect, groupId: cues.id },
-    ]);
-    assert.equal(undo(draft).scene, previous);
-    assert.equal(edit(draft, { notes: "change" }).scene.version, 4);
-  }
+test("starter groups are saved with unique stable IDs before the first recording", () => {
+  const { audioGroups } = scene;
+  assert.deepEqual(
+    audioGroups.map((g) => [g.name, g.mode]),
+    [
+      ["Music", "playlist"],
+      ["Ambience", "together"],
+      ["Cues", "cues"],
+    ],
+  );
+  assert.equal(audioGroups[0].repeat, true);
+  const other = newScene();
+  assert.equal(
+    new Set([...audioGroups, ...other.audioGroups].map((g) => g.id)).size,
+    6,
+  );
+  const first = edit(
+    openDraft(scene),
+    addToGroup(scene, song, audioGroups[0].id),
+  );
+  assert.equal(first.scene.version, 13);
+  assert.equal(first.scene.audioGroups, audioGroups);
+  assert.deepEqual(first.scene.tracks, [
+    { ...song, groupId: audioGroups[0].id },
+  ]);
+  assert.equal(undo(first).scene, scene);
+  assert.equal(edit(first, { notes: "change" }).scene.audioGroups, audioGroups);
 });
 
 test("independent ordering, movement and copies do not disturb movie stacking", () => {
-  const original = { ...scene, version: 4, ...enableAudioGroups(scene) };
+  const original = scene;
   const [music, weather, voices] = original.audioGroups;
   let mix = { ...original, tracks: [video] };
   for (const [track, group] of [
@@ -248,7 +251,7 @@ test("independent ordering, movement and copies do not disturb movie stacking", 
 });
 
 test("changes to a group's schedule, level or membership invalidate audio review only", () => {
-  const grouped = { ...scene, ...enableAudioGroups(scene) };
+  const grouped = scene;
   const [first, second] = grouped.audioGroups;
   const saved = { ...grouped, ...addToGroup(grouped, song, first.id) };
   const library = { scenes: [], media: [] };
@@ -280,7 +283,7 @@ test("changes to a group's schedule, level or membership invalidate audio review
 });
 
 test("a new recording takes its saved kind from its group, which only sets defaults", () => {
-  const grouped = { ...scene, version: 4, ...enableAudioGroups(scene) };
+  const grouped = scene;
   const [music, weather, cues] = grouped.audioGroups;
   const take = { clip: { id: "clip", name: "Rain" }, cut: { id: "cut" } };
   const added = [music, weather, cues, undefined].map((group) =>
@@ -294,8 +297,13 @@ test("a new recording takes its saved kind from its group, which only sets defau
     added.map((t) => t.loop),
     [true, true, false, true],
   );
-  assert.ok(added.every((t) => !t.manual && !("lowerDuringCues" in t)));
-  // Absent, the setting follows the old rule: only music is lowered.
+  assert.ok(
+    added.every((t) => !t.manual && typeof t.lowerDuringCues === "boolean"),
+  );
+  assert.deepEqual(
+    added.map((t) => t.lowerDuringCues),
+    [true, false, false, true],
+  );
   assert.deepEqual(added.map(lowersDuringCues), [true, false, false, true]);
   assert.equal(
     lowersDuringCues({ ...added[0], lowerDuringCues: false }),
@@ -304,20 +312,18 @@ test("a new recording takes its saved kind from its group, which only sets defau
   assert.equal(lowersDuringCues({ ...added[1], lowerDuringCues: true }), true);
   // A click adds to the bottom group, where a new group appears.
   assert.equal(lastAudioGroup(grouped), cues);
-  assert.equal(lastAudioGroup(scene), undefined);
+  assert.equal(lastAudioGroup({ ...scene, audioGroups: [] }), undefined);
   const extra = newAudioGroup("together", "Group 4");
   const more = { ...grouped, audioGroups: [...grouped.audioGroups, extra] };
   assert.equal(lastAudioGroup(more), extra);
 });
 
-test("Track settings alone decide how any recording starts and pauses", () => {
-  const plain = { ...scene, tracks: [] };
-  assert.equal(trackStart(plain, { ...song, manual: true }), "manual");
-  assert.equal(trackStart(plain, { ...line, manual: false }), "show");
-  // An effect saved before Track start existed stays on the soundboard.
-  assert.equal(trackStart(plain, { ...effect, manual: false }), "manual");
-  const grouped = { ...scene, version: 4, ...enableAudioGroups(scene) };
-  const weather = grouped.audioGroups[1];
+test("groups control audio starts, video keeps its own manual switch", () => {
+  const grouped = scene;
+  const [, weather, cues] = grouped.audioGroups;
+  assert.equal(trackStart(grouped, { ...video, manual: true }), "manual");
+  assert.equal(trackStart(grouped, { ...song, groupId: cues.id }), "manual");
+  assert.equal(trackStart(grouped, { ...line, groupId: weather.id }), "show");
   const spaced = {
     ...song,
     groupId: weather.id,
@@ -326,12 +332,30 @@ test("Track settings alone decide how any recording starts and pauses", () => {
   };
   const mix = auditionMix({ ...grouped, tracks: [spaced] });
   assert.deepEqual(mix.tracks[0].loopGapMs, [2000, 4000]);
+  const cue = { ...spaced, groupId: cues.id, repeatUntilStopped: true };
+  const [heard] = auditionMix({ ...grouped, tracks: [cue] }, cue.id).tracks;
+  assert.equal(heard.loop, true);
+  assert.equal(heard.loopGapMs, undefined);
+  assert.deepEqual(cue.loopGapMs, [2000, 4000]);
+
+  const film = {
+    ...video,
+    video: { ...video.video, audio: true },
+    level: 1,
+    manual: false,
+  };
+  const manual = { ...film, manual: true };
+  assert.equal(auditionMix({ ...grouped, tracks: [manual] }).tracks.length, 0);
+  assert.equal(
+    auditionMix({ ...grouped, tracks: [film] }).tracks[0].id,
+    film.id,
+  );
 });
 
 test("built-in recordings follow the chosen group without creating an ambience loop", () => {
   const music = newAudioGroup("playlist");
   const cues = newAudioGroup("cues");
-  const original = { ...scene, version: 4, audioGroups: [music, cues] };
+  const original = { ...scene, audioGroups: [music, cues] };
   const take = {
     clip: { id: "thunder", name: "Thunder" },
     cut: { id: "storm" },
@@ -395,130 +419,165 @@ test("a direct cue sound uses the starter groups, reuses a cue group or adds onl
   );
 });
 
-test("linking a sound to a visual preserves legacy manual loops and playlist settings", () => {
-  const legacy = {
+test("linking a sound preserves the playlist and the independent manual repeat", () => {
+  const [music, , cues] = scene.audioGroups;
+  const original = {
     ...scene,
-    audioMode: "repeatPlaylist",
-    tracks: [song, { ...effect, loop: true }],
+    tracks: [
+      { ...song, groupId: music.id },
+      { ...effect, groupId: cues.id, repeatUntilStopped: true },
+    ],
   };
   const take = { clip: { id: "rain", name: "Rain" }, cut: { id: "shower" } };
-  const { id, patch } = addCueTrack(legacy, take);
-  const mix = { ...legacy, ...patch };
-  assert.equal(mix.audioGroups, undefined);
-  assert.equal(mix.audioMode, legacy.audioMode);
-  assert.deepEqual(mix.tracks.slice(0, 2), legacy.tracks);
+  const { id, patch } = addCueTrack(original, take);
+  const mix = { ...original, ...patch };
+  assert.equal(mix.audioGroups, original.audioGroups);
+  assert.deepEqual(mix.tracks.slice(0, 2), original.tracks);
   assert.ok(auditionMix(mix, effect.id).tracks[0].loop);
   assert.equal(trackStart(mix, mix.tracks[2]), "manual");
   assert.equal(auditionMix(mix, id).tracks[0].loop, false);
 });
 
-test("an ungrouped scene is shown grouped with stable IDs until the mix changes", () => {
-  const view = pendingAudioGroups();
-  const empty = view(scene);
-  assert.deepEqual(
-    empty.audioGroups.map((g) => [g.name, g.mode]),
-    [
-      ["Music", "playlist"],
-      ["Ambience", "together"],
-      ["Cues", "cues"],
-    ],
-  );
-  // Renders and non-audio edits reuse the same groups.
-  assert.equal(view(scene), empty);
-  assert.equal(view({ ...scene, name: "Renamed", notes: "Secret" }), empty);
-  assert.equal(view({ ...scene, version: 4, ...empty }), undefined);
-
-  const legacy = {
-    ...scene,
-    version: 3,
-    audioMode: "playlist",
-    tracks: [song, video, line],
+test("manual repeat and Together loops are independent through moves, undo and copies", () => {
+  const [music, weather, cues] = scene.audioGroups;
+  const once = { ...song, groupId: cues.id, loop: true };
+  const original = { ...scene, tracks: [once] };
+  const repeating = {
+    ...once,
+    loop: false,
+    repeatUntilStopped: true,
+    loopStartMs: 80,
+    loopEndMs: 320,
   };
-  const grouping = view(legacy);
-  const [queue, cues] = grouping.audioGroups;
-  assert.deepEqual(
-    grouping.audioGroups.map((g) => [g.name, g.mode, g.repeat]),
-    [
-      ["Playlist", "playlist", false],
-      ["Cues", "cues", false],
-    ],
-  );
-  assert.deepEqual(
-    grouping.tracks.map((t) => t.groupId),
-    [queue.id, undefined, cues.id],
-  );
-  assert.equal(grouping.tracks[1], video);
-  assert.equal(view({ ...legacy, crossfadeMs: 500 }), grouping);
-  // A mix that changed underneath is grouped again.
-  const changed = view({ ...legacy, tracks: [song] });
-  assert.notEqual(changed, grouping);
-  assert.deepEqual(
-    changed.audioGroups.map((g) => g.name),
-    ["Playlist"],
-  );
+  const draft = edit(openDraft(original), { tracks: [repeating] });
+  const mix = draft.scene;
   assert.equal(
-    view({ ...legacy, audioMode: "repeatPlaylist" }).audioGroups[0].repeat,
-    true,
-  );
-});
-
-test("the first audio edit saves the pending groups in the same undo step", () => {
-  const legacy = { ...scene, version: 3, tracks: [song, line] };
-  const grouping = pendingAudioGroups()(legacy);
-  const shown = { ...legacy, ...grouping };
-  const level = {
-    tracks: shown.tracks.map((t) =>
-      t.id === song.id ? { ...t, level: 0.5 } : t,
-    ),
-  };
-  const changed = edit(openDraft(legacy), withPendingGroups(grouping, level));
-  assert.equal(changed.scene.version, 4);
-  assert.equal(changed.scene.audioGroups, grouping.audioGroups);
-  assert.equal(changed.scene.audioMode, undefined);
-  assert.deepEqual(changed.scene.tracks, [
-    { ...song, level: 0.5, groupId: grouping.audioGroups[0].id },
-    { ...line, groupId: grouping.audioGroups[1].id },
-  ]);
-  assert.equal(changed.past.length, 1);
-  assert.equal(undo(changed).scene, legacy);
-
-  // A change to the groups themselves replaces the pending list.
-  const extra = newAudioGroup("together", "Group 3");
-  const added = withPendingGroups(grouping, {
-    audioGroups: [...grouping.audioGroups, extra],
-  });
-  assert.deepEqual(added.audioGroups, [...grouping.audioGroups, extra]);
-  assert.equal(added.tracks, grouping.tracks);
-
-  // A clicked recording joins the bottom group of an empty scene.
-  const empty = pendingAudioGroups()(scene);
-  const first = { ...song, id: "first" };
-  const target = lastAudioGroup({ ...scene, ...empty });
-  const add = addToGroup({ ...scene, ...empty }, first, target.id);
-  const fresh = edit(openDraft(scene), withPendingGroups(empty, add));
-  assert.equal(fresh.scene.version, 4);
-  assert.equal(fresh.scene.audioGroups.length, 3);
-  assert.deepEqual(fresh.scene.tracks, [{ ...first, groupId: target.id }]);
-  assert.equal(undo(fresh).scene, scene);
-
-  // An edit that changes nothing leaves the grouping pending.
-  assert.deepEqual(withPendingGroups(grouping, {}), {});
-  assert.equal(withPendingGroups(undefined, level), level);
-});
-
-test("only manual loops are flagged as becoming one-shot cues", () => {
-  const loop = { ...line, loop: true };
-  assert.equal(hasManualLoops({ ...scene, tracks: [song, loop] }), true);
-  assert.equal(
-    hasManualLoops({ ...scene, tracks: [song, line, effect] }),
+    sameMix(mix, {
+      ...mix,
+      tracks: [{ ...repeating, repeatUntilStopped: false }],
+    }),
     false,
   );
-  const film = { ...video, manual: true, loop: true };
-  assert.equal(hasManualLoops({ ...scene, tracks: [film] }), false);
-  assert.equal(hasManualLoops(scene), false);
-  const grouped = enableAudioGroups({ ...scene, tracks: [loop] });
-  const group = grouped.audioGroups.find(
-    (g) => g.id === grouped.tracks[0].groupId,
+  assert.equal(auditionMix(original, once.id).tracks[0].loop, false);
+  assert.equal(auditionMix(mix).tracks.length, 0);
+  const [heard] = auditionMix(mix, once.id).tracks;
+  assert.deepEqual(
+    [heard.loop, heard.loopStartMs, heard.loopEndMs],
+    [true, 80, 320],
   );
-  assert.equal(group.mode, "cues");
+  const clone = duplicate(mix, 1);
+  assert.equal(clone.tracks[0].repeatUntilStopped, true);
+  assert.equal(clone.tracks[0].groupId, clone.audioGroups[2].id);
+  for (const group of [music, weather]) {
+    const moved = edit(draft, moveToGroup(mix, once.id, group.id));
+    assert.ok(!moved.scene.tracks[0].repeatUntilStopped);
+    assert.equal(auditionMix(moved.scene).tracks[0].loop, false);
+    assert.equal(undo(moved).scene, mix);
+  }
+  const together = {
+    ...original,
+    ...moveToGroup(original, once.id, weather.id),
+  };
+  assert.equal(auditionMix(together).tracks[0].loop, true);
+  assert.equal(undo(draft).scene, original);
+});
+
+test("the first recording in an empty mix creates its group and track in one edit", () => {
+  const blank = { ...scene, audioGroups: [] };
+  const created = edit(openDraft(blank), addToGroup(blank, song, undefined));
+  assert.equal(created.scene.audioGroups.length, 1);
+  assert.equal(
+    created.scene.tracks[0].groupId,
+    created.scene.audioGroups[0].id,
+  );
+  assert.equal(undo(created).scene, blank);
+});
+
+test("a playlist jump follows the group clock and requires the same queue on each speaker", () => {
+  const queue = {
+    ...scene.audioGroups[0],
+    positionMs: 2100,
+    playlistDurationMs: 2000,
+    repeat: true,
+  };
+  const first = {
+    ...song,
+    groupId: queue.id,
+    playlistStartMs: 0,
+    durationMs: 1000,
+  };
+  const next = { ...first, id: "second", playlistStartMs: 1000 };
+  const a = {
+    audioGroups: [queue],
+    tracks: [next, video, first],
+    positionMs: 1500,
+  };
+  const b = { ...a, audioGroups: [{ ...queue, positionMs: 110 }] };
+  const commands = [];
+  const picker = (other) =>
+    playlistQueue([a, other], (cmd) => commands.push(cmd), queue);
+  const playing = picker(b);
+  assert.equal(playing.current, first.id);
+  assert.equal(playing.next, next);
+  playing.jump(playing.next);
+  assert.deepEqual(commands, [
+    { op: "groupSeek", trackId: queue.id, value: 1000 },
+  ]);
+  assert.equal(picker({ ...b, tracks: [video, first] }).mixed, true);
+  assert.equal(
+    picker({ ...b, audioGroups: [{ ...queue, positionMs: 1300 }] }).mixed,
+    true,
+  );
+  assert.equal(picker({ ...b, audioGroups: [] }), undefined);
+  assert.equal(
+    picker({ ...b, audioGroups: [{ ...queue, mode: "together" }] }),
+    undefined,
+  );
+});
+
+test("Stop stays available on a paused manual repeat and belongs to its routed group", () => {
+  const [, bed, cues] = scene.audioGroups;
+  const manual = {
+    ...song,
+    hasAudio: true,
+    groupId: cues.id,
+    manual: true,
+    cueActive: false,
+  };
+  const automatic = {
+    ...effect,
+    hasAudio: true,
+    groupId: bed.id,
+    manual: false,
+  };
+  const a = {
+    audioGroups: [bed, cues],
+    hasAudio: true,
+    tracks: [manual, automatic],
+    paused: true,
+  };
+  const b = { ...a, tracks: [{ ...manual, cueActive: true }, automatic] };
+  const live = mixState([a, b]);
+  assert.deepEqual(live.cues, [manual]);
+  assert.equal(live.channels.length, 2);
+  assert.deepEqual(mixState([a, { ...b, hasAudio: undefined }]).channels, []);
+  assert.deepEqual(
+    mixState([a, { ...b, tracks: [{ ...manual, hasAudio: undefined }] }])
+      .channels,
+    [],
+  );
+  assert.equal(live.cueDisabled(manual.kind), true);
+  assert.equal(cueActive([a, b], manual), true);
+  assert.equal(cueActive([a], manual), false);
+  const moved = {
+    audioGroups: [bed],
+    hasAudio: true,
+    tracks: [{ ...manual, groupId: bed.id, cueActive: true }],
+  };
+  assert.equal(cueActive([a, moved], manual), false);
+  assert.deepEqual(mixState([a, moved]).cues, []);
+  assert.deepEqual(
+    sharedGroups([a, moved]).map(({ group }) => group.id),
+    [bed.id],
+  );
 });

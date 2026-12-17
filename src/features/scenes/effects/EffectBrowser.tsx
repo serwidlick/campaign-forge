@@ -6,7 +6,7 @@ import type { VisualCue } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import type { Library } from "../model";
 import { SceneDialog } from "../SceneDialog";
-import { visualCueVersion, visualPreset } from "../visual-presets";
+import { visualPreset } from "../visual-presets";
 import {
   builtIns,
   campaignTile,
@@ -33,7 +33,6 @@ const create: EffectTile = {
   kind: "atmosphere",
   color: template.color,
   name: "New atmosphere",
-  minimum: template.version,
   tags: [],
   subtitle: "Custom effect",
 };
@@ -51,11 +50,11 @@ export function EffectBrowser({
   intent?: "edit" | "save" | "create";
   initial?: Selection;
 }) {
-  const { scene, current, version, artVersion } = destination;
+  const { scene, current, artVersion } = destination;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const store = useEffectLibrary(
     campaignId,
-    !!library.effectLibrary && !!campaignId && !destination.conflict,
+    !!campaignId && !destination.conflict,
   );
   const backdrop = useEffectBackdrop(scene, campaignId, artVersion);
   const [picked, setPicked] = useState<Selection>(() => {
@@ -164,7 +163,6 @@ export function EffectBrowser({
       archived: effect.archived,
       artwork: !!effect.artworkId,
       pack: store.index?.effects.find((e) => e.id === effect.id)?.pack ?? false,
-      minimum: visualCueVersion(cue),
     });
     setPicked({
       tile,
@@ -208,7 +206,7 @@ export function EffectBrowser({
       headerClassName="min-h-14 gap-2 px-4 py-2"
       lead={
         <div className="mr-auto flex flex-1 items-center justify-end gap-2">
-          {!exchange && version >= 9 && store.enabled && (
+          {!exchange && store.enabled && (
             <Button
               aria-label="Create effect"
               size="sm"
@@ -277,7 +275,6 @@ export function EffectBrowser({
               stars={stars}
               pick={(tile) => void pick(tile)}
               selected={picked.tile.key}
-              version={version}
               star={(id) => void star(id)}
               disabled={pending}
               initial={packs ? "Packs" : "All"}

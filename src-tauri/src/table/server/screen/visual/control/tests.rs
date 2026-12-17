@@ -165,7 +165,7 @@ fn command(d: &Displays, targets: &[usize]) -> Command {
         let s = &d.slots[target-1];
         json!({"target":target,"revision":s.revision,"pairingRevision":s.approved_at,"seq":s.visual.seq,"plays":s.visual.active.iter().map(|a| a.seq).collect::<Vec<_>>()})
     }).collect::<Vec<_>>();
-    serde_json::from_value(json!({"epoch":"host","playbackRevision":1,"action":"triggerVisual","presentationId":"test",
+    serde_json::from_value(json!({"epoch":"host","playbackRevision":2,"action":"triggerVisual","presentationId":"test",
         "requestId":Uuid::new_v4().to_string(),"cueId":title().id,"acceptByMs":playback::clock()+3000,"visualTargets":audience
     })).unwrap()
 }
@@ -270,7 +270,7 @@ fn layered_displays() -> Displays {
     let mut d = confirmed(Instant::now());
     let mut item = picture_fixture();
     let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
-    scene.version = 8;
+    scene.version = crate::storage::scenes::LATEST_SCENE_VERSION;
     scene.visual_cues = vec![title()];
     for (id, kind, strength) in [
         ("rain", "rain", 25),
@@ -347,7 +347,7 @@ fn recipe_displays() -> Displays {
             .unwrap()
             .scene
             .clone();
-        picture.scene.version = 10;
+        picture.scene.version = crate::storage::scenes::LATEST_SCENE_VERSION;
         for (id, i) in [("ash", 0), ("forest", 1)] {
             picture.scene.visual_cues.push(
                 serde_json::from_value(json!({
@@ -489,6 +489,7 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
         picture.scene.items.push(
             serde_json::from_value(json!({
                 "id":"map", "kind":"map", "sourceId":source, "fit":"contain",
+                "annotations":crate::storage::scenes::MapAnnotations::default(),
                 "rect":[0,0,1,1], "view":{"center":[x,0.5],"zoom":2}
             }))
             .unwrap(),
@@ -789,7 +790,7 @@ fn status_for_eight_screens_carries_button_information_only() {
     let mut d = recipe_displays();
     let mut item = picture_fixture();
     let scene = &mut Arc::get_mut(item.picture.as_mut().unwrap()).unwrap().scene;
-    scene.version = 10;
+    scene.version = crate::storage::scenes::LATEST_SCENE_VERSION;
     let original = d.slots[0]
         .item
         .as_ref()

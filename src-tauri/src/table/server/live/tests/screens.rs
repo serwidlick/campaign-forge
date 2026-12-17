@@ -8,6 +8,9 @@ mod playback;
 // All normal fixture calls use a current client. Keep explicitly supplied
 // stale revisions intact when testing rejection.
 fn playback_input(mut input: Value) -> Value {
+    if input.get("target").is_none() {
+        input["target"] = json!(1);
+    }
     if input.get("playbackRevision").is_none() {
         input["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION);
     }
@@ -31,6 +34,21 @@ async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Resu
             query["target"] = target.clone();
         }
         let status = json!(send(query).await?);
+        // Live playback commands name the Show, including any silent TVs.
+        // Keep explicitly supplied IDs intact for stale-command tests.
+        if input["action"] == "playback" && input.get("presentationId").is_none() {
+            let recipient = if input["target"] == 0 {
+                status["screens"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["playback"]["id"] == input["playback"]["id"])
+                    .unwrap_or(&status)
+            } else {
+                &status
+            };
+            input["presentationId"] = recipient["presentationId"].clone();
+        }
         input["epoch"] = status["epoch"].clone();
         input["revision"] = status["revision"].clone();
     }
@@ -44,7 +62,7 @@ async fn request(
     token: &str,
     body: Value,
 ) -> reqwest::Response {
-    http.post(format!("{origin}/api/screen/v1/{path}"))
+    http.post(format!("{origin}/api/screen/v2/{path}"))
         .header(header::ORIGIN, origin)
         .bearer_auth(token)
         .json(&body)
@@ -156,8 +174,8 @@ async fn installed_screen_pairs_without_a_seat_and_confirms_the_approved_png() {
     assert_eq!(json_body(poll().await.unwrap())["state"], "blank");
 
     let scene = json!({
-        "name":"Private draft","version":1,"canvas":[16,9],"order":1,"notes":"secret",
-        "items":[{"id":uuid::Uuid::new_v4().to_string(),"kind":"text","text":"Dawn","rect":[0,0,1,1],"fit":"contain"}]
+        "name":"Private draft","version":crate::storage::scenes::LATEST_SCENE_VERSION,"canvas":[16,9],"order":1,"notes":"secret",
+        "items":[{"id":uuid::Uuid::new_v4().to_string(),"kind":"text","text":"Dawn","rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()}]
     });
     let preview = command(s, json!({"action":"preview","scene":scene}))
         .await
@@ -478,7 +496,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
     assert!(!segment("not-a-display", &a, 0).await.status().is_success());
     let denied = table
         .http
-        .post(format!("{}/api/screen/v1/segment", table.origin))
+        .post(format!("{}/api/screen/v2/segment", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .bearer_auth(&first)
         .json(&json!({"revision":a["revision"],"index":0}))
@@ -661,7 +679,7 @@ async fn broadcasts_still_need_a_code_and_mismatched_origins_are_refused() {
     command(s, json!({"action":"open"})).await.unwrap();
     let response = table
         .http
-        .post(format!("{}/api/screen/v1/pair", table.origin))
+        .post(format!("{}/api/screen/v2/pair", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .json(&json!({"code":s.code}))
         .send()
@@ -926,7 +944,7 @@ async fn exercise_remote_gm_revocation(missed_event: bool) {
             json!({"input":playback_input(input)}),
         )
     };
-    let draft = json!({"name":"GM notes","version":1,"canvas":[9,16],"order":1,"notes":"secret","items":[]});
+    let draft = json!({"name":"GM notes","version":crate::storage::scenes::LATEST_SCENE_VERSION,"canvas":[9,16],"order":1,"notes":"secret","items":[]});
     let saved = library(json!({"action":"save","scene":draft}))
         .await
         .ok()

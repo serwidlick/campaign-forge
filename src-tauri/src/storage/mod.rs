@@ -33,6 +33,8 @@ pub(crate) mod scenes;
 mod search;
 mod slug;
 mod trash;
+#[cfg(desktop)]
+pub(crate) mod upgrade;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -372,6 +374,8 @@ impl AppState {
 
     pub fn open_campaign(&self, path: String) -> Result<CampaignMeta, StorageError> {
         let root = PathBuf::from(path);
+        #[cfg(desktop)]
+        upgrade::check_open(&root)?;
         let meta = campaign::open(&root)?;
         scenes::recover_effects(&root);
         self.set_open(root, meta.clone())?;

@@ -48,7 +48,7 @@ pub struct VisualCue {
     pub center: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
-    /// Weather intensity in percent. Omit for the original rain and mist.
+    /// Weather intensity in percent. Omit to use the catalogue default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,13 +70,6 @@ pub struct VisualCue {
 impl VisualCue {
     pub(crate) fn family(&self) -> Option<VisualFamily> {
         CATALOGUE.presets.get(&self.kind).map(|p| p.family)
-    }
-
-    pub(crate) fn version(&self) -> Option<u32> {
-        CATALOGUE
-            .presets
-            .get(&self.kind)
-            .map(|p| p.required_version(self))
     }
 
     pub(crate) fn weather(&self) -> bool {
@@ -167,7 +160,7 @@ pub(super) fn default_duration() -> u32 {
     CATALOGUE.settings.duration_ms.default
 }
 
-pub(super) fn validate_appearance(cue: &VisualCue, scene_version: u32) -> Result<(), String> {
+pub(super) fn validate_appearance(cue: &VisualCue) -> Result<(), String> {
     if !CATALOGUE.settings.duration_ms.contains(cue.duration_ms) || !valid_color(&cue.color) {
         return Err("Use a six-digit hex colour and a visual duration of 1–30 seconds.".into());
     }
@@ -175,10 +168,6 @@ pub(super) fn validate_appearance(cue: &VisualCue, scene_version: u32) -> Result
         .presets
         .get(&cue.kind)
         .ok_or("Unknown visual preset.")?;
-    let version = preset.required_version(cue);
-    if scene_version < version {
-        return Err(format!("This visual cue needs scene version {version}."));
-    }
     if cue.strength.is_some_and(|n| {
         preset.family != VisualFamily::Weather || !CATALOGUE.settings.strength.contains(n)
     }) {
@@ -217,11 +206,8 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
     if scene.visual_cues.is_empty() && groups.is_empty() {
         return Ok(());
     }
-    if !groups.is_empty() && (scene.version < 12 || groups.len() > 12) {
-        return Err("Use scene version 12 or later and at most 12 visual cue groups.".into());
-    }
-    if scene.version < 5 || scene.visual_cues.len() > 12 {
-        return Err("Use scene version 5 or later and at most 12 visual cues.".into());
+    if groups.len() > 12 || scene.visual_cues.len() > 12 {
+        return Err("Use at most 12 visual cues and 12 visual cue groups.".into());
     }
     let mut ids: HashSet<_> = scene
         .items
@@ -249,7 +235,7 @@ pub(super) fn validate_cues(scene: &Scene) -> Result<(), String> {
         if !ids.insert(&cue.id) {
             return Err("Each visual cue needs a unique ID.".into());
         }
-        validate_appearance(cue, scene.version)?;
+        validate_appearance(cue)?;
         if let Some(event) = cue.cue_event
             && (cue.track_id.is_some()
                 || scene.visual_cues[..index]
@@ -328,7 +314,7 @@ pub(super) fn preserve_cues(
 }
 
 #[test]
-fn all_presets_enforce_their_field_and_version_contracts() {
+fn all_presets_enforce_their_field_and_projection_contracts() {
     use crate::table::share::scene::visual::simple_visual;
     use VisualFamily::*;
 
@@ -348,10 +334,6 @@ fn all_presets_enforce_their_field_and_version_contracts() {
     assert!(simple_visual(&scene.visual_cues[0]).is_none());
 
     for (kind, preset) in CATALOGUE.presets.iter() {
-        assert!(
-            (5..=LATEST_SCENE_VERSION).contains(&preset.version),
-            "{kind}"
-        );
         assert!(!preset.flash || preset.family == Weather, "{kind}");
         let mut item = cue(kind);
         match preset.family {
@@ -391,9 +373,7 @@ fn all_presets_enforce_their_field_and_version_contracts() {
         let manual = matches!(preset.family, Card | Highlight);
         assert_eq!(simple_visual(&item).is_none(), manual, "{kind}");
         scene.visual_cues[0] = item;
-        scene.version = preset.version - 1;
-        assert!(validate_cues(&scene).is_err(), "{kind}");
-        scene.version = preset.version;
+        assert_eq!(scene.visual_cues[0].family(), Some(preset.family), "{kind}");
         assert!(validate_cues(&scene).is_ok(), "{kind}");
         scene.visual_cues[0].cue_event = Some(CueEvent::Show);
         assert_eq!(
@@ -402,7 +382,6 @@ fn all_presets_enforce_their_field_and_version_contracts() {
             "{kind}"
         );
         scene.visual_cues[0].cue_event = None;
-        scene.version = LATEST_SCENE_VERSION;
         scene.visual_cues[0].strength = Some(42);
         assert_eq!(
             validate_cues(&scene).is_ok(),

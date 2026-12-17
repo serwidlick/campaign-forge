@@ -17,6 +17,9 @@ use crate::watcher::FolderWatch;
 
 type CommandResult<T> = Result<T, String>;
 
+#[cfg(desktop)]
+mod upgrade;
+
 fn to_command_error(err: StorageError) -> String {
     err.to_string()
 }
@@ -38,15 +41,20 @@ pub fn create_campaign(
 }
 
 #[tauri::command]
-pub fn open_campaign(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    watch: State<'_, FolderWatch>,
-    path: String,
-) -> CommandResult<CampaignMeta> {
-    let meta = state.open_campaign(path).map_err(to_command_error)?;
-    watch.start(&app, Path::new(&meta.path));
-    Ok(meta)
+pub async fn open_campaign(app: AppHandle, path: String) -> CommandResult<CampaignMeta> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        #[cfg(desktop)]
+        let meta = upgrade::open(&app, &state, path)?;
+        #[cfg(not(desktop))]
+        let meta = state.open_campaign(path).map_err(to_command_error)?;
+        app.state::<FolderWatch>()
+            .start(&app, Path::new(&meta.path));
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| format!("Opening the campaign was interrupted: {e}"))?
 }
 
 #[cfg(desktop)]

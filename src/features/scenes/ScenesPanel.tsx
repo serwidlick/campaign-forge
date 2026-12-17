@@ -55,7 +55,6 @@ import { TrackPicker } from "./TrackPicker";
 import { AudioWorkspace } from "./AudioWorkspace";
 import { addToGroup, lastAudioGroup, newAudioTrack } from "./audio/groups";
 import { placeAudioTrack, type AudioTrackTarget } from "./audio/track-order";
-import { useAudioEditor } from "./audio/use-audio-editor";
 import { TrackInspector } from "./TrackInspector";
 import { CueWorkspace } from "./CueWorkspace";
 import { SceneHeader, WorkspaceTabs, type WorkspaceName } from "./SceneHeader";
@@ -123,7 +122,6 @@ export function ScenesPanel({
   const controller = connection?.controller;
   const offline = !!connection?.offline;
   const editor = useScenes(initial, !!modal, controller, offline);
-  const audioEditor = useAudioEditor(editor);
   const screenMode = useSyncExternalStore(
     controller?.state.subscribe ?? noScreen,
     () => {
@@ -169,8 +167,7 @@ export function ScenesPanel({
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
-  const mediaHost = canManageMedia();
-  const mediaEnabled = mediaHost && (library.sceneVersion ?? 1) >= 3;
+  const mediaEnabled = canManageMedia();
   const trackEditing = mediaEnabled && !broadcasting && !offline;
   const visual = useVisualCues(editor, broadcasting, sources, trackEditing);
   const properties = useRef<HTMLDivElement>(null);
@@ -180,7 +177,7 @@ export function ScenesPanel({
   const videos = videoTracks(scene);
   const selectedVideo = videos.find((t) => t.id === selected);
   const canAddTrack = trackEditing && (scene.tracks?.length ?? 0) < maxTracks;
-  const canAddVideo = canAddTrack && (!videos.length || library.multiVideo);
+  const canAddVideo = canAddTrack;
   const [tab, setTab] = useState<CompactPanel>("Scene");
   const [interacting, setInteracting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -196,7 +193,7 @@ export function ScenesPanel({
     : undefined;
   const showConflict = conflict && dismissedConflict !== conflict;
   const audio = mediaEnabled && view === "Audio" && !broadcasting;
-  const hasCues = visual.version > 0;
+  const hasCues = visual.available;
   const cueTab = hasCues && view === "Cues" && !broadcasting;
   const active: WorkspaceName = audio ? "Audio" : cueTab ? "Cues" : "Scene";
   const compact = !audio && tab === "Inspector";
@@ -372,12 +369,13 @@ export function ScenesPanel({
   }
 
   // Keep the host's workspace tabs in place during the first library read.
+  const showCues = hasCues || (!editor.loaded && !editor.libraryUnavailable);
   const workspace =
-    hasCues || mediaEnabled || (mediaHost && !editor.loaded)
+    showCues || mediaEnabled
       ? {
           active,
-          showAudio: mediaEnabled || (mediaHost && !editor.loaded),
-          showCues: hasCues,
+          showAudio: mediaEnabled,
+          showCues,
           cuesUnavailable: broadcasting
             ? "Use Now playing to trigger live cues."
             : editor.invalid
@@ -386,20 +384,18 @@ export function ScenesPanel({
           panelId,
           change: changeWorkspace,
           disabled: pending || editor.loading || moving,
-          audioUnavailable: !mediaEnabled
-            ? "Audio needs the scene library."
-            : broadcasting
-              ? "Use Now playing for live sound. Stop live editing to change the saved mix."
-              : editor.invalid
-                ? "Correct the layer dimensions before switching to Audio."
-                : undefined,
+          audioUnavailable: broadcasting
+            ? "Use Now playing for live sound. Stop live editing to change the saved mix."
+            : editor.invalid
+              ? "Correct the layer dimensions before switching to Audio."
+              : undefined,
         }
       : undefined;
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
   function chooseTrack(track: SceneTrack, place?: AudioTrackTarget) {
     if (!trackEditing || pending || editor.loading) return;
     // Audio goes into the groups the Audio tab shows. Videos are layers.
-    const target = track.video ? editor : audioEditor;
+    const target = editor;
     const mix = target.scene;
     if (typeof modal === "object" && "replace" in modal) {
       if (!mix.tracks?.includes(modal.replace)) return;
@@ -407,7 +403,7 @@ export function ScenesPanel({
     } else {
       if (!canAddTrack || (track.video && !canAddVideo)) return;
       let change: Partial<Scene>;
-      if (!track.video && mix.audioGroups?.length) {
+      if (!track.video) {
         change = addToGroup(mix, track, place?.groupId);
         if (!change.tracks) return;
       } else change = appendTrack(mix, track);
@@ -663,7 +659,6 @@ export function ScenesPanel({
               media={mediaEnabled ? () => setModal("pictures") : undefined}
               rows={liveRows}
               revision={editor.thumbnailVersion}
-              modern={(library.sceneVersion ?? 1) >= 2}
             />
           ) : (
             <SceneLibrary
@@ -697,8 +692,7 @@ export function ScenesPanel({
             />
           ) : audio ? (
             <AudioWorkspace
-              editor={audioEditor}
-              draft={editor}
+              editor={editor}
               inspector={trackInspector}
               settings={trackSettings}
               showSettings={setTrackSettings}
@@ -930,35 +924,26 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {editor.loaded && !hasCues && (
-                    <p className="mx-3.5 py-2 text-xs text-amber-300">
-                      Update the campaign host to edit visual cues.
-                    </p>
+                  {!visual.editing && !mediaEnabled && !broadcasting && (
+                    <div className="mx-3.5 space-y-1 text-xs">
+                      {!!scene.tracks?.length && (
+                        <p className="py-2 text-ink-300">
+                          Audio & video · {scene.tracks.length}. Edit playback
+                          copies on the campaign computer.
+                        </p>
+                      )}
+                      <SaveMix editor={editor} open={(s) => void open(s)} />
+                    </div>
                   )}
-                  {!visual.editing &&
-                    !mediaEnabled &&
-                    !broadcasting &&
-                    (library.sceneVersion ?? 1) >= 3 && (
-                      <div className="mx-3.5 space-y-1 text-xs">
-                        {!!scene.tracks?.length && (
-                          <p className="py-2 text-ink-300">
-                            Audio & video · {scene.tracks.length}. Edit playback
-                            copies on the campaign computer.
-                          </p>
-                        )}
-                        <SaveMix editor={editor} open={(s) => void open(s)} />
-                      </div>
-                    )}
                   {!visual.editing && (
                     <Inspector
                       canvas={scene.canvas}
                       offline={offline || pending || editor.loading}
                       live={broadcasting}
-                      separateDetails={library.mapAnnotationsV1 === true}
                       checkingMap={checkingMap}
                       cancelCheck={cancelCheck}
                       camera={(item) =>
-                        (library.sceneVersion ?? 1) >= 2 && !offline ? (
+                        !offline ? (
                           <CameraBookmarks
                             key={item.id + item.sourceId}
                             editor={editor}
@@ -968,7 +953,6 @@ export function ScenesPanel({
                           />
                         ) : null
                       }
-                      modern={(library.sceneVersion ?? 1) >= 2}
                       items={scene.items}
                       navigation={navigation}
                       interacting={explore}
@@ -1065,7 +1049,6 @@ export function ScenesPanel({
         <NewScene
           library={library}
           media={renderMedia}
-          modern={(library.sceneVersion ?? 1) >= 2}
           templates={recordsOf(library.records, "template")}
           order={editor.endOrder}
           close={() => setModal(undefined)}
@@ -1076,7 +1059,6 @@ export function ScenesPanel({
         <ItemPicker
           video={canAddVideo ? () => setModal("video") : undefined}
           full={full}
-          modern={(library.sceneVersion ?? 1) >= 2}
           item={replacement}
           live={broadcasting}
           problem={editor.error}
@@ -1097,7 +1079,7 @@ export function ScenesPanel({
                 label: "Add track",
                 // The same rule as clicking a recording in Add tracks.
                 choose: (take) => {
-                  const group = lastAudioGroup(audioEditor.scene);
+                  const group = lastAudioGroup(editor.scene);
                   chooseTrack(newAudioTrack(take, group), {
                     groupId: group?.id,
                   });

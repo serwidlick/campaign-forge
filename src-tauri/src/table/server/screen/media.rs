@@ -199,19 +199,12 @@ fn same_layout(disk: &mut Scene, displayed: &Scene) -> bool {
 
     disk.still = displayed.still;
     disk.revision.clone_from(&displayed.revision);
-    if disk.version >= 3 {
-        align_default(
-            &mut disk.audio_mode,
-            displayed.audio_mode,
-            scenes::AudioMode::Together,
-        );
-        align_default(&mut disk.master, displayed.master, 1.);
-        align_default(&mut disk.crossfade_ms, displayed.crossfade_ms, 0);
-        for (saved, live) in disk.tracks.iter_mut().zip(&displayed.tracks) {
-            align_default(&mut saved.loop_start_ms, live.loop_start_ms, 0);
-            align_default(&mut saved.overlap, live.overlap, false);
-            align_default(&mut saved.continue_on_show, live.continue_on_show, false);
-        }
+    align_default(&mut disk.master, displayed.master, 1.);
+    align_default(&mut disk.crossfade_ms, displayed.crossfade_ms, 0);
+    for (saved, live) in disk.tracks.iter_mut().zip(&displayed.tracks) {
+        align_default(&mut saved.loop_start_ms, live.loop_start_ms, 0);
+        align_default(&mut saved.overlap, live.overlap, false);
+        align_default(&mut saved.continue_on_show, live.continue_on_show, false);
     }
     disk == displayed
 }
@@ -223,8 +216,8 @@ fn saved_layout_matches_audio_defaults_without_losing_private_changes() {
         "/../tests/scene-layout.json"
     )))
     .unwrap();
+    scenes::validate(&explicit).unwrap();
     let mut omitted = explicit.clone();
-    omitted.audio_mode = None;
     omitted.master = None;
     omitted.crossfade_ms = None;
     omitted.tracks[0].loop_start_ms = None;
@@ -238,7 +231,8 @@ fn saved_layout_matches_audio_defaults_without_losing_private_changes() {
     assert_eq!(explicit.revision.as_deref(), Some("original"));
     assert!(same_layout(&mut disk, &omitted));
     let edits: &[fn(&mut Scene)] = &[
-        |s| s.audio_mode = Some(scenes::AudioMode::Playlist),
+        |s| s.audio_groups[0].mode = scenes::GroupMode::Playlist,
+        |s| s.tracks[0].repeat_until_stopped = true,
         |s| s.master = Some(0.),
         |s| s.crossfade_ms = Some(1000),
         |s| s.tracks[0].loop_start_ms = Some(100),
@@ -419,7 +413,6 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             return Err(ENDED.into());
         }
         let id = input["id"].as_str().unwrap_or("").to_owned();
-        let editor = scenes::EditorSupport::deserialize(&input).map_err(|e| e.to_string())?;
         let revoke = action == "remove" || (action == "approve" && input["approved"] == false);
         // Only the GM editor receives individual layers. A TV can only
         // retrieve its own revalidated, flattened presentation.
@@ -428,9 +421,6 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             return scenes::effect_pack_dialog(&app, &state, input);
         }
         let output = if action == "saveBeatIds" {
-            if editor.version() < 2 {
-                return Err("Update the GM app to link session beats.".into());
-            }
             let _seat = check()?;
             let saved = scenes::save_beat_ids(
                 &state,
@@ -457,9 +447,6 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
         } else if matches!(action.as_str(), "visualFeatures" | "visualPreview") {
             let scene: Scene =
                 serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            if editor.version() < 6 || !editor.supports_tracks(&scene) {
-                return Err("Update the GM app before preparing this visual.".into());
-            }
             let _permit = state.scene_renders.try_acquire().map_err(|_| BUSY)?;
             if action == "visualFeatures" {
                 let layer = input["layerId"].as_str().ok_or("Choose a map layer.")?;
@@ -493,9 +480,7 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             drop(permits.split(1));
             let version = state.version();
             let scene = scenes::read_scene(&state, &id)?;
-            if input["revision"].as_str() != scene.revision.as_deref()
-                || !editor.supports_tracks(&scene)
-            {
+            if input["revision"].as_str() != scene.revision.as_deref() {
                 return Err(STALE.into());
             }
             let large = input["size"].as_str() == Some("preview");
@@ -508,9 +493,6 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            if !editor.supports_tracks(&scene) {
-                return Err("Update the GM app before using this scene.".into());
-            }
             let output = render(&state, &scene, RenderMode::Preview)?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})

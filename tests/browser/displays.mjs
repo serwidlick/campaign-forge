@@ -16,10 +16,11 @@ const { origin, token, code, map, scene, encounter } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const { id, extra } = map;
-const { gm, status, send, receipt, connect } = screenClient(
-  { origin, token, code },
-  2,
-);
+const { gm, status, send, receipt, connect } = screenClient({
+  origin,
+  token,
+  code,
+});
 
 const browser = await launchBrowser();
 const errors = [];
@@ -70,7 +71,7 @@ async function show(
   x,
   fade,
   y = 0.5,
-  annotations = false,
+  annotations = { pins: false, routes: false, territories: false },
   template = scene,
 ) {
   const layout = structuredClone(template);
@@ -106,7 +107,7 @@ try {
   assert.deepEqual(await centre(right), [16, 18, 24]);
   assert.deepEqual(await left.evaluate(() => window.framesShown), [1]);
   assert.deepEqual(await right.evaluate(() => window.framesShown), [0]);
-  const controls = screenClient({ origin, token, code }, 12);
+  const controls = screenClient({ origin, token, code });
   await checkVisualCues(left, right, scene, controls);
   await checkTogetherCues(left, right, scene, controls);
 
@@ -140,7 +141,7 @@ try {
     image: document.querySelector("#picture img").currentSrc,
   }));
   const held = [];
-  const frameUrl = origin + "/api/screen/v1/frame";
+  const frameUrl = origin + "/api/screen/v2/frame";
   let firstSave;
   await left.route(
     frameUrl,
@@ -190,7 +191,7 @@ try {
 
   // Edit source geometry while both displays are in use. Moving a point
   // into fog hides the entire road, but must not repaint the areas-only TV.
-  const areaLive = await send("editLive", 2);
+  const areaLive = await send("beginTool", 2, { tool: "pointer" });
   const areaRevision = areaLive.revision;
   road.points[1].x = 60;
   await saveMarks();
@@ -199,7 +200,11 @@ try {
   await send(
     "pointer",
     2,
-    { proof: areaLive.liveProof, point: [0.4, 0.5] },
+    {
+      proof: areaLive.toolProof,
+      point: [0.4, 0.5],
+      sample: { op: "send", seq: 1, id: "a".repeat(32) },
+    },
     areaLive,
   );
   assert.deepEqual(await centre(left), [255, 0, 0]);
@@ -223,10 +228,10 @@ try {
   // Keep the map visible under a public turn order on Screen 1. Private HP
   // should not repaint it. Both edits racing on the next turn must survive.
   const battle = structuredClone(scene);
-  battle.version = 2;
   battle.items[1] = {
     id: battle.items[1].id,
     kind: "initiative",
+    annotations: { pins: false, routes: false, territories: false },
     sourceId: encounter.id,
     rect: [0.625, 0, 0.375, 1],
     fit: "contain",
@@ -267,16 +272,21 @@ try {
   assert.deepEqual(await centre(left), [255, 0, 0]);
   assert.deepEqual(await centre(right), [255, 0, 0]);
   // This road crosses a hole and is suppressed even on its revealed side.
-  await show(1, 0.35, false, 0.5, true);
+  await show(1, 0.35, false, 0.5, {
+    pins: true,
+    routes: true,
+    territories: true,
+  });
   assert.deepEqual(await centre(left), [255, 0, 0]);
   await show(1, 0.35, false);
   await show(2, 0.75, false);
-  const live = await send("editLive", 1);
+  const live = await send("beginTool", 1, { tool: "timer" });
   await send(
     "pointer",
     1,
     {
-      proof: live.liveProof,
+      proof: live.toolProof,
+      sample: { op: "send", seq: 1, id: "b".repeat(32) },
       point: [0.5, 0.5],
       mark: { kind: "timer", seconds: 30 },
     },
@@ -336,7 +346,7 @@ try {
   const next = await send("editLive", 1);
   const pictures = await left.evaluate(() => window.framesShown.length);
   await left.route(
-    "**/api/screen/v1/frame",
+    "**/api/screen/v2/frame",
     async (route) => {
       assert.equal(route.request().postDataJSON().confirm, true);
       await left.context().setOffline(true);
