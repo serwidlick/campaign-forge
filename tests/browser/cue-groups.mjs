@@ -134,7 +134,8 @@ export async function checkCueGroups({ open, page, button }) {
   assert.equal(await bolts.count(), 2);
   assert.equal(await bolts.locator("[data-weather-flash]").count(), 0);
   await button("Stop Storm").click();
-  await page.emulateMedia({ reducedMotion: null });
+  // A null reset can leave Chromium in reduced motion across navigations.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate((original) => {
     window.WebGLRenderingContext = original;
   }, webgl);
