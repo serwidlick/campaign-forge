@@ -12,9 +12,8 @@ const { newItem, visibleVideos } = await loadModule(
 const { videoTrial } = await loadModule(
   "/src/features/scenes/presentation/video-trial.ts",
 );
-const { defaultRoute, playbackOptions } = await loadModule(
-  "/src/features/scenes/playback-routing.ts",
-);
+const { defaultRoute, playbackOptions, quickShowRoute, singleScreenRoute } =
+  await loadModule("/src/features/scenes/playback-routing.ts");
 
 const clip = {
   id: "auto",
@@ -166,4 +165,42 @@ test("an unavailable video library is distinct from an unapproved copy and codec
   library.clips[0].cuts[0].approved = true;
   assert.match(check(library).unavailable[0], /fast preparation/);
   assert.deepEqual(check({}, true).unavailable, []);
+});
+
+test("partial private rehearsal cannot authorise either Show shortcut", () => {
+  const screen = { target: 1, mediaCapabilities: { video: true } };
+  const cut = {
+    id: clip.cutId,
+    status: "ready",
+    approved: true,
+    video: true,
+    videoCodec: "avc1.42C028",
+    videoTiming: { lastSampleMs: 1100, mediaEndMs: 1150 },
+  };
+  const second = { ...manual, clipId: "second" };
+  const scene = { tracks: [clip, second] };
+  const original = { id: clip.clipId, status: "ready", cuts: [cut] };
+  const replacement = (approved) => ({
+    id: second.clipId,
+    status: "ready",
+    cuts: [{ ...cut, approved }],
+  });
+  const checkBlocked = (library) => {
+    assert.equal(
+      singleScreenRoute(scene, screen, undefined, library),
+      undefined,
+    );
+    assert.equal(quickShowRoute(scene, [screen], library), undefined);
+    const route = playbackOptions(scene, [screen], defaultRoute(), library);
+    assert.equal(route.missingCopy, true);
+    assert.match(route.unavailable[0], /relink/);
+  };
+  checkBlocked({ clips: [original] });
+  checkBlocked({ clips: [original, replacement(false)] });
+  const library = { clips: [original, replacement(true)] };
+  assert.deepEqual(
+    singleScreenRoute(scene, screen, undefined, library),
+    defaultRoute(),
+  );
+  assert.deepEqual(quickShowRoute(scene, [screen], library), defaultRoute());
 });

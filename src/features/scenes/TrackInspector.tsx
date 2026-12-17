@@ -5,6 +5,7 @@ import { moveToGroup } from "./audio/groups";
 import { supportsTurnCue } from "./audio/audition-plan";
 import { InspectorSection } from "./InspectorSection";
 import { channelLabel } from "./channel-label";
+import type { LayerIdentity } from "./layer-names";
 import { cutLabel, trackCut, withoutTrack, withTrack } from "./media-model";
 import { lowersDuringCues, type Scene, type SceneTrack } from "./model";
 import { choice, field, icon } from "./scene-style";
@@ -20,6 +21,7 @@ export interface TrackProps {
 type Settings = TrackProps & { track: SceneTrack } & (
     | {
         visual: {
+          identity: LayerIdentity;
           live: boolean;
           player: RefObject<HTMLVideoElement | null>;
           editSoundtrack: () => void;
@@ -402,8 +404,11 @@ export function TrackInspector({
         </div>
       ) : (
         <div className="flex items-center justify-between gap-1">
-          <span className="mr-auto shrink-0 font-semibold">
-            {video ? "Video" : "Track"}
+          <span
+            className="mr-auto shrink-0 font-semibold"
+            title={visual?.identity.title}
+          >
+            {visual?.identity.type ?? (video ? "Video" : "Track")}
           </span>
           {visual && scene.tracks && (
             <VideoOrder

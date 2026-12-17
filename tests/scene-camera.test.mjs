@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
+import { mount } from "./react-probe.mjs";
 
 const [
   { cameraOnly, newItem, newScene, pan, zoomMap },
-  { layerNames },
+  { layerNames, useLayerNames },
   { viewport },
 ] = await loadModule([
   "/src/features/scenes/model.ts",
@@ -123,4 +124,32 @@ test("two boards and hidden duplicates have distinct layer names", () => {
   const hidden = items.map((item, i) => ({ ...item, hidden: i === 2 }));
   assert.deepEqual(layerNames(hidden, [], entries), names);
   assert.equal(source.name, "Harbour");
+});
+
+test("duplicate layer identities follow IDs through moves, hide and undo even with a read-only video", async (t) => {
+  const first = newItem("portrait", "guide");
+  const second = newItem("portrait", "guide");
+  const sources = {
+    portrait: [{ id: "guide", name: "Guide", available: true }],
+  };
+  const movies = [{ id: "movie", name: "Guide" }];
+  const scene = newScene();
+  let names;
+  const render = await mount(t, ({ items = [first, second], id = "" }) => {
+    names = useLayerNames("campaign", { ...scene, items, id }, movies, sources);
+  });
+  const original = names;
+  assert.equal(original.get(first.id).name, "Portrait 1 · Guide");
+  assert.equal(original.get(second.id).name, "Portrait 2 · Guide");
+  assert.equal(original.get("movie").name, "Video · Guide");
+  await render({ items: [second, first] });
+  assert.deepEqual(names, original);
+  await render({ items: [second, { ...first, hidden: true }] });
+  assert.deepEqual(names, original);
+  await render({ items: [second] });
+  assert.equal(names.get(second.id).name, "Portrait · Guide");
+  await render({ items: [second, first] });
+  assert.deepEqual(names, original);
+  await render({ id: "saved", items: [second, first] });
+  assert.deepEqual(names, original);
 });

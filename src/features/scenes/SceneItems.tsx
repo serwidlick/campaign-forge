@@ -19,7 +19,7 @@ import { LayoutChoice, ReadingControls } from "./ReadingControls";
 import { MenuItem, SceneMenu } from "./SceneMenu";
 import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
-import { layerNames } from "./layer-names";
+import type { layerNames } from "./layer-names";
 import { SceneIssues } from "./SceneIssues";
 import { useContext } from "react";
 import { SceneChecks } from "./scene-checks";
@@ -200,7 +200,9 @@ function Caption({
   const canRevert = restore !== undefined && restore !== item.text;
   function revert() {
     setEmpty(undefined);
-    if (canRevert) change(restore);
+    // Deleting a private caption only clears the local input. Its previous
+    // text can include valid edits that have not been saved yet.
+    if (empty === undefined && canRevert) change(restore);
     endBurst?.();
   }
   return (
@@ -210,7 +212,12 @@ function Caption({
         aria-label="Visible text"
         aria-invalid={!!issue}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && (empty !== undefined || canRevert)) {
+          if (
+            e.key === "Escape" &&
+            !e.nativeEvent.isComposing &&
+            (empty !== undefined ||
+              (canRevert && (issue || !item.text?.trim())))
+          ) {
             e.preventDefault();
             e.stopPropagation();
             revert();
@@ -253,6 +260,7 @@ function Caption({
 }
 
 export function Inspector({
+  identities,
   canvas,
   offline,
   live,
@@ -285,6 +293,7 @@ export function Inspector({
   invalid?: (value: boolean) => void;
   endBurst?: () => void;
   items: SceneItem[];
+  identities: ReturnType<typeof layerNames>;
   navigation: MapNavigation;
   interacting: boolean;
   selected?: string;
@@ -301,7 +310,6 @@ export function Inspector({
   const index = items.findIndex((i) => i.id === selected);
   const item = items[index];
   const info = item && describe(item, sources);
-  const identities = layerNames(items, [], sources);
   function change(patch: Partial<SceneItem>, merge: boolean | string = false) {
     if (item) update({ ...item, ...patch }, merge);
   }
@@ -440,7 +448,9 @@ export function Inspector({
               !item.hidden && (
                 <p className="text-xs text-ink-400">
                   {pageReason ??
-                    "Preview as pages is available with a connected screen."}
+                    (live
+                      ? "Stop live to preview pages."
+                      : "Choose More ways to preview → Preview as pages.")}
                 </p>
               )}
             <LayerBackground

@@ -3,7 +3,7 @@
  * `src-tauri/src/storage/model.rs`. Keep the two in sync.
  */
 
-import type { Scene } from "@/features/scenes/model";
+import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
 
 export interface CampaignMeta {
@@ -416,6 +416,18 @@ export interface DeviceIdentity {
   label: string;
 }
 
+export type SceneLayerIssue = { itemId: string; code: string; message: string };
+
+export type SceneCheckReport = {
+  issues: SceneLayerIssue[];
+  layouts: {
+    itemId: string;
+    align?: FrameStyle["align"];
+    cellPx?: number;
+    wholeBody?: boolean;
+  }[];
+};
+
 export type PagedScreenSource =
   | { id: string; message?: never; scene?: never }
   | { message: string; id?: never; scene?: never };
@@ -742,7 +754,7 @@ export interface ScreenSummary {
 
 export interface ScreenStatus extends ScreenSummary {
   sceneChecks?: boolean;
-  editRejected?: { code: string; itemId: string; message: string };
+  editRejected?: SceneLayerIssue;
   nowMs?: number;
   groupRevision?: number;
   epoch: string;

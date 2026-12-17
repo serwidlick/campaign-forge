@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import type { PlaybackRouting, ScreenSummary } from "@/lib/types";
 import type { Library, Scene } from "./model";
+import { canManageMedia } from "@/lib/tauri";
+import { trackCut } from "./media-model";
 import { audioPlaylists, trackStart } from "./audio/audition-plan";
 import { groupedChannelLabel } from "./channel-label";
 import { audible, audioTracks, playbackOptions } from "./playback-routing";
@@ -58,14 +60,16 @@ export function MediaDestinations({
   library,
   close,
   review,
+  rehearse,
 }: Props & {
   initial: PlaybackRouting;
   library: Library;
   close: () => void;
   review: (route: PlaybackRouting) => void;
+  rehearse: () => void;
 }) {
   const [route, setRoute] = useState(initial);
-  const { videos, tracks, unavailable } = playbackOptions(
+  const { videos, tracks, unavailable, missingCopy } = playbackOptions(
     scene,
     targets,
     route,
@@ -151,6 +155,16 @@ export function MediaDestinations({
           {msg}
         </p>
       ))}
+      {missingCopy &&
+        canManageMedia() &&
+        videos.some((track) => {
+          const cut = trackCut(track, library);
+          return cut?.video && cut.videoTiming;
+        }) && (
+          <Button variant="ghost" onClick={rehearse}>
+            Rehearse available videos privately
+          </Button>
+        )}
       <footer className="flex justify-end gap-2">
         <Button variant="ghost" onClick={close}>
           Cancel

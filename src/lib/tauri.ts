@@ -21,7 +21,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { ScreenAction } from "../../src-tauri/web/screen.js";
 import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type { WatchRequest, WatchReply, WatchAsset } from "./screen-watch";
-import type { Cut } from "@/features/scenes/model";
+import type { Cut, Scene } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
@@ -43,6 +43,7 @@ import type {
   PdfText,
   RosterEntry,
   SaveElementInput,
+  SceneCheckReport,
   ScreenRequest,
   ScreenStatus,
   SearchHit,
@@ -196,6 +197,15 @@ const sceneCapabilities = { playbackRevision };
 export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
     input: { ...input, ...sceneCapabilities },
+  });
+}
+
+/** Read-only GM projection. The host still rechecks any publication. */
+export function checkSceneLayers(campaignId: string, scene: Scene) {
+  return sceneCommand<SceneCheckReport>({
+    action: "checkScene",
+    campaignId,
+    scene,
   });
 }
 

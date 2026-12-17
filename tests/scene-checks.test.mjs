@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
+import { mount } from "./react-probe.mjs";
 const {
   newScene,
   newItem,
@@ -12,6 +13,37 @@ const {
   pageEligibility,
   pagedSource,
 } = await loadModule("/src/features/scenes/model.ts");
+
+test("an invalid replacement cancels the pending full frame inside the 160 ms settle", async (t) => {
+  const { useLiveFrames } = await loadModule(
+    "/src/features/scenes/use-live-frames.ts",
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const origin = newScene();
+  const sent = [];
+  const controller = {
+    updateLive: (_origin, scene, moving) => sent.push([scene.name, moving]),
+    cancelQueuedFrame: t.mock.fn(),
+  };
+  const render = await mount(
+    t,
+    ({ scene = origin, blocked = true }) =>
+      useLiveFrames(controller, origin, scene, true, blocked),
+    () => Object.assign(window, { setTimeout, clearTimeout }),
+  );
+  await render({ scene: { ...origin, name: "First" }, blocked: false });
+  t.mock.timers.tick(159);
+  await render({ scene: { ...origin, name: "Invalid" }, blocked: true });
+  t.mock.timers.tick(200);
+  assert.deepEqual(sent, [["First", true]]);
+  assert.ok(controller.cancelQueuedFrame.mock.calls.length > 1);
+  await render({ scene: { ...origin, name: "Corrected" }, blocked: false });
+  t.mock.timers.tick(160);
+  assert.deepEqual(sent.slice(1), [
+    ["Corrected", true],
+    ["Corrected", false],
+  ]);
+});
 
 test("both encounter layers are one reversible insertion with independent IDs", () => {
   for (const portrait of [true, false]) {

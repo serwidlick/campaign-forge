@@ -37,6 +37,8 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   await text.fill("Held");
   await page.waitForFunction(() => !!window.finishCaptionCheck);
   await page.getByText("Not sent · Checking layers…").waitFor();
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), "Held");
   await text.fill("1/");
   await page.getByText(/Not sent · Use plain text/).waitFor();
   await page.evaluate(() => window.finishCaptionCheck());
@@ -68,7 +70,13 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
     .waitFor();
   assert.equal(await page.evaluate(() => window.leaveScenes()), true);
   await open(1400);
-  await text.fill("North\nEast\nSouth\nWest");
+  const directions = "North\nEast\nSouth\nWest";
+  await text.fill(directions);
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), directions);
+  await text.fill("");
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), directions);
   await page.getByText("Frame style", { exact: true }).click();
   await page.waitForFunction(
     () =>
@@ -92,6 +100,19 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   await button(/^Reveal North/, layers).click();
   await page.getByLabel("Border", { exact: true }).selectOption("white");
   assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.items[0].style?.border === "white",
+  );
+  await button(/^Last ferry/).click();
+  await button(/^Hill road/).click();
+  assert.equal(await text.inputValue(), directions);
+  const style = page.getByLabel("Text alignment");
+  if (!(await style.isVisible()))
+    await page.getByText("Frame style", { exact: true }).click();
+  assert.equal(await style.inputValue(), "left");
+  await text.fill("Short");
+  assert.equal(await style.inputValue(), "left");
   // Position changes keep the fitted size. They should reach the host
   // during the drag even when no new layer check can finish.
   await open(1400, "drag");
@@ -124,6 +145,56 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   } finally {
     await page.mouse.up();
   }
+  // A mixed group can show a paged clue even when a TV lacks image output.
+  await open(1400);
+  await page.evaluate(() => window.setScreenSizes([[1280, 720], null]));
+  await button(/^All screens/).click();
+  await page.getByText(/Choose More ways to preview/).waitFor();
+  const pages = page.getByRole("menuitem", { name: "Preview as pages" });
+  const clue = "A".repeat(1999) + "🌊";
+  await text.fill(clue + "B");
+  await button("More ways to preview").click();
+  await pages.waitFor();
+  assert.ok(await pages.isDisabled());
+  await page
+    .getByText(/Use 1–2,000 characters/)
+    .first()
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await text.fill(clue);
+  await page.evaluate((text) => {
+    window.previewFrame = {
+      title: "Clue",
+      text,
+      wholeBody: false,
+      proof: "approved",
+    };
+  }, clue);
+  await button("More ways to preview").click();
+  await pages.click();
+  await page.getByRole("article", { name: "Public text" }).waitFor();
+  const preview = await page.evaluate(() =>
+    window.actions.find((c) => c.action === "preview"),
+  );
+  assert.equal(preview.target, 0);
+  assert.equal(preview.message, clue);
+  assert.equal(preview.scene, undefined);
+  assert.equal(preview.id, undefined);
+  assert.equal(
+    await page.evaluate(() => window.actions.some((c) => c.action === "show")),
+    false,
+  );
+  await button("Show on all screens").click();
+  await page.waitForFunction(() =>
+    window.actions.some((c) => c.action === "show"),
+  );
+  const show = await page.evaluate(() =>
+    window.actions.find((c) => c.action === "show"),
+  );
+  assert.equal(show.target, 0);
+  assert.equal(show.proof, "approved");
+  assert.equal(show.message, clue);
+  assert.equal(show.scene, undefined);
   await open(1400, "oldChecks");
   await page
     .getByText(/Update the host and reopen Scenes/)

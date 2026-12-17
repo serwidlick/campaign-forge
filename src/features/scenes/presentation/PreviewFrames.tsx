@@ -86,29 +86,37 @@ function privateVideo(scene: Scene, library: Library, campaignId?: string) {
   if (!campaignId || !canManageMedia()) return;
   const sources = new Map<string, { src: string; label: string }>();
   const tracks = [];
+  const missing: string[] = [];
   const videos = videoTracks(scene);
   for (const [index, track] of videos.entries()) {
     if (track.video.hidden) continue;
+    const videoNumber = videos.length > 1 ? index + 1 : undefined;
     const cut = trackCut(track, library);
-    if (!cut?.video || !cut.videoTiming) return;
+    // Keep the original layer numbers, even if the GM must relink a copy.
+    // Routing and Show still validate the complete scene independently.
+    if (!cut?.video || !cut.videoTiming) {
+      missing.push(channelLabel(scene, { ...track, videoNumber }));
+      continue;
+    }
     sources.set(track.id, {
       src: sceneCutUrl(campaignId, track.clipId, cut.id, cut.revision, "video"),
       label: "Poster for " + track.name,
     });
     tracks.push({
       ...track,
-      videoNumber: videos.length > 1 ? index + 1 : undefined,
+      videoNumber,
       ...cut.videoTiming,
       lowerDuringCues: lowersDuringCues(track),
       rate: track.video.rate,
       durationMs: cut.endMs - cut.startMs,
     });
   }
-  if (tracks.length)
-    return {
-      tracks,
-      localVideo: (id: string) => sources.get(id)!,
-    };
+  return {
+    missing,
+    media: tracks.length
+      ? { tracks, localVideo: (id: string) => sources.get(id)! }
+      : undefined,
+  };
 }
 
 export function PreviewFrames({
@@ -134,10 +142,11 @@ export function PreviewFrames({
     ? scene.visualCueGroups
     : [undefined];
   const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const media = useMemo(
+  const video = useMemo(
     () => (poster ? undefined : privateVideo(scene, library, campaignId)),
     [scene, library, poster, campaignId],
   );
+  const media = video?.media;
   const [trial, setTrial] = useState<{
     media: NonNullable<typeof media>;
     starts: ReadonlyMap<string, number>;
@@ -208,11 +217,26 @@ export function PreviewFrames({
           </figure>
         ),
       )}
-      {!poster && !media && !!visibleVideos(scene).length && (
+      {!!video?.missing.length && (
+        <div
+          role="status"
+          className="space-y-1 text-xs break-words text-amber-300"
+        >
+          <p>
+            These videos are missing from the preview. Relink or approve their
+            copies in Media.
+          </p>
+          <ul>
+            {video.missing.map((label) => (
+              <li key={label}>{label}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!poster && !video && !!visibleVideos(scene).length && (
         <p role="status" className="text-xs text-amber-300">
-          {canManageMedia()
-            ? "Video preview unavailable. Relink or approve the missing copy in Media."
-            : "Video preview unavailable here. Review on the campaign computer or choose First frame only."}
+          Video preview unavailable here. Review on the campaign computer or
+          choose First frame only.
         </p>
       )}
       {media && !live && (

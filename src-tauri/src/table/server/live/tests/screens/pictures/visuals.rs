@@ -127,7 +127,7 @@ fn assert_no_visual(reply: &Value) {
     }
 }
 
-async fn visual_poll(table: &Table, token: &str, ack: Value, seq: u64) -> Value {
+pub(super) async fn visual_poll(table: &Table, token: &str, ack: Value, seq: u64) -> Value {
     read(
         request(
             &table.http,

@@ -3,15 +3,15 @@ import { readFileSync } from "node:fs";
 
 // The editor should expose the actual decoded picture above the caption.
 // Sample the composited canvas rather than the underlying video element.
-async function checkBackdrop(page, canvas) {
+async function checkBackdrop(page, canvas, index = 0, horizontal = 0.5) {
   const box = await canvas.boundingBox();
   const clip = {
-    x: Math.floor(box.x + box.width / 2),
+    x: Math.floor(box.x + box.width * horizontal),
     y: Math.floor(box.y + box.height / 2),
     width: 6,
     height: 6,
   };
-  const player = canvas.locator("video");
+  const player = canvas.locator("video").nth(index);
   const sample = async (time) => {
     await player.evaluate(async (video, at) => {
       const sought = new Promise((resolve) =>
@@ -61,6 +61,13 @@ export async function checkVideoTrial({ page, open, button }) {
           },
         ],
       });
+      const dawn = structuredClone(
+        window.clips.find((clip) => clip.id === "sea"),
+      );
+      dawn.id = "dawn";
+      dawn.name = "Dawn";
+      dawn.cuts[0].id = "sunrise";
+      window.clips.push(dawn);
       const layer = document.createElement("canvas");
       layer.width = 320;
       layer.height = 180;
@@ -127,6 +134,17 @@ export async function checkVideoTrial({ page, open, button }) {
   assert.equal(inset.cutId, base.cutId);
   assert.notEqual(inset.id, base.id);
   assert.equal(inset.manual, true);
+
+  // Sample both halves independently. The second layer covers the right
+  // half, while the caption occupies only the bottom quarter.
+  const orientation = page.getByLabel("Canvas orientation");
+  await orientation.selectOption("portrait");
+  const portrait = await canvas.boundingBox();
+  assert.ok(portrait.height > portrait.width);
+  await checkBackdrop(page, canvas, 0, 0.25);
+  await checkBackdrop(page, canvas, 1, 0.75);
+  await button("Undo").click();
+  assert.equal(await orientation.inputValue(), "landscape");
 
   // A mixed scene must keep the two playback clocks and both references
   // to the same encounter when a GM adds a board above the caption.
@@ -227,12 +245,58 @@ export async function checkVideoTrial({ page, open, button }) {
     ),
   );
   assert.ok(await button("Save scene").isDisabled());
+
+  // Keep a third independently approved copy when the Sea source is revoked.
+  await button("Add item").click();
+  await button("Video", page.getByRole("dialog")).click();
+  await button(/Dawn/, page.getByRole("dialog")).click();
+  await inspector.getByLabel("Track start").selectOption("manual");
+  await page.evaluate(() => window.setScreenSizes([null, null]));
+  await button("Private preview").click();
+  const draft = page.getByRole("dialog", {
+    name: "Private preview",
+    exact: true,
+  });
+  await button("Play Video 3 · Dawn", draft).waitFor();
   await page.evaluate(() => {
     window.clips.find((clip) => clip.id === "sea").cuts[0].approved = false;
     window.dispatchEvent(new Event("focus"));
   });
   const layers = inspector.getByRole("group", { name: "Scene layers" });
   await layers.locator('[title*="Missing or private video"]').nth(1).waitFor();
+  // A revoked approval dismisses the old picture. Only the remaining
+  // approved copy may open a decoder in the new private preview.
+  await draft.waitFor({ state: "detached" });
+  await button("Private preview").click();
+  const missing = draft
+    .getByRole("status")
+    .filter({ hasText: /missing from the preview/ });
+  await missing.getByText("Video 1 · Sea").waitFor();
+  await missing.getByText("Video 2 · Sea").waitFor();
+  assert.equal(await button("Play on-show videos", draft).count(), 0);
+  assert.equal(await button("Play Video 2 · Sea", draft).count(), 0);
+  await button("Play Video 3 · Dawn", draft).click();
+  const remaining = draft.frameLocator("iframe").locator("#film video");
+  await remaining.waitFor();
+  assert.equal(await remaining.count(), 1);
+  assert.equal(await remaining.getAttribute("aria-label"), "Poster for Dawn");
+  await page.waitForFunction(() => {
+    const movie = document
+      .querySelector('dialog iframe[title^="Public frame"]')
+      ?.contentDocument.querySelector("#film video");
+    return movie?.muted && !movie.paused && movie.currentTime > 0.05;
+  });
+  assert.equal(
+    await draft.getByRole("button", { name: /^Show on/ }).count(),
+    0,
+  );
+  await button("Close", draft).click();
+  await page.evaluate(() =>
+    window.setScreenSizes([
+      [1280, 720],
+      [720, 1280],
+    ]),
+  );
   await button(label, layers).click();
   await button("Relink", inspector).waitFor();
   await button("Preview for all screens").click();
@@ -240,8 +304,19 @@ export async function checkVideoTrial({ page, open, button }) {
     .getByText(/Screen 1 · relink the missing or private video/)
     .waitFor();
   assert.ok(await button("Review preview").isDisabled());
-  await button("Cancel").click();
+  const beforeRehearsal = await controls();
+  await button("Rehearse available videos privately").click();
+  await button("Play Video 3 · Dawn", draft).click();
+  await remaining.waitFor();
+  assert.equal(await remaining.count(), 1);
+  assert.equal(await remaining.getAttribute("aria-label"), "Poster for Dawn");
+  assert.equal(
+    await draft.getByRole("button", { name: /^Show on/ }).count(),
+    0,
+  );
+  assert.deepEqual(await controls(), beforeRehearsal);
+  await button("Close", draft).click();
   console.log(
-    "Caption pixels, video presets and independent muted rehearsal on two display shapes",
+    "Portrait and landscape video pixels, independent rehearsal and recovery after a revoked copy",
   );
 }
