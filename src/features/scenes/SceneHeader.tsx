@@ -165,7 +165,9 @@ export function SceneHeader({
   return (
     <header className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink-800 px-4 py-2 text-[13px] @max-[28rem]:gap-x-1 @max-[28rem]:px-2 @min-[46rem]:flex-nowrap">
       <div className="flex min-w-0 flex-auto items-center gap-x-3 @max-[28rem]:gap-x-1 @max-[46rem]:basis-full">
-        <div className="flex w-8 shrink-0 items-center justify-center text-xs @min-[60rem]:w-22 @min-[60rem]:justify-start">
+        {/* Reserve two lines for “Editing privately” even when a wider
+            system font wraps it. Switching to Live must not move the map. */}
+        <div className="flex w-8 shrink-0 items-center justify-center text-xs @min-[60rem]:min-h-8 @min-[60rem]:w-22 @min-[60rem]:justify-start">
           {live ? (
             <span className="flex items-center gap-1 rounded bg-red-500/15 px-1 py-0.5 font-semibold text-red-200 @min-[60rem]:px-2">
               <Radio size={13} aria-hidden className="@max-[60rem]:hidden" />{" "}
