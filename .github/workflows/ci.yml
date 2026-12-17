@@ -72,7 +72,9 @@ jobs:
               b0200e08cc0ac62a7acc59645b850fd7a924fae6|\
               8131ba023cc8f0dd40e046e8ba57b9e9a00080e5|\
               77655c05027b066bd5e3aa37df67c23c5da2f532|\
-              fd3c7747e3a8c9c14fd04fa4d4cc5eb36e0f661f)
+              fd3c7747e3a8c9c14fd04fa4d4cc5eb36e0f661f|\
+              0ec9fcf1a26c48d6d37bcf8c9739ddd4ccc59d1e|\
+              366d8ec1ee5978e03ac9d2a4bc1bc6e445da94b6)
                 format='%s%n%n%w(100,0,0)%b'
                 ;;
             esac
