@@ -232,19 +232,22 @@ async function checkOutputBar({ page, open, button, canvas }) {
       status.screens[1].display = "blank";
       state.setState({ status });
     });
-    await footer.getByText(/A handout uses its whole body/).waitFor();
+    const note = footer.getByText(/A handout uses its whole body/);
+    await note.waitFor();
     assert.deepEqual(await layout(), initial, "Screen status at " + width);
     // A wider system font wraps the note onto another line. The row only
     // reserves three, so the note must clamp instead of growing the bar.
-    const spacing = await page.addStyleTag({
-      content: "* { letter-spacing: 0.6px; }",
+    const clipped = await note.evaluate((node) => {
+      node.style.letterSpacing = "4px";
+      return node.scrollHeight > node.clientHeight;
     });
+    assert.ok(clipped, "Exercise a note longer than three lines");
+    assert.equal(await note.getAttribute("title"), await note.textContent());
     assert.deepEqual(
-      (await layout()).map((box) => [box.y, box.height]),
-      initial.map((box) => [box.y, box.height]),
+      await layout(),
+      initial,
       "Screen status with a wider font at " + width,
     );
-    await spacing.evaluate((node) => node.remove());
     await page.evaluate(() => window.controller.poll());
     await edit.waitFor();
     await page.evaluate(() =>

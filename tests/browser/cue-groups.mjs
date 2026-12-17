@@ -377,6 +377,7 @@ async function checkRehearsalFailures({ open, page, button }) {
   await page.evaluate(() => {
     window.trialFault = "decode";
   });
+  await screen.locator("#picture img").waitFor();
   await button("Try all in Landing", preview).click();
   await preview.getByRole("alert").filter({ hasText: cardName }).waitFor();
   assert.equal(await layers.count(), 1);
@@ -477,8 +478,13 @@ async function checkCustomGroup({ open, page, button }) {
   const preview = page.getByRole("region", { name: "Preview visual cues" });
   const screen = page.frameLocator('iframe[title^="Public frame"]').first();
   const layers = screen.locator("#visual [data-effect]");
+  await screen.locator("#picture img").waitFor();
   await button("Try all in Sparks", preview).click();
   await layers.nth(2).waitFor();
+  assert.deepEqual(
+    await layers.evaluateAll((els) => els.map((el) => el.dataset.effect)),
+    ["waves", "atmosphere", "atmosphere"],
+  );
   await button(/^Lantern ash · Stop/, preview).click();
   assert.equal(await layers.count(), 2);
   await button(/^Lantern ash · Try here/, preview).click();

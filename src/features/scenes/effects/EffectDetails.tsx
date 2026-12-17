@@ -101,13 +101,18 @@ export function EffectDetails({
   // A save from the inspector should open at the name and tags, even
   // when appearance controls are taller than the phone's viewport.
   useLayoutEffect(() => {
-    if (!saving || file || !active) return;
-    const frame = requestAnimationFrame(() => {
-      saveName.current?.focus({ preventScroll: true });
-      saveName.current?.select();
-      saveName.current?.scrollIntoView({ block: "center" });
-    });
-    return () => cancelAnimationFrame(frame);
+    const input = saveName.current;
+    if (!saving || file || !active || !input) return;
+    const focus = () => {
+      if (saveName.current !== input) return;
+      input.focus({ preventScroll: true });
+      input.select();
+      input.scrollIntoView({ block: "center" });
+    };
+    // On first mount the parent still needs to call showModal(). Finish
+    // before the next user input so a move to Tags isn't overridden.
+    if (input.closest("dialog[open]")) focus();
+    else queueMicrotask(focus);
   }, [saving, file, active]);
   const create = tile.origin === "create";
   const templates = builtIns.filter(

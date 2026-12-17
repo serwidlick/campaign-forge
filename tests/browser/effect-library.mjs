@@ -84,9 +84,30 @@ export async function checkEffectLibrary({ open, page, button }) {
   await duration.pressSequentially("4.25");
   await duration.blur();
   assert.equal(await duration.inputValue(), "4.25");
+  // Move straight to Tags before the next paint. A deferred autofocus
+  // must not pull the user back into the name field mid-edit.
+  await gallery.evaluate((dialog) => {
+    const observer = new MutationObserver(() => {
+      const tags = [...dialog.querySelectorAll("label")].find(
+        (label) => label.textContent.trim() === "Tags",
+      )?.control;
+      if (!tags) return;
+      observer.disconnect();
+      tags.focus();
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
+  });
   await click("Save to My effects");
+  const tags = gallery.getByLabel("Tags", { exact: true });
+  assert.ok(
+    await tags.evaluate(async (input) => {
+      await new Promise(requestAnimationFrame);
+      return document.activeElement === input;
+    }),
+    "Opening the form must not steal focus back from Tags",
+  );
   await gallery.getByLabel("Effect name").fill("Lantern ash");
-  await gallery.getByLabel("Tags", { exact: true }).fill("night, fire");
+  await tags.fill("night, fire");
   await click("Save as new");
   await gallery.getByText("Saved to My effects.").waitFor();
   const saved = await page.evaluate(
