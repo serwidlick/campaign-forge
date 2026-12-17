@@ -22,9 +22,9 @@ use references::check_clip_references;
 mod tests;
 mod trash;
 mod visual;
-pub use visual::VisualCue;
 pub(crate) use visual::VisualFamily;
 pub(crate) use visual::reference_id as valid_visual_reference;
+pub use visual::{VisualCue, VisualCueGroup, VisualCueGroupMode};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -49,7 +49,7 @@ const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
 const MAX_DOCUMENT: usize = 1024 * 1024;
-pub(crate) const LATEST_SCENE_VERSION: u32 = 11;
+pub(crate) const LATEST_SCENE_VERSION: u32 = 12;
 const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +68,8 @@ pub struct Scene {
     pub items: Vec<SceneItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visual_cues: Vec<VisualCue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visual_cue_groups: Vec<VisualCueGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -96,6 +98,7 @@ pub(crate) struct EditorSupport {
     visual_cues_v2: bool,
     visual_cues_v3: bool,
     visual_cues_v4: bool,
+    visual_cue_groups: bool,
     effect_library: bool,
     recipe_level: u8,
 }
@@ -104,7 +107,13 @@ impl EditorSupport {
     pub(crate) fn version(self) -> u32 {
         let supported = match (self.audio_groups, self.visual_cues_v1) {
             (true, true) if self.visual_cues_v2 && self.visual_cues_v3 && self.visual_cues_v4 => {
-                (8 + u32::from(self.recipe_level)).min(LATEST_SCENE_VERSION)
+                // Versions 9–11 introduce recipe levels. Grouping uses a
+                // separate capability and adds no new drawing primitives.
+                if self.visual_cue_groups && self.recipe_level >= 3 {
+                    12
+                } else {
+                    8 + u32::from(self.recipe_level.min(3))
+                }
             }
             (true, true) if self.visual_cues_v2 && self.visual_cues_v3 => 7,
             (true, true) if self.visual_cues_v2 => 6,
@@ -910,7 +919,8 @@ fn list(
         "mapFogV1":true, "mapAnnotationsV1":true, "multiVideo":true, "audioPlaylist":true,
         "audioGroups":version >= 4, "visualCuesV1":version >= 5, "visualCuesV2":version >= 6,
         "visualCuesV3":version >= 7, "visualCuesV4":version >= 8,
-        "recipeLevel":version.saturating_sub(8), "effectLibrary":editor.effect_library
+        "visualCueGroups":version >= 12,
+        "recipeLevel":version.saturating_sub(8).min(3), "effectLibrary":editor.effect_library
     });
     // A layout-only read must not hash originals or probe playback copies.
     // Omit media entirely so an empty collection still means "all removed".

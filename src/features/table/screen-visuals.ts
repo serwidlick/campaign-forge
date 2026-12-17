@@ -10,6 +10,7 @@ import {
   visualCueVersion,
   weatherSettingsVersion,
 } from "@/features/scenes/visual-presets";
+import { visualGroupProblem } from "@/features/scenes/visual-groups";
 import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
@@ -17,6 +18,8 @@ type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
 export type VisualChannel = "visual" | "weather";
 export type VisualAction =
   | { cueId: string; visualOnly?: boolean; weatherTimed?: boolean }
+  | { groupId: string; visualOnly?: boolean; weatherTimed: boolean }
+  | { stopGroupId: string }
   | { stopCueId: string };
 
 export function activeWeather(screen: ScreenSummary) {
@@ -162,6 +165,56 @@ export function visualSound(screens: ScreenSummary[], id: string) {
     return "No linked speaker on the selected screens.";
 }
 
+/** The definition names the owning group even for solo starts. Only the
+ * active occurrence says which members Play all can still stop. */
+export function playingGroup(screen: ScreenSummary, id: string) {
+  return (
+    screen.visualCue?.groupId === id ||
+    activeWeather(screen).some((cue) => cue.groupId === id)
+  );
+}
+
+export function visualGroupIssue(
+  screens: ScreenSummary[],
+  id: string,
+  withSound: boolean,
+) {
+  const cues = screens[0]?.visualCues?.filter((cue) => cue.groupId === id);
+  if (!cues?.length) return "This cue group is unavailable.";
+  for (const screen of screens) {
+    if (!screen.weatherCues || screen.weatherSeq == null)
+      return `Update Screen ${screen.target} for group playback.`;
+    const group = screen.visualCueGroups?.find((g) => g.id === id);
+    const members = screen.visualCues?.filter((cue) => cue.groupId === id);
+    if (
+      group?.mode !== "together" ||
+      members?.length !== cues.length ||
+      cues.some(
+        (cue, i) => members[i]?.id !== cue.id || members[i]?.kind !== cue.kind,
+      )
+    )
+      return `This group is unavailable on Screen ${screen.target}.`;
+  }
+  const conflict = visualGroupProblem(cues);
+  if (conflict) return conflict;
+  const tracks = new Set<string>();
+  for (const cue of cues) {
+    const issue = visualIssue(
+      screens,
+      cue.id,
+      isWeather(cue.kind) ? "weather" : "visual",
+    );
+    if (issue) return issue;
+    if (!withSound || !cue.trackId) continue;
+    if (tracks.has(cue.trackId))
+      return "Two cues use the same sound. Uncheck Include linked sounds to play the visuals together.";
+    tracks.add(cue.trackId);
+    const problem = visualSound(screens, cue.id);
+    if (problem)
+      return problem + " Uncheck Include linked sounds to play visuals only.";
+  }
+}
+
 export function createVisualControls(
   { state, send, poll }: Pick<ScreenSession, "state" | "send" | "poll">,
   deadline: (epoch: string) => number,
@@ -177,8 +230,13 @@ export function createVisualControls(
   ) {
     const { status, uncertain } = state.getState();
     const presentationId = screens[0]?.presentationId;
-    const trigger = action && "cueId" in action ? action : undefined;
+    const trigger =
+      action && ("cueId" in action || "groupId" in action) ? action : undefined;
     const stop = action && "stopCueId" in action ? action.stopCueId : undefined;
+    const stopGroup =
+      action && "stopGroupId" in action ? action.stopGroupId : undefined;
+    const grouped =
+      stopGroup !== undefined || !!(trigger && "groupId" in trigger);
     const timer = watchdog(
       "Visual delivery unconfirmed. Check the screens before trying again.",
       4500,
@@ -194,7 +252,10 @@ export function createVisualControls(
           "Check the playing scene and select its screens again.",
         );
       const weather = channel === "weather";
+      if (grouped && weather)
+        throw new Error("A cue group controls its own weather layers.");
       if (
+        !grouped &&
         (trigger?.weatherTimed || stop !== undefined) &&
         (!weather || !layeredWeather(screens))
       )
@@ -203,8 +264,10 @@ export function createVisualControls(
       if (trigger) {
         const reason =
           visualBlock(screens) ||
-          visualIssue(screens, trigger.cueId, channel) ||
-          (!trigger.visualOnly && visualSound(screens, trigger.cueId));
+          ("groupId" in trigger
+            ? visualGroupIssue(screens, trigger.groupId, !trigger.visualOnly)
+            : visualIssue(screens, trigger.cueId, channel) ||
+              (!trigger.visualOnly && visualSound(screens, trigger.cueId)));
         if (reason) throw new Error(reason);
       }
       const visualTargets = screens.map((s) => {
@@ -217,6 +280,14 @@ export function createVisualControls(
           current.presentationId !== presentationId ||
           (weather &&
             (s.weatherCues == null) !== (current.weatherCues == null)) ||
+          (grouped &&
+            (s.weatherSeq == null ||
+              s.weatherSeq !== current.weatherSeq ||
+              !current.weatherCues ||
+              !current.visualCueGroups ||
+              (stopGroup !== undefined &&
+                (!playingGroup(s, stopGroup) ||
+                  !playingGroup(current, stopGroup))))) ||
           (stop !== undefined &&
             !current.weatherCues?.some((c) => c.id === stop)) ||
           s.pairingRevision == null ||
@@ -231,6 +302,7 @@ export function createVisualControls(
           revision: s.revision,
           pairingRevision: s.pairingRevision,
           seq,
+          ...(grouped && { weatherSeq: s.weatherSeq }),
         };
       });
       const command: VisualCommand = {
@@ -248,6 +320,7 @@ export function createVisualControls(
           : {
               action: "clearVisual",
               ...(stop !== undefined && { cueId: stop }),
+              ...(stopGroup !== undefined && { groupId: stopGroup }),
             }),
       };
       await timer.wait(send(command));

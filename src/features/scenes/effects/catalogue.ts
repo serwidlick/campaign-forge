@@ -340,7 +340,10 @@ export function instantiate(
       sourceId: saved?.effect.artworkId,
     });
   }
-  if (!current) return cue;
+  if (!current) {
+    const group = scene.visualCueGroups?.at(-1);
+    return group ? { ...cue, groupId: group.id } : cue;
+  }
   const sameKind = current.kind === cue.kind;
   const keepSource =
     sameKind &&
@@ -349,6 +352,7 @@ export function instantiate(
   return {
     ...cue,
     id: current.id,
+    groupId: current.groupId,
     name: current.name,
     durationMs: current.durationMs,
     trackId: current.trackId,

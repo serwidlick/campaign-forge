@@ -9,7 +9,12 @@ import { portraitOf } from "@/features/images/portrait-model";
 import { published } from "@/features/map/fog-model";
 import { mapLinks } from "@/features/map/map-model";
 import { audienceOf } from "@/features/table/players-model";
-import type { ElementSummary, PagedScreenSource, VisualCue } from "@/lib/types";
+import type {
+  ElementSummary,
+  PagedScreenSource,
+  VisualCue,
+  VisualCueGroup,
+} from "@/lib/types";
 
 export type Rect = [number, number, number, number];
 export type Kind =
@@ -58,6 +63,7 @@ export interface Scene {
   items: SceneItem[];
   notes: string;
   visualCues?: VisualCue[];
+  visualCueGroups?: VisualCueGroup[];
   tracks?: SceneTrack[];
   audioGroups?: AudioGroup[];
   audioMode?: "together" | "playlist" | "repeatPlaylist";
@@ -161,6 +167,7 @@ export interface Library {
   visualCuesV2?: boolean;
   visualCuesV3?: boolean;
   visualCuesV4?: boolean;
+  visualCueGroups?: boolean;
   recipeLevel?: number;
   effectLibrary?: boolean;
   records?: SceneRecord[];
@@ -250,6 +257,9 @@ export function newScene(
 
 export function duplicate(scene: Scene, order: number): Scene {
   const groupIds = new Map(scene.audioGroups?.map((g) => [g.id, itemId()]));
+  const cueGroupIds = new Map(
+    scene.visualCueGroups?.map((g) => [g.id, itemId()]),
+  );
   const trackIds = new Map(scene.tracks?.map((t) => [t.id, itemId()]));
   const layerIds = new Map(scene.items.map((i) => [i.id, itemId()]));
   return {
@@ -261,10 +271,17 @@ export function duplicate(scene: Scene, order: number): Scene {
       " (copy)",
     order,
     items: scene.items.map((item) => ({ ...item, id: layerIds.get(item.id)! })),
+    ...(scene.visualCueGroups && {
+      visualCueGroups: scene.visualCueGroups.map((group) => ({
+        ...group,
+        id: cueGroupIds.get(group.id)!,
+      })),
+    }),
     ...(scene.visualCues && {
       visualCues: scene.visualCues.map((cue) => ({
         ...cloneAppearance(cue),
         id: itemId(),
+        ...(cue.groupId && { groupId: cueGroupIds.get(cue.groupId) }),
         ...(cue.trackId && {
           trackId: trackIds.get(cue.trackId) ?? cue.trackId,
         }),
@@ -575,6 +592,7 @@ export function previewRevision(scene: Scene, library: Library) {
     scene.id ? library.scenes.find((s) => s.id === scene.id)?.revision : null,
     scene.master,
     scene.visualCues,
+    scene.visualCueGroups,
     scene.audioMode ?? "together",
     scene.audioGroups,
     scene.crossfadeMs,
@@ -759,6 +777,21 @@ function sameVisualCues(a: VisualCue[] = [], b: VisualCue[] = []) {
   );
 }
 
+function sameCueGroups(a: VisualCueGroup[] = [], b: VisualCueGroup[] = []) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((group, i) => {
+        const other = b[i]!;
+        return (
+          group.id === other.id &&
+          group.name === other.name &&
+          group.mode === other.mode
+        );
+      }))
+  );
+}
+
 /** Saved layout includes GM-only fields. Rust sends null for absent options. */
 export function sameLayout(a: Scene, b?: Scene) {
   if (!b || !a.id || !a.revision || a.id !== b.id || a.revision !== b.revision)
@@ -772,6 +805,7 @@ export function sameLayout(a: Scene, b?: Scene) {
       sameCanvas(a, b) &&
       sameMix(a, b) &&
       sameVisualCues(a.visualCues, b.visualCues) &&
+      sameCueGroups(a.visualCueGroups, b.visualCueGroups) &&
       a.items.length === b.items.length &&
       a.items.every((item, i) => {
         const other = b.items[i]!;
@@ -822,10 +856,10 @@ function requiredVersion(patch: Partial<Scene>) {
   return 1;
 }
 
-// A history entry remembers the floor it had before the first unsaved
-// recipe. Only an edit can raise the legacy floor. A fresh save or reload
+// A history entry remembers the floor before the first unsaved recipe
+// or cue group. Only an edit can raise the legacy floor. Saving or reloading
 // starts a new history at the persisted version, including v9+ files.
-const recipeFloors = new WeakMap<Scene, number>();
+const legacyFloors = new WeakMap<Scene, number>();
 
 export function editedScene(
   scene: Scene,
@@ -835,7 +869,7 @@ export function editedScene(
   const next = { ...scene, ...patch };
   const floor = Math.max(
     saved?.version ?? 1,
-    recipeFloors.get(scene) ?? scene.version,
+    legacyFloors.get(scene) ?? scene.version,
     requiredVersion({
       ...patch,
       visualCues: patch.visualCues?.filter((cue) => cue.kind !== "atmosphere"),
@@ -843,9 +877,10 @@ export function editedScene(
   );
   next.version = Math.max(
     floor,
+    next.visualCueGroups?.length ? 12 : 1,
     ...(next.visualCues ?? []).map(visualCueVersion),
   );
-  if (floor < next.version) recipeFloors.set(next, floor);
+  if (floor < next.version) legacyFloors.set(next, floor);
   return next;
 }
 

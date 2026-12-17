@@ -10,13 +10,17 @@ const [
     layeredWeather,
     visualBlock,
     visualIssue,
+    visualGroupIssue,
+    playingGroup,
     visualSound,
     sampleHostClock,
   },
+  { visualRequest, visualProgress },
 ] = await loadModule([
   "/src/features/table/screen-controller.ts",
   "/src/features/table/now-playing-screens.ts",
   "/src/features/table/screen-visuals.ts",
+  "/src/features/table/use-visual-delivery.ts",
 ]);
 
 const bell = {
@@ -181,6 +185,197 @@ function weatherSeat(target) {
     ],
   };
 }
+
+function groupedSeat(target) {
+  const screen = weatherSeat(target);
+  return {
+    ...screen,
+    visualCueGroups: [
+      { id: "arrival", name: "Private group", mode: "together" },
+    ],
+    visualCues: screen.visualCues.map((cue) => ({
+      ...cue,
+      groupId: "arrival",
+      ...(cue.id === "storm" && { trackId: "thunder" }),
+    })),
+  };
+}
+
+test("Play all addresses a confirmed group with one command and both sequences", async () => {
+  const screens = [groupedSeat(1), groupedSeat(2)];
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const play = (targets, flags) =>
+    controller.visual("table", targets, "start", {
+      groupId: "arrival",
+      weatherTimed: true,
+      ...flags,
+    });
+  await play(screens);
+  assert.equal(sent.length, 1);
+  const { acceptByMs, ...command } = sent[0];
+  assert.ok(acceptByMs >= 3300);
+  assert.deepEqual(command, {
+    action: "triggerVisual",
+    epoch: "table",
+    presentationId: "show-A",
+    requestId: "start",
+    groupId: "arrival",
+    weatherTimed: true,
+    visualTargets: [
+      { target: 1, revision: 11, pairingRevision: 3, seq: 3, weatherSeq: 27 },
+      { target: 2, revision: 11, pairingRevision: 6, seq: 3, weatherSeq: 27 },
+    ],
+  });
+  for (const patch of [
+    { weatherSeq: 26 },
+    { visualSeq: 2 },
+    { revision: 10 },
+    { pairingRevision: 9 },
+    { presentationId: "old" },
+  ]) {
+    await assert.rejects(
+      play([screens[0], { ...screens[1], ...patch }]),
+      /changed/,
+    );
+  }
+  for (const patch of [
+    { weatherCues: undefined },
+    { visualCueGroups: [] },
+    { visualCues: screens[1].visualCues.slice(1) },
+    { visualCueGroups: [{ id: "arrival", mode: "individual" }] },
+    { visualCuesV2: false },
+  ])
+    await assert.rejects(
+      play([screens[0], { ...screens[1], ...patch }]),
+      /Screen 2/,
+    );
+  await assert.rejects(play([screens[1]]), /No linked speaker/);
+  await play([screens[1]], { weatherTimed: false, visualOnly: true });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].weatherTimed, false);
+  assert.equal(sent[1].visualOnly, true);
+});
+
+test("groups reject duplicate slots and allow an explicit silent fallback for shared sounds", () => {
+  const screen = groupedSeat(1);
+  const extra = {
+    ...screen.visualCues[0],
+    id: "other",
+    name: "Another title",
+    kind: "title",
+  };
+  screen.visualCues.push(extra);
+  assert.match(visualGroupIssue([screen], "arrival", false), /Foreground/);
+  extra.kind = "rain";
+  assert.match(visualGroupIssue([screen], "arrival", true), /Rain/);
+  extra.kind = "waves";
+  screen.weatherVersion = 8;
+  assert.match(visualGroupIssue([screen], "arrival", true), /same sound/);
+  assert.equal(visualGroupIssue([screen], "arrival", false), undefined);
+});
+
+test("a group stop uses only TVs still running its members and never adopts a solo restart", async () => {
+  const first = groupedSeat(1);
+  const second = groupedSeat(2);
+  first.weatherCues[1].groupId = "arrival";
+  const { controller, sent } = host([first, second]);
+  await controller.poll();
+  assert.equal(playingGroup(first, "arrival"), true);
+  assert.equal(playingGroup(second, "arrival"), false);
+  const stop = (targets) =>
+    controller.visual("table", targets, "stop", { stopGroupId: "arrival" });
+  await assert.rejects(stop([first, second]), /changed/);
+  await assert.rejects(stop([{ ...first, visualSeq: 1 }]), /changed/);
+  await assert.rejects(stop([{ ...first, weatherSeq: 26 }]), /changed/);
+  await stop([first]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, "clearVisual");
+  assert.equal(sent[0].groupId, "arrival");
+  assert.ok(!("cueId" in sent[0]));
+  assert.ok(!("weather" in sent[0]));
+  assert.deepEqual(sent[0].visualTargets, [
+    { target: 1, revision: 11, pairingRevision: 3, seq: 3, weatherSeq: 27 },
+  ]);
+});
+
+test("group delivery tracks both receipts and every layer when another weather request intervenes", () => {
+  const screen = groupedSeat(1);
+  const action = { groupId: "arrival", weatherTimed: true };
+  const request = visualRequest("all", [screen], "group", action);
+  assert.equal(visualProgress(request, [screen]).awaitingSequence, true);
+  const started = {
+    ...screen,
+    visualSeq: 4,
+    weatherSeq: 30,
+    visualResult: { requestId: "all", state: "painted" },
+    weatherResult: { requestId: "all", state: "pending" },
+    weatherCues: ["rain", "fog", "storm"].map((id) => ({
+      id,
+      requestId: "all",
+      groupId: "arrival",
+      painted: id !== "storm",
+    })),
+  };
+  const { next, awaitingSequence } = visualProgress(request, [started]);
+  assert.equal(awaitingSequence, false);
+  assert.deepEqual(
+    next.waiting.map((r) => r.channel),
+    ["weather"],
+  );
+  assert.deepEqual(next.missing, []);
+  const updated = {
+    ...started,
+    weatherSeq: 31,
+    weatherResult: { requestId: "later", state: "painted" },
+  };
+  assert.equal(visualProgress(next, [updated]).next.waiting.length, 1);
+  const replaced = { ...updated, weatherCues: updated.weatherCues.slice(0, 2) };
+  assert.deepEqual(visualProgress(next, [replaced]).next.missing, [1]);
+  updated.weatherCues[2].painted = true;
+  const painted = visualProgress(next, [updated]).next;
+  assert.deepEqual(painted.waiting, []);
+  assert.deepEqual(painted.missing, []);
+  assert.deepEqual(
+    visualProgress(request, [{ ...started, revision: 12 }]).next.missing,
+    [1],
+  );
+
+  const stopping = visualRequest("clear", [started], "group", {
+    stopGroupId: "arrival",
+  });
+  assert.deepEqual(
+    stopping.waiting.map((r) => r.channel),
+    ["weather"],
+  );
+  const after = {
+    ...started,
+    weatherSeq: 32,
+    weatherCues: [],
+    weatherResult: { requestId: "clear", state: "cleared" },
+  };
+  const cleared = visualProgress(stopping, [after]).next;
+  assert.deepEqual(cleared.waiting, []);
+  assert.deepEqual(cleared.missing, []);
+
+  // A timed foreground can expire without advancing visualSeq. The solo
+  // rain left on the same TV cannot count as a member of the group stop.
+  const groupTitle = {
+    ...screen,
+    visualCue: { id: "bell", groupId: "arrival", requestId: "all" },
+  };
+  const last = visualRequest("stop", [groupTitle], "group", {
+    stopGroupId: "arrival",
+  });
+  assert.deepEqual(
+    last.waiting.map((r) => r.channel),
+    ["visual"],
+  );
+  assert.equal(visualProgress(last, [groupTitle]).awaitingSequence, true);
+  const expired = visualProgress(last, [screen]).next;
+  assert.deepEqual(expired.waiting, []);
+  assert.deepEqual(expired.missing, []);
+});
 
 test("layered weather can stop one cue or the whole stack without touching the foreground", async () => {
   const screens = [weatherSeat(1), weatherSeat(2)];

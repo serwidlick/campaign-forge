@@ -122,6 +122,7 @@ export function changePreset(
   return {
     id,
     name,
+    ...(cue.groupId && { groupId: cue.groupId }),
     // Water in the usual amber looks like mud. Start each preset in its own
     // colour, but keep one the GM has chosen.
     color: startingColors.has(color) ? preset.color : color,

@@ -19,6 +19,12 @@ Explicit strength needs scene version 7. Omitting strength keeps the version 6 d
 
 The gallery builds its stills from the visible shapes and colours. Adding a particle variation needs no new thumbnail or React branch. If you add a primitive, keep the compact symbol and colour pairs in `swatchesFor` and Rust’s `EffectRecipe::swatches` aligned. Add its sample to [EffectStill](../src/features/scenes/effects/EffectStill.tsx) without loading private artwork.
 
+## Group scene cues
+
+Scene version 12 adds private `visualCueGroups` with a stable ID, name and playback mode. Each grouped cue stores one `groupId`. Array order determines group and row order. The editor negotiates grouping separately from recipe support. Version 12 still uses recipe level 3, so reserve a newer scene version for the next drawing primitive.
+
+The host resolves **Play all** against the confirmed picture, checks the entire audience and starts compatible members on one clock. A group can use one foreground slot and one of each weather kind. Keep [the editor conflict check](../src/features/scenes/visual-groups.ts) aligned with [host validation](../src-tauri/src/table/server/screen/visual/control.rs). The receiver gets the existing projected layers. Only the GM sees the group name and membership. A solo replay takes ownership of its slot so a later group stop leaves it running.
+
 ## Add a drawing primitive
 
 For example, a new fog-like primitive with a different drawing inside a composition would need the following changes.

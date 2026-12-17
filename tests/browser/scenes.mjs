@@ -14,6 +14,7 @@ import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEffectLibrary } from "./effect-library.mjs";
+import { checkCueGroups } from "./cue-groups.mjs";
 import { checkEncounter } from "./encounter.mjs";
 
 const { browser, page, button, canvas, open, box, modules, errors } =
@@ -794,6 +795,7 @@ try {
   );
   await checkSceneVisuals({ page, open, button, canvas });
   await checkEffectLibrary({ page, open, button });
+  await checkCueGroups({ page, open, button });
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);

@@ -1,6 +1,8 @@
 use super::*;
 use crate::table::server::screen::tests::picture_fixture;
 
+mod groups;
+
 fn title() -> VisualCue {
     serde_json::from_value(json!({
         "id":"private-cue-id","name":"Secret notes","kind":"title","placement":"bottom",
@@ -516,7 +518,7 @@ fn offscreen_highlights_keep_their_deadline_without_exposing_old_coordinates() {
         cue.clone(),
         "run".into(),
         playback::clock(),
-        true,
+        Origin::Manual,
         Some(ring(0.5)),
     );
     let before = visual.monitor(3, true);
@@ -721,7 +723,8 @@ fn automatic_effect_waits_for_paint_and_cannot_replay_on_retry() {
     assert!(s.visual.painted());
     s.observe_visual(&poll);
     assert!(s.visual.active.is_none());
-    s.visual.start(title(), "next".into(), 0, true, None);
+    s.visual
+        .start(title(), "next".into(), 0, Origin::Manual, None);
     s.visual.expire(u64::MAX);
     assert_eq!(s.visual.last.as_ref().unwrap().state, Outcome::Missed);
     s.observe_visual(&poll);

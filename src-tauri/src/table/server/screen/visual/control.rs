@@ -13,6 +13,7 @@ struct Target {
     pairing_revision: u64,
     revision: u64,
     seq: u64,
+    weather_seq: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -20,11 +21,86 @@ struct Target {
 pub(in super::super) struct Request {
     request_id: String,
     cue_id: Option<String>,
+    group_id: Option<String>,
     visual_targets: Vec<Target>,
     accept_by_ms: u64,
     visual_only: bool,
     weather: bool,
     weather_timed: bool,
+}
+
+impl Request {
+    fn weather_for(&self, cue: &VisualCue) -> bool {
+        self.weather || (self.group_id.is_some() && cue.weather())
+    }
+
+    // Only a group ID crosses the command boundary. Resolve its members on
+    // the approved presentation, never from the GM's current editor draft.
+    fn resolve(&self, scene: &Scene, trigger: bool) -> Result<Vec<VisualCue>, String> {
+        let Some(id) = &self.group_id else {
+            if !trigger {
+                return Ok(vec![]);
+            }
+            let cue = scene
+                .visual_cues
+                .iter()
+                .find(|c| Some(&c.id) == self.cue_id.as_ref())
+                .ok_or("That visual is no longer available.")?;
+            if self.weather && !cue.weather() {
+                return Err("Choose a weather cue.".into());
+            }
+            return Ok(vec![cue.clone()]);
+        };
+        if !scene
+            .visual_cue_groups
+            .iter()
+            .any(|g| g.id == *id && g.mode == scenes::VisualCueGroupMode::Together)
+        {
+            return Err("Choose a Together group on the current picture.".into());
+        }
+        if !trigger {
+            return Ok(vec![]);
+        }
+        let members: Vec<_> = scene
+            .visual_cues
+            .iter()
+            .filter(|c| c.group_id.as_ref() == Some(id))
+            .cloned()
+            .collect();
+        if members.is_empty() {
+            return Err("Add a cue to this group first.".into());
+        }
+        for (index, cue) in members.iter().enumerate() {
+            if members[..index]
+                .iter()
+                .any(|other| (!cue.weather() && !other.weather()) || cue.kind == other.kind)
+            {
+                return Err("These cues share a visual layer. Choose one foreground and one of each weather effect.".into());
+            }
+        }
+        Ok(members)
+    }
+
+    fn tracks(&self, cues: &[VisualCue]) -> Vec<LinkedTrack> {
+        let mut tracks = Vec::new();
+        if !self.visual_only {
+            let mut offset = 0;
+            for cue in cues {
+                let weather = self.weather_for(cue);
+                if weather {
+                    offset += 1;
+                }
+                if let Some(id) = &cue.track_id {
+                    tracks.push(LinkedTrack {
+                        id: id.clone(),
+                        weather_offset: weather.then_some(offset),
+                        duration_ms: (!weather || self.weather_timed).then_some(cue.duration_ms),
+                    });
+                }
+            }
+        }
+        tracks
+    }
 }
 
 // Only IDs within the acceptance window need retaining. A retransmission
@@ -45,7 +121,7 @@ struct ActionPlan {
     projected: Option<Arc<Value>>,
     artwork: Option<Arc<weather::Artwork>>,
     slots: Vec<usize>,
-    cue: Option<VisualCue>,
+    cues: Vec<VisualCue>,
     picture: Presentation,
 }
 
@@ -101,7 +177,11 @@ impl Displays {
             );
         }
         let trigger = matches!(cmd.action, Action::TriggerVisual);
-        if request.weather_timed && (!request.weather || !trigger) {
+        let grouped = request.group_id.is_some();
+        if grouped && (cmd.editor.version() < 12 || request.cue_id.is_some() || request.weather) {
+            return Err("Use a current GM app and choose only one cue group.".into());
+        }
+        if request.weather_timed && (!(request.weather || grouped) || !trigger) {
             return Err(STALE.into());
         }
         let occurrence = cmd.presentation_id.as_ref().ok_or(STALE)?;
@@ -123,10 +203,24 @@ impl Displays {
                         s.visual.seq
                     }
                 || &item.occurrence != occurrence
+                || (grouped && target.weather_seq != Some(s.visual.weather.seq))
             {
                 return Err(STALE.into());
             }
             let (first, fingerprint) = shared.get_or_insert((picture, &item.fingerprint));
+            if grouped {
+                if !s.visual.weather.layered {
+                    return Err(format!(
+                        "Update Screen {} for grouped visual cues.",
+                        target.target
+                    ));
+                }
+                if first.scene.visual_cue_groups != picture.scene.visual_cue_groups
+                    || first.scene.visual_cues != picture.scene.visual_cues
+                {
+                    return Err(STALE.into());
+                }
+            }
             if request.weather {
                 let weather = &s.visual.weather;
                 let stopping = if !trigger && cmd.editor.version() >= 7 {
@@ -182,37 +276,21 @@ impl Displays {
         }
         // A GM can address an individual TV or every member of the Show.
         // Clear can also address the subset still playing a particular cue.
-        let cue = if trigger {
-            if slots.len() > 1
-                && self.slots.iter().enumerate().any(|(i, s)| {
-                    !slots.contains(&i)
-                        && s.item.as_ref().is_some_and(|p| &p.occurrence == occurrence)
-                })
-            {
-                return Err(STALE.into());
-            }
-            let picture = shared.ok_or(STALE)?.0;
-            Some(
-                picture
-                    .scene
-                    .visual_cues
-                    .iter()
-                    .find(|cue| Some(&cue.id) == request.cue_id.as_ref())
-                    .ok_or("That visual is no longer available.")?
-                    .clone(),
-            )
-        } else {
-            None
-        };
+        if trigger
+            && slots.len() > 1
+            && self.slots.iter().enumerate().any(|(i, s)| {
+                !slots.contains(&i) && s.item.as_ref().is_some_and(|p| &p.occurrence == occurrence)
+            })
+        {
+            return Err(STALE.into());
+        }
+        let cues = request.resolve(&shared.ok_or(STALE)?.0.scene, trigger)?;
         let picture = self.slots[slots[0]].item.clone().ok_or(STALE)?;
-        if let Some(cue) = &cue {
-            if request.weather && !cue.weather() {
-                return Err("Choose a weather cue.".into());
-            }
+        for cue in &cues {
             for &i in &slots {
                 let screen = &self.slots[i];
                 if cue.recipe.is_some() {
-                    if !request.weather || !screen.visual.weather.layered {
+                    if !request.weather_for(cue) || !screen.visual.weather.layered {
                         return Err(format!(
                             "Screen {} needs layered weather for this atmosphere.",
                             i + 1
@@ -245,7 +323,7 @@ impl Displays {
             projected: None,
             artwork: None,
             slots,
-            cue,
+            cues,
             picture,
         }))
     }
@@ -255,7 +333,7 @@ impl Displays {
         plan: ActionPlan,
         cmd: &Command,
         owner: Option<&Controller>,
-        sound: Option<playback::LinkedSound>,
+        sound: Option<playback::LinkedSounds>,
     ) -> Result<(), String> {
         let request = &cmd.visual;
         let now = playback::clock();
@@ -263,12 +341,8 @@ impl Displays {
             return Err("The visual request expired.".into());
         }
         let at = if let Some(sound) = sound {
-            let start = now + playback::LEAD_MS;
-            let cue = plan.cue.as_ref().ok_or(STALE)?;
-            let end = (!request.weather || request.weather_timed)
-                .then(|| start + u64::from(cue.duration_ms));
-            sound.commit(self, owner, now, request.weather, end)?;
-            start
+            sound.commit(self, owner, now)?;
+            now + playback::LEAD_MS
         } else {
             // Small coalescing window for a common start on silent displays.
             now + 75
@@ -280,37 +354,60 @@ impl Displays {
         } else {
             weather::Mode::Held
         };
+        let origin = if request.group_id.is_some() {
+            Origin::Together
+        } else {
+            Origin::Manual
+        };
         for i in plan.slots {
             let s = &mut self.slots[i];
             s.update_visual(|s| {
-                if request.weather {
-                    if let Some(cue) = &plan.cue {
-                        s.visual.weather.start(
-                            cue.clone(),
-                            at,
-                            request.request_id.clone(),
-                            mode,
-                            plan.artwork.clone(),
-                        );
-                    } else {
+                if plan.cues.is_empty() {
+                    if let Some(id) = &request.group_id {
+                        s.visual.weather.stop_group(id, &request.request_id);
+                        if !s
+                            .visual
+                            .active
+                            .as_ref()
+                            .is_some_and(|a| a.origin.group(&a.cue) == Some(id))
+                        {
+                            return;
+                        }
+                    } else if request.weather {
                         s.visual
                             .weather
                             .stop(request.cue_id.as_deref(), request.request_id.clone());
+                        return;
                     }
-                } else if let Some(cue) = &plan.cue {
-                    s.visual.start(
-                        cue.clone(),
-                        request.request_id.clone(),
-                        at,
-                        true,
-                        plan.projected.clone(),
-                    );
-                } else {
                     s.visual.stop();
                     s.visual.last = Some(ResultSummary {
                         request_id: request.request_id.clone(),
                         state: Outcome::Cleared,
                     });
+                }
+                for cue in &plan.cues {
+                    if request.weather_for(cue) {
+                        s.visual.weather.start(
+                            cue.clone(),
+                            at,
+                            request.request_id.clone(),
+                            mode,
+                            if cue.shows_artwork() {
+                                plan.artwork.clone()
+                            } else {
+                                None
+                            },
+                            origin,
+                        );
+                    } else {
+                        s.visual.start(
+                            cue.clone(),
+                            request.request_id.clone(),
+                            at,
+                            origin,
+                            plan.projected.clone(),
+                        );
+                    }
                 }
             });
             s.changed.send_replace(());
@@ -334,26 +431,21 @@ impl ScreenHub {
                 let Some(plan) = displays.visual_plan(&self.epoch, cmd)? else {
                     return Ok(None);
                 };
-                let sound = match plan.cue.as_ref().and_then(|c| c.track_id.as_deref()) {
-                    Some(id) if !cmd.visual.visual_only => {
-                        Some(playback::LinkedSound::snapshot(displays, &plan.slots, id)?)
-                    }
-                    _ => None,
-                };
-                Ok(Some((plan.picture, plan.cue, sound)))
+                let tracks = cmd.visual.tracks(&plan.cues);
+                let sound = playback::LinkedSounds::snapshot(displays, &plan.slots, &tracks)?;
+                Ok(Some((plan.picture, plan.cues, sound)))
             })?
         } else {
             None
         };
-        let (approved, cue, sound) = match snapshot {
-            Some((item, cue, link)) => (Some(item), cue, link),
-            None => (None, None, None),
+        let (approved, cues, sound) = match snapshot {
+            Some((item, cues, link)) => (Some(item), cues, link),
+            None => (None, vec![], None),
         };
         let mut projected = None;
         let mut artwork = None;
-        if let (Some(item), Some(cue)) = (&approved, &cue)
-            && cue.uses_source()
-        {
+        for cue in cues.iter().filter(|cue| cue.uses_source()) {
+            let item = approved.as_ref().ok_or(STALE)?;
             let _permit = state.scene_renders.try_acquire().map_err(|_| media::BUSY)?;
             let picture = item.picture.as_ref().ok_or(STALE)?;
             let proof = item.card_approvals.get(&cue.id).map(String::as_str);
@@ -361,7 +453,7 @@ impl ScreenHub {
                 share::scene::visual::project_visual_verified(state, &picture.scene, cue, proof)?;
             if cue.shows_artwork() {
                 artwork = Some(weather::Artwork::separate(effect)?);
-            } else {
+            } else if !cmd.visual.weather_for(cue) {
                 projected = Some(Arc::new(effect));
             }
         }
@@ -376,12 +468,12 @@ impl ScreenHub {
         let _seats = Controller::authorise_presentation(state, &self.campaign, owner, presenter)?;
         self.change(|displays, _| {
             if let Some(mut plan) = displays.visual_plan(&self.epoch, cmd)? {
-                if plan.cue.is_some() {
+                if !plan.cues.is_empty() {
                     let old = approved.as_ref().ok_or(STALE)?;
                     if version != state.version()
                         || old.fingerprint != plan.picture.fingerprint
                         || old.card_approvals != plan.picture.card_approvals
-                        || plan.cue != cue
+                        || plan.cues != cues
                     {
                         return Err(STALE.into());
                     }

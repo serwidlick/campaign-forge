@@ -12,6 +12,9 @@ import { Button } from "@/components/Button";
 import type { VisualCue } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { EffectBrowser } from "./effects/EffectBrowser";
+import type { Selection as EffectSelection } from "./effects/EffectDetails";
+import type { ListDrop } from "@/components/use-list-drag";
+import { members, placeVisualCue, stepVisualCue } from "./visual-groups";
 import { VisualCueList } from "./VisualCueList";
 import { addCueTrack } from "./audio/groups";
 import type { Take } from "./media-model";
@@ -44,7 +47,9 @@ export function useVisualCues(
     scene: Scene;
     current?: VisualCue;
     campaignId?: string;
-    intent?: "layers" | "save";
+    target?: ListDrop;
+    initial?: EffectSelection;
+    intent?: "layers" | "save" | "create";
   }>();
   const version = editorVisualVersion(library);
   const enabled = !broadcasting && version > 0;
@@ -77,11 +82,24 @@ export function useVisualCues(
     setBrowser({ scene, campaignId, current: cue, intent });
   }
 
+  function add(target: ListDrop, create = false, initial?: EffectSelection) {
+    endBurst();
+    trial.stop();
+    select(undefined);
+    setBrowser({
+      scene,
+      campaignId,
+      target,
+      initial,
+      intent: create ? "create" : undefined,
+    });
+  }
   function open(id: string) {
     endBurst();
     select({ id });
   }
   function close() {
+    trial.stop();
     setBrowser(undefined);
     if (selection) select(undefined);
   }
@@ -96,7 +114,7 @@ export function useVisualCues(
       placing: placing && visualPreset(next.kind)?.family === "focus",
     });
     const visualCues = [...cues];
-    visualCues[index] = next;
+    visualCues[index] = cue.groupId ? { ...next, groupId: cue.groupId } : next;
     patch({ ...audio, visualCues }, merge && "visual-" + cue.id + "-" + merge);
   }
   function addSound(take: Take) {
@@ -113,18 +131,28 @@ export function useVisualCues(
   }
   function insert(next: VisualCue) {
     if (full) return;
-    const visualCues = [...cues];
-    visualCues.splice(cue ? index + 1 : cues.length, 0, next);
-    patch({ visualCues });
+    const change = placeVisualCue(
+      scene,
+      next,
+      cue
+        ? {
+            groupId: cue.groupId,
+            anchorId: cue.id,
+            edge: "after",
+          }
+        : (browser?.target ?? {}),
+    );
+    if (!change) return;
+    patch(change);
     open(next.id);
   }
   function move(delta: 1 | -1) {
-    if (!cue || !cues[index + delta]) return;
-    const visualCues = [...cues];
-    visualCues.splice(index, 1);
-    visualCues.splice(index + delta, 0, cue);
-    patch({ visualCues });
+    if (!cue) return;
+    const next = stepVisualCue(scene, cue, delta);
+    if (next) patch(next);
   }
+  const siblings = members(scene, cue?.groupId);
+  const back = library.visualCueGroups ? "Back to effects" : "Back to layers";
   const canvas =
     cue &&
     (placing ? (
@@ -144,8 +172,8 @@ export function useVisualCues(
             <button
               className={icon + " mr-auto"}
               onClick={close}
-              title="Back to layers"
-              aria-label="Back to layers"
+              title={back}
+              aria-label={back}
             >
               <ArrowLeft size={15} />
             </button>
@@ -153,7 +181,7 @@ export function useVisualCues(
               className={icon}
               aria-label="Move cue up"
               title="Move cue up"
-              disabled={!index}
+              disabled={siblings[0] === cue}
               onClick={() => move(-1)}
             >
               <ArrowUp size={14} />
@@ -162,7 +190,7 @@ export function useVisualCues(
               className={icon}
               aria-label="Move cue down"
               title="Move cue down"
-              disabled={index === cues.length - 1}
+              disabled={siblings.at(-1) === cue}
               onClick={() => move(1)}
             >
               <ArrowDown size={14} />
@@ -245,6 +273,27 @@ export function useVisualCues(
               </Button>
             </div>
           </div>
+          {!!scene.visualCueGroups?.length && (
+            <label className="block space-y-1">
+              <span>Move to group</span>
+              <select
+                className="w-full min-w-0 rounded border border-ink-700 bg-ink-950 p-2 text-sm"
+                value={cue.groupId}
+                onChange={(e) => {
+                  const moved = placeVisualCue(scene, cue.id, {
+                    groupId: e.target.value,
+                  });
+                  if (moved) patch(moved);
+                }}
+              >
+                {scene.visualCueGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <VisualCueSettings
             browse={browse}
             canSave={!!library.effectLibrary}
@@ -303,8 +352,18 @@ export function useVisualCues(
       }}
       library={library}
       intent={browser.intent}
+      initial={browser.initial}
       close={() => setBrowser(undefined)}
     />
   );
-  return { canvas, inspector, gallery, editing: cue?.id, close };
+  return {
+    canvas,
+    inspector,
+    gallery,
+    editing: cue?.id,
+    close,
+    open,
+    add,
+    version,
+  };
 }

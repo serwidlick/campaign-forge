@@ -121,6 +121,7 @@ impl Record {
                     canvas: *canvas,
                     tracks: vec![],
                     visual_cues: vec![],
+                    visual_cue_groups: vec![],
                     audio_mode: None,
                     audio_groups: vec![],
                     master: None,

@@ -399,6 +399,144 @@ fn recipe_draft(level: usize) -> Value {
     scene
 }
 
+fn grouped() -> Value {
+    let mut scene = with_cues();
+    scene["version"] = json!(12);
+    let group = Uuid::new_v4().to_string();
+    scene["visualCueGroups"] = json!([
+        {"id":group,"name":"Landing","mode":"together"},
+        {"id":Uuid::new_v4().to_string(),"name":"Elsewhere","mode":"individual"}
+    ]);
+    for cue in scene["visualCues"].as_array_mut().unwrap() {
+        cue["groupId"] = json!(group);
+    }
+    scene
+}
+
+fn group_call(state: &AppState, mut input: Value) -> Result<Value, String> {
+    input["sceneVersion"] = json!(12);
+    input["audioGroups"] = json!(true);
+    for n in 1..=4 {
+        input[format!("visualCuesV{n}")] = json!(true);
+    }
+    input["visualCueGroups"] = json!(true);
+    input["recipeLevel"] = json!(3);
+    command(state, input)
+}
+
+#[test]
+fn cue_groups_require_one_valid_membership_and_allow_empty_groups() {
+    let (_dir, state, _) = setup();
+    let scene = grouped();
+    let save = |scene| group_call(&state, json!({"action":"save","scene":scene}));
+    let mut cases = vec![];
+    for (key, value) in [
+        ("id", scene["visualCueGroups"][0]["id"].clone()),
+        ("id", scene["visualCues"][0]["id"].clone()),
+        ("id", scene["items"][0]["id"].clone()),
+        ("id", json!("not a UUID")),
+        ("name", json!("  LANDING  ")),
+        ("name", json!(" ")),
+        ("mode", json!("playlist")),
+    ] {
+        let mut bad = scene.clone();
+        bad["visualCueGroups"][1][key] = value;
+        cases.push(bad);
+    }
+    let mut old = scene.clone();
+    old["version"] = json!(11);
+    cases.push(old);
+    let mut none = scene.clone();
+    none["visualCueGroups"] = json!([]);
+    cases.push(none);
+    for missing in [Value::Null, json!(Uuid::new_v4().to_string())] {
+        let mut bad = scene.clone();
+        bad["visualCues"][1]["groupId"] = missing;
+        cases.push(bad);
+    }
+    for bad in cases {
+        assert!(save(bad).is_err());
+    }
+    let mut empty = scene;
+    empty["visualCues"] = json!([]);
+    for index in 2..=12 {
+        empty["visualCueGroups"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id":Uuid::new_v4().to_string(),"name":format!("Group {index}"),"mode":"individual"
+            }));
+    }
+    assert!(save(empty.clone()).is_err());
+    empty["visualCueGroups"].as_array_mut().unwrap().pop();
+    assert_eq!(
+        save(empty).unwrap()["visualCueGroups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        12
+    );
+}
+
+#[test]
+fn cue_groups_negotiate_separately_from_recipes_and_preserve_extensions_by_id() {
+    let (_dir, state, root) = setup();
+    let call = |msg| group_call(&state, msg);
+    let old = |msg| recipe_call(&state, msg, 3);
+    let save = |scene| call(json!({"action":"save","scene":scene}));
+    let original = grouped();
+    let first = save(original.clone()).unwrap();
+    assert_eq!(old(json!({"action":"list"})).unwrap()["scenes"], json!([]));
+    for (groups, level, expected) in [(false, 4, 11), (true, 2, 10), (true, 3, 12)] {
+        let input = json!({"action":"list","sceneVersion":12,"audioGroups":true,
+            "visualCuesV1":true,"visualCuesV2":true,"visualCuesV3":true,"visualCuesV4":true,
+            "visualCueGroups":groups,"recipeLevel":level});
+        let list = command(&state, input).unwrap();
+        assert_eq!(list["sceneVersion"], expected);
+        assert_eq!(list["visualCueGroups"], expected == 12);
+        assert_eq!(list["recipeLevel"], level.min(3));
+        assert_eq!(list["scenes"].as_array().unwrap().is_empty(), expected < 12);
+    }
+    let mut legacy = with_cues();
+    legacy["id"] = first["id"].clone();
+    legacy["revision"] = first["revision"].clone();
+    assert!(old(json!({"action":"save","scene":legacy})).is_err());
+    for action in ["delete", "restore"] {
+        let msg = json!({"action":action,"id":first["id"],"revision":first["revision"]});
+        assert!(old(msg.clone()).is_err());
+        assert_eq!(call(msg).unwrap(), first);
+    }
+    let path = files(&root, SCENES).unwrap().pop().unwrap();
+    let mut entry = layout(path.clone(), None).unwrap().unwrap();
+    entry.header["visualCueGroups"][0]["future"] = "retained".into();
+    fs::write(&path, document(&entry.header, &entry.scene.notes).unwrap()).unwrap();
+    let mut changed = call(json!({"action":"list"})).unwrap()["scenes"][0].take();
+    changed["visualCueGroups"].as_array_mut().unwrap().reverse();
+    changed["visualCueGroups"][1]["name"] = json!("Arrival");
+    changed["visualCues"].as_array_mut().unwrap().reverse();
+    changed["visualCues"][0]["groupId"] = changed["visualCueGroups"][0]["id"].clone();
+    let mut current = save(changed).unwrap();
+    assert_eq!(
+        call(json!({"action":"list"})).unwrap()["scenes"][0],
+        current
+    );
+    let entry = layout(path.clone(), None).unwrap().unwrap();
+    assert_eq!(entry.header["visualCueGroups"][1]["future"], "retained");
+    assert_eq!(entry.scene.notes, original["notes"]);
+    current["visualCueGroups"] = json!([]);
+    for cue in current["visualCues"].as_array_mut().unwrap() {
+        cue.as_object_mut().unwrap().remove("groupId");
+    }
+    let cleared = save(current).unwrap();
+    assert_eq!(
+        call(json!({"action":"list"})).unwrap()["scenes"][0],
+        cleared
+    );
+    let entry = layout(path, None).unwrap().unwrap();
+    assert!(entry.header.get("visualCueGroups").is_none());
+    assert!(entry.header["visualCues"][0].get("groupId").is_none());
+}
+
 #[test]
 fn every_recipe_level_requires_the_corresponding_editor_even_in_trash() {
     for level in 1..=3 {

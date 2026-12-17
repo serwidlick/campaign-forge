@@ -551,9 +551,16 @@ export type EffectDrawing = (
 export type EffectLayer = EffectDrawing & { id: string; hidden?: boolean };
 export type EffectRecipe = { version: 1 | 2 | 3; layers: EffectLayer[] };
 
+export interface VisualCueGroup {
+  id: string;
+  name: string;
+  mode: "individual" | "together";
+}
+
 /** Private scene definition. Only the host builds the smaller public effect. */
 export interface VisualCue {
   id: string;
+  groupId?: string;
   name: string;
   kind: VisualKind;
   recipe?: EffectRecipe;
@@ -588,10 +595,15 @@ export type VisualCommand = {
     revision: number;
     pairingRevision: number;
     seq: number;
+    /** A grouped command checks both independent sequences. */
+    weatherSeq?: number;
   }[];
 } & (
-  | { action: "triggerVisual"; cueId: string; visualOnly?: boolean }
+  | ({ action: "triggerVisual"; visualOnly?: boolean } & (
+      { cueId: string } | { groupId: string }
+    ))
   | { action: "clearVisual"; cueId?: string }
+  | { action: "clearVisual"; groupId: string }
 );
 
 /** Target 0 addresses the approved set. A missing target is the first TV. */
@@ -653,6 +665,8 @@ export interface ScreenSummary {
   weatherFailure?: { id: string; requestId: string };
   weatherCue?: {
     id: string;
+    /** Present only when this occurrence was started by Play all. */
+    groupId?: string;
     requestId: string;
     painted: boolean;
     remainingMs?: number;
@@ -660,6 +674,7 @@ export interface ScreenSummary {
   /** Present, including when empty, on displays able to layer weather. */
   weatherCues?: NonNullable<ScreenSummary["weatherCue"]>[];
   weatherResult?: ScreenSummary["visualResult"];
+  visualCueGroups?: VisualCueGroup[];
   visualCues?: (VisualCue & {
     recipeLevel?: number;
     speaker?: boolean;
@@ -668,6 +683,7 @@ export interface ScreenSummary {
   })[];
   visualCue?: {
     id: string;
+    groupId?: string;
     requestId: string;
     remainingMs: number;
     painted: boolean;
