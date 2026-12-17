@@ -203,6 +203,20 @@ try {
   console.log(
     "Live copy alerts keep the editor stable and dismissing them cannot re-enable Show",
   );
+  // Wide system fonts can wrap the private status on desktop. Exercise
+  // that geometry even when the local font fits on one line.
+  await open(1280, "liveMap&details&count=1", 770);
+  const privateLabel = page.locator('header [title="Editing privately"]');
+  await privateLabel.evaluate((node) => (node.style.maxWidth = "min-content"));
+  const wrapped = await box(canvas);
+  await button("Edit live").click();
+  await button("Stop live").waitFor();
+  assert.deepEqual(
+    await box(canvas),
+    wrapped,
+    "A wrapped status moved the map",
+  );
+  await button("Stop live").click();
   await checkEditorLayout({ page, open, button, canvas });
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneQueue({ page, open, button, canvas });
