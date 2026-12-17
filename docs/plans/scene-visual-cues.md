@@ -55,7 +55,7 @@ Extend the **Playing scene** picker to list each confirmed presentation, includi
 
 Show the destination on the controls. Keep the editor’s own screen selection unchanged. Keep **Blank all** available and preserve **Alt+1–9** for existing sounds.
 
-One click sends a prepared effect. Show **Sending**, then the confirmed screens and remaining time, or identify a missing acknowledgement. A retry of the same request cannot restart it. “Clear sent” confirms host acceptance. The TV acknowledges an effect separately after painting it. A deliberate second click restarts it. A different cue replaces the active visual on the addressed TVs. Clearing ends that visual and its linked sound, leaving other audio, the pointer, drawings and timers alone. Keep the countdown and stop control in the cue row. Show the destination for each separate start when TVs differ. Keep stop controls available when the section is collapsed.
+One click sends a prepared effect. Show **Sending**, then the confirmed screens and remaining time, or identify a missing acknowledgement. A retry of the same request cannot restart it. “Clear sent” confirms host acceptance. The TV acknowledges an effect separately after painting it. During playback the whole timed cue button stops the effect and shows the countdown. A different cue replaces the active visual on the addressed TVs. Clearing ends that visual and its linked sound, leaving other audio, the pointer, drawings and timers alone. Show the destination for each separate start when TVs differ. Keep stop controls available when the section is collapsed.
 
 ## First release
 

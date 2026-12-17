@@ -6,7 +6,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { MenuItem, SceneMenu } from "@/features/scenes/SceneMenu";
@@ -99,9 +99,12 @@ function stopControl(row: ActiveRow, delivery: Delivery, name: string) {
     disabled: delivery[channel].busy,
     "aria-label": label,
     "aria-description":
-      cue.remainingMs == null
-        ? undefined
-        : seconds(cue.remainingMs) + " remaining",
+      [
+        channel === "visual" && name,
+        cue.remainingMs != null && seconds(cue.remainingMs) + " remaining",
+      ]
+        .filter(Boolean)
+        .join(" · ") || undefined,
     title: label,
     onClick: () =>
       void delivery[channel].send(
@@ -157,38 +160,91 @@ function ActiveCue({
   );
 }
 
-// Keep the timer slot the same size even if one screen finishes early.
-// Separate starts still need separate, explicitly targeted stop commands.
-function CueStop({
+// The countdown belongs to the same button as the cue name. Keep the
+// screen picker for independent starts and long lists of destinations.
+function CueButton({
+  cue,
   rows,
   delivery,
-  name,
   audience,
+  hold = false,
+  start,
+  children,
 }: {
+  cue: Cues[number];
   rows: ActiveRow[];
   delivery: Delivery;
-  name: string;
   audience: number;
+  hold?: boolean;
+  start: {
+    disabled: boolean;
+    title: string;
+    "aria-description": string;
+    onClick: () => void;
+  };
+  children?: ReactNode;
 }) {
-  const [row] = rows;
-  if (!row) return null;
-  const partial = row.group.length < audience;
-  const style =
-    "absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-[7px] text-xs text-ember-300 tabular-nums enabled:hover:bg-ember-500/15 disabled:opacity-50";
-  if (rows.length > 1 || (partial && row.group.length > 2)) {
-    return (
-      <SceneMenu
-        label={"Stop " + name + " by screen"}
-        className={style + " gap-1"}
-        trigger={
-          <>
-            <Square size={12} fill="currentColor" />
-            <ChevronDown size={12} />
-          </>
+  const [active] = rows;
+  const partial = active && active.group.length < audience;
+  const choose = rows.length > 1 || (partial && active.group.length > 2);
+  const targets = partial && !choose && (
+    <span className="block">
+      TV {active.group.map((s) => s.target).join(", ")}
+    </span>
+  );
+  const className =
+    "relative flex min-h-11 min-w-0 items-center rounded-lg border focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ember-300 disabled:cursor-not-allowed disabled:opacity-60 " +
+    (hold
+      ? "w-16 shrink-0 flex-col justify-center px-1 text-xs font-medium "
+      : "flex-1 gap-2 py-1.5 pr-12 pl-2.5 text-left ") +
+    (active
+      ? "border-ember-400 bg-ember-500/10 text-ember-300 enabled:hover:bg-ember-500/20"
+      : "border-ink-600 bg-ink-850 text-ink-100 enabled:hover:bg-ink-800");
+  const content = hold ? (
+    <>
+      <span className="flex items-center gap-1">
+        {active ? "Off" : "Keep on"}
+        {choose && <ChevronDown size={12} />}
+      </span>
+      {targets}
+    </>
+  ) : (
+    <>
+      {active ? (
+        <span aria-hidden className="grid size-4 shrink-0 place-items-center">
+          <Square size={13} fill="currentColor" />
+        </span>
+      ) : (
+        <VisualCueIcon cue={cue} />
+      )}
+      {children}
+      <span
+        aria-hidden
+        className={
+          "absolute right-2 text-right text-xs tabular-nums " +
+          (active ? "text-ember-300" : "text-ink-300")
         }
       >
+        {choose ? (
+          <ChevronDown size={16} />
+        ) : active?.cue.remainingMs != null ? (
+          seconds(active.cue.remainingMs)
+        ) : (
+          cue.durationMs / 1000 + "s"
+        )}
+        {targets}
+      </span>
+    </>
+  );
+  if (choose) {
+    return (
+      <SceneMenu
+        label={(hold ? "Turn off " : "Stop ") + cue.name + " by screen"}
+        className={className}
+        trigger={content}
+      >
         {rows.map((entry) => (
-          <MenuItem key={entry.key} {...stopControl(entry, delivery, name)}>
+          <MenuItem key={entry.key} {...stopControl(entry, delivery, cue.name)}>
             <Square size={12} />
             {destination(entry.group)}
             <span className="ml-auto tabular-nums">
@@ -204,14 +260,12 @@ function CueStop({
   return (
     <button
       type="button"
-      {...stopControl(row, delivery, name)}
-      className={style + " flex-col"}
+      aria-label={hold ? "Keep " + cue.name + " on" : undefined}
+      aria-pressed={hold ? !!active : undefined}
+      {...(active ? stopControl(active, delivery, cue.name) : start)}
+      className={className}
     >
-      <span className="flex w-full items-center justify-end gap-1 pr-2">
-        <Square size={12} fill="currentColor" />
-        {row.cue.remainingMs == null ? "Off" : seconds(row.cue.remainingMs)}
-      </span>
-      {partial && <span>TV {row.group.map((s) => s.target).join(", ")}</span>}
+      {content}
     </button>
   );
 }
@@ -271,21 +325,10 @@ function CueRow({
     .filter(Boolean)
     .join(" · ");
 
-  // Older TVs can keep weather and play the same timed cue in the
-  // foreground simultaneously. Their two stop commands are independent.
-  const holds = rows.filter(
-    (row) => row.channel === "weather" && row.cue.remainingMs == null,
-  );
-  const [hold] = holds;
-  const held =
-    hold &&
-    (hold.group.length === selected.length ||
-      (holds.length === 1 &&
-        hold.group.length <= 2 &&
-        rows.some((row) => row.channel === "visual")))
-      ? hold
-      : undefined;
-  const stops = rows.filter((row) => row !== held);
+  // Older displays can play a foreground timer and hold the same weather
+  // independently. Keep each stop on the button that started it.
+  const held = (row: ActiveRow) =>
+    row.channel === "weather" && row.cue.remainingMs == null;
   const keepTitle =
     issue ||
     keepIssue ||
@@ -296,97 +339,67 @@ function CueRow({
 
   return (
     <div className="flex min-w-0 gap-1">
-      {/* The timer and its stop action share the same space, even while
-          another screen is still painting. Never squeeze the cue name. */}
-      <div
-        className={
-          "relative flex min-h-11 min-w-0 flex-1 rounded-lg border bg-ink-850 " +
-          (stops.length ? "border-ember-400" : "border-ink-600")
-        }
-      >
-        <button
-          type="button"
-          disabled={blocked || !!issue || channel.busy}
-          onClick={() =>
+      <CueButton
+        cue={cue}
+        rows={rows.filter((row) => !held(row))}
+        delivery={delivery}
+        audience={selected.length}
+        start={{
+          disabled: blocked || !!issue || channel.busy,
+          onClick: () =>
             void channel.send(selected, {
               ...trigger,
               ...(timedLayer && { weatherTimed: true }),
-            })
-          }
-          aria-description={detail}
-          title={[cue.text || cue.name, detail, fallback]
+            }),
+          "aria-description": detail,
+          title: [cue.text || cue.name, detail, fallback]
             .filter(Boolean)
-            .join("\n")}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-[7px] py-1.5 pr-12 pl-2.5 text-left enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <VisualCueIcon cue={cue} />
-          <span className="min-w-0 flex-1">
-            <span className="block break-words">{cue.name}</span>
-            <span
-              aria-hidden
-              className={
-                "block truncate text-xs tabular-nums " +
-                (issue || keepIssue ? "text-amber-200" : "text-ink-300")
-              }
-            >
-              {issue || keepIssue || replacement || layer}
-            </span>
+            .join("\n"),
+        }}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block break-words">{cue.name}</span>
+          <span
+            aria-hidden
+            className={
+              "block truncate text-xs tabular-nums " +
+              (issue || keepIssue ? "text-amber-200" : "text-ink-300")
+            }
+          >
+            {issue || keepIssue || replacement || layer}
           </span>
-          {cue.trackId && (
-            <span className="w-3.5 shrink-0">
-              {sound ? (
-                <Volume2
-                  aria-label="With sound"
-                  size={14}
-                  className="text-ink-300"
-                />
-              ) : fallback ? (
-                <>
-                  <VolumeX size={14} className="text-amber-200" />
-                  <span className="sr-only">Play visual only · {fallback}</span>
-                </>
-              ) : null}
-            </span>
-          )}
-          {!stops.length && (
-            <span
-              aria-hidden
-              className="absolute right-2 text-xs text-ink-300 tabular-nums"
-            >
-              {cue.durationMs / 1000}s
-            </span>
-          )}
-        </button>
-        <CueStop
-          rows={stops}
-          delivery={delivery}
-          name={cue.name}
-          audience={selected.length}
-        />
-      </div>
+        </span>
+        {cue.trackId && (
+          <span className="w-3.5 shrink-0">
+            {sound ? (
+              <Volume2
+                aria-label="With sound"
+                size={14}
+                className="text-ink-300"
+              />
+            ) : fallback ? (
+              <>
+                <VolumeX size={14} className="text-amber-200" />
+                <span className="sr-only">Play visual only · {fallback}</span>
+              </>
+            ) : null}
+          </span>
+        )}
+      </CueButton>
       {canKeep && (
-        <button
-          key="hold"
-          type="button"
-          {...(held
-            ? stopControl(held, delivery, cue.name)
-            : {
-                disabled: blocked || !!issue || !!keepIssue || weather.busy,
-                onClick: () => void weather.send(selected, trigger),
-                "aria-label": "Keep " + cue.name + " on",
-                title: [keepTitle, replacement].filter(Boolean).join("\n"),
-                "aria-description": detail,
-              })}
-          aria-pressed={!!held}
-          className="min-h-11 w-16 shrink-0 rounded-lg border border-ink-600 bg-ink-850 px-1 text-xs font-medium text-ink-100 enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-400 aria-pressed:border-ember-400 aria-pressed:text-ember-300"
-        >
-          {held ? "Off" : "Keep on"}
-          {held && held.group.length < selected.length && (
-            <span className="block">
-              TV {held.group.map((s) => s.target).join(", ")}
-            </span>
-          )}
-        </button>
+        <CueButton
+          hold
+          cue={cue}
+          rows={rows.filter(held)}
+          delivery={delivery}
+          audience={selected.length}
+          start={{
+            disabled: blocked || !!issue || !!keepIssue || weather.busy,
+            onClick: () => void weather.send(selected, trigger),
+            title: [keepTitle, replacement].filter(Boolean).join("\n"),
+            "aria-description": detail,
+          }}
+        />
       )}
     </div>
   );

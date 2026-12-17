@@ -15,6 +15,14 @@ export async function checkMotion(layer) {
   assert.equal(moving, !reduced);
 }
 
+// The accessible action changes from play to stop. Track the same button
+// by its visible cue name so a smaller, separate stop cannot pass as the tile.
+function cueButton(area, name) {
+  return area.getByRole("button").filter({
+    has: area.page().getByText(name, { exact: true }),
+  });
+}
+
 // Use the panel as the origin. On a phone, tapping a lower row can scroll
 // the dialog, but must never resize the trigger or move another row.
 async function cueLayout(panel, triggers) {
@@ -129,8 +137,8 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await open(1320, "visuals&linked");
   await button("Now playing").click();
   await panel.getByLabel("Include linked sounds").uncheck();
-  const cliffLayout = () =>
-    cueLayout(panel, [button("Watch the cliff", panel)]);
+  const cliff = cueButton(panel, "Watch the cliff");
+  const cliffLayout = () => cueLayout(panel, [cliff]);
   const idle = await cliffLayout();
   await page.evaluate(() => {
     window.holdVisualStatus = true;
@@ -150,6 +158,10 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
     "The timer fits the original cue",
   );
   assert.equal((await triggers()).at(-1).visualOnly, true);
+  await cliff.getByText("Watch the cliff").click();
+  await button("Watch the cliff", panel).waitFor();
+  assert.equal((await triggers()).at(-1).action, "clearVisual");
+  assert.deepEqual(await cliffLayout(), idle);
   await panel.getByLabel("Include linked sounds").check();
   await panel.getByLabel("Visual destination").selectOption("2");
   assert.deepEqual(
@@ -328,13 +340,13 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
   const controls = panel.getByRole("region", { name: "Visual cues" });
   const target = controls.getByLabel("Visual destination");
   const bell = button("Ring the bell", controls);
-  const lanterns = button(/^Flickering forest lanterns/, controls);
-  const embers = button("Campfire embers", controls);
+  const lanterns = cueButton(controls, "Flickering forest lanterns");
+  const embers = cueButton(controls, "Campfire embers");
   const layout = () =>
     cueLayout(panel, [
       button(/Visuals · 5/, controls),
       target,
-      button("Watch the cliff", controls),
+      cueButton(controls, "Watch the cliff"),
       bell,
       lanterns,
       embers,
@@ -437,7 +449,7 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
       .getByRole("alert")
       .getByText(/Screen 2 couldn’t display Campfire embers/)
       .waitFor();
-    assert.ok(await embers.isDisabled());
+    assert.ok(await lanterns.isDisabled());
     assert.ok(await stop.isEnabled());
     assert.deepEqual(
       await layout(),
@@ -447,6 +459,10 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
     await button("Dismiss visual warning", panel).click();
     await stop.click();
     await stop.waitFor({ state: "hidden" });
+    assert.ok(
+      await embers.isDisabled(),
+      "Only starting a new effect is blocked",
+    );
     assert.equal(await panel.getByRole("alert").count(), 0);
     assert.deepEqual(
       await layout(),
@@ -464,11 +480,11 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
   const controls = panel.getByRole("region", { name: "Visual cues" });
   const play = button("Play Storm arrives together", controls);
   const stop = button("Stop Storm arrives on Screen 1 and 2", controls);
-  const rain = button(/^Rainfall/, controls);
-  const fog = button("Sea fog", controls);
+  const rain = cueButton(controls, "Rainfall");
+  const fog = cueButton(controls, "Sea fog");
   const layout = () =>
     cueLayout(panel, [
-      button("Watch the cliff", controls),
+      cueButton(controls, "Watch the cliff"),
       rain,
       fog,
       button("Lightning", controls),
@@ -508,7 +524,21 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
       idle,
       "Group play leaves all member controls in place",
     );
-    // Restart one member separately and stop the rest of the group.
+    // The whole active tile stops just this member. Play it solo before
+    // stopping the rest of the group.
+    const rainStop = button("Stop Rainfall on Screen 1 and 2", controls);
+    assert.deepEqual(await rainStop.boundingBox(), await rain.boundingBox());
+    if (width === 390) await rain.getByText("Rainfall").tap();
+    else await rain.getByText("Rainfall").click();
+    await button(/^Rainfall/, controls).waitFor();
+    assert.ok(await stop.isVisible());
+    assert.ok(
+      await button("Stop Sea fog on Screen 1 and 2", controls).isVisible(),
+    );
+    assert.ok(
+      await button("Clear visual on Screen 1 and 2", controls).isVisible(),
+    );
+    assert.deepEqual(await layout(), idle);
     await rain.click();
     await page.waitForFunction(() =>
       window.controller.state
@@ -535,6 +565,7 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
       ]),
       [
         ["triggerVisual", "storm"],
+        ["clearVisual", "rain"],
         ["triggerVisual", "rain"],
         ["clearVisual", "storm"],
       ],
@@ -632,12 +663,13 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   });
   await button(/Visuals · 2/, panel).click();
   await panel.getByText(/Update Screen 2 to keep weather on/).waitFor();
-  assert.ok(await button("Keep Rainfall on", panel).isDisabled());
+  assert.ok(await button("Turn off Rainfall on Screen 1", panel).isEnabled());
   await button(/^Rainfall/, panel).click();
   await button("Clear visual on Screen 1 and 2", panel).waitFor();
   assert.ok(!(await triggers()).at(-1).visualOnly);
   await button("Turn off Rainfall on Screen 1", panel).click();
   await panel.getByText("Stop weather sent to Screen 1").waitFor();
+  assert.ok(await button("Keep Rainfall on", panel).isDisabled());
   await button("Clear visual on Screen 1 and 2", panel).waitFor();
   await open(390, "visuals&weather");
   await button("Now playing").tap();
@@ -672,13 +704,35 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     const controls = panel.getByRole("region", { name: "Visual cues" });
     const layout = () =>
       cueLayout(panel, [
-        button("Watch the cliff", controls),
+        cueButton(controls, "Watch the cliff"),
         button(/^Rainfall/, controls),
         button("Sea fog", controls),
-        button("Lightning", controls),
+        cueButton(controls, "Lightning"),
         controls.getByLabel("Visual destination"),
       ]);
     const idle = await layout();
+    const fog = button("Sea fog", controls);
+    const tile = await fog.elementHandle();
+    if (width === 390) await fog.tap();
+    else await fog.press("Enter");
+    const stopFog = button("Stop Sea fog on Screen 1 and 2", controls);
+    await stopFog.waitFor();
+    assert.ok(await stopFog.evaluate((node, first) => node === first, tile));
+    if (width === 390) await stopFog.getByText("4s").tap();
+    else await stopFog.press("Space");
+    await fog.waitFor();
+    assert.deepEqual(
+      (await triggers()).map(({ action, cueId }) => [action, cueId]),
+      [
+        ["triggerVisual", "mist"],
+        ["clearVisual", "mist"],
+      ],
+    );
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Stopping a timed cue keeps its original layout",
+    );
     const keepFog = button("Keep Sea fog on", controls);
     const original = await keepFog.elementHandle();
     const top = await original.evaluate((node) => node.offsetTop);
@@ -722,7 +776,10 @@ async function checkWeather({ open, page, button, panel, triggers }) {
       window.changeVisualSeat(1, { visualBusy: true });
       await window.controller.poll();
     });
-    assert.ok(await button("Lightning", controls).isDisabled());
+    assert.ok(await button("Sea fog", controls).isDisabled());
+    assert.ok(
+      await button("Stop Lightning on Screen 1 and 2", controls).isEnabled(),
+    );
     assert.deepEqual(await layout(), idle, "A busy display adds no status row");
     await offFog.click();
     const clear = (await triggers()).at(-1);

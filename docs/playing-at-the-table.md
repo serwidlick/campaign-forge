@@ -247,7 +247,7 @@ To share styles between campaigns, use **Packs** on the host computer. Select **
 
 #### Play prepared cues
 
-In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it, press again to restart it or choose another to replace it. Use the square beside the countdown to stop a timed cue early. The map, other audio, pointer and timer stay in place. **Blank all** clears the displays. A TV that needs an update can still show the underlying scene. Select a supported TV to send it a visual separately.
+In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it. While the countdown runs, press anywhere on the same button to stop it. Press again to play it from the start. If you started the cue separately on different TVs, choose which screens to stop. The map, other audio, pointer and timer stay in place. **Blank all** clears the displays. A TV that needs an update can still show the underlying scene. Select a supported TV to send it a visual separately.
 
 In a Together group, **Play all** starts the saved cues together on the selected screens. **Stop** ends only the effects still playing from that group. If you restarted Rain separately, it keeps playing. **Keep weather on with Play all** holds eligible weather while timed cues finish. If two members link to the same sound, choose separate tracks or turn off **Include linked sounds**.
 
