@@ -1,6 +1,6 @@
 # One playback system for Scenes, Screens, Audio and Cues
 
-**Implemented locally against development `607c774` on 17 December 2026. Release rehearsals remain open.**
+**Version 0.7.3 includes development through `361df82` on 17 December 2026. Release rehearsals remain open.**
 
 The GM should see the same groups, controls and playback rules while preparing a scene, trying it privately and running it on the table. Upgrade saved content once. Require the current host, GM and display software for live playback. Keep the old formats out of the running editor and player.
 
@@ -23,7 +23,8 @@ The current editor and host require scene **v13**, template **v2**, prepared med
 - Scenes, Show, the queue and Save Mix check one library response format. Full and layout-only reads are distinct requests. Effects no longer negotiate feature versions with the host.
 - Each track saves its **Lower during cues** choice. The offline converter fills missing choices using the previous music default and preserves explicit overrides.
 - One group scheduler drives playback. The editor writes group IDs directly. A manual **Repeat until stopped** sound waits on the soundboard, can be stopped in a delay or pause and cannot be linked to a visual. The existing shared overlay remains the only way to combine visual cues. Appearance recipes still describe a single drawing.
-- Explicit targets, presentation IDs, read-only monitoring, edit grants and sequenced tool samples replace old fallback commands. The ordinary player socket version is unchanged. [Release checks](../../scripts/release.mjs) verify the promoted commit, installer set, updater signatures and draft digests. The tagged 0.7.2 version requires a new version before promotion.
+- Explicit targets, presentation IDs, read-only monitoring, edit grants and sequenced tool samples replace old fallback commands. The ordinary player socket version is unchanged. [Release checks](../../scripts/release.mjs) verify the promoted commit, installer set, updater signatures and draft digests.
+- Initiative uses one structured board. The [offline encounter upgrade](../../src-tauri/src/storage/upgrade/encounters.rs) fills missing combatant IDs and records existing alias opt-ins explicitly. Live turn cues follow combatant IDs. The monitor keeps a running timer through consecutive map moves.
 
 ### Local checks after removing the remaining compatibility paths
 
@@ -40,13 +41,21 @@ Two independent receivers ran on the same Windows machine. Each cell shows estim
 | Chromium headless shell before the SwiftShader fix, isolated | 118 / 14   | 268 / 172 | Weather missed the paired target. 227 of 1,032 weather frame intervals exceeded 34 ms.     |
 | Chromium headless shell with the SwiftShader fix, isolated   | 103 / 17   | 104 / 17  | Both targets passed. No weather frame interval exceeded 34 ms in 695 samples.              |
 
-Chromium supplied a software WebGL context even with `failIfMajorPerformanceCaveat` enabled. The [weather renderer](../../src-tauri/web/screen-shaders.js) now recognises SwiftShader and uses the existing animated CSS drawings for that document. GPU rendering and reduced motion remain independent choices.
+Chromium supplied a software WebGL context even with `failIfMajorPerformanceCaveat` enabled. The earlier SwiftShader change measured above sent the whole document to CSS. That visibly simplified live weather. The [weather renderer](../../src-tauri/web/screen-shaders.js) now tries the original programs at a reduced resolution on constrained devices, with more detailed fallback drawings if needed. Repeat timing measurements on the candidate and the target TVs before release.
 
-**Before promotion** measure target devices and compare with a build of the baseline on the same hardware. Exercise the native picker, restore with changed permissions and notes, installed Android receiver, physical TVs over Wi-Fi and a deliberately failed release build. The local checks used disposable campaigns and simulated screens. No campaign was migrated in place, signed release created or physical TV certified.
+**Before promotion** measure target devices and compare with a build of the baseline on the same hardware. Exercise the native picker, restore with changed permissions and notes on a disposable campaign, installed Android receiver and physical TVs over Wi-Fi. The local checks used disposable campaigns and simulated screens. No campaign was migrated in place, signed release created or physical TV certified.
+
+### Review changes
+
+- The video inspector lets the GM choose Manual or Start on Show. Repeating manual cues expose their loop points. Editing a range clears an incompatible saved pause and undo restores both settings.
+- The desktop inspector lists blocked scene, template and media paths together. A verified copy replaces the original in Recent campaigns even when the GM closes the final prompt. The app offers that copy when the original is selected again.
+- The archive preserves interrupted imports. On the staged copy only, verified effect packs finish importing. Partial or conflicting batches stay outside the new campaign. Approved recordings, playback files and indexes must pass digest and fresh delivery checks. Conflicting time bindings on one original require repair before conversion.
+- Selecting the recovery folder offers a separate [rollback review](../playing-at-the-table.md#going-back-after-editing-an-upgraded-campaign). It compares changes against the inventory, preserves current elements and notes, removes device grants and keeps the review unavailable to host until the GM finishes reconciliation.
+- PR CI runs the [isolated release rehearsal](../../tests/release.test.mjs) with disposable files and simulated Git and GitHub responses. It exercises a missing signature, a failed Android build, a corrupt uploaded asset, a changed master commit and a successful control. Only the promoted commit may use the live release workflow.
 
 ## Delivery order
 
-Start one integration branch from current `origin/development`. Review the stages separately on that branch. Keep the protocol, overlay, editor, reader and converter together. Pass the stage 5 rehearsals before merging into `development`. Promote the tested build to `master` before publishing. Use fixtures and disposable copies until release checks pass.
+Start one integration branch from current `origin/development`. Review the stages separately on that branch. Keep the protocol, overlay, editor, reader and converter together. Run the automated checks and isolated failure rehearsal before merging into `development`. Keep physical-device and native recovery rehearsals as release checks before promotion. Promote the tested build to `master` before publishing. Use fixtures and disposable copies until release checks pass.
 
 ## Baseline before this branch
 
@@ -83,7 +92,7 @@ Implement a desktop-only Rust converter, separate from normal scene loading and 
 
 If sync or restore later introduces an older file, identify it before use and block affected writes and presentation. Close the campaign and run the same offline process on a new copy. Leave current files byte-identical. Reopening a current campaign performs zero conversions and allocates no new IDs.
 
-**Rollback after edits.** Stop hosting and sync. Preserve the full updated copy. Extract the verified ZIP into a fresh, isolated folder. Compare against the conversion inventory and copy across new or changed files in unchanged formats, including session notes and elements. Account for deletions. List changed scene files and conflicts for manual recovery. Keep their newer versions available in the updated copy. Never point the previous app at converted data or write to the original.
+**Rollback after edits.** Stop hosting and sync. Preserve the full updated copy. Select the recovery folder and prepare a rollback review. Verify the ZIP, restore original media timestamps and compare the latest files with the conversion inventory. Carry across the latest session notes and elements. Account for deletions. Report changed scenes, media and conflicts for manual recovery. Keep their newer versions available in the updated copy. Never point the previous app at converted data or write to the original.
 
 Treat all snapshots as private. Reconcile paired devices, GM roles, audiences, map visibility and media approvals against the latest decisions before hosting the restored copy. Keep unresolved access disabled. A restored snapshot can otherwise reinstate a revoked GM or image.
 
@@ -138,7 +147,7 @@ Keep genuine device checks for codecs, audio unlock, graphics support and reduce
 - Rehearse with a desktop host, joined GM, browser receiver and installed display. Exercise one, two and eight simulated targets. Repeat on physical TVs over Wi-Fi. Compare private preview, monitor and TV for the storm above, multiple cards and highlights, two copies of Waves, independent stops, a late receipt, disconnect, reconnect, source revocation and emergency Blank.
 - Compare the same supported effects, video and routed sound on identical hardware. Test duplicate kinds and 12 simultaneous visuals separately on the candidate. Record loopback estimates, physical Wi-Fi, GPU and software rendering separately. Verify paint confirmations per occurrence against the host clock, including short Thunder cues that expire before a later inspection.
 - Use the [existing LAN targets](scene-visual-cues.md#release-checks) over 30 starts per condition. Aim for p95 first paint within 500 ms and paired skew within 100 ms. Require zero unintended shows, stale replays, unreported failures or audio interruptions. Set frame-drop and memory budgets from the baseline before measuring the candidate. Investigate misses before promotion. Never silently replace a cue.
-- Update the GM guide, architecture notes and release instructions. Record untested devices and unresolved regressions. Rehearse upgrade, rollback and a deliberately failed build before promotion. Tell GMs to upgrade installed clients, reload browser displays and use only the converted campaign.
+- Update the GM guide, architecture notes and release instructions. Record untested devices and unresolved regressions. Rehearse upgrade and rollback before promotion. Use the isolated release test in PR CI for deliberate build and verification failures. Tell GMs to upgrade installed clients, reload browser displays and use only the converted campaign.
 - Change the [release workflow](../../.github/workflows/release.yml) to stage desktop builds, signed updater packages, updater metadata and the release-signed Android APK from the same promoted commit in one draft. Verify all required jobs and artifacts before publishing once. A failed job must leave the previous release available and the draft unpublished.
 
 **Done when** a converted campaign and an equivalent freshly created campaign use the same editor, scheduler, monitor and display protocol. Neither requires a legacy runtime branch. A failed upgrade leaves a usable original, and an outdated client cannot alter playback.

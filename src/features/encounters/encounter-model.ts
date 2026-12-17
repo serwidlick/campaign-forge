@@ -21,7 +21,7 @@ export interface Combatant {
   /** Id of the element this combatant stands for; null for a one-off. */
   element: string | null;
   name: string;
-  /** Absent on legacy rows, where a non-empty screen name was the opt-in. */
+  /** Only explicit consent can put this combatant on a screen. */
   showOnScreen?: boolean;
   /** Optional TV alias. Never rename a combatant or its linked page. */
   screenName?: string;
@@ -55,9 +55,7 @@ export interface Battle {
 export function shownOnScreen(c: Combatant): boolean {
   if (c.screenName !== undefined && typeof c.screenName !== "string")
     return false;
-  return c.showOnScreen === undefined
-    ? !!c.screenName?.trim()
-    : c.showOnScreen === true;
+  return c.showOnScreen === true;
 }
 
 export interface EncounterData {

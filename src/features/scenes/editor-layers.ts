@@ -47,7 +47,7 @@ export type TurnBoard = {
   current: number | null;
   cellWidth: number;
 };
-type Page = { text: string; wholeBody: boolean; board?: TurnBoard };
+type Page = { text: string; wholeBody: boolean } | { board: TurnBoard };
 export type Layer =
   Page | (Omit<Picture, "data" | "mime"> & { src: string }) | { error: string };
 export type KindWithSource = Exclude<Kind, "text">;
@@ -90,14 +90,41 @@ async function project({
     campaignId,
     item,
   });
-  if ("text" in layer) return layer;
-  const { data, mime, ...rest } = layer;
+  if (kind === "initiative") {
+    const board = layer && "board" in layer ? layer.board : undefined;
+    if (
+      !board ||
+      !Array.isArray(board.names) ||
+      !board.names.length ||
+      board.names.length > 24 ||
+      !board.names.every((name) => typeof name === "string" && name.trim()) ||
+      !Number.isFinite(board.cellWidth) ||
+      board.cellWidth <= 0 ||
+      (board.current !== null &&
+        (!Number.isInteger(board.current) ||
+          board.current < 0 ||
+          board.current >= board.names.length))
+    )
+      throw new Error("The host could not provide the turn order board.");
+    return { board };
+  }
+  if (kind === "handout") {
+    if (
+      !("text" in layer) ||
+      typeof layer.text !== "string" ||
+      typeof layer.wholeBody !== "boolean"
+    )
+      throw new Error("The host could not read this handout.");
+    return { text: layer.text, wholeBody: layer.wholeBody };
+  }
   if (
-    !data ||
-    !["image/jpeg", "image/png"].includes(mime) ||
-    !(rest.width > 0 && rest.height > 0)
+    !("data" in layer) ||
+    !layer.data ||
+    !["image/jpeg", "image/png"].includes(layer.mime) ||
+    !(layer.width > 0 && layer.height > 0)
   )
     throw new Error("The host could not read this picture.");
+  const { data, mime, ...rest } = layer;
   return { ...rest, src: "data:" + mime + ";base64," + data };
 }
 

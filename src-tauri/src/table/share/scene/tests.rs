@@ -561,7 +561,7 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
         (
             "encounter",
             json!({"shared":true,"status":"running","turn":0,"combatants":[
-                {"screenName":"Scout"},{"screenName":"Guard"}
+                {"showOnScreen":true,"screenName":"Scout"},{"showOnScreen":true,"screenName":"Guard"}
             ]}),
             "/turn",
             json!(1),
@@ -583,7 +583,7 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
             "encounter",
             json!({
                 "shared":true,"combatants":[
-                    {"screenName":"Scout","element":target.meta.id},{"screenName":"Guard"}
+                    {"showOnScreen":true,"screenName":"Scout","element":target.meta.id},{"showOnScreen":true,"screenName":"Guard"}
                 ]
             }),
         );
@@ -637,8 +637,8 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
         assert!(check_render(&state, &turns, &turn_proof, None).is_err());
         assert_eq!(overlay(), json!([]));
         assert_eq!(
-            layer(&state, &turns.items[0]).unwrap()["text"],
-            "Turn order\n\nGuard"
+            layer(&state, &turns.items[0]).unwrap()["board"]["names"],
+            json!(["Guard"])
         );
     }
 }
@@ -1556,9 +1556,10 @@ fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
         {"name":"Bad alias","showOnScreen":true,"screenName":false}
     ]))
     .unwrap();
+    assert_eq!(order["board"]["current"], 0);
     assert_eq!(
-        order["text"],
-        "Turn order\n\nNow · Tavi\nMasked rider\nOne-off\nGuide"
+        order["board"]["names"],
+        json!(["Tavi", "Masked rider", "One-off"])
     );
 
     assert!(
@@ -1590,29 +1591,28 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
     let (_dir, state) = campaign();
     let hidden = page(&state, "character", json!({}));
     let mut extra = json!({"shared":true,"status":"running","turn":1,"combatants":[
-        {"screenName":"Secret","element":hidden.meta.id},
-        {"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
-        {"screenName":"Fisher","element":null},
-        {"screenName":"Hidden","hidden":true},
-        {"screenName":"Limited","audience":["abc"]},
+        {"showOnScreen":true,"screenName":"Secret","element":hidden.meta.id},
+        {"showOnScreen":true,"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
+        {"showOnScreen":true,"screenName":"Fisher","element":null},
+        {"showOnScreen":true,"screenName":"Hidden","hidden":true},
+        {"showOnScreen":true,"screenName":"Limited","audience":["abc"]},
         {"name":"Unapproved"}
     ]});
     let encounter = page(&state, "encounter", extra.clone());
     let board = item("initiative", &encounter.meta.id);
     let result = layer(&state, &board).unwrap();
-    assert_eq!(result["text"], "Turn order\n\nNow · Mira\nFisher");
-    assert_eq!(result["wholeBody"], false);
+    assert!(result.get("text").is_none());
     assert_eq!(result["board"]["current"], 0);
     assert_eq!(result["board"]["names"], json!(["Mira", "Fisher"]));
     assert!(result["board"]["cellWidth"].as_f64().unwrap() > 0.);
     assert_eq!(result["board"].as_object().unwrap().len(), 3);
-    assert_eq!(result.as_object().unwrap().len(), 3);
+    assert_eq!(result.as_object().unwrap().len(), 1);
     let mut scene = layout(vec![board]);
     scene.version = 1;
     assert!(render(&state, &scene).is_err());
     scene.version = scenes::LATEST_SCENE_VERSION;
     let original = render(&state, &scene).unwrap();
-    extra["combatants"][1]["screenName"] = json!("");
+    extra["combatants"][1]["showOnScreen"] = json!(false);
     state
         .save_element(SaveElementInput {
             id: encounter.meta.id,
@@ -1625,7 +1625,7 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
         .unwrap();
     assert!(check_render(&state, &scene, &original.fingerprint, None).is_err());
     let updated = layer(&state, &scene.items[0]).unwrap();
-    assert_eq!(updated["text"], "Turn order\n\nFisher");
+    assert_eq!(updated["board"]["names"], json!(["Fisher"]));
     assert_eq!(updated["board"]["current"], Value::Null);
 }
 
@@ -1637,7 +1637,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
         "encounter",
         json!({
             "shared":true,"status":"running","turn":2,"combatants":[
-                {"screenName":"Now · Scout"}, {"name":"Hidden"}, {"screenName":"Scout"}
+                {"showOnScreen":true,"screenName":"Now · Scout"}, {"name":"Hidden"}, {"showOnScreen":true,"screenName":"Scout"}
             ]
         }),
     );
@@ -1657,7 +1657,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
         &state,
         "encounter",
         json!({
-            "shared":true,"combatants":vec![json!({"screenName":"W".repeat(64)});24]
+            "shared":true,"combatants":vec![json!({"showOnScreen":true,"screenName":"W".repeat(64)});24]
         }),
     );
     scene.items[0].source_id = Some(crowded.meta.id);

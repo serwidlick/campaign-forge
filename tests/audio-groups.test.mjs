@@ -332,6 +332,24 @@ test("groups control audio starts, video keeps its own manual switch", () => {
   };
   const mix = auditionMix({ ...grouped, tracks: [spaced] });
   assert.deepEqual(mix.tracks[0].loopGapMs, [2000, 4000]);
+  const cue = { ...spaced, groupId: cues.id, repeatUntilStopped: true };
+  const [heard] = auditionMix({ ...grouped, tracks: [cue] }, cue.id).tracks;
+  assert.equal(heard.loop, true);
+  assert.equal(heard.loopGapMs, undefined);
+  assert.deepEqual(cue.loopGapMs, [2000, 4000]);
+
+  const film = {
+    ...video,
+    video: { ...video.video, audio: true },
+    level: 1,
+    manual: false,
+  };
+  const manual = { ...film, manual: true };
+  assert.equal(auditionMix({ ...grouped, tracks: [manual] }).tracks.length, 0);
+  assert.equal(
+    auditionMix({ ...grouped, tracks: [film] }).tracks[0].id,
+    film.id,
+  );
 });
 
 test("built-in recordings follow the chosen group without creating an ambience loop", () => {

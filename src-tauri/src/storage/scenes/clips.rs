@@ -178,16 +178,20 @@ fn source_status(
     )
 }
 
+impl Metadata {
+    fn valid_for(&self, record: &media::Record) -> bool {
+        self.size > 0
+            && self.duration_ms > 0
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && record.approved_sha256.is_none()
+    }
+}
+
 fn metadata(item: &media::Original) -> Result<&Metadata, String> {
     item.clip
         .as_ref()
-        .filter(|info| {
-            info.size > 0
-                && info.duration_ms > 0
-                && info.sha256.len() == 64
-                && info.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                && item.record.approved_sha256.is_none()
-        })
+        .filter(|info| info.valid_for(&item.record))
         .ok_or_else(|| "Invalid private clip record.".into())
 }
 

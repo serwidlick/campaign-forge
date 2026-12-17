@@ -167,9 +167,26 @@ try {
     await window.testReceiver(
       { revision: 8, state: "present", frame: "picture" },
       "data:image/png;base64," + data,
+      ["waves", "rain", "thunder"],
     );
   });
   await checkPixels(screen);
+  // A static image or a simple animated placeholder can both pass a motion
+  // check. Require all three sets of shader passes on a capable receiver.
+  const supportsGL = await screen.locator("#visual").evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return !!gl;
+  });
+  for (const kind of ["waves", "rain", "thunder"]) {
+    const layer = screen.locator('#visual [data-effect="' + kind + '"]');
+    await layer.waitFor({ state: "attached" });
+    if (supportsGL)
+      await layer
+        .locator("canvas[data-weather-renderer]")
+        .waitFor({ state: "attached" });
+    await checkMotion(layer);
+  }
   await button("Preview for Screen 1").click();
   const rehearsal = page.frameLocator('iframe[title^="Public frame"]').first();
   await checkPixels(rehearsal);

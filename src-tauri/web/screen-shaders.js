@@ -674,9 +674,30 @@ function weatherQuads(count) {
   return data;
 }
 
-// Some Chromium WebViews accept failIfMajorPerformanceCaveat even when the
-// CPU runs every shader. Remember the fallback for this document only.
-const softwareWeather = new WeakSet();
+// Some TVs can run the full weather programs only at a smaller resolution.
+// Treat software rendering as a starting budget. A receiver can switch
+// adapters while it is open, so check each new context independently.
+function softwareRenderer(gl) {
+  try {
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    return (
+      !!info &&
+      /SwiftShader|llvmpipe|Microsoft Basic Render Driver/i.test(
+        gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+      )
+    );
+  } catch {
+    // Browsers may restrict this optional probe.
+    return false;
+  }
+}
+
+const softwarePixels = {
+  rain: 400_000,
+  waves: 320_000,
+  mist: 130_000,
+  thunder: 225_000,
+};
 
 // Returns nothing when this display has no WebGL. lost reports a later
 // failure, so the caller can put a simpler drawing in its place. Choose
@@ -690,33 +711,25 @@ export function createWeatherCanvas(
 ) {
   const { passes, common, still, pixels } = weatherEffects[kind];
   const view = element.ownerDocument.defaultView;
-  if (
-    !view.WebGLRenderingContext ||
-    !view.ResizeObserver ||
-    softwareWeather.has(element.ownerDocument)
-  )
-    return;
+  if (!view.WebGLRenderingContext || !view.ResizeObserver) return;
   const canvas = element.ownerDocument.createElement("canvas");
   canvas.width = canvas.height = 0;
-  const gl = canvas.getContext("webgl", {
+  const options = {
     antialias: false,
     depth: false,
-    // Prefer the animated CSS drawing when the browser would run these
-    // shaders in software. Several full-screen passes can delay other cues.
+  };
+  let gl = canvas.getContext("webgl", {
+    ...options,
     failIfMajorPerformanceCaveat: true,
-    powerPreference: "low-power",
+  });
+  const limited = !gl || softwareRenderer(gl);
+  gl ??= canvas.getContext("webgl", {
+    ...options,
+    failIfMajorPerformanceCaveat: false,
   });
   if (!gl) return;
+  const budget = limited ? softwarePixels[kind] : pixels;
   const release = () => gl.getExtension("WEBGL_lose_context")?.loseContext();
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  if (
-    info &&
-    /SwiftShader/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
-  ) {
-    softwareWeather.add(element.ownerDocument);
-    release();
-    return;
-  }
   // Compiling can take half a second the first time. Where the browser can do
   // it in the background, wait for it without holding up the picture.
   const parallel = gl.getExtension("KHR_parallel_shader_compile");
@@ -739,6 +752,7 @@ export function createWeatherCanvas(
     frame,
     start,
     previous,
+    lastDraw,
     slow = 0,
     stalled = false;
 
@@ -776,6 +790,7 @@ export function createWeatherCanvas(
       gl.uniform3fv(at.color, rgb);
       gl.drawArrays(gl.TRIANGLES, 0, Math.round(passes[i].count(strength)) * 6);
     });
+    canvas.dataset.weatherRenderer ??= limited ? "webgl-limited" : "webgl";
   }
 
   function redraw() {
@@ -788,9 +803,12 @@ export function createWeatherCanvas(
     const width = canvas.clientWidth * ratio;
     const height = canvas.clientHeight * ratio;
     const scale =
-      Math.min(1, Math.sqrt(pixels / Math.max(1, width * height))) * quality;
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
+      Math.min(1, Math.sqrt(budget / Math.max(1, width * height))) * quality;
+    const w = Math.round(width * scale);
+    const h = Math.round(height * scale);
+    if (canvas.width === w && canvas.height === h) return;
+    canvas.width = w;
+    canvas.height = h;
     redraw();
   }
 
@@ -822,7 +840,12 @@ export function createWeatherCanvas(
     start ??= now;
     const gap = now - (previous ?? now);
     previous = now;
-    draw((now - start) / 1000);
+    // Keep the host clock and all the original passes. Limit software to
+    // about 30 fps without mistaking intentionally skipped draws for lag.
+    if (!limited || lastDraw === undefined || now - lastDraw >= 32) {
+      draw((now - start) / 1000);
+      lastDraw = now;
+    }
     pace(gap);
   }
 

@@ -17,6 +17,9 @@ use crate::watcher::FolderWatch;
 
 type CommandResult<T> = Result<T, String>;
 
+#[cfg(desktop)]
+mod upgrade;
+
 fn to_command_error(err: StorageError) -> String {
     err.to_string()
 }
@@ -42,76 +45,16 @@ pub async fn open_campaign(app: AppHandle, path: String) -> CommandResult<Campai
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let meta = match state.open_campaign(path.clone()) {
-            #[cfg(desktop)]
-            Err(StorageError::NeedsUpgrade) => {
-                let copy = upgrade_campaign(&app, Path::new(&path))?;
-                state.open_campaign(copy).map_err(to_command_error)?
-            }
-            result => result.map_err(to_command_error)?,
-        };
+        #[cfg(desktop)]
+        let meta = upgrade::open(&app, &state, path)?;
+        #[cfg(not(desktop))]
+        let meta = state.open_campaign(path).map_err(to_command_error)?;
         app.state::<FolderWatch>()
             .start(&app, Path::new(&meta.path));
         Ok(meta)
     })
     .await
     .map_err(|e| format!("Opening the campaign was interrupted: {e}"))?
-}
-
-#[cfg(desktop)]
-fn upgrade_campaign(app: &AppHandle, source: &Path) -> CommandResult<String> {
-    use tauri::Manager;
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-    let idle = || {
-        if app
-            .state::<crate::table::TableState>()
-            .host_status()?
-            .is_some()
-        {
-            return Err("Stop hosting before upgrading a campaign.".to_owned());
-        }
-        Ok(())
-    };
-    idle()?;
-    let plan = crate::storage::upgrade::inspect(source)?;
-    let cancelled = "Upgrade cancelled. Your original campaign is unchanged.";
-    if !app
-        .dialog()
-        .message(plan.summary())
-        .title("Upgrade scenes in a separate copy")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Choose folder".into(),
-            "Cancel".into(),
-        ))
-        .blocking_show()
-    {
-        return Err(cancelled.into());
-    }
-    let parent = app
-        .dialog()
-        .file()
-        .set_title("Choose a private folder for the copy and backup")
-        .blocking_pick_folder()
-        .ok_or(cancelled)?
-        .into_path()
-        .map_err(|e| e.to_string())?;
-    idle()?;
-    let (copy, warnings) = plan.publish(&parent)?;
-    let result = copy
-        .to_str()
-        .ok_or("The new folder name cannot be displayed.")?
-        .to_owned();
-    let note = if warnings == 0 {
-        String::new()
-    } else {
-        format!("\n\nReview {warnings} unresolved references in inventory.json before presenting.")
-    };
-    app.dialog().message(format!("Open the upgraded campaign at {}?{note}\n\nThe verified original.zip and inventory.json are alongside this folder. Keep them private. Use only the upgraded copy for future sessions.",copy.display()))
-        .title("Campaign upgrade complete")
-        .buttons(MessageDialogButtons::OkCancelCustom("Open copy".into(), "Close".into()))
-        .blocking_show().then_some(()).ok_or("Upgrade complete. Choose the new folder when ready.")?;
-    idle()?;
-    Ok(result)
 }
 
 #[cfg(desktop)]

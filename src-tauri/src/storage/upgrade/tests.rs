@@ -59,6 +59,11 @@ fn preflight_and_verified_copy_keep_the_original_and_current_content_intact() {
         );
     }
     assert!(output.join("inventory.json").is_file());
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(output.join("inventory.json")).unwrap()).unwrap();
+    for key in ["before", "after", "times"] {
+        assert!(report[key].get("assets/screen/tide.mp4").is_some());
+    }
     let mut archive =
         zip::ZipArchive::new(File::open(output.join("original.zip")).unwrap()).unwrap();
     let restored = tempfile::tempdir().unwrap();
@@ -76,6 +81,46 @@ fn preflight_and_verified_copy_keep_the_original_and_current_content_intact() {
         b"video bytes"
     );
     assert!(inspect(&copy).is_err());
+}
+
+#[test]
+fn encounter_only_upgrade_preserves_the_source_and_opens_with_explicit_visibility() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Watch");
+    let state = AppState::default();
+    state
+        .create_campaign(source.display().to_string(), "Watch".into(), None)
+        .unwrap();
+    let encounter = state.create_element("encounter", "Guard", Some(serde_json::from_value(serde_json::json!({
+        "turn":1, "status":"running", "combatants":[
+            {"name":"Secret", "screenName":"Masked rider", "notes":"private"},
+            {"id":"hidden", "name":"Count", "screenName":"Unused", "showOnScreen":false},
+            {"id":"new", "name":"Private"}
+        ]
+    })).unwrap())).unwrap();
+    let path = source.join(&encounter.meta.path);
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        check_open(&source),
+        Err(StorageError::NeedsUpgrade)
+    ));
+    let plan = inspect(&source).unwrap();
+    assert_eq!(plan.encounters.len(), 1);
+    assert_eq!(plan.changes, 0);
+    let (copy, _) = plan.publish(dir.path()).unwrap();
+    assert_eq!(fs::read(path).unwrap(), before);
+    let fresh = AppState::default();
+    fresh.open_campaign(copy.display().to_string()).unwrap();
+    let converted = fresh.read_element(&encounter.meta.id).unwrap();
+    let rows = &converted.meta.extra["combatants"];
+    assert_eq!(rows[0]["showOnScreen"], true);
+    assert_eq!(rows[0]["screenName"], "Masked rider");
+    assert_eq!(rows[0]["notes"], "private");
+    assert!(rows[0]["id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(rows[1], encounter.meta.extra["combatants"][1]);
+    assert_eq!(rows[2], encounter.meta.extra["combatants"][2]);
+    assert_eq!(converted.meta.extra["turn"], 1);
+    assert!(check_open(&copy).is_ok());
 }
 
 #[test]
@@ -192,11 +237,170 @@ fn private_preflight_reports_duplicate_ids_and_unsupported_files() {
         message.contains("Old.md") && message.contains("99"),
         "{message}"
     );
-    fs::write(&path, scene(12)).unwrap();
+    fs::write(source.join("scenes/Broken.md"), "oops").unwrap();
+    fs::write(source.join("scenes/Other.md"), scene(14)).unwrap();
+    let blocked = inspect(&source).err().unwrap();
+    for name in ["Old.md", "Broken.md", "Other.md"] {
+        assert!(blocked.contains(name), "{blocked}");
+    }
+}
+
+#[test]
+fn partial_imports_are_preserved_outside_the_copy() {
+    let (folder, source) = fixture();
     fs::write(
         source.join("assets/screen/.scene-import-123.tmp"),
         b"partial",
     )
     .unwrap();
-    assert!(inspect(&source).err().unwrap().contains("import"));
+    let name = "assets/screen/.scene-import-123.tmp";
+    let pack = format!("scenes/effects/packs/.effect-import-{}", Uuid::new_v4());
+    fs::create_dir_all(source.join(&pack)).unwrap();
+    fs::write(source.join(&pack).join("partial.md"), "stopped").unwrap();
+    let plan = inspect(&source).unwrap();
+    assert_eq!(plan.imports.len(), 2);
+    let (copy, warnings) = plan.publish(folder.path()).unwrap();
+    assert_eq!(warnings, 2);
+    let private = copy.parent().unwrap().join("interrupted-imports");
+    assert_eq!(fs::read(private.join(name)).unwrap(), b"partial");
+    assert_eq!(
+        fs::read(private.join(&pack).join("partial.md")).unwrap(),
+        b"stopped"
+    );
+    assert!(source.join(name).exists() && source.join(&pack).exists());
+    assert!(!copy.join(name).exists() && !copy.join(&pack).exists());
+    assert!(check_open(&copy).is_ok());
+}
+
+#[test]
+fn every_failed_write_stage_leaves_only_the_original_and_can_retry() {
+    let (folder, source) = fixture();
+    let before = inventory(&source.canonicalize().unwrap()).unwrap();
+    for stage in [
+        "archive",
+        "restored",
+        "validated",
+        "inventory",
+        "backup",
+        "publish",
+    ] {
+        let err = inspect(&source)
+            .unwrap()
+            .publish_with(folder.path(), |step| {
+                if step == stage {
+                    Err(format!("Interrupted {step}"))
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err, format!("Interrupted {stage}"));
+        assert_eq!(inventory(&source.canonicalize().unwrap()).unwrap(), before);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+    let partial = folder.path().join("Campaign Forge recovery-interrupted");
+    fs::create_dir_all(partial.join(STAGING)).unwrap();
+    assert_eq!(
+        interrupted_at(folder.path()).unwrap(),
+        Some(partial.clone())
+    );
+    let (copy, _) = inspect(&source).unwrap().publish(folder.path()).unwrap();
+    assert!(partial.join(STAGING).exists());
+    assert!(check_open(&copy).is_ok());
+}
+
+#[test]
+fn rollback_keeps_latest_notes_and_visibility_and_withholds_conflicts_and_grants() {
+    let (folder, source) = fixture();
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(source.join("campaign.json")).unwrap()).unwrap();
+    meta["players"] =
+        serde_json::json!([{"id":"guest","gm":true,"devices":[{"label":"old laptop"}]}]);
+    fs::write(source.join("campaign.json"), meta.to_string()).unwrap();
+    let (copy, _) = inspect(&source).unwrap().publish(folder.path()).unwrap();
+    let output = copy.parent().unwrap();
+    assert!(is_recovery(output));
+    meta["players"][0]["gm"] = false.into();
+    fs::write(copy.join("campaign.json"), meta.to_string()).unwrap();
+    fs::write(copy.join("scenes/Storm.md"), "later edits").unwrap();
+    fs::write(copy.join("elements/new-note.md"), "New session notes").unwrap();
+    fs::write(copy.join("elements/map.md"), "shared: false").unwrap();
+    fs::remove_file(copy.join("scenes/Current.md")).unwrap();
+    fs::create_dir_all(copy.join("screen-media")).unwrap();
+    fs::write(copy.join("screen-media/revoked.md"), "approved: false").unwrap();
+    let snapshot = inventory(&copy).unwrap();
+    let review = prepare_rollback(output).unwrap();
+    let files = review.join("files");
+    assert!(!campaign::exists(&files));
+    assert_eq!(
+        fs::read(files.join("elements/new-note.md")).unwrap(),
+        b"New session notes"
+    );
+    assert_eq!(
+        fs::read(files.join("elements/map.md")).unwrap(),
+        b"shared: false"
+    );
+    assert!(!files.join("scenes/Current.md").exists());
+    assert!(!files.join("scenes/Storm.md").exists());
+    assert!(!files.join("screen-media/revoked.md").exists());
+    assert_eq!(
+        fs::read(files.join("scenes/.trash/Old.md")).unwrap(),
+        fs::read(source.join("scenes/.trash/Old.md")).unwrap()
+    );
+    let review_meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(review.join("campaign.review.json")).unwrap()).unwrap();
+    assert!(review_meta["players"][0]["devices"].is_null());
+    assert!(review_meta["players"][0]["gm"].is_null());
+    let changes = fs::read_to_string(review.join("changes.json")).unwrap();
+    for name in ["Storm.md", "Current.md", "new-note.md", "revoked.md"] {
+        assert!(changes.contains(name), "{changes}");
+    }
+    assert_eq!(snapshot, inventory(&copy).unwrap());
+    assert_eq!(
+        fs::metadata(source.join("assets/screen/tide.mp4"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        fs::metadata(files.join("assets/screen/tide.mp4"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    );
+    fs::write(output.join("original.zip"), b"broken").unwrap();
+    assert!(prepare_rollback(output).is_err());
+}
+
+#[test]
+fn rollback_does_not_resurrect_an_approved_cut_after_revocation() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    let music = folder.path().join("Music");
+    state
+        .create_campaign(music.display().to_string(), "Music".into(), None)
+        .unwrap();
+    let (id, cut, revision) = scenes::clips::test_playback_clip(&state);
+    fs::create_dir_all(music.join("scenes")).unwrap();
+    fs::write(music.join("scenes/Legacy.md"), scene(12)).unwrap();
+    let (copy, _) = inspect(&music).unwrap().publish(folder.path()).unwrap();
+    let root = copy.parent().unwrap();
+    let review = prepare_rollback(root).unwrap();
+    let files = review.join("files");
+    // Simulate deliberate approval of this disposable review with the current
+    // test reader. Remove the legacy scene before opening it.
+    fs::remove_file(files.join("scenes/Legacy.md")).unwrap();
+    fs::copy(
+        review.join("campaign.review.json"),
+        files.join("campaign.json"),
+    )
+    .unwrap();
+    let fresh = AppState::default();
+    fresh.open_campaign(files.display().to_string()).unwrap();
+    let stream = scenes::clips::resolve(&fresh, &id, &cut, false).unwrap();
+    assert!(stream.segment(&fresh, 1).is_ok());
+    let record = format!("screen-media/cuts/{id}/{cut}.md");
+    let live = AppState::default();
+    let current = live.open_campaign(copy.display().to_string()).unwrap();
+    scenes::clips::approve(&live, &current.id, &id, &cut, &revision, false).unwrap();
+    let review = prepare_rollback(root).unwrap();
+    assert!(!review.join("files").join(record).exists());
 }

@@ -507,6 +507,6 @@ pub(super) fn staging(root: &Path, path: &Path) -> bool {
     packs::staging(root, path)
 }
 
-pub(super) fn recover(root: &Path) {
-    packs::recover(root);
+pub(super) fn recover(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    packs::recover(root)
 }

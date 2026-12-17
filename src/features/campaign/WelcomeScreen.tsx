@@ -76,6 +76,9 @@ export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
   const [draftRules, setDraftRules] = useState<RulesId>(DEFAULT_RULES);
 
   useEffect(() => {
+    // Closing the native upgrade dialog can leave a verified copy in
+    // Recents without opening it.
+    if (busy) return;
     let cancelled = false;
     void (async () => {
       const list = await getRecentCampaigns();
@@ -95,7 +98,7 @@ export function WelcomeScreen({ onJoinScreen }: { onJoinScreen: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [busy]);
 
   async function handleOpen() {
     const path = await pickFolder("Open a campaign folder");

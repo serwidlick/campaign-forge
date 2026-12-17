@@ -11,7 +11,10 @@ export const weatherDrawings = {
 
 // The browser keeps compiled shaders, so building the slow ones once in
 // advance lets the first real cue start on time. Nothing is shown.
+const preparedWeather = new WeakSet();
 export function warmWeather(document) {
+  if (preparedWeather.has(document)) return;
+  preparedWeather.add(document);
   for (const kind of ["waves", "thunder", "mist"]) {
     try {
       const drawing = createWeatherCanvas(
@@ -40,14 +43,21 @@ function withCanvas(fallback) {
       shader = false;
       shaderCounts.set(doc, shaderCounts.get(doc) - 1);
     }
-    let drawing,
-      strength,
-      moving = false;
+    let drawing, strength, started;
     function simplify() {
       release();
       drawing = fallback(element, cue, mounted);
       if (strength !== undefined) drawing.setStrength(strength);
-      if (moving) drawing.animate();
+      if (started !== undefined) {
+        drawing.animate();
+        // A lost context or slow device must not restart the storm or
+        // trigger another flash partway through the same strike.
+        const elapsed = (doc.defaultView.performance?.now() ?? 0) - started;
+        for (const animation of mounted.layer.getAnimations?.({
+          subtree: true,
+        }) ?? [])
+          animation.currentTime = elapsed;
+      }
     }
     try {
       const count = shaderCounts.get(doc) ?? 0;
@@ -69,8 +79,8 @@ function withCanvas(fallback) {
         strength = percent;
         drawing.setStrength(percent);
       },
-      animate(elapsed) {
-        moving = true;
+      animate(elapsed = 0) {
+        started = (doc.defaultView.performance?.now() ?? 0) - elapsed;
         drawing.animate(elapsed);
       },
       dispose() {
@@ -87,153 +97,382 @@ function weatherTint(color, alpha) {
   return color + Math.round(alpha).toString(16).padStart(2, "0");
 }
 
-function visualWaves(element, { color }) {
-  // Three sloshes, from the left, the right and the left again. Each is a fan
-  // of white water heaved in from the edge, with drops flying off its strands.
-  Object.assign(element.style, {
-    position: "absolute",
-    overflow: "hidden",
+// Every display gets the same scatter, including a display joining mid-cue.
+function weatherScatter(n) {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function weatherPath(svg, d, fill) {
+  const path = svg.ownerDocument.createElementNS(
+    "http://www.w3.org/2000/svg",
+    "path",
+  );
+  path.setAttribute("d", d);
+  path.setAttribute("fill", fill);
+  svg.append(path);
+  return path;
+}
+
+// The same three pre-painted splashes serve every occurrence. Keep the paths
+// independent of cue colour, strength and display size.
+const waveTextures = [];
+function waveTexture(slosh) {
+  const right = slosh === 1;
+  let seed = slosh * 100000;
+  const scatter = () => weatherScatter(++seed);
+  const at = (x, y) => Math.round(right ? 760 - x : x) + " " + Math.round(y);
+  const atDelta = (x, y) => Math.round(right ? -x : x) + " " + Math.round(y);
+
+  const fleck = (x, y, r, dy) =>
+    `M${at(x, y)}q${atDelta(r, (dy + 1.65) * r)} ${atDelta(2 * r, 2 * r * dy)}Z`;
+  // Three depths of water, three of foam and the light and shade of the spray.
+  const layers = Array(8).fill("");
+
+  // Light comes through the sheet in broken ridges, with little knots of
+  // white foam following the same direction as each ridge.
+  const mouth = [335, 365, 310][slosh];
+  for (let i = 0; i < 16; i++) {
+    const lean = ((i + scatter()) / 16 - 0.58) * 1.27;
+    const reach = 130 + 155 * scatter();
+    const origin = mouth + 100 * lean;
+    for (let j = 0; j < 11; j++) {
+      const t = (j + scatter()) / 11;
+      const x = t * reach;
+      const y = origin + lean * x + Math.sin(t * 6 + i) * 15;
+      const size = 12 + scatter() * 35 * (1 - 0.5 * t);
+      for (let k = 0; k < 3; k++) {
+        const r = size * (0.85 - k * 0.18),
+          v = y + (scatter() - 0.5) * size;
+        for (let n = 0; n < 24; n++) {
+          const a = (n * Math.PI) / 12,
+            dx = Math.cos(a) * r * (scatter() + 0.75);
+          layers[k] +=
+            (n ? " " : "M") +
+            at(x + dx, v + lean * dx + Math.sin(a) * r * (scatter() - 0.12));
+        }
+        layers[k] += "Z";
+      }
+      for (let b = 0; b < 10; b++) {
+        const bx = x + (scatter() - 0.5) * size * 2.9;
+        const by = y + lean * (bx - x) + (scatter() - 0.5) * size * 1.45;
+        for (let k = 0; k < 5; k++) {
+          const x1 = bx + (scatter() - 0.5) * 28;
+          const y1 = by + (x1 - bx) * lean + (scatter() - 0.5) * 15;
+          const r = 0.72 + scatter() ** 3 * 1.68;
+          layers[3 + Math.floor(scatter() * 3)] += fleck(x1, y1, r, lean);
+        }
+      }
+    }
+  }
+  // Fast drops catch light on their rims. Most are only flecks.
+  for (let i = 0; i < 1300; i++) {
+    const lean = (scatter() - 0.62) * 1.38;
+    const x = scatter() ** 2.5 * 470 + 85;
+    const y = mouth + (x + 90) * lean + scatter() * 48 - 24;
+    const r = 0.32 + scatter() ** 16 * 2.35;
+    if (r < 0.8) layers[6] += fleck(x, y, r * 3, lean);
+    else {
+      const tilt = Math.round(
+        ((right ? -1 : 1) * Math.atan(lean) * 180) / Math.PI,
+      );
+      layers[6] += `M${at(x, y)}a${Math.round(r * 2.9)} ${Math.round(r)} ${tilt} 1 1 .1 0`;
+      layers[7] += fleck(x, y, r, lean);
+    }
+  }
+
+  // Left on the glass. Heavier drops slide further than the small beads.
+  const glass = [0, 1, 2].map((i) => {
+    let body = "",
+      glints = "";
+    for (let n = 0; n < 24 - 6 * i; n++) {
+      const x = 15 + scatter() ** 1.4 * 520;
+      const y = mouth + (scatter() - 0.73) * 335;
+      const r = 1 + i + Math.round(scatter() * (1 + i));
+      body += `M${at(x, y - 2 * r)}q${-2 * r} ${3 * r} 0 ${3 * r}q${2 * r} 0 0 ${-3 * r}Z`;
+      glints +=
+        `M${at(x + (right ? 0.5 : -0.5) * r, y)}q${r * 0.5} ${r} ${r} 0q${-r * 0.5} ${r * 1.7} ${-r} 0Z` +
+        fleck(x - 0.3 * r, y - 0.8 * r, 0.45, 0);
+    }
+    return [body, glints];
   });
+  return { layers, glass };
+}
+
+function visualWaves(element, { color }) {
+  element.style.position = "absolute";
   const doc = element.ownerDocument;
-  const ns = "http://www.w3.org/2000/svg";
-  // Repeatable scatter, so every display draws the same slosh.
-  const scatter = (n) => {
-    const x = Math.sin(n * 12.9898) * 43758.5453;
-    return x - Math.floor(x);
-  };
   const sloshes = [0, 1, 2].map((slosh) => {
     const right = slosh === 1;
-    const at = (x, y) => `${(right ? 160 - x : x).toFixed(1)} ${y.toFixed(1)}`;
-    // A strand leaves the edge, curves over and ends in a point.
-    const strands = (count, width, reach, salt) =>
-      Array.from({ length: count }, (_, i) => {
-        const n = slosh * 500 + salt + i * 4;
-        const lean = (i + scatter(n)) / count;
-        const far = reach * (0.45 + 0.55 * scatter(n + 1));
-        const wide = width * (0.4 + scatter(n + 2));
-        const foot = 92 - 46 * lean;
-        const x = far * (1 - 0.35 * lean);
-        const y = foot + 14 - far * (0.1 + 0.75 * lean);
-        const bend = foot - far * (0.25 + 0.6 * lean);
-        return (
-          `M${at(-8, foot - wide)}Q${at(x * 0.55, bend - wide)} ${at(x, y)}` +
-          `Q${at(x * 0.5, bend + wide)} ${at(-8, foot + wide)}Z`
-        );
-      }).join("");
-    const drops = Array.from({ length: 110 }, (_, i) => {
-      const n = slosh * 500 + 300 + i * 4;
-      const far = 25 + 75 * scatter(n);
-      const lean = scatter(n + 1);
-      const r = 0.25 + 1.1 * scatter(n + 2) ** 4;
-      const x = far * (1.05 - 0.4 * lean);
-      const y = 90 - 40 * lean - far * (0.05 + 0.6 * lean);
-      return (
-        `M${at(x - r, y)}a${r} ${r} 0 1 0 ${right ? -2 * r : 2 * r} 0` +
-        `a${r} ${r} 0 1 0 ${right ? 2 * r : -2 * r} 0`
-      );
-    }).join("");
-    const sheet = doc.createElementNS(ns, "svg");
-    sheet.setAttribute("viewBox", "0 0 160 100");
+    const sheet = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    sheet.setAttribute("viewBox", "0 0 760 520");
     sheet.setAttribute(
       "preserveAspectRatio",
-      right ? "xMaxYMax meet" : "xMinYMax meet",
+      right ? "xMaxYMid meet" : "xMinYMid meet",
     );
     Object.assign(sheet.style, {
       position: "absolute",
-      inset: "0",
-      width: "100%",
+      overflow: "visible",
+      [right ? "right" : "left"]: "0",
+      top: "0",
       height: "100%",
       transformOrigin: right ? "100% 75%" : "0% 75%",
+      opacity: slosh ? "0" : "1",
     });
-    for (const [d, fill] of [
-      [strands(12, 8, 66, 0), weatherTint(color, 70)],
-      [strands(15, 4, 76, 100), "#f4fbff8c"],
-      [drops, "#f4fbffcc"],
-    ]) {
-      const water = doc.createElementNS(ns, "path");
-      water.setAttribute("d", d);
-      water.setAttribute("fill", fill);
-      sheet.append(water);
-    }
+
+    const { layers, glass } = (waveTextures[slosh] ??= waveTexture(slosh));
+    const fills = [
+      weatherTint(color, 95),
+      "#dfedff65",
+      "#eff6ff8c",
+      "#16355b85",
+      "#f4fbffb0",
+      "#ffffffcc",
+      "#e7f9ffcc",
+      "#1b314ea0",
+    ];
+    const paths = layers.map((d, i) => weatherPath(sheet, d, fills[i]));
+    for (let j = 0; j < 3; j++) paths[j].style.filter = `blur(${3 - j}px)`;
+    const runs = glass.map(([body, glints]) => [
+      weatherPath(sheet, body, "#0b233e57"),
+      weatherPath(sheet, glints, "#f4fbffaf"),
+    ]);
     element.append(sheet);
-    return sheet;
+    return { sheet, paths, runs };
   });
   return {
     setStrength(strength) {
-      element.style.inset = `${50 - strength * 0.5}% 0 0`;
+      const size = 60 + 0.8 * strength;
+      // Keep the launch point three quarters of the way down either edge.
+      element.style.inset = `${(100 - size) * 0.75}% 0 ${(100 - size) * 0.25}%`;
+      for (const { sheet } of sloshes) sheet.style.width = size + "%";
     },
     animate() {
-      sloshes.forEach((sheet, i) => {
-        const start = [0, 0.325, 0.684][i];
-        const small = "scale(0.1)";
-        const spent = "translateY(38%) scale(1.3)";
-        sheet.animate(
-          [
-            { offset: 0, transform: small, opacity: 0 },
-            { offset: start + 0.001, transform: small, opacity: 0 },
-            {
-              offset: start + 0.012,
-              transform: "scale(0.3)",
-              opacity: 1,
-              easing: "ease-out",
-            },
-            {
-              offset: start + 0.09,
-              transform: "scale(1)",
-              opacity: 0.9,
-              easing: "ease-in",
-            },
-            { offset: start + 0.21, transform: spent, opacity: 0 },
-            { offset: 1, transform: spent, opacity: 0 },
-          ],
-          { duration: 11400, iterations: Infinity },
-        );
+      sloshes.forEach(({ sheet, paths, runs }, i) => {
+        const duration = 11400;
+        const start = [0, 3700, 7800][i];
+        const play = (el, frames) =>
+          el.animate(
+            [
+              { offset: 0, opacity: 0 },
+              ...frames.map(([ms, opacity, transform, easing = "linear"]) => ({
+                offset: (start + ms) / duration,
+                opacity,
+                ...(transform ? { transform } : {}),
+                easing,
+              })),
+              { offset: 1, opacity: 0 },
+            ],
+            { duration, iterations: Infinity },
+          );
+        play(sheet, [
+          [0, 0],
+          [100, 1],
+          [3200, 1],
+          [3500, 0],
+        ]);
+        // Separate flights let the spray pull free as the sheet falls.
+        paths.forEach((p, j) => {
+          const flight = Math.min(j, 6);
+          p.style.transformOrigin = sheet.style.transformOrigin;
+          play(p, [
+            [0, 0, "scale(.07)"],
+            [150, 1, "scale(.24)", "ease-out"],
+            [850 + flight * 30, 1, "scale(1)", "ease-in"],
+            [
+              1800 + flight * 110,
+              0,
+              `translateY(80%) scale(${1.2 + flight * 0.1})`,
+            ],
+          ]);
+        });
+        runs.forEach((group, j) => {
+          const land = 720 + 220 * j;
+          for (const p of group)
+            play(p, [
+              [land, 0, "translateY(0)", "ease-in"],
+              [land + 120, 1],
+              [land + 2080, 0, `translateY(${12 + 14 * j}%)`],
+            ]);
+        });
       });
     },
   };
 }
 
 function visualRain(element, { color }) {
-  // Repeat a sparse tile. The animation travels exactly one tile height,
-  // including the sideways drift, so the loop has no visible seam.
-  const drops = [
-    [6, 32, 1.6],
-    [10, 84, 1],
-    [24, 15, 1.2],
-    [28, 67, 1.6],
-    [37, 45, 1.1],
-    [45, 81, 1.2],
-    [53, 19, 1.8],
-    [56, 70, 1.3],
-    [66, 39, 1.2],
-    [75, 88, 1.1],
-    [82, 12, 1.7],
-    [90, 55, 1.5],
-  ];
+  const doc = element.ownerDocument;
   Object.assign(element.style, {
     position: "absolute",
-    inset: "0 -16cqh -26cqmin",
-    transform: "skewX(-10deg)",
+    inset: "0",
+    backgroundImage: [
+      `radial-gradient(ellipse 35% 95% at 30% 30%, ${color}13, transparent)`,
+      `repeating-linear-gradient(81deg, transparent, ${color}05 1cqh, transparent 2cqh, ${color}08 2.6cqh, transparent 4cqh)`,
+    ].join(","),
+  });
+  function surface(width, height) {
+    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    Object.assign(svg.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+    });
+    element.append(svg);
+    return svg;
+  }
+
+  // Paint each depth once. The sheets travel exactly one repeat along
+  // their own slant. Include the tails that straddle the upper seam.
+  function sheet(period, count, length, slant, duration) {
+    const svg = surface(1000, 1000 + period);
+    const skew = `skewX(-${slant}deg)`;
+    Object.assign(svg.style, {
+      left: "-18cqh",
+      width: "calc(100% + 36cqh)",
+      height: `${100 + period / 10}%`,
+      transform: skew,
+    });
+    const streaks = ["", "", ""];
+    for (let i = 0; i < count; i++) {
+      const n = period * 10 + i * 4;
+      const x = Math.floor(weatherScatter(n) * 1000);
+      const y = Math.floor(weatherScatter(n + 1) * period);
+      const size = Math.round(length * (0.45 + weatherScatter(n + 2)));
+      const width = (0.18 + weatherScatter(n + 3) * 0.42).toFixed(2);
+      for (let top = y - period; top < 1000 + period; top += period) {
+        if (top + size > 0)
+          streaks[i % streaks.length] +=
+            `M${x} ${top}l-${width} ${size}h${width}Z`;
+      }
+    }
+    const bands = streaks.map((d) => {
+      const edge = weatherPath(svg, d, "#03111d88");
+      edge.setAttribute("transform", "translate(0.65 0)");
+      return [
+        edge,
+        weatherPath(svg, d, color),
+        weatherPath(svg, d, "#ffffff99"),
+      ];
+    });
+    return {
+      density(strength, opacity) {
+        svg.style.opacity = String(opacity);
+        bands.forEach((paths, i) => {
+          const shown = Math.max(0, Math.min(1, 0.55 + strength * 0.0245 - i));
+          for (const path of paths) path.style.opacity = String(shown);
+        });
+      },
+      fall() {
+        svg.animate(
+          [
+            { transform: `${skew} translateY(-${period / 10}cqh)` },
+            { transform: skew },
+          ],
+          { duration, iterations: Infinity },
+        );
+      },
+    };
+  }
+  const far = sheet(630, 395, 52, 9, 520);
+  const near = sheet(500, 135, 97, 12, 205);
+
+  // A dark rim, a bright underside and a pinprick reflection per bead.
+  const glass = surface(1000, 560);
+  let rims = "",
+    glints = "";
+  for (let i = 0; i < 96; i++) {
+    const x = Math.round(1000 * weatherScatter(i * 3 + 1));
+    const y = Math.round(560 * weatherScatter(i * 3 + 2));
+    const r = Math.round(1 + 3 * weatherScatter(i * 3 + 3) ** 3);
+    rims += `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0q-${r} ${r * 2} -${2 * r} 0Z`;
+    glints += `M${x - r} ${y}q${r} ${r * 2} ${r * 2} 0q-${r} ${r * 2 + 1.5} -${2 * r} 0M${x - 1} ${y - r / 2}h1v1h-1Z`;
+  }
+  weatherPath(glass, rims, "#020b192d");
+  weatherPath(glass, glints, "#f1fbffac");
+
+  // A few heavy drops let go, catch, then dart again. Their smaller
+  // beads stay behind on the glass instead of moving with the head.
+  const runs = Array.from({ length: 8 }, (_, i) => {
+    const drop = doc.createElement("span");
+    const trail = doc.createElement("span");
+    const at = {
+      position: "absolute",
+      left: `${(i + weatherScatter(i + 1)) * 12.5}%`,
+      top: `${weatherScatter(i + 13) * 87}%`,
+    };
+    Object.assign(drop.style, at, {
+      width: "1.45cqh",
+      height: "1.65cqh",
+      borderRadius: "58% 48% 55% 45%",
+      background:
+        "radial-gradient(circle at 30% 28%, white 3%, transparent 13%),linear-gradient(#061127aa, #06112712 55%, #f1fbff99)",
+    });
+    Object.assign(trail.style, at, {
+      width: "0.35cqh",
+      height: "0.35cqh",
+      borderRadius: "50%",
+      boxShadow:
+        "0.6cqh 1cqh #fbfdff77, 0.4cqh 3.2cqh #fbfdff55, 0.8cqh 6cqh #fbfdff66, 0.5cqh 8cqh #fbfdff44",
+      opacity: "0",
+    });
+    element.append(drop);
+    element.append(trail);
+    return () => {
+      const duration = 4400 + weatherScatter(i + 27) * 4700;
+      const timing = {
+        duration,
+        delay: -duration * weatherScatter(i + 55),
+        iterations: Infinity,
+      };
+      drop.animate(
+        [
+          { offset: 0, transform: "none", opacity: 0 },
+          { offset: 0.04, transform: "none", opacity: 1 },
+          {
+            offset: 0.36,
+            transform: "none",
+            opacity: 1,
+            easing: "ease-in-out",
+          },
+          { offset: 0.43, transform: "translateY(11cqh)", opacity: 1 },
+          {
+            offset: 0.58,
+            transform: "translateY(11cqh)",
+            opacity: 1,
+            easing: "ease-in-out",
+          },
+          { offset: 0.66, transform: "translate(-0.5cqh, 25cqh)", opacity: 1 },
+          { offset: 1, transform: "translate(-0.5cqh, 26cqh)", opacity: 0 },
+        ],
+        timing,
+      );
+      trail.animate(
+        [
+          { offset: 0.4, opacity: 0 },
+          { offset: 0.44, opacity: 1 },
+          { offset: 0.8, opacity: 0 },
+        ],
+        timing,
+      );
+    };
   });
   return {
     setStrength(strength) {
-      const tint = weatherTint(color, 130 + strength * 1.18);
-      const scale = 0.6 + strength / 125;
-      element.style.backgroundImage = drops
-        .map(
-          ([x, y, length]) =>
-            `radial-gradient(ellipse max(0.14cqmin, 1px) ${length * scale}cqmin at ${x}% ${y}%, ${tint}, transparent)`,
-        )
-        .join(",");
-      element.style.backgroundSize = `${32 / (0.5 + strength / 100)}cqmin 26cqmin`;
+      element.style.backgroundSize = `${135 - strength * 0.7}% 100%, 100% 100%`;
+      far.density(strength, 0.25 + strength * 0.0009);
+      near.density(strength, 0.45 + strength * 0.0019);
+      glass.style.opacity = String(0.35 + strength * 0.006);
     },
     animate() {
-      element.animate(
-        ["-26cqmin", "0px"].map((distance) => ({
-          transform: "skewX(-10deg) translateY(" + distance + ")",
-        })),
-        { duration: 470, iterations: Infinity },
-      );
+      // Fade in once. Keeping opacity on the entire moving stack would
+      // make software renderers composite another full picture every frame.
+      element.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 220 });
+      far.fall();
+      near.fall();
+      for (const run of runs) run();
     },
   };
 }
@@ -289,71 +528,142 @@ function visualMist(element, { color }) {
   };
 }
 
-function visualThunder(element, cue, { layer }) {
-  const { color } = cue;
-  // The fork is also the complete static illustration in reduced motion.
-  const doc = element.ownerDocument;
-  const ns = "http://www.w3.org/2000/svg";
-  const bolt = doc.createElementNS(ns, "svg");
+// Subdivide each reach down to the fine kinks. Forks start on a real
+// vertex of the channel and get thinner towards their tips.
+function lightning(element, color, seed) {
+  const bolt = element.ownerDocument.createElementNS(
+    "http://www.w3.org/2000/svg",
+    "svg",
+  );
   bolt.setAttribute("viewBox", "0 0 120 160");
   Object.assign(bolt.style, {
-    display: "block",
+    position: "absolute",
+    inset: "0",
+    overflow: "visible",
     width: "100%",
     height: "100%",
-    filter: `drop-shadow(0 0 0.65cqmin ${color})`,
   });
-  const stroke = (d, weight, shade) => {
-    const path = doc.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    path.setAttribute("fill", "none");
+  element.append(bolt);
+  const random = () => weatherScatter(seed++);
+  function channel(start, end) {
+    const points = [start];
+    function divide(a, b) {
+      const dy = b[1] - a[1];
+      if (dy <= 2.6) {
+        points.push(b);
+        return;
+      }
+      const mid = [
+        (a[0] + b[0]) / 2 + (random() - 0.5) * Math.min(30, dy * 0.6),
+        (a[1] + b[1]) / 2,
+      ];
+      divide(a, mid);
+      divide(mid, b);
+    }
+    divide(start, end);
+    return points;
+  }
+  function line(points, width = 0, fade = 1) {
+    return points.map(([x, y], i) => {
+      const taper = Math.min(1, (1 - i / (points.length - 1)) * fade);
+      return `${(x + width * taper).toFixed(2)} ${y.toFixed(2)}`;
+    });
+  }
+  function core(points, width, fade) {
+    const left = line(points, -width, fade);
+    const right = line(points, width, fade);
+    return `M${left.join(" ")} ${right.reverse().join(" ")}Z`;
+  }
+  function stroke(d, weight, shade) {
+    const path = weatherPath(bolt, d, "none");
     path.setAttribute("stroke", shade);
     path.setAttribute("stroke-width", String(weight));
+    path.setAttribute("stroke-linecap", "round");
     path.setAttribute("stroke-linejoin", "round");
-    bolt.append(path);
-  };
-  const trunk =
-    "M70 -2 59 21 62 24 49 39 53 43 42 59 53 55 46 71 49 74 40 90 45 87 33 111 35 117 21 151";
-  stroke(
-    "M59 21 73 29 75 37 89 51 88 58 106 72 M89 51 102 55 108 63 M49 39 34 47 33 53 13 67 M46 71 55 80 54 84 68 102 69 109 85 126 M33 111 19 122 15 132",
-    0.85,
-    color,
-  );
-  stroke(trunk, 2.25, color);
-  stroke(trunk, 0.9, "#fff");
-  element.append(bolt);
+  }
+  const trunk = channel([60, -1], [27 + random() * 18, 159]);
+  const d = "M" + line(trunk).join(" ");
+  let forks = "";
+  for (let i = 0; i < 6; i++) {
+    const from = trunk[4 + i * 8 + Math.floor(random() * 8)];
+    const reach = 18 + random() * 34;
+    const drift = (i % 2 ? 1 : -1) * reach * (0.42 + random() * 0.5);
+    const fork = channel(from, [from[0] + drift, from[1] + reach]);
+    forks += core(fork, 0.4);
+  }
+  // Concentric translucent strokes approximate a falloff without a
+  // blur filter on a full-height surface.
+  stroke(d, 5, "#09152833");
+  for (let width = 34; width > 1.4; width *= 0.8)
+    stroke(d, width, weatherTint(color, 52 / width));
+  weatherPath(bolt, forks, "#f5fbffdf");
+  weatherPath(bolt, core(trunk, 0.65, 6), "#f7faff");
+  return bolt;
+}
+
+function visualThunder(element, cue, { layer }) {
+  const { color } = cue;
+  // Clouds remain between strikes. Only the channel and the nearby
+  // cloud glow move to the opposite side.
+  layer.style.backgroundImage = [
+    "radial-gradient(ellipse 50% 54% at 24% -3%, #080c1cad, transparent)",
+    "radial-gradient(ellipse 41% 70% at 73% -25%, #070d2099, transparent)",
+    "radial-gradient(ellipse 20% 46% at 94% -5%, #06091777, transparent)",
+    "linear-gradient(#0c101e44, #0c101e22)",
+  ].join(",");
   Object.assign(element.style, {
     position: "absolute",
-    top: "0",
-    left: "30%",
+    inset: "0 auto auto 30%",
     aspectRatio: "3 / 4",
     transform: "translateX(-50%)",
-    backgroundImage: `radial-gradient(ellipse 48% 77% at 50% 8%, ${color}aa, transparent)`,
+    backgroundImage: [
+      `radial-gradient(ellipse 32% 43% at 48% -4%, ${color}62, transparent)`,
+      `radial-gradient(ellipse 42% 20% at 65% 8%, ${color}24, transparent)`,
+      `radial-gradient(ellipse 26% 20% at 35% 13%, ${color}1e, transparent)`,
+    ].join(","),
   });
+  const first = lightning(element, color, 211);
   return {
     setStrength(strength) {
-      element.style.height = `${45 + strength * 0.4}%`;
-      layer.style.opacity = String(0.4 + strength * 0.006);
+      element.style.height = `${70 + strength * 0.28}%`;
+      layer.style.opacity = String(0.55 + strength * 0.0045);
     },
-    animate: () => animateThunder(element, layer, cue),
+    animate() {
+      const second = lightning(element, color, 641);
+      const timing = { duration: 8200, iterations: Infinity };
+      for (const [bolt, on] of [
+        [first, 1],
+        [second, 0],
+      ])
+        bolt.animate(
+          [
+            { opacity: on, offset: 0 },
+            { opacity: on, offset: 0.5 },
+            { opacity: 1 - on, offset: 0.5 },
+            { opacity: 1 - on, offset: 1 },
+          ],
+          timing,
+        );
+      animateThunder(element, layer, cue, timing);
+    },
   };
 }
 
-function animateThunder(effect, layer, { flash = true }) {
+function animateThunder(effect, layer, { flash = true }, timing) {
   // Alternate sides while the bolt is invisible. The glow and the much
-  // shorter light across the scene peak together after a quarter second.
+  // shorter light across the scene peak together with the first stroke.
   const strikes = [
     { offset: 0, transform: "translateX(-50%)" },
     { offset: 0.5, transform: "translateX(calc(40cqw - 50%)) scaleX(-1)" },
   ];
-  const peak = 0.03;
-  const timing = { duration: 8200, iterations: Infinity };
+  const peak = 0.013;
   effect.animate(
     [
       ...strikes.flatMap(({ offset, transform }) => [
         { transform, opacity: 0, offset, easing: "ease-out" },
         { transform, opacity: 1, offset: offset + peak, easing: "ease-in" },
-        { transform, opacity: 0.44, offset: offset + 0.11, easing: "ease-out" },
-        { transform, opacity: 0, offset: offset + 0.42 },
+        { transform, opacity: 0.52, offset: offset + 0.07, easing: "ease-out" },
+        { transform, opacity: 0, offset: offset + 0.2 },
       ]),
       { transform: strikes[0].transform, opacity: 0, offset: 1 },
     ],

@@ -162,6 +162,7 @@ export function TrackInspector({
   const queued = group?.mode === "playlist";
   const cue = group?.mode === "cues";
   const supportsGap = group?.mode === "together";
+  const looping = cue ? track.repeatUntilStopped : !queued && track.loop;
   const customLoop =
     !!track.loopStartMs ||
     (track.loopEndMs != null && track.loopEndMs !== duration);
@@ -174,6 +175,42 @@ export function TrackInspector({
       typeof merge === "string" ? track.id + merge : merge,
     );
   }
+  const loopRange = looping &&
+    !!duration &&
+    !(supportsGap && track.loopGapMs) && (
+      <InspectorSection
+        label="Loop range"
+        initiallyOpen={customLoop && !video}
+        value={customLoop ? "Custom" : "Whole clip"}
+      >
+        {track.loopGapMs && (
+          <p className="text-amber-200">
+            Changing the range clears the pause saved for Together.
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <Seconds
+            label="Loop from"
+            ms={track.loopStartMs ?? 0}
+            max={(track.loopEndMs ?? duration) - 1}
+            change={(loopStartMs) =>
+              update({ loopStartMs, loopGapMs: undefined }, "loop-in")
+            }
+            finish={endBurst}
+          />
+          <Seconds
+            label="Loop to"
+            ms={track.loopEndMs ?? duration}
+            min={(track.loopStartMs ?? 0) + 1}
+            max={duration}
+            change={(loopEndMs) =>
+              update({ loopEndMs, loopGapMs: undefined }, "loop-out")
+            }
+            finish={endBurst}
+          />
+        </div>
+      </InspectorSection>
+    );
   const retrigger = cue && !video && !track.repeatUntilStopped && (
     <label className="block space-y-1">
       <span>When triggered again</span>
@@ -215,6 +252,7 @@ export function TrackInspector({
           Repeat until stopped
         </label>
       )}
+      {loopRange}
       {retrigger}
     </>
   ) : (
@@ -283,34 +321,7 @@ export function TrackInspector({
           finish={endBurst}
         />
       )}
-      {!queued &&
-        (cue ? track.repeatUntilStopped : track.loop) &&
-        !!duration &&
-        !(supportsGap && track.loopGapMs) && (
-          <InspectorSection
-            label="Loop range"
-            initiallyOpen={customLoop && !video}
-            value={customLoop ? "Custom" : "Whole clip"}
-          >
-            <div className="grid grid-cols-2 gap-2">
-              <Seconds
-                label="Loop from"
-                ms={track.loopStartMs ?? 0}
-                max={(track.loopEndMs ?? duration) - 1}
-                change={(loopStartMs) => update({ loopStartMs }, "loop-in")}
-                finish={endBurst}
-              />
-              <Seconds
-                label="Loop to"
-                ms={track.loopEndMs ?? duration}
-                min={(track.loopStartMs ?? 0) + 1}
-                max={duration}
-                change={(loopEndMs) => update({ loopEndMs }, "loop-out")}
-                finish={endBurst}
-              />
-            </div>
-          </InspectorSection>
-        )}
+      {loopRange}
       {!queued && !video && (
         <label
           className="flex items-center gap-2"
@@ -516,6 +527,18 @@ export function TrackInspector({
             update({ video: { ...video, ...opts } }, merge)
           }
         >
+          <label className="flex items-center gap-2">
+            <span>Start</span>
+            <select
+              aria-label="Track start"
+              className={field}
+              value={track.manual ? "manual" : "show"}
+              onChange={(e) => update({ manual: e.target.value === "manual" })}
+            >
+              <option value="show">Start on Show</option>
+              <option value="manual">Manual</option>
+            </select>
+          </label>
           {playback}
         </VideoInspector>
       )}

@@ -71,7 +71,7 @@ When you change them:
 - Keep a light and a dark edge on anything small. White alone disappears on a parchment map.
 - Noise that bends other noise must stay gentle, or foam and fog smear into streaks.
 - Shaders compile in the background where the browser supports it. A TV compiles the slow ones once its first picture is up, so the first cue starts on time. A first **Try here** can start up to a second late. The clock starts with the first drawn frame, so the effect still plays from its beginning.
-- A display that stays under 25 frames a second draws fewer pixels. If WebGL is missing, fails, or is still too slow, `withCanvas` in [screen-weather.js](../src-tauri/web/screen-weather.js) switches to the CSS drawing at the same strength. The renderer starts with CSS when the browser flags a major WebGL performance problem or four weather drawings are already using WebGL. Keep both working.
+- Live receivers try the full weather programs first. A major performance caveat or software WebGL starts the same passes with a smaller pixel budget and roughly 30 draws per second. A slow TV can further lower resolution. Browsers with no usable WebGL, an exhausted four-context budget or persistent stalls use the [animated SVG and CSS drawings](../src-tauri/web/screen-weather.js). Keep strength, elapsed time, single-flash limits and reduced motion consistent on both paths. A canvas gets `data-weather-renderer` after its first draw so a receiver test can distinguish a working shader from an empty layer.
 
 ## Add a control or family
 

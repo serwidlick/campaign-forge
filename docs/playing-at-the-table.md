@@ -181,18 +181,27 @@ In a **Playlist** group, each track plays once per pass. A track’s delay comes
 
 #### Repeating manual sounds
 
-In a **Cues** group, choose **Manual only** and tick **Repeat until stopped** for a sound that should wait for your signal, such as an alarm. Start it in **Now playing**. Press **Stop** to end it, including during a delay or pause. Repeating cues restart on another trigger. Turn repeat off to use **Overlap**, automatic triggers or a visual cue's linked sound.
+In a **Cues** group, choose **Manual only** and tick **Repeat until stopped** for a sound that should wait for your signal, such as an alarm. Expand **Loop range** to set the start and end in seconds. Changing the range clears any saved Together pause. Undo restores both settings. Start the cue in **Now playing**. Press **Stop** to end it, including during a delay or pause. Repeating cues restart on another trigger. Turn repeat off to use **Overlap**, automatic triggers or a visual cue's linked sound.
 
 #### Opening a campaign from an earlier version
 
-1. Stop hosting, close other copies and pause folder sync. Open the original folder on the desktop. If scenes, templates or prepared media need upgrading, review the file counts and space estimate. A campaign can need an upgrade just for its media. Cancelling here leaves everything as it was.
+1. Stop hosting, close other copies and pause folder sync. Open the original folder on the desktop. If scenes, templates, encounters or prepared media need upgrading, review the file counts and space estimate. A campaign can need an upgrade just for its media or turn order. Cancelling here leaves everything as it was.
 2. Choose a **private folder outside the campaign** with room for two copies plus overhead. Use a drive that preserves precise file timestamps, such as NTFS on Windows. The app checks the files, makes a verified recovery archive and upgrades a separate copy, including deleted scenes and templates. Git history stays in the original folder. If interrupted, reopen the original and try again.
-3. Choose **Open copy**. Use the folder ending in **(upgraded)** from now on. Check any unresolved references listed in `inventory.json` before showing a scene. Keep that file and `original.zip` private. The two campaigns have the same identity. Never host both.
-4. Check the mix before the session. Existing playlists and manual loops are converted when the copy is created. Renaming a scene or saving the first edit leaves its playback rules intact.
+3. Choose **Open copy**. The folder ending in **(upgraded)** replaces the original in Recent campaigns even if you choose **Close**. Opening the original again offers the existing copy. If you moved it, cancel and locate the latest folder to avoid starting again without your edits. Keep `original.zip` and `inventory.json` private. Both campaigns have the same identity. Never host both.
+4. Check the mix and turn order before the session. Existing playlists and manual loops are converted when the copy is created. Renaming a scene or saving the first edit leaves its playback rules intact. The upgrade gives combatants stable IDs where missing. When an older encounter used a display name to opt a combatant in, the copy keeps that name and ticks **Show on screen**. Explicitly hidden rows stay hidden.
 
-The media upgrade leaves recordings and videos unchanged. It checks the original files, rebuilds missing playback timing and preserves each approval. Previously private or revoked copies stay private. If a file needed for conversion is missing or changed, restore the exact file from a trusted backup before trying again.
+The app lists damaged documents and unsupported versions before offering an upgrade. Resolve the listed problems and try again. An interrupted import stays in the backup. The app completes verified effect packs in the new copy and puts partial or conflicting files in `interrupted-imports` beside it. Review the notes in `inventory.json` before showing a scene.
 
-If an older file arrives later through sync, stop syncing, close the campaign and repeat the upgrade on a new copy. To go back, stop hosting, preserve the upgraded folder and extract the recovery ZIP into a separate location. Use the earlier app there. Compare the inventory before carrying over new notes, changes and deletions. Keep updated scenes, templates, media records and playback indexes together for manual recovery. Recheck paired devices, GM access, map visibility and media approvals before hosting an older snapshot.
+The media upgrade keeps the recordings and approvals intact. It checks the original files, rebuilds missing playback timing and verifies approved playback on a fresh host. Previously private or revoked copies stay private. If a required file is missing or has changed, restore the exact file from a trusted backup before trying again.
+
+If an older file arrives later through sync, pause sync, close the campaign and repeat the upgrade on a new copy.
+
+#### Going back after editing an upgraded campaign
+
+1. Stop hosting, pause sync and close other copies. Preserve the whole private recovery folder, including the upgraded campaign, `inventory.json` and `original.zip`. Keep the upgraded folder in its original location inside that folder for the comparison.
+2. In the current desktop app, use **Open campaign folder** to choose the **Campaign Forge recovery-…** folder itself. Choose **Prepare review**. Allow room for another copy. The app checks the archive and creates a separate **Rollback review-…** folder. Nothing is opened or hosted.
+3. Read `changes.json`. The **files** folder includes the latest session notes and elements, including map visibility. Deleted files stay deleted. Check **withheld** against your upgraded copy. Reconcile changed scenes, templates, media records, playback indexes and other withheld files manually in the earlier format. Keep the upgraded versions for reference.
+4. The app clears paired devices and GM grants from `campaign.review.json`. Check current audiences, map visibility and media approvals. Leave anything uncertain private. When ready, copy that file into **files** as `campaign.json`. Open **files** with the earlier app, inspect Media and rehearse privately before hosting. Pair trusted devices again and grant GM access individually. Keep sync off until you have decided which single copy to keep using.
 
 #### Track settings
 
@@ -209,7 +218,7 @@ Choose **Scene → Add item → Video** for each looping video you want to add. 
 
 Videos play together behind the maps, pictures and text. In **Layers**, select a video and use **Bring video forward** or **Send video backward** to change which video appears on top. Give each a distinct **Track name** to help you find its channel in **Audio**. Each screen receives the full visible clips, so keep private details out of the recordings even where another layer covers them.
 
-Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, set the start and speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position and size** control framing.
+Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, choose **Start on Show** or **Manual** and set the speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position and size** control framing.
 
 If the copy has sound, turn on **Include soundtrack**. Choose the audio icon beside it to adjust its mix in **Audio**. The video and its soundtrack share one track. The eye in **Layers** hides both from the next presentation. Independent tracks keep their settings.
 
@@ -282,7 +291,7 @@ For automatic visuals, choose **On Show** or **Public turn change** under **Trig
 
 Cards and map highlights always use a manual trigger. To uncover a hidden layer permanently in a live copy, use **Edit live → Layers → Reveal live**. Check the layer before revealing it. Save the live copy if you want to keep the change.
 
-Update the host, GM and installed display apps together. Reload browser GM and TV pages. Older playback clients cannot pair or control a show. Saved scenes and effects open directly. A saved effect with several drawing parts stays together as a single cue.
+Update the host, GM and installed display apps together. Reload browser GM and TV pages. Older playback clients cannot pair or control a show. Upgrade older campaigns on the desktop before showing scenes. A saved effect with several drawing parts stays together as a single cue.
 
 ### Control live sound and video
 
@@ -292,7 +301,7 @@ Use **Viewing Screen** to inspect one TV at a time, including a handout, message
 
 Choose **Expand preview** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues and **Blank all** stay available. **Restore preview** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the preview and closes the dialog, one step at a time.
 
-The monitor and private player previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. With an older host you may see only an approved still. Losing the live connection clears the picture. Your private draft stays in the editor.
+The monitor and private player previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. Losing the live connection clears the picture. Your private draft stays in the editor.
 
 Drag any unlocked map in the preview to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
 
@@ -316,9 +325,9 @@ Choose **All channels** below the screens to open the full mixer. It replaces th
 
 With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays. To keep live levels, choose **Save mix as defaults** in the Audio tab, select the groups or channels, then save the scene.
 
-For an older scene whose mix has not been grouped yet, Now playing shows each channel with its mute and level. **Seek** and **Playlist** are in **All channels**. If screens have different track lists, choose one screen first. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene. If an older display cannot repeat a playlist, update the display or turn off **Repeat playlist**.
+In **All channels**, choose one screen first if the screens have different track lists. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene.
 
-You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Under **All channels**, choose one screen in **Adjust** to change a track, or play a cue, routed only there. Expand **Group levels** to adjust several tracks of the same kind together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Under **All channels**, choose one screen in **Adjust** to change a track, or play a cue, routed only there. Use the named group’s level to adjust its tracks together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
 
 Use the named buttons to trigger manual cues. With **Now playing** open, in either view, press **Alt+1** through **Alt+9** for the first nine in **Sounds**. They play on the scene’s routed speakers. **Lower music** lowers the music for speech. Use **Solo** to hear a single channel.
 

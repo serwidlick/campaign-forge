@@ -196,34 +196,127 @@ export function verifyDraft(draft, out, sha, ref, remoteRefs) {
   }
 }
 
+function cli(name, execute) {
+  return (...args) => execute(name, args, { encoding: "utf8" }).trim();
+}
+
+function sourceTag(ref, git, expectedSha) {
+  const head = git("rev-parse", "HEAD");
+  if (expectedSha !== undefined)
+    assert.equal(
+      head,
+      expectedSha,
+      "Release checkout differs from the verified source",
+    );
+  const tagged = git("tag", "--list", tag);
+  return verifySource(
+    ref,
+    head,
+    git("rev-parse", "origin/master"),
+    tagged && git("rev-parse", tagRef + "^{commit}"),
+  );
+}
+
+function remoteRefs(git) {
+  return git("ls-remote", "origin", masterRef, tagRef, tagRef + "^{}");
+}
+
+// Run the same command sequence in the rehearsal, with git and gh replaced
+// at the process boundary. There is no workflow switch to skip the checks.
+export function publishRelease({ jobs, repository, ref, out, notes }, execute) {
+  for (const job of ["release-source", "build", "android"])
+    assert.equal(jobs[job].result, "success", "Failed release job: " + job);
+  const source = jobs["release-source"].outputs;
+  assert.match(source.sha, /^[0-9a-f]{40}$/);
+  const git = cli("git", execute);
+  const gh = cli("gh", execute);
+  assert.equal(sourceTag(ref, git, source.sha), source.tag);
+
+  const path = "repos/" + repository + "/releases";
+  const tags = gh("api", "--paginate", path, "--jq", ".[].tag_name");
+  assert.ok(
+    !tags.split(/\r?\n/).includes(tag),
+    "A release or draft already exists for this tag. Review it before retrying.",
+  );
+  const files = readdirSync(out).map((name) => join(out, name));
+  execute(
+    "gh",
+    [
+      "release",
+      "create",
+      tag,
+      ...files,
+      "--draft",
+      "--target",
+      source.sha,
+      "--title",
+      "Campaign Forge " + tag,
+      "--notes-file",
+      "-",
+    ],
+    { input: notes },
+  );
+  const id = gh(
+    "release",
+    "view",
+    tag,
+    "--json",
+    "databaseId",
+    "--jq",
+    ".databaseId",
+  );
+  assert.match(id, /^\d+$/);
+  const draft = path + "/" + id;
+  git("fetch", "--tags", "origin", "master:refs/remotes/origin/master");
+  assert.equal(sourceTag(ref, git, source.sha), source.tag);
+  verifyDraft(
+    JSON.parse(gh("api", draft)),
+    out,
+    source.sha,
+    ref,
+    remoteRefs(git),
+  );
+  gh(
+    "api",
+    "--method",
+    "PATCH",
+    draft,
+    "-F",
+    "draft=false",
+    "-f",
+    "make_latest=true",
+    "--silent",
+  );
+}
+
 if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [, , command, arg] = process.argv;
   const { GITHUB_REF, GITHUB_REPOSITORY, RELEASE_SHA } = process.env;
+  const git = cli("git", execFileSync);
   if (command === "source") {
-    const git = (ref) =>
-      execFileSync("git", ["rev-parse", ref], { encoding: "utf8" }).trim();
-    const tagged = execFileSync("git", ["tag", "--list", tag], {
-      encoding: "utf8",
-    }).trim();
-    console.log(
-      verifySource(
-        GITHUB_REF,
-        git("HEAD"),
-        git("origin/master"),
-        tagged && git("refs/tags/" + tag + "^{commit}"),
-      ),
-    );
+    console.log(sourceTag(GITHUB_REF, git));
   } else if (command === "desktop") {
     stageDesktop(arg, "src-tauri/target/release/bundle", "release-assets");
   } else if (command === "prepare") {
     prepareRelease("bundles", "release-assets", GITHUB_REPOSITORY, RELEASE_SHA);
   } else if (command === "verify") {
-    const draft = readJson(0);
-    const remoteRefs = execFileSync(
-      "git",
-      ["ls-remote", "origin", masterRef, tagRef, tagRef + "^{}"],
-      { encoding: "utf8" },
+    verifyDraft(
+      readJson(0),
+      "release-assets",
+      RELEASE_SHA,
+      GITHUB_REF,
+      remoteRefs(git),
     );
-    verifyDraft(draft, "release-assets", RELEASE_SHA, GITHUB_REF, remoteRefs);
+  } else if (command === "publish") {
+    publishRelease(
+      {
+        jobs: JSON.parse(process.env.RELEASE_JOBS),
+        repository: GITHUB_REPOSITORY,
+        ref: GITHUB_REF,
+        out: "release-assets",
+        notes: readFileSync(0),
+      },
+      execFileSync,
+    );
   } else throw Error("Unknown release operation");
 }

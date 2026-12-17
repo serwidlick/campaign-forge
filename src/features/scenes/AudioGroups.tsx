@@ -261,7 +261,7 @@ export function AudioGroupSection({
             </>
           ) : group.mode === "cues" ? (
             <>
-              <span>Play once on trigger</span>
+              <span>Manual cues can repeat</span>
               {toggle(
                 "duckMusic",
                 "Lower tracks during cues",

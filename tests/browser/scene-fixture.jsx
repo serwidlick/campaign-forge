@@ -662,11 +662,7 @@ window.project = async (input) => {
     const { status, turn } = window.encounterFile;
     const names = ["Mira", "Masked rider", "Tavi", "Scout"];
     const current = status === "running" ? [0, 1, null, 2, 3][turn] : null;
-    return {
-      text: "Turn order\n\n" + names.join("\n"),
-      wholeBody: false,
-      board: { names, current, cellWidth: 7.72 },
-    };
+    return { board: { names, current, cellWidth: 7.72 } };
   }
   if (input.action === "layer" && input.item.kind === "handout")
     return {
@@ -1373,7 +1369,7 @@ installDisplay(
 );
 if (params.has("watch")) {
   // The same receiver entry point and bundled markup used by the installed TV.
-  window.testReceiver = async (output, png) => {
+  window.testReceiver = async (output, png, weather) => {
     const node = document.createElement("iframe");
     node.title = "Test TV";
     node.width = "960";
@@ -1392,6 +1388,19 @@ if (params.has("watch")) {
       if (body.leave) return new Response();
       if (body.ack === output.revision) {
         window.testReceipt = body.ack;
+        if (weather) {
+          const layers = weather.map((kind, i) => ({
+            seq: i + 1,
+            startMs: 0,
+            cue: { kind, durationMs: 8000, color: "#9ac5df", strength: 75 },
+          }));
+          weather = undefined;
+          return Response.json({
+            revision: output.revision,
+            state: "visual",
+            visual: { nowMs: 0, seq: layers.length, layers },
+          });
+        }
         return new Promise((_, reject) =>
           signal.addEventListener("abort", () => reject(signal.reason)),
         );

@@ -1,7 +1,10 @@
 //! Desktop-only conversion for private clip metadata and prepared playback
 //! records. The caller writes the returned changes to its verified copy.
-use super::prepared::{CURRENT_VERSION, Files, Fingerprint, Record};
+use super::prepared::{CURRENT_VERSION, Files, Fingerprint, Mode, Record, Spec};
 use super::*;
+
+mod recovery;
+pub(crate) use recovery::verify_staged;
 
 type Changes = BTreeMap<PathBuf, Vec<u8>>;
 
@@ -29,76 +32,18 @@ pub(crate) fn inspect(root: &Path) -> Result<Changes, String> {
 
 fn scan(root: &Path, mut changes: Option<&mut Changes>) -> Result<bool, String> {
     let mut owners = HashSet::new();
+    let mut blocked = vec![];
     for path in files(root, RECORDS)? {
-        let (mut header, body) = read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        // A picture can have a user-owned field named clip.
-        match header["version"].as_u64() {
-            Some(1) => continue,
-            Some(2) => {}
-            _ => {
-                return Err(format!(
-                    "Unsupported media record at {}. Check the file version before upgrading.",
-                    path.display()
-                ));
-            }
-        }
-        let source: media::Record = yaml::from_value(header.clone()).map_err(error)?;
-        check_id(&source.id)?;
-        if path.file_stem() != Some(source.id.as_ref()) {
-            return Err(format!("Mismatched media ID at {}.", path.display()));
-        }
-        owners.insert(source.id.clone());
-        if header["clip"]["audioTracks"].is_null() {
-            let Some(out) = &mut changes else {
-                return Ok(true);
-            };
-            let count = count_tracks(root, &source, &header["clip"])
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            header["clip"]["audioTracks"] = count.into();
-            out.insert(
-                relative(root, &path)?,
-                document(&header, &body)?.into_bytes(),
-            );
-        }
-        let info: Metadata = yaml::from_value(header["clip"].clone())
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut verified_source = None;
-        for path in files(root, &prepared::records(&source.id))? {
-            let (mut cut, body) = read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if cut["spec"]["version"].as_u64() == Some(CURRENT_VERSION.into()) {
-                continue;
-            }
-            let Some(out) = &mut changes else {
-                return Ok(true);
-            };
-            let record: Record =
-                yaml::from_value(cut.clone()).map_err(|e| format!("{}: {e}", path.display()))?;
-            let expected = &record.spec.source;
-            let id = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or("Invalid playback filename.")?;
-            record
-                .spec
-                .validate(&source.id, id, info.duration_ms)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if !record.spec.matches_source(&info, &source.extension) {
-                return Err(format!(
-                    "Mismatched playback copy at {}. Restore its original media record.",
-                    path.display()
-                ));
-            }
-            let stamp = match verified_source {
-                Some(ns) => ns,
-                None => {
-                    let ns = verify(&source_path(root, &source)?, expected)?;
-                    verified_source = Some(ns);
-                    ns
-                }
-            };
-            convert(root, record, stamp, &mut cut, out)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            out.insert(relative(root, &path)?, document(&cut, &body)?.into_bytes());
+        match scan_source(
+            root,
+            &path,
+            changes.as_deref_mut(),
+            &mut owners,
+            &mut blocked,
+        ) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => blocked.push(format!("{}: {e}", path.display())),
         }
     }
     // A missing owner must not make its prepared files invisible during
@@ -116,17 +61,170 @@ fn scan(root: &Path, mut changes: Option<&mut Changes>) -> Result<bool, String> 
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or("Invalid playback folder.")?;
-            if !owners.contains(id)
-                && let Some(cut) = files(root, &prepared::records(id))?.first()
+            if !owners.contains(id) {
+                for cut in files(root, &prepared::records(id))? {
+                    blocked.push(format!(
+                        "Missing original media record for {}. Restore {RECORDS}/{id}.md before upgrading.",
+                        cut.display()
+                    ));
+                }
+            }
+        }
+    }
+    if !blocked.is_empty() {
+        blocked.sort();
+        return Err(blocked.join("\n"));
+    }
+    Ok(false)
+}
+
+fn scan_source(
+    root: &Path,
+    path: &Path,
+    mut changes: Option<&mut Changes>,
+    owners: &mut HashSet<String>,
+    blocked: &mut Vec<String>,
+) -> Result<bool, String> {
+    let (mut header, body) = read(path)?;
+    let source: media::Record = yaml::from_value(header.clone()).map_err(error)?;
+    check_id(&source.id)?;
+    check_name(&source.name)?;
+    if path.file_stem() != Some(source.id.as_ref()) {
+        return Err("Mismatched media ID.".into());
+    }
+    // A picture can have a user-owned field named clip.
+    match (source.version, source.extension.as_str()) {
+        (1, "png" | "jpg") => return Ok(false),
+        (2, "mp3" | "mp4" | "wav") => {}
+        _ => {
+            return Err(format!(
+                "Unsupported media record version {} or file type.",
+                source.version
+            ));
+        }
+    }
+    if header["clip"]["audioTracks"].is_null() {
+        let Some(out) = &mut changes else {
+            return Ok(true);
+        };
+        header["clip"]["audioTracks"] = count_tracks(root, &source, &header["clip"])?.into();
+        out.insert(
+            relative(root, path)?,
+            document(&header, &body)?.into_bytes(),
+        );
+    }
+    let info: Metadata = yaml::from_value(header["clip"].clone()).map_err(error)?;
+    if !info.valid_for(&source) {
+        return Err("Invalid private clip record.".into());
+    }
+    owners.insert(source.id.clone());
+    let mut legacy = vec![];
+    let mut approved_source = None;
+    for path in files(root, &prepared::records(&source.id))? {
+        let result = read(&path).and_then(|(header, body)| {
+            // An ordinary open must not require current fields on an older
+            // cut. Only the offline inspector can interpret that format.
+            if changes.is_none()
+                && header["spec"]["version"].as_u64() != Some(CURRENT_VERSION.into())
             {
-                return Err(format!(
-                    "Missing original media record for {}. Restore {RECORDS}/{id}.md before upgrading.",
-                    cut.display()
-                ));
+                return Ok(None);
+            }
+            let record = parse_cut(&path, &header, &source, &info, changes.is_some())?;
+            Ok(Some((record, header, body)))
+        });
+        let (record, header, body) = match result {
+            Ok(None) => return Ok(true),
+            Ok(Some(data)) => data,
+            Err(e) => {
+                blocked.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        if record.spec.version == CURRENT_VERSION {
+            // A current sibling can bind the same bytes to a pre-restore
+            // timestamp. It must remain byte-identical in the new copy.
+            if changes.is_some()
+                && record.approval.is_some()
+                && recovery::outputs_present(root, &record.spec)?
+            {
+                let time = record.spec.source.modified_ns;
+                if let Some((first, expected)) = &approved_source {
+                    if time != *expected {
+                        blocked.push(format!("Conflicting recording timestamps in {first} and {}. Restore a matching set of playback files from backup or prepare the affected copies again in the app that created them.", path.display()));
+                    }
+                } else {
+                    approved_source = Some((path.display().to_string(), time));
+                }
+            }
+        } else {
+            legacy.push((path, record, header, body));
+        }
+    }
+    let Some(out) = changes else { return Ok(false) };
+    if let Some((_, first, _, _)) = legacy.first() {
+        let original = verify(&source_path(root, &source)?, &first.spec.source)?;
+        let modified = approved_source.map_or(original, |(_, time)| time);
+        for (path, record, mut header, body) in legacy {
+            match convert(root, record, modified, &mut header, out) {
+                Ok(()) => {
+                    out.insert(
+                        relative(root, &path)?,
+                        document(&header, &body)?.into_bytes(),
+                    );
+                }
+                Err(e) => blocked.push(format!("{}: {e}", path.display())),
             }
         }
     }
     Ok(false)
+}
+
+fn parse_cut(
+    path: &Path,
+    header: &yaml::Value,
+    source: &media::Record,
+    info: &Metadata,
+    inspect: bool,
+) -> Result<Record, String> {
+    let record: Record = yaml::from_value(header.clone()).map_err(error)?;
+    let spec = &record.spec;
+    if !matches!(
+        (spec.version, &spec.remux),
+        (1, None) | (2, Some(_)) | (CURRENT_VERSION, _)
+    ) {
+        return Err(format!(
+            "Unsupported playback copy version {}.",
+            spec.version
+        ));
+    }
+    let id = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid playback filename.")?;
+    check_id(id)?;
+    spec.validate(&source.id, id, info.duration_ms)?;
+    if spec.version == CURRENT_VERSION
+        && record.approval.is_some() == record.revoked_binding.is_some()
+    {
+        return Err("Invalid playback copy binding.".into());
+    }
+    if inspect {
+        if !spec.matches_source(info, &source.extension) {
+            return Err("Mismatched playback copy. Restore its original media record.".into());
+        }
+        match (&record.approval, &record.revoked_binding) {
+            (Some(binding), None) | (None, Some(binding)) if *binding == record.binding()? => {}
+            // Unbound private v1 copies receive an integrity binding only.
+            (None, None) if spec.version == 1 => {}
+            _ => {
+                return Err(
+                    "Invalid or changed playback approval. Review the copy before upgrading."
+                        .into(),
+                );
+            }
+        }
+    }
+    Ok(record)
 }
 
 fn source_path(root: &Path, source: &media::Record) -> Result<PathBuf, String> {
@@ -148,7 +246,7 @@ fn count_tracks(root: &Path, source: &media::Record, clip: &yaml::Value) -> Resu
 fn verify(path: &Path, expected: &Fingerprint) -> Result<u64, String> {
     let current =
         stamp(path)?.ok_or_else(|| format!("Missing playback file {}.", path.display()))?;
-    if !Checks::default().matches(path, path, expected, current, prepared::Mode::Verify)? {
+    if !Checks::default().matches(path, path, expected, current, Mode::Verify)? {
         return Err(format!("Changed playback file {}.", path.display()));
     }
     Ok(current.1)
@@ -162,24 +260,6 @@ fn convert(
     out: &mut Changes,
 ) -> Result<(), String> {
     let spec = &record.spec;
-    if !matches!((spec.version, &spec.remux), (1, None) | (2, Some(_))) {
-        return Err(format!(
-            "Unsupported playback copy version {}.",
-            spec.version
-        ));
-    }
-    let approved = match (&record.approval, &record.revoked_binding) {
-        (Some(binding), None) | (None, Some(binding)) if *binding == record.binding()? => {
-            record.approval.is_some()
-        }
-        // Unbound private v1 copies receive an integrity binding only.
-        (None, None) if spec.version == 1 => false,
-        _ => {
-            return Err(
-                "Invalid or changed playback approval. Review the copy before upgrading.".into(),
-            );
-        }
-    };
     let files = Files::new(root, &spec.clip_id, &spec.id, false)?;
     let target = &mut header["spec"];
     target["version"] = CURRENT_VERSION.into();
@@ -211,7 +291,7 @@ fn convert(
         }
     }
     let current: Record = yaml::from_value(header.clone()).map_err(error)?;
-    let key = if approved {
+    let key = if record.approval.is_some() {
         "approval"
     } else {
         "revokedBinding"

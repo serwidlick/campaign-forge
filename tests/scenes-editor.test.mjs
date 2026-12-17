@@ -85,6 +85,39 @@ test("live comparisons ignore private metadata but detect public geometry, crops
   assert.equal(samePicture(a, { ...a, items: [map] }), false);
 });
 
+test("only a structured board can supply a turn order layer", async (t) => {
+  const board = { names: ["Now · Scout", "Mira"], current: 1, cellWidth: 8 };
+  const handout = { text: "Handout\n\nRead aloud", wholeBody: false };
+  let reply, read;
+  await mount(
+    t,
+    () => {},
+    async () => {
+      mockSceneHost(() => reply);
+      const { createLayerReader, layerKey } = await loadModule(
+        "/src/features/scenes/editor-layers.ts",
+      );
+      read = (kind, response) => {
+        reply = response;
+        const key = layerKey("campaign", kind, { id: "page" });
+        return new Promise((resolve) =>
+          createLayerReader().subscribe(key, resolve),
+        );
+      };
+    },
+  );
+  assert.deepEqual(await read("initiative", { board }), { board });
+  assert.deepEqual(await read("handout", handout), handout);
+  for (const bad of [
+    handout,
+    { board: null },
+    { board: { ...board, current: 2 } },
+    { board: { ...board, names: [] } },
+    { board: { ...board, cellWidth: 0 } },
+  ])
+    assert.match((await read("initiative", bad)).error, /turn order board/);
+});
+
 test("a paged handout must be public and the only visible layer", () => {
   const scene = { ...newScene(), items: [newItem("handout", "door")] };
   const page = { id: "door", name: "Door", shared: true };

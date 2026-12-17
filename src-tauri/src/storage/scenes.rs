@@ -343,8 +343,8 @@ pub(super) fn is_import_temp(root: &Path, path: &Path) -> bool {
             .is_some_and(|s| s.starts_with(".scene-import-") && s.ends_with(".tmp"))
 }
 
-pub(super) fn recover_effects(root: &Path) {
-    effects::recover(root);
+pub(super) fn recover_effects(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    effects::recover(root)
 }
 
 pub(super) fn file_changes(open: &mut OpenCampaign, path: &Path) -> Option<DiskChanges> {

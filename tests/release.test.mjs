@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,10 +11,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import process from "node:process";
 import test from "node:test";
 import {
   prepareRelease,
+  publishRelease,
   stageDesktop,
   verifyDraft,
   verifySource,
@@ -91,6 +95,18 @@ function builds(t) {
   return { root, out, apk, dir, verify };
 }
 
+function uploads(files) {
+  return files.map((file) => {
+    const data = readFileSync(file);
+    return {
+      name: basename(file),
+      state: "uploaded",
+      size: data.length,
+      digest: "sha256:" + createHash("sha256").update(data).digest("hex"),
+    };
+  });
+}
+
 test("one draft contains the complete installer set and four verified Tauri updates", (t) => {
   const { root, out, verify } = builds(t);
   const checks = t.mock.fn(verify);
@@ -113,15 +129,7 @@ test("one draft contains the complete installer set and four verified Tauri upda
       signature,
     );
   }
-  const assets = readdirSync(out).map((name) => {
-    const data = readFileSync(join(out, name));
-    return {
-      name,
-      state: "uploaded",
-      size: data.length,
-      digest: "sha256:" + createHash("sha256").update(data).digest("hex"),
-    };
-  });
+  const assets = uploads(readdirSync(out).map((name) => join(out, name)));
   const draft = {
     assets,
     draft: true,
@@ -152,6 +160,142 @@ test("one draft contains the complete installer set and four verified Tauri upda
     assert.throws(() => checkDraft(draft));
     asset.digest = digest;
   }
+});
+
+// Use the production preparation and publication path with disposable files.
+// The only remote operations available to the rehearsal are in memory.
+function rehearsal(t) {
+  const { root, out, verify } = builds(t);
+  prepareRelease(root, out, repo, sha, verify);
+  const jobs = {
+    "release-source": { result: "success", outputs: { tag, sha } },
+    build: { result: "success" },
+    android: { result: "success" },
+  };
+  const previous = {
+    tag_name: "v0.0.1",
+    draft: false,
+    assets: ["old installer", "old latest.json"],
+  };
+  const records = [previous];
+  const remote = { latest: previous, refs: untagged, writes: 0 };
+  const path = "repos/" + repo + "/releases";
+  function execute(tool, args) {
+    const [cmd, action] = args;
+    if (tool === "git") {
+      if (cmd === "rev-parse") return sha;
+      if (cmd === "fetch" || cmd === "tag") return "";
+      if (cmd === "ls-remote") return remote.refs;
+    }
+    if (tool === "gh" && cmd === "release") {
+      if (action === "create") {
+        assert.ok(args.includes("--draft"));
+        const files = args.slice(3, args.indexOf("--draft"));
+        records.push({
+          tag_name: args[2],
+          target_commitish: args[args.indexOf("--target") + 1],
+          assets: uploads(files),
+          draft: true,
+          prerelease: false,
+        });
+        return "";
+      }
+      if (action === "view") return String(records.length - 1);
+    }
+    if (tool === "gh" && cmd === "api") {
+      if (args.includes("--paginate")) {
+        assert.ok(args.includes(path));
+        return records.map((record) => record.tag_name).join("\n");
+      }
+      if (action === path + "/1") {
+        if (remote.corrupt)
+          records[1].assets.find(
+            (asset) => asset.name === "latest.json",
+          ).digest = "wrong";
+        return JSON.stringify(records[1]);
+      }
+      if (args.includes("PATCH")) {
+        assert.ok(args.includes(path + "/1"));
+        assert.ok(args.includes("draft=false"));
+        assert.ok(args.includes("make_latest=true"));
+        remote.writes++;
+        records[1].draft = false;
+        remote.latest = records[1];
+        return "";
+      }
+    }
+    assert.fail("Unexpected command: " + [tool, ...args].join(" "));
+  }
+  const run = () =>
+    publishRelease(
+      { jobs, repository: repo, ref: master, out, notes: "fixture" },
+      execute,
+    );
+  const unchanged = () => {
+    assert.equal(remote.writes, 0);
+    assert.equal(remote.latest, previous);
+    assert.equal(previous.draft, false);
+    assert.deepEqual(previous.assets, ["old installer", "old latest.json"]);
+  };
+  return { root, jobs, records, remote, run, unchanged };
+}
+
+test("release rehearsal: a failed desktop builder blocks even a complete set of files", (t) => {
+  const { root, jobs, records, run, unchanged } = rehearsal(t);
+  // Run the actual builder's staging command with an unsigned installer.
+  const tauri = join(root, "src-tauri");
+  const nsis = join(tauri, "target", "release", "bundle", "nsis");
+  mkdirSync(nsis, { recursive: true });
+  copyFileSync("src-tauri/tauri.conf.json", join(tauri, "tauri.conf.json"));
+  writeFileSync(join(nsis, "unsigned-setup.exe"), "unsigned");
+  const builder = spawnSync(
+    process.execPath,
+    [resolve("scripts/release.mjs"), "desktop", "windows"],
+    {
+      cwd: root,
+      env: {},
+      encoding: "utf8",
+    },
+  );
+  assert.equal(builder.status, 1, builder.stderr);
+  assert.match(builder.stderr, /ENOENT.*unsigned-setup\.exe\.sig/);
+  jobs.build.result = builder.status === 0 ? "success" : "failure";
+  assert.throws(run, /Failed release job: build/);
+  jobs.build.result = "success";
+  jobs.android.result = "failure";
+  assert.throws(run, /Failed release job: android/);
+  jobs.android.result = "success";
+  jobs["release-source"].outputs.sha = other;
+  assert.throws(run, /checkout differs from the verified source/);
+  assert.equal(records.length, 1);
+  unchanged();
+});
+
+test("release rehearsal: a corrupt uploaded manifest stays in a private draft", (t) => {
+  const { records, remote, run, unchanged } = rehearsal(t);
+  remote.corrupt = true;
+  assert.throws(run, /latest\.json/);
+  assert.equal(records[1].draft, true);
+  assert.throws(run, /already exists/);
+  assert.equal(records.length, 2);
+  unchanged();
+});
+
+test("release rehearsal: a move of master during upload keeps the draft private", (t) => {
+  const { records, remote, run, unchanged } = rehearsal(t);
+  remote.refs = untagged.replace(sha, other);
+  assert.throws(run, /promoted master commit/);
+  assert.equal(records[1].draft, true);
+  unchanged();
+});
+
+test("release rehearsal: a verified draft replaces latest exactly once", (t) => {
+  const { records, remote, run } = rehearsal(t);
+  run();
+  assert.equal(remote.writes, 1);
+  assert.equal(remote.latest, records[1]);
+  assert.equal(remote.latest.tag_name, tag);
+  assert.equal(remote.latest.draft, false);
 });
 
 test("a missing Debian signature or one for the AppImage blocks publication", (t) => {

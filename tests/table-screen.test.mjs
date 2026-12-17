@@ -1491,7 +1491,7 @@ test("removing an effect cancels animations on all its descendants", () => {
   assert.equal(visual.children.length, 0);
 });
 
-test("a display reporting slow WebGL starts animated CSS weather immediately", () => {
+test("a display without either WebGL path starts animated CSS weather immediately", () => {
   const { visual } = television(true);
   const doc = visual.ownerDocument;
   doc.defaultView.WebGLRenderingContext = class {};
@@ -1508,7 +1508,10 @@ test("a display reporting slow WebGL starts animated CSS weather immediately", (
     };
   };
   const stop = renderVisualCue(visual, weatherLayer(1, "rain", 70).cue);
-  assert.deepEqual(attempts, [["webgl", true]]);
+  assert.deepEqual(attempts, [
+    ["webgl", true],
+    ["webgl", false],
+  ]);
   const [rain] = visual.children[0].children;
   assert.match(rain.style.backgroundImage, /radial-gradient/);
   assert.equal(rain.animated, true);

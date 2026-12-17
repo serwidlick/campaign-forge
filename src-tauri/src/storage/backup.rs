@@ -37,7 +37,7 @@ impl AppState {
         }
         let version = self.version();
         let root = Path::new(&campaign.path);
-        let archive = build_archive(root, destination, &campaign.id)
+        let archive = build_archive(root, destination, &campaign.id, false)
             .map_err(|e| StorageError::io(destination, e))?;
         // Don't block the editor or a live table on a large asset copy.
         if self.version() != version {
@@ -60,14 +60,17 @@ struct Entry {
 }
 
 // Check the file list twice to catch edits by other apps as well as our own.
-fn contents(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
+fn contents(root: &Path, include_imports: bool) -> io::Result<BTreeMap<PathBuf, Entry>> {
     let mut entries = BTreeMap::new();
     for item in WalkDir::new(root)
         .min_depth(1)
         .into_iter()
         // A media import may still be copying, or be cancelled, during either
         // pass. Only its published original and record belong in the archive.
-        .filter_entry(|e| e.file_name() != ".git" && !scenes::is_import_temp(root, e.path()))
+        // Offline upgrades also preserve interrupted batches for recovery.
+        .filter_entry(|e| {
+            e.file_name() != ".git" && (include_imports || !scenes::is_import_temp(root, e.path()))
+        })
     {
         let item = item?;
         let path = item.path();
@@ -104,6 +107,7 @@ pub(super) fn build_archive(
     root: &Path,
     destination: &Path,
     campaign_id: &str,
+    include_imports: bool,
 ) -> io::Result<NamedTempFile> {
     let root = root.canonicalize()?;
     let parent = destination
@@ -121,7 +125,7 @@ pub(super) fn build_archive(
         return Err(io::Error::other("Choose a new .zip filename."));
     }
 
-    let entries = contents(&root)?;
+    let entries = contents(&root, include_imports)?;
     let meta: CampaignMeta = serde_json::from_reader(File::open(root.join(CAMPAIGN_FILE))?)?;
     if meta.id != campaign_id {
         return Err(io::Error::other("The campaign folder changed."));
@@ -141,7 +145,7 @@ pub(super) fn build_archive(
         }
     }
     zip.finish()?.sync_all()?;
-    if contents(&root)? != entries {
+    if contents(&root, include_imports)? != entries {
         return Err(io::Error::other(
             "Campaign files changed during backup. Try again.",
         ));

@@ -174,7 +174,6 @@ jobs:
       contents: write
     env:
       RELEASE_SHA: ${{ needs.release-source.outputs.sha }}
-      TAG: ${{ needs.release-source.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -196,15 +195,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_JOBS: ${{ toJSON(needs) }}
         run: |
-          repo="repos/$GITHUB_REPOSITORY"
-          tags=$(gh api --paginate "$repo/releases" --jq '.[].tag_name')
-          if grep -Fxq "$TAG" <<< "$tags"; then
-            echo "::error::A release or draft already exists for this tag. Review it before retrying."
-            exit 1
-          fi
-          gh release create "$TAG" release-assets/* --draft --target "$RELEASE_SHA" \
-            --title "Campaign Forge $TAG" --notes-file - <<'NOTES'
+          node scripts/release.mjs publish <<'NOTES'
           Installers for Windows, macOS (Apple Silicon), Linux and Android.
 
           Update the host, GMs and installed displays together and reload browser displays. On the desktop, open older campaigns with sync paused. Keep the original and the private backup, then use the upgraded copy for future sessions.
@@ -214,8 +207,3 @@ jobs:
           - **Linux** — Make the `.AppImage` executable, or install the `.deb` on Debian or Ubuntu.
           - **Android** — Install the arm64 `.apk` on a compatible phone, tablet or Android TV. To pair a display, choose **Join as screen**.
           NOTES
-          id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
-          git fetch --tags origin master:refs/remotes/origin/master
-          test "$(node scripts/release.mjs source)" = "$TAG"
-          gh api "$repo/releases/$id" | node scripts/release.mjs verify
-          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --silent

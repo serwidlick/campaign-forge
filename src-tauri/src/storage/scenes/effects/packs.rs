@@ -195,7 +195,8 @@ fn publish(root: &Path, stage: &Path, batch: &str) -> Result<(), String> {
     fs::rename(stage, dest).map_err(error)
 }
 
-pub(super) fn recover(root: &Path) {
+pub(super) fn recover(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut moved = Vec::new();
     if let Ok(dirs) = folders(root) {
         for dir in dirs {
             if let Some(batch) = dir
@@ -204,10 +205,14 @@ pub(super) fn recover(root: &Path) {
                 .and_then(|s| s.strip_prefix(STAGE))
             {
                 // discover() reports a conflict. Never remove changed files.
-                let _ = publish(root, &dir, batch);
+                if publish(root, &dir, batch).is_ok() {
+                    let dest = root.join(DIR).join(batch);
+                    moved.push((dir, dest));
+                }
             }
         }
     }
+    moved
 }
 
 fn stage(root: &Path, records: &[Record]) -> Result<(PathBuf, String), String> {
@@ -235,6 +240,42 @@ fn stage(root: &Path, records: &[Record]) -> Result<(PathBuf, String), String> {
         None,
     )?;
     Ok((dir, batch))
+}
+
+#[cfg(all(test, desktop))]
+#[test]
+fn offline_upgrade_recovers_a_verified_pack_only_on_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Campaign");
+    AppState::default()
+        .create_campaign(root.display().to_string(), "Pack".into(), None)
+        .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let record: Record = serde_json::from_value(
+        json!({"name":"Drizzle", "id":id,"version":1,"data":{"kind":"rain","color":"#6789aa"}}),
+    )
+    .unwrap();
+    let (pending, batch) = stage(&root, &[record]).unwrap();
+    fs::write(
+        root.join("scenes/Old.md"),
+        format!(
+            "---\nid: {}\nversion: 12\nname: Storm\norder: 1\ncanvas: [16,9]\nitems: []\n---\n",
+            Uuid::new_v4()
+        ),
+    )
+    .unwrap();
+    let (copy, _) = crate::storage::upgrade::inspect(&root)
+        .unwrap()
+        .publish(dir.path())
+        .unwrap();
+    assert!(pending.is_dir());
+    assert!(
+        copy.join(DIR)
+            .join(batch)
+            .join(format!("{id}.md"))
+            .is_file()
+    );
+    assert!(Index::scan(&copy).unwrap().entries.contains_key(&id));
 }
 
 #[test]

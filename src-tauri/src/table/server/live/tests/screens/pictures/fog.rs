@@ -120,8 +120,8 @@ async fn browser_display_walkthrough() {
                 serde_json::from_value(json!({
                     "shared":true,"status":"running","round":1,"turn":0,
                     "combatants":[
-                        {"name":"Mira","showOnScreen":true,"hp":17},
-                        {"name":"Guide","showOnScreen":true}
+                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"guide","name":"Guide","showOnScreen":true}
                     ]
                 }))
                 .unwrap(),

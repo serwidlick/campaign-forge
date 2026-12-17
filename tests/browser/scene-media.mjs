@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { checkQueueIsolation } from "./queue-isolation.mjs";
-import { checkPrivateMix } from "./scene-audio.mjs";
+import { checkCueLoopRange, checkPrivateMix } from "./scene-audio.mjs";
 
 // Media lists every file in one listbox and every playback copy as a card.
 const row = (dialog, id) => dialog.locator(`[role="option"][data-id="${id}"]`);
@@ -383,8 +383,31 @@ async function checkWholeVideo({ page, open, button }) {
   await routing.getByText(/First frame only/).click();
   assert.ok(await button("Review preview", routing).isEnabled());
   await button("Cancel", routing).click();
+
+  const inspector = page.getByLabel("Scene inspector");
+  const start = inspector.getByLabel("Track start");
+  assert.equal(await start.inputValue(), "show");
+  await start.selectOption({ label: "Manual" });
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "show");
+  await button("Redo").click();
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.name === "Full movie",
+  );
+  const [movie] = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.ok(movie.manual);
+  assert.equal(movie.groupId, undefined);
+  assert.equal(movie.cutId, fastId);
+  await button(/^Last ferry/).click();
+  await button(/^Full movie/).click();
+  assert.equal(await start.inputValue(), "manual");
+  await start.selectOption({ label: "Start on Show" });
+  await button("Undo").click();
+  assert.equal(await start.inputValue(), "manual");
+  assert.ok(await button("Save scene").isDisabled());
   console.log(
-    "Whole-video fast preparation, opt-out, verified reuse and stream-specific screen support",
+    "Whole-video fast preparation, verified reuse, screen support and manual start after reopening",
   );
 }
 
@@ -1537,6 +1560,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkBackgroundMedia({ page, open, button });
   await checkEmptyAudioLayout({ page, open, button });
   await checkBuiltInSounds({ page, open, button });
+  await checkCueLoopRange({ page, open, button });
 
   // Live drawing and pointer tools require the canvas. Entering live
   // from the mixer must restore Scene and keep it active until Stop live.
@@ -1914,6 +1938,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await button("Edit soundtrack").click();
   await mixer.waitFor();
   assert.equal(await page.getByLabel("Video timeline").isVisible(), false);
+  assert.equal(await mixer.getByLabel("Track start").count(), 0);
   const soundtrack = mixer.getByRole("slider", { name: "Level · coast.mp4" });
   await soundtrack.fill("47");
   await page.getByRole("tab", { name: "Scene", exact: true }).click();

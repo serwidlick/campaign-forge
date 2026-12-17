@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fromLibraryMenu } from "./scene-media.mjs";
+import { fromLibraryMenu, unfold } from "./scene-media.mjs";
 
 // The sidebar shows the recordings to add or the selected track's settings.
 const tool = (mixer, name) =>
@@ -474,6 +474,70 @@ async function checkAudioGroups({ page, button, mixer, inspector, library }) {
   );
 }
 
+export async function checkCueLoopRange({ page, button, open }) {
+  await open(1280, "media&sounds");
+  const audio = page.getByRole("tab", { name: "Audio", exact: true });
+  await audio.click();
+  const mixer = page.getByRole("tabpanel", { name: "Audio" });
+  const inspector = mixer.getByLabel("Track inspector");
+  const move = inspector.getByLabel("Move to group");
+  const repeat = inspector.getByLabel("Repeat until stopped");
+  const range = inspector.getByText("Loop range", { exact: true });
+  const from = inspector.getByLabel("Loop from in seconds");
+  const to = inspector.getByLabel("Loop to in seconds");
+  await button(/^Add Rain · /, mixer).click();
+  await tool(mixer, "Track settings");
+  assert.equal(await inspector.getByLabel("Track start").count(), 0);
+  assert.equal(await range.count(), 0);
+  await repeat.check();
+  await unfold(inspector, "Loop range");
+  assert.equal(await to.inputValue(), "30");
+  await inspector.getByLabel("Cue trigger").selectOption("show");
+  assert.equal(await range.count(), 0);
+  assert.equal(await repeat.count(), 0);
+  await button("Undo").click();
+  assert.ok(await repeat.isChecked());
+
+  // A Together pause is dormant in Cues. A custom range replaces it in
+  // the same undo step, since the two cannot be saved together.
+  await move.selectOption({ label: "Ambience" });
+  await inspector.getByLabel("Loop", { exact: true }).check();
+  await inspector.getByLabel("Pause between loops").check();
+  await move.selectOption({ label: "Cues" });
+  assert.equal(await range.count(), 0);
+  await repeat.check();
+  await unfold(inspector, "Loop range");
+  const warning = inspector.getByText(/clears the pause saved for Together/);
+  await warning.waitFor();
+  await to.fill("22.5");
+  assert.equal(await warning.count(), 0);
+  await button("Undo").click();
+  assert.equal(await to.inputValue(), "30");
+  assert.equal(await warning.count(), 1);
+  await unfold(inspector, "Loop range");
+  await from.fill("1.25");
+  assert.equal(await warning.count(), 0);
+  await to.fill("1.25");
+  assert.equal(await to.getAttribute("aria-invalid"), "true");
+  await to.blur();
+  assert.equal(await to.inputValue(), "30");
+  await to.fill("22.5");
+  await button("Save scene").click();
+  await page.waitForFunction(() => window.lastSavedScene?.id === "road");
+  const [rain] = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.ok(rain.repeatUntilStopped);
+  assert.equal(rain.loopGapMs, undefined);
+  assert.deepEqual([rain.loopStartMs, rain.loopEndMs], [1250, 22500]);
+  await button(/^Last ferry/).click();
+  await button(/^Hill road/).click();
+  await audio.click();
+  await button("Rain", mixer).click();
+  assert.ok(await repeat.isChecked());
+  assert.equal(await from.inputValue(), "1.25");
+  assert.equal(await to.inputValue(), "22.5");
+  console.log("Manual cue loop range, paused track moves, undo and reopening");
+}
+
 // A converted scene has explicit groups before the first edit.
 async function loadConvertedMix(page, button, repeat) {
   await page.evaluate((repeat) => {
@@ -497,6 +561,8 @@ async function loadConvertedMix(page, button, repeat) {
       manual: repeat,
       loop: true,
       repeatUntilStopped: repeat,
+      loopStartMs: repeat ? 120 : undefined,
+      loopEndMs: repeat ? 630 : undefined,
     }));
   }, repeat);
   await fromLibraryMenu(page, "Refresh scenes");
@@ -514,9 +580,18 @@ async function checkConvertedMix({ page, button, mixer, inspector }) {
   const repeat = inspector.getByLabel("Repeat until stopped");
   await repeat.waitFor();
   assert.ok(await repeat.isChecked());
+  const from = inspector.getByLabel("Loop from in seconds");
+  const to = inspector.getByLabel("Loop to in seconds");
+  assert.ok(await from.isVisible());
+  assert.equal(await from.inputValue(), "0.12");
+  assert.equal(await to.inputValue(), "0.63");
+  await from.fill("0.2");
+  await button("Undo").click();
+  assert.equal(await from.inputValue(), "0.12");
   assert.equal(await inspector.getByLabel("When triggered again").count(), 0);
   assert.ok(await save.isDisabled());
   await repeat.uncheck();
+  assert.equal(await from.count(), 0);
   await inspector.getByLabel("When triggered again").waitFor();
   assert.ok(await save.isEnabled());
   await button("Undo").click();

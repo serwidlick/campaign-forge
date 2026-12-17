@@ -57,9 +57,9 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
                 serde_json::from_value(json!({
                     "shared":true, "status":"running", "round":1, "turn":0,
                     "combatants":[
-                        {"name":"Mira","showOnScreen":true,"hp":17},
-                        {"name":"Secret name","screenName":"Guide","showOnScreen":true},
-                        {"name":"Ambush","showOnScreen":false}
+                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"guide","name":"Secret name","screenName":"Guide","showOnScreen":true},
+                        {"id":"ambush","name":"Ambush","showOnScreen":false}
                     ]
                 }))
                 .unwrap(),
