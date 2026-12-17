@@ -234,6 +234,17 @@ async function checkOutputBar({ page, open, button, canvas }) {
     });
     await footer.getByText(/A handout uses its whole body/).waitFor();
     assert.deepEqual(await layout(), initial, "Screen status at " + width);
+    // A wider system font wraps the note onto another line. The row only
+    // reserves three, so the note must clamp instead of growing the bar.
+    const spacing = await page.addStyleTag({
+      content: "* { letter-spacing: 0.6px; }",
+    });
+    assert.deepEqual(
+      (await layout()).map((box) => [box.y, box.height]),
+      initial.map((box) => [box.y, box.height]),
+      "Screen status with a wider font at " + width,
+    );
+    await spacing.evaluate((node) => node.remove());
     await page.evaluate(() => window.controller.poll());
     await edit.waitFor();
     await page.evaluate(() =>

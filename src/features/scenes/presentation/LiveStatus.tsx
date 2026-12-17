@@ -29,7 +29,13 @@ export function EditLiveButton({
   const restricted = liveRestriction(status);
   if (restricted)
     return retrying ? null : (
-      <span className="max-w-64 text-amber-300 leading-[14px]">
+      // Three lines is all the action row reserves. A wider system font
+      // would wrap to a fourth and push the canvas up, so clamp and keep
+      // the full sentence in the tooltip.
+      <span
+        className="line-clamp-3 max-w-64 text-amber-300 leading-[14px]"
+        title={restricted}
+      >
         {restricted}
       </span>
     );
