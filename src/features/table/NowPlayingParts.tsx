@@ -7,11 +7,13 @@ import {
   SkipBack,
   SkipForward,
   Square,
+  TriangleAlert,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { channelLabel } from "@/features/scenes/channel-label";
 import type {
   PlaybackControl,
@@ -58,8 +60,7 @@ function Cell({
     <div
       role="group"
       aria-label={name}
-      // Hairlines between cells, however they wrap; the block clips the edges.
-      className="flex min-w-0 flex-col bg-ink-900 px-3 py-3.5 @min-[62rem]/now:px-3.5 shadow-[-1px_0_0_var(--color-ink-800),0_-1px_0_var(--color-ink-800)]"
+      className="flex min-w-0 grow shrink-0 basis-full snap-start flex-col px-2.5 pt-3.5 pb-1 shadow-[-1px_0_0_var(--color-ink-800)] @min-[19.5rem]/mix:basis-1/2 @min-[31.5rem]/mix:basis-1/3 @min-[31.5rem]/mix:px-3.5 @min-[42rem]/mix:basis-1/4"
     >
       <div className="flex h-7 min-w-0 items-center justify-between gap-1.5">
         <strong className="min-w-0 truncate font-semibold" title={name}>
@@ -258,66 +259,78 @@ export function SceneMix({
 }) {
   const { state, mixes, send, playback } = live;
   if (!state) return null;
-  const { stopped, paused, speakers } = state;
+  const { stopped, paused, speakers, interrupted } = state;
   return (
     <fieldset
       aria-label="Scene volumes"
-      className="min-w-0 flex-none overflow-hidden rounded-[9px] border border-ink-700 bg-ink-900"
+      className="@container/mix min-w-0 flex-none overflow-hidden rounded-[9px] border border-ink-700 bg-ink-900"
       disabled={playback.blocked || playback.sending}
     >
-      {state.interrupted ? (
-        <div className="flex min-h-10 flex-wrap items-center gap-2.5 px-3.5 py-1.5">
-          <span className="text-amber-200">Playback interrupted.</span>
+      {!compact && (
+        // Leave room for a native scrollbar without moving the preview
+        // or scene controls when another channel appears.
+        <fieldset
+          disabled={interrupted}
+          className="min-w-0 [&[disabled]]:opacity-50"
+        >
+          {/* Contain the sliders' absolutely positioned screen reader labels too. */}
+          <div className="relative flex min-h-28 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain empty:hidden">
+            {sharedGroups(mixes).map(({ group, copies }) => (
+              <GroupCell
+                key={group.id}
+                live={live}
+                group={group}
+                copies={copies}
+                disabled={paused || stopped}
+              />
+            ))}
+            <SoundtrackCells live={live} />
+          </div>
+        </fieldset>
+      )}
+      <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
+        {interrupted ? (
           <button
             type="button"
-            className={toolButton}
+            className={
+              toolButton +
+              " w-32 justify-center enabled:border-amber-400/50 enabled:text-amber-200"
+            }
+            title="Playback interrupted"
+            aria-description="Playback interrupted"
             onClick={() => send({ op: "retry" })}
           >
+            <TriangleAlert size={14} />
             Retry playback
           </button>
-        </div>
-      ) : (
-        <>
-          {!compact && (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden">
-              {sharedGroups(mixes).map(({ group, copies }) => (
-                <GroupCell
-                  key={group.id}
-                  live={live}
-                  group={group}
-                  copies={copies}
-                  disabled={paused || stopped}
-                />
-              ))}
-              <SoundtrackCells live={live} />
-            </div>
-          )}
-          <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
-            <button
-              type="button"
-              className={toolButton + " w-32 justify-center"}
-              onClick={() => send({ op: paused ? "play" : "pause" })}
-            >
-              {paused ? <Play size={14} /> : <Pause size={14} />}
-              {paused ? "Play scene" : "Pause scene"}
-            </button>
-            {speakers.length > 0 && (
-              <div className="flex min-w-48 flex-1 items-center gap-2.5">
-                <span className="ml-1 shrink-0 text-ink-200" aria-hidden>
-                  Live volume
-                </span>
-                <Slider
-                  hideLabel
-                  look="mix"
-                  label="Live volume"
-                  value={speakers.map((m) => 100 * m.master)}
-                  commit={(v) => send({ op: "level", value: v / 100 })}
-                />
-              </div>
-            )}
-          </div>
-        </>
-      )}
+        ) : (
+          <button
+            type="button"
+            className={toolButton + " w-32 justify-center"}
+            onClick={() => send({ op: paused ? "play" : "pause" })}
+          >
+            {paused ? <Play size={14} /> : <Pause size={14} />}
+            {paused ? "Play scene" : "Pause scene"}
+          </button>
+        )}
+        {speakers.length > 0 && (
+          <fieldset
+            disabled={interrupted}
+            className="flex min-w-48 flex-1 items-center gap-2.5 [&[disabled]]:opacity-50"
+          >
+            <span className="ml-1 shrink-0 text-ink-200" aria-hidden>
+              Live volume
+            </span>
+            <Slider
+              hideLabel
+              look="mix"
+              label="Live volume"
+              value={speakers.map((m) => 100 * m.master)}
+              commit={(v) => send({ op: "level", value: v / 100 })}
+            />
+          </fieldset>
+        )}
+      </div>
     </fieldset>
   );
 }
@@ -407,6 +420,32 @@ function screenState(s: ScreenSummary): [keyof typeof tones, string] {
   return [s.display === "sending" ? "waiting" : "idle", displayLabel(s)];
 }
 
+function screenWarning(s: ScreenSummary) {
+  return [
+    s.playbackError,
+    s.playback?.status === "blocked" && "Choose Enable sound on this screen.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Keep the speaker controls usable while the screen reports a problem. */
+export function ScreenWarning({ screen }: { screen: ScreenSummary }) {
+  const [dismissed, dismiss] = useState("");
+  const warning = screenWarning(screen);
+  if (dismissed && dismissed !== warning) dismiss("");
+  if (!warning || dismissed === warning) return null;
+  return (
+    <SceneAlert
+      inline
+      tone="warning"
+      message={"Screen " + screen.target + " · " + warning}
+      dismissLabel={"Dismiss warning for Screen " + screen.target}
+      dismiss={() => dismiss(warning)}
+    />
+  );
+}
+
 function ScreenRow({
   playback,
   screen: s,
@@ -422,10 +461,7 @@ function ScreenRow({
   const mix = s.mediaCapabilities?.audio ? s.calibration : undefined;
   const name = "Screen " + s.target;
   const toScreen = (control: PlaybackControl) => void send(control, [s]);
-  const warnings = [
-    s.playbackError,
-    s.playback?.status === "blocked" && "Choose Enable sound on this screen.",
-  ].filter(Boolean);
+  const warning = screenWarning(s);
   const sceneName =
     !s.pendingPlayback && (s.playback?.name || (s.presentationId && s.title));
   const text = label + (showScene && sceneName ? " · " + sceneName : "");
@@ -437,7 +473,7 @@ function ScreenRow({
           "flex min-w-0 items-baseline gap-1 whitespace-nowrap" +
           (mix ? "" : " col-span-4")
         }
-        title={name + " · " + text}
+        title={[name, text, warning].filter(Boolean).join(" · ")}
       >
         <span className="shrink-0">{name}</span>
         <span className="truncate text-xs text-ink-300 @max-[19rem]/now:sr-only">
@@ -479,14 +515,6 @@ function ScreenRow({
       >
         {more ? <ChevronUp size={16} /> : <Ellipsis size={16} />}
       </button>
-      {warnings.map((text) => (
-        <p
-          key={String(text)}
-          className="col-start-2 col-end-[-1] break-words text-xs text-amber-200"
-        >
-          {text}
-        </p>
-      ))}
       {more && status && (
         <div className="col-start-2 col-end-[-1] mt-1 grid grid-cols-subgrid items-center gap-y-1 text-xs">
           <div className="flex items-center gap-1">

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { isWeather } from "@/features/scenes/visual-presets";
 import type { ScreenSummary, VisualCueGroup } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
-import { playingGroup, visualGroupIssue } from "./screen-visuals";
+import { playingGroup } from "./screen-visuals";
 import type { useVisualDelivery } from "./use-visual-delivery";
 
 type Cues = NonNullable<ScreenSummary["visualCues"]>;
@@ -12,6 +12,7 @@ type GroupControls = {
   delivery: ReturnType<typeof useVisualDelivery>;
   blocked: boolean;
   withSound: boolean;
+  issues: Map<string, string>;
   cues: Cues;
   renderCue: (cue: Cues[number]) => ReactNode;
 };
@@ -24,6 +25,7 @@ function Group({
   delivery,
   blocked,
   withSound,
+  issues,
   renderCue,
 }: GroupControls & { group: VisualCueGroup; keep: boolean }) {
   const [expanded, setExpanded] = useState(true);
@@ -44,8 +46,14 @@ function Group({
         ),
       )
     : [];
-  const issue = together && visualGroupIssue(selected, group.id, withSound);
+  const issue = issues.get(group.id);
   const stop = playing.length > 0;
+  const solo = solos.length
+    ? "Playing separately on " +
+      screenNames(solos.map((s) => s.target)) +
+      "." +
+      (stop ? " Group Stop leaves these cues running." : "")
+    : undefined;
   const partial = stop && playing.length < selected.length;
   const targets = playing.map((s) => s.target);
   const label = stop
@@ -61,7 +69,13 @@ function Group({
         <button
           type="button"
           aria-label={(expanded ? "Collapse " : "Expand ") + group.name}
-          aria-description={owned + " of " + cues.length + " cues active"}
+          aria-description={[
+            owned + " of " + cues.length + " cues active",
+            solo,
+          ]
+            .filter(Boolean)
+            .join(". ")}
+          title={solo}
           aria-expanded={expanded}
           className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium text-ink-100"
           onClick={() => setExpanded(!expanded)}
@@ -77,14 +91,20 @@ function Group({
               (owned ? "text-ember-300" : "text-ink-300")
             }
           >
-            {owned ? owned + "/" : ""}
+            {owned || solo ? owned + "/" : ""}
             {cues.length}
+            {solo && (
+              <span className="block text-[11px] leading-3 text-ember-300">
+                Solo
+              </span>
+            )}
           </span>
         </button>
         {together && (
           <button
             type="button"
             aria-label={label}
+            aria-description={stop ? solo : issue}
             title={(!stop && issue) || label}
             disabled={delivery.busy || (!stop && (blocked || !!issue))}
             className={
@@ -121,13 +141,6 @@ function Group({
           </button>
         )}
       </div>
-      {solos.length > 0 && (
-        <p className="text-xs text-ink-300">
-          Playing separately on {screenNames(solos.map((s) => s.target))}.
-          {stop && " Group Stop leaves these cues running."}
-        </p>
-      )}
-      {issue && <p className="break-words text-xs text-amber-200">{issue}</p>}
       {expanded && cues.map(renderCue)}
     </div>
   );

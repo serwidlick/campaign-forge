@@ -20,7 +20,12 @@ import { useVisualDelivery } from "./use-visual-delivery";
 import { VisualCueGroups } from "./VisualCueGroups";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
-import { visualAvailability, visualIssue, visualSound } from "./screen-visuals";
+import {
+  visualAvailability,
+  visualGroupIssue,
+  visualIssue,
+  visualSound,
+} from "./screen-visuals";
 import type { SceneTarget } from "./use-scene-target";
 
 const destination = (screens: ScreenSummary[]) =>
@@ -447,6 +452,13 @@ function VisualPanel({
     ? picture.filter((s) => s.target === target)
     : picture;
   const { warning, waiting } = visualAvailability(selected);
+  const issues = new Map<string, string>();
+  for (const group of groups ?? []) {
+    if (group.mode !== "together" || !cues.some((c) => c.groupId === group.id))
+      continue;
+    const issue = visualGroupIssue(selected, group.id, withSound);
+    if (issue) issues.set(group.id, issue);
+  }
   const rows = activeRows(selected);
   // Keep weather below the foreground controls when the panel is folded.
   const weatherIds = new Set(
@@ -494,7 +506,9 @@ function VisualPanel({
         delivery={delivery}
         selected={selected}
         cues={cues}
-        warning={warning}
+        warning={
+          warning ?? (expanded ? issues.values().next().value : undefined)
+        }
       />
       {/* When folded, the destination and stops share two rows. Expiry or
           a second GM triggering a cue must not move Sounds and Screens. */}
@@ -594,6 +608,7 @@ function VisualPanel({
         )}
         <VisualCueGroups
           groups={groups}
+          issues={issues}
           cues={cues}
           selected={selected}
           delivery={delivery}

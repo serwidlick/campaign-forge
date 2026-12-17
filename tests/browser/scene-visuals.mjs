@@ -561,8 +561,23 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
           s.activeVisuals.some((c) => c.id === "rain" && !c.groupId),
         ),
     );
+    await controls.getByText("Solo", { exact: true }).waitFor();
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "A solo start keeps the cue rows in place",
+    );
+    assert.match(
+      await stop.getAttribute("aria-description"),
+      /leaves these cues running/,
+    );
     await stop.click();
     await play.waitFor();
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Stopping the group preserves the solo layout",
+    );
     await button("Stop Rainfall on Screen 1 and 2", controls).waitFor();
     assert.equal(
       await button("Stop Sea fog on Screen 1 and 2", controls).count(),
@@ -586,7 +601,13 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     );
     await controls.getByLabel("Visual destination").selectOption("2");
     assert.ok(await play.isDisabled(), "The linked speaker is on Screen 1");
+    await panel
+      .getByRole("alert")
+      .getByText(/Uncheck Include linked sounds/)
+      .waitFor();
+    assert.deepEqual(await layout(), idle, "A group warning adds no extra row");
     await controls.getByLabel("Include linked sounds").uncheck();
+    assert.deepEqual(await layout(), idle);
     await controls.getByLabel("Keep weather on with Play all").check();
     await button("Collapse Storm arrives", controls).click();
     await button(/Visuals · 8/, controls).click();
