@@ -770,6 +770,7 @@ impl ScreenHub {
                     scene.id != picture.scene.id
                         || scene.version < picture.scene.version
                         || scene.visual_cues != picture.scene.visual_cues
+                        || scene.visual_cue_groups != picture.scene.visual_cue_groups
                         || scene.tracks != picture.scene.tracks
                         || scene.audio_groups != picture.scene.audio_groups
                         || scene.audio_mode.unwrap_or_default()

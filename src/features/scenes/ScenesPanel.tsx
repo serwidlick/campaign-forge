@@ -57,7 +57,8 @@ import { addToGroup, lastAudioGroup, newAudioTrack } from "./audio/groups";
 import { placeAudioTrack, type AudioTrackTarget } from "./audio/track-order";
 import { useAudioEditor } from "./audio/use-audio-editor";
 import { TrackInspector } from "./TrackInspector";
-import { SceneHeader, WorkspaceTabs } from "./SceneHeader";
+import { CueWorkspace } from "./CueWorkspace";
+import { SceneHeader, WorkspaceTabs, type WorkspaceName } from "./SceneHeader";
 import { SaveMix } from "./SaveMix";
 import { appendTrack, withTrack } from "./media-model";
 import type { DisplayRow } from "./display-status";
@@ -186,7 +187,7 @@ export function ScenesPanel({
   const [snap, setSnap] = useState(true);
   const [zoom, setZoom] = useState(1);
   const panelId = useId();
-  const [mixing, setMixing] = useState(false);
+  const [view, setView] = useState<WorkspaceName>("Scene");
   const [trackSettings, setTrackSettings] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [dismissedConflict, setDismissedConflict] = useState<string>();
@@ -194,7 +195,10 @@ export function ScenesPanel({
     ? JSON.stringify([scene.id, scene.revision, editor.current?.revision])
     : undefined;
   const showConflict = conflict && dismissedConflict !== conflict;
-  const audio = mediaEnabled && mixing && !broadcasting;
+  const audio = mediaEnabled && view === "Audio" && !broadcasting;
+  const hasGroups = !!library.visualCueGroups;
+  const cueTab = hasGroups && view === "Cues" && !broadcasting;
+  const active: WorkspaceName = audio ? "Audio" : cueTab ? "Cues" : "Scene";
   const compact = !audio && tab === "Inspector";
   const maps = scene.items.filter(
     (item) =>
@@ -214,12 +218,10 @@ export function ScenesPanel({
     !editor.conflict &&
     !editor.saved;
 
-  function changeWorkspace(sound: boolean) {
-    // On a compact screen Scene also expands the canvas from Inspector.
-    // Keep focus placement and private trials active across that transition.
-    if (sound) visual.close();
+  function changeWorkspace(name: WorkspaceName) {
+    if (active !== name) visual.close();
     editor.endBurst();
-    setMixing(sound);
+    setView(name);
     setTab("Scene");
   }
 
@@ -232,7 +234,7 @@ export function ScenesPanel({
   }
 
   const browser = useSceneQueue(editor, screenMode === "switching", () => {
-    setMixing(false);
+    setView("Scene");
     resetView();
   });
   function editPlaylist(fresh: boolean) {
@@ -245,7 +247,7 @@ export function ScenesPanel({
     setModal(undefined);
     if (await editor.navigate(nextScene, mode)) {
       browser.openLibrary();
-      if (mode === "new") setMixing(false);
+      if (mode === "new") setView("Scene");
       resetView();
     }
   }
@@ -340,7 +342,7 @@ export function ScenesPanel({
       setSelected(result.item.id);
       setModal(undefined);
       editor.setError("");
-      setMixing(false);
+      setView("Scene");
       setTab(kind === "text" ? "Inspector" : "Scene");
     });
   }
@@ -371,9 +373,16 @@ export function ScenesPanel({
 
   // Keep the host's workspace tabs in place during the first library read.
   const workspace =
-    mediaEnabled || (mediaHost && !editor.loaded)
+    hasGroups || mediaEnabled || (mediaHost && !editor.loaded)
       ? {
-          audio,
+          active,
+          showAudio: mediaEnabled || (mediaHost && !editor.loaded),
+          showCues: hasGroups,
+          cuesUnavailable: broadcasting
+            ? "Use Now playing to trigger live cues."
+            : editor.invalid
+              ? "Correct the layer dimensions before switching to Cues."
+              : undefined,
           panelId,
           change: changeWorkspace,
           disabled: pending || editor.loading || moving,
@@ -415,11 +424,11 @@ export function ScenesPanel({
       visual.close();
       setSelected(track.id);
       setInteracting(false);
-      setMixing(false);
+      setView("Scene");
       setTab("Inspector");
     } else {
       editor.selectTrack(track.id);
-      changeWorkspace(true);
+      changeWorkspace("Audio");
     }
   }
   // The picker owns the return path, so opening Media preserves the form.
@@ -563,20 +572,22 @@ export function ScenesPanel({
             Scene
           </button>
         )}
-        <button
-          type="button"
-          className={choice}
-          aria-pressed={audio ? undefined : tab === "Inspector"}
-          disabled={audio && (!editor.track || tab === "Browse")}
-          onClick={() => {
-            if (audio) {
-              flushSync(() => setTrackSettings(true));
-              trackInspector.current?.scrollIntoView({ block: "start" });
-            } else setTab(tab === "Inspector" ? "Scene" : "Inspector");
-          }}
-        >
-          Inspector
-        </button>
+        {!cueTab && (
+          <button
+            type="button"
+            className={choice}
+            aria-pressed={audio ? undefined : tab === "Inspector"}
+            disabled={audio && (!editor.track || tab === "Browse")}
+            onClick={() => {
+              if (audio) {
+                flushSync(() => setTrackSettings(true));
+                trackInspector.current?.scrollIntoView({ block: "start" });
+              } else setTab(tab === "Inspector" ? "Scene" : "Inspector");
+            }}
+          >
+            Inspector
+          </button>
+        )}
       </div>
       {(editor.error || showConflict) && (
         <div className="relative z-20 h-0 shrink-0">
@@ -671,13 +682,20 @@ export function ScenesPanel({
         <div
           id={panelId}
           role={workspace ? "tabpanel" : undefined}
-          aria-label={workspace ? (audio ? "Audio" : "Scene") : undefined}
+          aria-label={workspace ? active : undefined}
           className={
             (tab === "Browse" ? "hidden" : "flex") +
             " min-h-0 min-w-0 flex-1 flex-col @min-[56rem]:flex @min-[56rem]:flex-row"
           }
         >
-          {audio ? (
+          {cueTab ? (
+            <CueWorkspace
+              key={JSON.stringify([campaignId, scene.id])}
+              editor={editor}
+              sources={sources}
+              visual={visual}
+            />
+          ) : audio ? (
             <AudioWorkspace
               editor={audioEditor}
               draft={editor}
@@ -691,7 +709,7 @@ export function ScenesPanel({
               editVideo={(id) => {
                 setSelected(id);
                 setInteracting(false);
-                setMixing(false);
+                setView("Scene");
                 setTab("Inspector");
               }}
             />
@@ -914,7 +932,7 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {visual.inspector}
+                  {!hasGroups && visual.inspector}
                   {!visual.editing &&
                     !mediaEnabled &&
                     !broadcasting &&
@@ -976,7 +994,7 @@ export function ScenesPanel({
                         editSoundtrack: () => {
                           editor.selectTrack(selectedVideo.id);
                           setTrackSettings(true);
-                          changeWorkspace(true);
+                          changeWorkspace("Audio");
                         },
                       }}
                     />
@@ -1006,7 +1024,7 @@ export function ScenesPanel({
         onEditLive={() =>
           editor.prepareLive((incoming) => {
             browser.openLive(incoming);
-            setMixing(false);
+            setView("Scene");
             resetView();
           })
         }

@@ -56,7 +56,8 @@ test("screen and phone QR share the selected host, including HTTPS and non-stand
 });
 
 const capabilities = {
-  sceneVersion: 11,
+  sceneVersion: 12,
+  visualCueGroups: true,
   effectLibrary: true,
   recipeLevel: 3,
   visualCuesV1: true,

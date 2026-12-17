@@ -7,6 +7,21 @@ mod control;
 mod weather;
 pub(super) use control::{Recent, Request};
 
+// Membership belongs to the saved definition, ownership to the occurrence.
+// An individual or automatic retrigger must survive a later Stop group.
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Automatic,
+    Manual,
+    Together,
+}
+
+impl Origin {
+    fn group(self, cue: &VisualCue) -> Option<&str> {
+        cue.group_id.as_deref().filter(|_| self == Self::Together)
+    }
+}
+
 // Track IDs can be retriggered independently. Bind the mixer voice to one
 // occurrence on this display, including the original sequence of a layer.
 #[derive(Clone, Copy)]
@@ -26,13 +41,34 @@ impl SoundLink {
     }
 }
 
+/// Derive the occurrence's sequence before mutating any screen. Every
+/// weather layer, including silent ones, consumes one weather sequence.
+#[derive(Clone)]
+pub(super) struct LinkedTrack {
+    pub(super) id: String,
+    weather_offset: Option<u64>,
+    duration_ms: Option<u32>,
+}
+
+impl LinkedTrack {
+    pub(super) fn link(&self, state: &State, at: u64) -> SoundLink {
+        SoundLink {
+            weather: self.weather_offset.is_some(),
+            seq: self
+                .weather_offset
+                .map_or(state.seq + 1, |n| state.weather.seq + n),
+            end_ms: self.duration_ms.map(|ms| at + u64::from(ms)),
+        }
+    }
+}
+
 struct Active {
     cue: VisualCue,
     // A single immutable public projection is shared by the entire audience.
     projected: Option<Arc<Value>>,
     start: u64,
     end: u64,
-    manual: bool,
+    origin: Origin,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -72,6 +108,8 @@ struct CueSummary {
 #[serde(rename_all = "camelCase")]
 struct ActiveSummary {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
     request_id: String,
     painted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +158,8 @@ pub(super) struct Summary {
     weather_result: Option<ResultSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     visual_cues: Vec<CueSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    visual_cue_groups: Vec<scenes::VisualCueGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     visual_cue: Option<ActiveSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,6 +172,26 @@ impl Summary {
     // Previous GM clients look up icons by preset name. Never send an
     // unknown button to one, even in the status of a different screen.
     pub(super) fn retain_legacy_buttons(&mut self, version: u32) {
+        if version < 12 {
+            self.visual_cue_groups.clear();
+            for entry in &mut self.visual_cues {
+                entry.cue.group_id = None;
+            }
+            if let Some(active) = &mut self.visual_cue {
+                active.group_id = None;
+            }
+            // Older controls key weather rows by request alone. Preserve
+            // one independent row (and stop target) per active member.
+            for active in self
+                .weather_cue
+                .iter_mut()
+                .chain(self.weather_cues.iter_mut().flatten())
+            {
+                if active.group_id.take().is_some() {
+                    active.request_id = format!("{}:{}", active.request_id, active.id);
+                }
+            }
+        }
         let known = |id: &str| {
             !self.visual_cues.iter().any(|entry| {
                 entry.cue.id == id
@@ -179,14 +239,6 @@ impl Summary {
 }
 
 impl State {
-    pub(super) fn next_sound(&self, weather: bool, end_ms: Option<u64>) -> SoundLink {
-        SoundLink {
-            weather,
-            seq: if weather { self.weather.seq } else { self.seq } + 1,
-            end_ms,
-        }
-    }
-
     fn playing(&self) -> (Option<u64>, u64) {
         (self.active.as_ref().map(|_| self.seq), self.weather.seq)
     }
@@ -219,7 +271,9 @@ impl State {
     }
 
     pub(super) fn manual_active(&self) -> bool {
-        self.active.as_ref().is_some_and(|a| a.manual)
+        self.active
+            .as_ref()
+            .is_some_and(|a| a.origin != Origin::Automatic)
     }
 
     fn start(
@@ -227,7 +281,7 @@ impl State {
         cue: VisualCue,
         request_id: String,
         start: u64,
-        manual: bool,
+        origin: Origin,
         projected: Option<Arc<Value>>,
     ) {
         self.pending = None;
@@ -237,7 +291,7 @@ impl State {
             start,
             cue,
             projected,
-            manual,
+            origin,
         });
         self.last = Some(ResultSummary {
             request_id,
@@ -499,6 +553,7 @@ impl Session {
             .zip(current.last.as_ref())
             .map(|(a, last)| ActiveSummary {
                 id: a.cue.id.clone(),
+                group_id: a.origin.group(&a.cue).map(str::to_owned),
                 request_id: last.request_id.clone(),
                 painted: current.painted(),
                 remaining_ms: Some(a.end.saturating_sub(now).min(u64::from(a.cue.duration_ms))),
@@ -523,6 +578,9 @@ impl Session {
             weather_result: current.weather.last.clone(),
             visual_seq: current.seq,
             visual_cues,
+            visual_cue_groups: picture
+                .map(|p| p.scene.visual_cue_groups.clone())
+                .unwrap_or_default(),
             visual_cue,
             visual_result: current.last.clone(),
             visual_busy: self.visual_busy(),
@@ -593,11 +651,16 @@ impl Session {
             let at = now + playback::LEAD_MS;
             let id = Uuid::new_v4().to_string();
             if cue.weather() && self.visual.weather.layered {
-                self.visual
-                    .weather
-                    .start(cue, at, id, weather::Mode::Timed, None);
+                self.visual.weather.start(
+                    cue,
+                    at,
+                    id,
+                    weather::Mode::Timed,
+                    None,
+                    Origin::Automatic,
+                );
             } else {
-                self.visual.start(cue, id, at, false, None);
+                self.visual.start(cue, id, at, Origin::Automatic, None);
             }
         }
         if req.visual_seq == Some(self.visual.seq)

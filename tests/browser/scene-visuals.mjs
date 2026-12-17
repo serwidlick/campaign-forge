@@ -229,6 +229,7 @@ export async function checkSceneVisuals({ open, page, button, canvas }) {
   await checkRichVisuals({ open, page, button, canvas, panel, triggers });
   await checkWeather({ open, page, button, panel, triggers });
   await checkCueReplacements({ open, page, button, panel, triggers });
+  await checkLiveCueGroups({ open, page, button, panel, triggers });
   await open(1320, "media&mix&visuals");
   await page.evaluate(async () => {
     window.changeVisualSeat(2, {
@@ -455,6 +456,131 @@ async function checkCueReplacements({ open, page, button, panel, triggers }) {
   }
   console.log(
     "Now playing keeps replacement hints, split stops and display failures in place",
+  );
+}
+
+async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
+  const tab = page.getByRole("tab", { name: "Cues", exact: true });
+  const controls = panel.getByRole("region", { name: "Visual cues" });
+  const play = button("Play Storm arrives together", controls);
+  const stop = button("Stop Storm arrives on Screen 1 and 2", controls);
+  const rain = button(/^Rainfall/, controls);
+  const fog = button("Sea fog", controls);
+  const layout = () =>
+    cueLayout(panel, [
+      button("Watch the cliff", controls),
+      rain,
+      fog,
+      button("Lightning", controls),
+    ]);
+  for (const width of [1320, 390]) {
+    await open(width, "visuals&layered&weather&cueGroups&liveCueGroups");
+    await tab.click();
+    await button("Now playing").click();
+    if (width === 390) await button(/Visuals · 4/, panel).tap();
+    await play.waitFor();
+    assert.equal(await button("Play Signals together", controls).count(), 0);
+    const idle = await layout();
+    await play.click();
+    await stop.waitFor();
+    await button("Stop Rainfall on Screen 1 and 2", controls).waitFor();
+    await button("Stop Sea fog on Screen 1 and 2", controls).waitFor();
+    await button("Clear visual on Screen 1 and 2", controls).waitFor();
+    const commands = await triggers();
+    assert.equal(commands.length, 1, "The group starts with one command");
+    const [start] = commands;
+    assert.equal(start.groupId, "storm");
+    assert.equal(start.weatherTimed, true);
+    assert.equal(start.visualOnly, false);
+    assert.deepEqual(
+      start.visualTargets.map(({ target, seq, weatherSeq }) => [
+        target,
+        seq,
+        weatherSeq,
+      ]),
+      [
+        [1, 0, 7],
+        [2, 0, 7],
+      ],
+    );
+    assert.deepEqual(
+      await layout(),
+      idle,
+      "Group play leaves all member controls in place",
+    );
+    // Restart one member separately and stop the rest of the group.
+    await rain.click();
+    await page.waitForFunction(() =>
+      window.controller.state
+        .getState()
+        .status.screens.every((s) =>
+          s.weatherCues.some((c) => c.id === "rain" && !c.groupId),
+        ),
+    );
+    await stop.click();
+    await play.waitFor();
+    await button("Stop Rainfall on Screen 1 and 2", controls).waitFor();
+    assert.equal(
+      await button("Stop Sea fog on Screen 1 and 2", controls).count(),
+      0,
+    );
+    assert.equal(
+      await button("Clear visual on Screen 1 and 2", controls).count(),
+      0,
+    );
+    assert.deepEqual(
+      (await triggers()).map(({ action, cueId, groupId }) => [
+        action,
+        cueId ?? groupId,
+      ]),
+      [
+        ["triggerVisual", "storm"],
+        ["triggerVisual", "rain"],
+        ["clearVisual", "storm"],
+      ],
+    );
+    await controls.getByLabel("Visual destination").selectOption("2");
+    assert.ok(await play.isDisabled(), "The linked speaker is on Screen 1");
+    await controls.getByLabel("Include linked sounds").uncheck();
+    await controls.getByLabel("Keep weather on with Play all").check();
+    await button("Collapse Storm arrives", controls).click();
+    await button(/Visuals · 4/, controls).click();
+    await button(/Visuals · 4/, controls).click();
+    await button("Expand Storm arrives", controls).click();
+    assert.ok(
+      await controls.getByLabel("Keep weather on with Play all").isChecked(),
+    );
+    await play.click();
+    await button("Turn off Rainfall on Screen 2", controls).waitFor();
+    await button("Turn off Sea fog on Screen 2", controls).waitFor();
+    const held = (await triggers()).at(-1);
+    assert.equal(held.weatherTimed, false);
+    assert.equal(held.visualOnly, true);
+    assert.deepEqual(
+      held.visualTargets.map((t) => t.target),
+      [2],
+    );
+    await controls.getByLabel("Visual destination").selectOption("0");
+    await button("Collapse Storm arrives", controls).click();
+    assert.equal(await fog.count(), 0);
+    await button("Stop Storm arrives on Screen 2", controls).click();
+    await play.waitFor();
+    assert.deepEqual(
+      (await triggers()).at(-1).visualTargets.map((t) => t.target),
+      [2],
+    );
+    await button("Expand Storm arrives", controls).click();
+    await button("Stop Rainfall on Screen 1", controls).waitFor();
+    assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+    await button("Close", panel).click();
+    assert.equal(
+      await tab.getAttribute("aria-selected"),
+      "true",
+      "Return to the private Cues editor",
+    );
+  }
+  console.log(
+    "Now playing fires and stops grouped cues without taking over solo starts",
   );
 }
 

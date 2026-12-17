@@ -4,11 +4,12 @@ import { act, Children } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
-const [model, cues, records, presets] = await loadModule([
+const [model, cues, records, presets, catalogue] = await loadModule([
   "/src/features/scenes/model.ts",
   "/src/features/scenes/visual-cues.ts",
   "/src/features/scenes/records.ts",
   "/src/features/scenes/visual-presets.ts",
+  "/src/features/scenes/effects/catalogue.ts",
 ]);
 const original = {
   ...model.newScene(),
@@ -22,6 +23,90 @@ const title = {
   name: "GM shortcut",
   text: "The lighthouse",
 };
+
+test("cue groups opt into v12, keep separate IDs on duplicate and participate in layout history", () => {
+  const landing = { id: model.itemId(), name: "Landing", mode: "together" };
+  const singles = {
+    id: model.itemId(),
+    name: "Single cues",
+    mode: "individual",
+  };
+  const flat = { ...original, version: 5, visualCues: [ring] };
+  const grouped = model.edit(model.openDraft(flat), {
+    visualCueGroups: [landing, singles],
+    visualCues: [{ ...ring, groupId: landing.id }],
+  });
+  const { scene } = grouped;
+  assert.equal(scene.version, 12);
+  assert.equal(model.undo(grouped).scene, flat);
+  assert.equal(model.redo(model.undo(grouped)).scene, scene);
+  assert.equal(model.sameLayout(scene, structuredClone(scene)), true);
+  const library = { scenes: [scene], media: [] };
+  for (const patch of [
+    { visualCueGroups: [singles, landing] },
+    { visualCueGroups: [{ ...landing, name: "Dock" }, singles] },
+    { visualCueGroups: [{ ...landing, mode: "individual" }, singles] },
+    { visualCues: [{ ...ring, groupId: singles.id }] },
+  ]) {
+    const changed = model.edit(grouped, patch).scene;
+    assert.equal(model.sameLayout(scene, changed), false);
+    assert.equal(model.samePicture(scene, changed), true);
+    assert.notEqual(
+      model.previewRevision(scene, library),
+      model.previewRevision(changed, library),
+    );
+  }
+  const clear = { visualCueGroups: [], visualCues: [ring] };
+  assert.equal(model.edit(grouped, clear).scene.version, 5);
+  assert.equal(model.edit(model.openDraft(scene), clear).scene.version, 12);
+  assert.equal(
+    model.edit(model.openDraft(original), { visualCueGroups: [singles] }).scene
+      .version,
+    12,
+  );
+  const copy = model.duplicate(scene, 3);
+  assert.notEqual(copy.visualCueGroups[0].id, landing.id);
+  assert.notEqual(copy.visualCueGroups[1].id, singles.id);
+  assert.equal(copy.visualCues[0].groupId, copy.visualCueGroups[0].id);
+  assert.notEqual(copy.visualCues[0].id, ring.id);
+  assert.doesNotMatch(
+    JSON.stringify(records.templateFor(scene, "Frames")),
+    /visualCueGroups|Landing/,
+  );
+});
+
+test("changing an effect keeps its group, importing and saving an effect never carry the source group", () => {
+  const first = { id: model.itemId(), name: "Beginning", mode: "together" };
+  const last = { id: model.itemId(), name: "End", mode: "individual" };
+  const cue = { ...ring, groupId: first.id };
+  const scene = {
+    ...original,
+    version: 12,
+    visualCueGroups: [first, last],
+    visualCues: [cue],
+  };
+  const source = { ...scene, id: model.itemId() };
+  const [tile] = catalogue.sceneTiles([source], scene);
+  assert.equal(presets.changePreset(cue, "rain").groupId, first.id);
+  assert.equal(cues.copyVisualCue(cue).groupId, first.id);
+  assert.equal(cues.copyVisualCue(cue, "import").groupId, undefined);
+  assert.equal(catalogue.instantiate(tile, original).groupId, undefined);
+  assert.equal(catalogue.recordFrom(cue, cue.name, []).data.groupId, undefined);
+  for (const effect of [tile, catalogue.builtIns[0]]) {
+    const added = catalogue.instantiate(effect, scene);
+    const replacement = catalogue.instantiate(effect, scene, cue);
+    assert.equal(added.groupId, last.id);
+    assert.equal(replacement.groupId, first.id);
+    assert.equal(
+      catalogue.candidateScene(scene, added).visualCues[1].groupId,
+      last.id,
+    );
+    assert.equal(
+      catalogue.candidateScene(scene, replacement, cue).visualCues[0].groupId,
+      first.id,
+    );
+  }
+});
 
 test("recipe edits keep the saved floor and independent layers across undo and copies", () => {
   const ash = presets.changePreset(ring, "atmosphere");

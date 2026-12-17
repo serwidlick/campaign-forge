@@ -34,6 +34,7 @@ impl Artwork {
 struct Layer {
     artwork: Option<Arc<Artwork>>,
     cue: VisualCue,
+    origin: Origin,
     seq: u64,
     start: u64,
     end: Option<u64>,
@@ -52,6 +53,7 @@ impl Layer {
     fn summary(&self, now: u64) -> ActiveSummary {
         ActiveSummary {
             id: self.cue.id.clone(),
+            group_id: self.origin.group(&self.cue).map(str::to_owned),
             request_id: self.request_id.clone(),
             painted: self.painted,
             remaining_ms: self.end.map(|end| end.saturating_sub(now.max(self.start))),
@@ -166,6 +168,7 @@ impl Weather {
         id: String,
         mode: Mode,
         artwork: Option<Arc<Artwork>>,
+        origin: Origin,
     ) {
         if cue.recipe.is_some() {
             self.failure = None;
@@ -175,6 +178,7 @@ impl Weather {
         self.active.retain(|l| stack && l.cue.kind != cue.kind);
         self.active.push(Layer {
             artwork,
+            origin,
             seq: self.seq,
             start,
             end: matches!(mode, Mode::Timed).then(|| start + u64::from(cue.duration_ms)),
@@ -196,6 +200,19 @@ impl Weather {
             request_id,
             state: Outcome::Cleared,
         });
+    }
+
+    pub(super) fn stop_group(&mut self, group_id: &str, request_id: &str) {
+        let before = self.active.len();
+        self.active
+            .retain(|l| l.origin.group(&l.cue) != Some(group_id));
+        if self.active.len() < before {
+            self.seq += 1;
+            self.last = Some(ResultSummary {
+                request_id: request_id.to_owned(),
+                state: Outcome::Cleared,
+            });
+        }
     }
 
     pub(super) fn reset(&mut self) {
@@ -231,12 +248,18 @@ impl Weather {
             };
             if painted {
                 layer.painted = true;
-                if let Some(last) = &mut self.last
-                    && last.request_id == layer.request_id
-                {
-                    last.state = Outcome::Painted;
-                }
             }
+        }
+        // One request may own several weather layers. A partial receipt
+        // cannot mark the entire request painted or revive a missed layer.
+        if let Some(last) = &mut self.last
+            && last.state == Outcome::Pending
+            && self
+                .active
+                .iter()
+                .all(|l| l.request_id != last.request_id || l.painted)
+        {
+            last.state = Outcome::Painted;
         }
     }
 
@@ -274,7 +297,7 @@ impl Weather {
                     request_id: layer.request_id.clone(),
                 });
             }
-            if !layer.painted
+            if (!layer.painted || failed)
                 && let Some(last) = &mut self.last
                 && last.request_id == layer.request_id
             {

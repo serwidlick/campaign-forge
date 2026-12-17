@@ -26,16 +26,30 @@ import { EffectResults } from "./EffectResults";
 import { PackExchange } from "./PackExchange";
 import { useEffectLibrary, useEffectBackdrop } from "./use-effect-library";
 
+const template = visualPreset("atmosphere")!;
+const create: EffectTile = {
+  origin: "create",
+  key: "new",
+  kind: "atmosphere",
+  color: template.color,
+  name: "New atmosphere",
+  minimum: template.version,
+  tags: [],
+  subtitle: "Particles",
+};
+
 export function EffectBrowser({
   destination,
   library,
   close,
   intent,
+  initial,
 }: {
   destination: Destination;
   library: Library;
   close: () => void;
-  intent?: "layers" | "save";
+  intent?: "layers" | "save" | "create";
+  initial?: Selection;
 }) {
   const { scene, current, version, artVersion } = destination;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
@@ -45,14 +59,19 @@ export function EffectBrowser({
   );
   const backdrop = useEffectBackdrop(scene, campaignId, artVersion);
   const [picked, setPicked] = useState<Selection>(() => {
-    const tile = current ? currentTile(current) : builtIns[0]!;
+    if (initial) return initial;
+    const tile = current
+      ? currentTile(current)
+      : intent === "create"
+        ? create
+        : builtIns[0]!;
     return {
       tile,
       initial: instantiate(tile, scene, current),
       saveOpen: intent === "save",
     };
   });
-  const [detail, showDetail] = useState(!!intent);
+  const [detail, showDetail] = useState(!!intent || !!initial);
   const [message, notify] = useState("");
   const [failure, setFailure] = useState("");
   const [pending, setPending] = useState(false);
@@ -176,17 +195,6 @@ export function EffectBrowser({
       setPending(false);
     }
   }
-  const template = visualPreset("atmosphere")!;
-  const create: EffectTile = {
-    origin: "create",
-    key: "new",
-    kind: "atmosphere",
-    color: template.color,
-    name: "New atmosphere",
-    minimum: template.version,
-    tags: [],
-    subtitle: "Particles",
-  };
   const source = picked.tile.origin === "scene" ? picked.tile.scene : undefined;
   const sourceChanged =
     !!source &&

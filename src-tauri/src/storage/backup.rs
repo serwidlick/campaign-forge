@@ -180,7 +180,8 @@ mod tests {
         let (temp, state, campaign) = setup();
         let call = |mut input: Value| {
             input["campaignId"] = json!(campaign.id);
-            input["sceneVersion"] = json!(8);
+            input["sceneVersion"] = json!(12);
+            input["recipeLevel"] = json!(3);
             for flag in [
                 "audioGroups",
                 "effectLibrary",
@@ -188,6 +189,7 @@ mod tests {
                 "visualCuesV2",
                 "visualCuesV3",
                 "visualCuesV4",
+                "visualCueGroups",
             ] {
                 input[flag] = json!(true);
             }
@@ -206,10 +208,15 @@ mod tests {
             cue["id"] = json!(uuid::Uuid::new_v4().to_string());
             cue["name"] = json!("Fog");
             cue["strength"] = json!(strength);
-            copies.push(call(
-                json!({"action":"save","scene":{"version":7,"id":"","name":name,
-                "order":1,"canvas":[16,9],"items":[],"visualCues":[cue]}}),
-            ));
+            let mut scene = json!({"version":7,"id":"","name":name,
+                "order":1,"canvas":[16,9],"items":[],"visualCues":[cue]});
+            if name == "Hill" {
+                let group_id = uuid::Uuid::new_v4().to_string();
+                scene["version"] = json!(12);
+                scene["visualCueGroups"] = json!([{"id":group_id,"name":"Dawn","mode":"together"}]);
+                scene["visualCues"][0]["groupId"] = json!(group_id);
+            }
+            copies.push(call(json!({"action":"save","scene":scene})));
         }
         saved["effect"]["archived"] = json!(true);
         saved["effect"]["data"]["color"] = json!("#ababab");

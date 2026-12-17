@@ -369,6 +369,9 @@ pub(crate) fn project_visual(
 ) -> Result<Value, String> {
     let mut trial = scene.clone();
     trial.visual_cues = vec![cue.clone()];
+    // A gallery draft has no group yet. Only its own settings are on trial.
+    trial.visual_cue_groups.clear();
+    trial.visual_cues[0].group_id = None;
     scenes::validate(&trial)?;
     project(state, &trial, cue, None)
 }

@@ -1,6 +1,7 @@
 import React from "react";
 import { installDisplay } from "./watch-fixture.mjs";
 import { swatchesFor } from "@/features/scenes/effects/catalogue";
+import { isWeather } from "@/features/scenes/visual-presets";
 import { startScreen } from "../../src-tauri/web/screen.js";
 import receiverDocument from "../../src-tauri/web/screen.html?raw";
 import "@/index.css";
@@ -590,13 +591,16 @@ window.project = async (input) => {
       await new Promise((resolve) => (window.finishList = resolve));
     }
     return structuredClone({
-      sceneVersion: params.has("visuals")
-        ? params.has("oldEffects")
-          ? 8
-          : 11
-        : params.has("media")
-          ? 4
-          : 2,
+      visualCueGroups: params.has("cueGroups"),
+      sceneVersion: params.has("cueGroups")
+        ? 12
+        : params.has("visuals")
+          ? params.has("oldEffects")
+            ? 8
+            : 11
+          : params.has("media")
+            ? 4
+            : 2,
       effectLibrary: params.has("visuals") && !params.has("oldEffects"),
       recipeLevel: params.has("oldEffects") ? 0 : 3,
       visualCuesV1: params.has("visuals"),
@@ -846,6 +850,16 @@ let seats = Array.from(
   liveEligibility: "ready",
   variant: null,
 }));
+if (params.has("liveCueGroups")) {
+  for (const screen of seats) {
+    screen.visualCueGroups = [
+      { id: "storm", name: "Storm arrives", mode: "together" },
+      { id: "single", name: "Signals", mode: "individual" },
+    ];
+    for (const cue of screen.visualCues)
+      cue.groupId = cue.id === "thunder" ? "single" : "storm";
+  }
+}
 let current = initial ?? road;
 if (params.has("mix")) {
   const effect = {
@@ -1018,6 +1032,47 @@ const snapshot = (target = 1) => ({
   groupRevision: seats.reduce((v, s) => v + s.revision, 0),
   screens: seats,
 });
+// Group members share a request ID but advance only their own channel.
+// A later solo start no longer belongs to the group, even with the same ID.
+function visualGroup(screen, cmd) {
+  const next = { ...screen };
+  const play = cmd.action === "triggerVisual";
+  const result = {
+    requestId: cmd.requestId,
+    state: play ? "painted" : "cleared",
+  };
+  for (const cue of screen.visualCues.filter(
+    (c) => c.groupId === cmd.groupId,
+  )) {
+    const weather = isWeather(cue.kind);
+    const occurrence = {
+      id: cue.id,
+      groupId: cmd.groupId,
+      requestId: cmd.requestId,
+      painted: true,
+      ...((!weather || cmd.weatherTimed) && { remainingMs: cue.durationMs }),
+    };
+    if (weather) {
+      const layers = next.weatherCues.filter((layer) =>
+        play
+          ? screen.visualCues.find((c) => c.id === layer.id).kind !== cue.kind
+          : layer.id !== cue.id || layer.groupId !== cmd.groupId,
+      );
+      if (play) layers.push(occurrence);
+      else if (layers.length === next.weatherCues.length) continue;
+      next.weatherCues = layers;
+      next.weatherCue = layers.at(-1);
+      next.weatherResult = result;
+      next.weatherSeq++;
+    } else if (play || next.visualCue?.groupId === cmd.groupId) {
+      next.visualCue = play ? occurrence : undefined;
+      next.visualResult = result;
+      next.visualSeq++;
+    }
+  }
+  return next;
+}
+
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
@@ -1052,6 +1107,11 @@ const controller = (window.controller = createScreenController(
         if (!selected) return s;
         if (selected.seq !== s[seq] || s.presentationId !== cmd.presentationId)
           throw Error("Stale visual");
+        if (cmd.groupId) {
+          if (cmd.weather || cmd.cueId || selected.weatherSeq !== s.weatherSeq)
+            throw Error("Stale cue group");
+          return visualGroup(s, cmd);
+        }
         const cue =
           cmd.action === "triggerVisual" &&
           s.visualCues.find((c) => c.id === cmd.cueId);
@@ -1224,7 +1284,12 @@ const controller = (window.controller = createScreenController(
               ...(params.has("visuals") && {
                 presentationId: blank ? undefined : "show-" + s.revision,
                 visualCues: blank ? [] : structuredClone(current.visualCues),
+                visualCueGroups: blank
+                  ? []
+                  : structuredClone(current.visualCueGroups),
                 visualCue: undefined,
+                weatherCue: undefined,
+                ...(s.weatherCues && { weatherCues: [] }),
               }),
               // A shown scene takes over the mix of the screens it reaches.
               ...(params.has("mix") &&

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { launchBrowser } from "./harness.mjs";
 import { checkSound } from "./screen-sound.mjs";
-import { checkVisualCues } from "./visual-cues.mjs";
+import { checkTogetherCues, checkVisualCues } from "./visual-cues.mjs";
 import { screenClient } from "./screen-client.mjs";
 
 if (process.stdin.isTTY)
@@ -111,6 +111,12 @@ try {
     right,
     scene,
     screenClient({ origin, token, code }, 11),
+  );
+  await checkTogetherCues(
+    left,
+    right,
+    scene,
+    screenClient({ origin, token, code }, 12),
   );
 
   // Inspect actual flattened pixels from the two independently framed

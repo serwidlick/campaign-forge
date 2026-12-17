@@ -18,6 +18,7 @@ import {
   replacing,
 } from "@/features/scenes/visual-presets";
 import { useVisualDelivery } from "./use-visual-delivery";
+import { VisualCueGroups } from "./VisualCueGroups";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
 import {
@@ -55,7 +56,9 @@ function activeRows(picture: ScreenSummary[], channel: VisualChannel) {
       // to a layered TV that may also be showing other effects.
       const scope =
         channel === "weather" && screen.weatherCues != null ? "layer" : channel;
-      const key = scope + ":" + cue.requestId;
+      // All the weather layers in one Play all share a request ID, while
+      // their timers, individual stop buttons and paint receipts differ.
+      const key = JSON.stringify([scope, cue.requestId, cue.id]);
       let row = groups.get(key);
       if (!row) {
         row = { cue, group: [], waiting: [] };
@@ -419,6 +422,7 @@ function VisualWarnings({
     warning,
     delivery.visual.warning,
     delivery.weather.warning,
+    delivery.group.warning,
   ]) {
     if (message) messages.set(message, message);
   }
@@ -456,7 +460,8 @@ export function VisualCueControls({
 }) {
   const delivery = useVisualDelivery(live);
   const picture = live.target?.picture ?? [];
-  const cues = picture.find((s) => s.visualCues?.length)?.visualCues ?? [];
+  const definitions = picture.find((s) => s.visualCues?.length);
+  const cues = definitions?.visualCues ?? [];
   if (
     !cues.length &&
     !picture.some((s) => s.visualCue || activeWeather(s).length)
@@ -469,6 +474,7 @@ export function VisualCueControls({
       alerts={alerts}
       picture={picture}
       cues={cues}
+      groups={definitions?.visualCueGroups}
       delivery={delivery}
       blocked={live.playback.blocked || switching}
     />
@@ -479,12 +485,14 @@ function VisualPanel({
   alerts,
   picture,
   cues,
+  groups,
   delivery,
   blocked,
 }: {
   alerts: HTMLDivElement | null;
   picture: ScreenSummary[];
   cues: Cues;
+  groups?: ScreenSummary["visualCueGroups"];
   delivery: Delivery;
   blocked: boolean;
 }) {
@@ -513,7 +521,7 @@ function VisualPanel({
     );
   });
   const disabled = blocked || !!warning || !!waiting || !selected.length;
-  const { visual, weather } = delivery;
+  const { visual, weather, group } = delivery;
   const pending = [
     ...new Set(
       [
@@ -521,6 +529,7 @@ function VisualPanel({
         ...rows.map((row) => row.pending),
         visual.checking && !active.length && visual.message,
         weather.checking && !layers.length && weather.message,
+        group.checking && group.message,
       ].filter(Boolean),
     ),
   ].join(" · ");
@@ -597,6 +606,7 @@ function VisualPanel({
               setTarget(Number(e.target.value));
               visual.dismiss();
               weather.dismiss();
+              group.dismiss();
             }}
           >
             <option value={0}>{destination(picture)}</option>
@@ -618,25 +628,33 @@ function VisualPanel({
         )}
       </div>
       {expanded && separate}
-      {expanded && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {cues.some((c) => c.trackId) && (
-            <label className="flex min-h-8 items-center gap-2 text-xs text-ink-200">
-              <input
-                type="checkbox"
-                className="accent-ember-400"
-                checked={withSound}
-                disabled={disabled || visual.busy || weather.busy}
-                onChange={(e) => {
-                  setWithSound(e.target.checked);
-                  visual.dismiss();
-                  weather.dismiss();
-                }}
-              />
-              Include linked sounds
-            </label>
-          )}
-          {cues.map((cue) => (
+      {/* Folding the panel must preserve group expansion and Play all settings. */}
+      <div className={expanded ? "flex min-w-0 flex-col gap-1.5" : "hidden"}>
+        {cues.some((c) => c.trackId) && (
+          <label className="flex min-h-8 items-center gap-2 text-xs text-ink-200">
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={withSound}
+              disabled={disabled || visual.busy || weather.busy}
+              onChange={(e) => {
+                setWithSound(e.target.checked);
+                visual.dismiss();
+                weather.dismiss();
+                group.dismiss();
+              }}
+            />
+            Include linked sounds
+          </label>
+        )}
+        <VisualCueGroups
+          groups={groups}
+          cues={cues}
+          selected={selected}
+          delivery={group}
+          blocked={disabled}
+          withSound={withSound}
+          renderCue={(cue) => (
             <CueRow
               key={cue.id}
               cue={cue}
@@ -646,9 +664,9 @@ function VisualPanel({
               blocked={disabled}
               withSound={withSound}
             />
-          ))}
-        </div>
-      )}
+          )}
+        />
+      </div>
       <div role="status" className="sr-only">
         {pending && <p>{pending}</p>}
         {!visual.checking &&
@@ -659,6 +677,9 @@ function VisualPanel({
           !weather.warning &&
           !layers.length &&
           weather.message && <p>{weather.message}</p>}
+        {!group.checking && !group.warning && group.message && (
+          <p>{group.message}</p>
+        )}
       </div>
     </section>
   );

@@ -363,35 +363,49 @@ impl Playback {
     }
 }
 
-/// A linked cue validates files off-lock, then applies the normal mixer
-/// operation to copies. No voices change until all speakers have accepted.
-pub(in super::super) struct LinkedSound {
-    track_id: String,
-    speakers: Vec<(usize, Program)>,
+/// Validate files off-lock, then apply all triggers to one copy of each
+/// mix. No voices change until every speaker has accepted every sound.
+pub(in super::super) struct LinkedSounds {
+    speakers: BTreeMap<usize, (Program, Vec<visual::LinkedTrack>)>,
 }
 
-impl LinkedSound {
+impl LinkedSounds {
     pub(in super::super) fn snapshot(
         d: &Displays,
         slots: &[usize],
-        track_id: &str,
-    ) -> Result<Self, String> {
-        let mut speakers = Vec::new();
-        for &i in slots {
-            let playback = &d.slots[i].playback;
-            if playback.linked_speaker(track_id)? {
-                speakers.push((i, playback.current.clone().ok_or(STALE)?));
+        tracks: &[visual::LinkedTrack],
+    ) -> Result<Option<Self>, String> {
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+        let mut speakers = BTreeMap::new();
+        for (index, track) in tracks.iter().enumerate() {
+            if tracks[..index].iter().any(|other| other.id == track.id) {
+                return Err(
+                    "Several cues link the same sound. Choose separate tracks or play visual only."
+                        .into(),
+                );
+            }
+            let mut routed = false;
+            for &i in slots {
+                let playback = &d.slots[i].playback;
+                if playback.linked_speaker(&track.id)? {
+                    let program = playback.current.as_ref().ok_or(STALE)?;
+                    speakers
+                        .entry(i)
+                        .or_insert_with(|| (program.clone(), Vec::new()))
+                        .1
+                        .push(track.clone());
+                    routed = true;
+                }
+            }
+            if !routed {
+                return Err(
+                    "The linked sound is not routed to these screens. Play visual only.".into(),
+                );
             }
         }
-        if speakers.is_empty() {
-            return Err(
-                "The linked sound is not routed to these screens. Play visual only.".into(),
-            );
-        }
-        Ok(Self {
-            track_id: track_id.to_owned(),
-            speakers,
-        })
+        Ok(Some(Self { speakers }))
     }
 
     pub(in super::super) fn validate(
@@ -399,7 +413,7 @@ impl LinkedSound {
         state: &AppState,
         campaign: &(String, String),
     ) -> Result<(), String> {
-        Program::validate_group(state, campaign, self.speakers.iter().map(|(_, p)| p))
+        Program::validate_group(state, campaign, self.speakers.values().map(|(p, _)| p))
     }
 
     pub(in super::super) fn commit(
@@ -407,38 +421,41 @@ impl LinkedSound {
         d: &mut Displays,
         owner: Option<&Controller>,
         now: u64,
-        weather: bool,
-        end_ms: Option<u64>,
     ) -> Result<(), String> {
-        let ctl = Control {
-            op: Operation::Trigger,
-            track_id: Some(self.track_id.clone()),
-            id: None,
-            seq: None,
-            sequences: None,
-            value: None,
-            delay_ms: None,
-            muted: None,
-        };
-        for (i, p) in &mut self.speakers {
+        for (i, (p, tracks)) in &mut self.speakers {
             let playback = &d.slots[*i].playback;
             let live = playback.current.as_ref().ok_or(STALE)?;
-            if p.id != live.id || p.seq != live.seq || !playback.linked_speaker(&self.track_id)? {
+            if p.id != live.id || p.seq != live.seq {
                 return Err(STALE.into());
             }
             p.status = live.status;
             p.issued = live.issued;
-            p.adjust(
-                &ctl,
-                owner,
-                ControlTime {
-                    now,
-                    speaker_delay_ms: playback.calibration.delay_ms,
-                },
-                Some(d.slots[*i].visual.next_sound(weather, end_ms)),
-            )?;
+            for track in tracks {
+                if !playback.linked_speaker(&track.id)? {
+                    return Err(STALE.into());
+                }
+                let ctl = Control {
+                    op: Operation::Trigger,
+                    track_id: Some(track.id.clone()),
+                    id: None,
+                    seq: None,
+                    sequences: None,
+                    value: None,
+                    delay_ms: None,
+                    muted: None,
+                };
+                p.adjust(
+                    &ctl,
+                    owner,
+                    ControlTime {
+                        now,
+                        speaker_delay_ms: playback.calibration.delay_ms,
+                    },
+                    Some(track.link(&d.slots[*i].visual, now + LEAD_MS)),
+                )?;
+            }
         }
-        for (i, p) in self.speakers {
+        for (i, (p, _)) in self.speakers {
             d.slots[i].playback.current = Some(p);
         }
         Ok(())

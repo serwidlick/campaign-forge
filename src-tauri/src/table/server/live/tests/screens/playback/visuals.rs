@@ -164,6 +164,112 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
 }
 
 #[tokio::test]
+async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let (id, cut, _) = clips::test_playback_clip(&state);
+    let mut scene = save_mix(&state, &id, &cut);
+    scene["version"] = json!(12);
+    let uuid = || Uuid::new_v4().to_string();
+    let good = uuid();
+    let bad = uuid();
+    scene["visualCueGroups"] = json!([
+        {"id":good,"name":"Secret storm","mode":"together"},
+        {"id":bad,"name":"Missing track","mode":"together"}
+    ]);
+    let mut first = scene["tracks"][0].clone();
+    first["manual"] = json!(true);
+    first["kind"] = json!("effect");
+    first["loop"] = json!(false);
+    let mut second = first.clone();
+    second["id"] = json!(uuid());
+    scene["tracks"] = json!([first, second]);
+    scene["visualCues"] = json!([
+        {"id":uuid(),"name":"Bell","groupId":good,"kind":"edge","color":"#aa4499",
+          "icon":"bell","durationMs":4000,"trackId":first["id"]},
+        {"id":uuid(),"name":"Fog","groupId":good,"kind":"mist","color":"#aaaaff","durationMs":2000},
+        {"id":uuid(),"name":"Rain","groupId":good,"kind":"rain","color":"#4499aa",
+          "durationMs":6000,"trackId":second["id"]},
+        {"id":uuid(),"name":"Fog","groupId":bad,"kind":"mist","color":"#aaaaff",
+          "durationMs":2000,"trackId":first["id"]},
+        {"id":uuid(),"name":"Missing","groupId":bad,"kind":"rain","color":"#4499aa",
+          "durationMs":6000,"trackId":uuid()}
+    ]);
+    let tv = connect(&table, 1).await;
+    let editor = json!({"target":1,"sceneVersion":12,"audioGroups":true,"visualCuesV1":true,
+        "visualCuesV2":true,"visualCuesV3":true,"visualCuesV4":true,"recipeLevel":3,"visualCueGroups":true});
+    let mut show = editor.clone();
+    show["action"] = json!("preview");
+    show["scene"] = scene;
+    let preview = command(host, show.clone()).await.unwrap();
+    show["action"] = json!("show");
+    show["proof"] = preview["preview"]["proof"].clone();
+    command(host, show).await.unwrap();
+    let wait = poll(&table, &tv, Value::Null, Value::Null).await;
+    let frame = poll(
+        &table,
+        &tv,
+        Value::Null,
+        report(&wait["playback"]["pending"], "ready"),
+    )
+    .await;
+    let probe = json!({"pages":1,"dimensions":[1280,720],"ack":frame["revision"],
+        "visualSeq":0,"visualV2":true,"weatherSeq":0,"weatherLayers":[],"weatherVersion":8,
+        "pointerSeq":999,"playback":{"audio":true,"video":true,
+        "current":report(&frame["playback"]["current"],"playing")}});
+    read(request(&table.http, &table.origin, "poll", &tv, probe.clone()).await).await;
+    let status = command(host, json!({"action":"status"})).await.unwrap();
+    let request_group = |status: &Value, group: &str, action: &str| {
+        let mut input = editor.clone();
+        let fields = json!({"action":action,"groupId":group,"weatherTimed":action=="triggerVisual",
+            "requestId":uuid(),"presentationId":status["presentationId"],
+            "visualTargets":[{"target":1,"revision":status["revision"],"pairingRevision":status["pairingRevision"],
+                "seq":status["visualSeq"],"weatherSeq":status["weatherSeq"]}],
+            "acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        input
+    };
+    assert!(
+        command(host, request_group(&status, &bad, "triggerVisual"))
+            .await
+            .unwrap_err()
+            .contains("visual only")
+    );
+    let unchanged = command(host, json!({"action":"status"})).await.unwrap();
+    assert_eq!(unchanged["playback"]["seq"], status["playback"]["seq"]);
+    assert_eq!(unchanged["weatherSeq"], status["weatherSeq"]);
+    let play = request_group(&status, &good, "triggerVisual");
+    let accepted = command(host, play.clone()).await.unwrap();
+    let retry = command(host, play).await.unwrap();
+    assert_eq!(accepted["playback"]["seq"], retry["playback"]["seq"]);
+    let packet = read(request(&table.http, &table.origin, "poll", &tv, probe).await).await;
+    let tracks = packet["playback"]["current"]["tracks"].as_array().unwrap();
+    let visual = &packet["visual"];
+    assert!(visual["startMs"].is_number());
+    assert_eq!(tracks[0]["triggerMs"], visual["startMs"]);
+    assert_eq!(tracks[1]["triggerMs"], visual["startMs"]);
+    assert_eq!(tracks[0]["visualEndMs"], visual["endMs"]);
+    assert_eq!(
+        tracks[1]["visualEndMs"],
+        visual["weather"]["layers"][1]["endMs"]
+    );
+    assert_ne!(tracks[0]["visualEndMs"], tracks[1]["visualEndMs"]);
+    assert!(!packet.to_string().contains(&good));
+    assert!(!packet.to_string().contains("Secret storm"));
+    let cleared = command(host, request_group(&accepted, &good, "clearVisual"))
+        .await
+        .unwrap();
+    assert_ne!(cleared["playback"]["seq"], accepted["playback"]["seq"]);
+    assert!(cleared["visualCue"].is_null());
+    assert_eq!(cleared["weatherCues"], json!([]));
+    table.close().await;
+}
+
+#[tokio::test]
 async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
     check_weather_voices(false).await;
 }

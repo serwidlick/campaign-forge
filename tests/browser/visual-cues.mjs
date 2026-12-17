@@ -553,6 +553,113 @@ export async function checkVisualCues(left, right, scene, client) {
   assert.equal((await pictures())[1], before[1]);
 }
 
+// One GM request must start every member on both TVs. A manual replay
+// of one of those cues must outlive the subsequent group stop.
+export async function checkTogetherCues(left, right, scene, client) {
+  const { send, status, receipt } = client;
+  const group = { id: randomUUID(), name: "Private arrival", mode: "together" };
+  const [rain, mist] = weatherCues();
+  const title = {
+    id: randomUUID(),
+    kind: "title",
+    name: "GM shortcut",
+    color: "#efa034",
+    text: "First light",
+    placement: "bottom",
+    durationMs: 12000,
+  };
+  const cues = [rain, mist, atmosphereCues()[0], title];
+  const layout = {
+    ...scene,
+    version: 12,
+    visualCueGroups: [group],
+    visualCues: cues.map((cue) => ({ ...cue, groupId: group.id })),
+  };
+  const approved = await send("preview", 0, { scene: layout });
+  await send(
+    "show",
+    0,
+    { scene: layout, proof: approved.preview.proof },
+    approved,
+  );
+  const displays = await Promise.all([
+    receipt(1, "showing"),
+    receipt(2, "showing"),
+  ]);
+  for (const display of displays)
+    assert.deepEqual(display.visualCueGroups, [group]);
+  async function command(action) {
+    const seen = await status(0);
+    const requestId = randomUUID();
+    await send(
+      action,
+      0,
+      {
+        groupId: group.id,
+        presentationId: displays[0].presentationId,
+        requestId,
+        visualOnly: true,
+        weatherTimed: action === "triggerVisual",
+        acceptByMs: seen.nowMs + 3000,
+        visualTargets: seen.screens.map(
+          ({ target, revision, pairingRevision, visualSeq, weatherSeq }) => ({
+            target,
+            revision,
+            pairingRevision,
+            seq: visualSeq,
+            weatherSeq,
+          }),
+        ),
+      },
+      seen,
+    );
+    return requestId;
+  }
+  const request = await command("triggerVisual");
+  for (const page of [left, right]) {
+    await page.waitForFunction(
+      () => document.querySelector("#visual").children.length === 4,
+    );
+    assert.equal(await page.locator("#visual").textContent(), title.text);
+    for (const kind of ["rain", "mist", "atmosphere"])
+      assert.equal(
+        await page.locator(`#visual [data-effect="${kind}"]`).count(),
+        1,
+      );
+  }
+  for (let attempt = 0; ; attempt++) {
+    const { screens } = await status(0);
+    assert.equal(screens.length, 2);
+    const painted = screens.every((screen) => {
+      const members = [screen.visualCue, ...screen.weatherCues];
+      return (
+        members.length === cues.length &&
+        members.every(
+          (c) =>
+            c?.painted && c.groupId === group.id && c.requestId === request,
+        )
+      );
+    });
+    if (painted) break;
+    assert.ok(
+      attempt < 50,
+      "Both receivers must acknowledge every group member",
+    );
+    await delay(50);
+  }
+  const action = visualControls(client);
+  const held = { weather: true, visualOnly: true };
+  await action(rain.id, [1], held);
+  await command("clearVisual");
+  await right.waitForFunction(() => !document.querySelector("#visual > span"));
+  await left.waitForFunction(
+    () => document.querySelector("#visual").children.length === 1,
+  );
+  assert.equal(await left.locator('#visual [data-effect="rain"]').count(), 1);
+  await action(undefined, [1], held);
+  await left.locator("#visual > span").waitFor({ state: "detached" });
+}
+
 async function mediaUnderWeather(pages, action, weather) {
   // Compare decoder counters over the same 30 effects, ignoring warmup.
   await onScreens(pages, () => {

@@ -8,7 +8,7 @@ mod commands;
 mod groups;
 mod program;
 mod transition;
-pub(super) use commands::{Control, LinkedSound};
+pub(super) use commands::{Control, LinkedSounds};
 use program::{Program, Voice};
 use transition::Pending;
 
