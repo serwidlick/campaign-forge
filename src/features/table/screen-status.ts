@@ -215,7 +215,7 @@ export function liveRestriction(status: ScreenStatus) {
   if (targets.some((s) => s.liveEligibility === "poster"))
     return "First frame only. Use Preview then Show to update this still.";
   if (targets.some((s) => s.liveEligibility === "wholeBody"))
-    return "A handout uses its whole body. Use Preview then Show to review every change.";
+    return "A handout uses its whole body. Preview changes before Show.";
   if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
     return "Update the table host to check which scenes can be edited live.";
 }
