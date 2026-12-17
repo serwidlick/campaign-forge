@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -14,10 +14,12 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import process from "node:process";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import {
   prepareRelease,
   publishRelease,
   stageDesktop,
+  verifyAndroidSigner,
   verifyDraft,
   verifySource,
   verifyTarget,
@@ -34,6 +36,24 @@ const ref = "refs/tags/" + tag;
 const untagged = sha + "\t" + master + "\n";
 const repo = "serwidlick/campaign-forge";
 const base = "https://github.com/" + repo + "/releases/download/" + tag + "/";
+
+test("APK verification requires the release certificate across signer labels", () => {
+  const [pem, different] = rootCertificates;
+  const digest = createHash("sha256")
+    .update(new X509Certificate(pem).raw)
+    .digest("hex");
+  const report = "V2 Signer:\n" + pem + "\nV3.0 Signer:\n" + pem;
+  verifyAndroidSigner(report, digest);
+  assert.throws(() => verifyAndroidSigner("", digest), /No verified APK/);
+  assert.throws(
+    () => verifyAndroidSigner(report, "0".repeat(64)),
+    /unexpected/,
+  );
+  assert.throws(
+    () => verifyAndroidSigner(report + "\n" + different, digest),
+    /unexpected/,
+  );
+});
 
 test("only the promoted commit and its exact release tag can publish", () => {
   assert.equal(verifySource(master, sha, sha), tag);
