@@ -32,10 +32,34 @@ struct Token {
 #[derive(Serialize)]
 pub(super) struct Board {
     map: [f64; 2],
-    size: f64,
+    pub(super) size: f64,
     offset: [f64; 2],
     color: u32,
     tokens: Vec<Token>,
+}
+
+impl Board {
+    pub(super) fn cell_px(&self, canvas: [u32; 2], item: &SceneItem) -> f32 {
+        let scale = raster::fit_scale(item, self.map, raster::frame_size(canvas, item));
+        (self.size * scale) as f32
+    }
+
+    // The grid coordinates and artwork must refer to the same pixel space.
+    pub(super) fn check_image(&self, image: &Pixmap) -> Result<(), String> {
+        if self.map != [f64::from(image.width()), f64::from(image.height())] {
+            return Err("The battle map dimensions no longer match its picture. Check the artwork and grid in Maps.".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn check_size(cell: f32) -> Result<(), String> {
+    if !cell.is_finite() || cell < 2.0 {
+        return Err(
+            "Enlarge the battle map frame or zoom in until each grid cell is at least 2 px.".into(),
+        );
+    }
+    Ok(())
 }
 
 fn grid_color(board: &Value) -> u32 {
@@ -62,7 +86,27 @@ pub(super) fn map_hint(state: &AppState, encounter: &str) -> Option<String> {
 impl Sources {
     /// The public board of an encounter: the id of its map, for the caller to
     /// load through the ordinary picture checks, and what is drawn over it.
-    pub(super) fn battle(&self, id: &str, hash: &mut Sha256) -> Result<(&str, Board), String> {
+    pub(super) fn battle(
+        &self,
+        item: &SceneItem,
+        hash: &mut Sha256,
+    ) -> Result<(&str, Board), ItemIssue> {
+        let id = item.source_id.as_deref().unwrap_or_default();
+        let (map, board) = self
+            .battle_sources(id, hash)
+            .map_err(|message| ItemIssue::new(item, "source", message))?;
+        if board.tokens.len() > MAX_TOKENS {
+            return Err(ItemIssue::new(
+                item,
+                "tokens",
+                "Place at most 64 visible tokens on the battle map in Encounters.",
+            ));
+        }
+        bind(hash, &board).map_err(|message| ItemIssue::new(item, "source", message))?;
+        Ok((map, board))
+    }
+
+    fn battle_sources(&self, id: &str, hash: &mut Sha256) -> Result<(&str, Board), String> {
         let version = self.public_version(id)?.ok_or(PRIVATE)?;
         let element = self.selected.get(id).ok_or(PRIVATE)?;
         if element.meta.kind != "encounter" {
@@ -75,18 +119,30 @@ impl Sources {
             .and_then(|battle| battle.get("map"))
             .and_then(Value::as_str)
             .ok_or("In Encounters, choose a battle map for this encounter.")?;
+        let map = self
+            .selected
+            .get(map_id)
+            .filter(|page| page.meta.kind == "map")
+            .ok_or("This battle map is missing. Choose another map in Encounters.")?;
+        if map.meta.extra.contains_key("fog") {
+            return Err("Choose a battle map without fog of war in Encounters.".into());
+        }
         if self.public_version(map_id)?.is_none() {
             return Err(
                 "Share this encounter's battle map with everyone to show it on a screen.".into(),
             );
         }
-        let map = self
-            .selected
-            .get(map_id)
-            .ok_or("The battle map changed. Try again.")?;
-        let grid = rules::board_of(&map.meta.extra).ok_or(
-            "Give the battle map a picture and a grid, without fog of war, to show it on a screen.",
-        )?;
+        if map
+            .meta
+            .extra
+            .get("image")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
+            return Err("Add artwork to the battle map in Maps.".into());
+        }
+        let grid = rules::board_of(&map.meta.extra)
+            .ok_or("Check the battle map artwork and set a grid of at least 8 pixels in Maps.")?;
         let mut board = Board {
             map: [
                 grid["width"].as_f64().unwrap_or_default(),
@@ -131,9 +187,6 @@ impl Sources {
                     .get(&link.to_ascii_lowercase())
                     .is_some_and(|page| page.is_character);
             }
-            if board.tokens.len() >= MAX_TOKENS {
-                break;
-            }
             let initial = initiative::display_name(row)
                 .filter(|name| text::valid_caption(name))
                 .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
@@ -145,8 +198,12 @@ impl Sources {
                 down: row.get("down") == Some(&Value::Bool(true)),
                 acting: running && rules::shares_turn(rows, turn, index),
             });
+            // One extra eligible token distinguishes overflow from an exact
+            // fit. Hidden, restricted and unplaced rows never use a place.
+            if board.tokens.len() > MAX_TOKENS {
+                break;
+            }
         }
-        bind(hash, &board)?;
         Ok((map_id, board))
     }
 }
@@ -162,9 +219,6 @@ fn disc(tile: &mut Pixmap, x: f32, y: f32, radius: f32, paint: &Paint<'_>) {
 /// Everything scales with the map, so a token always fills one square.
 pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3]) {
     let cell = (board.size * scale) as f32;
-    if cell < 2.0 {
-        return;
-    }
     // Lines stay inside the map picture, never over the letterbox, and sit
     // on whole pixels: tiny-skia cannot fill a rectangle thinner than one.
     let edge = |limit: u32, at: f64| at.round().clamp(0.0, f64::from(limit)) as f32;

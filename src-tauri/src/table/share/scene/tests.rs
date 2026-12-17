@@ -1,3 +1,4 @@
+mod checks;
 mod visuals;
 use std::fs;
 
@@ -210,12 +211,20 @@ fn a_live_swap_checks_the_source_it_removes_and_the_source_it_adds() {
 }
 
 #[test]
-fn removing_or_clearing_live_layers_replaces_the_previous_picture_with_matte() {
+fn only_removing_or_hiding_the_last_live_layer_replaces_the_picture_with_matte() {
     let (_dir, state) = campaign();
     let mut hidden = item("map", "secret");
     hidden.hidden = true;
     let mut caption = item("text", "");
     caption.text = Some("  \n ".into());
+    let blank = layout(vec![caption.clone()]);
+    assert!(render(&state, &blank).is_err());
+    assert!(matches!(
+        render_at(&state, &blank, false, TurnOrder::RequireNames),
+        Err(RenderError::Rejected(_))
+    ));
+    assert!(fingerprint(&state, &blank).is_err());
+    caption.hidden = true;
     for items in [vec![], vec![hidden], vec![caption]] {
         let mut scene = layout(items);
         scene.canvas = [1, 8];

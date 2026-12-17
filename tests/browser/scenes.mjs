@@ -9,6 +9,7 @@ import { checkSceneFog } from "./scene-fog.mjs";
 import { checkSceneInspector } from "./scene-inspector.mjs";
 import { checkEditorLayout } from "./scene-layout.mjs";
 import { checkSceneItems } from "./scene-items.mjs";
+import { checkSceneValidation } from "./scene-checks.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
@@ -223,6 +224,7 @@ try {
   await checkSceneFog({ page, open, button, canvas });
   await checkSceneInspector({ page, open, button, canvas });
   await checkSceneItems({ page, open, button, canvas });
+  await checkSceneValidation({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });

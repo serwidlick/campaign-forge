@@ -214,11 +214,13 @@ If an older file arrives later through sync, pause sync, close the campaign and 
 
 Use **New scene → Video** for a full-screen clip. Select a copy under **Scene video** and choose **Prepare scene**. If you need a new clip, choose **Open Media**, prepare the copy and select **Use video**. Your scene name and orientation stay in place.
 
-Choose **Scene → Add item → Video** for each looping video you want to add. The first fills the canvas. Additional videos start as smaller insets with sound off. Drag or resize them independently, even when you use the same clip twice.
+Choose **Scene → Add item → Video** for each looping video you want to add. The first fills the canvas. Additional videos start as smaller insets with sound off. Drag or resize them independently, even when you use the same clip twice. Select **Full**, **Left**, **Right** or **Inset** in **Video layout** for a starting position. Adding Text above a visible video creates a transparent bottom strip. Other foreground pictures start in a smaller frame.
 
 Videos play together behind the maps, pictures and text. In **Layers**, select a video and use **Bring video forward** or **Send video backward** to change which video appears on top. Give each a distinct **Track name** to help you find its channel in **Audio**. Each screen receives the full visible clips, so keep private details out of the recordings even where another layer covers them.
 
 Select the video in **Scene**. Use the silent timeline to play, pause, seek, restart and choose **Use as poster**. In **Playback**, choose **Start on Show** or **Manual** and set the speed. Choose **Loop**, **Hold**, **Poster** or **Blank** under **At end**. Expand **Loop range** to repeat only part of a clip. **Image fit** and **Position and size** control framing.
+
+In **Preview**, choose **Play on-show videos** to rehearse automatic starts. Use **Play**, **Restart** and **Stop** beside an individual manual clip to try it independently, even before the automatic clips start. Video rehearsal is private and muted. Stopping a clip restores its poster. On a second GM device, use **First frame only** or review playback on the campaign computer.
 
 If the copy has sound, turn on **Include soundtrack**. Choose the audio icon beside it to adjust its mix in **Audio**. The video and its soundtrack share one track. The eye in **Layers** hides both from the next presentation. Independent tracks keep their settings.
 
@@ -377,13 +379,17 @@ Drag or resize frames in **Arrange**. Shift-click to select several layers, or u
 
 The **Layers** list stays above the settings as you scroll. Select a frame on the canvas to bring its row into view. Use the eye and padlock on any row, including a video, to hide or lock that layer without changing selection.
 
-Use **Hide private** in **Add item** or **Swap item** to narrow your search. The host still checks the selected source before displaying it.
+Use **Hide private** in **Add item** or **Swap item** to narrow your search. The host still checks the selected source before displaying it. Focus an encounter to check the board or roster before adding it. Use **New scene → Encounter** to prepare both from the same encounter. Pick either layer on its own or choose **Both**. Landscape places them side by side and portrait stacks them. Undo removes the pair together.
 
-- For **Image** and **Portrait**, zoom in and drag the focus rectangle in **Picture focus**. Arrow keys move the crop, Enter centres it and **Reset** restores the full picture.
+- For **Image** and **Portrait**, zoom in and drag the focus rectangle in **Picture focus**. Arrow keys move the crop, Enter centres it and **Reset** restores the full picture. Select **Keep framing** when replacing a picture to carry the crop over to the new artwork.
 - For **Text**, **Handout** and **Turn order**, choose **Side panel**, **Bottom strip**, **Card** or **Full frame** under the layer's main choice. You can still move and resize the frame afterwards. **Public text** shows which words a handout includes.
 - A [turn board](encounters.md#turn-order-on-a-tv) added over a scene starts with a transparent background on the right, or at the bottom in portrait orientation. The current public name is highlighted. The inspector's turn controls save the encounter immediately and update every screen using it. Use **Stop live** first if editing the layout live.
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
+
+For unstyled text the host centres up to three fitted lines and left-aligns longer passages. Adding a border or changing placement fixes the current alignment. **Reset style** restores automatic alignment. For pages, leave just one public Handout or Text clue visible. Hidden video is fine. Remove audio tracks, including muted tracks, and visual cues.
+
+During **Edit live**, **Not sent** means the last confirmed picture remains on the display while you correct a caption or enlarge a board. Finish a partial fraction such as `1/2`, remove a link, or use **Discard caption edit** to return to the previous text. To clear a caption, hide or remove its layer. **Stop live** and **Blank** remain available.
 
 The editor opens privately. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
 

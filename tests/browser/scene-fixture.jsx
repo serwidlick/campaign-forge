@@ -13,6 +13,8 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import { ScenesPanel } from "@/features/scenes/ScenesPanel";
 import { MediaButton } from "@/features/scenes/MediaJobStatus";
 import { handleWindowClose } from "@/lib/window-close";
+import { leaveSceneEditor } from "@/features/scenes/leave";
+window.leaveScenes = leaveSceneEditor;
 import { SceneScreens } from "@/features/scenes/screen-context";
 import { createScreenController } from "@/features/table/screen-controller";
 import { NowPlaying } from "@/features/table/NowPlaying";
@@ -316,6 +318,7 @@ if (params.has("items")) {
   window.turnReads = 0;
   window.encounterFile = {
     id: "encounter",
+    ...(params.has("camera") && { battle: { map: "map" } }),
     type: "encounter",
     name: "At the harbour",
     shared: true,
@@ -359,6 +362,9 @@ useCampaignStore.setState({
     {
       id: "map",
       name: "The coast",
+      ...(params.has("camera") && {
+        grid: { size: 24, offsetX: 0, offsetY: 0 },
+      }),
       shared: !fog,
       type: "map",
       image: "map.png",
@@ -410,6 +416,19 @@ useCampaignStore.setState({
       updatedAt: "rev1",
     },
     window.sessionFile,
+    ...(params.has("camera")
+      ? [
+          {
+            id: "second-npc",
+            name: "Lookout",
+            type: "character",
+            shared: true,
+            portrait: "lookout.png",
+            links: [],
+            updatedAt: "rev1",
+          },
+        ]
+      : []),
     ...(window.encounterFile ? [structuredClone(window.encounterFile)] : []),
   ],
 });
@@ -598,6 +617,7 @@ window.project = async (input) => {
     return structuredClone({
       playbackRevision: params.has("oldEffects") ? 1 : 2,
       sceneVersion: 13,
+      sceneChecks: !params.has("oldChecks"),
       scenes: window.deleted ? scenes.filter((s) => s.id !== "ferry") : scenes,
       ...(!input.layoutsOnly && {
         media: window.pictureList ?? [],
@@ -636,6 +656,39 @@ window.project = async (input) => {
     // Native command replies are independent of future file changes.
     return structuredClone(saved);
   }
+  if (input.action === "checkScene") {
+    const items = input.scene.items.filter((i) => !i.hidden);
+    const issues = items
+      .filter(
+        (i) =>
+          i.kind === "text" &&
+          i.text
+            ?.split(/\s+/)
+            .some((word) => word.includes("/") && !/^\d+\/\d+$/.test(word)),
+      )
+      .map((i) => ({
+        itemId: i.id,
+        code: "text",
+        message: "Use plain text without file paths or links in the scene.",
+      }));
+    const layouts = items.map((i) => {
+      if (params.has("smallGrid") && i.kind === "battle") {
+        const cellPx = 1.63 * (i.view?.zoom ?? 1);
+        if (cellPx < 2)
+          issues.push({
+            itemId: i.id,
+            code: "grid",
+            message: "Enlarge the battle map frame.",
+          });
+        return { itemId: i.id, cellPx };
+      }
+      return {
+        itemId: i.id,
+        align: i.text?.split("\n").length > 3 ? "left" : "center",
+      };
+    });
+    return { issues, layouts };
+  }
   if (input.action === "checkLayer") {
     // Where a live layer check falls among the screen commands.
     (window.layerChecks ??= []).push({
@@ -647,6 +700,25 @@ window.project = async (input) => {
   }
   if (input.action === "cameraRevision")
     return { imageDigest: (window.artChanged ? "a" : "b").repeat(64) };
+  if (
+    input.action === "layer" &&
+    params.has("camera") &&
+    input.item.kind === "battle"
+  ) {
+    window.battleReads = (window.battleReads ?? 0) + 1;
+    return { data: pixels, mime: "image/png", width: 500, height: 500 };
+  }
+  if (
+    input.action === "layer" &&
+    params.has("camera") &&
+    input.item.kind === "portrait"
+  )
+    return {
+      data: pixels,
+      mime: "image/png",
+      width: 500,
+      height: input.item.sourceId === "npc" ? 1250 : 250,
+    };
   if (
     input.action === "layer" &&
     fog &&
@@ -1042,6 +1114,7 @@ const snapshot = (target = 1) => ({
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
   epoch: "test",
+  sceneChecks: !params.has("oldChecks"),
   revision: target
     ? seats[target - 1].revision
     : seats.reduce((v, s) => v + s.revision, 0),

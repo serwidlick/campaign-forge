@@ -63,7 +63,15 @@ export function playbackOptions(
   const unavailable = targets.flatMap((s) => {
     const caps = s.mediaCapabilities;
     const problems = [];
-    if (cuts.some((cut) => !cut?.video || !supportsVideo(caps, cut.videoCodec)))
+    if (cuts.some((cut) => !cut?.video))
+      problems.push(
+        library.clips
+          ? "relink the missing or private video on the campaign computer"
+          : "video copies unavailable here. Choose a still frame or review on the campaign computer",
+      );
+    else if (
+      cuts.some((cut) => cut?.video && !supportsVideo(caps, cut.videoCodec))
+    )
       problems.push(
         caps?.video && !caps.reducedMotion
           ? "choose a still frame or prepare another copy with “Use fast preparation” unticked"

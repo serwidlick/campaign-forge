@@ -6,7 +6,13 @@ import { errorMessage, sceneCommand } from "@/lib/tauri";
 import type { DiskChanges } from "@/lib/types";
 
 import { anyDetails, mapAnnotations, type MapAnnotations } from "./map-details";
-import { newItem, type Kind, type SceneItem, type Source } from "./model";
+import {
+  cropCenter,
+  newItem,
+  type Kind,
+  type SceneItem,
+  type Source,
+} from "./model";
 
 export type Annotations = {
   routes: MapPath[];
@@ -137,9 +143,13 @@ type Entry = {
 
 // Share the host's render slots with scene previews and visual projections.
 // Permission and missing-source errors always return immediately.
-export function projectionRetryDelay(message: string, attempt: number) {
-  return attempt < 3 && message.includes("host is rendering two pictures")
-    ? 100 * 2 ** attempt
+export function projectionRetryDelay(
+  message: string,
+  attempt: number,
+  limit = 3,
+) {
+  return attempt < limit && message.includes("host is rendering two pictures")
+    ? 100 * 2 ** Math.min(attempt, 4)
     : 0;
 }
 
@@ -324,17 +334,18 @@ export function useLayer(
 export function frameSize(
   [w, h]: [number, number],
   [x, y, width, height]: SceneItem["rect"],
+  minimum = 1,
 ) {
   const scale = Math.min(1920 / Math.max(w, h), 1080 / Math.min(w, h));
   const horizontal = Math.round(w * scale);
   const vertical = Math.round(h * scale);
   return {
     width: Math.max(
-      1,
+      minimum,
       Math.round((x + width) * horizontal) - Math.round(x * horizontal),
     ),
     height: Math.max(
-      1,
+      minimum,
       Math.round((y + height) * vertical) - Math.round(y * vertical),
     ),
   };
@@ -342,11 +353,6 @@ export function frameSize(
 
 // Recompute the visible focus when the frame changes shape. The requested
 // point is still saved, so resizing back restores the original crop.
-export function cropCenter(point: number, fraction: number) {
-  const edge = Math.min(1, fraction) / 2;
-  return Math.max(edge, Math.min(1 - edge, point));
-}
-
 export function viewport(
   item: Pick<SceneItem, "fit" | "view"> & { kind?: Kind },
   w: number,

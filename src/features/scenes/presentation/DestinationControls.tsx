@@ -55,6 +55,7 @@ export function PreviewControl({
   busy,
   destination,
   pages,
+  pagesReason,
   review,
 }: {
   ref?: Ref<HTMLButtonElement>;
@@ -63,6 +64,7 @@ export function PreviewControl({
   destination?: string;
   /** Present when the scene can be shown as pages on the destination. */
   pages?: { busy: boolean; disabled: boolean };
+  pagesReason?: string;
   review: (trigger: HTMLButtonElement, pages: boolean) => void;
 }) {
   const main = useRef<HTMLButtonElement>(null);
@@ -135,7 +137,8 @@ export function PreviewControl({
         </MenuItem>
         {!pages && (
           <MenuNote>
-            For one handout or text layer, with a screen selected.
+            {pagesReason ??
+              "For one handout or text layer, with a screen selected."}
           </MenuNote>
         )}
       </SceneMenu>

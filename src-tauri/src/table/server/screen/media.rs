@@ -68,7 +68,7 @@ fn render(
     state: &AppState,
     scene: &Scene,
     mode: RenderMode,
-) -> Result<share::scene::Rendered, String> {
+) -> Result<share::scene::Rendered, share::scene::RenderError> {
     // A committed source edit cannot be retried by the caller. Queue behind
     // a busy preview on the blocking worker, without extending a TV lease.
     let _permit = if mode == RenderMode::Redraw {
@@ -83,7 +83,7 @@ fn render(
     let output = match mode {
         RenderMode::Motion => share::scene::render_at(state, scene, true, TurnOrder::RequireNames)?,
         RenderMode::Redraw => share::scene::render_at(state, scene, false, TurnOrder::OnScreen)?,
-        RenderMode::Live => share::scene::render_live(state, scene)?,
+        RenderMode::Live => share::scene::render_at(state, scene, false, TurnOrder::RequireNames)?,
         RenderMode::Preview => share::scene::render(state, scene)?,
     };
     if output.png.len() > 10 * 1024 * 1024 {
@@ -94,14 +94,14 @@ fn render(
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, RenderMode::Preview)
+        Self::compose(state, scene, None, RenderMode::Preview).map_err(Into::into)
     }
 
     pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, RenderMode::Redraw)
+        Self::compose(state, scene, None, RenderMode::Redraw).map_err(Into::into)
     }
 
     pub(super) fn prepare_live(
@@ -110,7 +110,7 @@ impl Picture {
         previous: &Scene,
         proof: &str,
         moving: bool,
-    ) -> Result<(Self, bool, String), String> {
+    ) -> Result<(Self, bool, String), share::scene::RenderError> {
         Self::compose(
             state,
             scene,
@@ -128,7 +128,7 @@ impl Picture {
         scene: &Scene,
         previous: Option<(&Scene, &str)>,
         mode: RenderMode,
-    ) -> Result<(Self, bool, String), String> {
+    ) -> Result<(Self, bool, String), share::scene::RenderError> {
         let mut output = render(state, scene, mode)?;
         let motion_frame = mode == RenderMode::Motion;
         let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
@@ -460,6 +460,13 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
                     .ok_or("This cue is no longer available.")?;
                 json!({"effect":share::scene::visual::project_visual(&state, &scene, cue)?})
             }
+        } else if action == "checkScene" {
+            if input["campaignId"] != campaign.id {
+                return Err(ENDED.into());
+            }
+            let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
+            let _permit = state.scene_renders.try_acquire().map_err(|_| BUSY)?;
+            share::scene::check_scene(&state, &scene)?
         } else if matches!(action.as_str(), "layer" | "checkLayer" | "cameraRevision") {
             let item = serde_json::from_value(input["item"].take()).map_err(|e| e.to_string())?;
             let _permit = state.scene_renders.try_acquire().map_err(|_| BUSY)?;

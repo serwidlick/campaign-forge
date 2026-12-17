@@ -70,6 +70,8 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(default, rename = "sceneChecks")]
+    scene_checks: bool,
     #[serde(rename = "presentationId")]
     presentation_id: Option<String>,
     #[serde(flatten)]
@@ -113,6 +115,9 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    scene_checks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit_rejected: Option<share::scene::ItemIssue>,
     now_ms: u64,
     group_revision: u64,
     epoch: String,
@@ -800,7 +805,40 @@ impl ScreenHub {
             (None, None, Some(scene)) => {
                 let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
                 {
-                    let result = Picture::prepare_live(state, scene, &old.scene, &proof, moving)?;
+                    let result =
+                        match Picture::prepare_live(state, scene, &old.scene, &proof, moving) {
+                            Ok(frame) => frame,
+                            Err(share::scene::RenderError::Rejected(issue)) if cmd.scene_checks => {
+                                // No slot has changed yet. Only let the GM continue
+                                // editing a still-approved, still-confirmed picture.
+                                if !old.valid(state, &proof) {
+                                    return Err(STALE.into());
+                                }
+                                self.check_campaign(state)?;
+                                let _seat = check_seat()?;
+                                return self.change(|displays, now| {
+                                    if version != state.version()
+                                        || now.duration_since(received) >= SHOW_LIMIT
+                                    {
+                                        return Err(STALE.into());
+                                    }
+                                    let slots = recipients(displays)?;
+                                    if slots.iter().any(|&i| {
+                                        displays.slots[i]
+                                            .item
+                                            .as_ref()
+                                            .is_none_or(|item| item.fingerprint != proof)
+                                    }) {
+                                        return Err(STALE.into());
+                                    }
+                                    let mut status = displays.status(&self.epoch, target);
+                                    status.live_proof.clone_from(&cmd.proof);
+                                    status.edit_rejected = Some(issue);
+                                    Ok(status)
+                                });
+                            }
+                            Err(err) => return Err(err.into()),
+                        };
                     if result.1 {
                         return Err("A handout would show its whole body. Preview the scene before showing it.".into());
                     }
@@ -981,9 +1019,13 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     if !update {
         return Ok(status);
     }
-    let confirmed = hub
-        .confirm_update(status, owner.as_ref(), timer.as_ref())
-        .await?;
+    let confirmed = if status.edit_rejected.is_some() {
+        // A rejected draft never issued a frame or changed the timer.
+        status
+    } else {
+        hub.confirm_update(status, owner.as_ref(), timer.as_ref())
+            .await?
+    };
     // A remote GM may have been revoked while awaiting the TV receipts.
     // Recheck before returning any new private status or continuation proof.
     if let Some(owner) = owner {

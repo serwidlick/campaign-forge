@@ -36,6 +36,8 @@ pub(crate) mod timings {
 }
 mod battle;
 mod board;
+mod checks;
+pub(crate) use checks::{ItemIssue, RenderError, check_scene};
 mod geometry;
 mod initiative;
 pub(crate) use initiative::TurnOrder;
@@ -404,13 +406,6 @@ fn check_visible(scene: &Scene) -> Result<(), String> {
     if scene.items.iter().all(|item| item.hidden) && !scene.has_media() {
         return Err("Add a visible item before presenting this scene.".into());
     }
-    if scene.items.iter().any(|item| {
-        !item.hidden
-            && item.kind == "text"
-            && item.text.as_deref().unwrap_or_default().trim().is_empty()
-    }) {
-        return Err("Use plain text without file paths or links in the scene.".into());
-    }
     Ok(())
 }
 
@@ -442,7 +437,7 @@ pub(crate) fn thumbnail(
 /// Removing the final item while live must replace the previous picture with
 /// the empty matte. A new presentation still requires at least one item.
 pub(crate) fn render_live(state: &AppState, scene: &Scene) -> Result<Rendered, String> {
-    render_at(state, scene, false, TurnOrder::RequireNames)
+    render_at(state, scene, false, TurnOrder::RequireNames).map_err(Into::into)
 }
 
 /// Motion frames are still flattened, independently authorised public renders.
@@ -452,7 +447,7 @@ pub(crate) fn render_at(
     scene: &Scene,
     moving: bool,
     order: TurnOrder,
-) -> Result<Rendered, String> {
+) -> Result<Rendered, RenderError> {
     scenes::validate(scene)?;
     #[cfg(test)]
     let begin = std::time::Instant::now();
@@ -513,8 +508,8 @@ pub(crate) fn render_at(
 /// decode, pixel pass or PNG encode on every TV poll.
 pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, String> {
     scenes::validate(scene)?;
-    resolve_sources(state, scene, None, None, TurnOrder::OnScreen)
-        .and_then(|resolved| scene_proof(resolved.hash, scene))
+    let resolved = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?;
+    scene_proof(resolved.hash, scene)
 }
 
 fn resolve(
@@ -587,9 +582,9 @@ pub(crate) fn prior_to_source_edit(
     saved: &str,
     proof: &str,
 ) -> bool {
-    resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen)
-        .and_then(|resolved| scene_proof(resolved.hash, scene))
-        .is_ok_and(|current| current == proof)
+    resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen).is_ok_and(
+        |resolved| scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof),
+    )
 }
 
 struct Resolved {
@@ -599,16 +594,14 @@ struct Resolved {
     active_turn: Option<usize>,
 }
 
-fn resolve_sources(
+fn scene_sources(
     state: &AppState,
     scene: &Scene,
-    mut canvas: Option<&mut tiny_skia::Pixmap>,
     previous: Option<(&Element, &str)>,
-    order: TurnOrder,
-) -> Result<Resolved, String> {
+) -> Result<Sources, String> {
     let visible = || scene.items.iter().filter(|item| !item.hidden);
-    let sources = if visible().all(|item| item.kind == "text") {
-        Sources::literal(state)?
+    if visible().all(|item| item.kind == "text") {
+        Sources::literal(state)
     } else {
         // A battle layer also needs the map its encounter is played on.
         let maps: Vec<String> = visible()
@@ -625,8 +618,18 @@ fn resolve_sources(
             .filter_map(|item| item.source_id.as_deref())
             .chain(maps.iter().map(String::as_str))
             .collect();
-        Sources::read_for_source_edit(state, None, &selected, previous)?
-    };
+        Sources::read_for_source_edit(state, None, &selected, previous)
+    }
+}
+
+fn resolve_sources(
+    state: &AppState,
+    scene: &Scene,
+    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    previous: Option<(&Element, &str)>,
+    order: TurnOrder,
+) -> Result<Resolved, RenderError> {
+    let sources = scene_sources(state, scene, previous)?;
     let mut hash = Sha256::new();
     let mut geometry = Geometry::default();
     let mut active_turn = None;
@@ -642,29 +645,40 @@ fn resolve_sources(
         .enumerate()
         .filter(|(_, item)| !item.hidden)
     {
-        let mut tile = canvas.as_ref().map(|c| raster::tile(c, item)).transpose()?;
+        let mut tile = canvas
+            .as_ref()
+            .map(|c| raster::tile(c, item))
+            .transpose()
+            .map_err(|message| RenderError::reject(item, "layout", message))?;
         let mut projection = None;
         let mut text_layout = None;
         let mut draw_text = |t: &mut raster::Tile, message: &str| {
-            text_layout = Some(text::draw(
-                &mut t.image,
-                message,
-                item.style.as_ref(),
-                item.kind == "handout",
-            )?);
-            Ok(())
+            text_layout = Some(
+                text::draw(
+                    &mut t.image,
+                    message,
+                    item.style.as_ref(),
+                    item.kind == "handout",
+                )
+                .map_err(|message| {
+                    let code = if item.kind == "text" {
+                        "text"
+                    } else {
+                        "layout"
+                    };
+                    RenderError::reject(item, code, format!("Item {}. {message}", index + 1))
+                })?,
+            );
+            Ok::<_, RenderError>(())
         };
         let id = item.source_id.as_deref().unwrap_or_default();
         let layer = match item.kind.as_str() {
             "text" => {
-                let message = item.text.as_deref().unwrap_or_default();
-                if message.trim().is_empty() {
-                    Ok(())
-                } else if !handout::plain(message) {
-                    return Err("Use plain text without file paths or links in the scene.".into());
-                } else {
-                    tile.as_mut().map_or(Ok(()), |t| draw_text(t, message))
+                let message = checks::caption(item).map_err(RenderError::Rejected)?;
+                if let Some(t) = tile.as_mut() {
+                    draw_text(t, message)?;
                 }
+                Ok(())
             }
             "initiative" => {
                 let roster = sources.initiative(id, &mut hash, order)?;
@@ -675,7 +689,9 @@ fn resolve_sources(
                 })
             }
             "battle" => {
-                let (map, board) = sources.battle(id, &mut hash)?;
+                let (map, board) = sources.battle(item, &mut hash).map_err(String::from)?;
+                battle::check_size(board.cell_px(scene.canvas, item))
+                    .map_err(|message| RenderError::reject(item, "grid", message))?;
                 sources
                     .artwork(
                         state,
@@ -688,6 +704,7 @@ fn resolve_sources(
                     .and_then(|picture| {
                         if let Some(t) = tile.as_mut() {
                             let source = picture.decode(&sources, state)?;
+                            board.check_image(&source)?;
                             let transform = t.picture(item, &source, Annotations::default())?;
                             battle::draw(&mut t.image, &board, transform);
                         } else {
@@ -712,9 +729,10 @@ fn resolve_sources(
                         page.whole_body,
                     ),
                 )?;
-                tile.as_mut().map_or(Ok(()), |t| {
-                    draw_text(t, &format!("{}\n\n{}", page.title, page.text))
-                })
+                if let Some(t) = tile.as_mut() {
+                    draw_text(t, &format!("{}\n\n{}", page.title, page.text))?;
+                }
+                Ok(())
             }
             "image" | "portrait" | "map" => sources
                 .picture(state, item, &mut hash, &mut reads)
@@ -768,8 +786,10 @@ fn resolve_sources(
         geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
     }
     // A cue has no unambiguous target on a scene with multiple boards.
-    if visible()
-        .filter(|i| i.kind == "initiative")
+    if scene
+        .items
+        .iter()
+        .filter(|i| !i.hidden && i.kind == "initiative")
         .nth(1)
         .is_some()
     {
@@ -1049,7 +1069,7 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &selected)?;
     let output = match item.kind.as_str() {
         "battle" => {
-            let (map, board) = sources.battle(id, &mut Sha256::new())?;
+            let (map, board) = sources.battle(item, &mut Sha256::new())?;
             let picture = sources.artwork(
                 state,
                 "map",
@@ -1059,6 +1079,7 @@ pub(crate) fn inspect_layer(
                 &mut FrameReads::default(),
             )?;
             let source = picture.decode(&sources, state)?;
+            board.check_image(&source)?;
             if check_only {
                 json!({"wholeBody":false})
             } else {
@@ -1067,7 +1088,7 @@ pub(crate) fn inspect_layer(
                 let mut image = source.as_ref().clone();
                 battle::draw(&mut image, &board, [0.0, 0.0, 1.0]);
                 json!({
-                    "width":image.width(), "height":image.height(), "mime":"image/png",
+                    "width":image.width(), "height":image.height(), "mime":"image/png", "cellSize":board.size,
                     "data":BASE64_STANDARD.encode(raster::encode(image)?),
                 })
             }

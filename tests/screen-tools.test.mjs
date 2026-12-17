@@ -290,30 +290,86 @@ for (const target of [1, 0, undefined]) {
   });
 }
 
-test("a timer stopped while a group map is painting releases the returned grant on the original TV", async (t) => {
-  const redraw = Promise.withResolvers();
-  const { controller, commands, status, screens, scene, tick } = host(
-    t,
-    (cmd) => (cmd.action === "updateLive" ? redraw.promise : undefined),
-  );
-  controller.setTool({ kind: "timer", until: performance.now() + 3000 }, 1);
-  await settle();
-  await controller.startLive(status(), async () => () => true, undefined, {
-    target: 0,
+for (const mixed of [false, true]) {
+  test(`two fast battle pans preserve the same timer deadline ${mixed ? "alongside map and turn order" : "on their own"}`, async (t) => {
+    const { controller, commands, status, screens, tick, scene } = host(
+      t,
+      (cmd) => {
+        if (cmd.action !== "updateLive") return;
+        for (const screen of screens)
+          if (!cmd.target || screen.target === cmd.target) screen.revision++;
+        const next = status(cmd.target);
+        return {
+          ...next,
+          liveProof: "layout-" + next.revision,
+          toolProof: "rotated-" + next.revision,
+        };
+      },
+    );
+    const board = {
+      ...scene.items[0],
+      id: "board",
+      kind: "battle",
+      sourceId: "fight",
+    };
+    const rest = mixed
+      ? [scene.items[0], { ...board, kind: "initiative", id: "order" }]
+      : [];
+    scene.items = [board, ...rest];
+    await controller.startLive(status(), async () => () => true);
+    const timer = { kind: "timer", until: performance.now() + 3000 };
+    controller.setTool(timer);
+    await settle();
+    for (const x of [0.4, 0.3]) {
+      await tick(40);
+      const previous = commands.at(-1).proof;
+      await controller.updateLive(
+        scene,
+        {
+          ...scene,
+          items: [{ ...board, view: { center: [x, 0.5], zoom: 2 } }, ...rest],
+        },
+        true,
+      );
+      const sent = commands.findLast((cmd) => cmd.action === "updateLive");
+      assert.deepEqual(sent.timer, { target: 2, proof: previous });
+      assert.equal(controller.state.getState().activeTool.tool, timer);
+    }
+    assert.equal(
+      commands.filter((cmd) => cmd.action === "beginTool").length,
+      1,
+    );
+    await tick(2920);
+    assert.equal(controller.state.getState().activeTool, undefined);
   });
-  const moving = pan(controller, scene, 0.45);
-  controller.stopTool();
-  for (const screen of screens) screen.revision++;
-  redraw.resolve({ ...status(0), liveProof: "layout-5", toolProof: "late" });
-  await moving;
-  await tick(600);
-  assert.equal(controller.state.getState().activeTool, undefined);
-  const late = commands.filter((cmd) => cmd.proof === "late");
-  assert.equal(late.length, 1);
-  assert.equal(late[0].sample.op, "release");
-  assert.equal(late[0].target, 1);
-  assert.equal(late[0].revision, status(1).revision);
-});
+}
+
+for (const stop of ["stopTool", "stopLive"]) {
+  test(`${stop} during a group pan releases the returned timer grant on the original TV`, async (t) => {
+    const redraw = Promise.withResolvers();
+    const { controller, commands, status, screens, scene, tick } = host(
+      t,
+      (cmd) => (cmd.action === "updateLive" ? redraw.promise : undefined),
+    );
+    controller.setTool({ kind: "timer", until: performance.now() + 3000 }, 1);
+    await settle();
+    await controller.startLive(status(), async () => () => true, undefined, {
+      target: 0,
+    });
+    const moving = pan(controller, scene, 0.45);
+    controller[stop]();
+    for (const screen of screens) screen.revision++;
+    redraw.resolve({ ...status(0), liveProof: "layout-5", toolProof: "late" });
+    await moving;
+    await tick(600);
+    assert.equal(controller.state.getState().activeTool, undefined);
+    const late = commands.filter((cmd) => cmd.proof === "late");
+    assert.equal(late.length, 1);
+    assert.equal(late[0].sample.op, "release");
+    assert.equal(late[0].target, 1);
+    assert.equal(late[0].revision, status(1).revision);
+  });
+}
 
 for (const [map, target] of [
   [1, 1],

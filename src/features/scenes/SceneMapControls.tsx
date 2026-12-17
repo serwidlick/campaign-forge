@@ -10,19 +10,29 @@ export function SceneMapControls({
   item,
   update,
   navigation,
+  zoomTo = (zoom) => update(zoomMap(item, zoom)),
   live = false,
 }: {
   item: SceneItem;
   update: Update;
   navigation: MapNavigation;
+  zoomTo?: (zoom: number) => void;
   live?: boolean;
 }) {
   const zoom = item.view?.zoom ?? 1;
-  const { selected, parent } = navigation;
+  const selected = item.kind === "map" && navigation.selected;
+  const parent = item.kind === "map" && navigation.parent;
+  const picture = item.kind === "image" || item.kind === "portrait";
   return (
     <div
       role="group"
-      aria-label="Map view"
+      aria-label={
+        picture
+          ? "Picture view"
+          : item.kind === "battle"
+            ? "Battle map view"
+            : "Map view"
+      }
       className="flex w-full min-w-0 items-center gap-1"
     >
       {parent && (
@@ -68,7 +78,9 @@ export function SceneMapControls({
           >
             {live
               ? "Drag to move the map for players"
-              : "Drag to pan · Scroll to zoom"}
+              : picture
+                ? "Drag to focus · Scroll to zoom"
+                : "Drag to pan · Scroll to zoom"}
           </span>
         )
       )}
@@ -77,7 +89,7 @@ export function SceneMapControls({
         className={icon + " ml-auto"}
         aria-label="Zoom out"
         disabled={zoom <= 1}
-        onClick={() => update(zoomMap(item, zoom / 1.25))}
+        onClick={() => zoomTo(zoom / 1.25)}
       >
         <Minus size={14} />
       </button>
@@ -89,7 +101,7 @@ export function SceneMapControls({
         className={icon}
         aria-label="Zoom in"
         disabled={zoom >= 8}
-        onClick={() => update(zoomMap(item, zoom * 1.25))}
+        onClick={() => zoomTo(zoom * 1.25)}
       >
         <Plus size={14} />
       </button>

@@ -189,6 +189,24 @@ fn bounds([w, h]: [u32; 2], item: &SceneItem) -> [u32; 4] {
     [x, y, right - x, bottom - y]
 }
 
+/// The approved composition uses these edges, independently of preview,
+/// thumbnail or motion sampling resolution.
+pub(super) fn frame_size(canvas: [u32; 2], item: &SceneItem) -> [u32; 2] {
+    let [_, _, width, height] = bounds(canvas_size(canvas, 1.), item);
+    [width, height]
+}
+
+pub(super) fn fit_scale(item: &SceneItem, [width, height]: [f64; 2], [w, h]: [u32; 2]) -> f64 {
+    let x = f64::from(w) / width;
+    let y = f64::from(h) / height;
+    let zoom = item.view.as_ref().map_or(1.0, |v| v.zoom);
+    zoom * if item.fit == "cover" {
+        x.max(y)
+    } else {
+        x.min(y)
+    }
+}
+
 pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
     let [x, y, w, h] = bounds([canvas.width(), canvas.height()], item);
     let image = if item.transparent {
@@ -269,17 +287,9 @@ struct Viewport {
 impl Viewport {
     fn new(item: &SceneItem, source: &Pixmap, [w, h]: [u32; 2]) -> Self {
         let (width, height) = (source.width() as f64, source.height() as f64);
+        let scale = fit_scale(item, [width, height], [w, h]);
         let (w, h) = (w as f64, h as f64);
-        let ([cx, cy], zoom) = item
-            .view
-            .as_ref()
-            .map_or(([0.5, 0.5], 1.0), |v| (v.center, v.zoom));
-        let scale = zoom
-            * if item.fit == "cover" {
-                (w / width).max(h / height)
-            } else {
-                (w / width).min(h / height)
-            };
+        let [cx, cy] = item.view.as_ref().map_or([0.5, 0.5], |v| v.center);
         // Match the scene editor when a crop is resized or the canvas
         // rotates. Maps intentionally allow free panning past their edges.
         let focus = |point: f64, fraction: f64| {

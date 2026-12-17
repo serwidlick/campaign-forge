@@ -16,4 +16,5 @@ export const SceneScreens = createContext<{
   hosting: boolean;
   offline?: boolean;
   connect: () => void;
+  openSource?: (id: string) => void;
 } | null>(null);

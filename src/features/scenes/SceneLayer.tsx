@@ -60,6 +60,7 @@ function PictureLayer({
         alt=""
         draggable={false}
         className="absolute left-0 top-0 max-w-none has-[+[data-original]]:invisible"
+        data-scene-aspect={picture.width / picture.height}
         src={picture.src}
         onError={() => setFailed(picture.src)}
         style={style}
