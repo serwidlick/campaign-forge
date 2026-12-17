@@ -40,9 +40,15 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             ),
         )
         .replace(
-            "import { drawAtmosphere, validRecipe } from \"./screen-recipes.js\";",
+            "import { drawAtmosphere, validRecipe, warmCanvas } from \"./screen-recipes.js\";",
             include_str!("../../../../web/screen-recipes.js"),
         )
+        .replace(
+            "import { leafColor, particleField } from \"./screen-particles.js\";",
+            include_str!("../../../../web/screen-particles.js"),
+        )
+        // Recipe mist and standalone weather use one copy of the same painter.
+        .replace("import { mistTexture } from \"./screen-weather.js\";", "")
         .replace(
             "import { warmWeather, weatherDrawings } from \"./screen-weather.js\";",
             include_str!("../../../../web/screen-weather.js"),

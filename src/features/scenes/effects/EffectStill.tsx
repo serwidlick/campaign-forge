@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { leafColor } from "../../../../src-tauri/web/screen-particles.js";
 import type { Swatch } from "./catalogue";
 import type { VisualKind } from "../visual-presets";
 
@@ -227,12 +228,43 @@ export function EffectStill({
           key={index}
           swatch={swatch}
           index={index}
-          count={Math.ceil(38 / layers.length)}
+          count={Math.ceil(samplePoints.length / layers.length)}
         />
       ))}
     </svg>
   );
 }
+
+// Interleave near and far marks so a multi-part sample can use a subset.
+// Keep the largest details inside the narrow crop of the cue shelf.
+const samplePoints = [
+  [53, 48, 0.85],
+  [153, 91, 1],
+  [96, 16, 0.5],
+  [202, 58, 0.65],
+  [77, 97, 0.7],
+  [26, 76, 0.42],
+  [186, 17, 0.45],
+  [139, 32, 0.74],
+  [66, 76, 1],
+  [121, 108, 0.56],
+  [10, 22, 0.6],
+  [182, 72, 0.55],
+  [213, 103, 0.83],
+  [99, 54, 0.48],
+  [46, 15, 0.6],
+  [191, 106, 0.91],
+  [86, 87, 0.4],
+  [229, 34, 0.55],
+  [37, 107, 0.76],
+  [132, 63, 0.54],
+] as const;
+
+const leafShapes = [
+  "M0 8Q-8 3-1-9Q9 2 0 8Z",
+  "M0-10 2-5 4-6 3-1 8-3 7 0 10 1 5 5 6 7 1 6 0 10-1 6-6 7-5 5-10 1-7 0-8-3-3-1-4-6-2-5Z",
+  "M0-9Q4-9 2-5Q8-7 4-1Q10-1 4 3Q7 5 0 9Q-7 5-4 3Q-10-1-4-1Q-8-7-2-5Q-4-9 0-9Z",
+];
 
 function SampleLayer({
   swatch: [symbol, color],
@@ -247,13 +279,24 @@ function SampleLayer({
   if (symbol === "mist")
     return (
       <g data-sample={symbol} fill={"url(#" + id + ")"}>
-        <linearGradient id={id} x2="0" y2="1">
+        <linearGradient id={id + "haze"} x2="0" y2="1">
           <stop stopColor={color} stopOpacity="0" />
-          <stop offset=".7" stopColor={color} stopOpacity=".75" />
-          <stop offset="1" stopColor={color} stopOpacity=".2" />
+          <stop offset=".8" stopColor={color} stopOpacity=".82" />
+          <stop offset="1" stopColor={color} stopOpacity=".65" />
         </linearGradient>
-        <path d="M0 43 Q87 24 240 50V126H0Z" />
-        <path d="M0 75 Q130 32 240 60V126H0Z" />
+        <radialGradient id={id}>
+          <stop stopColor={color} stopOpacity=".93" />
+          <stop offset="1" stopColor={color} stopOpacity="0" />
+        </radialGradient>
+        <path d="M0 42H240V126H0Z" fill={"url(#" + id + "haze)"} />
+        <ellipse cx="32" cy="75" rx="93" ry="34" />
+        <ellipse cx="96" cy="99" rx="77" ry="19" />
+        <ellipse cx="210" cy="79" rx="86" ry="42" />
+        <path
+          d="M0 70Q29 79 56 65T105 73Q89 62 62 72T0 70M118 93Q140 104 184 82T240 79Q215 75 188 88T118 93"
+          fill={color}
+          opacity=".28"
+        />
       </g>
     );
   if (symbol === "vignette")
@@ -274,26 +317,86 @@ function SampleLayer({
         <path d="m98 75 14-21 10 13 8-6 11 14Z" fill={color} />
       </g>
     );
+  const points = samplePoints.slice(index * count, (index + 1) * count);
+  if (symbol === "leaf") {
+    const palette = [0, 1, 2, 3].map((i) => leafColor(color, i));
+    return (
+      <g data-sample={symbol} fill={color}>
+        <defs>
+          {leafShapes.map((shape, i) => (
+            <g key={i} id={id + i}>
+              <path d={shape} />
+              <path
+                d="M0-5Q-1 0 0 10"
+                stroke="#481a15"
+                opacity=".54"
+                fill="none"
+              />
+            </g>
+          ))}
+        </defs>
+        {points.map(([x, y, size], i) => (
+          <use
+            key={i}
+            href={"#" + id + ((i + 1) % leafShapes.length)}
+            fill={palette[i % palette.length]}
+            transform={`translate(${x} ${y}) rotate(${i * 137 + 33}) scale(${size})`}
+          />
+        ))}
+      </g>
+    );
+  }
+  const spark = symbol === "glow";
   return (
     <g data-sample={symbol} fill={color}>
-      {Array.from({ length: count }, (_, i) => {
-        const x = ((i * 91 + i * i * 43 + index * 53) % 235) + 3,
-          y = ((i * 47 + i * i * 17 + index * 29) % 123) + 2;
-        return symbol === "leaf" ? (
+      <defs>
+        <radialGradient id={id}>
+          <stop stopColor={spark ? "#fff4c7" : color} />
+          <stop offset=".24" stopColor={color} stopOpacity=".95" />
+          <stop offset="1" stopColor={color} stopOpacity="0" />
+        </radialGradient>
+        {spark && (
+          <g id={id + "spark"}>
+            <circle r="11" fill={"url(#" + id + ")"} />
+            <path d="M-1 -2Q3 -5 2 1L-2 15Z" />
+            <path d="M0 -2L1 1L-1 6Z" fill="#fff6d5" />
+          </g>
+        )}
+      </defs>
+      <path
+        d="M6 97l1 1M23 39l1 1M31 63l1 1M39 36l1 1M56 22l1 1M53 91l1 1M63 38l1 1M71 57l1 1M88 29l1 1M95 111l1 1M108 49l1 1M115 87l1 1M141 54l1 1M149 12l1 1M156 69l1 1M171 102l1 1M181 42l1 1M199 81l1 1M215 42l1 1M225 61l1 1M232 94l1 1"
+        stroke={spark ? "#cbc2ba" : color}
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        opacity=".64"
+      />
+      {points.map(([x, y, size], i) =>
+        spark ? (
+          <use
+            key={i}
+            href={"#" + id + "spark"}
+            transform={`translate(${x} ${y}) rotate(${(i % 5) * 16 - 26}) scale(${size})`}
+          />
+        ) : size > 0.8 && i % 2 === 0 ? (
           <path
             key={i}
-            d="M0 -7Q8 0 0 7Q-6 0 0 -7"
-            transform={"translate(" + x + " " + y + ") rotate(" + i * 37 + ")"}
+            transform={`translate(${x} ${y}) rotate(${i * 41}) scale(${size})`}
+            d="M0-8V8M-7-4L7 4M-7 4L7-4M-2-6L0-4 2-6M-2 6L0 4 2 6M-4-5L-3.5-2-6-1M4 5L3.5 2 6 1M-4 5L-3.5 2-6 1M4-5L3.5-2 6-1"
+            fill="none"
+            stroke={color}
+            strokeWidth="1.6"
+            strokeLinecap="round"
           />
         ) : (
-          <g key={i} opacity={0.45 + (i % 6) / 11}>
-            {symbol === "glow" && (
-              <circle cx={x} cy={y} r={5 + (i % 3)} opacity=".18" />
-            )}
-            <circle cx={x} cy={y} r={1 + (i % 4) * 0.72} />
-          </g>
-        );
-      })}
+          <circle
+            key={i}
+            cx={x}
+            cy={y}
+            r={size * 7}
+            fill={"url(#" + id + ")"}
+          />
+        ),
+      )}
     </g>
   );
 }

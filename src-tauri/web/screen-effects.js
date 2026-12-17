@@ -1,6 +1,6 @@
 import visualCatalogue from "../visual-presets.json" with { type: "json" };
 import { warmWeather, weatherDrawings } from "./screen-weather.js";
-import { drawAtmosphere, validRecipe } from "./screen-recipes.js";
+import { drawAtmosphere, validRecipe, warmCanvas } from "./screen-recipes.js";
 
 const { settings: visualSettings, families: visualFamilies } = visualCatalogue;
 
@@ -150,12 +150,19 @@ function prepareVisualEffect(cue) {
 }
 
 const effectKinds = Object.freeze(Object.keys(visualEffects));
+// Trial surfaces can remount many times in a single GM document.
+const preparedDisplays = new WeakSet();
 export const screenEffects = Object.freeze({
   kinds: effectKinds,
   weatherKinds: Object.freeze([...Object.keys(weatherDrawings), "atmosphere"]),
   durationMs: visualSettings.durationMs,
   prepare: prepareVisualEffect,
-  warm: warmWeather,
+  warm(doc) {
+    if (preparedDisplays.has(doc)) return;
+    preparedDisplays.add(doc);
+    warmWeather(doc);
+    doc.defaultView?.requestIdleCallback?.(() => warmCanvas(doc));
+  },
 });
 
 function visualTitle(element, { text, color, placement }) {

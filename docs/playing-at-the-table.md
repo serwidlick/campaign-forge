@@ -257,6 +257,8 @@ Choose a colour and a duration of 1–30 seconds. After adding the cue, **Try he
 
 #### Make and reuse an effect
 
+Use **Snowfall** for gusts of fine powder and soft flakes close to the viewer. **Embers** mixes drifting ash with flickering sparks that leave glowing trails. **Autumn leaves** tumbles three leaf shapes through gusts of wind. Pick a colour to change the whole leaf palette. For all three, lower **Strength** for a sparser, more transparent effect. You can adjust it during **Try here** without restarting the cue.
+
 1. Choose **Create effect**. Under **Start with**, choose **Blank particles**, **Mist**, **Vignette**, **Artwork** or a template such as **Snowfall**, **Embers** or **Autumn leaves**.
 2. Adjust the appearance. For drifting lantern ash, try glowing particles rising slowly, an amber colour and a little sideways drift. To add mist to the scene, put a separate Mist cue in the same **Together** group.
 3. For **Artwork**, import a still PNG with transparency in **Media** and approve it for screens. Choose it in the effect settings. The gallery uses a placeholder for artwork. Choose **Try here** to check the approved image. A changed approval needs a fresh preview and Show.

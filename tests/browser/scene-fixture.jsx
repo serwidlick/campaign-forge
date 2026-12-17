@@ -3,6 +3,7 @@ import { installDisplay } from "./watch-fixture.mjs";
 import { swatchesFor } from "@/features/scenes/effects/catalogue";
 import { isWeather } from "@/features/scenes/visual-presets";
 import { startScreen } from "../../src-tauri/web/screen.js";
+import { renderVisualCue } from "../../src-tauri/web/screen-cues.js";
 import receiverDocument from "../../src-tauri/web/screen.html?raw";
 import "@/index.css";
 import { createRoot } from "react-dom/client";
@@ -1368,6 +1369,7 @@ installDisplay(
   () => landscape().data,
 );
 if (params.has("watch")) {
+  window.renderVisualCue = renderVisualCue;
   // The same receiver entry point and bundled markup used by the installed TV.
   window.testReceiver = async (output, png, weather) => {
     const node = document.createElement("iframe");
