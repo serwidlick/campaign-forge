@@ -543,6 +543,13 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     assert.ok(await play.isDisabled(), "The linked speaker is on Screen 1");
     await controls.getByLabel("Include linked sounds").uncheck();
     await controls.getByLabel("Keep weather on with Play all").check();
+    await button("Collapse Storm arrives", controls).click();
+    await button(/Visuals · 4/, controls).click();
+    await button(/Visuals · 4/, controls).click();
+    await button("Expand Storm arrives", controls).click();
+    assert.ok(
+      await controls.getByLabel("Keep weather on with Play all").isChecked(),
+    );
     await play.click();
     await button("Turn off Rainfall on Screen 2", controls).waitFor();
     await button("Turn off Sea fog on Screen 2", controls).waitFor();

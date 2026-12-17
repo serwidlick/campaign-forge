@@ -628,46 +628,45 @@ function VisualPanel({
         )}
       </div>
       {expanded && separate}
-      {expanded && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {cues.some((c) => c.trackId) && (
-            <label className="flex min-h-8 items-center gap-2 text-xs text-ink-200">
-              <input
-                type="checkbox"
-                className="accent-ember-400"
-                checked={withSound}
-                disabled={disabled || visual.busy || weather.busy}
-                onChange={(e) => {
-                  setWithSound(e.target.checked);
-                  visual.dismiss();
-                  weather.dismiss();
-                  group.dismiss();
-                }}
-              />
-              Include linked sounds
-            </label>
+      {/* Folding the panel must preserve group expansion and Play all settings. */}
+      <div className={expanded ? "flex min-w-0 flex-col gap-1.5" : "hidden"}>
+        {cues.some((c) => c.trackId) && (
+          <label className="flex min-h-8 items-center gap-2 text-xs text-ink-200">
+            <input
+              type="checkbox"
+              className="accent-ember-400"
+              checked={withSound}
+              disabled={disabled || visual.busy || weather.busy}
+              onChange={(e) => {
+                setWithSound(e.target.checked);
+                visual.dismiss();
+                weather.dismiss();
+                group.dismiss();
+              }}
+            />
+            Include linked sounds
+          </label>
+        )}
+        <VisualCueGroups
+          groups={groups}
+          cues={cues}
+          selected={selected}
+          delivery={group}
+          blocked={disabled}
+          withSound={withSound}
+          renderCue={(cue) => (
+            <CueRow
+              key={cue.id}
+              cue={cue}
+              rows={rows.filter((row) => row.cue.id === cue.id)}
+              selected={selected}
+              delivery={delivery}
+              blocked={disabled}
+              withSound={withSound}
+            />
           )}
-          <VisualCueGroups
-            groups={groups}
-            cues={cues}
-            selected={selected}
-            delivery={group}
-            blocked={disabled}
-            withSound={withSound}
-            renderCue={(cue) => (
-              <CueRow
-                key={cue.id}
-                cue={cue}
-                rows={rows.filter((row) => row.cue.id === cue.id)}
-                selected={selected}
-                delivery={delivery}
-                blocked={disabled}
-                withSound={withSound}
-              />
-            )}
-          />
-        </div>
-      )}
+        />
+      </div>
       <div role="status" className="sr-only">
         {pending && <p>{pending}</p>}
         {!visual.checking &&

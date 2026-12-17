@@ -15,7 +15,7 @@ const [
     visualSound,
     sampleHostClock,
   },
-  { visualRequest, visualProgress },
+  { addVisualRequest, visualRequest, visualProgress, visualWarning },
 ] = await loadModule([
   "/src/features/table/screen-controller.ts",
   "/src/features/table/now-playing-screens.ts",
@@ -375,6 +375,83 @@ test("group delivery tracks both receipts and every layer when another weather r
   const expired = visualProgress(last, [screen]).next;
   assert.deepEqual(expired.waiting, []);
   assert.deepEqual(expired.missing, []);
+});
+
+test("a second Play all cannot erase a first group's pending paint or timeout", () => {
+  const screen = groupedSeat(1);
+  screen.visualCues = screen.visualCues.map((cue) => ({
+    ...cue,
+    groupId: cue.id === "bell" ? "arrival" : "storm",
+  }));
+  const storm = visualRequest("first", [screen], "group", { groupId: "storm" });
+  const pending = {
+    ...screen,
+    weatherSeq: 30,
+    weatherResult: { requestId: "first", state: "pending" },
+  };
+  const { next, awaitingSequence } = visualProgress(storm, [pending]);
+  assert.equal(awaitingSequence, false);
+  const arrival = visualRequest("second", [pending], "group", {
+    groupId: "arrival",
+  });
+  const requests = addVisualRequest([next], arrival);
+  const painted = {
+    ...pending,
+    visualSeq: 4,
+    visualResult: { requestId: "second", state: "painted" },
+  };
+  const [stillWaiting, done] = requests.map(
+    (r) => visualProgress(r, [painted]).next,
+  );
+  assert.equal(done.waiting.length, 0);
+  assert.equal(stillWaiting.id, "first");
+  assert.equal(stillWaiting.waiting.length, 1);
+  assert.equal(visualWarning(stillWaiting, "group"), "");
+  assert.equal(
+    visualWarning(stillWaiting, "group", true),
+    "Group playback unconfirmed on Screen 1.",
+  );
+  const missed = visualProgress(stillWaiting, [
+    { ...painted, weatherResult: { requestId: "first", state: "missed" } },
+  ]).next;
+  assert.equal(
+    visualWarning(missed, "group"),
+    "Group playback unconfirmed on Screen 1.",
+  );
+});
+
+test("a group stop cancels outstanding paint only on the selected screen", () => {
+  const screens = [groupedSeat(1), groupedSeat(2)];
+  const start = visualRequest("first", screens, "group", {
+    groupId: "arrival",
+  });
+  const active = screens.map((s) => ({
+    ...s,
+    visualSeq: 4,
+    weatherSeq: 30,
+    visualResult: { requestId: "first", state: "pending" },
+    weatherResult: { requestId: "first", state: "pending" },
+    visualCue: { id: "bell", requestId: "first", groupId: "arrival" },
+  }));
+  const stop = visualRequest("stop", [active[0]], "group", {
+    stopGroupId: "arrival",
+  });
+  const [remaining, stopping] = addVisualRequest(
+    [visualProgress(start, active).next],
+    stop,
+  );
+  assert.deepEqual(
+    remaining.waiting.map((r) => r.before.target),
+    [2, 2],
+  );
+  assert.equal(
+    visualWarning(remaining, "group", true),
+    "Group playback unconfirmed on Screen 2.",
+  );
+  assert.equal(
+    visualWarning(stopping, "group", true),
+    "Group stop unconfirmed on Screen 1.",
+  );
 });
 
 test("layered weather can stop one cue or the whole stack without touching the foreground", async () => {

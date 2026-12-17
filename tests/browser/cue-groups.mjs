@@ -33,6 +33,12 @@ export async function checkCueGroups({ open, page, button }) {
   await button("New group").click();
   await name.last().fill("Storm");
   await name.last().press("Enter");
+  for (const invalid of ["   ", " SINGLE CUES "]) {
+    await name.last().fill(invalid);
+    assert.equal(await name.last().getAttribute("aria-invalid"), "true");
+    await name.last().blur();
+    assert.equal(await name.last().inputValue(), "Storm");
+  }
   assert.deepEqual(await rows("Single cues"), ["Snowfall"]);
   const empty = button("Drop cues here or add effects", section("Storm"));
   await drag(add("Rain"), empty);
@@ -58,8 +64,28 @@ export async function checkCueGroups({ open, page, button }) {
   await trials.nth(2).waitFor();
   assert.deepEqual(
     await trials.evaluateAll((els) => els.map((el) => el.dataset.visualTrial)),
-    ["rain", "thunder", "atmosphere"],
+    ["atmosphere", "thunder", "rain"],
+    "Weather is prepended on the display, leaving the first cue on top",
   );
+  const bolt = await trials
+    .nth(1)
+    .locator('[data-effect="thunder"]')
+    .first()
+    .elementHandle();
+  const snow = trials.locator('[data-effect="atmosphere"]');
+  const opacity = await snow.evaluate((el) => el.style.opacity);
+  await panel
+    .getByRole("slider", { name: "Thunder strength" })
+    .press("ArrowRight");
+  await panel
+    .getByRole("slider", { name: "Snowfall strength" })
+    .press("ArrowRight");
+  assert.ok(
+    await bolt.evaluate((el) => el.isConnected),
+    "Keep the same lightning strike",
+  );
+  assert.notEqual(await snow.evaluate((el) => el.style.opacity), opacity);
+  assert.equal(await trials.count(), 3);
   await button("Stop Storm").click();
   assert.equal(await trials.count(), 0);
   await button("Try all in Storm").click();
@@ -76,6 +102,7 @@ export async function checkCueGroups({ open, page, button }) {
     "Thunder",
     "Snowfall + Embers",
   ]);
+  await button("Collapse Single cues").click();
   await button("Duplicate cue").click();
   await page.getByLabel("Move to group").selectOption({ label: "Single cues" });
   await button("Done").click();
@@ -84,6 +111,12 @@ export async function checkCueGroups({ open, page, button }) {
     "Embers",
     "Snowfall + Embers (copy)",
   ]);
+  await button("Cue settings").click();
+  assert.equal(
+    await page.getByLabel("GM name").inputValue(),
+    "Snowfall + Embers (copy)",
+  );
+  await button("Done").click();
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const saved = await page.evaluate(() => window.lastSavedScene);

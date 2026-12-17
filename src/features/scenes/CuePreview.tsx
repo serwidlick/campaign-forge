@@ -11,7 +11,11 @@ import type { Scene } from "./model";
 import { choice } from "./scene-style";
 import type { TrialEffect } from "./use-visual-trial";
 import { VisualCueTrial } from "./VisualCueTrial";
-import { isWeather, visualPreset } from "./visual-presets";
+import {
+  defaultWeatherStrength,
+  isWeather,
+  visualPreset,
+} from "./visual-presets";
 
 export type CueTrial = {
   scene: Scene;
@@ -55,19 +59,30 @@ export function CuePreview({
   children: ReactNode;
 }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const backdrop = useEffectBackdrop(scene, campaignId, artVersion);
+  const backdrop = useEffectBackdrop(
+    trial?.scene ?? scene,
+    campaignId,
+    artVersion,
+  );
   const [play, setPlay] = useState<{
     trial: CueTrial;
-    effects?: TrialEffect[];
+    effects?: { id: string; effect: TrialEffect }[];
     error?: string;
   }>();
   useEffect(() => {
     if (!trial) return;
     let disposed = false;
-    const ordered = [...trial.cues].sort(
-      (a, b) => Number(isWeather(b.kind)) - Number(isWeather(a.kind)),
-    );
-    void Promise.all(ordered.map((c) => project(campaignId, scene, c))).then(
+    // The display prepends each weather layer and appends foreground.
+    const ordered = [
+      ...trial.cues.filter((c) => isWeather(c.kind)).reverse(),
+      ...trial.cues.filter((c) => !isWeather(c.kind)),
+    ];
+    void Promise.all(
+      ordered.map(async (c) => ({
+        id: c.id,
+        effect: await project(campaignId, trial.scene, c),
+      })),
+    ).then(
       (effects) => {
         if (!disposed) setPlay({ trial, effects });
       },
@@ -78,7 +93,7 @@ export function CuePreview({
     return () => {
       disposed = true;
     };
-  }, [trial, campaignId, scene]);
+  }, [trial, campaignId]);
   const current = play?.trial === trial ? play : undefined;
   const ratio = scene.canvas[0] / scene.canvas[1];
   return (
@@ -101,15 +116,21 @@ export function CuePreview({
           ) : (
             <EffectStill />
           )}
-          {current?.effects?.map((effect) => (
+          {current?.effects?.map(({ id, effect }) => (
             <VisualCueTrial
-              key={effect.kind}
+              key={id}
+              strength={
+                isWeather(effect.kind)
+                  ? (scene.visualCues?.find((c) => c.id === id)?.strength ??
+                    defaultWeatherStrength)
+                  : undefined
+              }
               cue={effect}
               onFinish={() => {
                 // Equal deadlines may expire in one React batch.
                 if (
                   current.effects?.every(
-                    (c) => c.durationMs <= effect.durationMs,
+                    (c) => c.effect.durationMs <= effect.durationMs,
                   )
                 )
                   stop();
@@ -118,7 +139,7 @@ export function CuePreview({
                     p?.trial === trial && p
                       ? {
                           ...p,
-                          effects: p.effects?.filter((c) => c !== effect),
+                          effects: p.effects?.filter((c) => c.id !== id),
                         }
                       : p,
                   );

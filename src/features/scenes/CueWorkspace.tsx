@@ -18,7 +18,7 @@ import {
   type ListDrop,
 } from "@/components/use-list-drag";
 import type { VisualCue, VisualCueGroup } from "@/lib/types";
-import type { Sources } from "./model";
+import type { Scene, Sources } from "./model";
 import { choice, icon } from "./scene-style";
 import type { useScenes } from "./use-scenes";
 import type { useVisualCues } from "./use-visual-cues";
@@ -33,7 +33,11 @@ import {
   stepVisualCue,
   visualGroupProblem,
 } from "./visual-groups";
-import { defaultWeatherStrength, isWeather } from "./visual-presets";
+import {
+  defaultWeatherStrength,
+  isWeather,
+  sameVisualCue,
+} from "./visual-presets";
 import { category, swatchesFor } from "./effects/catalogue";
 import { EffectStill } from "./effects/EffectStill";
 import type { Selection } from "./effects/EffectDetails";
@@ -53,6 +57,29 @@ const lineBefore =
 const lineAfter =
   " after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:bg-ember-400";
 
+// Adjust the current weather in place. Replaying a trial would also restart
+// any lightning flashes and reset the other members' independent timers.
+function matchesTrial({ scene: start }: CueTrial, scene: Scene) {
+  return (
+    start === scene ||
+    (start.id === scene.id &&
+      start.items === scene.items &&
+      start.canvas === scene.canvas &&
+      start.tracks === scene.tracks &&
+      start.visualCueGroups === scene.visualCueGroups &&
+      start.visualCues?.length === scene.visualCues?.length &&
+      start.visualCues?.every((cue, i) => {
+        const current = scene.visualCues?.[i];
+        return (
+          cue === current ||
+          (!!current &&
+            isWeather(cue.kind) &&
+            sameVisualCue({ ...cue, strength: current.strength }, current))
+        );
+      }))
+  );
+}
+
 export function CueWorkspace({ editor, visual, sources }: Props) {
   const { scene, patch, library, artVersion } = editor;
   const groups = scene.visualCueGroups ?? [];
@@ -64,8 +91,12 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
   const [trial, play] = useState<CueTrial>();
   const [merging, merge] = useState<string>();
   const combine = merging ? combineAtmospheres(scene, merging) : undefined;
-  const [recent, pick] = useState<string>();
-  const selected = cues.find((c) => c.id === (visual.editing ?? recent));
+  const [recent, pick] = useState<Pick<VisualCue, "id" | "groupId">>();
+  const selected = cues.find((c) => c.id === (visual.editing ?? recent?.id));
+  const [invalidName, setInvalidName] = useState<{
+    id: string;
+    name: string;
+  }>();
   const panel = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const source = useRef<HTMLDivElement>(null);
@@ -76,7 +107,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
   const blocked = editor.pending || editor.loading || editor.invalid;
   if (
     trial &&
-    (trial.scene !== scene ||
+    (!matchesTrial(trial, scene) ||
       trial.artVersion !== artVersion ||
       visual.editing ||
       visual.gallery)
@@ -110,6 +141,16 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
       fold((ids) => ids.filter((g) => g !== id));
     }
   }
+  // The library, Duplicate and Combine can all open the inspector without
+  // a row click. Keep that cue available after Done and reveal group moves.
+  if (
+    visual.editing &&
+    selected &&
+    (recent?.id !== selected.id || recent.groupId !== selected.groupId)
+  ) {
+    pick(selected);
+    reveal(selected.groupId);
+  }
   function newGroup() {
     const update = addVisualGroup(scene);
     if (!update) return;
@@ -133,7 +174,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
     if (!update || !moved) return;
     patch(update);
     reveal(moved.groupId);
-    pick(id);
+    pick(moved);
     const rows = update.visualCues.filter((c) => c.groupId === moved.groupId);
     const group = groups.find((g) => g.id === moved.groupId);
     announce(
@@ -251,7 +292,6 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
           className="flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 rounded-md py-1 text-left hover:bg-ink-800"
           title={problem ?? c.name}
           onClick={() => {
-            pick(c.id);
             visual.open(c.id);
             showTools();
           }}
@@ -321,7 +361,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
           aria-label={(active ? "Stop " : "Try ") + c.name}
           title={problem ?? "Try privately without sound"}
           onClick={() => {
-            pick(c.id);
+            pick(c);
             toggle(c.id, c.name, [c]);
           }}
         >
@@ -360,13 +400,7 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
           ? lineAfter
           : lineBefore
         : "";
-    const duplicate =
-      group &&
-      groups.some(
-        (g) =>
-          g !== group &&
-          g.name.trim().toLowerCase() === group.name.trim().toLowerCase(),
-      );
+    const invalid = invalidName && invalidName.id === id;
     function update(change: Partial<VisualCueGroup>, burst?: string) {
       patch(
         {
@@ -417,19 +451,37 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
                 )}
               </button>
               <input
-                value={group.name}
+                value={invalid ? invalidName.name : group.name}
                 maxLength={160}
                 aria-label="Cue group name"
-                aria-invalid={!group.name.trim() || duplicate}
+                aria-invalid={!!invalid}
                 className="min-w-0 flex-1 rounded border border-transparent px-1 py-1.5 text-sm font-semibold hover:border-ink-700 focus:border-ember-400 aria-invalid:border-amber-300"
                 placeholder="Group name"
-                onChange={(e) =>
-                  update({ name: e.target.value }, "cue-group-" + id)
-                }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
+                onChange={(e) => {
+                  const name = e.target.value;
+                  const key = name.trim().toLowerCase();
+                  // Keep invalid input out of the draft and its undo history.
+                  if (
+                    !key ||
+                    /\p{Cc}/u.test(name) ||
+                    groups.some(
+                      (g) => g !== group && g.name.trim().toLowerCase() === key,
+                    )
+                  ) {
+                    setInvalidName({ id: group.id, name });
+                  } else {
+                    setInvalidName(undefined);
+                    update({ name }, "cue-group-" + id);
+                  }
                 }}
-                onBlur={editor.endBurst}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || (invalid && e.key === "Escape"))
+                    e.currentTarget.blur();
+                }}
+                onBlur={() => {
+                  setInvalidName(undefined);
+                  editor.endBurst();
+                }}
               />
               <span className="text-ink-400">{rows.length}</span>
             </div>
@@ -487,9 +539,10 @@ export function CueWorkspace({ editor, visual, sources }: Props) {
             </div>
           </div>
         )}
-        {group && (!group.name.trim() || duplicate) && (
+        {group && invalid && (
           <p role="alert" className="text-amber-300">
-            Give each group a different name.
+            Enter a unique group name or leave the field to keep the last valid
+            name.
           </p>
         )}
         {!collapsed && (
