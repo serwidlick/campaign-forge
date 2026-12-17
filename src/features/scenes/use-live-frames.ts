@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 import type { createScreenController } from "@/features/table/screen-controller";
 import type { Scene } from "./model";
@@ -11,15 +11,24 @@ export function useLiveFrames(
   origin: Scene | undefined,
   scene: Scene,
   moving: boolean,
+  blocked = false,
 ) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!origin) return;
+    if (blocked) {
+      controller.cancelQueuedFrame(origin);
+      return;
+    }
     void controller.updateLive(origin, scene, moving);
-    if (!moving) return;
-    const settle = window.setTimeout(
-      () => void controller.updateLive(origin, scene, false),
-      160,
-    );
-    return () => window.clearTimeout(settle);
-  }, [controller, origin, scene, moving]);
+    const settle = moving
+      ? window.setTimeout(
+          () => void controller.updateLive(origin, scene, false),
+          160,
+        )
+      : undefined;
+    return () => {
+      if (settle !== undefined) window.clearTimeout(settle);
+      controller.cancelQueuedFrame(origin);
+    };
+  }, [controller, origin, scene, moving, blocked]);
 }

@@ -595,6 +595,12 @@ mod tests {
 
     #[test]
     fn camera_timer_keeps_the_original_group_and_expiry_until_the_last_paint() {
+        check_camera_timer("map", false);
+        check_camera_timer("battle", false);
+        check_camera_timer("battle", true);
+    }
+
+    fn check_camera_timer(kind: &str, mixed: bool) {
         let now = Instant::now();
         let hub = ScreenHub {
             epoch: "host".into(),
@@ -605,9 +611,21 @@ mod tests {
         let map = |x: f64| {
             let mut item = picture_fixture();
             let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+            if mixed {
+                for other in ["map", "initiative"] {
+                    picture.scene.items.push(
+                        serde_json::from_value(json!({
+                            "id":other,"kind":other,"sourceId":"coast","fit":"contain",
+                            "annotations":crate::storage::scenes::MapAnnotations::default(),
+                            "rect":[0,0,0.5,1]
+                        }))
+                        .unwrap(),
+                    );
+                }
+            }
             picture.scene.items.push(
                 serde_json::from_value(json!({
-                    "id":"layer","kind":"map","sourceId":"coast","fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default(),
+                    "id":"layer","kind":kind,"sourceId":"coast","fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default(),
                     "rect":[0,0,1,1],"view":{"center":[x,0.5],"zoom":2}
                 }))
                 .unwrap(),
@@ -650,6 +668,24 @@ mod tests {
             );
         }
         let cmd = update(0, &proof);
+        for lock in [true, false] {
+            let mut changed = map(0.6);
+            let layer = Arc::get_mut(changed.picture.as_mut().unwrap())
+                .unwrap()
+                .scene
+                .items
+                .last_mut()
+                .unwrap();
+            if lock {
+                layer.locked = true;
+            } else {
+                layer.source_id = Some("elsewhere".into());
+            }
+            assert!(
+                hub.carry_timer(&displays, both, None, &cmd, &changed)
+                    .is_none()
+            );
+        }
         let timer = cmd.timer.as_ref().unwrap();
         let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
         for s in &mut displays.slots[..2] {
@@ -682,6 +718,20 @@ mod tests {
             assert_eq!(grant.activation, fresh);
             assert_eq!(grant.binding.as_ref(), Some(&binding));
             assert_eq!(grant.expires, now + LIFETIME);
+        }
+        let cmd = update(0, &fresh);
+        let next = map(0.7);
+        let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
+        for s in &mut displays.slots[..2] {
+            s.present(&next, true, later);
+            s.ack = Some(s.revision);
+        }
+        displays.restore_timer(kept);
+        hub.confirm_timer(&mut displays, both, None, cmd.timer.as_ref().unwrap())
+            .unwrap();
+        for s in &displays.slots[..2] {
+            assert_eq!(s.pointer.json_at(later)["remainingMs"], 1250);
+            assert_eq!(s.pointer.grant.as_ref().unwrap().expires, now + LIFETIME);
         }
         displays.expire_tools(now + LIFETIME);
         for s in &displays.slots[..2] {

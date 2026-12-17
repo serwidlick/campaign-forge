@@ -19,7 +19,10 @@ import { LayoutChoice, ReadingControls } from "./ReadingControls";
 import { MenuItem, SceneMenu } from "./SceneMenu";
 import { InspectorSection } from "./InspectorSection";
 import { MapControls, MapLocations } from "./MapControls";
+import { layerNames } from "./layer-names";
 import { SceneIssues } from "./SceneIssues";
+import { useContext } from "react";
+import { SceneChecks } from "./scene-checks";
 import { MapVisibility } from "./MapVisibility";
 import { GmMapControls } from "./GmMapView";
 
@@ -178,21 +181,41 @@ export function Position({
 // A select-all followed by Delete is an intermediate editing state.
 function Caption({
   item,
+  live,
+  restore,
   change,
   inputRef,
   endBurst,
 }: {
   item: SceneItem;
   change: (s: string) => void;
+  restore?: string;
+  live: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   endBurst?: () => void;
 }) {
   const [empty, setEmpty] = useState<string>();
+  const checks = useContext(SceneChecks);
+  const issue = checks.issues.find((i) => i.itemId === item.id);
+  const canRevert = restore !== undefined && restore !== item.text;
+  function revert() {
+    setEmpty(undefined);
+    if (canRevert) change(restore);
+    endBurst?.();
+  }
   return (
     <div className="relative">
       <textarea
         ref={inputRef}
         aria-label="Visible text"
+        aria-invalid={!!issue}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && (empty !== undefined || canRevert)) {
+            e.preventDefault();
+            e.stopPropagation();
+            revert();
+          }
+        }}
         className={field + " block"}
         value={empty ?? item.text ?? ""}
         placeholder={empty === undefined ? "Visible on screen" : undefined}
@@ -204,7 +227,7 @@ function Caption({
         }}
         onChange={(event) => {
           const value = event.target.value;
-          if (!value.trim()) {
+          if (!value.trim() && !live) {
             setEmpty(value);
             return;
           }
@@ -219,6 +242,11 @@ function Caption({
         >
           Previous caption kept. Hide or remove this layer to clear it.
         </p>
+      )}
+      {(issue || checks.problem) && canRevert && (
+        <button type="button" className="mt-1 text-ember-300" onClick={revert}>
+          Discard caption edit
+        </button>
       )}
     </div>
   );
@@ -236,6 +264,8 @@ export function Inspector({
   interacting,
   selected,
   hasVideo,
+  pageReason,
+  restoreText,
   sources,
   select,
   update,
@@ -260,6 +290,8 @@ export function Inspector({
   selected?: string;
   /** A video layer is selected: its own inspector follows. */
   hasVideo: boolean;
+  pageReason?: string;
+  restoreText?: (id: string) => string | undefined;
   sources: Sources;
   select: (id?: string) => void;
   update: (item: SceneItem, merge?: boolean | string) => void;
@@ -269,6 +301,7 @@ export function Inspector({
   const index = items.findIndex((i) => i.id === selected);
   const item = items[index];
   const info = item && describe(item, sources);
+  const identities = layerNames(items, [], sources);
   function change(patch: Partial<SceneItem>, merge: boolean | string = false) {
     if (item) update({ ...item, ...patch }, merge);
   }
@@ -277,6 +310,7 @@ export function Inspector({
     <div className="space-y-3 px-3.5 pb-4 text-xs">
       <SceneIssues
         items={items}
+        identities={identities}
         reader={navigation.reader}
         sources={sources}
         update={update}
@@ -296,10 +330,10 @@ export function Inspector({
           <div className="flex min-h-6 items-center gap-2 text-[13px]">
             <h3
               className="min-w-0 flex-1 truncate"
-              title={item.sourceId ? info.label : undefined}
+              title={identities.get(item.id)?.title}
             >
               <span className="font-semibold text-ink-100">
-                {labels[item.kind]}
+                {identities.get(item.id)?.type}
               </span>
               {item.sourceId && (
                 <span className="text-ink-300"> · {info.label}</span>
@@ -356,6 +390,8 @@ export function Inspector({
             {item.kind === "text" ? (
               <Caption
                 key={"caption-" + item.id}
+                live={live}
+                restore={restoreText?.(item.id)}
                 item={item}
                 endBurst={endBurst}
                 inputRef={inputRef}
@@ -400,26 +436,35 @@ export function Inspector({
                 live={live}
               />
             )}
+            {(item.kind === "handout" || item.kind === "text") &&
+              !item.hidden && (
+                <p className="text-xs text-ink-400">
+                  {pageReason ??
+                    "Preview as pages is available with a connected screen."}
+                </p>
+              )}
             <LayerBackground
               transparent={item.transparent}
               onChange={(transparent) => change({ transparent })}
             />
             <FrameAppearance item={item} change={change} />
             {item.kind === "map" && (
+              <MapVisibility
+                key={"marks-" + item.id + item.sourceId}
+                value={item.annotations}
+                pending={
+                  checkingMap?.id === item.id &&
+                  checkingMap.sourceId === item.sourceId
+                    ? checkingMap.annotations
+                    : undefined
+                }
+                onChange={(annotations) => change({ annotations })}
+                cancelCheck={cancelCheck}
+                hidden={navigation.hiddenMarks}
+              />
+            )}
+            {(item.kind === "map" || item.kind === "battle") && (
               <>
-                <MapVisibility
-                  key={"marks-" + item.id + item.sourceId}
-                  value={item.annotations}
-                  pending={
-                    checkingMap?.id === item.id &&
-                    checkingMap.sourceId === item.sourceId
-                      ? checkingMap.annotations
-                      : undefined
-                  }
-                  onChange={(annotations) => change({ annotations })}
-                  cancelCheck={cancelCheck}
-                  hidden={navigation.hiddenMarks}
-                />
                 <ImageFit
                   value={item.fit}
                   onChange={(fit) => change({ fit })}
@@ -430,8 +475,10 @@ export function Inspector({
                   endBurst={endBurst}
                   change={change}
                 />
-                {camera?.(item)}
-                {interacting && <MapLocations navigation={navigation} />}
+                {item.kind === "map" && camera?.(item)}
+                {item.kind === "map" && interacting && (
+                  <MapLocations navigation={navigation} />
+                )}
               </>
             )}
             {(item.kind === "image" || item.kind === "portrait") && (

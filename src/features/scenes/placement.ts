@@ -21,6 +21,7 @@ export interface Placement {
   kind: Kind;
   portrait?: boolean;
   overVideo?: boolean;
+  keepFraming?: boolean;
   sourceId?: string;
   text?: string;
   at?: [number, number];
@@ -43,7 +44,16 @@ type Result =
 // to its frame. A click uses the uppermost matching empty slot anywhere.
 export function placeLayer(
   items: SceneItem[],
-  { kind, sourceId, at, replace, text, portrait, overVideo }: Placement,
+  {
+    kind,
+    sourceId,
+    at,
+    replace,
+    text,
+    portrait,
+    overVideo,
+    keepFraming,
+  }: Placement,
 ): Result {
   if (kind === "text" && !text?.trim())
     return { error: "Enter a caption before adding text." };
@@ -74,29 +84,42 @@ export function placeLayer(
       error: "Scenes can hold 16 layers. Fill an empty slot or swap an item.",
     };
   const [x, y] = at ?? [0.5, 0.5];
-  const overlay =
+  const board =
     kind === "initiative" && (items.some((i) => !i.hidden) || overVideo);
-  const rect = overlay ? (portrait ? frames.strip : frames.side) : frames.card;
+  const caption = kind === "text" && overVideo;
+  const rect =
+    caption || (board && portrait)
+      ? frames.strip
+      : board
+        ? frames.side
+        : items.length || overVideo
+          ? frames.card
+          : frames.full;
   const layer = slot
     ? swap(slot, kind, sourceId)
     : newItem(
         kind,
         sourceId,
-        at && (items.length || overlay)
+        at
           ? transform(
               rect,
               "move",
               x - rect[0] - rect[2] / 2,
               y - rect[1] - rect[3] / 2,
             )
-          : overlay || items.length
-            ? [...rect]
-            : [...frames.full],
+          : [...rect],
       );
-  if (!slot && overlay) layer.transparent = true;
+  if (!slot && (board || caption)) layer.transparent = true;
   if (slot && emptySlot(slot)) {
     layer.fit = slot.fit;
     layer.annotations = slot.annotations;
+  } else if (
+    keepFraming &&
+    slot?.kind === kind &&
+    (kind === "image" || kind === "portrait")
+  ) {
+    layer.fit = slot.fit;
+    layer.view = slot.view;
   }
   if (kind === "text") layer.text = text;
   return {

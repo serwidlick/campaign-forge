@@ -1,4 +1,5 @@
 use super::*;
+mod checks;
 mod encounter_save;
 mod fog;
 mod observer;
@@ -790,6 +791,21 @@ async fn replacing_a_public_map_between_polls_requires_fresh_review_before_a_liv
 
     // No file watcher, renewal or frame request between the overwrite and the edit.
     replace([255, 0, 0]);
+    // A correctable caption is no excuse to retain a revoked source.
+    let mut invalid = next.clone();
+    invalid["items"][1]["kind"] = json!("text");
+    invalid["items"][1]["hidden"] = json!(false);
+    invalid["items"][1]["text"] = json!("1/");
+    assert!(
+        command(
+            s,
+            json!({
+                "action":"updateLive","sceneChecks":true,"scene":invalid,"proof":linked["liveProof"]
+            })
+        )
+        .await
+        .is_err()
+    );
     let result = command(
         s,
         json!({

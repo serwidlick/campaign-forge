@@ -869,7 +869,7 @@ fn list(state: &AppState, local: bool, root: &Path, layouts_only: bool) -> Resul
             .then(a.id.cmp(&b.id))
     });
     let mut result = json!({
-        "scenes":scenes, "sceneVersion":LATEST_SCENE_VERSION,
+        "scenes":scenes, "sceneVersion":LATEST_SCENE_VERSION, "sceneChecks":true,
         "playbackRevision":crate::table::PLAYBACK_REVISION
     });
     // A layout-only read must not hash originals or probe playback copies.

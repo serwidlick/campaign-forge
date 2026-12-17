@@ -1,4 +1,5 @@
 import {
+  Swords,
   Columns2,
   Files,
   Image,
@@ -23,6 +24,7 @@ import { canManageMedia } from "@/lib/tauri";
 
 import {
   describe,
+  encounterItems,
   labels,
   newScene,
   searchByName,
@@ -47,10 +49,12 @@ import { SceneThumbnail } from "./SceneThumbnail";
 import { MediaButton } from "./MediaJobStatus";
 import type { RenderMedia } from "./MediaLibrary";
 import { SceneDialog } from "./SceneDialog";
+import { EncounterReadiness, SourceReadiness } from "./EncounterReadiness";
 import { availableTakes, cutLabel, newTrack } from "./media-model";
 import type { useScenes } from "./use-scenes";
 
 export function NewScene({
+  sources,
   order,
   templates = [],
   library,
@@ -58,21 +62,33 @@ export function NewScene({
   create,
   close,
 }: {
+  sources: Sources;
   order: number;
   templates?: RecordOf<"template">[];
   library: Library;
   media: RenderMedia;
-  create: (scene: Scene) => void;
+  create: (scene: Scene, encounter?: boolean) => void;
   close: () => void;
 }) {
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState<Template | "video">("blank");
+  const [template, setTemplate] = useState<Template | "video" | "encounter">(
+    "blank",
+  );
+  const [encounterId, setEncounterId] = useState("");
+  const [part, setPart] = useState<"both" | "battle" | "initiative">("both");
   const [cutId, setCutId] = useState("");
   const videos = availableTakes(library, true);
   const selected = videos.find(({ cut }) => cut.id === cutId);
   const [customId, setCustomId] = useState("");
   const custom = templates.find((t) => t.id === customId);
   const [portrait, setPortrait] = useState(false);
+  const encounter = sources.initiative.find((s) => s.id === encounterId);
+  const hasBoard = sources.battle.some((s) => s.id === encounterId);
+  const selection = hasBoard ? part : "initiative";
+  const items = useMemo(
+    () => (encounter ? encounterItems(encounter.id, portrait, selection) : []),
+    [encounter, portrait, selection],
+  );
   const [mediaOpen, setMediaOpen] = useState(false);
   if (mediaOpen)
     return media({
@@ -94,6 +110,14 @@ export function NewScene({
           event.preventDefault();
           if (custom) {
             create(instantiate(custom, name.trim(), order));
+            return;
+          }
+          if (template === "encounter") {
+            if (encounter && items.length)
+              create(
+                { ...newScene("blank", name.trim(), order, portrait), items },
+                true,
+              );
             return;
           }
           if (template === "video") {
@@ -127,6 +151,7 @@ export function NewScene({
               ["side", "Map + side panel", PanelRight],
               ["split", "Split view", Columns2],
               ["introduction", "Character introduction", UserRound],
+              ["encounter", "Encounter", Swords],
               ["video", "Video", Video],
             ] as const
           )
@@ -150,6 +175,58 @@ export function NewScene({
               </button>
             ))}
         </div>
+        {template === "encounter" && !custom && (
+          <div className="space-y-2">
+            <label className="block space-y-1">
+              Encounter
+              <select
+                className={field}
+                value={encounter?.id ?? ""}
+                required
+                onChange={(e) => setEncounterId(e.target.value)}
+              >
+                <option value="">Choose an encounter</option>
+                {sources.initiative.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}
+                    {entry.available ? "" : " · Private"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {encounter && (
+              <>
+                <div className="flex flex-wrap gap-1">
+                  {(["both", "battle", "initiative"] as const).map((kind) => (
+                    <button
+                      type="button"
+                      key={kind}
+                      className={choice}
+                      aria-pressed={selection === kind}
+                      disabled={!hasBoard && kind !== "initiative"}
+                      onClick={() => setPart(kind)}
+                    >
+                      {kind === "both" ? "Both" : labels[kind]}
+                    </button>
+                  ))}
+                </div>
+                {!hasBoard && (
+                  <p className="text-xs text-ink-400">
+                    Choose a battle map in Encounters to include the board.
+                  </p>
+                )}
+                <EncounterReadiness
+                  items={items}
+                  portrait={portrait}
+                  supported={!!library.sceneChecks}
+                />
+                <p className="text-xs text-ink-400">
+                  You can fix sharing and layout issues in the private draft.
+                </p>
+              </>
+            )}
+          </div>
+        )}
         {template === "video" && !custom && (
           <div className="flex flex-wrap items-end gap-2">
             {videos.length ? (
@@ -226,7 +303,9 @@ export function NewScene({
           <Button
             type="submit"
             disabled={
-              !name.trim() || (!custom && template === "video" && !selected)
+              !name.trim() ||
+              (!custom && template === "encounter" && !encounter) ||
+              (!custom && template === "video" && !selected)
             }
           >
             Prepare scene
@@ -322,6 +401,7 @@ export function SceneLibrary({
   const [kind, setKind] = useState<keyof Sources>("map");
   const [query, setQuery] = useState("");
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [focusId, setFocusId] = useState<string>();
   const {
     scene,
     library: { scenes, warnings, media, clips },
@@ -511,12 +591,21 @@ export function SceneLibrary({
           onChange={(e) => setQuery(e.target.value)}
         />
         <p className="text-ink-400">Click or drag onto the canvas.</p>
+        {sourcesOpen && (kind === "battle" || kind === "initiative") && (
+          <SourceReadiness
+            kind={kind}
+            supported={editor.library.sceneChecks}
+            source={matchingSources.find((s) => s.id === focusId)}
+          />
+        )}
         {matchingSources.map((source) => (
           <button
             type="button"
             key={source.id}
             className="flex w-full cursor-grab items-center gap-2 rounded border border-ink-700 px-2 py-1.5 hover:bg-ink-800 disabled:opacity-40"
             draggable
+            onPointerEnter={() => setFocusId(source.id)}
+            onFocus={() => setFocusId(source.id)}
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = "copy";
               event.dataTransfer.setData(sourceType, "source");

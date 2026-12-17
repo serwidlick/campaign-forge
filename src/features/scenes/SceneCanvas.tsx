@@ -1,5 +1,6 @@
 import { Lock, MoveDiagonal2, Plus } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { useContext, type ReactNode, type RefObject } from "react";
+import { SceneChecks } from "./scene-checks";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { anyDetails } from "./map-details";
@@ -16,16 +17,16 @@ import { LayerText } from "./LayerText";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
 import { VideoPoster } from "./MediaPreview";
-import { channelLabel } from "./channel-label";
+import { layerNames } from "./layer-names";
 import { backgroundFrame, trackCut } from "./media-model";
 import { SceneMapControls } from "./SceneMapControls";
 import {
   describe,
-  labels,
+  hasCamera,
   layout,
   placeholderAction,
   sourceType,
-  visibleVideos,
+  videoTracks,
   type Library,
   type Sources,
 } from "./model";
@@ -45,6 +46,7 @@ interface EditorProps extends CanvasProps, EditorActions {
 }
 
 export function SceneCanvas(editor: EditorProps) {
+  const checks = useContext(SceneChecks);
   const {
     scene,
     navigation,
@@ -62,20 +64,24 @@ export function SceneCanvas(editor: EditorProps) {
     marks,
     dragging,
   } = editor;
-  const backgrounds = visibleVideos(scene).map((video) => {
-    const item = backgroundFrame(video, video.video);
-    if (!videoEditing) item.locked = true;
-    return {
-      item,
-      video,
-      label: channelLabel(scene, video),
-      warning:
-        videoEditing && !trackCut(video, editor.library)
-          ? "Check video in Media"
-          : null,
-      source: undefined,
-    };
-  });
+  const videos = videoTracks(scene);
+  const names = layerNames(scene.items, videos, sources);
+  const backgrounds = videos
+    .filter((video) => !video.video.hidden)
+    .map((video) => {
+      const item = backgroundFrame(video, video.video);
+      if (!videoEditing) item.locked = true;
+      return {
+        item,
+        video,
+        label: video.name,
+        warning:
+          videoEditing && !trackCut(video, editor.library)
+            ? "Check video in Media"
+            : null,
+        source: undefined,
+      };
+    });
   const visible = [
     ...backgrounds,
     ...scene.items
@@ -85,7 +91,7 @@ export function SceneCanvas(editor: EditorProps) {
   const selectedVideo = backgrounds.find(
     ({ item }) => item.id === selected,
   )?.video;
-  const { canvas, button, activeMap, point, guides, wheelTarget } =
+  const { canvas, button, activeMap, point, guides, wheelTarget, zoomTo } =
     useSceneGestures(editor, interacting, {
       ...editor,
       backgrounds,
@@ -179,11 +185,27 @@ export function SceneCanvas(editor: EditorProps) {
           )}
           {visible.map(({ item, warning, label, source, video }) => {
             const frame = frameSize(scene.canvas, item.rect);
+            const checked = checks.layouts.find((l) => l.itemId === item.id);
+            const issue = checks.issues.find((i) => i.itemId === item.id);
+            const appearance =
+              item.style ??
+              (checked?.align
+                ? {
+                    align: checked.align,
+                    border: "none" as const,
+                    placement: "middle" as const,
+                  }
+                : undefined);
+            const identity = names.get(item.id)!;
             const active = selected === item.id;
             const included =
               active || (!interacting && group.includes(item.id));
             const navigable =
-              interacting && item.kind === "map" && !item.locked && !warning;
+              interacting &&
+              !video &&
+              hasCamera(item) &&
+              !item.locked &&
+              !warning;
             const choose = !item.locked && placeholderAction(item);
             return (
               <button
@@ -193,12 +215,17 @@ export function SceneCanvas(editor: EditorProps) {
                 disabled={
                   (interacting && !navigable) || (!!video && !videoEditing)
                 }
-                aria-label={choose || label}
+                aria-label={
+                  choose && identity.name === label ? choose : identity.name
+                }
+                aria-description={[identity.type, warning || issue?.message]
+                  .filter(Boolean)
+                  .join(" · ")}
                 aria-pressed={included}
                 title={
                   navigable
-                    ? label + " · Drag to pan, scroll to zoom"
-                    : choose || label
+                    ? identity.title + " · Drag to pan, scroll to zoom"
+                    : choose || identity.title
                 }
                 style={layout(item.rect)}
                 className={
@@ -242,13 +269,13 @@ export function SceneCanvas(editor: EditorProps) {
                     fit={item.fit}
                     view={item.view}
                     annotations={item.annotations}
-                    appearance={item.style}
+                    appearance={appearance}
                     font={font}
                     {...frame}
                   />
                 ) : item.kind === "text" && item.text && !warning ? (
                   <LayerText
-                    appearance={item.style}
+                    appearance={appearance}
                     text={item.text}
                     font={font}
                     {...frame}
@@ -266,6 +293,11 @@ export function SceneCanvas(editor: EditorProps) {
                   </>
                 )}
                 <FrameBorder style={item.style} {...frame} />
+                {issue && !warning && (
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 line-clamp-2 bg-ink-950/90 p-1 text-xs text-amber-200">
+                    {issue.message}
+                  </span>
+                )}
                 <span
                   aria-hidden
                   className={
@@ -280,13 +312,7 @@ export function SceneCanvas(editor: EditorProps) {
                 {active && !interacting && (
                   <span className="pointer-events-none absolute left-0 top-0 flex max-w-full items-center gap-1 rounded-br-sm bg-ember-400 px-1.5 py-0.5 text-[10px] font-semibold text-ink-950">
                     {item.locked && <Lock className="shrink-0" size={12} />}
-                    <span className="truncate">
-                      {video
-                        ? backgrounds.length > 1 || label !== video.name
-                          ? label
-                          : "Video"
-                        : labels[item.kind]}
-                    </span>
+                    <span className="truncate">{identity.title}</span>
                   </span>
                 )}
                 {active && movable(item) && !interacting && (
@@ -328,6 +354,7 @@ export function SceneCanvas(editor: EditorProps) {
           {activeMap ? (
             <SceneMapControls
               item={activeMap}
+              zoomTo={zoomTo}
               update={update}
               navigation={navigation}
             />
@@ -336,7 +363,7 @@ export function SceneCanvas(editor: EditorProps) {
               Choose, relink or hide unavailable items before preview.
             </span>
           ) : interacting ? (
-            "Select a map to explore."
+            "Select a map or picture to explore."
           ) : group.length > 1 ? (
             group.length + " selected · Drag or use arrows to move together."
           ) : selectedVideo ? (

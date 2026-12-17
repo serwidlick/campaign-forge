@@ -144,6 +144,8 @@ impl Displays {
             (slot.summary(target), slot.phrase.clone())
         };
         Status {
+            scene_checks: true,
+            edit_rejected: None,
             now_ms: playback::clock(),
             group_revision: self.group_revision(),
             epoch: epoch.to_owned(),

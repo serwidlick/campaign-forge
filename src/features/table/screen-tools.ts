@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import type { Scene } from "@/features/scenes/model";
+import { cameraOnly, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
 import type { ScreenStatus } from "@/lib/types";
 import {
@@ -136,8 +136,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
       !entry.link ||
       Math.min(entry.tool.until, entry.expires) <= performance.now() ||
       !followsRedraw(entry, destination) ||
-      !before.items.some((item) => item.kind === "map") ||
-      !sameMaps(before, after)
+      !cameraOnly(before, after)
     )
       return;
     const { target, proof } = entry.link;

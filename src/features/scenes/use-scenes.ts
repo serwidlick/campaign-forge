@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { destinationKey } from "./display-status";
+
 import {
   hasLiveCopy,
   type ScreenReceipt,
@@ -17,13 +26,19 @@ import {
   type Scene,
 } from "./model";
 
+const noScreen = () => () => {};
+
 export function useScenes(
   initial?: Scene,
   modalOpen = false,
   controller?: ReturnType<typeof createScreenController>,
   offline = false,
 ) {
-  const doc = useSceneDocument(initial, offline);
+  const audience = useSyncExternalStore(
+    controller?.state?.subscribe ?? noScreen,
+    () => destinationKey(controller?.state?.getState().status ?? null),
+  );
+  const doc = useSceneDocument(initial, offline, audience);
   const {
     campaignId,
     draft,
@@ -105,14 +120,15 @@ export function useScenes(
     reason: "navigate" | "enterLive" | "stage" = "navigate",
   ): Promise<boolean | Draft> {
     if (busy.current || asking.current || !mounted.current) return false;
-    if (reason !== "enterLive") controller?.stopLive();
-    if (reason === "stage") controller?.closePanel();
     if (invalid) {
       setError(
-        "Correct the layer dimensions or press Escape in the field before leaving.",
+        controls.captionProblem ||
+          "Correct the layer dimensions or press Escape in the field before leaving.",
       );
       return false;
     }
+    if (reason !== "enterLive") controller?.stopLive();
+    if (reason === "stage") controller?.closePanel();
     if (!saved && lost === scene) return protect();
     if (liveOnly && controller) {
       const proof = receipt.current;
@@ -197,7 +213,10 @@ export function useScenes(
     };
   }
 
-  async function navigate(next: Scene, mode: "saved" | "new" = "saved") {
+  async function navigate(
+    next: Scene,
+    mode: "saved" | "new" | "encounter" = "saved",
+  ) {
     if (staging.current) return false;
     // When leaving can lose a copy, the library row from before the prompt
     // is not proof that its destination still exists.

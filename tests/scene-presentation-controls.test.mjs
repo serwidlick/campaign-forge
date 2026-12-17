@@ -21,7 +21,11 @@ const screen = {
   liveEligibility: "ready",
   dimensions: [1920, 1080],
 };
-const status = { ...screen, screens: [screen] };
+const status = { ...screen, screens: [screen], sceneChecks: true };
+const scene = {
+  canvas: [16, 9],
+  items: [{ id: "caption", kind: "text", text: "Welcome", rect: [0, 0, 1, 1] }],
+};
 
 function dock(snapshot, options) {
   const state = createStore(() => ({ status, ...snapshot }));
@@ -30,7 +34,7 @@ function dock(snapshot, options) {
       SceneScreens.Provider,
       { value: { controller: { state }, hosting: true } },
       createElement(SceneOutput, {
-        scene: { items: [{ kind: "text", text: "Welcome" }] },
+        scene,
         library: { scenes: [], media: [] },
         ...options,
       }),
@@ -60,7 +64,7 @@ test("destination controls distinguish private, text-only and group presentation
 });
 
 test("live status keeps a focus target, separate sending and motion labels, and emergency controls", () => {
-  const liveEdit = { proof: "layout" };
+  const liveEdit = { proof: "layout", confirmed: scene };
   const activeTool = { source: "edit", tool: { kind: "pointer" }, ready: true };
   assert.match(dock(), /Edit “Tavern” live on Screen 1/);
   const sending = dock(
@@ -84,6 +88,17 @@ test("live status keeps a focus target, separate sending and motion labels, and 
     /Full quality on release/,
   );
   assert.match(dock({ liveEdit }), /Confirmed/);
+  const checking = dock(
+    { liveEdit },
+    {
+      scene: { ...scene, items: [{ ...scene.items[0], text: "Changed" }] },
+      checks: { pending: true, issues: [], layouts: [] },
+      compact: true,
+    },
+  );
+  assert.match(checking, /Not sent · Checking layers…/);
+  assert.doesNotMatch(checking, /Confirmed|Players see your edits/);
+  assert.equal(checking.match(/Stop live/g).length, 2);
 });
 
 test("preview names its destination and offers pages only when they can be shown", () => {

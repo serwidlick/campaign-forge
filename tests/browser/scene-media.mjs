@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { checkQueueIsolation } from "./queue-isolation.mjs";
+import { checkVideoTrial } from "./scene-video.mjs";
 import { checkCueLoopRange, checkPrivateMix } from "./scene-audio.mjs";
 
 // Media lists every file in one listbox and every playback copy as a card.
@@ -1557,6 +1558,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkMediaList({ page, open, button });
   await checkMediaReferences({ page, open, button });
   await checkWholeVideo({ page, open, button });
+  await checkVideoTrial({ page, open, button });
   await checkBackgroundMedia({ page, open, button });
   await checkEmptyAudioLayout({ page, open, button });
   await checkBuiltInSounds({ page, open, button });
@@ -1967,7 +1969,7 @@ export async function checkSceneMedia({ page, open, button }) {
     await page.evaluate(() => window.lastSavedScene.items.length),
     0,
   );
-  await button("Hide coast.mp4 Background", inspector).click();
+  await button("Hide coast.mp4", inspector).click();
   assert.equal(await player.count(), 0);
   await button("Undo").click();
   await player.waitFor();
@@ -2101,16 +2103,16 @@ async function checkVideoLayers({
   const layers = inspector.getByRole("group", { name: "Scene layers" });
   await button("Video 1 · coast.mp4", canvas).waitFor();
   await button("Video 2 · coast.mp4", canvas).waitFor();
-  await button("Lock coast.mp4 Video 1", layers).click();
-  assert.ok(await button("Hide coast.mp4 Video 1", layers).isDisabled());
-  await button("Unlock coast.mp4 Video 1", layers).click();
-  await button("Hide coast.mp4 Video 1", layers).click();
+  await button("Lock Video 1 · coast.mp4", layers).click();
+  assert.ok(await button("Hide Video 1 · coast.mp4", layers).isDisabled());
+  await button("Unlock Video 1 · coast.mp4", layers).click();
+  await button("Hide Video 1 · coast.mp4", layers).click();
   assert.equal(await canvas.locator("video").count(), 1);
   assert.equal(
-    await button("coast.mp4 Video 2", layers).getAttribute("aria-pressed"),
+    await button("Video 2 · coast.mp4", layers).getAttribute("aria-pressed"),
     "true",
   );
-  await button("Reveal coast.mp4 Video 1", layers).click();
+  await button("Reveal Video 1 · coast.mp4", layers).click();
   const ending = inspector.getByRole("combobox", { name: "At end" });
   assert.equal(await ending.inputValue(), "loop");
   await ending.selectOption("poster");
@@ -2139,7 +2141,10 @@ async function checkVideoLayers({
   await inspector.getByLabel("Include soundtrack").uncheck();
   await inspector.getByLabel("Track name").fill("Inset");
   await inspector.getByLabel("Track name").blur();
-  const inset = canvas.getByRole("button", { name: "Inset", exact: true });
+  const inset = canvas.getByRole("button", {
+    name: "Video 2 · Inset",
+    exact: true,
+  });
   await inset.waitFor();
   assert.equal(await canvas.locator("video").count(), 2);
   assert.equal(
@@ -2155,16 +2160,16 @@ async function checkVideoLayers({
     "Poster for Inset",
   );
   await button("Bring video forward", inspector).click();
-  await button("Hide Inset Video 2", layers).click();
+  await button("Hide Video 2 · Inset", layers).click();
   assert.equal(await canvas.locator("video").count(), 1);
-  await button("Reveal Inset Video 2", layers).click();
-  await button(/coast\.mp4 Video 1/, inspector).click();
+  await button("Reveal Video 2 · Inset", layers).click();
+  await button("Video 1 · coast.mp4", inspector).click();
   assert.equal(await inspector.getByLabel("Width %").inputValue(), "99");
   assert.equal(
     await inspector.getByLabel("Include soundtrack").isChecked(),
     true,
   );
-  await button(/Inset Video 2/, inspector).click();
+  await button("Video 2 · Inset", inspector).click();
   await button("Edit soundtrack", inspector).click();
   await button("Edit video", page.getByLabel("Track inspector")).click();
   assert.equal(await inspector.getByLabel("Track name").inputValue(), "Inset");

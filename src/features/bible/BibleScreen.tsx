@@ -435,11 +435,12 @@ export function BibleScreen() {
     return true;
   }
 
-  async function leaveWorkspace() {
+  async function leaveWorkspace(sourceId?: string) {
     if (!(await leaveSceneEditor())) return;
     session.controller.closePanel();
     setWorkspace(null);
     setConnecting(false);
+    if (sourceId) await navigate(sourceId);
   }
 
   if (!campaign) return null;
@@ -449,6 +450,7 @@ export function BibleScreen() {
     hosting: !!hosting,
     offline,
     connect: () => setConnecting(true),
+    openSource: (id: string) => void leaveWorkspace(id),
   };
   const screenControls = hosting && (
     <ScreenControls
