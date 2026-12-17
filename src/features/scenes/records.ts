@@ -2,6 +2,7 @@ import {
   itemId,
   newItem,
   newScene,
+  numberCountdowns,
   videoTracks,
   type Scene,
   type SceneItem,
@@ -140,6 +141,7 @@ export function instantiate(
       });
     }
   }
+  scene.items = numberCountdowns(scene.items);
   return scene;
 }
 

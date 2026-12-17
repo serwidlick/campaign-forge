@@ -142,6 +142,7 @@ impl Record {
                         progress: None,
                         dice: None,
                         duration_seconds: None,
+                        countdown_number: None,
                         source_id: None,
                         text: None,
                         view: None,

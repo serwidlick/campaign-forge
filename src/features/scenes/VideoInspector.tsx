@@ -319,7 +319,11 @@ export function VideoInspector({
       <VideoCrop video={video} update={update} finish={finish} />
       <FrameAppearance
         item={backgroundFrame(track, video)}
-        change={({ style }) => update({ border: style?.border })}
+        change={({ style }) =>
+          update({
+            border: style?.border === "none" ? undefined : style?.border,
+          })
+        }
       />
       <label className="flex items-center gap-2">
         <input

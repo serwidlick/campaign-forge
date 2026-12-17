@@ -32,6 +32,7 @@ import {
   describe,
   labels,
   moveLayer,
+  removeLayer,
   isWidget,
   layerNeighbour,
   placeholderAction,
@@ -328,7 +329,7 @@ export function Inspector({
         update={update}
         replace={replace}
         remove={(layer) => {
-          arrange(items.filter((i) => i !== layer));
+          arrange(removeLayer(items, layer));
           if (layer === item) select();
         }}
       />
@@ -377,7 +378,7 @@ export function Inspector({
                 className="text-red-300"
                 disabled={item.locked}
                 onClick={() => {
-                  arrange(items.filter((i) => i !== item));
+                  arrange(removeLayer(items, item));
                   select();
                 }}
               >

@@ -906,6 +906,7 @@ fn posters(
             progress: None,
             dice: None,
             duration_seconds: None,
+            countdown_number: None,
             style: None,
             annotations: Default::default(),
         };

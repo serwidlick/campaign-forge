@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   describe,
   labels,
+  numberCountdowns,
   type Scene,
   type SceneItem,
   type SceneTrack,
@@ -49,8 +50,9 @@ export function layerNames(
   sources: Sources,
   order: string[] = items.map((item) => item.id),
 ) {
-  const rows = items.map((item) => ({
+  const rows = numberCountdowns(items).map((item) => ({
     id: item.id,
+    countdownNumber: item.countdownNumber,
     kind: item.kind,
     label: describe(item, sources).label,
   }));
@@ -59,13 +61,16 @@ export function layerNames(
   for (const row of rows) {
     const matches = rows.filter((other) => other.label === row.label);
     const copies = matches.filter((other) => other.kind === row.kind);
-    const type =
-      labels[row.kind] +
-      (copies.length > 1 ? " " + (copies.indexOf(row) + 1) : "");
+    const number =
+      row.countdownNumber ??
+      (copies.length > 1 ? copies.indexOf(row) + 1 : undefined);
+    const type = labels[row.kind] + (number ? " " + number : "");
     const title =
       row.label === labels[row.kind] ? type : type + " · " + row.label;
     const duplicate =
-      matches.length > 1 || videos.some((video) => video.name === row.label);
+      !!row.countdownNumber ||
+      matches.length > 1 ||
+      videos.some((video) => video.name === row.label);
     names.set(row.id, { name: duplicate ? title : row.label, type, title });
   }
   // Video numbers denote stack position across rehearsal, routing and audio.

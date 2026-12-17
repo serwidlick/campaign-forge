@@ -21,7 +21,10 @@ export function LiveCountdowns({
 }) {
   const [sending, setSending] = useState(false);
   const [now, setNow] = useState(() => controller.hostNow(epoch));
-  const clocks = screens[0]?.countdowns;
+  // Keep controls in number order even when the GM changes paint order.
+  const clocks = screens[0]?.countdowns
+    ?.slice()
+    .sort((a, b) => a.number - b.number);
   const running = clocks?.some(
     (clock) => clock.untilMs != null && (now == null || clock.untilMs > now),
   );
@@ -58,7 +61,7 @@ export function LiveCountdowns({
         {clocks?.length === 1 ? "Countdown" : "Countdowns"} ·{" "}
         {screenNames(screens.map((s) => s.target))}
       </legend>
-      {clocks?.map((clock, index) => {
+      {clocks?.map((clock) => {
         const ms =
           clock.untilMs == null || now == null
             ? clock.remainingMs
@@ -74,13 +77,11 @@ export function LiveCountdowns({
         return (
           <div
             role="group"
-            aria-label={"Countdown " + (index + 1)}
+            aria-label={"Countdown " + clock.number}
             key={clock.id}
             className="flex flex-wrap items-center gap-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1"
           >
-            {clocks.length > 1 && (
-              <span className="text-ink-400">{index + 1}.</span>
-            )}
+            <span className="text-ink-400">{clock.number}.</span>
             <span className="mr-auto font-mono text-base font-bold tabular-nums text-ink-100">
               {countdownText(ms)}
             </span>

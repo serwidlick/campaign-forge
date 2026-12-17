@@ -41,6 +41,7 @@ fn saved_counters_clear_their_state_on_replacement_and_reject_invalid_values() {
     let (_dir, state, _root) = setup();
     for (kind, key, valid, bad) in [
         ("countdown", "durationSeconds", json!(91), json!(3601)),
+        ("countdown", "countdownNumber", json!(2), json!(17)),
         (
             "progress",
             "progress",
@@ -73,6 +74,23 @@ fn saved_counters_clear_their_state_on_replacement_and_reject_invalid_values() {
         assert_eq!(clean["items"][1]["frameLocked"], true);
         assert_eq!(clean["notes"], scene["notes"]);
     }
+}
+
+#[test]
+fn hidden_clocks_reserve_their_numbers() {
+    let (_dir, state, _) = setup();
+    let mut scene = draft();
+    for item in scene["items"].as_array_mut().unwrap() {
+        item["kind"] = json!("countdown");
+        item["text"] = Value::Null;
+        item["sourceId"] = Value::Null;
+        item["view"] = Value::Null;
+        item["countdownNumber"] = json!(2);
+    }
+    assert!(save_scene(&state, &scene).is_err());
+    scene["items"][1]["countdownNumber"] = json!(1);
+    let saved = save_scene(&state, &scene).unwrap();
+    assert_eq!(library(&state)["scenes"][0]["items"], saved["items"]);
 }
 
 fn mixed_draft() -> Value {

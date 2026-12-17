@@ -3,6 +3,7 @@ import {
   isWidget,
   maxItems,
   newItem,
+  numberCountdowns,
   swap,
   transform,
   type Kind,
@@ -119,8 +120,11 @@ export function placeLayer(
             : items.length || overVideo
               ? frames.card
               : frames.full;
+  // Reserve existing numbers before a swap can add or remove an earlier clock.
+  const next = [...numberCountdowns(items)];
+  const index = slot ? items.indexOf(slot) : items.length;
   const layer = slot
-    ? swap(slot, kind, sourceId)
+    ? swap(next[index]!, kind, sourceId)
     : newItem(
         kind,
         sourceId,
@@ -146,10 +150,7 @@ export function placeLayer(
     layer.view = slot.view;
   }
   if (kind === "text") layer.text = text;
-  return {
-    item: layer,
-    items: slot
-      ? items.map((i) => (i === slot ? layer : i))
-      : [...items, layer],
-  };
+  next[index] = layer;
+  const numbered = numberCountdowns(next);
+  return { item: numbered[index]!, items: numbered };
 }

@@ -669,6 +669,7 @@ export interface ScreenSummary {
   countdownSeq?: number;
   countdowns?: {
     id: string;
+    number: number;
     durationMs: number;
     remainingMs: number;
     untilMs: number | null;

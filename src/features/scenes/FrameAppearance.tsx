@@ -1,4 +1,4 @@
-import type { FrameStyle, SceneItem } from "./model";
+import { styleForKind, type FrameStyle, type SceneItem } from "./model";
 import { useContext } from "react";
 import { SceneChecks } from "./scene-checks";
 import { InspectorSection } from "./InspectorSection";
@@ -29,7 +29,7 @@ export function FrameAppearance({
   const automatic = ["text", "handout", "progress", "dice", "date"].includes(
     item.kind,
   );
-  const style: FrameStyle = item.style ?? {
+  const style: FrameStyle = styleForKind(item.kind, item.style) ?? {
     ...base,
     align: item.kind === "initiative" ? "left" : automatic ? "auto" : "center",
   };

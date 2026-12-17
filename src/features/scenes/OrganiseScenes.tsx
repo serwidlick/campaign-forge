@@ -91,7 +91,9 @@ export function OrganiseScenes({
           Keep {scene.items.length} foreground and {videos} video slots with
           their positions, frame styles and canvas size. Choose new clips when
           using the template. Sources, captions, links, crops, sound, private
-          notes, locks, screen choices and approvals are omitted.
+          notes, locks, screen choices and approvals are omitted. Countdown
+          timers reset to 60 seconds and progress trackers to 0 of 6. Templates
+          leave out public labels, event links and dice results.
         </p>
         <form
           className="flex gap-2"

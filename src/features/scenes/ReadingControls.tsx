@@ -165,8 +165,22 @@ export function ReadingControls({
   );
   const page = layer && "text" in layer ? layer : undefined;
   const board = layer && "board" in layer ? layer.board : undefined;
+  // Keep the full public count in the encounter controls. Measure the
+  // canvas projection, which may have shorter names or only a heading.
+  const { layer: compact } = useLayer(
+    reader,
+    campaign,
+    "initiative",
+    turns && item.compact && !item.hidden ? source : undefined,
+    item.annotations,
+    true,
+  );
+  const shown = item.compact ? compact : layer;
   const size = frameSize(canvas, item.rect);
-  const grid = board && turnGrid(board, size.width, size.height);
+  const grid =
+    shown && "board" in shown && shown.board.names.length
+      ? turnGrid(shown.board, size.width, size.height)
+      : undefined;
   return (
     <>
       {turns && source?.available && !item.hidden && (

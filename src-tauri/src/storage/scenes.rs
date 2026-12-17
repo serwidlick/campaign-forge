@@ -121,6 +121,9 @@ pub struct SceneItem {
     pub compact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_seconds: Option<u32>,
+    // GM-facing number, independent of paint order and visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub countdown_number: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -300,6 +303,7 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         return Err("Use at most 16 layers and 256 KiB of scene notes.".into());
     }
     let mut ids = HashSet::new();
+    let mut countdown_numbers = HashSet::new();
     for item in &scene.items {
         check_id(&item.id)?;
         if !ids.insert(&item.id) {
@@ -321,6 +325,13 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         ) || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
+        }
+        if let Some(number) = item.countdown_number
+            && (item.kind != "countdown"
+                || !(1..=16).contains(&number)
+                || !countdown_numbers.insert(number))
+        {
+            return Err("Give each countdown a different number from 1 to 16.".into());
         }
         if item.compact && item.kind != "initiative"
             || item
@@ -787,6 +798,7 @@ fn save(open: &mut OpenCampaign, mut scene: Scene) -> Result<Value, String> {
                         "style",
                         "compact",
                         "durationSeconds",
+                        "countdownNumber",
                         "progress",
                         "dice",
                     ],

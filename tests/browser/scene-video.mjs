@@ -160,6 +160,18 @@ export async function checkVideoTrial({ page, open, button }) {
   assert.equal(inset.video.border, "gold");
   assert.deepEqual(inset.video.crop, { x: 0.75, y: 0.25, zoom: 2 });
 
+  const border = inspector.getByLabel("Border", { exact: true });
+  await border.selectOption("none");
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene.tracks[1].video.border == null,
+  );
+  await border.selectOption("gold");
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene.tracks[1].video.border === "gold",
+  );
+
   // Sample both halves independently. The second layer covers the right
   // half, while the caption occupies only the bottom quarter.
   const orientation = page.getByLabel("Canvas orientation");

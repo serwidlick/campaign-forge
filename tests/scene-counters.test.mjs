@@ -26,6 +26,7 @@ test("saved counters are editable independent layers with undo and fully anonymo
   progress.text = "Deliver parcels";
   dice.dice = { sides: 20, values: [17] };
   timer.durationSeconds = 214;
+  timer.countdownNumber = 5;
   const changes = [
     { ...progress, progress: { value: 4, total: 7 } },
     { ...date, sourceId: null },
@@ -49,13 +50,18 @@ test("saved counters are editable independent layers with undo and fully anonymo
       "other",
     );
     assert.ok(replacement.frameLocked);
-    for (const key of ["durationSeconds", "progress", "dice"])
+    for (const key of [
+      "durationSeconds",
+      "countdownNumber",
+      "progress",
+      "dice",
+    ])
       assert.equal(replacement[key], undefined);
   });
   const template = records.templateFor(scene, "Four frames");
   assert.doesNotMatch(
     JSON.stringify(template),
-    /Deliver parcels|festival-id|durationSeconds|values|total/,
+    /Deliver parcels|festival-id|durationSeconds|countdownNumber|values|total/,
   );
   const copy = records.instantiate(template, "Copy", 2);
   assert.deepEqual(
@@ -63,6 +69,7 @@ test("saved counters are editable independent layers with undo and fully anonymo
     scene.items.map((i) => i.kind),
   );
   assert.equal(copy.items[2].durationSeconds, 60);
+  assert.equal(copy.items[2].countdownNumber, 1);
   assert.equal(copy.items[3].dice, undefined);
   assert.equal(copy.items[1].sourceId, undefined);
 });
@@ -89,6 +96,56 @@ test("a different saved clock cannot inherit the displayed clock just because it
     copy[3],
   ]);
   assert.equal(model.moveLayer(copy, 1, -1), copy);
+});
+
+test("countdown numbers survive reordering, reserve hidden positions and reuse a freed number", () => {
+  const first = { ...newItem("countdown"), hidden: true };
+  const second = { ...newItem("countdown"), countdownNumber: 2 };
+  const legacy = [first, second, newItem("countdown")];
+  const numbers = (items) => items.map((i) => i.countdownNumber);
+  assert.deepEqual(numbers(model.removeLayer(legacy, first)), [2, 3]);
+  const caption = placement.placeLayer(legacy, {
+    kind: "text",
+    text: "New",
+    replace: first,
+  });
+  assert.deepEqual(numbers(caption.items), [undefined, 2, 3]);
+  const earlier = { ...newItem("text"), text: "Earlier" };
+  const inserted = placement.placeLayer([earlier, ...legacy], {
+    kind: "countdown",
+    replace: earlier,
+  });
+  assert.deepEqual(numbers(inserted.items), [4, 1, 2, 3]);
+  const reordered = model.moveLayer(legacy, 2, -1);
+  assert.deepEqual(
+    reordered.map((i) => i.countdownNumber),
+    [1, 3, 2],
+  );
+  assert.equal(first.countdownNumber, undefined);
+  const removed = { ...swap(second, "text"), text: "Old caption" };
+  const other = [reordered[0], reordered[1], removed];
+  const result = placement.placeLayer(other, {
+    kind: "countdown",
+    replace: removed,
+  });
+  assert.equal(result.item.id, second.id);
+  assert.equal(result.item.countdownNumber, 2);
+  assert.equal(result.item, result.items.at(-1));
+});
+
+test("swapping Auto text to fixed-alignment clocks and boards preserves other style choices", () => {
+  const style = { align: "auto", placement: "bottom", border: "gold" };
+  const layer = { ...newItem("progress"), style };
+  for (const [kind, align] of [
+    ["countdown", "center"],
+    ["initiative", "left"],
+    ["date", "auto"],
+  ]) {
+    assert.deepEqual(swap(layer, kind).style, { ...style, align });
+    const explicit = { ...style, align: "right" };
+    assert.deepEqual(swap({ ...layer, style: explicit }, kind).style, explicit);
+  }
+  assert.equal(layer.style.align, "auto");
 });
 
 test("compact turn order survives a new encounter and template without carrying names", () => {

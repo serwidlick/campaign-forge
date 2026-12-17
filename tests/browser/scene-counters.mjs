@@ -154,16 +154,36 @@ export async function checkCounters({ page, open, button, canvas }) {
   await button("Turn order", dialog).click();
   await button("At the harbour", dialog).click();
   await button("Start encounter", inspector).click();
-  await inspector.getByLabel(/Compact · current/).check();
   const board = button("At the harbour", canvas);
+  const compact = inspector.getByLabel(/Compact · current/);
+  const warning = inspector.getByText(/^Small on TV/);
+  const height = inspector.getByLabel("Height %", { exact: true });
+  // This frame fits two names at a readable size but not all four.
+  await inspector.getByText("Position and size", { exact: true }).click();
+  await inspector.getByLabel("Width %", { exact: true }).fill("15");
+  await height.fill("14");
+  await warning.waitFor();
+  await compact.check();
   await board.getByText("Mira", { exact: true }).waitFor();
   await board.getByText("Masked rider", { exact: true }).waitFor();
   assert.doesNotMatch(await board.textContent(), /Tavi|Scout/);
+  await inspector.getByText("4 public", { exact: true }).waitFor();
+  assert.ok(await warning.isHidden());
+  await compact.uncheck();
+  await warning.waitFor();
+  await compact.check();
+  await warning.waitFor({ state: "hidden" });
   await button("Next turn", inspector).click();
   await board.getByText("Tavi", { exact: true }).waitFor();
   assert.doesNotMatch(await board.textContent(), /Mira|Scout/);
+  // A shallower frame needs a warning even in compact mode. The next
+  // turn is private, so the canvas then shows just the heading.
+  await height.fill("8");
+  await warning.waitFor();
   await button("Next turn", inspector).click();
   await board.getByText("Turn order", { exact: true }).waitFor();
+  await inspector.getByText("4 public", { exact: true }).waitFor();
+  assert.ok(await warning.isHidden());
   assert.doesNotMatch(
     await board.textContent(),
     /Mira|Masked rider|Tavi|Scout/,

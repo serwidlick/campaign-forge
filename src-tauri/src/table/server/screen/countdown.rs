@@ -41,6 +41,7 @@ enum Op {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Clock {
     id: String,
+    number: u8,
     duration_ms: u64,
     remaining_ms: u64,
     until_ms: Option<u64>,
@@ -95,22 +96,36 @@ impl State {
             return self.clear();
         };
         let before = std::mem::take(&mut self.clocks);
-        self.clocks = timers(&picture.scene)
-            .map(|layer| {
+        // Unnumbered v14 drafts use the same first-free rule as the editor.
+        // Include hidden timers when reserving numbers, but never publish them.
+        let items = &picture.scene.items;
+        let mut free = (1..=16).filter(|n| !items.iter().any(|i| i.countdown_number == Some(*n)));
+        self.clocks = items
+            .iter()
+            .filter(|i| i.kind == "countdown")
+            .filter_map(|layer| {
+                let number = layer.countdown_number.or_else(|| free.next())?;
+                if layer.hidden {
+                    return None;
+                }
                 let duration_ms = u64::from(layer.duration_seconds.unwrap_or(60)) * 1000;
                 if !new_show
                     && let Some(old) = before
                         .iter()
                         .find(|c| c.id == layer.id && c.duration_ms == duration_ms)
                 {
-                    return old.clone();
+                    return Some(Clock {
+                        number,
+                        ..old.clone()
+                    });
                 }
-                Clock {
+                Some(Clock {
                     id: layer.id.clone(),
+                    number,
                     duration_ms,
                     remaining_ms: duration_ms,
                     until_ms: None,
-                }
+                })
             })
             .collect();
     }

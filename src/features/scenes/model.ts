@@ -72,6 +72,7 @@ export interface SceneItem {
   frameLocked?: boolean;
   compact?: boolean;
   durationSeconds?: number;
+  countdownNumber?: number;
   progress?: { value: number; total: number };
   dice?: { sides: number; values: number[] };
   style?: FrameStyle | null;
@@ -233,6 +234,20 @@ export const maxItems = 16;
 export const maxTracks = 16;
 export const sourceType = "application/x-campaign-forge-scene-source";
 
+// Reserve hidden clocks too. Earlier drafts have no numbers, so assign
+// the first free number in stack order before changing that order.
+export function numberCountdowns(items: SceneItem[]) {
+  if (!items.some((i) => i.kind === "countdown" && !i.countdownNumber))
+    return items;
+  const used = new Set(items.map((i) => i.countdownNumber));
+  let number = 1;
+  return items.map((item) => {
+    if (item.kind !== "countdown" || item.countdownNumber) return item;
+    while (used.has(number)) number++;
+    return { ...item, countdownNumber: number++ };
+  });
+}
+
 export function newItem(
   kind: Kind,
   sourceId?: string,
@@ -375,6 +390,18 @@ export function duplicate(scene: Scene, order: number): Scene {
   };
 }
 
+// Timers and turn boards use fixed alignment. Resolve inherited Auto to
+// their renderer's default, including scenes saved before the swap fix.
+export function styleForKind(
+  kind: Kind,
+  style: SceneItem["style"],
+): SceneItem["style"] {
+  if (style?.align !== "auto") return style;
+  if (kind === "countdown") return { ...style, align: "center" };
+  if (kind === "initiative") return { ...style, align: "left" };
+  return style;
+}
+
 export function swap(
   item: SceneItem,
   kind: Kind,
@@ -385,7 +412,11 @@ export function swap(
     ...item,
     ...(item.kind === "initiative" &&
       kind !== "initiative" && { compact: undefined }),
-    ...(item.kind === "countdown" && { durationSeconds: undefined }),
+    ...(item.kind === "countdown" && {
+      durationSeconds: undefined,
+      ...(kind !== "countdown" && { countdownNumber: undefined }),
+    }),
+    ...(item.style && { style: styleForKind(kind, item.style) }),
     ...(item.kind === "progress" && { progress: undefined }),
     ...(item.kind === "dice" && { dice: undefined }),
     kind,
@@ -503,12 +534,19 @@ export function layerNeighbour(
       return i;
   return -1;
 }
+
+export function removeLayer(items: SceneItem[], layer: SceneItem) {
+  return numberCountdowns(items).filter((item) => item.id !== layer.id);
+}
+
 export function moveLayer(items: SceneItem[], index: number, step: 1 | -1) {
   const target = layerNeighbour(items, index, step);
   if (target === -1) return items;
-  const next = [...items];
-  next[index] = items[target]!;
-  next[target] = items[index]!;
+  const numbered =
+    items[index]!.kind === "countdown" ? numberCountdowns(items) : items;
+  const next = [...numbered];
+  next[index] = numbered[target]!;
+  next[target] = numbered[index]!;
   return next;
 }
 
@@ -781,6 +819,7 @@ function sameLayer(a: SceneItem, b: SceneItem) {
       a.fit === b.fit &&
       !!a.compact === !!b.compact &&
       a.durationSeconds === b.durationSeconds &&
+      a.countdownNumber === b.countdownNumber &&
       a.progress?.value === b.progress?.value &&
       a.progress?.total === b.progress?.total &&
       a.dice?.sides === b.dice?.sides &&
@@ -913,6 +952,9 @@ export function sameMix(a: Scene, b: Scene) {
           !!t.continueOnShow === !!s.continueOnShow &&
           t.lowerDuringCues === s.lowerDuringCues &&
           sameVideo(t.video ?? null, s.video ?? null) &&
+          // The host compares track fields exactly when resuming a live edit.
+          // Absent and "none" paint alike but are different saved tracks.
+          t.video?.border === s.video?.border &&
           t.video?.locked === s.video?.locked &&
           !!t.video?.frameLocked === !!s.video?.frameLocked &&
           t.video?.rate === s.video?.rate &&

@@ -70,6 +70,27 @@ test("video frame edits invalidate only the necessary checks", () => {
   assert.equal(layer.style.border, "gold");
 });
 
+test("live entry never substitutes a disk revision with a different video border field", () => {
+  const clean = media.newTrack(take, "video");
+  const incoming = {
+    ...scene,
+    id: "live",
+    revision: "displayed",
+    tracks: [clean],
+  };
+  const disk = structuredClone(incoming);
+  disk.revision = "resaved";
+  disk.tracks[0].video.border = "none";
+  assert.equal(model.samePicture(incoming, disk), true);
+  // prepareLive can only substitute a newer file when the host's strict
+  // track equality will accept it on the following foreground edit.
+  const candidate = { ...incoming, revision: disk.revision };
+  assert.equal(model.sameLayout(candidate, disk), false);
+  assert.equal(model.sameLayout(disk, candidate), false);
+  delete disk.tracks[0].video.border;
+  assert.equal(model.sameLayout(candidate, disk), true);
+});
+
 test("video-only templates are empty, ordered, and fill independent muted copies", () => {
   const template = records.templateFor(
     {

@@ -63,6 +63,7 @@ export function PdfPagePicker({
   const [decoded, setDecoded] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [name, setName] = useState("");
+  const [imported, setImported] = useState<Media>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const render = useRef<AbortController | null>(null);
@@ -85,6 +86,7 @@ export function PdfPagePicker({
     setError("");
     setPage(undefined);
     setPreview("");
+    setImported(undefined);
     setBusy(true);
     setPending(String(number));
     setEdges(full);
@@ -122,48 +124,61 @@ export function PdfPagePicker({
     }
   }
 
-  async function approve() {
-    const job = render.current;
-    if (!job || !decoded || !preview || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const data = preview.split(",")[1];
-      const picture = await sceneCommand<Media>({
+  // Import creates a file even if inspection or approval subsequently fails.
+  // Keep its identity for this review and recheck the exact crop on every retry.
+  async function savePicture(job: AbortController) {
+    const data = preview.split(",")[1];
+    let picture = imported;
+    if (!picture) {
+      picture = await sceneCommand<Media>({
         action: "import",
         campaignId,
         name: name.trim(),
         data,
       });
       if (render.current !== job) return;
-      // Bind screen permission to the bytes the GM actually reviewed, even
-      // if the new original has been edited on disk since the import.
-      const stored = await sceneCommand<{ data: string; revision: string }>({
-        action: "inspect",
-        campaignId,
-        id: picture.id,
-      });
-      if (render.current !== job) return;
-      if (stored.data !== data || stored.revision !== picture.revision)
-        throw new Error(
-          "The imported picture changed. Review it again in Media.",
-        );
-      const result = await sceneCommand<Media>({
-        action: "approve",
-        campaignId,
-        id: picture.id,
-        revision: picture.revision,
-        approved: true,
-      });
-      if (!result.approved || result.id !== picture.id)
-        throw new Error("Check the imported picture in Media.");
-      await refresh();
-      if (render.current === job) add.current(result.id);
-    } catch (err) {
-      if (render.current === job) {
-        setError(errorMessage(err));
-        void refresh();
+      setImported(picture);
+    }
+    const stored = await sceneCommand<{ data: string; revision: string }>({
+      action: "inspect",
+      campaignId,
+      id: picture.id,
+    });
+    if (render.current !== job) return;
+    if (stored.data !== data || stored.revision !== picture.revision)
+      throw new Error(
+        "The imported picture changed. Review it again in Media.",
+      );
+    if (picture.approved) return picture;
+    const result = await sceneCommand<Media>({
+      action: "approve",
+      campaignId,
+      id: picture.id,
+      revision: picture.revision,
+      approved: true,
+    });
+    if (render.current !== job) return;
+    if (!result.approved || result.id !== picture.id)
+      throw new Error("Check the imported picture in Media.");
+    setImported(result);
+    return result;
+  }
+
+  async function approve() {
+    const job = render.current;
+    if (!job || !decoded || !preview || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      let result;
+      try {
+        result = await savePicture(job);
+      } finally {
+        if (render.current === job) await refresh();
       }
+      if (result && render.current === job) add.current(result.id);
+    } catch (err) {
+      if (render.current === job) setError(errorMessage(err));
     } finally {
       if (render.current === job) setBusy(false);
     }
@@ -391,29 +406,33 @@ export function PdfPagePicker({
             <input
               value={name}
               maxLength={160}
-              disabled={busy}
+              disabled={busy || !!imported}
               className={field}
               onChange={(e) => setName(e.currentTarget.value)}
             />
           </label>
           <div className="flex flex-wrap justify-between gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setPreview("");
-                setError("");
-              }}
-            >
-              Back to crop
-            </Button>
+            {imported ? (
+              <span className="self-center text-ink-400">Saved in Media</span>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setPreview("");
+                  setError("");
+                }}
+              >
+                Back to crop
+              </Button>
+            )}
             <Button
               size="sm"
               disabled={busy || !decoded || !name.trim()}
               onClick={() => void approve()}
             >
-              Approve and add
+              {imported?.approved ? "Add picture" : "Approve and add"}
             </Button>
           </div>
         </>

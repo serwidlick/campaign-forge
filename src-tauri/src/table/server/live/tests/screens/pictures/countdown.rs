@@ -43,6 +43,7 @@ async fn saved_countdown_is_one_confirmed_show_with_a_shared_deadline() {
     scene["items"][0]["kind"] = json!("countdown");
     scene["items"][0]["text"] = Value::Null;
     scene["items"][0]["durationSeconds"] = json!(90);
+    scene["items"][0]["countdownNumber"] = json!(2);
     scene["items"][1]["kind"] = json!("countdown");
     scene["items"][1]["durationSeconds"] = json!(321);
     poll_media(&table, &first, None).await;
@@ -67,6 +68,7 @@ async fn saved_countdown_is_one_confirmed_show_with_a_shared_deadline() {
         assert_eq!(layers.as_array().unwrap().len(), 1);
         assert!(layers[0]["untilMs"].is_null());
         assert_eq!(layers[0]["remainingMs"], 90000);
+        assert!(layers[0].get("number").is_none());
         assert!(!fresh.to_string().contains(&id));
         assert!(frame(&table, token, &fresh).await.status().is_success());
         // Force an immediate renewal by reporting an out-of-date sequence.
@@ -75,6 +77,7 @@ async fn saved_countdown_is_one_confirmed_show_with_a_shared_deadline() {
     let status = command(host, json!({"action":"status","target":0}))
         .await
         .unwrap();
+    assert_eq!(status["screens"][0]["countdowns"][0]["number"], 2);
     let start = control(&status, &id, "start");
     let mut stale = start.clone();
     stale["playbackRevision"] = json!(crate::table::PLAYBACK_REVISION - 1);

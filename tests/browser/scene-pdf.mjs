@@ -63,6 +63,8 @@ export async function checkPdfPage({ page, open, button }) {
   page.on("request", record);
   await page.evaluate(() => {
     window.pdfCalls = [];
+    const pictures = new Map();
+    window.pictureList = [];
     const original = window.project;
     window.project = async (input) => {
       const { action, name, id, revision, approved } = input;
@@ -70,24 +72,36 @@ export async function checkPdfPage({ page, open, button }) {
         return original(input);
       window.pdfCalls.push(input);
       if (action === "import") {
-        window.crop = input.data;
-        window.pictureList = [
-          { id: "snapshot", name, approved: false, revision: "original" },
-        ];
-        return { ...window.pictureList[0] };
-      }
-      if (action === "inspect")
-        return {
-          data: window.changed ? "other" : window.crop,
+        // Each import creates another real record, even for identical bytes.
+        const picture = {
+          id: "snapshot-" + (pictures.size + 1),
+          name,
+          approved: false,
           revision: "original",
         };
-      if (id !== "snapshot" || !approved || revision !== "original")
+        pictures.set(picture.id, input.data);
+        window.pictureList.push(picture);
+        return { ...picture };
+      }
+      const picture = window.pictureList.find((item) => item.id === id);
+      if (!picture) throw Error("Picture missing");
+      if (action === "inspect") {
+        if (window.pdfFault === "inspect") throw Error("Inspection failed");
+        if (window.pdfFault === "wait")
+          await new Promise((resolve) => {
+            window.finishInspection = resolve;
+          });
+        return {
+          data: window.pdfFault === "bytes" ? "other" : pictures.get(id),
+          revision:
+            window.pdfFault === "revision" ? "edited" : picture.revision,
+        };
+      }
+      if (!approved || revision !== picture.revision)
         throw Error("Unexpected approval");
-      Object.assign(window.pictureList[0], {
-        approved: true,
-        revision: "approved",
-      });
-      return { ...window.pictureList[0] };
+      if (window.pdfFault === "approve") throw Error("Approval failed");
+      Object.assign(picture, { approved: true, revision: "approved" });
+      return { ...picture };
     };
   });
   await button("Add item").click();
@@ -145,23 +159,31 @@ export async function checkPdfPage({ page, open, button }) {
     "only blue pixels remain, no annotation, neighbour or off-crop pixels",
   );
   assert.equal(await page.evaluate(() => window.pdfCalls.length), 0);
-  await page.evaluate(() => (window.changed = true));
-  await button("Approve and add", dialog).click();
-  await dialog.getByText(/imported picture changed/).waitFor();
+  const attempt = async (fault, message) => {
+    await page.evaluate((mode) => (window.pdfFault = mode), fault);
+    await button("Approve and add", dialog).click();
+    if (message) await dialog.getByText(message).waitFor();
+  };
+  await attempt("bytes", /imported picture changed/);
+  assert.ok(await dialog.getByLabel("Picture name").isDisabled());
+  await attempt("inspect", "Inspection failed");
+  await attempt("revision", /imported picture changed/);
   assert.deepEqual(
     await page.evaluate(() => window.pdfCalls.map((c) => c.action)),
-    ["import", "inspect"],
+    ["import", "inspect", "inspect", "inspect"],
   );
-  await page.evaluate(() => (window.changed = false));
-  await button("Approve and add", dialog).click();
+  await attempt("approve", "Approval failed");
+  await attempt(null);
   await dialog.waitFor({ state: "hidden" });
   const calls = await page.evaluate(() => window.pdfCalls);
   assert.deepEqual(
-    calls.map((c) => c.action),
-    ["import", "inspect", "import", "inspect", "approve"],
+    calls.slice(4).map((c) => c.action),
+    ["inspect", "approve", "inspect", "approve"],
   );
-  assert.equal(calls[2].data, png.data);
-  assert.equal(calls[2].name, "PDF page 2");
+  assert.equal(calls[0].data, png.data);
+  assert.equal(calls[0].name, "PDF page 2");
+  assert.ok(calls.slice(1).every((call) => call.id === "snapshot-1"));
+  assert.equal(await page.evaluate(() => window.pictureList.length), 1);
   assert.doesNotMatch(
     JSON.stringify(calls),
     /Secret appendix|Private appendix/,
@@ -170,10 +192,35 @@ export async function checkPdfPage({ page, open, button }) {
   await page.waitForFunction(() => window.lastSavedScene);
   const item = await page.evaluate(() => window.lastSavedScene.items.at(-1));
   assert.equal(item.kind, "image");
-  assert.equal(item.sourceId, "snapshot");
+  assert.equal(item.sourceId, "snapshot-1");
+
+  // Closing a pending picker must never approve its private import or add it.
+  await button("Add item").click();
+  await button("PDF page", dialog).click();
+  await choose(twoPages());
+  await dialog.getByAltText("Private page 1").waitFor({ timeout: 12000 });
+  await button("Review crop", dialog).click();
+  await attempt("wait");
+  await page.waitForFunction(() => !!window.finishInspection);
+  await button("Close", dialog).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.finishInspection());
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.ok(await button("Save scene").isDisabled(), "draft stayed untouched");
+  assert.deepEqual(
+    await page.evaluate(() => window.pictureList.map((p) => p.approved)),
+    [true, false],
+  );
+  assert.deepEqual(
+    await page.evaluate(
+      (n) => window.pdfCalls.slice(n).map((c) => c.action),
+      calls.length,
+    ),
+    ["import", "inspect"],
+  );
   page.off("request", record);
   assert.deepEqual(external, []);
   console.log(
-    "PDF · offline page, cropped PNG review, changed bytes refused, approved picture added",
+    "PDF · cropped PNG, changed bytes and revisions refused, single import across retries and no approval after dismissal",
   );
 }

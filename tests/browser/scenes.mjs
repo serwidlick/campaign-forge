@@ -233,7 +233,7 @@ try {
   await checkSceneMedia({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
-  await checkCountdowns({ page, open, button });
+  await checkCountdowns({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();

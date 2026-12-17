@@ -103,6 +103,8 @@ For loose artwork, choose **Scenes → Media → Import files**. A remote GM can
 2. Drag a box around the part to share, or adjust the four edge sliders. Choose **Review crop** and check **Actual size**. PDF annotations and form entries are omitted, so check for private details that markup covered. Use **Back to crop** to make changes.
 3. Name the picture, choose **Approve and add**, then preview the scene before showing it. The campaign stores the approved crop as a PNG. The PDF, neighbouring pages and areas outside the crop stay on the device where you selected the file.
 
+If approval fails after import, retry in the same window to reuse the saved picture. If the file changed, review the new version in **Media** before approving it.
+
 This creates a fixed **Image** layer. You can move and reframe it like any other picture. To share a revised page, repeat the import and approve the new picture. To withdraw the old one, clear **Available for screens** in **Media**.
 
 ### Import and preview media
@@ -431,7 +433,7 @@ Choose **Scene → Add item**, then select a layer in the inspector. Use **Edit 
 
 Choose **Scene → Add item → Countdown**. Pick a preset or enter 1 to 3,600 seconds. Move the frame, resize it and choose its border, background and alignment. The digits sit above the scene artwork. Saving stores the duration and appearance. Opening, previewing or showing the scene leaves the countdown stopped.
 
-Open **Now playing**, choose the screen you want to watch and check the screen names beside **Countdown**. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+Open **Now playing**, choose the screen you want to watch and check the screen names beside **Countdown**. Match the number to the layer in the editor. Hidden timers keep their numbers, and changing the layer order leaves the numbers unchanged. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
 
 The countdown continues while you move the map, use the temporary timer or close Now playing. A screen that reconnects before its permission expires catches up to the host clock. Changing the duration or hiding the layer resets the clock. **Blank** and a replacement Show clear the old clocks.
 
@@ -464,7 +466,7 @@ Saving a private revision can leave the original on just one TV. If a **Live onl
 
 ### Organise and recover scenes
 
-- Star a saved scene to find it under **Favourites**. Choose **⋯** at the bottom of the scene list for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content.
+- Star a saved scene to find it under **Favourites**. Choose **⋯** at the bottom of the scene list for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content. Each new countdown starts at 60 seconds and each progress tracker starts at 0 of 6. Templates omit the original labels, event links and dice results.
 - **Save variant** in **⋯ Scene options** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
 - Open **⋯ Scene options** in the top bar for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
 
