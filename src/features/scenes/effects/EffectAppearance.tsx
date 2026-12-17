@@ -3,7 +3,7 @@ import type { Sources } from "../model";
 import { CardSource } from "../VisualCueSource";
 import { field } from "../scene-style";
 import { visualSettings } from "../visual-presets";
-import { drawingNames, editLayers } from "./recipes";
+import { drawingNames, editLayers, newLayer } from "./recipes";
 
 const title = (value: string) => value[0]!.toUpperCase() + value.slice(1);
 
@@ -128,15 +128,30 @@ export function EffectAppearance({
   cue,
   change,
   sources,
+  creating,
 }: {
   cue: VisualCue;
   change: (next: VisualCue) => void;
   sources: Sources;
+  creating: boolean;
 }) {
   if (!cue.recipe) return null;
   const { layers } = cue.recipe;
   const multiple = layers.length > 1;
   const onlyVisible = layers.filter((part) => !part.hidden).length === 1;
+  // A recipe needs a visible drawing. Preserve the order and visibility
+  // of every other part when the GM removes the campaign image.
+  const needsParticles = layers.every(
+    (part) => part.hidden || part.renderer === "artwork",
+  );
+  function unlinkArtwork() {
+    const next = needsParticles
+      ? layers.map((part) =>
+          part.renderer === "artwork" ? newLayer("particles") : part,
+        )
+      : layers.filter((part) => part.renderer !== "artwork");
+    change(editLayers(cue, next));
+  }
   const replace = (next: EffectLayer) =>
     change(
       editLayers(
@@ -185,7 +200,20 @@ export function EffectAppearance({
             </div>
           )}
           {part.renderer === "artwork" && (
-            <CardSource cue={cue} change={change} sources={sources} />
+            <>
+              <CardSource cue={cue} change={change} sources={sources} />
+              {!creating && (
+                <button
+                  type="button"
+                  className="min-h-8 text-ember-300 hover:underline"
+                  onClick={unlinkArtwork}
+                >
+                  {needsParticles
+                    ? "Replace artwork with particles"
+                    : "Remove artwork"}
+                </button>
+              )}
+            </>
           )}
           {part.renderer === "particles" ? (
             <Particles

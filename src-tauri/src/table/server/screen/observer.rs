@@ -115,6 +115,10 @@ impl Session {
         }
     }
 
+    pub(super) fn keeps_visuals(&self) -> bool {
+        self.output.keep_visuals && self.visual.supported
+    }
+
     // Both TV delivery and GM observation start with exactly these fields.
     pub(super) fn public_frame(&self) -> Value {
         let revision = self.revision;
@@ -123,7 +127,7 @@ impl Session {
             Some(item) if item.picture.is_some() => {
                 let mut frame =
                     json!({"state":"present","revision":revision,"frame":self.frame_key});
-                if self.output.keep_visuals && self.visual.supported {
+                if self.keeps_visuals() {
                     frame["keepVisuals"] = json!(true);
                 }
                 frame

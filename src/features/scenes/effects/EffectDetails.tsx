@@ -371,7 +371,12 @@ export function EffectDetails({
           className="min-w-0 space-y-3 [&_input]:accent-ember-400"
         >
           {cue.recipe && (
-            <EffectAppearance cue={cue} sources={sources} change={change} />
+            <EffectAppearance
+              cue={cue}
+              sources={sources}
+              change={change}
+              creating={create}
+            />
           )}
           <VisualCueFields
             scene={preview}

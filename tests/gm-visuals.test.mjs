@@ -375,6 +375,45 @@ test("group delivery remembers each member's paint even after another start or e
   assert.deepEqual(expired.missing, []);
 });
 
+test("a pan or turn can carry the same cue receipts to a newer frame", () => {
+  const screen = groupedSeat(1);
+  const request = visualRequest("all", [screen], { groupId: "arrival" });
+  const pan = { ...started(screen), revision: 12, keepVisuals: true };
+  const pending = visualProgress(request, [pan]).next;
+  assert.deepEqual(pending.missing, []);
+  assert.deepEqual(pending.waiting[0].members, ["storm"]);
+  const storm = pan.activeVisuals.find((c) => c.id === "storm");
+  const turn = {
+    ...pan,
+    revision: 13,
+    visualResult: { requestId: "turn", state: "painted" },
+    activeVisuals: [],
+    visualReceipts: [{ ...storm, state: "painted" }],
+  };
+  const done = visualProgress(pending, [turn]).next;
+  assert.deepEqual(done.waiting, []);
+  assert.deepEqual(done.missing, []);
+  for (const change of [
+    { keepVisuals: false },
+    { pairingRevision: 10 },
+    { presentationId: "next-show" },
+    { visualReceipts: [] },
+    { revision: 10 },
+  ]) {
+    assert.deepEqual(
+      visualProgress(pending, [{ ...turn, ...change }]).next.missing,
+      [1],
+    );
+  }
+  const stop = visualRequest("clear", [pan], { stopGroupId: "arrival" });
+  assert.deepEqual(addVisualRequest([pending], stop), [stop]);
+  const cleared = {
+    ...turn,
+    visualResult: { requestId: "clear", state: "cleared" },
+  };
+  assert.deepEqual(visualProgress(stop, [cleared]).next.missing, []);
+});
+
 test("a second Play all cannot erase a first group's pending paint or timeout", () => {
   const screen = groupedSeat(1);
   screen.visualCues = screen.visualCues.map((c) => ({

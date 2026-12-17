@@ -551,6 +551,149 @@ test("the installed transport keeps the binary fragment and clock separate from 
   }
 });
 
+test("a linked fragment retired before the next poll cannot close the mix", async () => {
+  const players = [];
+  const revoked = [];
+  const requests = new Map();
+  const window = {
+    AbortController,
+    performance: { now: () => 124 },
+    setTimeout() {},
+    clearTimeout() {},
+    document: {
+      getElementById: () => new EventTarget(),
+      createElement() {
+        const player = Object.assign(new EventTarget(), {
+          readyState: 4,
+          currentTime: 0,
+          paused: false,
+          async play() {},
+          pause() {},
+          removeAttribute() {},
+          load() {},
+        });
+        players.push(player);
+        return player;
+      },
+    },
+    MediaSource: class extends EventTarget {
+      static isTypeSupported() {
+        return true;
+      }
+      addSourceBuffer() {
+        return Object.assign(new EventTarget(), {
+          buffered: { length: 0 },
+          appendBuffer() {},
+        });
+      }
+    },
+    URL: {
+      createObjectURL(source) {
+        queueMicrotask(() => source.dispatchEvent(new Event("sourceopen")));
+        return "blob:" + players.length;
+      },
+      revokeObjectURL(url) {
+        revoked.push(url);
+      },
+    },
+  };
+  const receiver = createPlayback(window, async (_, { trackId }) => {
+    if (trackId === "music" || trackId === "sibling") return fragment();
+    return new Promise((resolve) => requests.set(trackId, resolve));
+  });
+  const music = {
+    id: "music",
+    kind: "music",
+    mime: "audio/mp4",
+    durationMs: 10000,
+    times: [0],
+    level: 1,
+  };
+  const linked = (id) => ({
+    ...music,
+    kind: "effect",
+    id,
+    manual: true,
+    triggerMs: 0,
+    visualLinked: true,
+  });
+  const keep = [music, linked("sibling")];
+  const sync = (seq, extras = []) => {
+    const current = {
+      id: "show",
+      seq,
+      startMs: 0,
+      positionMs: 0,
+      volume: 1,
+      tracks: [...keep, ...extras],
+    };
+    receiver.sync(
+      { state: "present", frame: "picture", playback: { nowMs: 124, current } },
+      "paired",
+      15000,
+    );
+  };
+  sync(1);
+  receiver.paint({ naturalWidth: 1280, naturalHeight: 720 });
+  await setImmediate();
+  sync(1);
+  assert.equal(receiver.report().current.status, "playing");
+  const wave = { ...linked("wave"), duckMusic: true };
+  sync(2, [wave]);
+  await setImmediate();
+  requests.get("wave")(new Response("{}", { status: 409 }));
+  await setImmediate();
+  assert.deepEqual(revoked, ["blob:3"]);
+  // A delayed snapshot must not retry the missing stream or duck music.
+  sync(2, [wave]);
+  assert.equal(players.length, 3);
+  assert.equal(players[0].volume, 1);
+  assert.equal(receiver.report().current.status, "playing");
+  assert.deepEqual(receiver.report().current.failedLinks, ["wave"]);
+  sync(3);
+  assert.equal(receiver.report().current.failedLinks, undefined);
+  assert.equal(players.length, 3);
+  assert.equal(receiver.report().current.status, "playing");
+  // Drain failures in bounded batches as the host removes each voice.
+  const batch = ["a", "b", "c"].map(linked);
+  sync(4, batch);
+  await setImmediate();
+  for (const { id } of batch)
+    requests.get(id)(new Response("{}", { status: 409 }));
+  await setImmediate();
+  assert.deepEqual(receiver.report().current.failedLinks, ["a", "b"]);
+  sync(5, batch.slice(2));
+  assert.deepEqual(receiver.report().current.failedLinks, ["c"]);
+  sync(6);
+  assert.equal(receiver.report().current.status, "playing");
+  assert.equal(revoked.length, 4);
+  // A TV may also run out of decoders before a channel has been registered.
+  const create = window.document.createElement;
+  window.document.createElement = () => {
+    throw new Error("Decoder unavailable");
+  };
+  sync(7, [linked("unavailable")]);
+  window.document.createElement = create;
+  assert.deepEqual(receiver.report().current.failedLinks, ["unavailable"]);
+  assert.equal(receiver.report().current.status, "playing");
+  sync(8, [linked("broken")]);
+  await setImmediate();
+  Object.defineProperty(players.at(-1), "readyState", {
+    get() {
+      throw new Error("Decoder lost");
+    },
+  });
+  sync(8, [linked("broken")]);
+  assert.deepEqual(receiver.report().current.failedLinks, ["broken"]);
+  assert.equal(receiver.report().current.status, "playing");
+  sync(9);
+  // A real failure of the bed still reports a failed program.
+  players[0].dispatchEvent(new Event("error"));
+  assert.equal(receiver.report().current.status, "failed");
+  assert.equal(revoked.length, players.length);
+  receiver.dispose();
+});
+
 test("late commands and pointer traffic cannot resume an expired or interrupted mix", () => {
   let now = 0;
   const elements = { film: {}, allowMedia: new EventTarget() };

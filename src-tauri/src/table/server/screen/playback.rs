@@ -13,6 +13,7 @@ use program::{Program, Voice};
 use transition::Pending;
 
 pub(super) const LEAD_MS: u64 = 250;
+const MAX_EXTRA_VOICES: usize = 8;
 
 pub(super) fn clock() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -168,10 +169,13 @@ fn legacy_and_overlapping_receiver_probes_keep_only_common_capabilities() {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Report {
     id: String,
     seq: u64,
     status: StatusCode,
+    #[serde(default)]
+    failed_links: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +287,30 @@ impl HeldVideo {
 }
 
 impl Playback {
+    // A mixer change can overtake a failed fragment. The disposable voice
+    // ID still identifies the exact play until that voice is released.
+    pub(super) fn failed_visual_links(&self, receipt: Option<&Receipt>) -> Vec<visual::SoundLink> {
+        let Some(report) = receipt.and_then(|r| r.current.as_ref()) else {
+            return vec![];
+        };
+        if !(1..=MAX_EXTRA_VOICES).contains(&report.failed_links.len()) {
+            return vec![];
+        }
+        let Some(program) = self
+            .current
+            .as_ref()
+            .filter(|p| p.id == report.id && (1..=p.seq).contains(&report.seq))
+        else {
+            return vec![];
+        };
+        program
+            .voices
+            .iter()
+            .filter(|v| report.failed_links.contains(&v.id))
+            .filter_map(|v| v.visual_link)
+            .collect()
+    }
+
     pub(super) fn output_key(&self) -> (u64, Option<u64>, bool) {
         (
             self.generation,

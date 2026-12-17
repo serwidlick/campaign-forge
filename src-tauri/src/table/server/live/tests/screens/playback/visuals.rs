@@ -337,15 +337,27 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
 
 #[tokio::test]
 async fn weather_owns_only_its_linked_voice_even_when_the_mix_is_paused() {
-    check_weather_voices(false).await;
+    check_weather_voices(VoiceCheck::Timed).await;
 }
 
 #[tokio::test]
 async fn losing_a_painted_recipe_releases_only_its_own_voice() {
-    check_weather_voices(true).await;
+    check_weather_voices(VoiceCheck::Recipe).await;
 }
 
-async fn check_weather_voices(with_recipe: bool) {
+#[tokio::test]
+async fn a_late_fragment_failure_spares_a_replay_and_unrelated_sound() {
+    check_weather_voices(VoiceCheck::FailedLink).await;
+}
+
+enum VoiceCheck {
+    Timed,
+    Recipe,
+    FailedLink,
+}
+
+async fn check_weather_voices(check: VoiceCheck) {
+    let with_recipe = matches!(check, VoiceCheck::Recipe);
     let table = plain_table().await;
     let host = &table.served;
     let state = table.app.state::<AppState>();
@@ -436,6 +448,68 @@ async fn check_weather_voices(with_recipe: bool) {
     let kept = command(host, weather(&paused, &rain, "triggerVisual", false))
         .await
         .unwrap();
+    if matches!(check, VoiceCheck::FailedLink) {
+        let both = command(host, weather(&kept, &waves, "triggerVisual", false))
+            .await
+            .unwrap();
+        let packet = poll(report(program, "paused"), Value::Null, ack.clone()).await;
+        let mix = &packet["playback"]["current"];
+        let tracks = mix["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 4);
+        let mut receipt = json!({"pages":1,"dimensions":[1280,720],"ack":ack,
+            "visualSeq":both["visualSeq"],"visualLayers":[],
+            "playback":{"audio":true,"video":true,"audioGroups":true,
+                "current":report(mix,"paused")}});
+        let send =
+            async |input| read(request(&table.http, &table.origin, "poll", &tv, input).await).await;
+        // Rain's fragment was still in flight when the GM stopped and
+        // restarted it. Neither its stale ID nor the standalone voice owns a play.
+        let stopped = command(host, weather(&both, &rain, "clearVisual", false))
+            .await
+            .unwrap();
+        let replay = command(host, weather(&stopped, &rain, "triggerVisual", false))
+            .await
+            .unwrap();
+        let stale = json!({"playbackId":mix["id"],"trackId":tracks[2]["id"],"index":0});
+        assert_eq!(
+            request(&table.http, &table.origin, "media", &tv, stale)
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        receipt["playback"]["current"]["failedLinks"] = json!([tracks[2]["id"], tracks[1]["id"]]);
+        let after = send(receipt.clone()).await;
+        let next = &after["playback"]["current"];
+        assert_eq!(next["seq"], replay["playback"]["seq"]);
+        assert_eq!(next["tracks"].as_array().unwrap().len(), 4);
+        assert_ne!(next["tracks"][3]["id"], tracks[2]["id"]);
+        assert_eq!(next["tracks"][2]["id"], tracks[3]["id"]);
+        // Waves is still the same play even though both sequences advanced.
+        // Only the program that issued its voice can report it failed.
+        receipt["playback"]["current"]["failedLinks"] = json!([tracks[3]["id"]]);
+        let mut other = receipt.clone();
+        other["playback"]["current"]["id"] = json!(Uuid::new_v4().to_string());
+        assert_eq!(send(other).await["playback"]["current"]["seq"], next["seq"]);
+        let failed = send(receipt).await;
+        let surviving = &failed["playback"]["current"];
+        assert_eq!(surviving["paused"], true);
+        assert_eq!(surviving["tracks"].as_array().unwrap().len(), 3);
+        for (remaining, prior) in [0_usize, 1, 3].into_iter().enumerate() {
+            assert_eq!(
+                surviving["tracks"][remaining]["id"],
+                next["tracks"][prior]["id"]
+            );
+        }
+        let status = command(host, json!({"action":"status"})).await.unwrap();
+        assert_eq!(status["playback"]["interrupted"], false);
+        assert_eq!(status["activeVisuals"].as_array().unwrap().len(), 1);
+        assert_eq!(status["activeVisuals"][0]["id"], rain["id"]);
+        assert_eq!(status["visualFailures"].as_array().unwrap().len(), 1);
+        assert_eq!(status["visualFailures"][0]["id"], waves["id"]);
+        assert_eq!(status["visualFailures"][0]["sound"], true);
+        table.close().await;
+        return;
+    }
     if with_recipe {
         let accepted = command(host, weather(&kept, &ash, "triggerVisual", false))
             .await

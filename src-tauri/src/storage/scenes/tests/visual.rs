@@ -640,4 +640,25 @@ fn artwork_requires_approved_transparent_png_and_is_bound_to_a_public_rendition(
         .unwrap_err()
         .contains("Aurora")
     );
+    // Restore the saved style and replace its artwork. The old key must
+    // disappear from disk as well as from the response to the editor.
+    let mut updated = saved["effect"].clone();
+    updated["archived"] = json!(false);
+    updated.as_object_mut().unwrap().remove("artworkId");
+    updated["data"]["recipe"] = recipe_draft(1)["visualCues"][0]["recipe"].clone();
+    let unlinked = recipe_call(
+        &state,
+        json!({"action":"effects","request":{"action":"save","effect":updated,
+            "revision":saved["revision"]}}),
+        3,
+    )
+    .unwrap();
+    assert_eq!(unlinked["effect"]["id"], saved["effect"]["id"]);
+    assert!(unlinked["effect"].get("artworkId").is_none());
+    command(
+        &state,
+        json!({"action":"remove","id":record["id"],"revision":revoked["revision"],
+            "references":[]}),
+    )
+    .unwrap();
 }

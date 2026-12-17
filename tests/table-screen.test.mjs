@@ -1045,7 +1045,11 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
     pointerSeq: seq,
     dimensions: [32768, 32768],
     soundTest: { ...body.soundTest, revision: seq, status: "interrupted" },
-    playback: { ...body.playback, current: receipt, pending: receipt },
+    playback: {
+      ...body.playback,
+      current: { ...receipt, failedLinks: ["b".repeat(36), "c".repeat(36)] },
+      pending: receipt,
+    },
   };
   assert.ok(Buffer.byteLength(JSON.stringify(request)) <= 1024);
 });

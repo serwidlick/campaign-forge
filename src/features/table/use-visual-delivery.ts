@@ -88,6 +88,29 @@ export function visualRequest(
   };
 }
 
+// A pan or public turn can carry a play across picture revisions. Require
+// evidence of the original request from that same pairing and Show. This
+// applies only to receipts, never to authorising a new command.
+function sameVisualRequest(
+  before: ScreenSummary,
+  tv: ScreenSummary,
+  id: string,
+) {
+  if (before.presentationId !== tv.presentationId) return false;
+  if (samePaint(before, tv)) return true;
+  return (
+    tv.keepVisuals &&
+    tv.revision > before.revision &&
+    tv.target === before.target &&
+    before.pairingRevision != null &&
+    before.pairingRevision === tv.pairingRevision &&
+    !!before.presentationId &&
+    (tv.visualResult?.requestId === id ||
+      tv.activeVisuals?.some((c) => c.requestId === id) ||
+      tv.visualReceipts?.some((c) => c.requestId === id))
+  );
+}
+
 /** Once a TV reports a member painted, its later expiry cannot undo that
  * receipt. A new picture, pairing or Show cannot confirm the old request. */
 export function visualProgress(request: Request, screens: ScreenSummary[]) {
@@ -97,11 +120,7 @@ export function visualProgress(request: Request, screens: ScreenSummary[]) {
   for (const receipt of request.waiting) {
     const { before, members } = receipt;
     const tv = screens.find((s) => s.target === before.target);
-    if (
-      !tv?.activeVisuals ||
-      !samePaint(tv, before) ||
-      tv.presentationId !== before.presentationId
-    ) {
+    if (!tv?.activeVisuals || !sameVisualRequest(before, tv, request.id)) {
       missing.add(before.target);
       continue;
     }
@@ -174,11 +193,8 @@ export function visualProgress(request: Request, screens: ScreenSummary[]) {
 export function addVisualRequest(requests: Request[], request: Request) {
   const pending = requests.flatMap((prior) => {
     const waiting = prior.waiting.flatMap((receipt) => {
-      const next = request.waiting.find(
-        (r) =>
-          r.before.target === receipt.before.target &&
-          samePaint(r.before, receipt.before) &&
-          r.before.presentationId === receipt.before.presentationId,
+      const next = request.waiting.find((r) =>
+        sameVisualRequest(receipt.before, r.before, prior.id),
       );
       if (!next) return [receipt];
       const members = receipt.members.filter(

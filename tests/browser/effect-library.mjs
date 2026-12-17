@@ -198,6 +198,39 @@ export async function checkEffectLibrary({ open, page, button }) {
   assert.deepEqual(composed.layers[0], saved.data.recipe.layers[0]);
   assert.equal(composed.layers[1].opacity, 61);
   assert.equal(composed.layers[1].color, "#68abcd");
+  // A saved multipart style can still refer to an unavailable PNG. Removing
+  // it must preserve the remaining drawings, including hidden ones, in order.
+  await page.evaluate(() => {
+    const file = [...window.effectFiles.values()].at(-1);
+    file.revision = "with-artwork";
+    file.effect.artworkId = "missing";
+    const recipe = file.effect.data.recipe;
+    recipe.version = 3;
+    recipe.layers[1].hidden = true;
+    recipe.layers.splice(1, 0, {
+      id: crypto.randomUUID(),
+      renderer: "artwork",
+      opacity: 55,
+      hidden: true,
+    });
+    window.dispatchEvent(
+      new CustomEvent("fixture-change", {
+        detail: { elementIds: [], effectsChanged: true },
+      }),
+    );
+  });
+  await click("Reload effect");
+  await click("Remove artwork");
+  await click("Update effect");
+  await gallery.getByText("Saved to My effects.").waitFor();
+  const unlinked = await page.evaluate(
+    () => [...window.effectFiles.values()].at(-1).effect,
+  );
+  assert.equal(unlinked.artworkId, undefined);
+  assert.deepEqual(unlinked.data.recipe, {
+    version: 2,
+    layers: [composed.layers[0], { ...composed.layers[1], hidden: true }],
+  });
   await click("Archive effect");
   await click("Restore effect");
   await click("Cancel");
@@ -253,12 +286,33 @@ export async function checkEffectLibrary({ open, page, button }) {
   await click("Try here");
   await trial.waitFor();
   await click("Stop trial");
+  await gallery.getByLabel("Effect name").fill("Aurora");
+  await click("Save as new");
+  await gallery.getByText("Saved to My effects.").waitFor();
+  const artwork = () =>
+    page.evaluate(() => [...window.effectFiles.values()].at(-1).effect);
+  const original = await artwork();
+  assert.equal(original.artworkId, "pic");
+  await click("Archive effect");
+  await click("Restore effect");
   await page.evaluate(() => {
     window.artChanged = true;
   });
   await click("Try here");
   await gallery.getByText("This source is no longer available.").waitFor();
   assert.equal(await trial.count(), 0);
+  await click("Replace artwork with particles");
+  assert.equal((await artwork()).artworkId, "pic");
+  await click("Update effect");
+  await gallery.getByText("Saved to My effects.").waitFor();
+  const updated = await artwork();
+  assert.equal(updated.id, original.id);
+  assert.equal(updated.artworkId, undefined);
+  assert.equal(updated.data.recipe.version, 1);
+  assert.deepEqual(
+    updated.data.recipe.layers.map((part) => part.renderer),
+    ["particles"],
+  );
   await click("Rain · Built-in");
   await click("Save to My effects");
   await gallery.getByLabel("Effect name").fill("Short shower");

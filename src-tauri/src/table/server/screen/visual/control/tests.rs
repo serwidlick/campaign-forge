@@ -524,6 +524,7 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     for _ in 0..2 {
         s.present(&next, true, Instant::now());
         assert_eq!(s.public_frame()["keepVisuals"], true);
+        assert!(s.visual_summary().keep_visuals);
         let after = s.visual.monitor(&[]);
         for key in ["seq", "layers"] {
             assert_eq!(after[key], before[key], "{key}");
@@ -555,6 +556,7 @@ fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     assert_eq!(frame["visual"]["layers"], s.visual.monitor(&[])["layers"]);
     s.present(&other, true, Instant::now());
     assert!(s.public_frame().get("keepVisuals").is_none());
+    assert!(!s.visual_summary().keep_visuals);
     assert!(s.visual.active.is_empty());
 }
 

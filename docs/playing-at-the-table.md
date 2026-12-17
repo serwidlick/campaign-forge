@@ -239,9 +239,11 @@ Choose a colour and a duration of 1–30 seconds. After adding the cue, **Try he
 
 1. Choose **Create effect**. Under **Start with**, choose **Blank particles**, **Mist**, **Vignette**, **Artwork** or a template such as **Snowfall**, **Embers** or **Autumn leaves**.
 2. Adjust the appearance. For drifting lantern ash, try glowing particles rising slowly, an amber colour and a little sideways drift. To add mist to the scene, put a separate Mist cue in the same **Together** group.
-3. For **Artwork**, import a still PNG with transparency in **Media** and approve it for screens. Choose it in the effect settings. The gallery uses a placeholder for artwork. Choose **Try here** to check the approved image. A changed approval needs a fresh preview and Show. Remove the link from saved and archived effects before deleting the picture.
+3. For **Artwork**, import a still PNG with transparency in **Media** and approve it for screens. Choose it in the effect settings. The gallery uses a placeholder for artwork. Choose **Try here** to check the approved image. A changed approval needs a fresh preview and Show.
 4. Enter a name and optional comma-separated tags. Choose **Save as new** for a reusable copy. For an existing cue, open **Save to My effects** to save its appearance and suggested duration. A title style leaves player text for each scene. An artwork effect keeps its local PNG link.
 5. Choose **Add to scene** when ready. Set the cue name and optional sound in **Cue settings**. Custom atmospheres start manually. In **My effects**, edit the name or settings and choose **Update effect**, or choose **Save as new** for a variation. **Archive effect** hides the entry and its star until you restore it from **Archived**. Existing scenes keep their own copies through edits, archives and removal of the library file.
+
+Before deleting a picture, unlink it from every saved effect that uses it. Restore any archived effects first. In **My effects**, choose **Remove artwork**, then **Update effect**. If the artwork is the only visible part, choose **Replace artwork with particles** instead. Other parts keep their settings and order.
 
 To share styles between campaigns, use **Packs** on the host computer. Select **Export effects**, tick the effects and review their names, tags and settings before saving a new JSON file. A pack holds up to 64 effects and 256 KiB. Leave out effects that use artwork. Private notes, pictures, player text, sound and scene links stay in the campaign. **Import pack** lets you review each entry and select which ones to add. A matching name creates a separate copy.
 
@@ -260,6 +262,8 @@ For a storm, keep rain and light fog on. **Thunder** briefly lights up the whole
 For surf, choose a manual **Waves** visual. Under **Play sound with this cue**, select **Add Waves** or an existing manual track. Adding a built-in sound creates a one-shot track in Audio and links it in one undo step. A separate looping copy keeps its own settings. The same steps work for **Thunder**, **Rain** or any other manual visual.
 
 When you trigger a timed visual or choose **Keep on**, its linked sound plays once. It stops when the recording finishes, the timer ends, or you stop or replace the effect, whichever comes first. Linked sounds play while the scene mix stays paused. **Stop all audio** silences them without clearing the visuals. Playing or stopping the same track from **Audio** leaves linked copies alone. To keep a continuous bed of surf under changing visuals, put a looping copy in **Ambience**.
+
+If a linked sound fails during playback, **Now playing** names the cue and screen. Only that cue stops on the affected screen. Music, video and other cues keep playing. To retry silently, untick **Include linked sounds** and select just that screen.
 
 Only selected TVs routed to play the sound can play it. A speaker has room for up to eight extra sounds, including overlapping audio and linked cues, within 32 total channels. If a group would exceed a speaker’s capacity, nothing in the group starts. Let a sound finish or untick **Include linked sounds** before trying again. An amber muted speaker means an individual cue will play the visual alone. Hover over the cue to see why. The **Sounds** buttons and **Alt+1–9** trigger audio independently.
 

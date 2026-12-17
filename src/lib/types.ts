@@ -655,7 +655,13 @@ export interface ScreenSummary {
   presentationId?: string;
   visualBusy?: boolean;
   visualSeq: number;
-  visualFailures?: { id: string; requestId: string; seq: number }[];
+  keepVisuals?: boolean;
+  visualFailures?: {
+    id: string;
+    requestId: string;
+    seq: number;
+    sound?: boolean;
+  }[];
   visualReceipts?: {
     id: string;
     seq: number;

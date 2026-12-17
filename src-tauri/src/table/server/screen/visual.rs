@@ -111,6 +111,15 @@ struct Failure {
     seq: u64,
     id: String,
     request_id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sound: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Removal {
+    Expired,
+    VisualFailure,
+    SoundFailure,
 }
 
 // Keep final receipts through later requests and short expiries. Active
@@ -153,6 +162,8 @@ pub(super) struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     presentation_id: Option<String>,
     visual_seq: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    keep_visuals: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_visuals: Option<Vec<ActiveSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -233,7 +244,7 @@ impl State {
         }
         // A different member may have changed the enclosing snapshot while
         // this report was travelling. Only accept plays the TV could see.
-        self.remove_unavailable(true, |a| {
+        self.remove_unavailable(Removal::VisualFailure, |a| {
             a.seq <= snapshot && req.visual_failed.contains(&a.seq)
         });
         for a in &mut self.active {
@@ -258,7 +269,7 @@ impl State {
     }
 
     pub(super) fn expire(&mut self, now: u64) {
-        self.remove_unavailable(false, |a| a.expired(now));
+        self.remove_unavailable(Removal::Expired, |a| a.expired(now));
     }
 
     fn stop_where(&mut self, remove: impl Fn(&Active) -> bool) {
@@ -283,18 +294,19 @@ impl State {
         }
     }
 
-    fn remove_unavailable(&mut self, failed: bool, remove: impl Fn(&Active) -> bool) {
+    fn remove_unavailable(&mut self, reason: Removal, remove: impl Fn(&Active) -> bool) {
         let before = self.active.len();
         self.active.retain(|a| {
             if !remove(a) {
                 return true;
             }
-            let missed = !a.painted || failed;
+            let missed = !a.painted || reason != Removal::Expired;
             if missed {
                 self.failures.push(Failure {
                     seq: a.seq,
                     id: a.cue.id.clone(),
                     request_id: a.request_id.clone(),
+                    sound: reason == Removal::SoundFailure,
                 });
                 if let Some(last) = &mut self.last
                     && last.request_id == a.request_id
@@ -422,7 +434,7 @@ impl Session {
         }
         self.update_visual(|s| {
             let seq = s.visual.seq;
-            s.visual.remove_unavailable(true, |a| {
+            s.visual.remove_unavailable(Removal::VisualFailure, |a| {
                 (a.cue.kind == kind || kind == "image" && a.cue.shows_artwork())
                     && a.cue.source_id.as_deref() == Some(id)
             });
@@ -488,6 +500,7 @@ impl Session {
             visual_failures: current.failures.clone(),
             visual_receipts: current.retired.iter().cloned().collect(),
             visual_seq: current.seq,
+            keep_visuals: self.keeps_visuals(),
             visual_cues,
             visual_cue_groups: picture
                 .map(|p| p.scene.visual_cue_groups.clone())
@@ -548,6 +561,12 @@ impl Session {
             return;
         }
         let now = playback::clock();
+        let failed = self.playback.failed_visual_links(req.playback.as_ref());
+        if !failed.is_empty() {
+            self.visual.remove_unavailable(Removal::SoundFailure, |a| {
+                failed.iter().any(|link| link.seq == a.seq)
+            });
+        }
         self.visual.observe(req, now);
         if !self.visual_busy() {
             let at = now + playback::LEAD_MS;

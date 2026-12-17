@@ -435,6 +435,7 @@ async function checkIndependentCues({ open, page, button, panel, triggers }) {
         visualFailures: [
           { id: "embers", requestId: "failed" },
           { id: "bell", requestId: "failed" },
+          { id: "lanterns", requestId: "failed", sound: true },
         ],
         activeVisuals: undefined,
       });
@@ -447,6 +448,12 @@ async function checkIndependentCues({ open, page, button, panel, triggers }) {
     await panel
       .getByRole("alert")
       .getByText(/Screen 2 couldn’t display Ring the bell/)
+      .waitFor();
+    await panel
+      .getByRole("alert")
+      .getByText(
+        /Screen 2 couldn’t play the sound for Flickering forest lanterns/,
+      )
       .waitFor();
     assert.ok(await lanterns.isDisabled());
     assert.ok(await stop.isEnabled());
@@ -823,6 +830,10 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     assert.equal(stopAll.action, "clearVisual");
     assert.equal(stopAll.cueId, undefined);
     assert.equal(stopAll.weather, true);
+    assert.deepEqual(
+      stopAll.visualTargets.map((s) => s.target),
+      [1, 2],
+    );
     await button("Stop Watch the cliff on Screen 1 and 2", panel).click();
     await panel.getByText("Clear sent to Screen 1 and 2").waitFor();
     assert.deepEqual(await layout(), idle, "Stopping effects keeps the layout");
@@ -838,6 +849,26 @@ async function checkWeather({ open, page, button, panel, triggers }) {
       individual.visualTargets.map((s) => s.target),
       [2],
     );
+
+    // Expiry of a foreground cue on a weather-free TV must not invalidate
+    // the stop on the other TV when both are selected.
+    const destination = controls.getByLabel("Visual destination");
+    await destination.selectOption("1");
+    await button("Keep Rainfall on", controls).click();
+    await keepFog.click();
+    await destination.selectOption("2");
+    await button("Watch the cliff", controls).click();
+    await destination.selectOption("0");
+    await button("Stop all weather on Screen 1", controls).click();
+    const weather = (await triggers()).at(-1);
+    assert.equal(weather.weather, true);
+    assert.deepEqual(
+      weather.visualTargets.map(({ target, plays }) => [target, plays.length]),
+      [[1, 2]],
+    );
+    await button("Keep Rainfall on", controls).waitFor();
+    await keepFog.waitFor();
+    await button("Stop Watch the cliff on Screen 2", controls).waitFor();
   }
   console.log(
     "Desktop and mobile keep one cue row, toggle Off in place and preserve per-screen stops",

@@ -362,7 +362,9 @@ function VisualWarnings({
         cues.find((cue) => cue.id === failure.id)?.name ?? "this cue";
       messages.set(
         JSON.stringify([screen.target, failure.requestId, failure.id]),
-        `Screen ${screen.target} couldn’t display ${name}. Check the display before trying again.`,
+        failure.sound
+          ? `Screen ${screen.target} couldn’t play the sound for ${name}. The cue stopped on that screen.`
+          : `Screen ${screen.target} couldn’t display ${name}. Check the display before trying again.`,
       );
     }
   }
@@ -450,7 +452,10 @@ function VisualPanel({
   const weatherIds = new Set(
     cues.filter((c) => isWeather(c.kind)).map((c) => c.id),
   );
-  const weatherCount = rows.filter((r) => weatherIds.has(r.cue.id)).length;
+  const weatherRows = rows.filter((r) => weatherIds.has(r.cue.id));
+  const weatherScreens = selected.filter((screen) =>
+    weatherRows.some((row) => row.group.includes(screen)),
+  );
   rows.sort(
     (a, b) =>
       Number(weatherIds.has(a.cue.id)) - Number(weatherIds.has(b.cue.id)),
@@ -479,7 +484,9 @@ function VisualPanel({
   ].join(" · ");
   const multipleWeather =
     weatherIds.size > 1 || (weatherIds.size > 0 && picture.length > 1);
-  const stopAll = "Stop all weather on " + destination(selected);
+  const stopAll = weatherScreens.length
+    ? "Stop all weather on " + destination(weatherScreens)
+    : "Stop all weather";
   return (
     <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
       <VisualWarnings
@@ -527,13 +534,9 @@ function VisualPanel({
               className="grid size-8 shrink-0 place-items-center rounded-md text-ink-200 enabled:hover:bg-ink-800 disabled:opacity-40"
               aria-label={stopAll}
               title={stopAll}
-              disabled={
-                delivery.busy ||
-                weatherCount < 2 ||
-                selected.some((s) => !s.activeVisuals)
-              }
+              disabled={delivery.busy || weatherRows.length < 2}
               onClick={() =>
-                void delivery.send(selected, { stopWeather: true })
+                void delivery.send(weatherScreens, { stopWeather: true })
               }
             >
               <CloudOff size={16} />

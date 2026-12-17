@@ -252,7 +252,7 @@ impl Program {
                     // The receiver rejects the entire deck above 32 channels.
                     // A video with sound already uses two of those slots.
                     if self.voices.len() >= 32
-                        || self.voices.iter().filter(|v| v.extra).count() >= 8
+                        || self.voices.iter().filter(|v| v.extra).count() >= MAX_EXTRA_VOICES
                     {
                         return Err(if link.is_some() {
                             "No sound channels available. Uncheck Include linked sounds to play visuals only."

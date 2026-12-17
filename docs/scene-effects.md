@@ -29,6 +29,10 @@ The host, editor, GM, monitor and TV use [playback revision 1](../src-tauri/web/
 
 Each GM stop includes the sequences of the intended plays on each TV. The host checks the pairing, presentation, picture and group ownership before removing only those plays. It retains the last 48 outcomes per display to report short cues that finish between status reads. Automatic Show and public Turn triggers wait independently for picture confirmation.
 
+After a map pan or public turn, `keepVisuals` lets the GM accept a matching receipt from a newer frame of the same show and pairing. It does not authorise a command against a stale frame.
+
+The receiver reports up to two failed linked voice IDs per poll in `playback.current.failedLinks` to stay within the 1 KiB request limit. A fresh mix drops retired IDs and makes room for the next pair. The host ignores voices that have already stopped. If the voice is still active, only its cue and sound end on that screen.
+
 ## Add a drawing primitive
 
 Use **Together** groups to combine existing effects. To add a new drawing to **Create effect**, follow these steps.
