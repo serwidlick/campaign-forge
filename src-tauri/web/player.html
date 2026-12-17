@@ -607,6 +607,22 @@
       .map .token.acting {
         box-shadow: 0 0 0 2px #f2c14e;
       }
+      .map .token.mine {
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .map .token.dragging {
+        cursor: grabbing;
+        z-index: 2;
+        transform: scale(0.96);
+      }
+      .map-note {
+        margin: 6px 0 0;
+        font-size: 13px;
+        color: #f2c14e;
+      }
       .map .pin-label {
         position: absolute;
         transform: translate(-50%, -140%);
@@ -4110,9 +4126,10 @@
             });
         });
 
-        // The battle map of a shared encounter, to look at: the picture, its
-        // grid and a token for every combatant the table shows this player.
-        // Moving a token needs the Campaign Forge app.
+        // The battle map of a shared encounter: the picture, its grid and a
+        // token for every combatant the table shows this player. A player may
+        // drag their own character's token while it acts; this only decides
+        // which tokens offer the drag, and the host decides every move.
         function boardOf(el) {
           var b = el.board;
           var g = b && b.grid;
@@ -4139,13 +4156,23 @@
               c.down !== true &&
               typeof c.initiative === "number" &&
               c.initiative === current.initiative;
+            var acting = !!current && (c === current || tied);
             tokens.push({
+              id: typeof c.id === "string" ? c.id : "",
+              cell: pos,
+              mine:
+                acting &&
+                typeof c.id === "string" &&
+                !!c.id &&
+                !!page &&
+                page.type === "character" &&
+                ownsSheet(page),
               x: (g.offsetX || 0) + pos[0] * g.size,
               y: (g.offsetY || 0) + pos[1] * g.size,
               name: typeof c.name === "string" ? c.name : "",
               party: !!page && page.type === "character",
               down: c.down === true,
-              acting: !!current && (c === current || tied),
+              acting: acting,
             });
           });
           return {
@@ -4155,6 +4182,7 @@
             pins: [],
             grid: g,
             tokens: tokens,
+            encounter: el.id,
           };
         }
 
@@ -4203,6 +4231,106 @@
           wrap.appendChild(inner);
           reader.appendChild(wrap);
           var scale = Math.min(1, wrap.clientWidth / el.width);
+          var note = null;
+          function say(message) {
+            if (!note) {
+              note = document.createElement("p");
+              note.className = "map-note";
+              note.setAttribute("role", "status");
+              wrap.after(note);
+            }
+            note.textContent = message;
+            note.hidden = !message;
+          }
+
+          // Drag a token to another square. It is put there at once and the
+          // host is asked; a refusal puts it back and says why.
+          function draggable(disc, token) {
+            disc.classList.add("mine");
+            var from = null;
+            disc.onpointerdown = function (e) {
+              if (e.button > 0 || token.saving) return;
+              e.preventDefault();
+              disc.setPointerCapture(e.pointerId);
+              from = { x: e.clientX, y: e.clientY };
+              disc.classList.add("dragging");
+              say("");
+            };
+            disc.onpointermove = function (e) {
+              if (!from) return;
+              disc.style.left = token.x * scale + (e.clientX - from.x) + "px";
+              disc.style.top = token.y * scale + (e.clientY - from.y) + "px";
+            };
+            disc.onpointercancel = function () {
+              from = null;
+              layout();
+            };
+            disc.onpointerup = function (e) {
+              if (!from) return;
+              var g = el.grid;
+              // The square under the middle of the token where it was let go.
+              var cx = token.x + (e.clientX - from.x) / scale + g.size / 2;
+              var cy = token.y + (e.clientY - from.y) / scale + g.size / 2;
+              from = null;
+              var cell = [
+                Math.floor((cx - (g.offsetX || 0)) / g.size),
+                Math.floor((cy - (g.offsetY || 0)) / g.size),
+              ];
+              var mx = (g.offsetX || 0) + (cell[0] + 0.5) * g.size;
+              var my = (g.offsetY || 0) + (cell[1] + 0.5) * g.size;
+              var onMap =
+                mx >= 0 && my >= 0 && mx <= el.width && my <= el.height;
+              var before = { cell: token.cell, x: token.x, y: token.y };
+              if (
+                !onMap ||
+                (cell[0] === before.cell[0] && cell[1] === before.cell[1])
+              ) {
+                layout();
+                return;
+              }
+              token.cell = cell;
+              token.x = (g.offsetX || 0) + cell[0] * g.size;
+              token.y = (g.offsetY || 0) + cell[1] * g.size;
+              token.saving = true;
+              layout();
+              api(
+                "/api/encounters/" +
+                  encodeURIComponent(el.encounter) +
+                  "/tokens/" +
+                  encodeURIComponent(token.id),
+                {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ cell: cell }),
+                },
+              )
+                .then(function (r) {
+                  if (r.ok) return;
+                  return r.json().then(
+                    function (b) {
+                      throw new Error((b && b.error) || "");
+                    },
+                    function () {
+                      throw new Error("");
+                    },
+                  );
+                })
+                .catch(function (err) {
+                  token.cell = before.cell;
+                  token.x = before.x;
+                  token.y = before.y;
+                  if (wrap.isConnected)
+                    say(
+                      (err && err.message) ||
+                        "The table could not move your token. Try again.",
+                    );
+                })
+                .finally(function () {
+                  token.saving = false;
+                  if (wrap.isConnected) layout();
+                });
+            };
+          }
 
           function layout() {
             if (!ready) return;
@@ -4265,6 +4393,7 @@
               disc.title = token.name;
               var letter = /[\p{L}\p{N}]/u.exec(token.name);
               disc.textContent = letter ? letter[0].toUpperCase() : "?";
+              if (token.mine && el.encounter) draggable(disc, token);
               inner.appendChild(disc);
             });
             (el.pins || []).forEach(function (pin) {
