@@ -97,6 +97,7 @@ const modules = new Map(
     "screen-cues.js",
     "screen-effects.js",
     "screen-recipes.js",
+    "screen-particles.js",
     "screen-weather.js",
     "screen-shaders.js",
     "screen-media-stream.js",

@@ -11,10 +11,7 @@ export const weatherDrawings = {
 
 // The browser keeps compiled shaders, so building the slow ones once in
 // advance lets the first real cue start on time. Nothing is shown.
-const preparedWeather = new WeakSet();
 export function warmWeather(document) {
-  if (preparedWeather.has(document)) return;
-  preparedWeather.add(document);
   for (const kind of ["waves", "thunder", "mist"]) {
     try {
       const drawing = createWeatherCanvas(
@@ -30,9 +27,9 @@ export function warmWeather(document) {
 }
 
 // Use the WebGL drawing where the display can draw it. Otherwise, or if it
-// fails later, the CSS drawing takes over at the current strength.
+// fails later, the fallback takes over at the current strength.
 // Bound simultaneous WebGL contexts per display, including repeated
-// weather kinds and private trials. Extra instances use the CSS drawing.
+// weather kinds and private trials. Extra instances use the fallback.
 const shaderCounts = new WeakMap();
 function withCanvas(fallback) {
   return (element, cue, mounted) => {
@@ -44,15 +41,18 @@ function withCanvas(fallback) {
       shaderCounts.set(doc, shaderCounts.get(doc) - 1);
     }
     let drawing, strength, started;
-    function simplify() {
+    function simplify(render = fallback) {
       release();
-      drawing = fallback(element, cue, mounted);
+      const next = render(element, cue, mounted, simplify);
+      drawing = next;
       if (strength !== undefined) drawing.setStrength(strength);
+      // Setting strength paints the first frame and can itself fail over.
+      if (drawing !== next) return;
       if (started !== undefined) {
-        drawing.animate();
         // A lost context or slow device must not restart the storm or
         // trigger another flash partway through the same strike.
         const elapsed = (doc.defaultView.performance?.now() ?? 0) - started;
+        drawing.animate(elapsed);
         for (const animation of mounted.layer.getAnimations?.({
           subtree: true,
         }) ?? [])
@@ -477,29 +477,210 @@ function visualRain(element, { color }) {
   };
 }
 
-function visualMist(element, { color }) {
+// Bake a band of curling vapour once, then move several depths of it.
+// Wrap each octave horizontally so the banks never meet a hard edge.
+const mistWidth = 288,
+  mistHeight = 128;
+let mistField;
+function buildMistField() {
+  const grid = Float32Array.from({ length: 64 * 64 }, (_, i) =>
+    weatherScatter(i),
+  );
+  function noise(x, y, period) {
+    x *= period;
+    y *= period;
+    const col = Math.floor(x),
+      row = Math.floor(y);
+    const left = col & (period - 1),
+      right = (col + 1) & (period - 1);
+    const top = (row & 63) * 64,
+      bottom = ((row + 1) & 63) * 64;
+    const u = smooth(x - col),
+      v = smooth(y - row);
+    const a = grid[top + left] * (1 - u) + grid[top + right] * u;
+    const b = grid[bottom + left] * (1 - u) + grid[bottom + right] * u;
+    return a * (1 - v) + b * v;
+  }
+  function smooth(x) {
+    const t = Math.max(0, Math.min(1, x));
+    return t * t * (3 - 2 * t);
+  }
+  const density = new Float32Array(mistWidth * mistHeight);
+  for (let i = 0; i < density.length; i++) {
+    const x = (i % mistWidth) / mistWidth;
+    const y = Math.floor(i / mistWidth) / mistHeight;
+    const u = x + noise(x, y + 4, 2) * 0.28 + noise(x, y, 8) * 0.105;
+    const curl = noise(x, y + 9, 2) * 0.31 + noise(x, y + 2, 8) * 0.1;
+    const v = y * 0.6 + curl + 0.24;
+    const cloud =
+      noise(u, v, 4) * 0.5 +
+      noise(u, v + 2, 8) * 0.26 +
+      noise(u, v + 3, 16) * 0.15 +
+      noise(u, v + 1, 32) * 0.09;
+    // As in the shader, the top fades over three quarters of the screen.
+    // Strength raises the whole bank, keeping that falloff constant.
+    const bank = smooth(y * 2 + curl - 0.205) * smooth(y * 8);
+    density[i] = smooth((cloud + bank * 0.16 - 0.3) * 2.1) * bank;
+  }
+  return density;
+}
+
+// The same small texture serves both the built-in fallback and the
+// effect creator. Each frame samples three moving windows of a double tile.
+export function mistTexture(doc, color) {
+  const strip = doc.createElement("canvas");
+  strip.width = mistWidth * 2;
+  strip.height = mistHeight;
+  const ctx = strip.getContext?.("2d");
+  if (!ctx?.createImageData || !ctx.putImageData) return null;
+  const image = ctx.createImageData(mistWidth, mistHeight);
+  const rgb = [1, 3, 5].map((n) => parseInt(color.slice(n, n + 2), 16));
+  const field = (mistField ??= buildMistField());
+  for (let i = 0; i < field.length; i++) {
+    // A dense patch catches light if there is less fog above and to its left.
+    const x = i % mistWidth;
+    const other =
+      Math.max(0, i - x - 8 * mistWidth) + ((x + mistWidth - 14) % mistWidth);
+    const lit = Math.max(
+      0,
+      Math.min(1, 0.41 + (field[i] - field[other]) * 1.95),
+    );
+    for (let j = 0; j < 3; j++)
+      image.data[i * 4 + j] = rgb[j] * (0.6 - 0.02 * lit) + 107 * lit;
+    image.data[i * 4 + 3] = field[i] * 162;
+  }
+  ctx.putImageData(image, 0, 0);
+  ctx.putImageData(image, mistWidth, 0);
+  // Composite once so a recipe's opacity applies to the entire fog layer.
+  // The standalone fallback can show this canvas directly.
+  const canvas = doc.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 216;
+  const target = canvas.getContext?.("2d");
+  if (!target?.drawImage) return null;
+  let lost = false;
+  strip.addEventListener?.("contextlost", () => {
+    lost = true;
+  });
+  function draw(time, strength) {
+    if (lost || target.isContextLost?.() || ctx.isContextLost?.())
+      throw Error("Mist canvas unavailable");
+    const { width: w, height: h } = canvas;
+    target.clearRect(0, 0, w, h);
+    target.globalAlpha = 0.52 + strength * 0.0048;
+    for (let i = 0; i < 3; i++) {
+      const phase = (i * 0.37 + time * (0.022 + 0.024 * i)) % 1;
+      const rise = Math.sin(time * (0.43 + i * 0.19) + i * 2.3);
+      const reach = 0.54 + strength * 0.009 - i * 0.13 + 0.06 * rise;
+      target.drawImage(
+        strip,
+        (1 - phase) * mistWidth,
+        0,
+        mistWidth - i * 55,
+        mistHeight,
+        0,
+        h * (1 - reach),
+        w,
+        1.5 * h,
+      );
+    }
+    return canvas;
+  }
+  return { canvas, draw };
+}
+
+function visualMist(element, { color }, _mounted, simplify) {
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
+  let mist;
+  try {
+    mist = mistTexture(doc, color);
+  } catch {
+    // A display low on memory can refuse to allocate the texture.
+  }
+  if (!mist) return gradientMist(element, color);
+  const { canvas } = mist;
+  Object.assign(element.style, { position: "absolute", inset: "0" });
+  Object.assign(canvas.style, {
+    width: "100%",
+    height: "100%",
+    display: "block",
+  });
+  canvas.addEventListener?.("contextlost", lost);
+  element.append(canvas);
+  let frame,
+    strength,
+    time = 6;
+  function draw() {
+    try {
+      mist.draw(time, strength);
+      return true;
+    } catch {
+      lost();
+      return false;
+    }
+  }
+  function dispose() {
+    canvas.removeEventListener?.("contextlost", lost);
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+    canvas.remove();
+  }
+  function lost() {
+    dispose();
+    simplify(() => gradientMist(element, color));
+  }
+  return {
+    setStrength(value) {
+      strength = value;
+      draw();
+    },
+    animate(elapsed = 0) {
+      const start = view.performance.now() - elapsed;
+      canvas.dataset.moving = "true";
+      let last = -Infinity;
+      function tick(now) {
+        if (now - last >= 49) {
+          time = (now - start) / 1000;
+          if (!draw()) return;
+          last = now;
+        }
+        frame = view.requestAnimationFrame(tick);
+      }
+      tick(view.performance.now());
+    },
+    dispose,
+  };
+}
+
+function gradientMist(element, color) {
   // A drifting low bank and a separately rolling band of smaller wisps.
   // Their different periods avoid a visible seam or a single sliding sheet.
   element.style.position = "absolute";
+  element.style.backgroundImage = [
+    `radial-gradient(ellipse 41% 45% at 23% 82%, ${weatherTint(color, 172)}, transparent)`,
+    `radial-gradient(ellipse 36% 55% at 76% 90%, ${weatherTint(color, 214)}, transparent)`,
+    `linear-gradient(transparent 35%, ${weatherTint(color, 141)})`,
+  ].join(",");
   const wisps = element.ownerDocument.createElement("span");
-  Object.assign(wisps.style, { position: "absolute", inset: "0" });
+  Object.assign(wisps.style, {
+    position: "absolute",
+    inset: "0",
+    maskImage:
+      "linear-gradient(to right, transparent, black 12% 88%, transparent)",
+  });
+  wisps.style.backgroundImage = Array.from({ length: 18 }, (_, i) => {
+    const x = 9 + i * 5;
+    const y = 51 + 13 * Math.sin(i * 0.8) + 12 * weatherScatter(i);
+    const width = 9 + 10 * weatherScatter(i + 30);
+    const height = 4 + 11 * weatherScatter(i + 60);
+    const tint = weatherTint(color, 36 + 45 * weatherScatter(i + 90));
+    return `radial-gradient(ellipse ${width}% ${height}% at ${x}% ${y}%, ${tint}, transparent)`;
+  }).join(",");
   element.append(wisps);
   return {
     setStrength(strength) {
-      const tint = (alpha) =>
-        weatherTint(color, alpha * (0.3 + strength * 0.014));
+      element.style.opacity = String(0.18 + strength * 0.0082);
       element.style.inset = `${37 - strength / 2}% -18% 0`;
-      element.style.backgroundImage = [
-        `radial-gradient(ellipse 41% 45% at 23% 82%, ${tint(102)}, transparent)`,
-        `radial-gradient(ellipse 36% 55% at 76% 90%, ${tint(128)}, transparent)`,
-        `linear-gradient(transparent 35%, ${tint(85)})`,
-      ].join(",");
-      wisps.style.backgroundImage = [
-        `radial-gradient(ellipse 26% 11% at 28% 53%, ${tint(52)}, transparent)`,
-        `radial-gradient(ellipse 20% 18% at 49% 64%, ${tint(62)}, transparent)`,
-        `radial-gradient(ellipse 21% 10% at 68% 42%, ${tint(44)}, transparent)`,
-        `radial-gradient(ellipse 22% 15% at 81% 46%, ${tint(56)}, transparent)`,
-      ].join(",");
     },
     animate() {
       element.animate(

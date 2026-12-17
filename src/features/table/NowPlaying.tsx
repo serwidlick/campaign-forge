@@ -7,13 +7,20 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import type { ScreenSummary } from "@/lib/types";
 import { ChannelsView } from "./ChannelsView";
-import { CueList, SceneMix, ScreenList, toolButton } from "./NowPlayingParts";
+import {
+  CueList,
+  SceneMix,
+  ScreenList,
+  ScreenWarning,
+  toolButton,
+} from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { screenNames } from "./now-playing-screens";
@@ -81,6 +88,9 @@ export function NowPlayingDialog({
   openScenes?: () => Promise<boolean>;
 }) {
   const live = useSceneTarget(playback);
+  const toolError = useStore(playback.controller.state, (s) =>
+    s.toolError?.source === "monitor" ? s.toolError.message : undefined,
+  );
   const cue = useShowCue(live);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
@@ -207,6 +217,22 @@ export function NowPlayingDialog({
             />
           )}
           <CueWarning {...controls} />
+          {toolError && (
+            <SceneAlert
+              inline
+              message={toolError}
+              dismissLabel="Dismiss tool error"
+              dismiss={() =>
+                controller.state.setState({ toolError: undefined })
+              }
+            />
+          )}
+          {playback.screens.map((screen) => (
+            <ScreenWarning
+              key={displayKey(status.epoch, screen)}
+              screen={screen}
+            />
+          ))}
         </div>
       </div>
       <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
