@@ -167,10 +167,10 @@ test("unknown presets are unavailable at every boundary, including on a modern d
 });
 
 test("the editor requires a current scene format and unified visual playback", () => {
-  const host = { sceneVersion: 13, playbackRevision: 2 };
+  const host = { sceneVersion: 14, playbackRevision: 3 };
   assert.equal(model.isCurrentLibrary(host), true);
   assert.equal(model.isCurrentLibrary({ ...host, sceneVersion: 12 }), false);
-  assert.equal(model.isCurrentLibrary({ sceneVersion: 13 }), false);
+  assert.equal(model.isCurrentLibrary({ sceneVersion: 14 }), false);
   assert.equal(model.isCurrentLibrary({ ...host, playbackRevision: 1 }), false);
   for (const tile of catalogue.builtIns)
     assert.equal("minimum" in tile, false, tile.key);

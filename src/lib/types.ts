@@ -424,6 +424,7 @@ export type SceneCheckReport = {
     itemId: string;
     align?: FrameStyle["align"];
     cellPx?: number;
+    displayText?: string;
     wholeBody?: boolean;
   }[];
 };
@@ -606,7 +607,20 @@ export type VisualCommand = {
 );
 
 /** Target 0 addresses the approved set. All other targets name one display. */
+export type CountdownAction = "start" | "pause" | "reset";
+
 export type ScreenRequest = { target: number } & (
+  | {
+      action: "countdown";
+      epoch: string;
+      presentationId: string;
+      countdown: {
+        id: string;
+        op: CountdownAction;
+        acceptByMs: number;
+        targets: { target: number; revision: number; seq: number }[];
+      };
+    }
   | VisualCommand
   | {
       action: "playback";
@@ -652,6 +666,13 @@ export type ScreenRequest = { target: number } & (
 );
 
 export interface ScreenSummary {
+  countdownSeq?: number;
+  countdowns?: {
+    id: string;
+    durationMs: number;
+    remainingMs: number;
+    untilMs: number | null;
+  }[];
   /** One committed Show, including the TVs without their own soundtrack. */
   presentationId?: string;
   visualBusy?: boolean;

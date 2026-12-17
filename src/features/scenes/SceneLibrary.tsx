@@ -81,6 +81,22 @@ export function NewScene({
   const selected = videos.find(({ cut }) => cut.id === cutId);
   const [customId, setCustomId] = useState("");
   const custom = templates.find((t) => t.id === customId);
+  const slots =
+    custom?.data.slots.filter((slot) => slot.kind === "video") ?? [];
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [targetSlot, setTargetSlot] = useState<string>();
+  const slotTakes = new Map(
+    canManageMedia() ? videos.map((take) => [take.cut.id, take]) : [],
+  );
+  const fills = new Map(
+    slots.flatMap(({ id }) => {
+      const take = slotTakes.get(choices[id] ?? "");
+      return take ? [[id, take] as const] : [];
+    }),
+  );
+  const needsChoice = slots.some(
+    ({ id }) => !fills.has(id) && choices[id] !== "skip",
+  );
   const [portrait, setPortrait] = useState(false);
   const encounter = sources.initiative.find((s) => s.id === encounterId);
   const hasBoard = sources.battle.some((s) => s.id === encounterId);
@@ -97,7 +113,8 @@ export function NewScene({
         video: true,
         label: "Use video",
         choose: ({ cut }) => {
-          setCutId(cut.id);
+          if (targetSlot) setChoices({ ...choices, [targetSlot]: cut.id });
+          else setCutId(cut.id);
           setMediaOpen(false);
         },
       },
@@ -109,7 +126,8 @@ export function NewScene({
         onSubmit={(event) => {
           event.preventDefault();
           if (custom) {
-            create(instantiate(custom, name.trim(), order));
+            if (!needsChoice)
+              create(instantiate(custom, name.trim(), order, fills));
             return;
           }
           if (template === "encounter") {
@@ -255,7 +273,10 @@ export function NewScene({
               size="sm"
               variant="ghost"
               className="h-8 border border-ink-700"
-              onClick={() => setMediaOpen(true)}
+              onClick={() => {
+                setTargetSlot(undefined);
+                setMediaOpen(true);
+              }}
             >
               Open Media
             </Button>
@@ -267,7 +288,10 @@ export function NewScene({
             <select
               className={field}
               value={customId}
-              onChange={(e) => setCustomId(e.target.value)}
+              onChange={(e) => {
+                setChoices({});
+                setCustomId(e.target.value);
+              }}
             >
               <option value="">Use selected layout above</option>
               {templates.map((t) => (
@@ -277,6 +301,67 @@ export function NewScene({
               ))}
             </select>
           </label>
+        )}
+        {slots.length > 0 && (
+          <fieldset className="min-w-0 space-y-2">
+            <legend className="font-semibold">
+              Video frames · back to front
+            </legend>
+            <p className="text-xs text-ink-300">
+              {canManageMedia()
+                ? "Choose a playback copy or skip a frame. New videos loop with sound off."
+                : "Fill video frames on the campaign computer or skip them here."}
+            </p>
+            {slots.map(({ id, rect: [x, y, w, h] }, index) => (
+              <div key={id} className="flex items-end gap-2">
+                <label className="min-w-0 flex-1 space-y-1">
+                  <span>
+                    Video {index + 1} · {Math.round(w * 100)} ×{" "}
+                    {Math.round(h * 100)}% at {Math.round(x * 100)}%,{" "}
+                    {Math.round(y * 100)}%
+                  </span>
+                  <select
+                    className={field}
+                    required
+                    aria-label={"Video slot " + (index + 1)}
+                    value={
+                      fills.has(id)
+                        ? choices[id]
+                        : choices[id] === "skip"
+                          ? "skip"
+                          : ""
+                    }
+                    onChange={(e) =>
+                      setChoices({ ...choices, [id]: e.target.value })
+                    }
+                  >
+                    <option value="">Choose a playback copy</option>
+                    <option value="skip">Skip this frame</option>
+                    {[...slotTakes.values()].map(({ clip, cut }) => (
+                      <option key={cut.id} value={cut.id}>
+                        {clip.name} · {cutLabel(cut, clip.durationMs)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {canManageMedia() && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    type="button"
+                    className="h-8 border border-ink-700"
+                    aria-label={"Open Media for video slot " + (index + 1)}
+                    onClick={() => {
+                      setTargetSlot(id);
+                      setMediaOpen(true);
+                    }}
+                  >
+                    Media
+                  </Button>
+                )}
+              </div>
+            ))}
+          </fieldset>
         )}
         <div className={custom ? "hidden" : "flex flex-wrap gap-2"}>
           <button
@@ -304,6 +389,7 @@ export function NewScene({
             type="submit"
             disabled={
               !name.trim() ||
+              needsChoice ||
               (!custom && template === "encounter" && !encounter) ||
               (!custom && template === "video" && !selected)
             }

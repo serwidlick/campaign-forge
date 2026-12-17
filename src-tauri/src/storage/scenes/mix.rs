@@ -81,6 +81,12 @@ pub struct Track {
 #[serde(rename_all = "camelCase")]
 pub struct Video {
     pub rect: [f64; 4],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_locked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<VideoCrop>,
     pub fit: String,
     pub hidden: bool,
     pub locked: bool,
@@ -88,6 +94,25 @@ pub struct Video {
     pub poster_ms: u64,
     pub end: String,
     pub audio: bool,
+}
+
+/// The anchor chooses a fraction of the excess picture along each axis.
+/// Unlike a source coordinate it remains usable right up to both edges.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VideoCrop {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+pub(super) fn valid_video_frame([x, y, w, h]: [f64; 4], fit: &str, border: Option<&str>) -> bool {
+    matches!(fit, "contain" | "cover")
+        && matches!(border, None | Some("none" | "white" | "gold"))
+        && [x, y, w, h].iter().all(|n| (0.0..=1.0).contains(n))
+        && w > 0.
+        && h > 0.
+        && x + w <= 1. + 1e-9
+        && y + h <= 1. + 1e-9
 }
 
 impl Scene {
@@ -180,15 +205,17 @@ pub(super) fn validate_tracks(scene: &Scene) -> Result<(), String> {
             return Err("Check track IDs, channel type, level, pan, fades and loop region.".into());
         }
         if let Some(v) = &t.video {
-            let [x, y, w, h] = v.rect;
+            if let Some(crop) = v.crop
+                && (v.fit != "cover"
+                    || !(1.0..=8.0).contains(&crop.zoom)
+                    || !(0.0..=1.0).contains(&crop.x)
+                    || !(0.0..=1.0).contains(&crop.y))
+            {
+                return Err("Use Fill and a crop within the video from 1× to 8×.".into());
+            }
             if !matches!(v.end.as_str(), "hold" | "poster" | "blank")
-                || !matches!(v.fit.as_str(), "contain" | "cover")
+                || !valid_video_frame(v.rect, &v.fit, v.border.as_deref())
                 || !(0.5..=2.).contains(&v.rate)
-                || v.rect.iter().any(|n| !(0.0..=1.).contains(n))
-                || w == 0.
-                || h == 0.
-                || x + w > 1. + 1e-9
-                || y + h > 1. + 1e-9
             {
                 return Err("Keep each video inside the canvas at 0.5× to 2× speed.".into());
             }
@@ -240,7 +267,14 @@ pub(super) fn preserve_tracks(
             ],
         );
         if track.video.is_some() {
-            preserve_unknown(&mut current["video"], &prior["video"]);
+            preserve_unknown_except(
+                &mut current["video"],
+                &prior["video"],
+                &["crop", "frameLocked", "border"],
+            );
+            if current["video"]["crop"].is_mapping() {
+                preserve_unknown(&mut current["video"]["crop"], &prior["video"]["crop"]);
+            }
         }
     }
 }

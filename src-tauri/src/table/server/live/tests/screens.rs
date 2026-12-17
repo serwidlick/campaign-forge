@@ -62,7 +62,7 @@ async fn request(
     token: &str,
     body: Value,
 ) -> reqwest::Response {
-    http.post(format!("{origin}/api/screen/v2/{path}"))
+    http.post(format!("{origin}/api/screen/v3/{path}"))
         .header(header::ORIGIN, origin)
         .bearer_auth(token)
         .json(&body)
@@ -499,7 +499,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
     assert!(!segment("not-a-display", &a, 0).await.status().is_success());
     let denied = table
         .http
-        .post(format!("{}/api/screen/v2/segment", table.origin))
+        .post(format!("{}/api/screen/v3/segment", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .bearer_auth(&first)
         .json(&json!({"revision":a["revision"],"index":0}))
@@ -682,7 +682,7 @@ async fn broadcasts_still_need_a_code_and_mismatched_origins_are_refused() {
     command(s, json!({"action":"open"})).await.unwrap();
     let response = table
         .http
-        .post(format!("{}/api/screen/v2/pair", table.origin))
+        .post(format!("{}/api/screen/v3/pair", table.origin))
         .header(header::ORIGIN, "http://elsewhere.local")
         .json(&json!({"code":s.code}))
         .send()

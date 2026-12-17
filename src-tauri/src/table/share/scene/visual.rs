@@ -258,9 +258,10 @@ fn visible_features(
                 .mask
                 .as_ref()
                 .is_some_and(|(_, mask, _)| !mask.covers(&[point], false))
-                || scene.items[index + 1..].iter().any(|other| {
+                || scene.items.iter().enumerate().any(|(i, other)| {
                     let [x, y, w, h] = other.rect;
-                    !other.hidden
+                    (i > index || other.kind == "countdown")
+                        && !other.hidden
                         && (x..x + w).contains(&center[0])
                         && (y..y + h).contains(&center[1])
                 })

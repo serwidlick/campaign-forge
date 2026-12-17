@@ -65,7 +65,13 @@ export function useSceneGestures(
   interacting: boolean,
   editor?: EditorActions & {
     backgrounds: { item: SceneItem }[];
-    selectedVideo?: { video: { rect: SceneItem["rect"]; locked?: boolean } };
+    selectedVideo?: {
+      video: {
+        rect: SceneItem["rect"];
+        locked?: boolean;
+        frameLocked?: boolean;
+      };
+    };
   },
 ) {
   const {
@@ -147,6 +153,7 @@ export function useSceneGestures(
         (!g.scene.items.includes(g.latest) && scene.items.includes(g.latest)) ||
         (selectedVideo?.video.rect === g.latest.rect &&
           !selectedVideo.video.locked &&
+          !selectedVideo.video.frameLocked &&
           videoEditing));
     if (!ownEdit) return cancelDrag();
     g.scene = scene;

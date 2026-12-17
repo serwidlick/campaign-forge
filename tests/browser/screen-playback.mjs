@@ -103,6 +103,7 @@ const modules = new Map(
     "screen-media-stream.js",
     "playback-gain.js",
     "video-profiles.js",
+    "video-layout.js",
   ].map((file) => ["/" + file, readFileSync("src-tauri/web/" + file, "utf8")]),
 );
 const browser = await launchBrowser();
@@ -129,7 +130,7 @@ await page.route("**/*", async (route) => {
       contentType: "application/javascript",
       body: modules.get(url.pathname),
     });
-  assert.equal(url.pathname, "/api/screen/v2/media");
+  assert.equal(url.pathname, "/api/screen/v3/media");
   assert.equal(req.headers().authorization, "Bearer paired");
   const { trackId, index, playbackId } = req.postDataJSON();
   fetches.push({ trackId, index, playbackId });
@@ -175,7 +176,9 @@ await page.route("**/*", async (route) => {
 // browser object-fit, cropping and letterboxing. The 160x90 movie has a
 // mark at (36,30). Its 1120x450 frame starts at (160,180) in the 1600x900
 // scene. Cover crops 90 scene pixels vertically, fit adds 160 on each side.
-const markers = { cover: [412, 300], contain: [500, 330] };
+// With zoom 1.25 the 1400 × 787.5 picture overflows by 280 × 337.5.
+// Anchoring at (25%,20%) shifts the mark by 70 × 67.5 from its scaled position.
+const markers = { cover: [412, 300], contain: [500, 330], focused: [405, 375] };
 async function verifyOverlay(fit, colour) {
   const { width, height } = page.viewportSize();
   const scale = Math.min(width / 1600, height / 900);
@@ -264,6 +267,12 @@ async function presentFilm(id, fit, end = "hold", paused = true) {
       foreground.src = canvas.toDataURL("image/png");
       await foreground.decode();
       const video = { ...filmTrack.video, fit, end, posterMs: 600 };
+      if (fit === "focused")
+        Object.assign(video, {
+          fit: "cover",
+          crop: { x: 0.25, y: 0.2, zoom: 1.25 },
+          border: "gold",
+        });
       program = {
         id,
         seq: 1,
@@ -471,7 +480,7 @@ async function checkVideoLayers() {
 async function checkLongGroups() {
   const waiting = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/v2/media") &&
+      req.url().endsWith("/api/screen/v3/media") &&
       req.postDataJSON().playbackId === "long-gops" &&
       req.postDataJSON().index === 1,
   );
@@ -719,9 +728,12 @@ async function checkVideo() {
   await checkVideoLayers();
   await checkLongGroups();
   const film = page.locator("#film video");
-  for (const fit of ["cover", "contain"]) {
+  for (const fit of ["cover", "contain", "focused"]) {
     await presentFilm("test-" + fit, fit);
-    assert.equal(await film.evaluate((el) => el.style.objectFit), fit);
+    assert.equal(
+      await film.evaluate((el) => el.style.objectFit),
+      fit === "focused" ? "cover" : fit,
+    );
     for (const [width, height] of [
       [1280, 720],
       [1920, 1080],
@@ -922,7 +934,7 @@ try {
         return node;
       };
       window.receiver = createPlayback(window, (action, body, signal, token) =>
-        fetch("/api/screen/v2/" + action, {
+        fetch("/api/screen/v3/" + action, {
           method: "POST",
           headers: { Authorization: "Bearer " + token },
           body: JSON.stringify(body),
@@ -1071,7 +1083,7 @@ try {
   );
   const seeking = page.waitForRequest(
     (req) =>
-      req.url().endsWith("/api/screen/v2/media") &&
+      req.url().endsWith("/api/screen/v3/media") &&
       req.postDataJSON().trackId === "film" &&
       req.postDataJSON().index === 6,
   );

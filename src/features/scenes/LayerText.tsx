@@ -37,7 +37,12 @@ export const LayerText = memo(function LayerText({
     );
   const { lines, size } = fit;
   const heading = handout ? lines.indexOf("") : 0;
-  const align = appearance?.align ?? (lines.length <= 3 ? "center" : "left");
+  const align =
+    !appearance || appearance.align === "auto"
+      ? lines.length <= 3
+        ? "center"
+        : "left"
+      : appearance.align;
   const gap = height - 1.2 * size * lines.length;
   const top =
     appearance?.placement === "top"

@@ -226,6 +226,10 @@ impl Tile {
     }
 
     pub(super) fn border(&mut self, border: &str) {
+        self.scaled_border(border, 1.);
+    }
+
+    pub(super) fn scaled_border(&mut self, border: &str, scale: f32) {
         let color = match border {
             "gold" => [232, 183, 93],
             "white" => [249, 249, 249],
@@ -234,11 +238,12 @@ impl Tile {
         let mut paint = Paint::default();
         paint.set_color_rgba8(color[0], color[1], color[2], 255);
         let (w, h) = (self.image.width() as f32, self.image.height() as f32);
+        let edge = (5. * scale).max(1.);
         for [x, y, width, height] in [
-            [0., 0., w, 5.],
-            [0., h - 5., w, 5.],
-            [0., 0., 5., h],
-            [w - 5., 0., 5., h],
+            [0., 0., w, edge],
+            [0., h - edge, w, edge],
+            [0., 0., edge, h],
+            [w - edge, 0., edge, h],
         ] {
             if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, width, height) {
                 self.image

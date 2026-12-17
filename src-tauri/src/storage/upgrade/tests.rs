@@ -16,7 +16,11 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     fs::create_dir_all(source.join("scenes/.trash")).unwrap();
     fs::write(source.join("scenes/Storm.md"), scene(12)).unwrap();
     fs::write(source.join("scenes/.trash/Old.md"), scene(1)).unwrap();
-    fs::write(source.join("scenes/Current.md"), scene(13)).unwrap();
+    fs::write(
+        source.join("scenes/Current.md"),
+        scene(format::SCENE_VERSION),
+    )
+    .unwrap();
     fs::create_dir_all(source.join("assets/screen")).unwrap();
     fs::write(source.join("assets/screen/tide.mp4"), b"video bytes").unwrap();
     (folder, source)
@@ -193,7 +197,7 @@ fn duplicate_current_documents_block_open_before_folder_maintenance() {
     campaign::create(&source, "Test", None).unwrap();
     fs::remove_dir(source.join("elements")).unwrap();
     fs::create_dir_all(source.join("scenes/.trash")).unwrap();
-    let current = scene(13);
+    let current = scene(format::SCENE_VERSION);
     fs::write(source.join("scenes/Storm.md"), &current).unwrap();
     fs::write(source.join("scenes/.trash/Copy.md"), &current).unwrap();
     let state = AppState::default();
@@ -238,7 +242,11 @@ fn private_preflight_reports_duplicate_ids_and_unsupported_files() {
         "{message}"
     );
     fs::write(source.join("scenes/Broken.md"), "oops").unwrap();
-    fs::write(source.join("scenes/Other.md"), scene(14)).unwrap();
+    fs::write(
+        source.join("scenes/Other.md"),
+        scene(format::SCENE_VERSION + 1),
+    )
+    .unwrap();
     let blocked = inspect(&source).err().unwrap();
     for name in ["Old.md", "Broken.md", "Other.md"] {
         assert!(blocked.contains(name), "{blocked}");

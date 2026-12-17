@@ -64,7 +64,13 @@ export async function mount(page, input, modules, origin = "http://127.0.0.1") {
         body: item.code,
       });
     return route.fulfill({
-      contentType: item === css ? "text/css" : "application/octet-stream",
+      // Vite emits workers as JavaScript assets, distinct from app chunks.
+      contentType:
+        item === css
+          ? "text/css"
+          : item.fileName.endsWith(".js")
+            ? "application/javascript"
+            : "application/octet-stream",
       body:
         typeof item.source === "string"
           ? item.source

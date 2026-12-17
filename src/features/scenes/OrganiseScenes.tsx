@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/Button";
 import { SceneDialog } from "./SceneDialog";
+import { videoTracks } from "./model";
 import { record, recordsOf, templateFor, toggleMember } from "./records";
 import type { useScenes } from "./use-scenes";
 import { field, title } from "./scene-style";
@@ -13,6 +14,7 @@ export function OrganiseScenes({
   close: () => void;
 }) {
   const { scene, library, saveRecord, pending } = editor;
+  const videos = videoTracks(scene).length;
   const [template, setTemplate] = useState(scene.name);
   const [group, setGroup] = useState("");
   const [status, setStatus] = useState("");
@@ -86,9 +88,10 @@ export function OrganiseScenes({
           Reusable templates
         </h3>
         <p className="text-xs text-ink-300">
-          Keep {scene.items.length} empty slots, their positions, frame styles
-          and canvas size. Omit all sources, captions, links, map views, private
-          notes, locks, screen choices and approvals.
+          Keep {scene.items.length} foreground and {videos} video slots with
+          their positions, frame styles and canvas size. Choose new clips when
+          using the template. Sources, captions, links, crops, sound, private
+          notes, locks, screen choices and approvals are omitted.
         </p>
         <form
           className="flex gap-2"
@@ -112,7 +115,7 @@ export function OrganiseScenes({
           <Button
             size="sm"
             type="submit"
-            disabled={!template.trim() || !scene.items.length}
+            disabled={!template.trim() || (!scene.items.length && !videos)}
           >
             Save template
           </Button>

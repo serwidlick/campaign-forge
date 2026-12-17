@@ -95,7 +95,7 @@ export function PlayerDisplay({
     style.textContent =
       "[data-local-map] div > svg{position:absolute;inset:0;width:100%;height:100%}";
     plane.append(style);
-    view.document.getElementById("visual")!.before(plane);
+    view.document.getElementById("countdowns")!.before(plane);
     let previous: string | undefined;
     function status(
       ...[state, bounds, current]: Parameters<DisplayOptions["status"]>

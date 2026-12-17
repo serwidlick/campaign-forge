@@ -92,7 +92,9 @@ pub(crate) fn inspect(kind: Kind, raw: &[u8]) -> Result<Document, String> {
         });
     }
     match kind {
-        Kind::Scene if version == latest => {}
+        // v13 already has explicit audio groups and repeats. Preserve the
+        // entire tree, including future keys, and upgrade only the header.
+        Kind::Scene if version >= 13 => {}
         Kind::Scene => {
             expand_annotations(header.get_mut("items").ok_or("Missing scene items.")?)?;
             let mode = header

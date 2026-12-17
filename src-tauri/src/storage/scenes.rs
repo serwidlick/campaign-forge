@@ -51,8 +51,8 @@ const WRITE_TEMP: &str = ".scene-write-";
 const RECORDS: &str = "screen-media";
 const ORIGINALS: &str = "assets/screen";
 pub(super) const MAX_DOCUMENT: usize = 1024 * 1024;
-pub(crate) const LATEST_SCENE_VERSION: u32 = 13;
-pub(crate) const TEMPLATE_VERSION: u32 = 2;
+pub(crate) const LATEST_SCENE_VERSION: u32 = 14;
+pub(crate) const TEMPLATE_VERSION: u32 = 3;
 const CONFLICT: &str = "conflict: the file changed. Reload it or save a separate copy.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,9 +117,29 @@ pub struct SceneItem {
     pub locked: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frame_locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dice: Option<DiceResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<FrameStyle>,
     pub annotations: MapAnnotations,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Progress {
+    pub value: u16,
+    pub total: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiceResult {
+    pub sides: u16,
+    pub values: Vec<u16>,
 }
 
 /// Visibility is always explicit. A partial selection could reveal a private mark.
@@ -287,17 +307,43 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         }
         if !matches!(
             item.kind.as_str(),
-            "map" | "portrait" | "image" | "text" | "handout" | "initiative" | "battle"
+            "map"
+                | "portrait"
+                | "image"
+                | "text"
+                | "handout"
+                | "initiative"
+                | "battle"
+                | "progress"
+                | "countdown"
+                | "dice"
+                | "date"
         ) || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
         }
-        if item.frame_locked && item.kind != "map" {
-            return Err("Only a map can lock its frame separately.".into());
+        if item.compact && item.kind != "initiative"
+            || item
+                .duration_seconds
+                .is_some_and(|s| item.kind != "countdown" || !(1..=3600).contains(&s))
+            || item.progress.as_ref().is_some_and(|p| {
+                item.kind != "progress" || !(1..=9999).contains(&p.total) || p.value > p.total
+            })
+            || item.dice.as_ref().is_some_and(|d| {
+                item.kind != "dice"
+                    || !matches!(d.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
+                    || !(1..=10).contains(&d.values.len())
+                    || d.values.iter().any(|v| !(1..=d.sides).contains(v))
+            })
+            || matches!(item.kind.as_str(), "countdown" | "dice" | "progress")
+                && item.source_id.is_some()
+            || matches!(item.kind.as_str(), "countdown" | "dice" | "date") && item.text.is_some()
+        {
+            return Err("Check the layer type, timer duration, progress or dice values.".into());
         }
         if let Some(style) = &item.style
             && (!matches!(style.border.as_str(), "none" | "gold" | "white")
-                || !matches!(style.align.as_str(), "left" | "center" | "right")
+                || !matches!(style.align.as_str(), "auto" | "left" | "center" | "right")
                 || !matches!(style.placement.as_str(), "top" | "middle" | "bottom"))
         {
             return Err("Unsupported scene frame style.".into());
@@ -733,15 +779,21 @@ fn save(open: &mut OpenCampaign, mut scene: Scene) -> Result<Value, String> {
             if let Some(i) = old.scene.items.iter().position(|other| other.id == item.id) {
                 let current = &mut header["items"][index];
                 let previous = &old.header["items"][i];
-                preserve_unknown(current, previous);
-                // These optional keys are recognised even when omitted on
-                // the wire. Do not resurrect a cleared style or frame lock.
-                if let Some(map) = current.as_mapping_mut() {
-                    if !item.frame_locked {
-                        map.remove("frameLocked");
-                    }
-                    if item.style.is_none() {
-                        map.remove("style");
+                preserve_unknown_except(
+                    current,
+                    previous,
+                    &[
+                        "frameLocked",
+                        "style",
+                        "compact",
+                        "durationSeconds",
+                        "progress",
+                        "dice",
+                    ],
+                );
+                for key in ["progress", "dice"] {
+                    if current.get(key).is_some() {
+                        preserve_unknown(&mut current[key], &previous[key]);
                     }
                 }
                 if item.style.is_some() {

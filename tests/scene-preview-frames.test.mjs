@@ -8,16 +8,43 @@ const { PreviewFrames } = await loadModule(
   "/src/features/scenes/presentation/PreviewFrames.tsx",
 );
 
-function frames(targets, canvas = [1080, 1920]) {
+function frames(targets, canvas = [1080, 1920], items = []) {
   return renderToStaticMarkup(
     createElement(PreviewFrames, {
-      scene: { canvas },
+      scene: { canvas, items },
       library: { scenes: [], media: [] },
       data: "frame",
       targets,
     }),
   );
 }
+
+test("countdown preview projects only the visible layers and no running clocks", async () => {
+  const { countdownPreview } = await loadModule(
+    "/src/features/scenes/presentation/countdown-preview.ts",
+  );
+  const rect = [0.2, 0.1, 0.4, 0.3];
+  const style = { align: "right", placement: "top", border: "gold" };
+  const items = [
+    {
+      id: "private-layer",
+      kind: "countdown",
+      rect,
+      style,
+      durationSeconds: 80,
+      transparent: true,
+    },
+    { id: "hidden", kind: "countdown", durationSeconds: 32, hidden: true },
+    { id: "other", kind: "text", text: "A clue" },
+  ];
+  assert.deepEqual(countdownPreview(items), {
+    seq: 0,
+    layers: [{ rect, ...style, remainingMs: 80000, transparent: true }],
+  });
+  const html = frames(undefined, [16, 9], items);
+  assert.match(html, /id=&quot;countdowns&quot;/);
+  assert.doesNotMatch(html, /private-layer/);
+});
 
 test("only exact aspect matches share a preview and each receiver keeps its dimensions", () => {
   const screens = [

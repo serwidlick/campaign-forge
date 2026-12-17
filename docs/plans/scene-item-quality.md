@@ -6,7 +6,7 @@ A GM should be able to prepare a scene, see exactly what players will get, fix a
 
 ## Scope and order
 
-Implementation baseline is `origin/development` at `0ec9fcf`. Its source tree matches the audited playback branch at `633ec2c`. [Playback unification](scene-playback-unification.md) has landed. Use scene v13, template v2, prepared media v3 and playback revision 2. Keep historical data in the offline conversion path.
+Stages 1–5 started from `origin/development` at `0ec9fcf` after [playback unification](scene-playback-unification.md). They used scene v13 and template v2. The [follow-up](#6-saved-formats-and-playback) started at `1af0d0f` and uses scene v14, template v3 and playback revision 3. Prepared media stays at v3.
 
 | Order | Deliverable                                                                  | Dependency                                                                 |
 | ----- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -15,7 +15,7 @@ Implementation baseline is `origin/development` at `0ec9fcf`. Its source tree ma
 | 3     | Battle framing, grid and token checks, then live camera controls             | Pair each refusal with a remedy. Use stage 2 for validation and feedback.  |
 | 4     | Muted manual video rehearsal                                                 | Can proceed alongside stages 2–3 on this baseline.                         |
 | 5     | Finish the eight workflows below                                             | Use the previous stages and their tests.                                   |
-| 6     | Decide which features need storage changes                                   | Separate proposals. New component types follow the quality checks.         |
+| 6     | Add five picker entries and finish frame, template and roster controls       | Upgrade a separate copy of the campaign and update displays together.      |
 
 Keep the [public content rules](README.md#public-content-rules). Rust owns file access, eligibility and rendering. A GM explanation must never put private sources, original files, campaign IDs or hidden details on a display. Recheck on Show, live updates and renewal. Preserve stable IDs, Markdown, unknown YAML, undo boundaries, drafts, destinations and immediate Blank. Respect 16 foreground layers and 16 shared audio/video tracks. Video stays behind the foreground.
 
@@ -55,7 +55,7 @@ Keep the [public content rules](README.md#public-content-rules). Rust owns file 
 
 - **Pass when** partial fractions, pasted links, unsupported glyphs and overflow never publish invalid text or disconnect a healthy session. Exercise a slow earlier update, a valid-to-invalid replacement during the 160 ms settle, undo, resize, focus loss, navigation, rejection after a successful check and Blank during a queued edit.
 
-**2C. Border edits change text alignment.** [FrameAppearance](../../src/features/scenes/FrameAppearance.tsx) reports Centre even when [the renderer](../../src-tauri/src/table/share/scene/text.rs) left-aligns unstyled text above three fitted lines. Use the host’s resolved alignment for the inspector and [canvas](../../src/features/scenes/LayerText.tsx). Show Auto with the result while unstyled. The current enum requires a fixed choice on the first border or placement edit. Preserve the current result, show it as fixed and let Reset style restore automatic alignment.
+**2C. Keep automatic alignment when styling text.** [FrameAppearance](../../src/features/scenes/FrameAppearance.tsx) shows the host’s fitted alignment and stores Auto independently of placement or border. The [renderer](../../src-tauri/src/table/share/scene/text.rs) and [canvas](../../src/features/scenes/LayerText.tsx) centre up to three lines, then left-align. An explicit alignment overrides this behaviour.
 
 - **Pass when** three and four wrapped lines, handout headings, explicit choices, undo, reset, template and reload agree with the approved output. Test later reflow with the fixed choice. Persistent Auto with a border needs stage 6.
 
@@ -97,35 +97,31 @@ Each row is an acceptance test. Use the controls appropriate to that content. Ch
 - **Image and Portrait** share [picture controls](../../src/features/scenes/PictureControls.tsx) for direct focus and keyboard equivalents. Test swaps between tall and wide sources and explicit Reset. [Video presets](../../src/features/scenes/VideoInspector.tsx) must preserve track ID, audio links, order, locks, poster time and cue timing on undo and save.
 - **Now playing** keeps [its existing map controls](../../src/features/table/use-live-map.ts). Battle camera controls in Now playing are a separate extension after Scenes passes. They require approved encounter geometry, destination checks and live-session ownership. Do not route them through private map navigation.
 
-## 6. Decide what needs saved-format support
+## 6. Saved formats and playback
 
-This implementation keeps scene v13, template v2 and playback revision 2. The GM and host negotiate `sceneChecks` without changing receiver messages. The Encounter layout uses two ordinary layers and the video presets use existing rectangles. Both survive normal save, copy and undo. The five changes below remain proposals because each needs a separate compatibility decision.
+Scene v14 adds saved counters, compact turn order, video framing and persistent automatic text alignment. Template v3 carries empty video frames and the compact roster choice. Playback revision 3 keeps the desktop, GM and TV on the same display contract. The [offline converter](../../src-tauri/src/storage/scenes/upgrade.rs) updates the header on v13 scenes without regrouping audio. The original campaign remains untouched. Update the apps together and reload all screen pages.
 
-| Change                         | Decision for the current release                                                     | Revisit when                                                                                          |
-| ------------------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Frame-only locks               | Keep them Map-only. Use the existing full lock elsewhere.                            | Both template and scene validators accept other kinds and camera gestures respect the lock.           |
-| Persistent automatic alignment | Resolve the fitted alignment when applying a style. Reset restores automatic layout. | A future style format can represent Auto and round-trip it through older records.                     |
-| Video crop and border          | Use existing Fit, Fill and rectangle presets.                                        | A receiver can crop or draw a border identically during playback and on its poster.                   |
-| Empty video slots              | Require a prepared clip.                                                             | Template slots can carry track position without media references, approvals or sound links.           |
-| Compact Turn order             | Keep the full approved roster.                                                       | The projection can expose only eligible current and next names and retain the single-board cue rules. |
-
-Require a separate review of playback compatibility before changing these formats.
-
-Before enabling each feature, check [scene validation](../../src-tauri/src/storage/scenes.rs), [templates](../../src-tauri/src/storage/scenes/records.rs), [editor records](../../src/features/scenes/records.ts), duplication, comparison, backup, restore, offline conversion and display support. Reserve versions only where needed. Keep templates free of sources, captions, approvals, track links and GM notes. Test mixed-version refusal, round trips, fresh slot IDs, reopening a converted copy and restoring the original.
+| Feature               | Behaviour                                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frame lock            | Preserve position and size while changing content. Full lock also disables content controls.                                                                              |
+| Automatic alignment   | Auto follows the fitted line count even after adding a border, hiding, revealing or reopening the item.                                                                   |
+| Video crop and border | Adjust zoom and focus in Fill. The host poster, editor and receiver share the same frame geometry.                                                                        |
+| Video template slots  | Save empty frames. Supply approved clips in New scene or skip individual slots. Source IDs, approvals, sound links and timing stay out of templates.                      |
+| Compact turn order    | Keep the current public name and next eligible standing name. A hidden or absent current turn shows only the heading. The original public turn index still controls cues. |
 
 ## Missing components after parity
 
-The [picker](../../src/features/scenes/ItemPicker.tsx) and [Scenes guide](scenes.md#build-a-scene-before-play) now cover seven foreground kinds and Video. The picker explains when video requires the desktop host, a free track, reconnection or leaving Edit live. Audio, Cues and temporary drawing tools retain their existing workspaces.
+All five entries are available from [Add item](../../src/features/scenes/ItemPicker.tsx). The scene has eleven foreground kinds. Video remains a track, and a PDF crop becomes an approved Image.
 
-The five ideas below are proposals, in suggested order. Start with the existing timer behaviour. Before promoting any idea, demonstrate a GM workflow beyond the existing tools, define public output and a safe failure path, and estimate storage and receiver changes. PDF needs a successful offline rendering prototype before scheduling.
+| Entry                                                               | How it works                                                                                                                                                                                     |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Countdown](../playing-at-the-table.md#save-a-countdown-in-a-scene) | Save a duration and frame. Each Show has its own stopped clock. Start, pause, resume and reset it in Now playing. The host maintains a shared deadline for the group.                            |
+| [PDF page](../../src/features/scenes/PdfPagePicker.tsx)             | Render an unlocked local file on the campaign computer. Choose one page, crop, inspect and approve the PNG. The source document stays outside the campaign. A revised page needs a fresh import. |
+| Progress tracker                                                    | Edit an explicit label and target. Step or reset the count, undo edits and save a copy of the live scene to keep its state.                                                                      |
+| World date                                                          | The host reads the calendar and computes the date or day count for a shared event linked by ID. It rechecks access and recalculates the displayed text before renewing a presentation.           |
+| Dice result                                                         | Roll up to ten dice privately in the inspector. Only a chosen roll becomes scene data. Players see the count, die type and total.                                                                |
 
-| Suggested order     | First usable result                                                                                                                                                     | Boundary to verify                                                                                                                                        |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Saved countdown  | Save position, style and duration. Explicitly start, pause and reset it independently of the [temporary timer](../playing-at-the-table.md#point-draw-or-start-a-timer). | Store runtime state on the host, use a shared deadline and test late joins, reconnects, replacement and Blank. Opening a scene cannot start it.           |
-| 2. PDF page         | Select one local document page and crop it. Preview and approve the rendered pixels.                                                                                    | Validate a bounded offline renderer first. No PDF, annotations, embedded files, metadata or neighbouring page bytes reach the TV. Recheck source changes. |
-| 3. Progress tracker | Advance a public counter, segmented clock or objective list during play.                                                                                                | Only explicit public labels and values. Test concurrent GMs, undo, save and reset without exposing session notes.                                         |
-| 4. World date       | Show the [campaign date](../timeline-and-calendar.md) or days to a shared event.                                                                                        | Use calendar arithmetic and stable event IDs. Test renamed eras, deleted or restricted events and calendar changes.                                       |
-| 5. Dice result      | Once the [roller](../../ROADMAP.md) exists, let the GM display one selected public result.                                                                              | Require deliberate broadcast. Keep private history and hidden modifiers off screen.                                                                       |
+Displays check for dropped video frames every half second. Healthy playback keeps the normal effects resolution and frame rate. When a display loses frames, it scales back the effects locally. Every four healthy samples restore one step of quality.
 
 ## Verification and handoff
 
@@ -139,7 +135,7 @@ The five ideas below are proposals, in suggested order. Start with the existing 
 
 - A delayed timer grant is now released if Stop live interrupts a pan. Discard and queued Undo clear a rejection when they restore the confirmed frame. Blank invalidates pending corrections.
 - When both host renderers are busy, a live draft retries with a capped delay. The status distinguishes unsent changes from confirmed frames. Moving a frame can reuse the last fit check while its rounded pixel size stays the same. Resizing still requires a fresh fit check before the new size can reach a display.
-- Hidden Text and Handout layers require an explicit alignment before the first border or placement edit. The editor cannot measure hidden content. A battle warning also offers **Open map** when the linked map exists in the GM’s campaign.
+- The follow-up replaced the initial hidden-layer alignment restriction with persistent Auto. A battle warning offers **Open map** when the linked map exists in the GM’s campaign.
 - Editors connected to older hosts keep the update guidance and block operations that depend on the new checks. An older host can omit an undersized grid without warning. A running show stays in place.
 
 ### Follow-up checks
@@ -147,6 +143,24 @@ The five ideas below are proposals, in suggested order. Start with the existing 
 - Duplicate foreground names keep their numbers when reordered within the editor. Video numbers follow the playback stack. The canvas, layer list and inspector share the same names.
 - A GM can rehearse the remaining approved clips privately after a copy is revoked. The [video test](../../tests/browser/scene-video.mjs) checks each side of a portrait composition and confirms that partial rehearsal leaves connected screens alone.
 - The [editor walkthrough](../../tests/browser/scene-checks.mjs) covers Escape, alignment after reopening, and the 2,000-character limit in a group with a text-only screen. The [host tests](../../src-tauri/src/table/server/live/tests/screens/pictures/checks.rs) cover revoked GM access, withdrawing a board while resizing and a turn change between battle pans.
+
+### Scene v14 verification
+
+- The standard Rust suite passed 556 tests. Nine opt-in checks also passed, including two paired browser walkthroughs. Node passed 721 tests including the FFmpeg benchmark. [Counter coverage](../../tests/scene-counters.test.mjs) exercises undo, template privacy, clock identity and compact roster swaps.
+- [Host projection checks](../../src-tauri/src/table/share/scene/tests/counters.rs) cover calendar and era changes, revoked events, compact turn wraparound, automatic alignment and live counter edits.
+- [Edge checks](../../tests/browser/scene-counters.mjs) exercise the new controls on narrow and wide screens. The [PDF walkthrough](../../tests/browser/scene-pdf.mjs) checks exact pixels, changed bytes and approval. A [controlled decoder test](../../tests/browser/atmosphere.mjs) verifies that the same canvas reduces resolution after frame loss and recovers at full quality.
+
+### Two-display playback results
+
+The [media walkthrough](../../src-tauri/src/table/server/live/tests/screens/media_browser.rs) ran three times with the final playback code on this machine. Each run triggered 30 atmosphere cues and 30 weather cues over H.264 video on two headless Edge displays. The figures show dropped frames out of total frames. The routed sound continued without interruption throughout all six samples.
+
+| Run                               | Atmosphere, TV 1 | Atmosphere, TV 2 | Weather, TV 1 | Weather, TV 2 |
+| --------------------------------- | ---------------- | ---------------- | ------------- | ------------- |
+| First                             | 62/195           | 57/195           | 99/227        | 86/226        |
+| Repeat with extra measurements    | 0/215            | 0/215            | 0/228         | 0/228         |
+| Repeat without extra measurements | 0/220            | 0/220            | 0/226         | 0/226         |
+
+The first run also lost 4 of 36 frames on TV 1 during map entry. The final run lost none on entry. The cause of the first slowdown is unresolved. The walkthrough verifies playback continuity and reports frame loss separately. Repeat on the target displays before release.
 
 ### Repeat before release
 

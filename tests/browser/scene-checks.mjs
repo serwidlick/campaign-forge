@@ -85,21 +85,19 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
       )?.textContent === "Auto · Left",
   );
   await page.getByLabel("Border", { exact: true }).selectOption("gold");
-  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button("Reset style").click();
   assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   // Hidden frames have no fitted text measurement. A border or placement
   // must never silently turn Auto · Left into a fixed centre alignment.
   const layers = page.getByRole("group", { name: "Scene layers" });
   await button(/^Hide North/, layers).click();
-  await page
-    .getByText(/Choose a text alignment to style this hidden frame/)
-    .waitFor();
-  assert.ok(await page.getByLabel("Border", { exact: true }).isDisabled());
-  assert.ok(await page.getByLabel("Text placement").isDisabled());
+  await page.getByLabel("Border", { exact: true }).selectOption("gold");
+  await page.getByLabel("Text placement").selectOption("top");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button(/^Reveal North/, layers).click();
   await page.getByLabel("Border", { exact: true }).selectOption("white");
-  assert.equal(await page.getByLabel("Text alignment").inputValue(), "left");
+  assert.equal(await page.getByLabel("Text alignment").inputValue(), "auto");
   await button("Save scene").click();
   await page.waitForFunction(
     () => window.lastSavedScene?.items[0].style?.border === "white",
@@ -110,9 +108,17 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   const style = page.getByLabel("Text alignment");
   if (!(await style.isVisible()))
     await page.getByText("Frame style", { exact: true }).click();
-  assert.equal(await style.inputValue(), "left");
+  assert.equal(await style.inputValue(), "auto");
+  assert.equal(await page.getByLabel("Text placement").inputValue(), "top");
   await text.fill("Short");
+  await style
+    .locator("option:checked")
+    .filter({ hasText: "Auto · Centre" })
+    .waitFor({ state: "attached" });
+  await style.selectOption("left");
   assert.equal(await style.inputValue(), "left");
+  await style.selectOption("auto");
+  assert.equal(await style.inputValue(), "auto");
   // Position changes keep the fitted size. They should reach the host
   // during the drag even when no new layer check can finish.
   await open(1400, "drag");

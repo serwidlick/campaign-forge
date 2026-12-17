@@ -118,8 +118,8 @@ try {
               records: [],
               trash: [],
               ...(!args.input.layoutsOnly && { media: [] }),
-              sceneVersion: 13,
-              playbackRevision: 2,
+              sceneVersion: 14,
+              playbackRevision: 3,
             };
           case "table_discover":
           case "list_trash":

@@ -97,6 +97,14 @@ The Inspector puts the selected layer's main choice first: for a map, **Choose m
 
 For loose artwork, choose **Scenes → Media → Import files**. A remote GM can use **Pictures → Import picture**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels per side and 16,777,216 pixels in total. Review it privately and tick **Available for screens**. Replacing the file requires a fresh review. A copy of a protected campaign asset stays blocked. Turning off permission clears affected screens.
 
+### Show part of a PDF page
+
+1. On the computer holding the campaign, stop live editing. In **Scenes → Add item → PDF page**, choose an unlocked local PDF up to 32 MiB and 5,000 pages. Use the arrows or enter a page number and choose **Go**.
+2. Drag a box around the part to share, or adjust the four edge sliders. Choose **Review crop** and check **Actual size**. PDF annotations and form entries are omitted, so check for private details that markup covered. Use **Back to crop** to make changes.
+3. Name the picture, choose **Approve and add**, then preview the scene before showing it. The campaign stores the approved crop as a PNG. The PDF, neighbouring pages and areas outside the crop stay on the device where you selected the file.
+
+This creates a fixed **Image** layer. You can move and reframe it like any other picture. To share a revised page, repeat the import and approve the new picture. To withdraw the old one, clear **Available for screens** in **Media**.
+
 ### Import and preview media
 
 On the computer holding the campaign, open **Scenes → Media**. Choose **Import files** or drop files anywhere on Media. You can mix pictures, MP3 audio, uncompressed integer PCM WAV audio and H.264 MP4 video with optional AAC sound. The library checks each file and explains any unsupported formats. **Cancel import** stops the current copy and the remaining queue. Completed imports stay in the library.
@@ -215,6 +223,12 @@ If an older file arrives later through sync, pause sync, close the campaign and 
 Use **New scene → Video** for a full-screen clip. Select a copy under **Scene video** and choose **Prepare scene**. If you need a new clip, choose **Open Media**, prepare the copy and select **Use video**. Your scene name and orientation stay in place.
 
 Choose **Scene → Add item → Video** for each looping video you want to add. The first fills the canvas. Additional videos start as smaller insets with sound off. Drag or resize them independently, even when you use the same clip twice. Select **Full**, **Left**, **Right** or **Inset** in **Video layout** for a starting position. Adding Text above a visible video creates a transparent bottom strip. Other foreground pictures start in a smaller frame.
+
+Open **Video crop** to zoom up to 8× and adjust the horizontal and vertical focus. Moving a slider switches to Fill. **Reset crop** centres the picture at 1×. Choose Fit to show the whole picture. Use **Frame style** to add a white or gold border. **Lock frame · keep video controls** freezes the position and size while you adjust the crop, border or playback. The crop only changes framing. Approve a clip only if you can share the whole recording.
+
+To reuse a layout, choose **Collections, media and more → Organise scenes → Save template**. Each video contributes an empty frame with its position, size, fit and border. The template leaves out clips, sound, crop and playback settings. In **New scene**, select your saved template, then choose a prepared copy for each frame on the campaign computer or select **Skip this frame**. New copies loop with sound off.
+
+If a display starts dropping video frames during visual effects, it can temporarily draw weather and atmosphere at lower resolution and a slower frame rate. The cues keep their timing and sound.
 
 Videos play together behind the maps, pictures and text. In **Layers**, select a video and use **Bring video forward** or **Send video backward** to change which video appears on top. Give each a distinct **Track name** to help you find its channel in **Audio**. Each screen receives the full visible clips, so keep private details out of the recordings even where another layer covers them.
 
@@ -377,7 +391,7 @@ If the saved scene changes while you’re editing, choose **Reload** to open the
 - **Right:** **Layers**, then the selected layer. **⋯ Layer options** beside its name holds **Bring forward**, **Send backward**, **Swap item** and **Remove item**.
 - **Bottom:** the screens, **+** to add one, **Edit live** and **Preview**.
 
-Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. For a map you still want to explore, choose **Lock frame · allow map navigation**. A fully locked map stays fixed in both modes.
+Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. Choose **Lock frame** to keep the position and size fixed while changing the content. You can still pan a map, edit a caption or adjust a video crop. Use the layer padlock to lock the content too.
 
 The **Layers** list stays above the settings as you scroll. Select a frame on the canvas to bring its row into view. Use the eye and padlock on any row, including a video, to hide or lock that layer without changing selection. Copies with the same name keep their numbers when you reorder foreground layers in the editor. Video numbers follow playback order.
 
@@ -389,7 +403,7 @@ Use **Hide private** in **Add item** or **Swap item** to narrow your search. The
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
 
-For unstyled text the host centres up to three fitted lines and left-aligns longer passages. Adding a border or changing placement fixes the current alignment. **Reset style** restores automatic alignment. For a hidden caption or handout, choose an alignment before styling it.
+For **Text** and **Handout**, **Auto** centres up to three fitted lines and left-aligns longer passages. Adding a border or changing placement keeps Auto, including on hidden layers. Choose a fixed alignment to override it, then select **Auto** to restore it.
 
 For **Preview as pages**, leave one public Handout or Text clue visible. Hide any videos and remove audio tracks, including muted tracks, and visual cues. A clue can contain up to 2,000 characters. Choose **More ways to preview → Preview as pages** to include a text-only display in a group.
 
@@ -403,6 +417,23 @@ The editor opens privately. You can move a map, resize a portrait and see captio
 4. To show the cellar on both displays, open it in **Library**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
 
 If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps your private draft open. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
+
+### Track progress, dates and dice
+
+Choose **Scene → Add item**, then select a layer in the inspector. Use **Edit live** to share changes with the current audience. Save a copy to keep a live edit.
+
+- **Progress tracker** shows a public label and a count. Set the target from 1 to 9,999 and press Enter. Use **+**, **−** or **Reset progress** during play. Lowering the target also caps the count.
+- **World date** shows today from the campaign calendar. Choose a dated event shared with everyone for its name and the number of days remaining or elapsed. If the event becomes private, the host withdraws the old projection. Check the calendar and preview again after a date change.
+- **Dice result** lets you roll 1–10 dice of one type. **Roll privately** keeps the result in the inspector. Choose **Use result in scene** or **Show result live** to share the dice count, type and total. **Clear result** returns the layer to “Ready to roll”.
+- **Turn order** has a **Compact** option. Players see the current public turn and the next standing public combatant. When the active name is private or play hasn’t started, only the heading appears.
+
+### Save a countdown in a scene
+
+Choose **Scene → Add item → Countdown**. Pick a preset or enter 1 to 3,600 seconds. Move the frame, resize it and choose its border, background and alignment. The digits sit above the scene artwork. Saving stores the duration and appearance. Opening, previewing or showing the scene leaves the countdown stopped.
+
+Open **Now playing**, choose the screen you want to watch and check the screen names beside **Countdown**. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+
+The countdown continues while you move the map, use the temporary timer or close Now playing. A screen that reconnects before its permission expires catches up to the host clock. Changing the duration or hiding the layer resets the clock. **Blank** and a replacement Show clear the old clocks.
 
 ### Point, draw or start a timer
 

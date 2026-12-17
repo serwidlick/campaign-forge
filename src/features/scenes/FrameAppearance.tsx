@@ -26,27 +26,27 @@ export function FrameAppearance({
   const resolved = checks.layouts.find(
     (layout) => layout.itemId === item.id,
   )?.align;
-  const automatic = item.kind === "text" || item.kind === "handout";
+  const automatic = ["text", "handout", "progress", "dice", "date"].includes(
+    item.kind,
+  );
   const style: FrameStyle = item.style ?? {
     ...base,
-    align: item.kind === "initiative" ? "left" : (resolved ?? "center"),
+    align: item.kind === "initiative" ? "left" : automatic ? "auto" : "center",
   };
-  const text = ["text", "handout", "initiative"].includes(item.kind);
+  const text =
+    automatic || item.kind === "initiative" || item.kind === "countdown";
   const control = (key: keyof FrameStyle, label: string) => (
     <label className="flex items-center justify-between gap-2">
       {label}
       <select
         className={field + " max-w-28 capitalize"}
         aria-label={label}
-        value={
-          key === "align" && !item.style && automatic ? "auto" : style[key]
-        }
-        disabled={key !== "align" && automatic && !item.style && !resolved}
+        value={style[key]}
         onChange={(e) => change({ style: { ...style, [key]: e.target.value } })}
       >
-        {key === "align" && !item.style && automatic && (
-          <option value="auto" disabled>
-            {resolved
+        {key === "align" && automatic && (
+          <option value="auto">
+            {resolved && style.align === "auto"
               ? "Auto · " + (resolved === "center" ? "Centre" : "Left")
               : "Auto"}
           </option>
@@ -85,11 +85,9 @@ export function FrameAppearance({
       >
         Reset style
       </button>
-      {automatic && !item.style && !resolved && (
+      {automatic && style.align === "auto" && (
         <p className="text-ink-400">
-          {item.hidden
-            ? "Choose a text alignment to style this hidden frame."
-            : "Check text fit or choose an alignment before styling this frame."}
+          Auto centres up to three fitted lines and left-aligns longer text.
         </p>
       )}
       <p className="text-ink-400">Save as a template to reuse this style.</p>

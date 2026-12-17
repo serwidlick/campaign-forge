@@ -440,13 +440,13 @@ test("direct screen preview needs compatible playback and respects excluded trac
 test("adding or adjusting audio is a reversible private edit, independent of pictures", () => {
   const start = openDraft(saved);
   const first = edit(start, { tracks: [music] });
-  assert.equal(first.scene.version, 13);
+  assert.equal(first.scene.version, 14);
   assert.ok(samePicture(saved, first.scene));
   assert.ok(!sameLayout(saved, first.scene));
   assert.equal(undo(first).scene, saved);
   assert.equal(redo(undo(first)).scene, first.scene);
-  assert.equal(edit(first, { name: "other" }).scene.version, 13);
-  assert.equal(edit(first, { tracks: [] }).scene.version, 13);
+  assert.equal(edit(first, { name: "other" }).scene.version, 14);
+  assert.equal(edit(first, { tracks: [] }).scene.version, 14);
   assert.equal(pagedSource(first.scene, {}), undefined);
   const copy = duplicate(mixed, 5);
   assert.notEqual(copy.tracks[0].id, music.id);

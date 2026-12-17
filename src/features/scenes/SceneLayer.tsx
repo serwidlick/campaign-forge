@@ -101,9 +101,10 @@ export const SceneLayer = memo(function SceneLayer({
   fit,
   view,
   annotations,
+  compact,
   ...frame
 }: Frame &
-  Pick<SceneItem, "view" | "fit" | "annotations"> & {
+  Pick<SceneItem, "view" | "fit" | "annotations" | "compact"> & {
     reader: ReturnType<typeof createLayerReader>;
     campaignId: string;
     kind: KindWithSource;
@@ -115,6 +116,7 @@ export const SceneLayer = memo(function SceneLayer({
     kind,
     source,
     annotations,
+    compact,
   );
   if (!layer)
     return (
@@ -133,7 +135,11 @@ export const SceneLayer = memo(function SceneLayer({
       </span>
     );
   if ("board" in layer)
-    return <TurnOrderLayer board={layer.board} {...frame} />;
+    return layer.board.names.length ? (
+      <TurnOrderLayer board={layer.board} {...frame} />
+    ) : (
+      <LayerText text="Turn order" {...frame} />
+    );
   if ("text" in layer)
     return <LayerText text={layer.text} handout {...frame} />;
   return (

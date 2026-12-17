@@ -9,7 +9,7 @@ import { Button } from "@/components/Button";
 
 import type { Cut, Rect, SceneTrack, VideoSettings } from "./model";
 import { clock, backgroundFrame } from "./media-model";
-import { ImageFit } from "./FrameAppearance";
+import { FrameAppearance, ImageFit } from "./FrameAppearance";
 import { Position } from "./SceneItems";
 import { InspectorSection } from "./InspectorSection";
 import { choice, icon } from "./scene-style";
@@ -201,6 +201,76 @@ function Timeline({
   );
 }
 
+function VideoCrop({
+  video,
+  update,
+  finish,
+}: Pick<Props, "video" | "update" | "finish">) {
+  const crop = video.crop ?? { x: 0.5, y: 0.5, zoom: 1 };
+  return (
+    <InspectorSection
+      label="Video crop"
+      value={video.fit === "cover" ? crop.zoom.toFixed(1) + "×" : "Whole video"}
+    >
+      <p className="text-ink-400">
+        {video.fit === "cover"
+          ? "Shift the visible area where the picture extends beyond the frame."
+          : "Adjusting the crop switches the video to Fill."}
+      </p>
+      {(["zoom", "x", "y"] as const).map((key) => {
+        const zoom = key === "zoom";
+        const label = zoom
+          ? "Video zoom"
+          : key === "x"
+            ? "Horizontal focus"
+            : "Vertical focus";
+        const value = zoom
+          ? crop.zoom.toFixed(1) + "×"
+          : Math.round(crop[key] * 100) + "%";
+        return (
+          <label key={key} className="block space-y-1">
+            <span className="flex justify-between">
+              {label}
+              <span className="tabular-nums text-ink-300">{value}</span>
+            </span>
+            <input
+              type="range"
+              aria-label={label}
+              aria-valuetext={value}
+              min={zoom ? 1 : 0}
+              max={zoom ? 8 : 1}
+              step={zoom ? 0.1 : 0.01}
+              className="w-full accent-ember-400"
+              value={crop[key]}
+              onChange={(e) =>
+                update(
+                  {
+                    fit: "cover",
+                    crop: { ...crop, [key]: e.currentTarget.valueAsNumber },
+                  },
+                  "video-crop-" + key,
+                )
+              }
+              onPointerUp={finish}
+              onPointerCancel={finish}
+              onKeyUp={finish}
+              onBlur={finish}
+            />
+          </label>
+        );
+      })}
+      <button
+        type="button"
+        className="text-ember-300 disabled:text-ink-500"
+        disabled={!video.crop}
+        onClick={() => update({ crop: null })}
+      >
+        Reset crop
+      </button>
+    </InspectorSection>
+  );
+}
+
 export function VideoInspector({
   track,
   video,
@@ -240,32 +310,56 @@ export function VideoInspector({
       >
         {children}
       </InspectorSection>
-      <ImageFit value={video.fit} onChange={(fit) => update({ fit })} />
-      <div
-        role="group"
-        aria-label="Video layout"
-        className="flex flex-wrap gap-1"
-      >
-        {layouts.map(([name, rect]) => (
-          <button
-            key={name}
-            type="button"
-            className={choice}
-            aria-pressed={rect.every((v, i) => video.rect[i] === v)}
-            onClick={() => update({ rect: [...rect] })}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <Position
-        item={backgroundFrame(track, video)}
-        change={({ rect }, merge) => {
-          if (rect) update({ rect }, merge);
-        }}
-        invalid={invalid}
-        endBurst={finish}
+      <ImageFit
+        value={video.fit}
+        onChange={(fit) =>
+          update({ fit, crop: fit === "cover" ? video.crop : null })
+        }
       />
+      <VideoCrop video={video} update={update} finish={finish} />
+      <FrameAppearance
+        item={backgroundFrame(track, video)}
+        change={({ style }) => update({ border: style?.border })}
+      />
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          className="accent-ember-400"
+          checked={!!video.frameLocked}
+          onChange={(e) => update({ frameLocked: e.currentTarget.checked })}
+        />
+        Lock frame · keep video controls
+      </label>
+      <fieldset
+        disabled={video.frameLocked}
+        className="min-w-0 space-y-2 disabled:opacity-60"
+      >
+        <div
+          role="group"
+          aria-label="Video layout"
+          className="flex flex-wrap gap-1"
+        >
+          {layouts.map(([name, rect]) => (
+            <button
+              key={name}
+              type="button"
+              className={choice}
+              aria-pressed={rect.every((v, i) => video.rect[i] === v)}
+              onClick={() => update({ rect: [...rect] })}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <Position
+          item={backgroundFrame(track, video)}
+          change={({ rect }, merge) => {
+            if (rect) update({ rect }, merge);
+          }}
+          invalid={invalid}
+          endBurst={finish}
+        />
+      </fieldset>
     </fieldset>
   );
 }

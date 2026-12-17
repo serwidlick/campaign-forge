@@ -154,7 +154,7 @@ export async function checkEffectLibrary({ open, page, button }) {
   await button("Save scene").click();
   await page.waitForFunction(() => !!window.lastSavedScene);
   const scene = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(scene.version, 13);
+  assert.equal(scene.version, 14);
   assert.equal(scene.visualCues[0].recipe.layers[0].motion, "fall");
   assert.equal(
     scene.visualCues[0].recipe.layers[0].id,

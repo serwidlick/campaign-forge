@@ -18,7 +18,7 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     let read_asset = |input: &Value| {
         table
             .http
-            .post(format!("{}/api/gm/v2/screen-asset", table.origin))
+            .post(format!("{}/api/gm/v3/screen-asset", table.origin))
             .bearer_auth(&seat.token)
             .json(input)
             .send()

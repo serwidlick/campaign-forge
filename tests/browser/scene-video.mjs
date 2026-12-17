@@ -124,6 +124,28 @@ export async function checkVideoTrial({ page, open, button }) {
   await button("Full", layouts).click();
   await button("Undo").click();
   await button("Right", layouts).click();
+  await inspector.getByLabel("Lock frame · keep video controls").check();
+  assert.ok(await button("Full", layouts).isDisabled());
+  await inspector.getByText("Video crop", { exact: true }).click();
+  await inspector.getByLabel("Video zoom").fill("2");
+  await inspector.getByLabel("Horizontal focus").fill("0.75");
+  await inspector.getByLabel("Vertical focus").fill("0.25");
+  await inspector.getByText("Frame style", { exact: true }).click();
+  await inspector.getByLabel("Border", { exact: true }).selectOption("gold");
+  const framing = (movie) => [
+    movie.style.transform,
+    movie.style.objectPosition,
+    movie.style.clipPath,
+  ];
+  const expectedFraming = [
+    "scale(2)",
+    "75% 25%",
+    "inset(12.5% 12.5% 37.5% 37.5%)",
+  ];
+  assert.deepEqual(
+    await canvas.locator("video").nth(1).evaluate(framing),
+    expectedFraming,
+  );
   await inspector.getByLabel("Track start").selectOption("manual");
   await button("Save scene").click();
   await page.waitForFunction(() => window.lastSavedScene?.tracks?.length === 2);
@@ -134,6 +156,9 @@ export async function checkVideoTrial({ page, open, button }) {
   assert.equal(inset.cutId, base.cutId);
   assert.notEqual(inset.id, base.id);
   assert.equal(inset.manual, true);
+  assert.ok(inset.video.frameLocked);
+  assert.equal(inset.video.border, "gold");
+  assert.deepEqual(inset.video.crop, { x: 0.75, y: 0.25, zoom: 2 });
 
   // Sample both halves independently. The second layer covers the right
   // half, while the caption occupies only the bottom quarter.
@@ -183,7 +208,16 @@ export async function checkVideoTrial({ page, open, button }) {
   const frames = review.locator('iframe[title^="Public frame"]');
   await frames.nth(1).waitFor();
   for (const frame of await frames.all()) {
-    await frame.contentFrame().locator("#film video").nth(1).waitFor();
+    const movie = frame.contentFrame().locator("#film video").nth(1);
+    await movie.waitFor();
+    assert.deepEqual(await movie.evaluate(framing), expectedFraming);
+    assert.ok(
+      await movie.evaluate((v) =>
+        getComputedStyle(v.nextElementSibling).boxShadow.includes(
+          "232, 183, 93",
+        ),
+      ),
+    );
   }
   await frames.evaluateAll((frames) => {
     window.trialVideos = frames.map((frame) => [
@@ -245,6 +279,38 @@ export async function checkVideoTrial({ page, open, button }) {
     ),
   );
   assert.ok(await button("Save scene").isDisabled());
+
+  // A saved template holds the two frames without carrying either source
+  // or the timing, locks and crop belonging to that particular film.
+  await button("Collections, media and more").click();
+  await page.getByRole("menuitem", { name: "Organise scenes" }).click();
+  const organise = page.getByRole("dialog", { name: "Organise scenes" });
+  await organise.getByLabel("Template name").fill("Harbour layout");
+  await button("Save template", organise).click();
+  await organise.getByText(/Template saved/).waitFor();
+  await button("Close", organise).click();
+  await button("New scene").click();
+  await create.getByPlaceholder("The Lantern Inn").fill("New harbour");
+  await create.getByLabel("Saved template").selectOption({ index: 1 });
+  assert.ok(await button("Prepare scene", create).isDisabled());
+  await create.getByLabel("Video slot 1", { exact: true }).selectOption("skip");
+  await create
+    .getByLabel("Video slot 2", { exact: true })
+    .selectOption("sunrise");
+  await button("Prepare scene", create).click();
+  await canvas.getByLabel("Poster for Dawn").waitFor();
+  await button("Save scene").click();
+  await page.waitForFunction(
+    () => window.lastSavedScene?.name === "New harbour",
+  );
+  const filled = await page.evaluate(() => window.lastSavedScene.tracks);
+  assert.equal(filled.length, 1);
+  assert.equal(filled[0].video.border, "gold");
+  assert.equal(filled[0].video.audio, false);
+  assert.ok(!filled[0].video.frameLocked && !filled[0].video.crop);
+  assert.deepEqual(filled[0].video.rect, inset.video.rect);
+  await button(/^Storm/).click();
+  await canvas.locator("video").nth(1).waitFor();
 
   // Keep a third independently approved copy when the Sea source is revoked.
   await button("Add item").click();

@@ -142,6 +142,15 @@ fn highlights_use_only_unambiguous_visible_features_and_follow_the_layer_camera(
             "color":"#686baa","center":[0.25,0.5],"radius":0.1})
         );
     }
+    // Countdown faces always sit above the map, even if added before it.
+    let mut clock = item("countdown", "");
+    clock.source_id = None;
+    clock.rect = [0.15, 0.4, 0.25, 0.25];
+    scene.items.insert(0, clock);
+    assert!(project(&scene, "west").is_err());
+    scene.items[0].hidden = true;
+    assert!(project(&scene, "west").is_ok());
+    scene.items.remove(0);
     // Frame placement, free camera movement and zoom all affect the anchor.
     scene.items[0].rect = [0.5, 0., 0.5, 0.5];
     scene.items[0].view = Some(View {

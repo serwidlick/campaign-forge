@@ -37,6 +37,7 @@ pub(crate) mod timings {
 mod battle;
 mod board;
 mod checks;
+mod counters;
 pub(crate) use checks::{ItemIssue, RenderError, check_scene};
 mod geometry;
 mod initiative;
@@ -89,6 +90,7 @@ struct Sources {
     protected: HashSet<(String, String)>,
     originals: Vec<(String, [u8; 32])>,
     campaign: (String, String),
+    calendar: Option<Value>,
 }
 
 impl Sources {
@@ -103,6 +105,7 @@ impl Sources {
             protected: HashSet::new(),
             originals: vec![],
             campaign: (campaign.id, campaign.path),
+            calendar: campaign.extra.get("calendar").cloned(),
         })
     }
 
@@ -231,6 +234,7 @@ impl Sources {
             protected,
             originals,
             campaign: (campaign.id, campaign.path),
+            calendar: campaign.extra.get("calendar").cloned(),
         })
     }
 
@@ -429,6 +433,21 @@ pub(crate) fn thumbnail(
     scene.still = true;
     let mut canvas = raster::canvas(scene.canvas)?;
     let (fingerprint, _, _) = resolve(state, &scene, Some(&mut canvas))?;
+    // Library rows have no running display overlay.
+    for item in scene
+        .items
+        .iter()
+        .filter(|i| !i.hidden && i.kind == "countdown")
+    {
+        let mut tile = raster::tile(&canvas, item)?;
+        let seconds = item.duration_seconds.unwrap_or(60);
+        let text = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+        text::draw(&mut tile.image, &text, item.style.as_ref(), false)?;
+        if let Some(style) = &item.style {
+            tile.border(&style.border);
+        }
+        tile.composite(&mut canvas);
+    }
     let pixels = raster::thumbnail(&canvas, if large { 2 } else { 8 }, |_| Ok(()))?;
     check_render(state, &scene, &fingerprint, None)?;
     Ok(pixels)
@@ -564,7 +583,13 @@ fn dependencies(scene: &Scene) -> impl Iterator<Item = (&str, Option<&str>, MapA
     scene
         .items
         .iter()
-        .filter(|item| !item.hidden && item.kind != "text")
+        .filter(|item| {
+            !item.hidden
+                && !matches!(
+                    item.kind.as_str(),
+                    "text" | "countdown" | "progress" | "dice"
+                )
+        })
         .map(|item| {
             (
                 item.kind.as_str(),
@@ -600,7 +625,12 @@ fn scene_sources(
     previous: Option<(&Element, &str)>,
 ) -> Result<Sources, String> {
     let visible = || scene.items.iter().filter(|item| !item.hidden);
-    if visible().all(|item| item.kind == "text") {
+    if visible().all(|item| {
+        matches!(
+            item.kind.as_str(),
+            "text" | "countdown" | "progress" | "dice"
+        )
+    }) {
         Sources::literal(state)
     } else {
         // A battle layer also needs the map its encounter is played on.
@@ -639,12 +669,16 @@ fn resolve_sources(
     let mut reads = FrameReads::default();
     let mut inputs = HashMap::new();
     let mut whole_body = false;
-    for (index, item) in scene
+    // Countdown digits are a live overlay. Flatten their mattes above the
+    // other foreground art in the same order as the editor's clock frames.
+    let mut layers: Vec<_> = scene
         .items
         .iter()
         .enumerate()
         .filter(|(_, item)| !item.hidden)
-    {
+        .collect();
+    layers.sort_by_key(|(_, item)| item.kind == "countdown");
+    for (index, item) in layers {
         let mut tile = canvas
             .as_ref()
             .map(|c| raster::tile(c, item))
@@ -673,6 +707,10 @@ fn resolve_sources(
         };
         let id = item.source_id.as_deref().unwrap_or_default();
         let layer = match item.kind.as_str() {
+            "countdown" => {
+                checks::countdown(scene.canvas, item).map_err(RenderError::Rejected)?;
+                Ok(())
+            }
             "text" => {
                 let message = checks::caption(item).map_err(RenderError::Rejected)?;
                 if let Some(t) = tile.as_mut() {
@@ -680,9 +718,26 @@ fn resolve_sources(
                 }
                 Ok(())
             }
+            "date" | "progress" | "dice" => {
+                let message = sources
+                    .counter(item)
+                    .map_err(|err| RenderError::reject(item, "source", err))?;
+                // Only a calendar is external. Progress and dice are bound
+                // by the scene itself, so edits can reuse the source proof.
+                if item.kind == "date" {
+                    bind(&mut hash, &message)?;
+                }
+                if let Some(t) = tile.as_mut() {
+                    draw_text(t, &message)?;
+                }
+                Ok(())
+            }
             "initiative" => {
-                let roster = sources.initiative(id, &mut hash, order)?;
+                let mut roster = sources.initiative(id, &mut hash, order)?;
                 active_turn = roster.current;
+                if item.compact {
+                    roster.compact();
+                }
                 tile.as_mut().map_or(Ok(()), |t| {
                     text_layout = Some(board::draw(&mut t.image, &roster, item.style.as_ref())?);
                     Ok(())
@@ -835,7 +890,7 @@ fn posters(
             .get(epoch, owner.into(), digest.into(), || {
                 raster::premultiply(scenes::decode(&poster)?)
             })?;
-        let item = SceneItem {
+        let mut item = SceneItem {
             id: track.id.clone(),
             kind: "image".into(),
             source_id: None,
@@ -847,11 +902,36 @@ fn posters(
             hidden: false,
             locked: false,
             frame_locked: false,
+            compact: false,
+            progress: None,
+            dice: None,
+            duration_seconds: None,
             style: None,
             annotations: Default::default(),
         };
         let mut tile = raster::tile(canvas, &item)?;
+        if let Some(crop) = video.crop {
+            // Match CSS object-position followed by zoom about the same anchor.
+            // The remaining overflow on each axis is shared in this proportion.
+            let [_, _, w, h] = tile.bounds();
+            let size = [f64::from(source.width()), f64::from(source.height())];
+            let scale = raster::fit_scale(&item, size, [w, h]) * crop.zoom;
+            let center = |anchor: f64, span: u32, length: f64| {
+                anchor + (0.5 - anchor) * f64::from(span) / (length * scale)
+            };
+            item.view = Some(scenes::View {
+                center: [center(crop.x, w, size[0]), center(crop.y, h, size[1])],
+                zoom: crop.zoom,
+            });
+        }
         tile.picture(&item, &source, Annotations::default())?;
+        if let Some(border) = &video.border {
+            // Video underlays can be rendered straight into an eighth-size
+            // thumbnail instead of downsampling a full scene.
+            let (w, h) = (canvas.width(), canvas.height());
+            let scale = (w.max(h) as f32 / 1920.).max(w.min(h) as f32 / 1080.);
+            tile.scaled_border(border, scale);
+        }
         tile.composite(canvas);
     }
     Ok(())
@@ -1094,7 +1174,10 @@ pub(crate) fn inspect_layer(
             }
         }
         "initiative" => {
-            let roster = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
+            let mut roster = sources.initiative(id, &mut Sha256::new(), TurnOrder::RequireNames)?;
+            if item.compact {
+                roster.compact();
+            }
             if check_only {
                 json!({"wholeBody":false})
             } else {

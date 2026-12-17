@@ -61,13 +61,16 @@ impl Geometry {
         size: [u32; 2],
     ) -> Result<(), String> {
         let mut items = scene.items.clone();
+        items.sort_by_key(|item| item.kind == "countdown");
         for (item, layer) in items
             .iter_mut()
             .filter(|item| !item.hidden)
             .zip(&self.layers)
         {
-            if matches!(item.kind.as_str(), "text" | "handout" | "initiative")
-                || item.style.as_ref().is_some_and(|s| s.border != "none")
+            if matches!(
+                item.kind.as_str(),
+                "text" | "handout" | "initiative" | "date" | "progress" | "dice" | "countdown"
+            ) || item.style.as_ref().is_some_and(|s| s.border != "none")
             {
                 // Keep logical text sizes fixed. Rounding both edges to
                 // pixels can change the measured tile size during a drag.

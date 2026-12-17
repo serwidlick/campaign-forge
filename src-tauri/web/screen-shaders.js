@@ -692,6 +692,54 @@ function softwareRenderer(gl) {
   }
 }
 
+// Decoding can fall behind even when animation frames arrive on time.
+// Sample the receiver once per half second across all effects, taking the
+// worst of simultaneous films. Keep counters local to the mounted players.
+// 0 = no measured loss, 1/2/3 = mild/moderate/severe frame loss.
+const decoderSamples = new WeakMap();
+export function videoPressure(doc) {
+  const film = doc.getElementById?.("film");
+  if (!film || film.hidden) return 0;
+  const now = doc.defaultView.performance.now();
+  const previous = decoderSamples.get(film);
+  if (previous && now - previous.at < 500) return previous.level;
+  const readings = new WeakMap();
+  let active = false;
+  let level = 0;
+  for (const player of film.querySelectorAll("video")) {
+    if (player.hidden || player.paused || player.ended) continue;
+    active = true;
+    let current;
+    try {
+      current = player.getVideoPlaybackQuality?.();
+    } catch {
+      // Optional statistics can be disabled by the receiver.
+    }
+    if (!current) continue;
+    readings.set(player, current);
+    const before = previous?.readings.get(player);
+    if (!before) continue;
+    const frames = current.totalVideoFrames - before.totalVideoFrames;
+    const dropped = current.droppedVideoFrames - before.droppedVideoFrames;
+    if (frames < 4 || dropped <= 0) continue;
+    // A single lost frame in a short sample warrants only the mild step.
+    const loss = dropped / frames;
+    const severity = dropped === 1 ? 1 : loss > 0.15 ? 3 : loss > 0.05 ? 2 : 1;
+    level = Math.max(level, severity);
+  }
+  // Step up immediately, recover in stages after consecutive healthy samples.
+  const restore = active && previous && level < previous.level;
+  const good = restore ? previous.good + 1 : 0;
+  const next = {
+    at: now,
+    readings,
+    level: restore ? previous.level - Number(good >= 4) : level,
+    good: good >= 4 ? 0 : good,
+  };
+  decoderSamples.set(film, next);
+  return next.level;
+}
+
 const softwarePixels = {
   rain: 400_000,
   waves: 320_000,
@@ -729,6 +777,7 @@ export function createWeatherCanvas(
   });
   if (!gl) return;
   const budget = limited ? softwarePixels[kind] : pixels;
+  let pressure = videoPressure(element.ownerDocument);
   const release = () => gl.getExtension("WEBGL_lose_context")?.loseContext();
   // Compiling can take half a second the first time. Where the browser can do
   // it in the background, wait for it without holding up the picture.
@@ -802,14 +851,16 @@ export function createWeatherCanvas(
     const ratio = view.devicePixelRatio || 1;
     const width = canvas.clientWidth * ratio;
     const height = canvas.clientHeight * ratio;
+    const pixels = budget * [1, 0.75, 0.38, 0.18][pressure];
     const scale =
-      Math.min(1, Math.sqrt(budget / Math.max(1, width * height))) * quality;
+      Math.min(1, Math.sqrt(pixels / Math.max(1, width * height))) * quality;
     const w = Math.round(width * scale);
     const h = Math.round(height * scale);
     if (canvas.width === w && canvas.height === h) return;
     canvas.width = w;
     canvas.height = h;
     redraw();
+    return true;
   }
 
   // A slow TV gets a softer picture before it gets a jerky one. Ignore the
@@ -840,9 +891,15 @@ export function createWeatherCanvas(
     start ??= now;
     const gap = now - (previous ?? now);
     previous = now;
-    // Keep the host clock and all the original passes. Limit software to
-    // about 30 fps without mistaking intentionally skipped draws for lag.
-    if (!limited || lastDraw === undefined || now - lastDraw >= 32) {
+    // Keep every shader pass on the host clock. Change resolution and
+    // cadence together, preserving the running decoder and cue lifetime.
+    const next = videoPressure(element.ownerDocument);
+    if (pressure !== next) {
+      pressure = next;
+      if (resize()) lastDraw = now;
+    }
+    const interval = [limited ? 32 : 0, 32, 49, 65][pressure];
+    if (lastDraw === undefined || now - lastDraw >= interval) {
       draw((now - start) / 1000);
       lastDraw = now;
     }

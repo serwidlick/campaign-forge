@@ -1,4 +1,5 @@
 mod checks;
+mod counters;
 mod visuals;
 use std::fs;
 
@@ -38,6 +39,10 @@ fn item(kind: &str, id: &str) -> SceneItem {
         hidden: false,
         locked: false,
         frame_locked: false,
+        compact: false,
+        progress: None,
+        dice: None,
+        duration_seconds: None,
         style: None,
         annotations: MapAnnotations::all(false),
     }
@@ -128,6 +133,16 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     scene.tracks.swap(1, 2);
     let reversed = render(&state, &scene).unwrap();
     assert_colors(&reversed.png, 0);
+    let mut framed = json!(scene.tracks[2]);
+    framed["video"]["border"] = json!("gold");
+    framed["video"]["crop"] = json!({"x": 1., "y": 0., "zoom": 1.5});
+    let mut styled = scene.clone();
+    styled.tracks[2] = serde_json::from_value(framed).unwrap();
+    let proof = render(&state, &styled).unwrap();
+    assert_ne!(proof.fingerprint, reversed.fingerprint);
+    let pixels = image::load_from_memory(&proof.png).unwrap().to_rgb8();
+    assert_eq!(pixels.get_pixel(1, 1).0, [232, 183, 93]);
+    assert!(pixels.get_pixel(9, 9)[0] > 240);
     let campaign = state.current_campaign().unwrap().id;
     scenes::clips::approve(&state, &campaign, &red.0, &red.1, &red.2, false).unwrap();
     assert!(check_render(&state, &scene, &reversed.fingerprint, None).is_err());

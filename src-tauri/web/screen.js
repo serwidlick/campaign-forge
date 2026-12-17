@@ -413,6 +413,7 @@ export function startScreen(window, send, onView) {
           inlineFrame: size && !background ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size && !background ? marks.seq : undefined,
+          countdownSeq: size ? display.countdowns.seq : undefined,
           ...(size ? visuals.report() : {}),
           tableMarks: size ? true : undefined,
           fades: size && supportsFade() ? true : undefined,
@@ -522,6 +523,7 @@ export function startScreen(window, send, onView) {
           if (request !== attempt) return;
           if (expired(started)) return interrupted();
           playback.paint(display.image);
+          display.countdowns.receive(data, data.countdowns?.nowMs, receivedAt);
           marks.receive(data.pointer, receivedAt);
         } else if (!display.displayingText || typeof data.text !== "string")
           return interrupted();
@@ -534,6 +536,7 @@ export function startScreen(window, send, onView) {
         if (request !== attempt) return;
         // Use the original clock sample even when decode and confirmation
         // took most of the remaining lifetime of a newly delivered cue.
+        display.countdowns.receive(data, data.countdowns?.nowMs, receivedAt);
         if (camera) visuals.receive(data.visual, receivedAt, true);
         marks.receive(data.pointer, receivedAt);
       } else render(data, started);
