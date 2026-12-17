@@ -70,11 +70,20 @@ test("native host and remote GM route the same screen input to the host", async 
   const native = await loadModule("/src/lib/tauri.ts");
   const input = { action: "status", target: 1 };
   const list = { action: "list", campaignId: "inn" };
+  const scene = { canvas: [16, 9], items: [] };
+  const check = {
+    action: "checkScene",
+    campaignId: "inn",
+    scene,
+    ...capabilities,
+  };
   await native.sceneCommand(list);
+  await native.checkSceneLayers("inn", scene);
   await native.table.screen(input);
   native.setRemoteGm(true);
   await native.table.screen(input);
   await native.sceneCommand(list);
+  await native.checkSceneLayers("inn", scene);
   const live = {
     action: "editLive",
     target: 1,
@@ -86,6 +95,7 @@ test("native host and remote GM route the same screen input to the host", async 
     invoke.mock.calls.map((call) => call.arguments.slice(0, 2)),
     [
       ["scene_command", { input: { ...list, ...capabilities } }],
+      ["scene_command", { input: check }],
       ["table_screen", { input: { ...input, ...capabilities } }],
       [
         "table_gm_call",
@@ -101,6 +111,7 @@ test("native host and remote GM route the same screen input to the host", async 
           args: { input: { ...list, ...capabilities } },
         },
       ],
+      ["table_gm_call", { command: "scene_command", args: { input: check } }],
       [
         "table_gm_call",
         {

@@ -177,6 +177,30 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   const portrait = button("Portrait 2 · Guide", canvas);
   await button("Lock Portrait 1 · Guide", layers).click();
   assert.ok(await button("Hide Portrait 1 · Guide", layers).isDisabled());
+  await button("Portrait 2 · Guide", layers).click();
+  await button("Layer options", inspector).click();
+  await page.getByRole("menuitem", { name: "Send backward" }).click();
+  const samePortrait = async () => {
+    assert.equal(await portrait.getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await button("Portrait 2 · Guide", layers).getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.ok(await button("Hide Portrait 1 · Guide", layers).isDisabled());
+    await inspector
+      .getByRole("heading", { name: "Portrait 2 · Guide" })
+      .waitFor();
+  };
+  await samePortrait();
+  await button("Hide Portrait 2 · Guide", layers).click();
+  await portrait.waitFor({ state: "hidden" });
+  await button("Undo").click();
+  await samePortrait();
+  await button("Undo").click();
+  await samePortrait();
+  await button("Redo").click();
+  await samePortrait();
+  await button("Undo").click();
   await button("Interact").click();
   await portrait.press("+");
   await portrait.press("ArrowUp");

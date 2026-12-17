@@ -131,9 +131,9 @@ The five ideas below are proposals, in suggested order. Start with the existing 
 
 ### Local results on 17 December 2026
 
-- TypeScript, lint, Prettier, Rust check and Rust formatting passed. The Node suite passed 702 tests with one optional FFmpeg benchmark skipped. The standard Rust suite passed 540 tests and marked 15 as opt-in. The Windows run used a temporary GNU toolchain and a Common Controls v6 manifest for the test executable.
+- TypeScript, lint, Prettier, Rust check and Rust formatting passed. The Node suite passed 708 tests including the optional FFmpeg benchmark. The standard Rust suite passed 544 tests and marked 15 as opt-in. The Windows run used a temporary GNU toolchain and a Common Controls v6 manifest for the test executable.
 - Edge exercised [live caption recovery and paired encounter layouts](../../tests/browser/scene-checks.mjs) and [a mixed scene with both encounter layers, a caption and two videos](../../tests/browser/scene-video.mjs). The latter used a decoded WebM fixture with portrait and landscape previews. It checked manual-first playback and verified that the private controls sent no live commands.
-- The separate opt-in [two-display walkthrough](../../tests/browser/displays.mjs) passed against a real Rust host on loopback. It covered simultaneous turn and map changes, a disconnect during an update and Blank after recovery. The FFmpeg media walkthrough and the physical Android TV rehearsal remain unverified.
+- The separate opt-in [two-display walkthrough](../../tests/browser/displays.mjs) passed against a real Rust host on loopback. It covered simultaneous turn and map changes, a disconnect during an update and Blank after recovery. The [FFmpeg walkthrough](../../tests/browser/media-displays.mjs) passed with a generated H.264/AAC video. Both displays dropped video frames during the effects stress test. Neither reported an audio interruption. Seven offline import, conversion and remux tests also passed. The physical Android TV rehearsal remains open.
 
 ### Implementation review of PR #110
 
@@ -141,6 +141,12 @@ The five ideas below are proposals, in suggested order. Start with the existing 
 - When both host renderers are busy, a live draft retries with a capped delay. The status distinguishes unsent changes from confirmed frames. Moving a frame can reuse the last fit check while its rounded pixel size stays the same. Resizing still requires a fresh fit check before the new size can reach a display.
 - Hidden Text and Handout layers require an explicit alignment before the first border or placement edit. The editor cannot measure hidden content. A battle warning also offers **Open map** when the linked map exists in the GM’s campaign.
 - Editors connected to older hosts keep the update guidance and block operations that depend on the new checks. An older host can omit an undersized grid without warning. A running show stays in place.
+
+### Follow-up checks
+
+- Duplicate foreground names keep their numbers when reordered within the editor. Video numbers follow the playback stack. The canvas, layer list and inspector share the same names.
+- A GM can rehearse the remaining approved clips privately after a copy is revoked. The [video test](../../tests/browser/scene-video.mjs) checks each side of a portrait composition and confirms that partial rehearsal leaves connected screens alone.
+- The [editor walkthrough](../../tests/browser/scene-checks.mjs) covers Escape, alignment after reopening, and the 2,000-character limit in a group with a text-only screen. The [host tests](../../src-tauri/src/table/server/live/tests/screens/pictures/checks.rs) cover revoked GM access, withdrawing a board while resizing and a turn change between battle pans.
 
 ### Repeat before release
 

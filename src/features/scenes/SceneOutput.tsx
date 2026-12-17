@@ -556,6 +556,10 @@ function Output({
           scene={scene}
           targets={targets}
           close={() => setRoutingFor(undefined)}
+          rehearse={() => {
+            setRoutingFor(undefined);
+            void request(null, false);
+          }}
           review={(route) => {
             setRoutingFor(undefined);
             void request(status, false, route);
@@ -659,8 +663,9 @@ function Output({
                 </>
               ) : (
                 <p>
-                  This is what players would see. Connect and select a screen to
-                  present.
+                  {canSend
+                    ? "Private rehearsal. Close this preview and review playback destinations before presenting."
+                    : "Connect and select a screen to present."}
                 </p>
               )}
               {frame.wholeBody && (

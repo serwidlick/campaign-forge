@@ -1,17 +1,10 @@
 import { createContext, useEffect, useMemo, useState } from "react";
 import { frameSize, projectionRetryDelay } from "./editor-layers";
-import { errorMessage, sceneCommand } from "@/lib/tauri";
+import { checkSceneLayers, errorMessage } from "@/lib/tauri";
+import type { SceneCheckReport as Report } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
-import { newScene, type FrameStyle, type Scene, type SceneItem } from "./model";
+import { newScene, type Scene, type SceneItem } from "./model";
 
-export type LayerIssue = { itemId: string; code: string; message: string };
-export type CheckedLayout = {
-  itemId: string;
-  align?: FrameStyle["align"];
-  cellPx?: number;
-  wholeBody?: boolean;
-};
-type Report = { issues: LayerIssue[]; layouts: CheckedLayout[] };
 export type CheckState = Report & {
   pending?: boolean;
   problem?: string;
@@ -34,10 +27,10 @@ export async function checkLayers(
   canvas: Scene["canvas"],
   items: SceneItem[],
 ) {
-  const result = await sceneCommand<Report>({
-    action: "checkScene",
-    campaignId,
-    scene: { ...newScene(), canvas, items },
+  const result = await checkSceneLayers(campaignId, {
+    ...newScene(),
+    canvas,
+    items,
   });
   if (
     !Array.isArray(result?.issues) ||

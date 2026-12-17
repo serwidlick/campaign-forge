@@ -1533,17 +1533,48 @@ test("background changes affect only the selected layer, support undo and surviv
   assert.equal(sameLayout(editor.scene, initial), true);
 });
 
+test("the remote editor resolves video name collisions once for every layer control", async (t) => {
+  const { ScenesPanel } = await loadModule(
+    "/src/features/scenes/ScenesPanel.tsx",
+  );
+  const caption = { ...newItem("text"), text: "Harbour" };
+  const initial = {
+    ...newScene(),
+    items: [caption],
+    tracks: [
+      { id: "film", name: "Harbour", kind: "video", video: { hidden: true } },
+    ],
+  };
+  let panel;
+  await mount(t, () => {
+    panel = ScenesPanel({ initial });
+  });
+  const canvas = find(panel, (p) => "videoEditing" in p).props;
+  const layers = find(panel, (p) => "updateVideo" in p).props;
+  const inspector = find(panel, (p) => p.arrange).props;
+  assert.deepEqual(layers.videos, []);
+  assert.equal(layers.identities, canvas.identities);
+  assert.equal(inspector.identities, canvas.identities);
+  assert.equal(canvas.identities.get(caption.id).name, "Text · Harbour");
+  assert.equal(canvas.identities.get("film").name, "Video · Harbour");
+});
+
 test("a template's empty frames open the matching source picker in one click", async (t) => {
+  const { layerNames } = await loadModule(
+    "/src/features/scenes/layer-names.ts",
+  );
   const { SceneCanvas } = await loadModule(
     "/src/features/scenes/SceneCanvas.tsx",
   );
   const scene = newScene("side");
   const picked = [];
+  const sources = catalog([], []);
   let view;
   await mount(t, () => {
     view = SceneCanvas({
       scene,
-      sources: catalog([], []),
+      sources,
+      identities: layerNames(scene.items, [], sources),
       swap: (item) => picked.push(item),
     });
   });

@@ -62,6 +62,7 @@ import { SceneHeader, WorkspaceTabs, type WorkspaceName } from "./SceneHeader";
 import { SaveMix } from "./SaveMix";
 import { appendTrack, withTrack } from "./media-model";
 import type { DisplayRow } from "./display-status";
+import { screenAudience } from "@/features/table/screen-status";
 import { useLiveSources } from "./use-live-sources";
 import { SceneAlert } from "./SceneAlert";
 import { SceneChecks } from "./scene-checks";
@@ -71,6 +72,7 @@ import { SceneMapPage } from "./SceneMapPage";
 import { Inspector, ItemPicker } from "./SceneItems";
 import { MenuItem, MenuNote } from "./SceneMenu";
 import { SceneLayers } from "./SceneLayers";
+import { useLayerNames } from "./layer-names";
 import { NewScene, SceneLibrary } from "./SceneLibrary";
 import { SceneOutput } from "./SceneOutput";
 import { choice, field } from "./scene-style";
@@ -159,6 +161,17 @@ export function ScenesPanel({
     modal,
   );
   const pages = pageEligibility(scene, sources);
+  const hasPageTarget = useSyncExternalStore(
+    controller?.state.subscribe ?? noScreen,
+    () =>
+      screenAudience(controller?.state.getState().status ?? null).targets
+        .length > 0,
+  );
+  const pageReason =
+    pages.reason ??
+    (offline || !connection?.hosting || !hasPageTarget
+      ? "Connect a screen to preview pages."
+      : undefined);
   const [liveRows, setLiveRows] = useState<DisplayRow[]>([]);
   const reportLive = useCallback((rows: DisplayRow[]) => {
     setLiveRows((prev) =>
@@ -179,7 +192,9 @@ export function ScenesPanel({
   useLayoutEffect(() => {
     if (properties.current) properties.current.scrollTop = 0;
   }, [selected, visual.editing]);
-  const videos = videoTracks(scene);
+  const videos = useMemo(() => videoTracks(scene), [scene]);
+  // Include hidden and read-only videos in collision detection on every GM.
+  const identities = useLayerNames(campaignId, scene, videos, sources);
   const selectedVideo = videos.find((t) => t.id === selected);
   const canAddTrack = trackEditing && (scene.tracks?.length ?? 0) < maxTracks;
   const canAddVideo = canAddTrack;
@@ -822,6 +837,7 @@ export function ScenesPanel({
                   }
                 >
                   <SceneCanvas
+                    identities={identities}
                     scene={scene}
                     library={library}
                     player={player}
@@ -895,6 +911,7 @@ export function ScenesPanel({
                 }
               >
                 <SceneLayers
+                  identities={identities}
                   library={library}
                   items={scene.items}
                   videos={mediaEnabled ? videos : []}
@@ -944,6 +961,7 @@ export function ScenesPanel({
                   )}
                   {!visual.editing && (
                     <Inspector
+                      identities={identities}
                       canvas={scene.canvas}
                       offline={offline || pending || editor.loading}
                       live={broadcasting}
@@ -970,7 +988,7 @@ export function ScenesPanel({
                       update={update}
                       replace={pick}
                       invalid={editor.setInvalid}
-                      pageReason={pages.reason}
+                      pageReason={pageReason}
                       restoreText={(id) => {
                         const confirmed =
                           controller?.state.getState().liveEdit?.confirmed;
@@ -1005,6 +1023,7 @@ export function ScenesPanel({
                       track={selectedVideo}
                       replace={replaceTrack}
                       visual={{
+                        identity: identities.get(selectedVideo.id)!,
                         live: broadcasting,
                         player,
                         editSoundtrack: () => {
@@ -1032,7 +1051,7 @@ export function ScenesPanel({
           browser.blocked || browser.loading || pending || editor.invalid
         }
         pageSource={pages.source}
-        pageReason={pages.reason}
+        pageReason={pageReason}
         checks={editor.checks}
         library={library}
         liveBase={editor.live}

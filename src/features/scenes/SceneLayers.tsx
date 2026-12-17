@@ -15,7 +15,7 @@ import {
 import { useRevealRow } from "./use-reveal-row";
 import { useContext } from "react";
 import { SceneChecks } from "./scene-checks";
-import { layerNames } from "./layer-names";
+import type { layerNames } from "./layer-names";
 import { canManageMedia } from "@/lib/tauri";
 import { trackCut } from "./media-model";
 import {
@@ -59,6 +59,7 @@ interface Layer {
 }
 
 export function SceneLayers({
+  identities,
   items,
   videos,
   library,
@@ -73,6 +74,7 @@ export function SceneLayers({
   updateVideo,
 }: {
   items: SceneItem[];
+  identities: ReturnType<typeof layerNames>;
   videos: Video[];
   library: Library;
   sources: Sources;
@@ -114,7 +116,6 @@ export function SceneLayers({
     });
   }
 
-  const names = layerNames(items, videos, sources);
   const list = useRevealRow(
     layers.findIndex((layer) => layer.id === selected),
     selected,
@@ -152,7 +153,7 @@ export function SceneLayers({
           const active = selected === id;
           const included = group.includes(id);
           const groupable = kind !== "video" && !interacting;
-          const { name, type, title } = names.get(id)!;
+          const { name, type, title } = identities.get(id)!;
           const reveal = live && change ? "Reveal live" : "Reveal";
           const readOnly = !change
             ? live

@@ -17,7 +17,7 @@ import { LayerText } from "./LayerText";
 import { useLayerFont } from "./layer-type";
 import { SceneLayer } from "./SceneLayer";
 import { VideoPoster } from "./MediaPreview";
-import { layerNames } from "./layer-names";
+import type { layerNames } from "./layer-names";
 import { backgroundFrame, trackCut } from "./media-model";
 import { SceneMapControls } from "./SceneMapControls";
 import {
@@ -32,6 +32,7 @@ import {
 } from "./model";
 
 interface EditorProps extends CanvasProps, EditorActions {
+  identities: ReturnType<typeof layerNames>;
   library: Library;
   player: RefObject<HTMLVideoElement | null>;
   interacting: boolean;
@@ -65,7 +66,6 @@ export function SceneCanvas(editor: EditorProps) {
     dragging,
   } = editor;
   const videos = videoTracks(scene);
-  const names = layerNames(scene.items, videos, sources);
   const backgrounds = videos
     .filter((video) => !video.video.hidden)
     .map((video) => {
@@ -196,7 +196,7 @@ export function SceneCanvas(editor: EditorProps) {
                     placement: "middle" as const,
                   }
                 : undefined);
-            const identity = names.get(item.id)!;
+            const identity = editor.identities.get(item.id)!;
             const active = selected === item.id;
             const included =
               active || (!interacting && group.includes(item.id));

@@ -9,7 +9,9 @@ export async function launchScenes() {
    export const table={
      watchScreen:(...args)=>window.watchScreen(...args),
      watchAsset:(...args)=>window.watchAsset(...args)
-   }, sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e),storage={
+   }, sceneCommand=input=>window.project(input),
+   checkSceneLayers=(campaignId,scene)=>sceneCommand({action:"checkScene",campaignId,scene}),
+   errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
    saveElement:async input=>window.saveEncounter(input),

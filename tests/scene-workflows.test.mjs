@@ -202,6 +202,24 @@ test("playlists use persisted unique beat IDs and preserve broken cues by occurr
   assert.equal(cues[0].sceneId, "road");
 });
 
+test("text and handout templates preserve fixed alignment without copying the text or source", () => {
+  const style = { border: "gold", placement: "top", align: "left" };
+  const scene = {
+    ...newScene(),
+    items: [
+      { ...newItem("text"), text: "Private draft", style },
+      { ...newItem("handout", "private-source"), style },
+      newItem("text"),
+    ],
+  };
+  const saved = JSON.stringify(records.templateFor(scene, "Reusable"));
+  assert.doesNotMatch(saved, /Private draft|private-source/);
+  const { items } = records.instantiate(JSON.parse(saved), "Reopened", 1);
+  assert.deepEqual(items[0].style, style);
+  assert.deepEqual(items[1].style, style);
+  assert.equal(items[2].style ?? null, null);
+});
+
 test("introduction templates and turn order keep the current format and never create text fallback pages", () => {
   const { instantiate, templateFor } = records;
   for (const portrait of [false, true]) {
