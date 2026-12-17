@@ -1075,6 +1075,10 @@ if (params.has("mix")) {
       current.items = [
         {
           ...newItem("map", "town", [0.23, 0.1, 0.68, 0.78]),
+          ...(params.has("transparentMap") && {
+            transparent: true,
+            fit: "cover",
+          }),
           annotations: { pins: true, routes: true, territories: false },
         },
         newItem("map", "map", [0.71, 0.6, 0.24, 0.25]),
@@ -1372,6 +1376,8 @@ const controller = (window.controller = createScreenController(
                   : null,
             },
       );
+      if (cmd.action === "updateLive" && window.beforeLiveReceipt)
+        await window.beforeLiveReceipt(cmd);
       // A coordinated media Show keeps the prior playback until every
       // recipient is ready, including on a repeat of the same scene.
       if (cmd.action === "show" && window.bufferShow) {

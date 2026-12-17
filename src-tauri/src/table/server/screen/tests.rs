@@ -581,6 +581,38 @@ pub(super) fn picture_fixture() -> Presentation {
 }
 
 #[test]
+fn camera_watch_is_independent_of_receiver_effects() {
+    let now = Instant::now();
+    let mut tv = Session::new(now);
+    let map = |x: f64| {
+        let mut item = picture_fixture();
+        let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
+        picture.scene.items.push(
+            serde_json::from_value(json!({
+                "id":"layer","kind":"map","sourceId":"coast","fit":"contain",
+                "annotations":crate::storage::scenes::MapAnnotations::default(),
+                "rect":[0,0,1,1],"view":{"center":[x,0.5],"zoom":2}
+            }))
+            .unwrap(),
+        );
+        item
+    };
+    tv.present(&map(0.5), false, now);
+    assert_eq!(tv.watch_frame()["cameraOnly"], false);
+    let item = map(0.65);
+    tv.present(&item, true, now);
+    assert!(tv.public_frame().get("cameraOnly").is_none());
+    assert!(tv.watch_frame().get("keepVisuals").is_none());
+    assert_eq!(tv.watch_frame()["cameraOnly"], true);
+    tv.visual.supported = true;
+    tv.present_frame(&item, false, true, now);
+    assert_eq!(tv.watch_frame()["keepVisuals"], true);
+    assert_eq!(tv.watch_frame()["cameraOnly"], false);
+    tv.clear();
+    assert!(tv.watch_frame().get("cameraOnly").is_none());
+}
+
+#[test]
 fn an_unpainted_show_still_has_a_deadline_in_the_background() {
     let now = Instant::now();
     let mut tv = Session::new(now);

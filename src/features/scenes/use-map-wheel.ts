@@ -6,6 +6,10 @@ import { frameSize } from "./editor-layers";
 type Update = (item: SceneItem, merge?: boolean) => void;
 
 export function mapAspect(node: HTMLButtonElement, fallback?: number) {
+  // In Now Playing the approved image lives in the display iframe, outside
+  // its input button. Its dimensions can differ from the saved page's.
+  const projected = node.querySelector<HTMLElement>("[data-map-aspect]");
+  if (projected) return Number(projected.dataset.mapAspect);
   const image = node.querySelector("img");
   // A projected or downsampled preview can have a different aspect to the
   // approved artwork. Use the same dimensions as the frame renderer.

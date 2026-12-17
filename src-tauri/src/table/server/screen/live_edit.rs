@@ -92,6 +92,7 @@ impl Session {
             })
             .map(|(_, next)| &next.geometry);
         self.reset_picture(camera);
+        self.output.camera_only = updating && camera.is_some();
         self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;

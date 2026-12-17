@@ -35,6 +35,7 @@ pub(super) struct Output {
     source_revision: u64,
     advanced_at: u64,
     keep_visuals: bool,
+    pub(super) camera_only: bool,
     // Last successful TV validation. Observation can reuse this for
     // metadata while the receiver's own permission check is current.
     pub(super) checked_version: Option<u64>,
@@ -50,6 +51,7 @@ impl Default for Output {
             source_revision: 0,
             advanced_at: 0,
             keep_visuals: false,
+            camera_only: false,
             checked_version: None,
         }
     }
@@ -58,6 +60,7 @@ impl Default for Output {
 impl Output {
     pub(super) fn advance(&mut self, keep_visuals: bool) {
         self.keep_visuals = keep_visuals;
+        self.camera_only = false;
         self.advanced_at = playback::clock();
         self.source_changed();
     }
@@ -117,6 +120,16 @@ impl Session {
 
     pub(super) fn keeps_visuals(&self) -> bool {
         self.output.keep_visuals && self.visual.supported
+    }
+
+    // The GM needs to recognise a camera change even on a TV that cannot
+    // retain effects. Turn and battle redraws may keep effects too.
+    pub(super) fn watch_frame(&self) -> Value {
+        let mut frame = self.public_frame();
+        if frame.get("frame").is_some() {
+            frame["cameraOnly"] = json!(self.output.camera_only);
+        }
+        frame
     }
 
     // Both TV delivery and GM observation start with exactly these fields.
@@ -300,7 +313,7 @@ impl ScreenHub {
                 let mut frame = if s.revealing || s.background {
                     json!({"state":"blank","revision":s.revision})
                 } else {
-                    s.public_frame()
+                    s.watch_frame()
                 };
                 frame["nowMs"] = json!(now);
                 let picture = s.item.as_ref().and_then(|i| i.picture.as_ref());
