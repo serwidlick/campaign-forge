@@ -74,6 +74,58 @@ fn multiline_setext_markers_keep_both_sides_of_the_handout_private() {
 }
 
 #[test]
+fn examples_cannot_authorize_sharing_a_whole_page() {
+    for example in [
+        "~~~md\nPlayers know\n------------\n~~~",
+        "    Players know\n    ------------",
+        "```md\n## Players **know**\n```",
+        "    ## Players **know**",
+        "~~~\n## Players know&colon;\n~~~",
+        "~~~\n## Players know&#58;\n~~~",
+        "~~~\nPlayers&nbsp;know&#x3a;\n---\n~~~",
+        "    ##\tPlayers  \tKNOW: ##",
+        "~~~\r\nWhat\r\nthe\r\n**players**\r\nknow:\r\n====\r\n~~~",
+        "~~~md\n# __Player__-facing\n~~~",
+        "    Player\u{a0} facing\n    ===",
+    ] {
+        let body = format!("Private\n\n{example}\n\nSecret");
+        assert!(render(&body, |_| Ok(false)).is_err(), "{example}");
+        assert!(super::super::player_body(&body).0.is_empty(), "{example}");
+
+        let body = format!("{body}\n\n## Players **know**\nA bell.\n   ## GM\nSecret");
+        assert_eq!(
+            render(&body, |_| Ok(false)).unwrap(),
+            ("A bell.".into(), false),
+            "{example}"
+        );
+        assert_eq!(
+            super::super::player_body(&body),
+            ("A bell.".into(), true),
+            "{example}"
+        );
+    }
+    for body in [
+        "Players know the route.",
+        "## Players knowledge\nx",
+        "# What the players know so far",
+        "~~~\nPlayers know\n~~~",
+        "An ordinary heading\n----\nA bell.",
+    ] {
+        assert_eq!(super::super::player_body(body), (body.into(), false));
+        assert!(render(body, |_| Ok(false)).unwrap().1);
+    }
+}
+
+#[test]
+fn metadata_cannot_swallow_the_end_of_a_public_section() {
+    for rule in ["---", "+++"] {
+        let body = format!("## Players know\n\n{rule}\nx\n## GM\nSecret\n{rule}");
+        assert!(super::super::player_body(&body).0.is_empty());
+        assert!(render(&body, |_| Ok(false)).is_err());
+    }
+}
+
+#[test]
 fn ambiguous_or_unsafe_content_cannot_fall_back_to_a_whole_page() {
     for body in [
         "## Players know\nPublic\n## Player facing\nPrivate",

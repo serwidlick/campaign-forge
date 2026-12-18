@@ -6,7 +6,7 @@ A GM running an encounter wants to check the harbourmaster’s notes without los
 
 ## Prerequisite — safe page changes
 
-Fix navigation in [the campaign store](../../src/stores/campaign-store.ts) before wiring up the palette. Today a failed read can leave the main selection pointing at a different page from the editor. A fourth side page can evict the oldest pane and stay on **Loading…** indefinitely because retrying an already listed ID does nothing.
+The [campaign store](../../src/stores/campaign-store.ts) now waits for a successful read and a final draft save before replacing an editor. **Retry opening page** reuses the original destination. The [navigation tests](../../tests/navigation.test.mjs) cover failed reads, fourth-pane eviction and delayed replies. Keep the following behaviours when connecting the palette.
 
 1. Have `navigate(id, { pane })` report the actual destination and whether it opened, failed or was cancelled. Keep the current editors mounted while reading the target. Only reuse a pane with a successfully loaded page.
 2. Before committing the change, recheck the campaign ID and path, GM access, current request and target ID. Ignore stale responses. Commit selection, loaded content and pane order together, then persist the layout. On failure keep the previous layout and offer **Retry** with the original destination.

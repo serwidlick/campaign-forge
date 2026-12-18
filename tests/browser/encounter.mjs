@@ -57,6 +57,23 @@ export async function checkEncounter(page, modules) {
   assert.equal(await show("Sailor").isChecked(), true);
   assert.equal(await label("Sailor").inputValue(), "");
   assert.equal(await label("Sailor").getAttribute("placeholder"), "Sailor");
+  const hp = page.getByLabel("Hit points", { exact: true }).first();
+  await hp.fill("-21");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "-4");
+  await hp.focus();
+  await hp.blur();
+  assert.equal(await hp.inputValue(), "-4");
+  const afterBlur = await page.evaluate(() => window.saveEncounter());
+  assert.equal(afterBlur.combatants[0].hp, -4);
+  // Deliberately retyping the displayed number is still a damage edit.
+  await hp.fill("");
+  await hp.fill("-4");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "-8");
+  await hp.fill("+25");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "17");
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({
       path: "src-tauri/target/encounter-turn-order.png",

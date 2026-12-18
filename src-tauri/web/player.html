@@ -1988,7 +1988,7 @@
 
         function leave(message) {
           flushSheetDrafts();
-          flushNote();
+          resetNoteDrafts();
           if (state.live) state.live.close();
           state.live = null;
           state.elements = [];
@@ -2006,8 +2006,6 @@
           stopChat();
           stopGames();
           renderRoster();
-          note.denied = {};
-          note.id = null;
           try {
             sessionStorage.removeItem("cf.token");
             sessionStorage.removeItem("cf.name");
@@ -2020,9 +2018,7 @@
             err.hidden = false;
           }
         }
-        $("leave").addEventListener("click", function () {
-          leave();
-        });
+        $("leave").addEventListener("click", leaveAfterNotes);
 
         // ---- Who is at the table ------------------------------------------
         // The roster bubbles are the app's own self-contained component
@@ -2198,7 +2194,7 @@
         function openGames() {
           if (!games) return;
           gamesOpen = true;
-          flushNote();
+          flushNote(activeNote);
           $("list-view").hidden = true;
           $("reader").hidden = true;
           $("back").hidden = true;
@@ -2311,6 +2307,7 @@
 
         function clearReader() {
           releaseActiveSheet();
+          releaseActiveNote();
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
@@ -2362,8 +2359,7 @@
                 var identityChanged =
                   playerId !== state.playerId || playerName !== state.name;
                 if (identityChanged) {
-                  state.playerId = playerId;
-                  state.name = playerName;
+                  updateNoteIdentity(playerId, playerName);
                   $("player-name").textContent = playerName
                     ? " · " + playerName
                     : "";
@@ -2644,7 +2640,6 @@
         };
 
         $("back").addEventListener("click", function () {
-          flushNote();
           clearReader();
           window.scrollTo(0, 0);
         });
@@ -2656,6 +2651,8 @@
           var token = state.token;
           var generation = ++readGeneration;
           const expectedSheetVersion = draft?.id === id ? draft.version : null;
+          const expectedNote = noteDrafts.get(id);
+          const expectedNoteVersion = expectedNote?.version;
           function current() {
             return (
               generation === readGeneration &&
@@ -2678,6 +2675,14 @@
               if (!current()) return;
               // A save can settle after this GET started. Never paint the
               // earlier version over a newer acknowledged edit.
+              if (
+                expectedNote &&
+                expectedNoteVersion !== expectedNote.version &&
+                el.version !== expectedNote.version
+              ) {
+                openElement(id, true);
+                return;
+              }
               if (
                 draft?.id === id &&
                 expectedSheetVersion !== draft.version &&
@@ -2819,6 +2824,7 @@
             r.appendChild(p);
           }
           var myNote = ownsNote(el);
+          if (!myNote) releaseActiveNote();
           if (mine) {
             r.appendChild(renderSheet(el));
             restoreFocus(r, focused);
@@ -4329,12 +4335,12 @@
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "hidden") {
             flushSheetDrafts(true);
-            flushNote(true);
+            flushNote(activeNote, true);
           }
         });
         window.addEventListener("pagehide", function () {
           flushSheetDrafts(true);
-          flushNote(true);
+          flushNote(activeNote, true);
         });
 
         // ---- Your notes -----------------------------------------------------
@@ -4343,27 +4349,84 @@
         // the GM) sees it until they share it with the table. The author
         // edits it here: title, Markdown body and sharing, saved on their
         // own a moment after each change, like the sheet above.
-        var note = {
-          id: null,
-          name: "",
-          body: "",
-          shared: false,
-          version: null,
-          node: null,
-          dirty: false,
-          saving: false,
-          timer: null,
-          failed: false,
-          error: "",
-          savedAt: 0,
-          /** Notes the table said are not this player's after all. */
-          denied: {},
-        };
-        var noteStateTimer = null;
+        // Keep only the active editor and unfinished work. Each save and
+        // debounce belongs to one draft in the current table session.
+        var activeNote = null;
+        var noteDrafts = new Map();
+        var deniedNotes = new Set();
+
+        function updateNoteIdentity(playerId, playerName) {
+          // Pairing a guest under their current name retains their name-based
+          // notes. A paired player can also be renamed without changing IDs.
+          const samePlayer = state.playerId
+            ? state.playerId === playerId
+            : playerId &&
+              state.name.trim().toLowerCase() ===
+                playerName.trim().toLowerCase();
+          state.playerId = playerId;
+          state.name = playerName;
+          if (!samePlayer) resetNoteDrafts();
+          else {
+            for (const note of noteDrafts.values()) {
+              if (ownsNote(note)) continue;
+              clearTimeout(note.timer);
+              clearTimeout(note.stateTimer);
+              noteDrafts.delete(note.id);
+              if (activeNote === note) activeNote = null;
+            }
+          }
+          if (!activeNote && byId(state.openId)?.type === "note") clearReader();
+        }
+
+        function releaseActiveNote() {
+          const note = activeNote;
+          if (!note) return;
+          activeNote = null;
+          note.node = null;
+          clearTimeout(note.stateTimer);
+          flushNote(note);
+          if (!note.dirty && !note.pending) noteDrafts.delete(note.id);
+        }
+
+        function resetNoteDrafts() {
+          for (const note of noteDrafts.values()) {
+            clearTimeout(note.timer);
+            clearTimeout(note.stateTimer);
+          }
+          noteDrafts = new Map();
+          activeNote = null;
+          deniedNotes.clear();
+          closeNoteForm();
+          $("new-note-create").disabled = $("leave").disabled = false;
+          $("new-note-error").hidden = true;
+        }
+
+        async function leaveAfterNotes() {
+          const session = noteDrafts;
+          $("leave").disabled = true;
+          // Typing while the first request is pending can queue another edit.
+          for (;;) {
+            const pending = Array.from(session.values(), (note) =>
+              flushNote(note),
+            ).filter(Boolean);
+            if (!pending.length) break;
+            await Promise.all(pending);
+            if (session !== noteDrafts) return;
+          }
+          $("leave").disabled = false;
+          if (
+            Array.from(session.values()).some((note) => note.dirty) &&
+            !window.confirm(
+              "Some notes could not be saved. Leave and discard unsaved edits? Cancel to reopen the notes and retry.",
+            )
+          )
+            return;
+          leave();
+        }
 
         /** Whether the note names the joined player as its author. */
         function ownsNote(el) {
-          if (el.type !== "note" || note.denied[el.id]) return false;
+          if (el.type !== "note" || deniedNotes.has(el.id)) return false;
           if (typeof el.author !== "string") return false;
           var author = el.author.trim();
           if (!author) return false;
@@ -4373,30 +4436,23 @@
         }
 
         function renderNote(el) {
-          if (note.id !== el.id) {
-            flushNote();
-            note.id = el.id;
+          if (activeNote?.id !== el.id) releaseActiveNote();
+          const note = noteDrafts.get(el.id) || { id: el.id, type: el.type };
+          note.author = el.author;
+          activeNote = note;
+          noteDrafts.set(el.id, note);
+          if (!note.dirty && !note.pending) {
+            // A live refresh cannot advance the base of unsaved edits.
             note.name = el.name;
             note.body = el.body || "";
             note.shared = el.shared === true;
-            note.dirty = false;
-            note.saving = false;
-            note.failed = false;
-            note.savedAt = 0;
-            note.node = buildNoteEditor();
-          } else if (!note.dirty && !note.saving) {
-            // Nothing of ours in flight: the GM's copy is the newer one.
-            note.name = el.name;
-            note.body = el.body || "";
-            note.shared = el.shared === true;
+            note.version = el.version;
           }
-          // The version the next save starts from; if the GM edited the
-          // note meanwhile, the last save wins, as with a sheet.
-          note.version = el.version || null;
-          paintNoteFields();
-          paintNoteState();
+          if (!note.node) note.node = buildNoteEditor(note);
+          paintNoteFields(note);
+          paintNoteState(note);
           // A repaint mid-typing keeps the title as typed, not as last saved.
-          if (note.dirty) {
+          if (note.dirty || note.pending) {
             var heading = $("reader").querySelector("h1");
             if (heading) heading.textContent = note.name;
           }
@@ -4404,7 +4460,7 @@
         }
 
         /** The editor's DOM, kept across repaints so typing is never lost. */
-        function buildNoteEditor() {
+        function buildNoteEditor(note) {
           var box = h("section", "note-editor");
           var head = h("div", "sheet-head");
           head.appendChild(
@@ -4426,7 +4482,7 @@
             note.name = title.value;
             var heading = $("reader").querySelector("h1");
             if (heading) heading.textContent = title.value;
-            scheduleNote();
+            scheduleNote(note);
           };
           box.appendChild(title);
 
@@ -4437,15 +4493,15 @@
           body.setAttribute("data-key", "note.body");
           body.oninput = function () {
             note.body = body.value;
-            scheduleNote();
+            scheduleNote(note);
           };
           box.appendChild(body);
 
           var row = h("div", "note-row");
           var share = button(null, "", function () {
             note.shared = !note.shared;
-            paintNoteFields();
-            scheduleNote();
+            paintNoteFields(note);
+            scheduleNote(note);
           });
           share.setAttribute("data-key", "note.shared");
           share.className = "share";
@@ -4458,7 +4514,7 @@
           var ask = h("span", "confirm");
           ask.hidden = true;
           ask.appendChild(document.createTextNode("Delete this note?"));
-          ask.appendChild(button("danger", "Delete", deleteNote));
+          ask.appendChild(button("danger", "Delete", () => deleteNote(note)));
           ask.appendChild(
             button(null, "Keep", function () {
               ask.hidden = true;
@@ -4472,7 +4528,7 @@
         }
 
         /** Writes the draft into the fields, leaving a field being typed in alone. */
-        function paintNoteFields() {
+        function paintNoteFields(note) {
           if (!note.node) return;
           var title = note.node.querySelector('[data-key="note.name"]');
           var body = note.node.querySelector('[data-key="note.body"]');
@@ -4488,31 +4544,55 @@
           }
         }
 
-        function paintNoteState() {
+        function paintNoteState(note) {
           var el = note.node && note.node.querySelector(".save-state");
           if (!el) return;
+          for (const field of note.node.querySelectorAll(
+            "input, textarea, button",
+          )) {
+            field.disabled =
+              !!note.deleting ||
+              (!!note.pending && field.classList.contains("danger"));
+          }
           el.innerHTML = "";
           el.classList.toggle("err", note.failed);
           if (note.failed) {
             el.appendChild(document.createTextNode(note.error || "Not saved"));
-            el.appendChild(button(null, "Retry", flushNote));
-          } else if (note.saving || note.dirty) {
-            el.textContent = "Saving…";
+            if (note.dirty) {
+              el.appendChild(
+                button(
+                  null,
+                  note.conflict ? "Keep mine" : "Retry",
+                  function () {
+                    if (note.conflict) note.version = note.conflict;
+                    note.conflict = null;
+                    note.failed = false;
+                    flushNote(note);
+                  },
+                ),
+              );
+            }
+          } else if (note.pending || note.dirty) {
+            el.textContent = note.deleting ? "Deleting…" : "Saving…";
           } else if (note.savedAt) {
             el.textContent = "Saved";
-            if (noteStateTimer) clearTimeout(noteStateTimer);
-            noteStateTimer = setTimeout(function () {
+            clearTimeout(note.stateTimer);
+            note.stateTimer = setTimeout(function () {
               note.savedAt = 0;
-              if (!note.saving && !note.dirty && !note.failed) paintNoteState();
+              if (!note.pending && !note.dirty && !note.failed)
+                paintNoteState(note);
             }, 2000);
           }
         }
 
-        function scheduleNote() {
+        function scheduleNote(note) {
           note.dirty = true;
-          if (note.timer) clearTimeout(note.timer);
-          note.timer = setTimeout(flushNote, SAVE_DELAY_MS);
-          paintNoteState();
+          // A fresh edit can retry a failed request with its original base.
+          // Overwriting a newer host version always needs explicit consent.
+          if (!note.conflict) note.failed = false;
+          clearTimeout(note.timer);
+          note.timer = setTimeout(() => flushNote(note), SAVE_DELAY_MS);
+          paintNoteState(note);
         }
 
         /** The table's answer to a note call, or its error as an Error. */
@@ -4535,75 +4615,111 @@
         }
 
         /** Sends the note now, as the app does after its own short pause. */
-        function flushNote(keepalive) {
-          if (note.timer) {
-            clearTimeout(note.timer);
-            note.timer = null;
-          }
-          if (!note.dirty || !note.id || !state.token) return;
-          if (note.saving) return;
-          var id = note.id;
-          note.dirty = false;
-          note.saving = true;
+        function flushNote(note, keepalive) {
+          if (!note || noteDrafts.get(note.id) !== note || !state.token) return;
+          clearTimeout(note.timer);
+          if (note.pending) return note.pending;
+          if (!note.dirty || note.conflict || (note.failed && !keepalive))
+            return;
           note.failed = false;
-          paintNoteState();
-          var input = { name: note.name, body: note.body, shared: note.shared };
+          const id = note.id;
+          note.dirty = false;
+          const input = {
+            name: note.name,
+            body: note.body,
+            shared: note.shared,
+          };
           if (note.version) input.baseVersion = note.version;
-          api("/api/notes/" + id, {
+          note.pending = api("/api/notes/" + id, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
             keepalive: keepalive === true,
+            signal: AbortSignal.timeout(15000),
           })
-            .then(noteResponse)
+            .then(async function (response) {
+              if (noteDrafts.get(id) !== note) return;
+              if (response.status !== 409) return noteResponse(response);
+              // If Wi-Fi dropped after the write, the host may already
+              // have this exact edit. Otherwise ask before overwriting it.
+              const latest = await json("/api/elements/" + id, {
+                signal: AbortSignal.timeout(15000),
+              });
+              if (noteDrafts.get(id) !== note) return;
+              if (!ownsNote(latest)) throw new Error("DENIED");
+              // Reading back the file includes the frontmatter separator
+              // and a final newline added by storage::frontmatter::join.
+              const body = input.body.replace(/^(?:\r?\n)+/, "");
+              const storedBody =
+                "\n" + body + (body && !body.endsWith("\n") ? "\n" : "");
+              if (
+                latest.name === input.name.trim() &&
+                (latest.body === input.body || latest.body === storedBody) &&
+                (latest.shared === true) === input.shared
+              )
+                return latest;
+              note.conflict = latest.version;
+              throw new Error(
+                "The GM changed this note. Keep mine replaces the host copy.",
+              );
+            })
             .then(function (saved) {
-              if (note.id !== id) return;
-              note.saving = false;
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
               note.savedAt = Date.now();
               if (saved && saved.version) note.version = saved.version;
-              if (note.dirty) flushNote();
-              else paintNoteState();
+              if (note.dirty) flushNote(note);
+              else if (activeNote === note) paintNoteState(note);
+              else noteDrafts.delete(id);
             })
             .catch(function (e) {
-              if (note.id !== id) return;
-              note.saving = false;
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
               if (e.message === "DENIED") {
-                note.denied[id] = true;
-                note.dirty = false;
+                deniedNotes.add(id);
+                noteDrafts.delete(id);
+                if (activeNote === note) releaseActiveNote();
                 if (state.openId === id) openElement(id, true);
                 return;
               }
               note.dirty = true;
               note.failed = true;
-              var why =
-                e.message === "Failed to fetch"
-                  ? "lost the GM"
-                  : /^conflict:/.test(e.message)
-                    ? "the GM changed it meanwhile; Retry saves your version"
-                    : e.message;
+              const why =
+                e.message === "Failed to fetch" ? "lost the GM" : e.message;
               note.error = "Could not save: " + why;
-              paintNoteState();
+              paintNoteState(note);
             });
+          paintNoteState(note);
+          return note.pending;
         }
 
-        function deleteNote() {
-          var id = note.id;
-          if (!id) return;
-          note.dirty = false;
-          if (note.timer) clearTimeout(note.timer);
-          api("/api/notes/" + id, { method: "DELETE" })
+        function deleteNote(note) {
+          if (activeNote !== note || note.pending) return;
+          const id = note.id;
+          clearTimeout(note.timer);
+          note.deleting = true;
+          note.failed = false;
+          note.pending = api("/api/notes/" + id, {
+            method: "DELETE",
+            signal: AbortSignal.timeout(15000),
+          })
             .then(noteResponse)
             .then(function () {
-              if (note.id === id) note.id = null;
+              if (noteDrafts.get(id) !== note) return;
+              noteDrafts.delete(id);
               if (state.openId === id) $("back").click();
             })
             .catch(function (e) {
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
+              note.deleting = false;
               note.failed = true;
               note.error =
                 "Could not delete: " +
                 (e.message === "DENIED" ? "it is not yours" : e.message);
-              paintNoteState();
+              paintNoteState(note);
             });
+          paintNoteState(note);
         }
 
         // A new note: the title first, since it names the GM's file.
@@ -4626,6 +4742,7 @@
           e.preventDefault();
           var name = $("new-note-title").value.trim();
           if (!name) return;
+          const session = noteDrafts;
           var create = $("new-note-create");
           create.disabled = true;
           api("/api/notes", {
@@ -4635,16 +4752,18 @@
           })
             .then(noteResponse)
             .then(function (created) {
+              if (session !== noteDrafts) return;
               closeNoteForm();
               openElement(created.id);
             })
             .catch(function (err) {
+              if (session !== noteDrafts) return;
               var box = $("new-note-error");
               box.textContent = "Could not create the note: " + err.message;
               box.hidden = false;
             })
             .finally(function () {
-              create.disabled = false;
+              if (session === noteDrafts) create.disabled = false;
             });
         });
 

@@ -473,16 +473,18 @@ function CombatantRow({
   const [initText, setInitText] = useState(
     c.initiative === null ? "" : String(c.initiative),
   );
-  const [hpText, setHpText] = useState(c.hp === null ? "" : String(c.hp));
+  // Only an edit can be a delta. A negative total left untouched on blur
+  // must not damage the combatant a second time.
+  const [hpDraft, setHpDraft] = useState<string | null>(null);
+  const hpText = hpDraft ?? String(c.hp ?? "");
   const [hpMaxText, setHpMaxText] = useState(
     c.hpMax === null ? "" : String(c.hpMax),
   );
   const [acText, setAcText] = useState(c.ac === null ? "" : String(c.ac));
-  // A "+5" or "-7" commits as the resulting total; show that, not the delta.
   const [shownHp, setShownHp] = useState(c.hp);
   if (shownHp !== c.hp) {
     setShownHp(c.hp);
-    setHpText(c.hp === null ? "" : String(c.hp));
+    setHpDraft(null);
   }
 
   function commitInt(
@@ -498,9 +500,9 @@ function CombatantRow({
 
   const needsStart = c.hp === null && /^[+-]/.test(hpText.trim());
   function commitHp() {
-    if (needsStart) return;
-    const value = applyHpInput(c.hp, hpText);
-    setHpText(value === null ? "" : String(value));
+    if (hpDraft === null || needsStart) return;
+    const value = applyHpInput(c.hp, hpDraft);
+    setHpDraft(null);
     if (value !== c.hp) onChange({ hp: value }, "immediate");
   }
 
@@ -619,7 +621,7 @@ function CombatantRow({
           <input
             value={hpText}
             aria-invalid={needsStart}
-            onChange={(e) => setHpText(e.target.value)}
+            onChange={(e) => setHpDraft(e.target.value)}
             onBlur={commitHp}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             inputMode="numeric"

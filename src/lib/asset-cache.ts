@@ -6,9 +6,18 @@
 type Reader = (path: string) => Promise<ArrayBuffer>;
 const urls = new Map<string, { reader: Reader | null; url: Promise<string> }>();
 
-/** Retire all public URLs for one audience when the table or preview changes.
- * A late read is rejected before a blob URL can be created. */
+/** Local readers use the currently open campaign. Its relative paths may
+ * name completely different files after a switch, even in a copied campaign. */
+export function releaseCampaignAssets() {
+  releaseAssets(null);
+}
+
+/** Retire all public URLs for one audience when the table or preview changes. */
 export function releasePlayerAssets(reader: Reader) {
+  releaseAssets(reader);
+}
+
+function releaseAssets(reader: Reader | null) {
   for (const [key, entry] of urls) {
     if (entry.reader !== reader) continue;
     urls.delete(key);
@@ -35,8 +44,10 @@ export function cachedAssetUrl(
       () => {},
     );
   const url: Promise<string> = load(path).then((buf) => {
-    if (reader && urls.get(key)?.url !== url)
-      throw new Error("The player view changed.");
+    if (urls.get(key)?.url !== url)
+      throw new Error(
+        reader ? "The player view changed." : "The campaign changed.",
+      );
     return URL.createObjectURL(new Blob([buf], type ? { type } : undefined));
   });
   url.catch(() => {

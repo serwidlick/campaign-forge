@@ -253,7 +253,7 @@ const modules = {
         if(window.pausePdf) await new Promise(resolve=>{window.releasePdf=resolve;});
         return Uint8Array.from(atob(window.source),ch=>ch.charCodeAt(0)).buffer;
       },
-      readElement:async id=>({id,type:"character",name:"Ash Rowan",version:"v0",role:"npc",sheet:{...window.saved,owner:"Mira",speed:"25 ft."},shared:true,audience:["Mira"]}),
+      readElement:async id=>({id,type:"character",name:"Ash Rowan",version:"v0",role:"npc",sheet:{...window.saved,owner:"Mira",speed:"25 ft."},...window.sharing}),
       commitCharacter:async input=>{
         window.commits.push(structuredClone(input));
         return {id:input.id,name:input.name||"Ash Rowan"};
@@ -398,6 +398,25 @@ async function create() {
 
 async function repair() {
   await review();
+  const destination = page.getByLabel("Destination");
+  for (const [sharing, label] of [
+    [{ shared: true, audience: [] }, "Shared with all players"],
+    [{ shared: false, audience: [] }, "Private"],
+    [{ shared: true }, "Shared with all players"],
+    [
+      { shared: true, audience: null },
+      "Invalid audience · Private until repaired",
+    ],
+    [{ shared: true, audience: ["Mira"] }, "Shared with Mira"],
+  ]) {
+    await page.evaluate((value) => {
+      window.sharing = value;
+    }, sharing);
+    await destination.selectOption("ash1");
+    await page.getByText("Owner · Mira · " + label, { exact: true }).waitFor();
+    await destination.selectOption("");
+    await page.getByText(/Owner · Mira/).waitFor({ state: "hidden" });
+  }
   await page.getByLabel("Destination").selectOption("ash2");
   await page.getByText(/Owner · Mira/).waitFor();
   await page.getByLabel(/Use Speed 30 ft/).check();
@@ -611,6 +630,7 @@ try {
     ({ source, sheet, printedRows }) => {
       window.source = source;
       window.saved = sheet;
+      window.sharing = { shared: true, audience: ["Mira"] };
       window.commits = [];
       window.attachments = 0;
       window.scans = 0;

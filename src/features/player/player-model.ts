@@ -5,11 +5,12 @@
  * there both for the GM's "preview as player" and for the table server, so
  * the two can never disagree. In short: an element is visible when its
  * frontmatter has `shared: true` or its protected map is published; map pins, routes and territories carry
- * their own `shared` flag; links to private elements become plain text.
+ * their own `shared` flag. Private body mentions are replaced with (hidden).
  *
  * `PlayerSource` is the seam between the player screen and wherever the data
  * comes from: the GM's own files (preview) or a GM's machine over the network.
  */
+import { Lexer, walkTokens, type Token } from "marked";
 import { published } from "@/features/map/fog-model";
 import { storage, table } from "@/lib/tauri";
 import { audienceOf } from "@/features/table/players-model";
@@ -60,25 +61,149 @@ export function isShared(e: Record<string, unknown>): boolean {
 /** The heading that marks the player-facing part of a body. */
 export const PLAYERS_HEADING = "Players know";
 
-// Rust lines() only splits on LF. Its trim uses Unicode White_Space,
-// which excludes the BOM, and its heading comparison folds ASCII only.
-const PLAYERS_HEADING_LINE =
-  /^#{1,6} \p{White_Space}*(players know|what players know|what the players know|player-facing|player facing)[:.]*\p{White_Space}*(?:#+\p{White_Space}*)?$/u;
+function decodeHeadingEntities(value: string): string {
+  return value
+    .replace(/&colon;/g, ":")
+    .replace(/&period;/g, ".")
+    .replace(/&(?:nbsp|Tab|NewLine);/g, " ")
+    .replace(/&#(x[\da-f]+|\d+);/gi, (raw, code: string) => {
+      const n = Number.parseInt(
+        code.replace(/^x/i, ""),
+        /^x/i.test(code) ? 16 : 10,
+      );
+      return n <= 0x10ffff ? String.fromCodePoint(n) : raw;
+    });
+}
 
-/**
- * Mirrors the Rust rule in `table/share.rs`: when a body has a "Players
- * know" heading, players receive only that section.
- */
-export function hasPlayersSection(body: string): boolean {
-  return body
-    .split("\n")
-    .some(
-      (line) =>
-        line.startsWith("#") &&
-        PLAYERS_HEADING_LINE.test(
-          line.replace(/[A-Z]/g, (letter) => letter.toLowerCase()),
-        ),
-    );
+// This is an editor hint only. Both Preview and actual delivery use the
+// host's Markdown parser. Never send a draft to the host to update this hint.
+function headingLabel(tokens: Token[] = []): string {
+  return decodeHeadingEntities(
+    tokens
+      .map((part) => {
+        switch (part.type) {
+          case "text":
+          case "escape":
+            return part.text;
+          case "strong":
+          case "em":
+            return headingLabel(part.tokens);
+          case "br":
+            return "\n";
+          default:
+            return part.raw;
+        }
+      })
+      .join(""),
+  ).replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
+function isPlayerHeading(label: string): boolean {
+  return /^(?:players know|what (?:the )?players know|player[- ]facing)[:.]*$/.test(
+    label.replace(/\p{White_Space}+/gu, " ").trim(),
+  );
+}
+
+export function playerSectionStatus(
+  body: string,
+): "section" | "whole" | "check" {
+  // Even malformed or deeply nested Markdown must reach the save queue.
+  try {
+    return inspectSection(body);
+  } catch {
+    return "check";
+  }
+}
+
+// Mirror the host's whole-body safeguard. Setext headings may spread
+// the four words in "What the players know" over up to four lines.
+function ambiguousMarker(body: string): boolean {
+  const preceding: string[] = [];
+  for (const raw of body.split("\n")) {
+    const line = raw.trim().replace(/^>+/, "").trimStart();
+    if (!line) {
+      preceding.length = 0;
+      continue;
+    }
+    if (/^(?:-+|=+)$/.test(line)) {
+      for (let i = 0; i < preceding.length; i++) {
+        if (isPlayerHeading(preceding.slice(i).join(" "))) return true;
+      }
+      preceding.length = 0;
+      continue;
+    }
+    const normalized = decodeHeadingEntities(line)
+      .replace(/[*_`\\\uFEFF]/g, "")
+      .replace(/\p{White_Space}+/gu, " ")
+      .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    if (
+      line.startsWith("#") &&
+      (isPlayerHeading(normalized.replace(/^[# ]+|[# ]+$/g, "")) ||
+        line
+          .split(/[\u2028\u2029]/)
+          .some((part) =>
+            isPlayerHeading(
+              part
+                .replace(/^#+|#+$/g, "")
+                .replace(/[A-Z]/g, (letter) => letter.toLowerCase()),
+            ),
+          ))
+    )
+      return true;
+    if (
+      line.startsWith("<") &&
+      /players know|player[- ]facing/.test(normalized)
+    )
+      return true;
+    if (preceding.length === 4) preceding.shift();
+    preceding.push(normalized);
+  }
+  return false;
+}
+
+function inspectSection(body: string) {
+  if (/\r(?!\n)/.test(body)) return "check";
+  const tokens = Lexer.lex(body, { gfm: false });
+  const top = new Set(tokens);
+  let level = 0;
+  let closed = false;
+  let uncertain = false;
+  walkTokens(tokens, (token) => {
+    if (token.type === "heading") {
+      if (level && !closed && token.depth <= level) {
+        if (!top.has(token)) uncertain = true;
+        closed = true;
+      }
+      const label = headingLabel(token.tokens);
+      if (isPlayerHeading(label)) {
+        if (level || !top.has(token) || token.raw.includes("\uFEFF"))
+          uncertain = true;
+        level = token.depth;
+      } else if (
+        label.includes("\n") &&
+        (label.split("\n").some(isPlayerHeading) ||
+          isPlayerHeading(label.replaceAll("\n", "")))
+      ) {
+        uncertain = true;
+      }
+    } else if (level && !closed) {
+      if (token.type === "code" && token.codeBlockStyle !== "indented") {
+        const fence = /^ *(~{3,}|`{3,})/.exec(token.raw)?.[1];
+        const last = token.raw.trimEnd().split("\n").at(-1)?.trim();
+        if (fence && !last?.startsWith(fence)) uncertain = true;
+      } else if (
+        (token.type === "html" ||
+          token.type === "code" ||
+          token.type === "paragraph") &&
+        /^[ \t]*#/m.test(token.raw)
+      ) {
+        uncertain = true;
+      }
+    }
+  });
+  if (uncertain) return "check";
+  if (level) return "section";
+  return ambiguousMarker(body) ? "check" : "whole";
 }
 
 /** The GM's own campaign, seen as a player would see it. */

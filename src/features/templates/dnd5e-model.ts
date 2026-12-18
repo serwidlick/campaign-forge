@@ -702,25 +702,25 @@ const FULL_CASTER_SLOTS: number[][] = [
 ];
 
 /**
- * What a class's levels add to the combined caster level that sets the
- * shared Spellcasting slots: all of them for a full caster, half (rounded
- * down) for a paladin or ranger, half rounded up for an artificer, a third
- * for an Eldritch Knight or Arcane Trickster. Pact Magic adds nothing here.
+ * Half and third casters use their own progression when they are the only
+ * source of Spellcasting. Once another class grants it, round down each
+ * contribution. Artificers always round up. Pact Magic has its own pool.
  */
 export function casterLevel(
   progression: SpellProgression,
   level: number,
+  onlyCaster = false,
 ): number {
   const lv = Math.max(0, Math.min(20, level));
   switch (progression) {
     case "full":
       return lv;
     case "half":
-      return Math.floor(lv / 2);
+      return lv < 2 ? 0 : onlyCaster ? Math.ceil(lv / 2) : Math.floor(lv / 2);
     case "artificer":
       return Math.ceil(lv / 2);
     case "third":
-      return Math.floor(lv / 3);
+      return lv < 3 ? 0 : onlyCaster ? Math.ceil(lv / 3) : Math.floor(lv / 3);
     case "pact":
       return 0;
   }
@@ -760,8 +760,11 @@ export function slotsForClasses(
   slots: Record<string, number>;
   pact: { level: number; max: number } | null;
 } {
-  const combined = casters.reduce(
-    (n, c) => n + casterLevel(c.progression, c.level),
+  // A warlock or a class below its first spellcasting level does not
+  // trigger the multiclass table for the other class.
+  const active = casters.filter((c) => casterLevel(c.progression, c.level) > 0);
+  const combined = active.reduce(
+    (n, c) => n + casterLevel(c.progression, c.level, active.length === 1),
     0,
   );
   const warlock = casters

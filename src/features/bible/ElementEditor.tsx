@@ -28,7 +28,7 @@ import {
 } from "@/stores/campaign-store";
 import {
   PLAYERS_HEADING,
-  hasPlayersSection,
+  playerSectionStatus,
   isShared,
 } from "@/features/player/player-model";
 import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
@@ -113,7 +113,7 @@ export function ElementEditor({ element, panel }: Props) {
         "one person")
       : null;
   const [playersSection, setPlayersSection] = useState(() =>
-    hasPlayersSection(element.body),
+    playerSectionStatus(element.body),
   );
 
   // A plain mutable holder, not a React ref: it is handed to the Tiptap
@@ -147,7 +147,7 @@ export function ElementEditor({ element, panel }: Props) {
   const queue = useCallback(
     (patch: ElementPatch) => {
       if (patch.body !== undefined)
-        setPlayersSection(hasPlayersSection(patch.body));
+        setPlayersSection(playerSectionStatus(patch.body));
       pending.current = { ...pending.current, ...patch };
       setEditing(element.id, true);
       setStatus("dirty");
@@ -526,16 +526,22 @@ export function ElementEditor({ element, panel }: Props) {
           />
         )}
         <span className="text-ember-500/50">·</span>
-        {playersSection ? (
-          <>
-            {shared ? "Players see" : "Sharing will reveal"} only the{" "}
-            <strong>{PLAYERS_HEADING}</strong> section.
-          </>
+        {playersSection === "check" ? (
+          <span>
+            Check the headings in Preview. Use one clear{" "}
+            <strong>{PLAYERS_HEADING}</strong> heading outside lists, quotes and
+            code.
+          </span>
+        ) : playersSection === "section" ? (
+          <span>
+            Found a <strong>{PLAYERS_HEADING}</strong> section. Check Preview to
+            see what players receive.
+          </span>
         ) : (
           <>
             {shared
-              ? "Players see the whole body."
-              : "Sharing will reveal the whole body."}
+              ? "Players may see the whole body."
+              : "Sharing may reveal the whole body."}
             <button
               type="button"
               onClick={insertPlayersSection}
@@ -543,9 +549,6 @@ export function ElementEditor({ element, panel }: Props) {
             >
               Add a {PLAYERS_HEADING} section
             </button>
-            <span className="text-ember-200/60">
-              and only that part goes to them.
-            </span>
           </>
         )}
       </div>

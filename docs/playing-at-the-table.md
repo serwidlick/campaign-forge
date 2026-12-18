@@ -9,7 +9,7 @@ Choose who can see a page before making it shared.
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
 - Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
 - An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
-- Links to private pages become plain text. **The label can still reveal a name.** Check the wording of public mentions before sharing.
+- A Markdown mention of a private, restricted or missing page appears as **(hidden)** for anyone who cannot open it. Public links keep their labels. Check names you have typed as ordinary text separately.
 - Session **beats** stay private even when the session is shared.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
@@ -31,13 +31,13 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-**Without a recognised heading, the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header explains what players receive.
+**Without a public heading the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header checks your draft. Use [Preview](#preview-as-a-player) to check the saved page for a particular player.
 
-Write `## Players know` on its own line, starting in the first column with a space after the hashes. The section ends at the next heading of the same or a higher level. “What players know”, “What the players know” and “Player-facing” also work.
+Write `## Players know` on its own line. The section ends at the next heading of the same or a higher level, including a heading indented by up to three spaces. “What players know”, “What the players know” and “Player-facing” also work. Leave the section empty to share no body text. Players still see the title and any shared attachments.
 
-Keep private headings flush left too. The current sharing code reads lines, so it can miss an indented closing heading or mistake a heading in a code example for the start of a public section. For sensitive material, keep a separate public page and check it in [Preview](#preview-as-a-player).
+The host ignores heading examples inside fenced code. If the only marker is inside a fence, if there are multiple public headings, or if the boundaries are ambiguous, the host withholds the body. Keep one clear heading outside lists, quotes and code. The author of a player note keeps the full text for editing.
 
-Backlinks on the player side are computed from the player-facing part only.
+Player backlinks come from the visible part of the body only.
 
 ### Preview as a player
 
@@ -600,9 +600,11 @@ Each edit saves to the GM’s character file after a short pause. Wait for **Sav
 
 ## Notes
 
-Anyone at the table can write. The **＋ Note** button next to the search box asks for a title and opens a page with a title field, a Markdown body and a save status. The note is created the moment the title is given, as a file in your campaign folder: `elements/note/<title>.md`, with the player recorded as its author. From then on it saves itself a moment after each change, straight into that file, and shows up in your bible under **Notes** within a second with a line saying who wrote it. If the table is not reachable the player keeps what they typed and the page offers Retry.
+Anyone at the table can write. Choose **＋ Note** next to the search box and enter a title. The host saves the note as `elements/note/<title>.md` in the campaign folder, with the player recorded as its author. Changes save automatically after a short pause. The GM can see each note and its author in the Bible under **Notes**.
 
-A note starts out private: its author and you see it, nobody else. The **Only you and the GM** button under the body turns it into **Shared with the table**, which sends it to everyone like any shared element, and back again. Only the author can change or delete their note over the table; you can do both from the bible, as with any file, and the Shared toggle in your header is the same switch. A player who has not been paired yet is recorded by the name they joined with, so their notes stay theirs across evenings as long as they use the same name; pairing them records their player id instead. Because the name is what makes a note theirs, a newcomer cannot sit down under a paired player's name, nor under the name of someone already at the table: they are asked to pick another, or to have you pair their device as that player. If you and the author edit the same note at the same moment, the last save wins.
+A new note is private to its author and the GM. Choose **Only you and the GM** to switch to **Shared with the table**, or switch it back to make the note private again. The author and the GM can edit or delete it. Before pairing, the table recognises the author by their table name. After pairing, it uses their player ID. If a name already belongs to someone at the table or to a paired player, choose another name or ask the GM to pair the device.
+
+In a phone browser, switching notes or pairing under your current name keeps pending edits in the open tab. Return to the note to check its save status before closing or reloading the tab. After a connection failure, your next edit or **Retry** tries again using the version you started editing. If the GM has changed the same note, choose **Keep mine** only if you want to replace the host’s copy with your draft. Check with the GM first if you need both sets of edits.
 
 Your own notes, made with **New** on the Notes view of the bible or from the Everything view, have no author and follow the usual sharing rules.
 

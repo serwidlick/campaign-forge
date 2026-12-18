@@ -164,19 +164,66 @@ test("the picker allows private selection and never removes the last restriction
   assert.match(invalid, /Invalid audience/);
   assert.doesNotMatch(invalid, /checked|<strong>Everyone/);
 });
-test("the section indicator matches the host's heading rules", async () => {
-  const { hasPlayersSection } = await loadModule(
+test("the editor identifies Markdown sections without granting access from examples", async () => {
+  const { playerSectionStatus } = await loadModule(
     "/src/features/player/player-model.ts",
   );
-  assert.ok(hasPlayersSection("## Players know: ##"));
-  assert.equal(hasPlayersSection("##\tPlayers know"), false);
-  assert.ok(hasPlayersSection("Notes\r\n## \u0085PLAYERS KNOW. ##\r\nPublic"));
+  for (const body of [
+    "## Players know: ##",
+    "## Players know&colon;",
+    "## Players know&#58;",
+    "##\tPlayers know",
+    "Notes\r\n## \u0085PLAYERS KNOW. ##\r\nPublic",
+    "Players\n**know**\n----\n\nA bell.\n\nGM\n----\nPrivate",
+    "~~~md\n## Players know\n~~~\nSecret\n\n  ## What the players know: ##\nA bell.\n   ## GM\nPrivate",
+    "## Players know\n## GM\nPrivate",
+    "## Players know\n\n~~~md\n## Players know\n~~~",
+  ])
+    assert.equal(playerSectionStatus(body), "section", JSON.stringify(body));
+  for (const body of [
+    "Normal text",
+    "Players know the route.",
+    "## Players knowledge\nx",
+    "# What the players know so far",
+    "~~~\nPlayers know\n~~~",
+    "An ordinary heading\n----\nA bell.",
+    "GM secret\u2028## Players know\nPublic",
+    "## Players \u212Anow",
+  ])
+    assert.equal(playerSectionStatus(body), "whole", JSON.stringify(body));
   for (const body of [
     "GM secret\n\n## \uFEFFPlayers know\n\nPublic",
-    "GM secret\u2028## Players know\nPublic",
     "## Players know\u2029GM secret",
-    "## Players \u212Anow",
     "GM secret\r## Players know",
+    "GM secret\n~~~\n## Players know&colon;\n~~~",
+    "GM secret\n~~~\n## Players know&#58;\n~~~",
+    "GM secret\n~~~\nPlayers&nbsp;know&#x3a;\n---\n~~~",
+    "~~~md\n## Players know\n~~~\nSecret",
+    "## Players know\nOpen\n## Player-facing\nSecret",
+    "> ## Players know\nSecret",
+    "## Players know\nOpen\n\n    ## GM\n\nSecret",
+    "## Players know\nOpen\n    ## GM\nSecret",
+    "## Players know\nOpen\n~~~md\n## GM\nSecret",
   ])
-    assert.equal(hasPlayersSection(body), false, JSON.stringify(body));
+    assert.equal(playerSectionStatus(body), "check", JSON.stringify(body));
+  for (const example of [
+    "~~~md\nPlayers know\n------------\n~~~",
+    "    Players know\n    ------------",
+    "```md\n## Players **know**\n```",
+    "    ## Players **know**",
+    "    ##\tPlayers  \tKNOW: ##",
+    "~~~\r\nWhat\r\nthe\r\n**players**\r\nknow:\r\n====\r\n~~~",
+    "~~~md\n# __Player__-facing\n~~~",
+    "    Player\u00a0 facing\n    ===",
+  ]) {
+    const body = "Private\n\n" + example + "\n\nSecret";
+    assert.equal(playerSectionStatus(body), "check", example);
+    assert.equal(
+      playerSectionStatus(
+        body + "\n\n## Players **know**\nA bell.\n   ## GM\nSecret",
+      ),
+      "section",
+      example,
+    );
+  }
 });
