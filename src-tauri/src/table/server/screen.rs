@@ -110,7 +110,7 @@ pub struct Command {
     color: Option<pointer::Color>,
     mark: Option<pointer::Mark>,
     tool: Option<pointer::Tool>,
-    timer: Option<pointer::CameraTimer>,
+    timer: Option<pointer::LiveTimer>,
     countdown: Option<countdown::Request>,
     sample: Option<pointer::Sample>,
     page: Option<u32>,

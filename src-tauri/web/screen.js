@@ -25,7 +25,6 @@ export function startScreen(window, send, onView) {
   const requestLimit = 7000;
   const displayLimit = 15000;
   const sound = createSoundTest(window, post);
-  const redrawLimit = 1500;
   let redraw = null;
   let session = null;
   let request = null;
@@ -148,7 +147,7 @@ export function startScreen(window, send, onView) {
             session.retryPaint = painted;
             playback.expirePicture();
             show("idle");
-          }, redrawLimit),
+          }, display.redrawLimit),
         };
         poll();
       }

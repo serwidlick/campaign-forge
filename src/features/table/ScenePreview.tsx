@@ -98,10 +98,18 @@ export function ScenePreview({
     !reply.interrupted &&
     !reply.refreshing &&
     !reply.expired;
+  // The monitor is keyed by host, screen and pairing. Only a healthy
+  // watch of the same Show can bridge a status/PNG update in either order.
+  const redraw =
+    sameShow &&
+    !output.poster &&
+    !screen.failed &&
+    !reply.failed &&
+    !reply.background &&
+    (screen.display === "showing" || screen.display === "sending");
   const confirmed =
     prepared &&
-    sameShow &&
-    !output?.poster &&
+    redraw &&
     screen.display === "showing" &&
     screen.revision === output?.revision &&
     !!reply?.confirmed;
@@ -130,33 +138,20 @@ export function ScenePreview({
         output.revision === screen.revision + 1));
   const previewing =
     ownCamera && (map.pendingCamera || map.moving || updating || !confirmed);
-  // The watch can run ahead of our map receipt or lag behind it. A video
-  // loop can also briefly buffer on an otherwise confirmed picture.
+  // A decoded replacement can lead the TV's receipt, or vice versa.
+  // Keep controls in place, but only the matching receipt enables input.
   const painting =
-    sameShow &&
-    !!output &&
-    !output.poster &&
-    // Two map moves in a row can replace a frame before it is read. That
-    // frame is then unavailable, but the screen has already moved on and
-    // the next watch brings its picture. Only the current one is a failure.
+    redraw &&
     (paint?.state !== "unavailable" ||
       (paint.revision ?? Infinity) < screen.revision) &&
-    ((map.active && (updating || output.revision <= screen.revision)) ||
-      (output.revision === screen.revision &&
-        !!reply?.confirmed &&
-        !!output.playback?.current &&
-        paint?.state === "loading"));
+    (updating || !confirmed);
   const tools = useMonitorTools(
     controller,
     screen,
-    confirmed && !previewing,
+    confirmed && !previewing && !updating,
     painting,
     previewing,
   );
-  // Our camera receipt can beat the monitor stream. Leave the current
-  // countdown visible until its next frame arrives, with inputs disabled.
-  const hideStale =
-    stale && !previewing && !(map.active && (sameShow || tools.retainingTimer));
   const restriction =
     selected &&
     liveRestriction({
@@ -180,6 +175,14 @@ export function ScenePreview({
     if (!disabled) void map.change(next, more);
   };
   const { scene, item } = map;
+  // A turn or counter update pauses the current map without deselecting it.
+  // On first load, wait for confirmation before offering keyboard controls.
+  const pauseMapTools =
+    disabled &&
+    map.active &&
+    !mapHint &&
+    !tools.active &&
+    (map.applying || painting);
   const hasMap = scene?.items.some(
     (i) => (i.kind === "map" || i.kind === "battle") && !i.hidden && !i.locked,
   );
@@ -223,31 +226,30 @@ export function ScenePreview({
         data-revision={output?.revision}
         data-paint={previewing && !prepared ? "loading" : paint?.state}
       >
-        {/* Keep the decoder through a redraw but hide a superseded frame. */}
-        <div className={hideStale ? "invisible" : undefined}>
-          <PlayerDisplay
-            output={output}
-            camera={
-              previewing
-                ? { revision: screen.revision, updating, moving: map.moving }
-                : undefined
-            }
-            dimensions={reply?.dimensions ?? screen.dimensions ?? [1920, 1080]}
-            title={"Live view of Screen " + screen.target}
-            read={read}
-            now={now}
-            onStatus={(state, bounds, current, plane) =>
-              setPaint({
-                state,
-                bounds,
-                plane,
-                frame: current?.frame,
-                revision: current?.revision,
-              })
-            }
-            feedback={tools.feedback}
-          />
-        </div>
+        <PlayerDisplay
+          output={stale && !redraw ? undefined : output}
+          presentation={redraw ? screen.presentationId : null}
+          screenRevision={screen.revision}
+          camera={
+            previewing
+              ? { revision: screen.revision, updating, moving: map.moving }
+              : undefined
+          }
+          dimensions={reply?.dimensions ?? screen.dimensions ?? [1920, 1080]}
+          title={"Live view of Screen " + screen.target}
+          read={read}
+          now={now}
+          onStatus={(state, bounds, current, plane) =>
+            setPaint({
+              state,
+              bounds,
+              plane,
+              frame: current?.frame,
+              revision: current?.revision,
+            })
+          }
+          feedback={tools.feedback}
+        />
         {paint?.bounds && output?.frame && (
           <div
             data-playing-canvas
@@ -285,6 +287,7 @@ export function ScenePreview({
       </div>
       <div
         ref={mapTools}
+        inert={pauseMapTools && !!item}
         onClickCapture={(event) => {
           const action = (event.target as Element).closest<HTMLElement>(
             "[data-map-link]",
@@ -298,7 +301,7 @@ export function ScenePreview({
         {hasMap ? (
           mapHint ? (
             <span role="status">{mapHint}</span>
-          ) : item && !disabled ? (
+          ) : item && (!disabled || pauseMapTools) ? (
             <>
               <span
                 className="max-w-[38%] shrink-0 truncate @max-[26rem]:sr-only"

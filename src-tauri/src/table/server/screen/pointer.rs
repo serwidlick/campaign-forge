@@ -40,7 +40,7 @@ pub(super) enum Sample {
 #[derive(Clone)]
 struct Grant {
     activation: String,
-    // During a camera paint the old timer can still be displayed, but
+    // During a live paint the old timer can still be displayed, but
     // neither picture accepts input until the new binding is confirmed.
     binding: Option<String>,
     group_revision: Option<u64>,
@@ -51,13 +51,13 @@ struct Grant {
 }
 
 #[derive(Clone, Deserialize)]
-pub(super) struct CameraTimer {
+pub(super) struct LiveTimer {
     target: usize,
     proof: String,
 }
 
-impl CameraTimer {
-    // A group pan can include a private timer on just one TV. Never widen
+impl LiveTimer {
+    // A group update can include a private timer on just one TV. Never widen
     // the timer audience or take a subset of a group grant.
     fn audience<'a>(&self, moving: &'a [usize]) -> Option<&'a [usize]> {
         if self.target == 0 {
@@ -311,8 +311,8 @@ impl Displays {
 }
 
 impl ScreenHub {
-    // Keep only this GM's exact timer across camera moves and counter changes. The
-    // original sample and ownership deadlines continue through the paint.
+    // Only this GM's exact timer can cross a live paint. The original
+    // sample and ownership deadlines continue through the paint.
     pub(super) fn carry_timer(
         &self,
         displays: &Displays,
@@ -329,10 +329,18 @@ impl ScreenHub {
         let (old, binding) = self
             .confirmed_picture(displays, slots, timer.target, owner)
             .ok()?;
-        if !matches!(
-            old.change(item.picture.as_deref()?),
-            Some(change::Change::Camera | change::Change::Value)
-        ) {
+        let next = item.picture.as_deref()?;
+        let can_carry = if cmd.scene_step.is_some() {
+            // The host applied a validated turn or day step. Only the
+            // temporary Show state may differ from the confirmed scene.
+            old.scene == next.scene && old.show != next.show
+        } else {
+            matches!(
+                old.change(next),
+                Some(change::Change::Camera | change::Change::Value)
+            )
+        };
+        if !can_carry {
             return None;
         }
         let mut kept = Vec::with_capacity(slots.len());
@@ -358,7 +366,7 @@ impl ScreenHub {
         displays: &mut Displays,
         moving: &[usize],
         owner: Option<&Controller>,
-        timer: &CameraTimer,
+        timer: &LiveTimer,
     ) -> Option<String> {
         let slots = timer.audience(moving)?;
         if !slots.iter().all(|&i| {
@@ -597,6 +605,68 @@ mod tests {
     use crate::table::server::screen::tests::picture_fixture;
 
     #[test]
+    fn temporary_turn_and_day_steps_carry_only_the_current_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(dir.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let calendar = json!({"calendar":{
+            "today":{"day":1,"month":1,"year":1},
+            "months":[{"name":"Frost","days":30}]
+        }});
+        state
+            .update_campaign(None, None, Some(serde_json::from_value(calendar).unwrap()))
+            .unwrap();
+        let encounter = json!({"shared":true,"status":"running","round":1,"turn":0,"combatants":[
+            {"showOnScreen":true,"screenName":"Mira"},{"showOnScreen":true,"screenName":"Scout"}
+        ]});
+        let source = state
+            .create_element(
+                "encounter",
+                "Battle",
+                Some(serde_json::from_value(encounter).unwrap()),
+            )
+            .unwrap();
+        let mut current = picture_fixture();
+        let mut scene = current.picture.take().unwrap().scene.clone();
+        let turn = Uuid::new_v4().to_string();
+        let day = Uuid::new_v4().to_string();
+        let annotations = scenes::MapAnnotations::default();
+        scene.items = serde_json::from_value(json!([
+            {"id":turn,"kind":"initiative","sourceId":source.meta.id,
+             "fit":"contain","rect":[0,0,0.5,1],"annotations":annotations},
+            {"id":day,"kind":"date","fit":"contain","rect":[0.5,0,0.5,1],"annotations":annotations}
+        ]))
+        .unwrap();
+        let (picture, _, proof) = Picture::prepare(&state, &scene).unwrap();
+        current.picture = Some(Arc::new(picture));
+        current.fingerprint = proof;
+        let advance = |old: &Presentation, step: &Value| {
+            let step = serde_json::from_value(step.clone()).unwrap();
+            let (picture, _, fingerprint) = Picture::prepare_live(
+                &state,
+                &scene,
+                old.picture.as_ref().unwrap(),
+                &old.fingerprint,
+                false,
+                Some(&step),
+            )
+            .unwrap();
+            Presentation {
+                picture: Some(Arc::new(picture)),
+                fingerprint,
+                ..old.clone()
+            }
+        };
+        let next = json!({"kind":"next","id":turn});
+        let tomorrow = json!({"kind":"day","id":day});
+        let second = advance(&current, &next);
+        let third = advance(&second, &tomorrow);
+        check_live_timer([current, second, third], [next, tomorrow]);
+    }
+
+    #[test]
     fn camera_timer_keeps_the_original_group_and_expiry_until_the_last_paint() {
         check_camera_timer("map", false);
         check_camera_timer("battle", false);
@@ -605,13 +675,6 @@ mod tests {
     }
 
     fn check_camera_timer(kind: &str, mixed: bool) {
-        let now = Instant::now();
-        let hub = ScreenHub {
-            epoch: "host".into(),
-            campaign: Default::default(),
-            source_edits: Mutex::new(()),
-            displays: Mutex::new(Displays::new(now)),
-        };
         let map = |x: f64| {
             let mut item = picture_fixture();
             let picture = Arc::get_mut(item.picture.as_mut().unwrap()).unwrap();
@@ -645,19 +708,54 @@ mod tests {
             }
             item
         };
+        check_live_timer([map(0.5), map(0.6), map(0.7)], [Value::Null, Value::Null]);
+    }
+
+    fn check_live_timer([first, next, last]: [Presentation; 3], steps: [Value; 2]) {
+        let now = Instant::now();
+        let hub = ScreenHub {
+            epoch: "host".into(),
+            campaign: Default::default(),
+            source_edits: Mutex::new(()),
+            displays: Mutex::new(Displays::new(now)),
+        };
         let mut displays = Displays::new(now);
         let both = &[0, 1];
         for s in &mut displays.slots[..2] {
             s.phase = Phase::Connected;
-            s.present(&map(0.5), false, now);
+            s.present(&first, false, now);
             s.dimensions = Some([1280, 720]);
             s.table_marks = true;
             s.ack = Some(s.revision);
         }
-        let grant = serde_json::from_value(json!({"action":"beginTool","target":0,"tool":"timer"}))
-            .unwrap();
-        let (_, binding) = hub.confirmed_picture(&displays, both, 0, None).unwrap();
-        let proof = displays.begin_tool(both, &grant, binding, now).unwrap();
+        let begin = |displays: &mut Displays, tool: &str| {
+            let cmd = serde_json::from_value(json!({"action":"beginTool","target":0,"tool":tool}))
+                .unwrap();
+            let (_, binding) = hub.confirmed_picture(displays, both, 0, None).unwrap();
+            displays.begin_tool(both, &cmd, binding, now).unwrap()
+        };
+        let update = |target, proof: &str, step: &Value| {
+            serde_json::from_value(json!({
+                "action":"updateLive","target":0,"timer":{"target":target,"proof":proof},
+                "sceneControls":true,"sceneStep":step
+            }))
+            .unwrap()
+        };
+        // An owned cursor always needs a new activation after the paint.
+        let cursor = begin(&mut displays, "pointer");
+        let invalid = update(0, &cursor, &steps[0]);
+        assert!(
+            hub.carry_timer(&displays, both, None, &invalid, &next)
+                .is_none()
+        );
+        for s in &mut displays.slots[..2] {
+            s.set_pointer(Some([0.5, 0.5]), now);
+            s.present_frame(&next, true, true, now);
+            assert!(s.pointer.grant.is_none() && s.pointer.point.is_none());
+            s.present(&first, false, now);
+            s.ack = Some(s.revision);
+        }
+        let proof = begin(&mut displays, "timer");
         for s in &mut displays.slots[..2] {
             s.apply_mark(
                 Some([0.5, 0.]),
@@ -667,28 +765,27 @@ mod tests {
                 now,
             );
         }
-        let next = map(0.6);
-        let update = |target, proof: &str| {
-            serde_json::from_value(json!({
-                "action":"updateLive","target":0,"timer":{"target":target,"proof":proof}
-            }))
-            .unwrap()
-        };
-        for invalid in [update(1, &proof), update(0, "stale")] {
+        if !steps[0].is_null() {
+            let unrequested = update(0, &proof, &Value::Null);
+            assert!(
+                hub.carry_timer(&displays, both, None, &unrequested, &next)
+                    .is_none()
+            );
+        }
+        for invalid in [update(1, &proof, &steps[0]), update(0, "stale", &steps[0])] {
             assert!(
                 hub.carry_timer(&displays, both, None, &invalid, &next)
                     .is_none()
             );
         }
-        let cmd = update(0, &proof);
+        let cmd = update(0, &proof, &steps[0]);
         for lock in [true, false] {
-            let mut changed = map(0.6);
-            let layer = Arc::get_mut(changed.picture.as_mut().unwrap())
-                .unwrap()
-                .scene
-                .items
-                .last_mut()
-                .unwrap();
+            let mut changed = picture_fixture();
+            let candidate = Arc::get_mut(changed.picture.as_mut().unwrap()).unwrap();
+            let expected = next.picture.as_deref().unwrap();
+            candidate.scene.clone_from(&expected.scene);
+            candidate.show.clone_from(&expected.show);
+            let layer = candidate.scene.items.last_mut().unwrap();
             if lock {
                 layer.locked = true;
             } else {
@@ -702,7 +799,7 @@ mod tests {
         let timer = cmd.timer.as_ref().unwrap();
         let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
         for s in &mut displays.slots[..2] {
-            s.present(&next, true, now);
+            s.present_frame(&next, true, true, now);
         }
         displays.restore_timer(kept);
         let later = now + Duration::from_millis(750);
@@ -732,11 +829,10 @@ mod tests {
             assert_eq!(grant.binding.as_ref(), Some(&binding));
             assert_eq!(grant.expires, now + LIFETIME);
         }
-        let cmd = update(0, &fresh);
-        let next = map(0.7);
-        let kept = hub.carry_timer(&displays, both, None, &cmd, &next).unwrap();
+        let cmd = update(0, &fresh, &steps[1]);
+        let kept = hub.carry_timer(&displays, both, None, &cmd, &last).unwrap();
         for s in &mut displays.slots[..2] {
-            s.present(&next, true, later);
+            s.present_frame(&last, true, true, later);
             s.ack = Some(s.revision);
         }
         displays.restore_timer(kept);

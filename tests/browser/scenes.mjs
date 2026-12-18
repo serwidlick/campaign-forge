@@ -18,6 +18,7 @@ import { checkEmergencyUx } from "./now-playing-emergency.mjs";
 import { checkMixerUx } from "./now-playing-mixer-ux.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
+import { checkMonitorContinuity } from "./monitor-continuity.mjs";
 import { checkPlayingControls } from "./playing-controls.mjs";
 import { checkCountdowns } from "./scene-countdown.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
@@ -270,6 +271,7 @@ try {
   await checkMixerUx({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
+  await checkMonitorContinuity({ page, open, button });
   await checkCountdowns({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);

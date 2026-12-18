@@ -18,7 +18,7 @@ window.leaveScenes = leaveSceneEditor;
 import { SceneScreens } from "@/features/scenes/screen-context";
 import { createScreenController } from "@/features/table/screen-controller";
 import { NowPlaying } from "@/features/table/NowPlaying";
-import { newScene, newItem } from "@/features/scenes/model";
+import { cameraOnly, newScene, newItem } from "@/features/scenes/model";
 const root = document.getElementById("board");
 const board = createRoot(root);
 
@@ -75,7 +75,8 @@ if (params.has("playingControls")) {
     ...(params.has("anonymousTurn")
       ? []
       : [newItem("initiative", "encounter")]),
-    newItem("battle", "encounter"),
+    ...(params.has("initiativeOnly") ? [] : [newItem("battle", "encounter")]),
+    ...(params.has("liveMap") ? road.items : []),
   ];
   if (params.has("smallGrid"))
     road.items.at(-1).view = { center: [0.5, 0.5], zoom: 1.25 };
@@ -1281,6 +1282,42 @@ function visualState(screen, cmd) {
   };
 }
 
+// A timer may follow a camera move, a single value change or a temporary
+// Show step. Keeping visual cues alone does not transfer a tool grant.
+function carriesTimer(cmd, before) {
+  if (cmd.action !== "updateLive" || !cmd.timer) return false;
+  const viewers = seats.filter(
+    (s) => !cmd.timer.target || cmd.timer.target === s.target,
+  );
+  if (!viewers.length || viewers.some((s) => s.pointer?.mark?.kind !== "timer"))
+    return false;
+  const after = cmd.scene;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (cmd.sceneStep)
+    return (
+      ["start", "next", "previous", "day"].includes(cmd.sceneStep.kind) &&
+      same(before, after)
+    );
+  if (cameraOnly(before, after)) return true;
+  const index = before.items.findIndex(
+    (item, i) => !same(item, after.items[i]),
+  );
+  const item = before.items[index];
+  const next = after.items[index];
+  if (!item || !next || item.hidden || item.locked) return false;
+  if (
+    item.kind !== "dice" &&
+    !(
+      item.kind === "progress" &&
+      next.progress?.total === (item.progress?.total ?? 6)
+    )
+  )
+    return false;
+  const items = [...before.items];
+  items[index] = { ...item, [item.kind]: next[item.kind] };
+  return same({ ...before, items }, after);
+}
+
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
@@ -1339,6 +1376,9 @@ const controller = (window.controller = createScreenController(
         toolProof: "tool-" + window.actions.length,
       };
     if (cmd.action === "pointer" && cmd.sample?.op !== "renew") {
+      // A late heartbeat from the old frame cannot restore a retired cursor.
+      if (cmd.revision !== snapshot(cmd.target).revision)
+        return snapshot(cmd.target);
       seats = seats.map((s) => {
         if (cmd.target && cmd.target !== s.target) return s;
         const seq = (s.pointer?.seq ?? 0) + 1;
@@ -1517,6 +1557,7 @@ const controller = (window.controller = createScreenController(
         return { ...snapshot(cmd.target), liveProof: cmd.proof, editRejected };
       }
     }
+    const rotate = carriesTimer(cmd, current);
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
       const blank = cmd.action === "blank";
       const previous = seats;
@@ -1527,6 +1568,14 @@ const controller = (window.controller = createScreenController(
           ? s
           : {
               ...s,
+              keepVisuals:
+                cmd.action === "updateLive" &&
+                cmd.sceneControls &&
+                params.has("visuals"),
+              pointer:
+                rotate && (!cmd.timer.target || cmd.timer.target === s.target)
+                  ? s.pointer
+                  : undefined,
               presentationId: blank
                 ? undefined
                 : cmd.action === "show"
@@ -1635,10 +1684,9 @@ const controller = (window.controller = createScreenController(
     }
     return {
       ...snapshot(cmd.target),
-      ...(cmd.timer &&
-        cmd.action === "updateLive" && {
-          toolProof: "rotated-" + window.actions.length,
-        }),
+      ...(rotate && {
+        toolProof: "rotated-" + window.actions.length,
+      }),
       liveProof:
         cmd.action === "updateLive"
           ? "next-" + snapshot(cmd.target).revision
