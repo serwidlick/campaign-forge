@@ -83,7 +83,11 @@ export function SceneControls({
     !run.failed &&
     !map.problem
   )
-    return null;
+    return (
+      <p className="text-xs text-ink-300">
+        No scene controls available for this Show.
+      </p>
+    );
   return (
     <section
       aria-label="Scene controls"

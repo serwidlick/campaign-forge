@@ -476,7 +476,7 @@ async function checkBufferedRepeat({
   );
   await current("2. Hill road");
   await rail.locator("[aria-current]").getByText("Requested").waitFor();
-  await button("Cancel switch on Screen 1", panel).waitFor();
+  await button("Cancel switch on Screens 1 and 2", panel).waitFor();
   assert.ok(await button("Show next · Last ferry", panel).isEnabled());
   for (const name of ["Pause scene", "All channels", /^Door creak/])
     assert.ok(await button(name, panel).isDisabled(), String(name));
@@ -490,7 +490,7 @@ async function checkBufferedRepeat({
     "No shortcuts during an outgoing handover",
   );
   for (const name of [
-    "Cancel switch on Screen 1",
+    "Cancel switch on Screens 1 and 2",
     "Blank Screen 1",
     "Stop all audio",
     "Mute Screen 1",
@@ -573,6 +573,7 @@ async function checkTemporaryPicture({
   await now();
   const saving =
     /Save as new scene|Save another copy|Show without saving|last live copy/i;
+  await panel.getByRole("tab", { name: "Scene", exact: true }).click();
   await panel.getByRole("region", { name: "Scene controls" }).waitFor();
   assert.equal(await panel.getByText(saving).count(), 0);
   await button("Show next · Last ferry", panel).click();

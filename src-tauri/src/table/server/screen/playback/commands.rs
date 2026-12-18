@@ -510,7 +510,9 @@ impl ScreenHub {
                     {
                         return Err(STALE.into());
                     }
-                    d.cancel_group(id, "Switch cancelled.");
+                    // A deliberate cancellation leaves the current program
+                    // running. The GM gets one confirmation for the group.
+                    d.cancel_group(id, None);
                 } else {
                     s.check(&self.epoch, cmd)?;
                     let pb = &mut s.playback;

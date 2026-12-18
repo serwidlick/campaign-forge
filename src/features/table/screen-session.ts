@@ -49,6 +49,14 @@ export type LiveTool =
 
 export type ToolSource = "edit" | "monitor";
 
+export type EmergencyFailure = {
+  id: number;
+  epoch: string;
+  action: "blank" | "stopAudio";
+  screens: { target: number; pairingRevision?: number }[];
+  message: string;
+};
+
 interface ScreenState extends ScreenSnapshot {
   toolColor: string;
   activeTool?: {
@@ -71,6 +79,7 @@ interface ScreenState extends ScreenSnapshot {
   busy: Command["action"] | "select" | null;
   uncertain: boolean;
   error: string | null;
+  emergencyFailures: EmergencyFailure[];
 }
 
 export class CommandTimeout extends Error {}
@@ -124,11 +133,62 @@ export function createScreenSession(
     checkPreviousScreen: false,
     previousTargets: [],
     error: null,
+    emergencyFailures: [],
   }));
   let generation = 0;
   let polling = false;
   let replacing = false;
   let cancelShow: Cancellation | null = null;
+
+  // A normal poll or successful mixer command cannot confirm a failed
+  // emergency action. Keep each affected TV until dismissal or a later
+  // successful attempt, even when Blank and Stop race one another.
+  let attempt = 0;
+  const latest = new Map<string, number>();
+  function startEmergency(
+    seen: ScreenStatus,
+    action: EmergencyFailure["action"],
+    target = 0,
+  ) {
+    const id = ++attempt;
+    const screens = screenAudience(seen)
+      .screens.filter((s) => !target || s.target === target)
+      .map(({ target, pairingRevision }) => ({ target, pairingRevision }));
+    const key = (tv: number) => action + tv;
+    for (const tv of screens) latest.set(key(tv.target), id);
+    return (message?: string) => {
+      const { status, emergencyFailures, error } = state.getState();
+      if (status?.epoch !== seen.epoch) return false;
+      const addressed = screens.filter(
+        (tv) => latest.get(key(tv.target)) === id,
+      );
+      if (!addressed.length) return false;
+      if (!message && !emergencyFailures.length) return true;
+      const remaining = emergencyFailures.flatMap((failure) => {
+        if (failure.action !== action) return [failure];
+        const kept = failure.screens.filter(
+          (tv) => !addressed.some((s) => s.target === tv.target),
+        );
+        return kept.length ? [{ ...failure, screens: kept }] : [];
+      });
+      if (message)
+        remaining.unshift({
+          id,
+          epoch: seen.epoch,
+          action,
+          screens: addressed,
+          message,
+        });
+      const resolved = emergencyFailures.some(
+        (f) => f.message === error && !remaining.some((r) => r.id === f.id),
+      );
+      state.setState({
+        emergencyFailures: remaining,
+        error: message ?? (resolved ? null : error),
+      });
+      return true;
+    };
+  }
 
   // An addressed reply carries fresh summaries for all connected screens.
   // Keep the editor pointed at its own screen. If it needs a pairing phrase
@@ -259,6 +319,7 @@ export function createScreenSession(
         return;
       state.setState({
         ...snapshot,
+        ...(last?.epoch !== status.epoch && { emergencyFailures: [] }),
         busy: null,
         uncertain: false,
         ...(changed && {
@@ -322,6 +383,7 @@ export function createScreenSession(
   return {
     state,
     send,
+    startEmergency,
     poll,
     forSelection,
     select,

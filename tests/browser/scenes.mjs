@@ -13,6 +13,9 @@ import { checkSceneValidation } from "./scene-checks.mjs";
 import { checkPdfPage } from "./scene-pdf.mjs";
 import { checkCounters } from "./scene-counters.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
+import { checkLiveWorkspace } from "./now-playing-workspace.mjs";
+import { checkEmergencyUx } from "./now-playing-emergency.mjs";
+import { checkMixerUx } from "./now-playing-mixer-ux.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
 import { checkPlayingControls } from "./playing-controls.mjs";
@@ -55,7 +58,7 @@ try {
     await button("Add item").click();
     await button("Text", dialog).click();
     await dialog.getByLabel("New caption").fill("A new clue");
-    await button("Blank all", dialog).waitFor();
+    await button("Blank all screens", dialog).waitFor();
     await button("Cancel", dialog).click();
     assert.equal(
       await page.evaluate(() =>
@@ -180,7 +183,7 @@ try {
   await page.waitForFunction(() => !!window.dropFirst);
   await page.evaluate(() => window.dropFirst());
   await button("Save as new scene", picker).waitFor();
-  await button("Blank all", picker).click();
+  await button("Blank all screens", picker).click();
   await page.waitForFunction(() =>
     window.actions.some((c) => c.action === "blank" && c.target === 0),
   );
@@ -262,6 +265,9 @@ try {
   await checkPdfPage({ page, open, button });
   await checkCounters({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
+  await checkLiveWorkspace({ page, open, button });
+  await checkEmergencyUx({ page, open, button });
+  await checkMixerUx({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
   await checkCountdowns({ page, open, button, canvas });
@@ -771,7 +777,7 @@ try {
   assert.equal(checked.items.length, 16);
   assert.equal(checked.items[0].sourceId, "map");
   assert.equal(checked.items[1].sourceId, "npc");
-  await button("Blank all", playlist).tap();
+  await button("Blank all screens", playlist).tap();
   await page.waitForFunction(() =>
     window.actions.some((c) => c.action === "blank" && c.target === 0),
   );
@@ -787,7 +793,7 @@ try {
   await button("Add item").click();
   await button("Text", playlist).click();
   await playlist.getByLabel("New caption").fill("Still private");
-  const emergency = button("Blank all", playlist);
+  const emergency = button("Blank all screens", playlist);
   await emergency.focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() =>

@@ -295,7 +295,7 @@ To share styles between campaigns, use **Packs** on the host computer. Select **
 
 #### Play prepared cues
 
-In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it. While the countdown runs, press anywhere on the same button to stop it. Press again to play it from the start. If you started the cue separately on different TVs, choose which screens to stop. The map, other audio, pointer and timer stay in place. **Blank all** clears the displays. If you see an update message, update the apps and reload the screen page before pairing again.
+In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it. While the countdown runs, press anywhere on the same button to stop it. Press again to play it from the start. If you started the cue separately on different TVs, choose which screens to stop. The map, other audio, pointer and timer stay in place. **Blank all screens** clears the displays. If you see an update message, update the apps and reload the screen page before pairing again.
 
 In a Together group, **Play all** starts the saved cues together on the selected screens. **Stop** ends only the effects still playing from that group. If you restarted Rain separately, it keeps playing. **Keep weather on with Play all** holds eligible weather while timed cues finish. Two members can link to the same sound. Each plays its own copy, and either one can stop without affecting the other. A folded group shows which screens have cues running separately.
 
@@ -315,53 +315,73 @@ Only selected TVs routed to play the sound can play it. A speaker has room for u
 
 For automatic visuals, choose **On Show** or **Public turn change** under **Trigger**. Each trigger accepts one visual. Turn changes need a single visible turn order. The visual starts after the TV confirms the new picture. Hidden turns, reconnection and label edits do not trigger it. A manual cue takes priority over an automatic trigger for that row only. A title you start yourself can stay visible while a turn change starts Rain. Use a manual trigger to pair a visual with sound.
 
-Cards and map highlights always use a manual trigger. To reveal a hidden layer for the current Show, use **Now playing → Scene controls → Reveal**. Check the layer name and destination, then choose **Apply**. Edit the layer in **Scenes** if you want it visible next time.
+Cards and map highlights always use a manual trigger. To reveal a hidden layer for the current Show, use **Now playing → Scene → Reveal**. Check the layer name and destination, then choose **Apply**. Edit the layer in **Scenes** if you want it visible next time.
 
 Update the host, GM and installed display apps together. Reload browser GM and TV pages. Older playback clients cannot pair or control a show. Upgrade older campaigns on the desktop before showing scenes. A saved effect with several drawing parts stays together as a single cue.
 
 ### Control live sound and video
 
-Choose **Now playing** in Scenes, the world bible or the screen controls. The top bar says which screens are playing and has **Blank all** and **Stop all**. Below the scene’s name is the live view of what the players see, then a volume and transport for each audio group, **Pause scene** and **Live volume**. Each group also says what is playing: the current playlist track, the ambience sounds that are on, or **All muted**. These apply to every screen playing that scene. If your screens are playing different scenes, choose one first. If another GM splits or replaces the group, choose again; Now playing never moves your controls to another scene. The GM can work on a different scene in the editor while this one plays.
+Choose **Now playing** in Scenes, the world bible or the screen controls. Check **Controlling** for the Show and screens you’re operating. If several Shows are running, choose one, even if two have the same scene name. Choose again if another GM splits or replaces the group. You can edit a different scene privately while this one plays.
 
-Use **Viewing Screen** to inspect one TV at a time, including a handout, message or blank screen. Changing the viewed TV leaves scene controls, clocks, mixer and cue destinations alone. If a TV is paired again, select it again. The monitor follows the host’s approved output. The status beside each TV tells you whether that TV has actually confirmed the picture.
+Use **Watching Screen** to inspect one TV, including a handout, message or blank screen. This leaves scene controls, clocks, mixer and cue destinations alone. If a TV is paired again, select it again. Under **Screens**, check picture and audio separately. A TV can be playing sound while it waits for the latest picture. Choose **⋯** beside a TV for **Blank** and speaker delay.
 
-Choose **Expand view** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues and **Blank all** stay available. **Restore view** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the live view and closes the dialog, one step at a time.
+Choose **Scene** for live changes and countdowns, **Visuals** for effects or **Sounds** for manual sound cues. The numbers show how many cues are available. With a tab focused, use **←** or **→** to switch tabs and **Home** or **End** to jump to the first or last available tab. You can still see active clocks and public turns. Changing tabs keeps private rolls and cue destinations.
+
+Choose **Expand view** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues, **Blank all screens** and **Stop all audio** stay available. **Restore view** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the live view and closes the dialog, one step at a time.
 
 The live monitor and the Scenes editor’s private previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. Losing the live connection clears the picture. Your private draft stays in the editor.
 
-Drag any unlocked map in the live view to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
+#### Move a live map
+
+Drag any unlocked map in the live view to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out.
+
+To reach a pin, area or route by keyboard, tab to **Locations** (the map pin) and press **Enter**. Use **↑** or **↓** to find the location and **Enter** to run its listed action. **Focus** reframes the map for players. **Open map** visits a linked map. Use the back arrow to return. For a linked page, open it in **Scenes** first. Fog stays in place and only shared details appear.
 
 Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. By default a map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Panning or zooming keeps a running timer on the screens you selected for it, with the same finish time. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it.
 
-Use **Scene controls → Picture destination** to change just one TV of a shared Show. Check the split warning before continuing. The first picture change separates that TV. Clocks keep their time. Select the Show you want to control after the split. To reunite the group, preview a scene in **Scenes** and show it on all screens.
+Use **Scene → Picture destination** to change just one TV of a shared Show. Check the split warning before continuing. The first picture change separates that TV. Clocks keep their time. Select the Show you want to control after the split. To reunite the group, preview a scene in **Scenes** and show it on all screens.
+
+#### Inspect or switch a queued scene
 
 **Now playing** makes temporary changes to the selected Show. Closing the controls keeps the Show running. Switching scenes or blanking a screen drops its temporary changes without a save prompt. Switching also ends the outgoing clocks and discards unpublished rolls. To make a lasting change, use the pencil beside the scene title to open the saved scene privately in **Scenes**.
 
-**Now playing** follows the scene on the screens. Use **Scene playlist** to choose a named playlist or the library’s **Play order**. The highlighted row shows the current occurrence. **Up next** names the next saved cue. On small windows, expand **Queue** to see the full list. The pencil beside each available cue opens it privately in the editor, including the GM notes for that visit.
+Use **Scene playlist** to choose a named playlist or the library’s **Play order**. **Live** marks the current occurrence, **Requested** marks a pending choice and **Up next** names the following cue. On small windows, expand **Queue** for the full list.
 
-**Show next**, **Show previous** and **Show** on a row switch the screens playing the current scene in one click. The host checks the saved scene and destinations in the background. For a private preview, open the cue in **Scenes** using the pencil. Your private edits and the editor’s selected screens stay where you left them. For example, you can switch both TVs to the cellar while editing the inn with **Screen 1** selected. The editor’s **Blank 1** still clears only Screen 1.
+- With a Show selected, choose a cue’s name to inspect its saved picture privately. **Back to show** returns you to the controls. Playback, temporary changes and your editor draft stay in place. The pencil opens the cue and its GM notes privately in **Scenes**.
+- **Show next**, **Show previous** and **Show** on another row switch the selected Show in one click. The host checks the saved scene and destinations in the background. The editor’s selected screens stay where you left them.
+- **Restart from saved** on the **Live** row starts a fresh Show on the named screens. This resets temporary changes, clocks and playback.
 
 When two TVs share a presentation and only one plays the soundtrack, **Show next** switches both pictures and keeps the other TV silent. A TV showing the same scene independently stays on its own cue. Saved layers from private pages can appear on TV. If a handout would display the entire page, the current scene stays on screen. Choose **Open in Scenes** to check the full text before showing it.
 
 If a playlist or linked beat changes while the host checks the cue, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and choose **Show** again.
 
-If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
+If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When no Show is selected, **Open privately** opens a cue in the editor.
 
-On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank** and speaker delay. While the next scene is buffering, the × beside **Blank** cancels the switch.
+While a scene loads, check **Loading** for its name and each TV’s progress. The current Show stays on screen until the group is ready. **Cancel switch on Screens 1 and 2**, for example, cancels the entire pending switch and leaves both TVs on the current Show. You can also choose a replacement cue.
+
+#### Adjust the mix
+
+Below the picture, check **Controlling** before adjusting **Live volume** or choosing **Pause scene**. Each audio group shows its current playlist track, active ambience sounds or **All muted**. Under **Screens**, mute or adjust the speaker on one TV independently.
 
 Choose **All channels** below the screens to open the full mixer. It replaces the scene view until you choose **Back to scene**. Cues and screens stay in place. Use **Adjust** to change one screen’s mix on its own, then **Restart**, **Stop audio** or **Resume audio**, **Lower music**, **Take over** and **Seek** where they apply. Each group lists its channels with **Mute**, **Solo** and level. A dashed amber outline means the screens disagree on that setting. Choose **⋯** on a channel for pan and fades. Choose a playlist track from the list beside the playlist’s name.
 
-With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays. To keep live levels, choose **Save mix as defaults** in the Audio tab, select the groups or channels, then save the scene.
+With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays.
 
-In **All channels**, choose one screen first if the screens have different track lists. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene.
+In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene.
 
-You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Under **All channels**, choose one screen in **Adjust** to change a track, or play a cue, routed only there. Use the named group’s level to adjust its tracks together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. To change a track or play a cue routed to just one TV, select the TV under **All channels → Adjust** and check **Controlling**. If another GM is controlling playback, choose **Take over** before changing their mix.
+
+Tab to a slider and use the arrow keys to adjust it. You can keep pressing while the host catches up. The slider keeps focus and shows your latest setting. If the mix changes elsewhere, check the reported level before trying again.
 
 Use the named buttons to trigger manual cues. With **Now playing** open, in either view, press **Alt+1** through **Alt+9** for the first nine in **Sounds**. They play on the scene’s routed speakers. **Lower music** lowers the music for speech. Use **Solo** to hear a single channel.
 
-Closing **Now playing** keeps the picture, saved countdowns and playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
-
 To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Scene volume** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
+
+#### Stop audio or blank screens
+
+Closing **Now playing** keeps the picture, saved countdowns and playback running. **Stop all audio** (**Ctrl+Shift+M**) silences all displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. When you see **Audio stopped** or **Some audio off**, choose **Resume audio** below the picture to restore sound on the assigned speakers. For an audio-only mix, choose **Play scene**.
+
+**Blank** clears one TV and its sound. **Blank all screens** clears every display. If a blank or audio stop fails, the alert names the affected screens. **Check screens** reads their latest status without repeating the command. Check the previous TV directly if it disconnected or was replaced. Dismissing the warning only hides it.
 
 ### Explore a map in a scene
 
@@ -420,7 +440,7 @@ While preparing a caption, finish a fraction such as `1/2` or remove a link befo
 The editor opens privately. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
 
 1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
-2. Open **Now playing**. Choose the scene on Screen 1 and check its name and audience. Use **Scene controls** to reveal a hidden layer or change a caption. Check the destination and choose **Apply**. Screen 2 keeps its letter.
+2. Open **Now playing**. Choose the scene on Screen 1 and check its name and audience. Use the **Scene** tab to reveal a hidden layer or change a caption. Check the destination and choose **Apply**. Screen 2 keeps its letter.
 3. To change the layout, close **Now playing**, select **Screen 1** in Scenes and choose **Open TV copy**. Edit the recovered picture privately. For example, use **Swap item** to replace the innkeeper with the captain in the same frame. Preview and choose **Update on Screen 1** when ready. This starts a new Show.
 4. To show the cellar on both displays, open it in **Library**, select **All screens**, check the destinations in preview and show it. Once both TVs confirm the scene, choose it in **Now playing** to control the group. Watching a different TV leaves the group selected.
 
@@ -428,7 +448,7 @@ If you have unsaved changes when you choose **Open TV copy**, **Discard** opens 
 
 ### Track progress, dates and dice
 
-Choose **Scene → Add item**, then select a layer in the inspector. Prepare a starting state here. Once the scene is on screen, open **Now playing → Cues and screens → Scene controls** to operate it from any workspace. Frame locks keep content editable. Fully locked layers must first be changed privately in Scenes.
+Choose **Scene → Add item**, then select a layer in the inspector. Prepare a starting state here. Once the scene is on screen, open **Now playing → Scene** to operate it from any workspace. Frame locks keep content editable. Fully locked layers must first be changed privately in Scenes.
 
 - **Progress tracker** shows a public label and a count. Set the target from 1 to 9,999 and press Enter. Use **+**, **−** or **Reset progress** during play. Lowering the target also caps the count.
 - **World date** shows today from the campaign calendar. Choose a dated event to show its name and the number of days remaining or elapsed. The event’s name appears even when its page is private. Use **Calendar display** to change which date this layer shows. **Advance day** moves all date layers on this Show forward one day. Use Calendar settings to change the campaign’s date. Changing just the event date updates its countdown. If you rename the event, preview and show the scene again before the new title can appear.
@@ -441,7 +461,9 @@ Tracker buttons respond immediately. You can keep pressing them, trigger cues or
 
 Choose **Scene → Add item → Countdown**. Pick a preset or enter 1 to 3,600 seconds. Move the frame, resize it and choose its border, background and alignment. The digits sit above the scene artwork. Saving stores the duration and appearance. Opening, previewing or showing the scene leaves the countdown stopped.
 
-Open **Now playing**, choose the presentation and check the screen names beside **Countdown**. Match the number to the layer in the editor. Hidden timers keep their numbers, and changing the layer order leaves the numbers unchanged. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+Open **Now playing → Scene**, choose the presentation and check the screen names beside **Countdown**. Match the number to the layer in the editor. Hidden timers keep their numbers, and changing the layer order leaves the numbers unchanged. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+
+While a clock says **pending**, you can operate other clocks. Changes wait for picture updates and run in order. Wait for confirmation before pressing the same clock again. If a change expires or the Show changes, check the clocks named in the warning before trying again.
 
 The countdown continues while you move the map, use the temporary timer or close Now playing. A screen that reconnects before its permission expires catches up to the host clock. Changing the duration or hiding the layer resets the clock. **Blank** and a replacement Show clear the old clocks.
 

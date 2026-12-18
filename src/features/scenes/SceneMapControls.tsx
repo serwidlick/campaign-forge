@@ -1,5 +1,14 @@
-import { ArrowLeft, ArrowRight, Minus, Plus, RotateCcw, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  MapPin,
+  Minus,
+  Plus,
+  RotateCcw,
+  X,
+} from "lucide-react";
 
+import { MenuItem, SceneMenu } from "./SceneMenu";
 import { zoomMap, type SceneItem } from "./model";
 import { choice, icon } from "./scene-style";
 import type { MapNavigation } from "./use-scene-map";
@@ -33,14 +42,42 @@ export function SceneMapControls({
             ? "Battle map view"
             : "Map view"
       }
-      className="flex w-full min-w-0 items-center gap-1"
+      className={
+        "flex w-full min-w-0 items-center gap-1" + (live ? " flex-wrap" : "")
+      }
     >
+      {live && item.kind === "map" && navigation.marks.length > 0 && (
+        <SceneMenu
+          label="Map locations"
+          align="start"
+          className={choice + " text-ink-100"}
+          trigger={
+            <>
+              <MapPin size={14} />
+              <span className="hidden @min-[30rem]:inline">Locations</span>
+            </>
+          }
+        >
+          {navigation.marks.map((mark) => (
+            <MenuItem
+              key={mark.key}
+              data-map-link={mark.action === "Open map" ? "open" : undefined}
+              className="justify-between"
+              onClick={() => navigation.open(mark)}
+            >
+              <span className="truncate">{mark.label}</span>
+              <span className="shrink-0 text-ink-300">{mark.action}</span>
+            </MenuItem>
+          ))}
+        </SceneMenu>
+      )}
       {parent && (
         <button
           type="button"
           className={choice + " max-w-[35%]"}
           aria-label={"Back to " + parent}
           title={"Back to " + parent}
+          data-map-link="back"
           onClick={navigation.back}
         >
           <ArrowLeft className="shrink-0" size={14} />
@@ -113,7 +150,7 @@ export function SceneMapControls({
         onClick={() => update({ ...item, view: null, fit: "contain" })}
       >
         <RotateCcw size={14} />{" "}
-        <span className="hidden @min-[30rem]:inline">Reset view</span>
+        <span className="hidden @min-[38rem]:inline">Reset view</span>
       </button>
     </div>
   );

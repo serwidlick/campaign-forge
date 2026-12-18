@@ -1132,6 +1132,40 @@ async fn pending_group_switch_blocks_old_mix_actions_but_keeps_calibration_and_e
 }
 
 #[tokio::test]
+async fn cancelling_a_switch_from_one_tv_keeps_the_group_live_without_playback_errors() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let (id, cut, _) = clips::test_playback_clip(&state);
+    let scene = save_mix(&state, &id, &cut);
+    let first = connect(&table, 1).await;
+    let _second = connect(&table, 2).await;
+    let active = begin(&table, &first, &scene, 1).await;
+    let pending = command(host, review(&table, &scene, 0, 0).await)
+        .await
+        .unwrap();
+    let switch = &pending["screens"][0]["pendingPlayback"]["id"];
+    assert!(switch.is_string());
+    assert_eq!(pending["screens"][1]["pendingPlayback"]["id"], *switch);
+    let cancel = json!({"action":"playback","target":2,"playback":{"op":"cancel","id":switch}});
+    let cancelled = command(host, cancel.clone()).await.unwrap();
+    let screens = cancelled["screens"].as_array().unwrap();
+    assert_eq!(screens.len(), 2);
+    assert_eq!(screens[0]["playback"]["id"], active["id"]);
+    for screen in screens {
+        assert!(screen["pendingPlayback"].is_null());
+        assert!(screen["playbackError"].is_null());
+    }
+    // A delayed second click cannot cancel any replacement.
+    let next = command(host, review(&table, &scene, 0, 0).await)
+        .await
+        .unwrap();
+    assert_ne!(next["screens"][0]["pendingPlayback"]["id"], *switch);
+    assert!(command(host, cancel).await.is_err());
+    table.close().await;
+}
+
+#[tokio::test]
 async fn only_a_reapproved_whole_audience_can_replace_a_buffering_show() {
     let table = plain_table().await;
     let host = &table.served;

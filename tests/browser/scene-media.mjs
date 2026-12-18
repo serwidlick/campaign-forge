@@ -2703,7 +2703,19 @@ export async function checkNowPlaying({ page, open, button }) {
   assert.deepEqual(await command(), beforeShortcut);
   assert.ok(await button("Blank Screen 1", panel).isEnabled());
   assert.ok(await button("Mute Screen 1", panel).isEnabled());
-  await button("Cancel switch on Screen 1", panel).click();
+  const order = panel.getByRole("navigation", { name: "Play order" });
+  assert.equal(
+    await order.getByText("Live", { exact: true }).count(),
+    0,
+    "The inn is not in this playlist",
+  );
+  await order
+    .locator("li")
+    .filter({ hasText: "Last ferry" })
+    .getByText("Requested", { exact: true })
+    .waitFor();
+  await button("Cancel switch on Screens 1 and 2", panel).click();
+  await panel.getByText("Switch cancelled · Screens 1 and 2").waitFor();
   assert.equal((await command()).playback.op, "cancel");
   await live.press("ArrowLeft");
   const running = await command();
@@ -3391,7 +3403,7 @@ export async function checkPlayOrder({ page, open, button }) {
   assert.ok(
     await rail.getByRole("button", { name: /^3\. Map and guide/ }).isDisabled(),
   );
-  assert.ok(await button("Blank all", panel).isEnabled());
+  assert.ok(await button("Blank all screens", panel).isEnabled());
   if (shots) await page.screenshot({ path: shots + "/showing.png" });
   await page.evaluate(() => {
     window.holdPreview = false;
@@ -3615,6 +3627,7 @@ export async function checkLiveMap({ page, open, button }) {
     .locator("..")
     .getByText(/First frame only/)
     .waitFor();
+  await panel.getByRole("tab", { name: "Scene", exact: true }).click();
   await panel
     .getByRole("region", { name: "Scene controls" })
     .getByText(/First frame only/)

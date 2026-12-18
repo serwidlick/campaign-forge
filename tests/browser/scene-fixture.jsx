@@ -1284,6 +1284,40 @@ function visualState(screen, cmd) {
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (window.rejectEmergency && ["blank", "stopAudio"].includes(cmd.action))
+      throw Error("Host rejected the emergency command.");
+    if (cmd.action === "countdown" && window.onCountdown) {
+      await window.onCountdown(cmd.countdown);
+    } else if (cmd.action === "countdown") {
+      const { id, op, targets } = cmd.countdown;
+      const now = Math.floor(performance.now());
+      seats = seats.map((s) => {
+        const tv = targets.find((t) => t.target === s.target);
+        if (!tv) return s;
+        if (
+          s.presentationId !== cmd.presentationId ||
+          tv.revision !== s.revision ||
+          tv.seq !== s.countdownSeq ||
+          !s.countdowns?.some((c) => c.id === id)
+        )
+          throw Error("Stale countdown");
+        const countdowns = s.countdowns.map((c) => {
+          if (c.id !== id) return c;
+          const remainingMs =
+            op === "pause"
+              ? Math.max(0, c.untilMs - now)
+              : op === "reset" || c.untilMs != null || !c.remainingMs
+                ? c.durationMs
+                : c.remainingMs;
+          return {
+            ...c,
+            remainingMs,
+            untilMs: op === "start" ? now + remainingMs : null,
+          };
+        });
+        return { ...s, countdownSeq: tv.seq + 1, countdowns };
+      });
+    }
     if (cmd.action === "retryPaint") {
       const tv = seats.find((s) => s.target === cmd.target);
       if (
@@ -1373,6 +1407,10 @@ const controller = (window.controller = createScreenController(
     if (params.has("mix") && cmd.action === "playback") {
       const control = cmd.playback;
       seats = seats.map((s) => {
+        if (control.op === "cancel")
+          return s.pendingPlayback?.id === control.id
+            ? { ...s, pendingPlayback: undefined }
+            : s;
         if (cmd.target && s.target !== cmd.target) return s;
         if (
           !["calibrate", "cancel"].includes(control.op) &&

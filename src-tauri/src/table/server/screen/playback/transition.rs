@@ -177,7 +177,7 @@ impl Displays {
         Ok(())
     }
 
-    pub(super) fn cancel_group(&mut self, id: &str, reason: &str) {
+    pub(super) fn cancel_group(&mut self, id: &str, failure: Option<&str>) {
         for s in &mut self.slots {
             if s.playback
                 .pending
@@ -185,7 +185,9 @@ impl Displays {
                 .is_some_and(|p| p.program.id == id)
             {
                 s.playback.cancel_pending();
-                s.playback.error = Some(reason.into());
+                if let Some(reason) = failure {
+                    s.playback.error = Some(reason.into());
+                }
                 s.changed.send_replace(());
             }
         }
@@ -254,7 +256,7 @@ impl Displays {
                 && let Some(reason) = self.pending_problem(p, now)
             {
                 let id = p.program.id.clone();
-                self.cancel_group(&id, &reason);
+                self.cancel_group(&id, Some(&reason));
             }
             let playback = &mut self.slots[i].playback;
             if playback
@@ -465,7 +467,7 @@ impl ScreenHub {
                 if !pending_ok {
                     displays.cancel_group(
                         &p.program.id,
-                        "A prepared clip, scene or permission changed. Preview again.",
+                        Some("A prepared clip, scene or permission changed. Preview again."),
                     );
                 } else if ready && state.version() == version {
                     displays.commit(p, now);

@@ -73,18 +73,27 @@ export function usePlayOrder({
   // The navigation cursor follows an accepted request immediately.
   // Media controls continue to address only the committed presentation.
   const pending = status && targets && pendingSwitch(status, targets);
-  const position = shownPosition(
+  const livePosition = shownPosition(
     data.queue,
     shown,
     status,
     targets,
-    pending?.sceneId ?? playingSceneId,
-    pending?.sceneId ? pending.id : undefined,
+    playingSceneId,
   );
+  const position = pending?.sceneId
+    ? shownPosition(
+        data.queue,
+        shown,
+        status,
+        targets,
+        pending.sceneId,
+        pending.id,
+      )
+    : livePosition;
 
   // A playlist can omit the playing scene or contain only a broken link
   // to it. The saved document is still available through the library.
-  const occurrence = data.queue[position];
+  const occurrence = data.queue[livePosition];
   const playingScene =
     occurrence?.scene ??
     (playingSceneId
@@ -109,6 +118,7 @@ export function usePlayOrder({
     queue: library || loading || local?.error ? data.queue : undefined,
     loading,
     position,
+    livePosition,
     requested: !!pending?.sceneId,
     error: local?.error,
     playingScene,

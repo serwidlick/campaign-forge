@@ -6,7 +6,8 @@ export function createPlaybackControls({
   state,
   send,
   poll,
-}: Pick<ScreenSession, "state" | "send" | "poll">) {
+  startEmergency,
+}: Pick<ScreenSession, "state" | "send" | "poll" | "startEmergency">) {
   // The transport is independent of the picture editor's busy/undo state.
   // Pairing, playback ID and sequence are checked again by the host.
   async function playback(
@@ -68,15 +69,18 @@ export function createPlaybackControls({
   }
 
   async function stopAudio(seen: ScreenStatus) {
+    if (state.getState().status?.epoch !== seen.epoch) return;
     if (typeof window !== "undefined")
       window.dispatchEvent(new Event("scene-audition"));
     const timer = watchdog();
+    const finish = startEmergency(seen, "stopAudio");
     try {
       await timer.wait(
         send({ action: "stopAudio", epoch: seen.epoch, target: 0 }),
       );
+      finish();
     } catch (err) {
-      state.setState({ error: "Stop unconfirmed. " + errorMessage(err) });
+      finish("Stop all audio unconfirmed. " + errorMessage(err));
     } finally {
       timer.stop();
       await poll();

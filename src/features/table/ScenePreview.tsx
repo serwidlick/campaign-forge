@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { SceneMapControls } from "@/features/scenes/SceneMapControls";
 import { SceneScreens } from "@/features/scenes/screen-context";
@@ -192,6 +192,26 @@ export function ScenePreview({
         offline || disconnected,
         stale,
       ) ?? (failed ? "Map controls unavailable" : undefined));
+  const mapTools = useRef<HTMLDivElement>(null);
+  const mapLink = useRef<{ source?: string | null; back: boolean }>(undefined);
+  // The host checks a linked map before replacing the toolbar. Restore focus
+  // only when that replacement removed it, never after the GM moved elsewhere.
+  useLayoutEffect(() => {
+    const link = mapLink.current;
+    const tools = mapTools.current;
+    if (!link || !tools || !item || disabled || item.sourceId === link.source)
+      return;
+    const button = tools.querySelector<HTMLButtonElement>(
+      link.back ? '[aria-haspopup="menu"]' : '[data-map-link="back"]',
+    );
+    if (!button) return;
+    mapLink.current = undefined;
+    if (
+      document.activeElement === document.body ||
+      tools.contains(document.activeElement)
+    )
+      button.focus({ preventScroll: true });
+  }, [item, disabled, map.navigation.marks, map.navigation.parent]);
   const destinations = selected && screenNames(selected);
   return (
     // A narrow monitor needs 9rem for the picture, 2rem for map controls,
@@ -263,20 +283,37 @@ export function ScenePreview({
           </div>
         )}
       </div>
-      <div className="@container flex min-h-8 min-w-0 shrink-0 items-center gap-2 text-[11px] text-ink-400">
+      <div
+        ref={mapTools}
+        onClickCapture={(event) => {
+          const action = (event.target as Element).closest<HTMLElement>(
+            "[data-map-link]",
+          )?.dataset.mapLink;
+          mapLink.current = action
+            ? { source: item?.sourceId, back: action === "back" }
+            : undefined;
+        }}
+        className="@container flex min-h-8 min-w-0 shrink-0 items-center gap-2 text-[11px] text-ink-400"
+      >
         {hasMap ? (
           mapHint ? (
             <span role="status">{mapHint}</span>
           ) : item && !disabled ? (
             <>
               <span
-                className="max-w-[38%] shrink-0 truncate"
+                className="max-w-[38%] shrink-0 truncate @max-[26rem]:sr-only"
                 title={"Map on " + destinations}
               >
                 Map ·{" "}
                 {selected && selected.length > 2
                   ? selected.length + " screens"
                   : destinations}
+              </span>
+              <span className="shrink-0 @min-[26rem]:hidden" aria-hidden>
+                {selected &&
+                  (selected.length > 2
+                    ? selected.length + " TVs"
+                    : "TV " + selected.join(", "))}
               </span>
               <SceneMapControls
                 item={item}

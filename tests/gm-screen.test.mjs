@@ -659,6 +659,76 @@ function multi(
   return { ...connected, target, screens, expiredTargets: [] };
 }
 
+test("failed emergency commands survive polls and only the latest attempt per TV wins", async () => {
+  let status = { ...multi(1), groupRevision: 8 };
+  let reject = true;
+  const late = Promise.withResolvers();
+  let delay = true;
+  const controller = createScreenController(async ({ action, target }) => {
+    if (action === "status") return status;
+    if (action === "blank" && delay) {
+      delay = false;
+      return late.promise;
+    }
+    if (reject) throw Error("Transport failed");
+    return { ...status, target };
+  });
+  await controller.poll();
+  const failures = () =>
+    controller.state
+      .getState()
+      .emergencyFailures.map((f) => [f.action, f.screens.map((s) => s.target)]);
+  const first = controller.blank(status, 0);
+  await controller.stopAudio(status);
+  await controller.blank(status, 1);
+  await controller.poll();
+  assert.deepEqual(failures(), [
+    ["blank", [1]],
+    ["stopAudio", [1, 2]],
+  ]);
+  reject = false;
+  await controller.blank(status, 1);
+  late.reject(Error("Delayed blank failed"));
+  await first;
+  assert.deepEqual(failures(), [
+    ["blank", [2]],
+    ["stopAudio", [1, 2]],
+  ]);
+  await controller.stopAudio(status);
+  assert.deepEqual(failures(), [["blank", [2]]]);
+  status = { ...status, epoch: "another host" };
+  await controller.poll();
+  assert.deepEqual(failures(), []);
+});
+
+test("an old audio failure does not undo a confirmed stop or leak to a new host", async () => {
+  for (const reconnect of [false, true]) {
+    let status = multi(1);
+    const late = Promise.withResolvers();
+    let first = true;
+    const controller = createScreenController(async ({ action }) => {
+      if (action === "stopAudio" && first) {
+        first = false;
+        return late.promise;
+      }
+      return status;
+    });
+    await controller.poll();
+    const waiting = controller.stopAudio(status);
+    assert.equal(first, false);
+    if (reconnect) {
+      status = { ...status, epoch: "replacement" };
+      await controller.poll();
+    } else {
+      await controller.stopAudio(status);
+    }
+    late.reject(Error("Older audio failure"));
+    await waiting;
+    assert.deepEqual(controller.state.getState().emergencyFailures, []);
+    assert.equal(controller.state.getState().error, null);
+  }
+});
+
 test("a late group playback reply refreshes the selected screen without replacing its preview", async () => {
   const first = multi(1);
   const second = multi(2);

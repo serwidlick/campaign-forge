@@ -324,10 +324,9 @@ export async function checkSceneVisuals({ open, page, button }) {
   assert.equal((await triggers()).length, 0);
   await open(390, "visuals");
   await button("Now playing").tap();
-  await button(/Visuals · 1/, panel).tap();
   await button("Watch the cliff", panel).tap();
   await button("Stop Watch the cliff on Screen 1 and 2", panel).tap();
-  await button("Blank all", panel).waitFor();
+  await button("Blank all screens", panel).waitFor();
   assert.ok(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
   console.log(
     "Visual cues · private trials, separate and joint stills, mobile and desktop",
@@ -430,7 +429,7 @@ async function checkIndependentCues({ open, page, button, panel, triggers }) {
       lanterns,
       embers,
       button("Lightning", controls),
-      panel.getByRole("heading", { name: /Sounds/ }),
+      panel.getByRole("tab", { name: /Sounds/ }),
       button("More for Screen 1", panel),
     ]);
   for (const width of [1320, 390]) {
@@ -463,7 +462,6 @@ async function checkIndependentCues({ open, page, button, panel, triggers }) {
       await window.controller.poll();
     });
     await button("Now playing").click();
-    if (width === 390) await button(/Visuals · 5/, controls).tap();
     const idle = await layout();
     await button("Watch the cliff", controls).click();
     await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
@@ -585,7 +583,6 @@ async function checkLiveCueGroups({ open, page, button, panel, triggers }) {
     await open(width, "visuals&layered&weather&cueGroups&liveCueGroups");
     await tab.click();
     await button("Now playing").click();
-    if (width === 390) await button(/Visuals · 8/, panel).tap();
     await play.waitFor();
     assert.equal(await button("Play Signals together", controls).count(), 0);
     const idle = await layout();
@@ -805,7 +802,6 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   assert.ok(!(await triggers()).at(-1).visualOnly);
   await open(390, "visuals&weather");
   await button("Now playing").tap();
-  await button(/Visuals · 2/, panel).tap();
   await button("Keep Rainfall on", panel).tap();
   await button("Watch the cliff", panel).tap();
   await button(/Visuals · 2/, panel).tap();
@@ -832,7 +828,6 @@ async function checkWeather({ open, page, button, panel, triggers }) {
   for (const width of [1320, 390]) {
     await open(width, "visuals&weather&layered");
     await button("Now playing").click();
-    if (width === 390) await button(/Visuals · 4/, panel).tap();
     const controls = panel.getByRole("region", { name: "Visual cues" });
     const layout = () =>
       cueLayout(panel, [

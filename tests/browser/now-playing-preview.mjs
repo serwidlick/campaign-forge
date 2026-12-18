@@ -88,7 +88,7 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   );
   if (shots) await page.screenshot({ path: shots + "/video-expanded.png" });
   assert.ok((await movieBox(movies.first())).width > small.width + 100);
-  await button("Blank all", panel).waitFor();
+  await button("Blank all screens", panel).waitFor();
   await page.evaluate(() => window.refreshPicture());
   await waitForOverlay(original);
   await page.keyboard.press("Escape");
@@ -262,7 +262,7 @@ async function checkDelayedLayout(page, panel, button) {
   const layout = () =>
     Promise.all([
       panel.boundingBox(),
-      button("Blank all", panel).boundingBox(),
+      button("Blank all screens", panel).boundingBox(),
       button("Expand view", panel).boundingBox(),
       panel.getByRole("group", { name: "Scene volumes" }).boundingBox(),
     ]);
@@ -310,7 +310,7 @@ async function checkDelayedLayout(page, panel, button) {
     assert.ok(await button("Stop all audio", panel).isDisabled());
     assert.deepEqual(await panel.boundingBox(), initial[0]);
     assert.deepEqual(
-      await button("Blank all", panel).boundingBox(),
+      await button("Blank all screens", panel).boundingBox(),
       initial[1],
     );
   }

@@ -287,7 +287,7 @@ async function checkMapAndToolDestinations({ page, open, button }) {
   await panel.getByLabel("Draw on screen").waitFor();
   await panel
     .getByLabel("Viewing screen")
-    .selectOption({ label: "Viewing Screen 2" });
+    .selectOption({ label: "Watching Screen 2" });
   await button("Ping", bar).click();
   await panel.getByLabel("Ping screen").click();
   await page.waitForFunction(() =>

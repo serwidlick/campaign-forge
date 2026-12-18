@@ -426,9 +426,7 @@ function VisualPanel({
 }) {
   const [target, setTarget] = useState(0);
   const [withSound, setWithSound] = useState(true);
-  const [expanded, setExpanded] = useState(
-    () => !window.matchMedia("(max-width: 767px)").matches,
-  );
+  const [expanded, setExpanded] = useState(true);
   const selected = target
     ? picture.filter((s) => s.target === target)
     : picture;
