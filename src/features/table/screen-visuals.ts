@@ -9,12 +9,16 @@ import { samePaint } from "./screen-status";
 import { watchdog, type ScreenSession } from "./screen-session";
 
 type Send = (input: ScreenRequest) => Promise<ScreenStatus>;
-export type VisualAction =
+export type VisualTrigger =
   | { cueId: string; visualOnly?: boolean; holdWeather?: boolean }
-  | { groupId: string; visualOnly?: boolean; holdWeather?: boolean }
+  | { groupId: string; visualOnly?: boolean; holdWeather?: boolean };
+export type VisualAction =
+  | VisualTrigger
   | { stopGroupId: string }
   | { stopCueId: string }
   | { stopWeather: true };
+
+export const visualWindow = 3000;
 
 /** Keep the host clock outside React state. Even identical poll replies
  * refresh the sample, without making every still scene render again. */
@@ -55,7 +59,7 @@ export function sampleHostClock(request: Send) {
       throw new Error(
         "Waiting for a fresh screen status. Try again in a moment.",
       );
-    return now + 3000;
+    return now + visualWindow;
   }
   return { send, deadline, hostNow };
 }
@@ -73,18 +77,44 @@ export function visualAvailability(screens: ScreenSummary[]): {
       };
     if (s.background || s.display === "background")
       return { warning: `Bring Screen ${s.target} to the foreground.` };
-    const reason = `Waiting for Screen ${s.target} to confirm the picture.`;
     if (s.failed || (s.display !== "showing" && s.display !== "sending"))
-      return { warning: reason };
+      return { warning: `Screen ${s.target} could not confirm the picture.` };
     if (
       s.display === "sending" ||
       s.pendingPlayback ||
       s.motionFrame ||
       s.visualBusy
     )
-      waiting ??= reason;
+      waiting ??= `Screen ${s.target} must confirm the picture first.`;
   }
   return { waiting };
+}
+
+// A normal pan can change the revision while a cue is waiting. Bind the
+// click to the actual cue definitions and speaker routes on its original TVs.
+export function visualBinding(screens: ScreenSummary[], action: VisualTrigger) {
+  return JSON.stringify(
+    screens.map((s) => {
+      const cues = s.visualCues?.filter((c) =>
+        "cueId" in action
+          ? c.id === action.cueId
+          : c.groupId === action.groupId,
+      );
+      return [
+        s.target,
+        s.pairingRevision,
+        s.presentationId,
+        s.sceneId,
+        s.playback?.id,
+        !action.visualOnly &&
+          cues?.some((c) => c.trackId) &&
+          s.playback?.stopped,
+        "groupId" in action &&
+          s.visualCueGroups?.find((g) => g.id === action.groupId),
+        cues,
+      ];
+    }),
+  );
 }
 
 export function visualBlock(screens: ScreenSummary[]) {
@@ -166,6 +196,7 @@ export function createVisualControls(
     screens: ScreenSummary[],
     requestId: string,
     action?: VisualAction,
+    queuedAt?: number,
   ) {
     const { status, uncertain } = state.getState();
     const presentationId = screens[0]?.presentationId;
@@ -244,12 +275,17 @@ export function createVisualControls(
           ...(plays && { plays }),
         };
       });
+      // Waiting locally must not extend the host's acceptance window.
+      const elapsed =
+        queuedAt === undefined ? 0 : Math.ceil(performance.now() - queuedAt);
+      if (elapsed >= visualWindow)
+        throw new Error("The visual request expired. Try again.");
       const command: VisualCommand = {
         epoch,
         requestId,
         presentationId,
         visualTargets,
-        acceptByMs: deadline(epoch),
+        acceptByMs: deadline(epoch) - Math.max(0, elapsed),
         ...(trigger
           ? {
               action: "triggerVisual",

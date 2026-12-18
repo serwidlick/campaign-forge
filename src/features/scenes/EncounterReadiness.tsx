@@ -69,7 +69,7 @@ export function SourceReadiness({
   if (!source.available)
     return (
       <p className="text-xs text-amber-200">
-        Private · Share the encounter with everyone first.
+        This encounter is protected. Choose another encounter.
       </p>
     );
   return (

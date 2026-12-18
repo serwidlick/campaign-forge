@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import { createClient } from "@/features/agent/agent";
 import { loadAgentSettings, formatUsd } from "@/features/agent/agent-settings";
+import { audienceOf } from "@/features/table/players-model";
 import {
   newId,
   readSheet5e,
@@ -28,7 +29,6 @@ import {
   type Evidence,
 } from "./character-draft";
 import {
-  describe,
   reviewCharacter,
   type Comparison,
   type ReviewRow,
@@ -59,6 +59,15 @@ function checkCampaign(campaign: CampaignMeta) {
   const current = useCampaignStore.getState().campaign;
   if (current?.id !== campaign.id || current.path !== campaign.path)
     throw new Error("The campaign changed. Reopen character import.");
+}
+
+function sharingLabel(target: Element) {
+  if (target.shared !== true) return "Private";
+  const audience = audienceOf(target);
+  if (audience === null) return "Invalid audience · Private until repaired";
+  return audience.length
+    ? "Shared with " + audience.join(", ")
+    : "Shared with all players";
 }
 
 export function CharacterImport({
@@ -752,8 +761,8 @@ function Review({
   }
   const openSaved = async () => {
     if (saved) {
-      await useCampaignStore.getState().navigate(saved.id);
-      onClose();
+      if ((await useCampaignStore.getState().navigate(saved.id)) === "main")
+        onClose();
     }
   };
   if (saved)
@@ -804,13 +813,7 @@ function Review({
           {target && (
             <>
               <p className="break-words">
-                Owner · {sheet.owner || "GM only"} ·{" "}
-                {target.shared
-                  ? "Shared with " +
-                    (target.audience === undefined
-                      ? "all players"
-                      : describe(target.audience) || "nobody")
-                  : "Private"}
+                Owner · {sheet.owner || "GM only"} · {sharingLabel(target)}
               </p>
               <p className="text-amber-200">
                 Eligible viewers may receive sheet fields. Only tick changes to

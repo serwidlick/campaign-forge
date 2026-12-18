@@ -15,20 +15,27 @@ let saved = window.initialEncounter ?? {
   links: [],
   body: "",
   version: "original",
-  shared: true,
+  shared: false,
   status: "running",
   turn: 0,
   round: 3,
   combatants: [
     {
       id: "count",
+      element: "private-character",
       name: "Count",
       showOnScreen: true,
       screenName: "Masked rider",
       hp: 17,
       notes: "Private",
     },
-    { id: "guard", name: "Guard", screenName: "", initiative: 12 },
+    {
+      id: "guard",
+      name: "Guard",
+      element: "missing",
+      screenName: "",
+      initiative: 12,
+    },
     { id: "scout", name: "Scout", hidden: true, audience: ["seat-1"] },
   ],
 };
@@ -44,7 +51,17 @@ window.saveEncounter = async () => {
 };
 useCampaignStore.setState({
   campaign: { id: "fixture" },
-  elements: [saved],
+  elements: [
+    saved,
+    {
+      id: "private-character",
+      name: "Count",
+      type: "character",
+      tags: [],
+      links: [],
+      shared: false,
+    },
+  ],
   selected: saved,
   selectedId: saved.id,
 });

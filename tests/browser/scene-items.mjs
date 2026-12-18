@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkSceneItems({ page, open, button, canvas }) {
@@ -25,20 +26,21 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   );
   // Folded, Background still says the turn board is transparent.
   assert.match(await summary(/^Background/).innerText(), /Transparent/);
-  await button("Start encounter", inspector).click();
+  assert.equal(await button("Start encounter", inspector).count(), 0);
+  await page.evaluate(() => window.fixtureTurn("start"));
   await inspector.getByText(/Now .*Mira/).waitFor();
-  assert.ok(await button("Previous turn", inspector).isDisabled());
-  await button("Next turn", inspector).click();
+  assert.equal(await button("Previous turn", inspector).count(), 0);
+  await page.evaluate(() => window.fixtureTurn("next"));
   await inspector.getByText(/Now .*Masked rider/).waitFor();
   assert.equal(await order.getByText("NOW", { exact: true }).count(), 1);
   assert.doesNotMatch(
     await canvas.textContent(),
     /Secret identity|Hidden ambush|GM plans|Round/,
   );
-  await button("Next turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("next"));
   await inspector.getByText("No public turn").waitFor();
   assert.equal(await order.getByText("NOW", { exact: true }).count(), 0);
-  await button("Previous turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("previous"));
   await inspector.getByText(/Now .*Masked rider/).waitFor();
   assert.equal(await page.evaluate(() => window.encounterFile.turn), 1);
   const reads = await page.evaluate(() => window.turnReads);
@@ -62,25 +64,28 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     /Masked rider|Hidden ambush|Secret identity|GM plans/,
   );
 
-  await open(897, "items", 720);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await open(897, "items&privateSources", 720);
+  await openTvCopy(page, button);
   await select("Turn order", "At the harbour");
-  await inspector.getByText(/Stop live to run turns/).waitFor();
+  await inspector.getByText(/Run turns in Now playing/).waitFor();
   assert.equal(await button("Start encounter", inspector).count(), 0);
-  await button("Stop live").click();
-  await button("Start encounter", inspector).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.encounterFile.status),
+    "planned",
+  );
   assert.equal(
     await inspector.evaluate((el) => el.scrollWidth - el.clientWidth),
     0,
   );
 
-  await open(390, "items");
+  await open(390, "items&privateSources");
   await button("Add item").tap();
   await button("Handout", dialog).tap();
   await button(/The crossing/, dialog).waitFor();
-  await dialog.getByLabel("Hide private").check();
-  assert.equal(await button(/The crossing/, dialog).count(), 0);
+  await button(/Covered island/, dialog).waitFor();
+  await dialog.getByLabel("Hide unavailable").check();
+  assert.equal(await button(/Covered island/, dialog).count(), 0);
+  assert.ok(await button("The crossing", dialog).isEnabled());
   await button("The coast", dialog).tap();
   await canvas.getByText("The last ferry leaves at dusk.").waitFor();
   await button("Inspector").tap();
@@ -124,7 +129,9 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   await summary(/^Picture focus/).click();
   await slider.press("ArrowRight");
   assert.equal(await slider.inputValue(), "1.1");
-  await open(897, "items&camera", 820);
+  await open(897, "items&camera&privateSources", 820);
+  await select("Map", "The coast");
+  await button("The coast", canvas).waitFor();
   const layers = inspector.getByRole("group", { name: "Scene layers" });
   await select("Battle map", "At the harbour");
   await select("Turn order", "At the harbour");
@@ -173,7 +180,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   assert.equal(await slider.inputValue(), "1.3");
   assert.equal(await inspector.getByText("Small grid").count(), 0);
 
-  await open(1280, "items&camera");
+  await open(1280, "items&camera&privateSources");
   await select("Portrait", "Guide");
   await select("Portrait", "Guide");
   const portrait = button("Portrait 2 · Guide", canvas);

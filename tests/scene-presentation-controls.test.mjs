@@ -58,47 +58,50 @@ test("destination controls distinguish private, text-only and group presentation
   const all = dock({
     status: { ...status, target: 0, screens: [screen, still] },
   });
-  assert.match(all, /First frame only/);
+  assert.match(all, /Select one TV to open its copy/);
   assert.match(all, /Preview for all screens/);
   assert.doesNotMatch(all, /Edit live|Blank Screen/);
 });
 
-test("live status keeps a focus target, separate sending and motion labels, and emergency controls", () => {
+test("private recovery and preview stay independent of Now playing permissions", () => {
   const liveEdit = { proof: "layout", confirmed: scene };
-  const activeTool = { source: "edit", tool: { kind: "pointer" }, ready: true };
-  assert.match(dock(), /Edit “Tavern” live on Screen 1/);
-  const sending = dock(
-    { liveEdit, activeTool, busy: "updateLive" },
-    { compact: true },
-  );
-  assert.match(sending, /tabindex="-1" role="status"/);
-  assert.match(sending, /Live · Screen 1 · Sending…/);
-  assert.match(sending, /Sending changes…/);
-  assert.match(sending, /Pointer on/);
+  const activeTool = {
+    source: "monitor",
+    tool: { kind: "pointer" },
+    ready: true,
+  };
+  assert.match(dock(), /Open “Tavern” from Screen 1 privately/);
+  const sending = dock({ liveEdit, activeTool, busy: "updateLive" });
+  assert.match(sending, /Open TV copy/);
+  assert.match(sending, /Preview for Screen 1/);
   assert.doesNotMatch(
-    dock({ liveEdit, activeTool: { ...activeTool, source: "monitor" } }),
-    /Pointer on/,
+    sending,
+    /Edit live|Stop live|Pointer on|Blank Screen|Players see your edits/,
   );
-  // Blank stays in the top bar's safety group, never in this dock.
-  assert.doesNotMatch(sending, /Blank Screen 1/);
-  assert.equal(sending.match(/Stop live/g).length, 2);
-  assert.doesNotMatch(sending, /Preview for Screen|Edit live|Confirmed/);
   assert.match(
-    dock({ liveEdit, status: { ...status, motionFrame: true } }),
-    /Full quality on release/,
+    sending,
+    /disabled=""[^>]*title="Open|title="Open[^>]*disabled=""/,
   );
-  assert.match(dock({ liveEdit }), /Confirmed/);
-  const checking = dock(
-    { liveEdit },
-    {
-      scene: { ...scene, items: [{ ...scene.items[0], text: "Changed" }] },
-      checks: { pending: true, issues: [], layouts: [] },
-      compact: true,
-    },
-  );
-  assert.match(checking, /Not sent · Checking layers…/);
-  assert.doesNotMatch(checking, /Confirmed|Players see your edits/);
-  assert.equal(checking.match(/Stop live/g).length, 2);
+  for (const liveEligibility of ["poster", "wholeBody"]) {
+    const held = { ...screen, liveEligibility, sceneId: "" };
+    assert.match(
+      dock({ status: { ...status, screens: [held] } }),
+      /Open TV copy/,
+    );
+    assert.doesNotMatch(
+      dock({
+        status: { ...status, screens: [{ ...held, display: "sending" }] },
+      }),
+      /Open TV copy/,
+    );
+  }
+  const tv1 = { ...screen, presentationId: "a" };
+  const tv2 = { ...screen, target: 2, presentationId: "a" };
+  const group = (t) =>
+    dock({ status: { ...status, target: 0, screens: [tv1, t] } });
+  assert.match(group(tv2), /Open TV copy/);
+  assert.doesNotMatch(group({ ...tv2, presentationId: "b" }), /Open TV copy/);
+  assert.doesNotMatch(group({ ...tv2, variant: "another" }), /Open TV copy/);
 });
 
 test("preview names its destination and offers pages only when they can be shown", () => {

@@ -788,3 +788,41 @@ test("saving group levels checks membership and copies only the selected live co
     "membership changed in another destination",
   );
 });
+
+test("quick Show preserves a repeat's per-track sound and routes a new scene to available speakers", () => {
+  const scene = {
+    ...saved,
+    id: "inn",
+    tracks: [music, { ...music, id: "rain" }],
+  };
+  const speaker = (target, id) => ({
+    target,
+    playback: {
+      id: "live",
+      sceneId: "inn",
+      hasAudio: true,
+      tracks: [{ id, hasAudio: true }],
+    },
+    mediaCapabilities: { audio: true },
+  });
+  const screens = [speaker(1, music.id), speaker(2, "rain")];
+  const route = quickShowRoute(scene, screens, library);
+  assert.deepEqual(route.tracks, { [music.id]: [1], rain: [2] });
+  const next = { ...scene, id: "ferry" };
+  const allSpeakers = { poster: false, audioTarget: 0, tracks: {} };
+  assert.deepEqual(quickShowRoute(next, screens, library), allSpeakers);
+  const videoOnly = {
+    ...speaker(2, "rain"),
+    playback: {
+      id: "live",
+      hasAudio: false,
+      tracks: [{ id: "rain", hasAudio: false }],
+    },
+  };
+  assert.equal(
+    quickShowRoute(scene, [screens[0], videoOnly], library).audioTarget,
+    1,
+  );
+  const afterStill = [{ target: 1, mediaCapabilities: { audio: true } }];
+  assert.deepEqual(quickShowRoute(scene, afterStill, library), allSpeakers);
+});

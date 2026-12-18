@@ -3,8 +3,8 @@
 use super::*;
 use serde::Deserialize;
 
-#[derive(Deserialize)]
-struct Date {
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub(super) struct Date {
     year: i32,
     month: usize,
     day: u32,
@@ -103,7 +103,34 @@ impl Calendar {
 }
 
 impl Sources {
+    pub(super) fn next_day(&self, today: Option<Date>) -> Option<Date> {
+        let calendar = Calendar::deserialize(self.calendar.as_ref()?).ok()?;
+        let mut next = today.unwrap_or(calendar.today);
+        calendar.index(&next)?;
+        if next.day < calendar.months[next.month - 1].days {
+            next.day += 1;
+        } else {
+            next.day = 1;
+            if next.month == calendar.months.len() {
+                next.month = 1;
+                next.year = next.year.checked_add(1)?;
+            } else {
+                next.month += 1;
+            }
+        }
+        calendar.index(&next)?;
+        Some(next)
+    }
+
     pub(super) fn counter(&self, item: &SceneItem) -> Result<String, String> {
+        self.counter_at(item, None)
+    }
+
+    pub(super) fn counter_at(
+        &self,
+        item: &SceneItem,
+        today: Option<Date>,
+    ) -> Result<String, String> {
         match item.kind.as_str() {
             "progress" => {
                 let label = item.text.as_deref().unwrap_or_default().trim();
@@ -125,16 +152,16 @@ impl Sources {
                 Ok(format!("{}d{}\n{total}", dice.values.len(), dice.sides))
             }
             "date" => {
-                let calendar = Calendar::deserialize(self.calendar.as_ref().ok_or(INVALID)?)
+                let mut calendar = Calendar::deserialize(self.calendar.as_ref().ok_or(INVALID)?)
                     .map_err(|_| INVALID)?;
+                if let Some(day) = today {
+                    calendar.today = day;
+                }
                 let event = if let Some(id) = item.source_id.as_deref() {
-                    self.public_version(id)?
-                        .ok_or("Choose an event shared with everyone.")?;
-                    let event = self
-                        .selected
-                        .get(id)
-                        .filter(|e| e.meta.kind == "event")
-                        .ok_or("Select a public timeline event.")?;
+                    let event = self.scene_page(id)?;
+                    if event.meta.kind != "event" {
+                        return Err("Select a timeline event.".into());
+                    }
                     Some((
                         event.meta.name.as_str(),
                         event

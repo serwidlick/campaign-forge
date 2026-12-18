@@ -82,7 +82,7 @@ test("live entry never substitutes a disk revision with a different video border
   disk.revision = "resaved";
   disk.tracks[0].video.border = "none";
   assert.equal(model.samePicture(incoming, disk), true);
-  // prepareLive can only substitute a newer file when the host's strict
+  // prepareCopy can only substitute a newer file when the host's strict
   // track equality will accept it on the following foreground edit.
   const candidate = { ...incoming, revision: disk.revision };
   assert.equal(model.sameLayout(candidate, disk), false);

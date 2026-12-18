@@ -117,7 +117,7 @@ export function useScenes(
   }
 
   async function leave(
-    reason: "navigate" | "enterLive" | "stage" = "navigate",
+    reason: "navigate" | "stage" = "navigate",
   ): Promise<boolean | Draft> {
     if (busy.current || asking.current || !mounted.current) return false;
     if (invalid) {
@@ -127,7 +127,6 @@ export function useScenes(
       );
       return false;
     }
-    if (reason !== "enterLive") controller?.stopLive();
     if (reason === "stage") controller?.closePanel();
     if (!saved && lost === scene) return protect();
     if (liveOnly && controller) {
@@ -180,9 +179,9 @@ export function useScenes(
     );
   }
 
-  async function prepareLive(resetView: (incoming: Scene) => void) {
+  async function prepareCopy(resetView: (incoming: Scene) => void) {
     if (mounted.current !== origin || modalOpen || offline) return;
-    const decision = await leave("enterLive");
+    const decision = await leave();
     if (!decision) return;
     return (incoming: Scene, proof?: ScreenReceipt) => {
       const active = mounted.current;
@@ -193,7 +192,7 @@ export function useScenes(
         staging.current ||
         !canReplace(active, decision)
       ) {
-        setError("The draft changed while loading. Choose Edit live again.");
+        setError("The draft changed while loading. Choose Open TV copy again.");
         return false;
       }
 
@@ -310,7 +309,6 @@ export function useScenes(
       !mounted.current.invalid &&
       !mounted.current.offline &&
       !busy.current;
-    controller?.stopLive();
     const answer = await ask({
       title: "Delete scene?",
       message:
@@ -389,7 +387,7 @@ export function useScenes(
     navigate,
     stage,
     loading,
-    prepareLive,
+    prepareCopy,
     protect,
     remove,
   };

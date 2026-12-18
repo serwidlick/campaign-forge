@@ -106,7 +106,7 @@ function Group({
             aria-label={label}
             aria-description={stop ? solo : issue}
             title={(!stop && issue) || label}
-            disabled={delivery.busy || (!stop && (blocked || !!issue))}
+            disabled={!stop && (blocked || !!issue)}
             className={
               "flex h-9 w-22 shrink-0 items-center justify-center gap-1.5 rounded-lg border bg-ink-850 text-xs font-medium enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50 " +
               (stop
@@ -173,7 +173,7 @@ export function VisualCueGroups({
             type="checkbox"
             className="accent-ember-400"
             checked={keep}
-            disabled={blocked || delivery.busy}
+            disabled={blocked}
             onChange={(e) => {
               setKeep(e.target.checked);
               delivery.dismiss();

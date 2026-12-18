@@ -63,12 +63,10 @@ export function CameraBookmarks({
   editor,
   item,
   update,
-  live,
 }: {
   editor: Editor;
   item: SceneItem;
   update: (i: SceneItem) => void;
-  live: boolean;
 }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const [name, setName] = useState("");
@@ -77,10 +75,9 @@ export function CameraBookmarks({
       campaignId,
       scene: editor.scene,
       item,
-      live,
       version: editor.artVersion,
     }),
-    [campaignId, editor.scene, item, live, editor.artVersion],
+    [campaignId, editor.scene, item, editor.artVersion],
   );
   const [status, setStatus] = useState<{
     scope: typeof scope;
@@ -102,7 +99,7 @@ export function CameraBookmarks({
     return () => token.abort();
   }, [scope]);
   async function check(bookmark?: RecordOf<"bookmark">) {
-    if (!mapId || busy || live) return;
+    if (!mapId || busy) return;
     const ticket = request.current;
     if (!ticket) return;
     setStatus({ scope, busy: true });
@@ -144,9 +141,8 @@ export function CameraBookmarks({
   if (!mapId || item.hidden || item.locked) return null;
   return (
     <InspectorSection label={`Camera bookmarks · ${bookmarks.length}`}>
-      {live && <p>Stop live to prepare a bookmarked view privately.</p>}
       <fieldset
-        disabled={live || busy || editor.pending}
+        disabled={busy || editor.pending}
         className="min-w-0 space-y-2 disabled:opacity-60"
       >
         {bookmarks.map((r) => (

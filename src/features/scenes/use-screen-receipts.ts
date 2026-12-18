@@ -15,7 +15,6 @@ import type { Scene } from "./model";
 export type LiveDraft = {
   liveOnly: boolean;
   liveBase?: Scene | null;
-  liveOrigin?: Scene | null;
   onConfirmed: (scene: Scene | null, proof?: ScreenReceipt) => void;
   onLost: (scene: Scene) => void;
 };
@@ -34,10 +33,10 @@ function isCurrent(screen: ScreenSummary, base: Receipt) {
 export function useScreenReceipts(
   controller: ReturnType<typeof createScreenController>,
   scene: Scene,
-  { liveOnly, liveBase, liveOrigin, onConfirmed, onLost }: LiveDraft,
+  { liveOnly, liveBase, onConfirmed, onLost }: LiveDraft,
 ) {
   const state = useStore(controller.state);
-  const { status, liveEdit, uncertain } = state;
+  const { status, uncertain } = state;
   const [pending, setPending] = useState<Receipt | null>(null);
   const [base, setBase] = useState<Receipt | null>(null);
 
@@ -45,7 +44,6 @@ export function useScreenReceipts(
   const editing =
     base && liveBase === base.scene && base.epoch === status?.epoch;
   const stale =
-    !liveEdit &&
     editing &&
     base.editing &&
     targets.some(
@@ -57,58 +55,34 @@ export function useScreenReceipts(
   // Only revisions actually painted on the requested TV(s) count as a live
   // copy. Keep typing into the current draft while earlier paints complete.
   useLayoutEffect(() => {
-    if (!liveOrigin) return;
-    const unsubscribe = controller.state.subscribe(
-      ({ liveEdit, status }, previous) => {
-        const prior = previous.status;
-        if (
-          prior &&
-          status?.cancelledRevision === prior.revision &&
-          sameTarget(prior, status)
-        ) {
-          setBase((receipt) => {
-            if (
-              !receipt ||
-              receipt.epoch !== prior.epoch ||
-              !receipt.targets.every((t) =>
-                prior.screens?.some((s) => samePaint(s, t)),
-              )
+    if (!liveBase) return;
+    const unsubscribe = controller.state.subscribe(({ status }, previous) => {
+      const prior = previous.status;
+      if (
+        prior &&
+        status?.cancelledRevision === prior.revision &&
+        sameTarget(prior, status)
+      ) {
+        setBase((receipt) => {
+          if (
+            !receipt ||
+            receipt.epoch !== prior.epoch ||
+            !receipt.targets.every((t) =>
+              prior.screens?.some((s) => samePaint(s, t)),
             )
-              return receipt;
-            return {
-              ...receipt,
-              targets: receipt.targets.map(
-                (t) => status.screens?.find((s) => s.target === t.target) ?? t,
-              ),
-            };
-          });
-        }
-        if (
-          !status ||
-          !liveEdit ||
-          liveEdit.origin !== liveOrigin ||
-          (previous.liveEdit?.confirmed === liveEdit.confirmed &&
-            prior?.revision === status.revision)
-        )
-          return;
-        const painted = screenAudience(status).targets;
-        setBase({
-          epoch: status.epoch,
-          targets: painted,
-          scene: liveEdit.confirmed,
-          editing: true,
+          )
+            return receipt;
+          return {
+            ...receipt,
+            targets: receipt.targets.map(
+              (t) => status.screens?.find((s) => s.target === t.target) ?? t,
+            ),
+          };
         });
-        onConfirmed(liveEdit.confirmed, {
-          epoch: status.epoch,
-          targets: painted,
-        });
-      },
-    );
-    return () => {
-      unsubscribe();
-      controller.stopLive(liveOrigin);
-    };
-  }, [controller, liveOrigin, onConfirmed]);
+      }
+    });
+    return unsubscribe;
+  }, [controller, liveBase]);
 
   // Show usually returns before paint. Check the current status too, since
   // a fast receipt can arrive before the subscription is installed.
@@ -164,7 +138,7 @@ export function useScreenReceipts(
   }, [controller, pending, scene, onConfirmed]);
 
   useEffect(() => {
-    if (!status || uncertain || pending || liveEdit) return;
+    if (!status || uncertain || pending) return;
     if (
       base &&
       liveOnly &&
@@ -173,7 +147,7 @@ export function useScreenReceipts(
     ) {
       onLost(base.scene);
     }
-  }, [status, pending, uncertain, liveOnly, liveBase, liveEdit, base, onLost]);
+  }, [status, pending, uncertain, liveOnly, liveBase, base, onLost]);
 
   function presented(next: ScreenStatus | undefined, pages: boolean) {
     if (!next?.screens) return;

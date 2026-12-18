@@ -134,6 +134,9 @@ export function SceneMenu({
           if (event.newState !== "open") return;
           const menu = event.currentTarget;
           clamp(menu);
+          // The browser can deliver toggle after the first arrow key.
+          // Preserve the user's choice once focus has entered the menu.
+          if (!safe && menu.contains(document.activeElement)) return;
           (safe ? menu : (items(menu)[0] ?? menu)).focus({
             preventScroll: true,
           });

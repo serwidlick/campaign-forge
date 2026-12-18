@@ -102,12 +102,30 @@ export function quickShowRoute(
   library: Library,
 ) {
   const route = defaultRoute();
-  const channels = targets.filter((s) => s.playback).map((s) => s.target);
+  const channels = targets
+    .filter((s) => s.playback && s.playback.hasAudio !== false)
+    .map((s) => s.target);
   if (channels.length && channels.length < targets.length) {
     if (channels.length === 1) route.audioTarget = channels[0]!;
     else {
       for (const track of audioTracks(scene, false))
         route.tracks[track.id] = channels;
+    }
+  }
+  // A repeat can preserve an exact split mix, including tracks heard on
+  // only one of several speakers. Restrict by track ID, never by title.
+  if (
+    channels.length > 1 &&
+    targets.every((s) => !s.playback || s.playback.sceneId === scene.id)
+  ) {
+    for (const t of audioTracks(scene, false)) {
+      const receiving = targets
+        .filter((s) =>
+          s.playback?.tracks?.some((old) => old.id === t.id && old.hasAudio),
+        )
+        .map((s) => s.target);
+      if (receiving.length && receiving.length < channels.length)
+        route.tracks[t.id] = receiving;
     }
   }
   const { unavailable, missingCopy } = playbackOptions(

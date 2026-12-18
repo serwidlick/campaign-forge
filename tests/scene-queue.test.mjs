@@ -83,13 +83,14 @@ function fixture() {
       playback: { id: "music" },
     })),
   };
-  const position = (targets, list = queue) =>
+  const position = (targets, list = queue, pendingId) =>
     shownPosition(
       list,
       useSceneQueueStore.getState().shown,
       status,
       targets,
       "road",
+      pendingId,
     );
   return { status, position };
 }
@@ -132,6 +133,16 @@ test("a silent TV follows the same repeated cue as the TV playing the soundtrack
     screen.pendingPlayback = { id: "return", sceneId: "road" };
   recordShownCue(queue[2], [1, 2], status);
   assert.equal(position([1, 2]), 0, "The pending scene has not taken over yet");
+  assert.equal(
+    position([1, 2], queue, "return"),
+    2,
+    "Next and Previous immediately use the requested occurrence",
+  );
+  assert.equal(
+    position([1, 2], queue, "other"),
+    0,
+    "Only its own proposal has this receipt",
+  );
   for (const screen of status.screens) {
     delete screen.pendingPlayback;
     screen.mediaShow = "return";

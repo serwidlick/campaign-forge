@@ -8,7 +8,9 @@ export function observeDisplay(
 ) {
   const { performance } = window;
   let output, picture, feedback, paintedRevision;
-  let received = 0;
+  let received = 0,
+    feedbackAt = 0;
+  let monitor, redrawTimer;
   // An iframe has its own time origin. Only exchange host times across it.
   const time = () =>
     Math.floor(now?.() ?? (output?.nowMs ?? 0) + performance.now() - received);
@@ -112,14 +114,29 @@ export function observeDisplay(
     status(state, display.bounds(), output);
   }
 
-  function cancel(camera = false, timer = false) {
+  function cancel(camera = false, keepMarks = false) {
     picture?.abort();
     picture = undefined;
     display.cancel();
-    if (!timer) marks.clear();
+    if (!keepMarks) marks.clear();
     if (!camera) visuals.reset();
   }
+  function endRedraw() {
+    window.clearTimeout(redrawTimer);
+    redrawTimer = undefined;
+  }
+  // The deadline belongs to the visible frame, even if status arrives
+  // first or several PNGs are superseded before one finishes decoding.
+  function holdPicture() {
+    if (redrawTimer !== undefined) return;
+    redrawTimer = window.setTimeout(() => {
+      if (picture) picture.ready = false;
+      hidePicture();
+      report();
+    }, display.redrawLimit);
+  }
   function hidePicture() {
+    endRedraw();
     paintedRevision = undefined;
     display.show();
   }
@@ -154,6 +171,8 @@ export function observeDisplay(
     // would rewind the camera to its previous position for one animation.
     const frame = { ...output, nowMs: time() };
     if (attempt.localCamera && localCamera()?.projected) delete frame.motion;
+    if (monitor?.revision > frame.revision) return;
+    endRedraw();
     display.paint(image, frame, paintedRevision);
     paintedRevision = output.revision;
     attempt.ready = true;
@@ -200,7 +219,7 @@ export function observeDisplay(
     const local = feedback && echoed?.sampleId !== feedback.sampleId;
     marks.receive(
       local ? feedback : pointer,
-      timestamp - (local ? 0 : age(host)),
+      local ? feedbackAt : timestamp - age(host),
     );
 
     if (!visual) return visuals.clear();
@@ -215,12 +234,38 @@ export function observeDisplay(
     const current = attempt.localCamera && localCamera();
     if (current?.updating && current.revision === revision)
       await new Promise((resolve) => window.setTimeout(resolve, 250));
-    if (current && localCamera()?.revision > revision) return;
+    if (
+      monitor?.revision > revision ||
+      (current && localCamera()?.revision > revision)
+    )
+      return;
     return poster(attempt);
   }
 
-  function update(data, local) {
+  function update(data, local, nextMonitor) {
+    if (feedback !== local) feedbackAt = performance.now();
     feedback = local;
+    const sameShow =
+      !!nextMonitor?.presentation &&
+      nextMonitor.presentation === monitor?.presentation;
+    monitor = nextMonitor;
+    if (monitor && paintedRevision !== undefined) {
+      if (
+        !sameShow &&
+        (redrawTimer !== undefined || data?.revision !== paintedRevision)
+      )
+        hidePicture();
+      else if (
+        sameShow &&
+        (monitor.revision > paintedRevision || data?.revision > paintedRevision)
+      )
+        holdPicture();
+    }
+    const cursor = sameShow && local?.point && !local.mark;
+    if (picture?.cursor && !cursor) {
+      picture.cursor = false;
+      marks.clear();
+    }
     if (data === output) return overlays();
     const previous = output;
     output = data;
@@ -250,16 +295,19 @@ export function observeDisplay(
       data.revision !== previous?.revision ||
       data.still !== previous?.still ||
       data.poster !== previous?.poster;
+    const redraw = sameShow && data.revision > paintedRevision;
     const camera = data.keepVisuals === true && data.revision > paintedRevision;
     const retained = camera && visuals.retain(data.visual);
     const timer =
-      camera && marks.retainTimer(data.pointer, received - age(time()));
+      (redraw || camera) &&
+      marks.retainTimer(data.pointer, received - age(time()));
     if (changed) {
-      cancel(camera, timer);
+      cancel(camera, timer || (redraw && cursor));
       const editing = paintedRevision !== undefined && !!localCamera?.();
       // A skipped or still-decoding snapshot cannot authorise interpolation
       // from the older raster. Ongoing cues can still run until a direct cut.
       if (
+        !redraw &&
         !editing &&
         !retained &&
         !timer &&
@@ -268,6 +316,7 @@ export function observeDisplay(
         hidePicture();
       picture = new window.AbortController();
       picture.localCamera = editing;
+      picture.cursor = redraw && cursor;
       report();
     }
     const attempt = picture;
@@ -300,6 +349,7 @@ export function observeDisplay(
       }
     },
     dispose() {
+      endRedraw();
       cancel();
       display.dispose();
       output = undefined;

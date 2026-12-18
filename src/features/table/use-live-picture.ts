@@ -81,28 +81,27 @@ interface Layout {
  * editor has an unrelated draft. The monitor reads approved pixels separately. */
 export function useLivePicture(
   controller: Controller,
-  screen: ScreenSummary,
-  reply: WatchReply | undefined,
+  screen: ScreenSummary | undefined,
+  epoch: string | undefined,
   offline: boolean,
 ) {
-  const { target, sceneId, revision, presentationId } = screen;
+  const { target, sceneId, revision, presentationId } = screen ?? {};
   const eligible =
     !offline &&
-    !!sceneId &&
-    screen.display === "showing" &&
-    !!presentationId &&
-    reply?.confirmed &&
-    !reply.refreshing &&
-    reply.output.revision === revision &&
-    reply.sceneId === sceneId &&
-    reply.presentationId === presentationId;
+    sceneId != null &&
+    screen?.display === "showing" &&
+    !!presentationId;
+  const [attempt, retry] = useState(0);
   const key = eligible
     ? JSON.stringify([
         target,
         sceneId,
         presentationId,
         revision,
-        reply?.sourceRevision,
+        epoch,
+        attempt,
+        screen?.dimensions,
+        screen?.pairingRevision,
       ])
     : "";
   const [layout, setLayout] = useState<Layout>();
@@ -118,6 +117,7 @@ export function useLivePicture(
       if (
         !active ||
         !status ||
+        status.epoch !== epoch ||
         !seat ||
         seat.revision !== revision ||
         seat.presentationId !== presentationId ||
@@ -126,7 +126,8 @@ export function useLivePicture(
         return;
       try {
         const scene = await controller.live(status, seat);
-        if (!active || scene.id !== sceneId) return;
+        if (!active) return;
+        if (scene.id !== sceneId) throw new Error("Picture changed.");
         setLayout({ key, scene });
         setFailed("");
       } catch {
@@ -139,9 +140,10 @@ export function useLivePicture(
       active = false;
       window.clearTimeout(timer);
     };
-  }, [controller, key, presentationId, revision, target, sceneId]);
+  }, [controller, key, target, sceneId, revision, presentationId, epoch]);
   return {
     layout: layout?.key === key ? layout : undefined,
     failed: !!key && failed === key,
+    retry: () => retry((n) => n + 1),
   };
 }

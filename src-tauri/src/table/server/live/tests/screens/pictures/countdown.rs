@@ -85,7 +85,11 @@ async fn saved_countdown_is_one_confirmed_show_with_a_shared_deadline() {
     let mut split = start.clone();
     split["countdown"]["targets"].as_array_mut().unwrap().pop();
     assert!(command(host, split).await.is_err());
+    // Countdown commands update neither the picture nor display revision.
+    // An earlier replacement approval must still be invalidated by Start.
+    let (replace, _) = review(&table, &sample(), 0).await;
     let started = command(host, start.clone()).await.unwrap();
+    assert!(command(host, replace).await.is_err());
     assert!(
         command(host, start).await.is_err(),
         "replays cannot restart a clock"

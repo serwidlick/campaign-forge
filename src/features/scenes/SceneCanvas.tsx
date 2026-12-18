@@ -44,7 +44,6 @@ interface EditorProps extends CanvasProps, EditorActions {
   add: () => void;
   dragging?: keyof Sources;
   drop: (x: number, y: number) => void;
-  marks?: ReactNode;
   /** The GM notes toggle, first in the row under the canvas. */
   notes?: ReactNode;
 }
@@ -61,11 +60,9 @@ export function SceneCanvas(editor: EditorProps) {
     update,
     group = [],
     zoom = 1,
-    onPoint,
     videoEditing,
     compact,
     notes,
-    marks,
     dragging,
   } = editor;
   const videos = videoTracks(scene);
@@ -98,7 +95,7 @@ export function SceneCanvas(editor: EditorProps) {
   const selectedVideo = backgrounds.find(
     ({ item }) => item.id === selected,
   )?.video;
-  const { canvas, button, activeMap, point, guides, wheelTarget, zoomTo } =
+  const { canvas, button, activeMap, guides, wheelTarget, zoomTo } =
     useSceneGestures(editor, interacting, {
       ...editor,
       backgrounds,
@@ -151,15 +148,8 @@ export function SceneCanvas(editor: EditorProps) {
               "cqw))",
           }}
           onPointerDown={(event) => {
-            point(event);
             if (event.target === event.currentTarget) select();
           }}
-          onPointerMoveCapture={point}
-          onPointerUpCapture={(event) =>
-            event.pointerType === "touch" ? onPoint?.(null) : point(event)
-          }
-          onPointerLeave={() => onPoint?.(null)}
-          onPointerCancel={() => onPoint?.(null)}
           onDragOver={(event) => {
             if (event.dataTransfer.types.includes(sourceType)) {
               event.preventDefault();
@@ -346,7 +336,6 @@ export function SceneCanvas(editor: EditorProps) {
               </button>
             );
           })}
-          {marks}
           {guides.x !== undefined && (
             <span
               aria-hidden

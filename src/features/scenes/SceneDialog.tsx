@@ -73,6 +73,8 @@ export function SceneDialog({
         event.stopPropagation();
       }}
       onCancel={(event) => {
+        // Dismissing a nested preview must leave the underlying dialog open.
+        event.stopPropagation();
         // Some platform Back requests cannot be intercepted. Keep React in
         // sync with the dialog that the browser will close in that case.
         if (!event.cancelable) return close();

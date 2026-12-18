@@ -1,7 +1,7 @@
 // Real pointer, keyboard and focus checks against a synthetic campaign.
 // Intercept every request in process. No table, vault or listening port.
 import assert from "node:assert/strict";
-import { launchScenes } from "./scene-harness.mjs";
+import { launchScenes, openTvCopy } from "./scene-harness.mjs";
 import { checkMaps } from "./maps.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneQueue } from "./scene-queue.mjs";
@@ -13,8 +13,13 @@ import { checkSceneValidation } from "./scene-checks.mjs";
 import { checkPdfPage } from "./scene-pdf.mjs";
 import { checkCounters } from "./scene-counters.mjs";
 import { checkSceneMedia, unfold } from "./scene-media.mjs";
+import { checkLiveWorkspace } from "./now-playing-workspace.mjs";
+import { checkEmergencyUx } from "./now-playing-emergency.mjs";
+import { checkMixerUx } from "./now-playing-mixer-ux.mjs";
 import { checkNowPlayingPreview } from "./now-playing-preview.mjs";
 import { checkMonitorTools } from "./monitor-tools.mjs";
+import { checkMonitorContinuity } from "./monitor-continuity.mjs";
+import { checkPlayingControls } from "./playing-controls.mjs";
 import { checkCountdowns } from "./scene-countdown.mjs";
 import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEffectLibrary } from "./effect-library.mjs";
@@ -50,12 +55,11 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(await box(canvas), layout);
-    await button("Edit live").click();
-    await button("Stop live").waitFor();
+    await openTvCopy(page, button);
     await button("Add item").click();
     await button("Text", dialog).click();
     await dialog.getByLabel("New caption").fill("A new clue");
-    await button("Blank all", dialog).waitFor();
+    await button("Blank all screens", dialog).waitFor();
     await button("Cancel", dialog).click();
     assert.equal(
       await page.evaluate(() =>
@@ -67,28 +71,39 @@ try {
     await button("Text", dialog).click();
     await dialog.getByLabel("New caption").fill("A new clue");
     await button("Add", dialog).click();
-    await page.waitForFunction(() =>
-      window.actions.some((c) => c.action === "updateLive"),
-    );
-    const frames = await page.evaluate(() =>
-      window.actions.filter((c) => c.action === "updateLive"),
-    );
-    assert.equal(frames.length, 1);
-    assert.equal(frames[0].scene.items[1].text, "A new clue");
     await canvas.waitFor();
     assert.ok((await box(canvas)).height >= 45);
-    await button("Stop live").waitFor();
+    const text = page.getByLabel("Visible text");
+    assert.equal(await text.inputValue(), "A new clue");
     if (process.env.CF_SCENE_SHOTS)
       await page.screenshot({
-        path: "src-tauri/target/live-" + width + ".png",
+        path: "src-tauri/target/copy-" + width + ".png",
       });
-    await page.getByLabel("Visible text").fill("Edited");
-    await page.waitForFunction(
-      () =>
-        window.actions.filter((c) => c.action === "updateLive").length === 2,
+    await text.fill("Edited");
+    assert.equal(
+      await page.evaluate(() =>
+        window.actions.some((c) =>
+          ["show", "editLive", "updateLive"].includes(c.action),
+        ),
+      ),
+      false,
     );
-    await button("Stop live").click();
-    console.log(width + "px · preview, live captions, inspector and stop");
+    await button("Preview for Screen 1").click();
+    await dialog.waitFor();
+    assert.doesNotMatch(
+      await dialog.innerText(),
+      /last live copy|save as new scene/i,
+    );
+    await button("Update on Screen 1", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    const frames = await page.evaluate(() =>
+      window.actions.filter((c) => c.action === "show"),
+    );
+    assert.equal(frames.length, 1);
+    assert.equal(frames[0].scene.items[1].text, "Edited");
+    console.log(
+      width + "px · private TV copy, caption editing and explicit Show",
+    );
     await open(width, "none");
     const before = await box(canvas);
     await button("Private preview").click();
@@ -111,38 +126,65 @@ try {
   await page.getByText(/Host offline/).waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("dialog").count(), 0);
   await open(1400);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await button("Add item").click();
   const picker = page.getByRole("dialog");
   await button("Map", picker).click();
-  await page.evaluate(() => (window.artChanged = true));
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = (input) =>
+      input.action === "checkScene" &&
+      input.scene.items.some((i) => i.kind === "map")
+        ? Promise.resolve({
+            layouts: [],
+            issues: [
+              {
+                itemId: input.scene.items[0].id,
+                code: "source",
+                message: "This source is no longer available.",
+              },
+            ],
+          })
+        : project(input);
+  });
   await button("The coast", picker).click();
-  await picker.getByText(/no longer available/).waitFor();
+  await picker.waitFor({ state: "hidden" });
+  await page
+    .getByText(/no longer available/)
+    .first()
+    .waitFor();
+  assert.ok(await button("Preview for Screen 1").isDisabled());
   assert.equal(
     await page.evaluate(() =>
       window.actions.some((c) => c.action === "updateLive"),
     ),
     false,
   );
-  await page.keyboard.press("Escape");
-  await button("Stop live").waitFor();
-  await button("Old road", canvas).waitFor();
+  await button("Undo").click();
+  await button("Old road", canvas).click();
   await page.getByLabel("Visible text").fill("Only copy");
-  await page.waitForFunction(() =>
-    window.actions.some((c) => c.action === "updateLive"),
-  );
-  await button("Stop live").click();
+  // The fixture returns an unsaved TV variant on the explicit Show.
+  await page.evaluate(() => {
+    window.onShowSeat = (s) => ({ ...s, variant: "unique" });
+  });
+  await button("Preview for Screen 1").click();
+  await button("Update on Screen 1", picker).click();
+  await picker.waitFor({ state: "hidden" });
+  await page
+    .locator("header")
+    .getByText("Live only", { exact: true })
+    .waitFor();
   await page.evaluate(async () => {
     const { status } = window.controller.state.getState();
+    window.changeVisualSeat(2, { sceneId: "ferry", presentationId: "next" });
     await window.controller.select(status, 2);
     window.delayEntry = true;
   });
-  await button("Edit live").click();
+  await button("Open TV copy").click();
   await page.waitForFunction(() => !!window.dropFirst);
   await page.evaluate(() => window.dropFirst());
   await button("Save as new scene", picker).waitFor();
-  await button("Blank all", picker).click();
+  await button("Blank all screens", picker).click();
   await page.waitForFunction(() =>
     window.actions.some((c) => c.action === "blank" && c.target === 0),
   );
@@ -153,30 +195,26 @@ try {
     null,
   );
   console.log(
-    "Disconnect clears private previews, rejected swaps preserve live editing and a delayed entry protects the only copy",
+    "Disconnect clears private previews, unavailable layers block Show and a delayed recovery protects the only copy",
   );
   for (const width of [390, 1280]) {
     await open(width, "liveMap&details&count=1", 770);
     const footer = page.getByRole("region", { name: "On screen" });
     const preview = button("Preview for Screen 1");
     const geometry = () =>
-      Promise.all([canvas, footer, button("Edit live"), preview].map(box));
+      Promise.all([canvas, footer, button("Open TV copy"), preview].map(box));
     const before = await geometry();
     assert.ok(before.every(Boolean));
-    await button("Edit live").click();
-    await button("Stop live").waitFor();
+    await openTvCopy(page, button);
     assert.deepEqual(
       await Promise.all([canvas, footer].map(box)),
       before.slice(0, 2),
-      "Entering live moved the editor at " + width,
+      "Opening a TV copy moved the editor at " + width,
     );
-    // A host redraw interrupts live editing and makes the local copy stale.
+    // A host redraw makes the local copy stale.
     await page.evaluate(() => window.refreshPicture());
     const warning = footer.getByText(/The live picture changed/);
     await warning.waitFor();
-    await footer
-      .getByText(/Live editing stopped because the screen changed/)
-      .waitFor();
     await preview.waitFor();
     if (process.env.CF_SCENE_SHOTS)
       await page.screenshot({
@@ -187,14 +225,13 @@ try {
       before,
       "Stale copy moved the editor at " + width,
     );
-    await button("Dismiss", footer).click();
-    assert.deepEqual(await geometry(), before);
     await button("Dismiss live copy warning", footer).click();
     await warning.waitFor({ state: "hidden" });
     assert.deepEqual(await geometry(), before);
     await preview.click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText(/The live picture changed/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /\bsave\b|last live copy/i);
     assert.ok(await button("Show on Screen 1", dialog).isDisabled());
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -213,14 +250,12 @@ try {
   const privateLabel = page.locator('header [title="Editing privately"]');
   await privateLabel.evaluate((node) => (node.style.maxWidth = "min-content"));
   const wrapped = await box(canvas);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   assert.deepEqual(
     await box(canvas),
     wrapped,
     "A wrapped status moved the map",
   );
-  await button("Stop live").click();
   await checkEditorLayout({ page, open, button, canvas });
   await checkSceneControls({ page, open, button, canvas });
   await checkSceneQueue({ page, open, button, canvas });
@@ -231,20 +266,26 @@ try {
   await checkPdfPage({ page, open, button });
   await checkCounters({ page, open, button, canvas });
   await checkSceneMedia({ page, open, button });
+  await checkLiveWorkspace({ page, open, button });
+  await checkEmergencyUx({ page, open, button });
+  await checkMixerUx({ page, open, button });
   await checkNowPlayingPreview({ page, open, button });
   await checkMonitorTools({ page, open, button });
+  await checkMonitorContinuity({ page, open, button });
   await checkCountdowns({ page, open, button, canvas });
   await open(1400, "library");
   const roadEntry = button(/^Hill road/);
   await roadEntry.locator("img").waitFor();
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
+  await page.evaluate(() =>
+    window.controller.state.setState({ busy: "preview" }),
+  );
   const calls = await page.evaluate(() => window.thumbnails.total);
   await button(/^Road stop 99/).scrollIntoViewIfNeeded();
   await page.waitForTimeout(250);
   assert.equal(await page.evaluate(() => window.thumbnails.total), calls);
   await page.evaluate(() => (window.holdThumbnail = true));
-  await button("Stop live").click();
+  await page.evaluate(() => window.controller.state.setState({ busy: null }));
   await page.waitForFunction(() => !!window.finishThumbnail);
   await page.evaluate(() => {
     window.revoke = true;
@@ -265,7 +306,7 @@ try {
   assert.equal(await page.evaluate(() => window.thumbnails.peak), 1);
   assert.ok(await page.evaluate(() => window.thumbnails.total < 20));
   console.log(
-    "A 103-scene library defers thumbnails during live edits and ignores a revoked response",
+    "A 103-scene library defers thumbnails during a presentation request and ignores a revoked response",
   );
   await open(1400);
   await page
@@ -424,60 +465,40 @@ try {
     "Independent map details, undo, cached artwork, GM exclusions and refreshed map links",
   );
   await open(1400, "liveMap&details");
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await unfold(page, "Shared map details");
   await pins.uncheck();
   await routes.uncheck();
   await territories.uncheck();
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) =>
-        c.action === "updateLive" &&
-        Object.values(c.scene.items[0].annotations).every((v) => !v),
-    ),
-  );
-  // Hold both checks so a second click must include the pending first click.
-  await page.evaluate(() => {
-    window.actions.length = 0;
-    window.mapChecks = [];
-    const project = window.project;
-    window.project = async (input) => {
-      if (input.action === "checkLayer")
-        await new Promise((finish) =>
-          window.mapChecks.push({ details: input.item.annotations, finish }),
-        );
-      return project(input);
-    };
-  });
   await pins.check();
   await routes.check();
-  const pinsOnly = { pins: true, routes: false, territories: false };
-  const both = { ...pinsOnly, routes: true };
-  assert.deepEqual(
-    await page.evaluate(() => window.mapChecks.map((check) => check.details)),
-    [pinsOnly, both],
-  );
-  await page.evaluate(() => window.mapChecks[0].finish());
   assert.ok(await pins.isChecked());
   assert.ok(await routes.isChecked());
-  assert.equal(await harbour.count(), 0);
-  await page.evaluate(() => window.mapChecks[1].finish());
   await harbour.waitFor();
   await coast.waitFor();
   assert.equal(await forest.count(), 0);
-  await page.waitForFunction(() =>
-    window.actions.some((c) => c.action === "updateLive"),
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((c) =>
+        ["editLive", "updateLive", "show"].includes(c.action),
+      ),
+    ),
+    false,
   );
+  await button("Preview for Screen 1").click();
+  await button("Update on Screen 1", page.getByRole("dialog")).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.deepEqual(
     await page.evaluate(() =>
       window.actions
-        .filter((c) => c.action === "updateLive")
+        .filter((c) => c.action === "show")
         .map((c) => c.scene.items[0].annotations),
     ),
-    [both],
+    [{ pins: true, routes: true, territories: false }],
   );
-  console.log("Overlapping map checks publish only the final live selection");
+  console.log(
+    "Private map changes publish only the explicitly approved selection",
+  );
   await open(1400, "template");
   await page.getByText("Campaign sources", { exact: true }).click();
   await button("The coast").dragTo(button("Choose map", canvas));
@@ -546,8 +567,8 @@ try {
     align: "left",
     placement: "bottom",
   });
-  await open(1400);
-  await button("Edit live").click();
+  await open(1400, "watch&visuals&count=1");
+  await button("Now playing").click();
   const tools = page.getByLabel("Live table tools");
   await button("Tool colour", tools).click();
   if (process.env.CF_SCENE_SHOTS)
@@ -559,7 +580,7 @@ try {
   await button("Ping", tools).click();
   const surface = page.getByLabel("Ping screen");
   const ping = page
-    .frameLocator('iframe[title="Live marks"]')
+    .frameLocator('iframe[title="Live view of Screen 1"]')
     .locator("#pings > span");
   await surface.click({ position: { x: 65, y: 50 } });
   await surface.click({ position: { x: 165, y: 75 } });
@@ -592,7 +613,7 @@ try {
     page.getByRole("dialog", { name: "Tool colour" }),
   ).click();
   await button("Draw", tools).click();
-  const draw = await box(canvas);
+  const draw = await box(page.getByLabel("Draw on screen"));
   await page.mouse.move(draw.x + 25, draw.y + 30);
   await page.mouse.down();
   await page.mouse.move(draw.x + 85, draw.y + 50, { steps: 15 });
@@ -630,11 +651,14 @@ try {
       (c) => c.mark?.kind === "timer" && c.mark.seconds === 137,
     ),
   );
-  await button("Stop live").click();
+  await button(
+    "Close",
+    page.getByRole("dialog", { name: "Now playing" }),
+  ).click();
   await page.waitForFunction(
     () =>
-      window.actions.at(-1)?.action === "pointer" &&
-      window.actions.at(-1).point === null,
+      window.actions.filter((c) => c.action === "pointer").at(-1)?.sample
+        ?.op === "release",
   );
   assert.deepEqual(
     await page.evaluate(() =>
@@ -656,12 +680,11 @@ try {
   await button("Move cue 3 up", playlist).click();
   await button("Save playlist", playlist).click();
   await playlist.waitFor({ state: "hidden" });
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({ path: "src-tauri/target/running.png" });
   await button(/Open next · Hill road/).click();
-  await button("Edit live").waitFor();
+  await button("Open TV copy").waitFor();
   const note = page.getByText(/GM only · Keep this secret/);
   await note.press("Enter");
   const cueNotes = page
@@ -756,7 +779,7 @@ try {
   assert.equal(checked.items.length, 16);
   assert.equal(checked.items[0].sourceId, "map");
   assert.equal(checked.items[1].sourceId, "npc");
-  await button("Blank all", playlist).tap();
+  await button("Blank all screens", playlist).tap();
   await page.waitForFunction(() =>
     window.actions.some((c) => c.action === "blank" && c.target === 0),
   );
@@ -768,11 +791,11 @@ try {
     "Touch fills both empty slots at the layer limit and can Blank without publishing",
   );
   await open(390, "", 670);
-  await button("Edit live").click();
+  await openTvCopy(page, button);
   await button("Add item").click();
   await button("Text", playlist).click();
   await playlist.getByLabel("New caption").fill("Still private");
-  const emergency = button("Blank all", playlist);
+  const emergency = button("Blank all screens", playlist);
   await emergency.focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() =>
@@ -790,18 +813,18 @@ try {
   );
   console.log("In-dialog keyboard Blank all leaves the caption unsent");
   await open(390, "", 700);
-  await button("Edit live").tap();
+  await openTvCopy(page, button);
   await button("Inspector").tap();
   await page.getByLabel("Visible text").focus();
   // A short visual viewport approximates the space left by the keyboard.
   await page.setViewportSize({ width: 390, height: 370 });
-  const target = page.getByText("Live · Screen 1", { exact: true });
+  const target = button("Open TV copy");
   await target.waitFor();
   for (const node of [
     canvas,
     target,
     button("Blank Screen 1"),
-    button("Stop live"),
+    button("Preview for Screen 1"),
   ]) {
     const rect = await box(node);
     assert.ok(
@@ -819,6 +842,7 @@ try {
   await checkSceneVisuals({ page, open, button, canvas });
   await checkEffectLibrary({ page, open, button });
   await checkCueGroups({ page, open, button });
+  await checkPlayingControls({ open, page, button });
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);

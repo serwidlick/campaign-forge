@@ -26,23 +26,29 @@ pub fn split(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Joins YAML and body back into a document.
-pub fn join(yaml: &str, body: &str) -> String {
-    let yaml = yaml.trim_end_matches('\n');
+/// The writer supplies the blank separator and the final LF. Ignore just
+/// those boundaries when comparing editor input with a body read from disk.
+pub(crate) fn body_content(mut body: &str) -> &str {
     // A lone CR is part of the line. Removing it can expose a sharing heading.
-    let mut body = body;
     while let Some(rest) = body
         .strip_prefix('\n')
         .or_else(|| body.strip_prefix("\r\n"))
     {
         body = rest;
     }
+    body.strip_suffix('\n').unwrap_or(body)
+}
+
+/// Joins YAML and body back into a document.
+pub fn join(yaml: &str, body: &str) -> String {
+    let yaml = yaml.trim_end_matches('\n');
+    let body = body_content(body);
     let mut out = String::with_capacity(yaml.len() + body.len() + 16);
     out.push_str("---\n");
     out.push_str(yaml);
     out.push_str("\n---\n\n");
     out.push_str(body);
-    if !out.ends_with('\n') {
+    if !body.is_empty() {
         out.push('\n');
     }
     out

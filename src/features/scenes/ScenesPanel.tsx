@@ -42,7 +42,6 @@ import {
   type SceneItem,
   type Sources,
 } from "./model";
-import { addsDetails } from "./map-details";
 import { emptySlot, placeLayer } from "./placement";
 import { PlaylistEditor } from "./PlaylistEditor";
 import { SceneQueue, BrowserSwitch } from "./SceneQueue";
@@ -50,7 +49,6 @@ import { useSceneQueue } from "./use-scene-queue";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { OrganiseScenes } from "./OrganiseScenes";
 import { recordsOf } from "./records";
-import { MarkSurface } from "./MarkSurface";
 import { CameraBookmarks, SaveVariant } from "./SceneTakes";
 import { MediaLibrary, type RenderMedia } from "./MediaLibrary";
 import { TrackPicker } from "./TrackPicker";
@@ -64,7 +62,6 @@ import { SaveMix } from "./SaveMix";
 import { appendTrack, withTrack } from "./media-model";
 import type { DisplayRow } from "./display-status";
 import { screenAudience } from "@/features/table/screen-status";
-import { useLiveSources } from "./use-live-sources";
 import { SceneAlert } from "./SceneAlert";
 import { SceneChecks } from "./scene-checks";
 import { SceneCanvas } from "./SceneCanvas";
@@ -100,19 +97,6 @@ const mode =
   "rounded-[5px] px-2.5 py-[3px] text-ink-300 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40 aria-pressed:bg-ink-800 aria-pressed:text-ink-100";
 const noScreen = () => () => {};
 
-function useScenePointer(origin: Scene | null) {
-  const controller = useContext(SceneScreens)?.controller;
-  return useSyncExternalStore(controller?.state.subscribe ?? noScreen, () => {
-    const state = controller?.state.getState();
-    const active = state?.activeTool;
-    return active?.source === "edit" &&
-      active.tool.kind === "pointer" &&
-      state?.liveEdit?.origin === origin
-      ? controller?.point
-      : undefined;
-  });
-}
-
 export function ScenesPanel({
   initial,
   openMedia,
@@ -127,23 +111,9 @@ export function ScenesPanel({
   const controller = connection?.controller;
   const offline = !!connection?.offline;
   const editor = useScenes(initial, !!modal, controller, offline);
-  const screenMode = useSyncExternalStore(
+  const switching = useSyncExternalStore(
     controller?.state.subscribe ?? noScreen,
-    () => {
-      const state = controller?.state.getState();
-      return state?.busy === "select"
-        ? "switching"
-        : state?.liveEdit && state.liveEdit.destination === undefined
-          ? "live"
-          : "idle";
-    },
-  );
-  const broadcasting = screenMode === "live";
-  useLayoutEffect(() => {
-    if (modal || editor.prompt) controller?.stopTool("edit");
-  }, [controller, modal, editor.prompt]);
-  const point = useScenePointer(
-    modal || editor.prompt ? null : editor.liveOrigin,
+    () => controller?.state.getState().busy === "select",
   );
   const { scene, selected, setSelected, patch, prompt, pending, library } =
     editor;
@@ -153,13 +123,6 @@ export function ScenesPanel({
   const sources = useMemo(
     () => catalog(elements, library.media),
     [elements, library.media],
-  );
-  const { checkSource, checkingMap, cancelCheck } = useLiveSources(
-    controller,
-    scene,
-    sources,
-    editor.setError,
-    modal,
   );
   const pages = pageEligibility(scene, sources);
   const hasPageTarget = useSyncExternalStore(
@@ -187,8 +150,8 @@ export function ScenesPanel({
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
   const mediaEnabled = canManageMedia();
-  const trackEditing = mediaEnabled && !broadcasting && !offline;
-  const visual = useVisualCues(editor, broadcasting, sources, trackEditing);
+  const trackEditing = mediaEnabled && !offline;
+  const visual = useVisualCues(editor, sources, trackEditing);
   const properties = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (properties.current) properties.current.scrollTop = 0;
@@ -213,9 +176,9 @@ export function ScenesPanel({
     ? JSON.stringify([scene.id, scene.revision, editor.current?.revision])
     : undefined;
   const showConflict = conflict && dismissedConflict !== conflict;
-  const audio = mediaEnabled && view === "Audio" && !broadcasting;
+  const audio = mediaEnabled && view === "Audio";
   const hasCues = visual.available;
-  const cueTab = hasCues && view === "Cues" && !broadcasting;
+  const cueTab = hasCues && view === "Cues";
   const active: WorkspaceName = audio ? "Audio" : cueTab ? "Cues" : "Scene";
   const compact = !audio && tab === "Inspector";
   const cameras = scene.items.filter(
@@ -251,7 +214,7 @@ export function ScenesPanel({
     setTab("Scene");
   }
 
-  const browser = useSceneQueue(editor, screenMode === "switching", () => {
+  const browser = useSceneQueue(editor, switching, () => {
     setView("Scene");
     resetView();
   });
@@ -299,20 +262,10 @@ export function ScenesPanel({
         );
       return;
     }
-    const original = scene.items.find((i) => i.id === item.id);
-    const apply = () =>
-      patch(
-        { items: scene.items.map((i) => (i.id === item.id ? item : i)) },
-        merge,
-      );
-    if (
-      original &&
-      (original.sourceId !== item.sourceId ||
-        (original.hidden && !item.hidden) ||
-        addsDetails(original.annotations, item.annotations))
-    )
-      void checkSource(item, apply);
-    else apply();
+    patch(
+      { items: scene.items.map((i) => (i.id === item.id ? item : i)) },
+      merge,
+    );
   }
 
   const navigation = useSceneMap(
@@ -358,16 +311,14 @@ export function ScenesPanel({
       editor.setError(result.error);
       return;
     }
-    void checkSource(result.item, () => {
-      visual.close();
-      patch({ items: result.items });
-      setInteracting(false);
-      setSelected(result.item.id);
-      setModal(undefined);
-      editor.setError("");
-      setView("Scene");
-      setTab(kind === "text" || isWidget(kind) ? "Inspector" : "Scene");
-    });
+    visual.close();
+    patch({ items: result.items });
+    setInteracting(false);
+    setSelected(result.item.id);
+    setModal(undefined);
+    editor.setError("");
+    setView("Scene");
+    setTab(kind === "text" || isWidget(kind) ? "Inspector" : "Scene");
   }
 
   function choose(kind: Kind, id?: string, text?: string) {
@@ -402,19 +353,15 @@ export function ScenesPanel({
           active,
           showAudio: mediaEnabled,
           showCues,
-          cuesUnavailable: broadcasting
-            ? "Use Now playing to trigger live cues."
-            : editor.invalid
-              ? "Correct the layer dimensions before switching to Cues."
-              : undefined,
+          cuesUnavailable: editor.invalid
+            ? "Correct the layer dimensions before switching to Cues."
+            : undefined,
           panelId,
           change: changeWorkspace,
           disabled: pending || editor.loading || moving,
-          audioUnavailable: broadcasting
-            ? "Use Now playing for live sound. Stop live editing to change the saved mix."
-            : editor.invalid
-              ? "Correct the layer dimensions before switching to Audio."
-              : undefined,
+          audioUnavailable: editor.invalid
+            ? "Correct the layer dimensions before switching to Audio."
+            : undefined,
         }
       : undefined;
   const replaceTrack = (replace: SceneTrack) => setModal({ replace });
@@ -558,7 +505,6 @@ export function ScenesPanel({
     <SceneChecks.Provider value={editor.checks}>
       <SceneHeader
         editor={editor}
-        live={broadcasting}
         workspace={workspace}
         canSave={canSave}
         resolveConflict={() => setDismissedConflict(undefined)}
@@ -676,7 +622,6 @@ export function ScenesPanel({
           {browser.inQueue ? (
             <SceneQueue
               browser={browser}
-              live={broadcasting}
               edit={editPlaylist}
               media={mediaEnabled ? () => setModal("pictures") : undefined}
               rows={liveRows}
@@ -845,13 +790,7 @@ export function ScenesPanel({
                     videoEditing={trackEditing}
                     navigation={navigation}
                     interacting={explore}
-                    onPoint={point}
                     onMoving={setMoving}
-                    marks={
-                      controller && broadcasting ? (
-                        <MarkSurface controller={controller} />
-                      ) : undefined
-                    }
                     notes={notesToggle}
                     group={group}
                     toggle={toggle}
@@ -927,7 +866,6 @@ export function ScenesPanel({
                   group={group}
                   toggle={toggle}
                   interacting={explore}
-                  live={broadcasting}
                   update={update}
                   updateVideo={
                     trackEditing
@@ -949,7 +887,7 @@ export function ScenesPanel({
                   ref={properties}
                   className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
                 >
-                  {!visual.editing && !mediaEnabled && !broadcasting && (
+                  {!visual.editing && !mediaEnabled && (
                     <div className="mx-3.5 space-y-1 text-xs">
                       {!!scene.tracks?.length && (
                         <p className="py-2 text-ink-300">
@@ -964,17 +902,12 @@ export function ScenesPanel({
                     <Inspector
                       identities={identities}
                       canvas={scene.canvas}
-                      offline={offline || pending || editor.loading}
-                      live={broadcasting}
-                      checkingMap={checkingMap}
-                      cancelCheck={cancelCheck}
                       camera={(item) =>
                         !offline ? (
                           <CameraBookmarks
                             key={item.id + item.sourceId}
                             editor={editor}
                             item={item}
-                            live={broadcasting}
                             update={update}
                           />
                         ) : null
@@ -991,14 +924,10 @@ export function ScenesPanel({
                       invalid={editor.setInvalid}
                       pageReason={pageReason}
                       restoreText={(id) => {
-                        const confirmed =
-                          controller?.state.getState().liveEdit?.confirmed;
                         return (
                           [
-                            confirmed,
-                            editor.live,
+                            editor.captionBase,
                             editor.current,
-                            editor.liveOrigin,
                             ...editor.past.slice().reverse(),
                           ]
                             .find((s) =>
@@ -1025,7 +954,6 @@ export function ScenesPanel({
                       replace={replaceTrack}
                       visual={{
                         identity: identities.get(selectedVideo.id)!,
-                        live: broadcasting,
                         player,
                         editSoundtrack: () => {
                           editor.selectTrack(selectedVideo.id);
@@ -1045,9 +973,7 @@ export function ScenesPanel({
         cue={browser.current}
         cuePreview={browser.preview}
         clearCuePreview={browser.clearPreview}
-        moving={moving}
         scene={scene}
-        compact={compact}
         blocked={
           browser.blocked || browser.loading || pending || editor.invalid
         }
@@ -1056,11 +982,10 @@ export function ScenesPanel({
         checks={editor.checks}
         library={library}
         liveBase={editor.live}
-        liveOrigin={editor.liveOrigin}
         saved={editor.saved}
         liveOnly={editor.liveOnly}
-        onEditLive={() =>
-          editor.prepareLive((incoming) => {
+        prepareCopy={() =>
+          editor.prepareCopy((incoming) => {
             browser.openLive(incoming);
             setView("Scene");
             resetView();
@@ -1070,7 +995,6 @@ export function ScenesPanel({
         onLost={editor.loseCopy}
         onMissingCopy={editor.protect}
         onStatus={reportLive}
-        onSaveCopy={editor.saveCopy}
       />
       {typeof modal === "object" && "pageId" in modal && (
         <SceneMapPage
@@ -1123,17 +1047,14 @@ export function ScenesPanel({
           videoReason={
             !mediaEnabled
               ? "Add video on the desktop holding the campaign."
-              : broadcasting
-                ? "Stop live editing to add video."
-                : offline
-                  ? "Reconnect to add video."
-                  : "Free an audio or video track to add video."
+              : offline
+                ? "Reconnect to add video."
+                : "Free an audio or video track to add video."
           }
           full={full}
           item={replacement}
           keepFraming={keepFraming}
           setKeepFraming={setKeepFraming}
-          live={broadcasting}
           problem={editor.error}
           choose={choose}
           sources={sources}

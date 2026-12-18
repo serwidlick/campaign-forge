@@ -1,130 +1,38 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkSceneControls({ page, open, button, canvas }) {
   await checkSafetyBar({ page, open, button });
   await checkOutputBar({ page, open, button, canvas });
-  const tools = page.getByLabel("Live table tools");
+  await checkTemporaryReplacement({ page, open, button });
   const footer = page.getByRole("region", { name: "On screen" });
-  const pointer = button("Show pointer");
-  const stop = button("Stop live");
-  // Blank is last: it stays in the safety group at the top, not this line.
-  const controls = [
-    canvas,
-    footer,
-    tools,
-    pointer,
-    stop,
-    button(
-      "Blank Screen 1",
-      page.getByRole("group", { name: "Screen safety" }),
-    ),
-  ];
-  const geometry = () =>
-    Promise.all(controls.map((node) => node.boundingBox()));
   for (const width of [320, 390, 895, 897, 1280]) {
-    await open(
-      width,
-      "liveMap&details" + (width === 1280 ? "&count=1" : ""),
-      770,
-    );
-    const privateBar = await footer.boundingBox();
-    await button("Edit live").click();
-    await tools.waitFor();
+    await open(width, "liveMap&details", 770);
+    const controls = [
+      canvas,
+      footer,
+      button("Open TV copy"),
+      button("Preview for Screen 1"),
+      button("Blank Screen 1"),
+    ];
+    const geometry = () => Promise.all(controls.map((n) => n.boundingBox()));
     const before = await geometry();
-    assert.deepEqual(before[1], privateBar, "Live footer at " + width);
-    assert.ok(before.every(Boolean));
-    assert.ok(
-      before[5].y + before[5].height <= before[0].y,
-      "Blank should stay above the canvas at " + width,
-    );
-    for (const rect of before.slice(2, 5))
-      assert.ok(
-        Math.abs(
-          rect.y + rect.height / 2 - before[2].y - before[2].height / 2,
-        ) < 1,
-        "Live controls should stay on one line at " + width,
-      );
-    // A failed tool can leave a long message while the GM keeps editing.
-    await page.evaluate(() => {
-      window.controller.state.setState({
-        toolError: {
-          source: "edit",
-          message: "The tool lost contact with the screen. Select it again.",
-        },
-      });
-    });
-    await footer.getByText(/The tool lost contact/).waitFor();
-    assert.deepEqual(await geometry(), before, "Tool failure at " + width);
-    await button("Dismiss", footer).click();
+    await openTvCopy(page, button);
     assert.deepEqual(await geometry(), before);
-    await button("Timer", tools).click();
-    const menu = page.getByRole("dialog", { name: "Timer" });
-    await menu.waitFor();
-    const panel = await menu.boundingBox();
-    await menu.getByLabel("Seconds").fill("60");
-    assert.ok(await button("Start timer", menu).isDisabled());
-    assert.deepEqual(
-      await menu.boundingBox(),
-      panel,
-      "Timer validation at " + width,
-    );
-    await menu.getByLabel("Seconds").fill("00");
-    assert.ok(
-      panel.x >= 0 &&
-        panel.x + panel.width <= width &&
-        panel.y > 0 &&
-        panel.y + panel.height <= before[2].y,
-      "Timer menu should stay on screen and above toolbar at " + width,
-    );
-    if (process.env.CF_SCENE_SHOTS)
-      await page.screenshot({
-        path: "src-tauri/target/timer-" + width + ".png",
-      });
-    await button(width === 1280 ? "1 min" : "5 min", menu).click();
-    await button("Stop timer").waitFor();
-    if (width === 1280)
-      await page.waitForFunction(() =>
-        window.actions.some(
-          (c) => c.mark?.kind === "timer" && c.mark.seconds < 60,
-        ),
-      );
-    if (process.env.CF_SCENE_SHOTS)
-      await page.screenshot({
-        path: "src-tauri/target/toolbar-" + width + ".png",
-      });
-    assert.deepEqual(
-      await geometry(),
-      before,
-      "Timer moved the toolbar at " + width,
-    );
+    assert.ok(before[4].y + before[4].height <= before[0].y);
+    assert.equal(await page.getByLabel("Live table tools").count(), 0);
     assert.ok(
       await footer.evaluate((el) =>
         [el, ...el.querySelectorAll("div, button")].every(
           (node) => node.scrollWidth <= node.clientWidth + 1,
         ),
       ),
-      "Clipped live controls at " + width,
+      "Clipped scene controls at " + width,
     );
-    await button("Ping", tools).click();
-    await button("Stop ping").waitFor();
-    assert.deepEqual(await geometry(), before);
-    await button("Draw", tools).click();
-    await button("Stop drawing").click();
-    assert.equal(
-      await button("Draw", tools).evaluate(
-        (el) => el === document.activeElement,
-      ),
-      true,
-    );
-    assert.deepEqual(await geometry(), before);
-    await pointer.click();
-    assert.deepEqual(await geometry(), before);
-    await stop.click();
   }
   console.log(
-    "Live map tools stay available without moving the canvas or other controls",
+    "Private editing keeps screen safety, preview and recovery available",
   );
-
   await open(1280, "picture");
   const road = button(/^Hill road/).locator("img");
   const ferry = button(/^Last ferry/).locator("img");
@@ -162,19 +70,27 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   await ferry.evaluate((img) => {
     window.originalPreview = img;
   });
-  await button("Edit live").click();
-  await stop.waitFor();
-  await page.getByLabel("Visible text").fill("New live caption");
-  await page.waitForFunction(() =>
-    window.actions.some((c) => c.action === "updateLive"),
+  await openTvCopy(page, button);
+  await page.getByLabel("Visible text").fill("New private caption");
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((c) => c.action === "updateLive"),
+    ),
+    false,
   );
+  await page.evaluate(() => (window.holdThumbnail = true));
   await button("Save scene").click();
   await notify(true);
   await road.waitFor({ state: "detached" });
   assert.ok(await page.evaluate(() => window.originalPreview.isConnected));
   await notify(false);
   await ferry.waitFor({ state: "detached" });
-  await stop.click();
+  await page.waitForFunction(() => !!window.finishThumbnail);
+  await page.evaluate(() => {
+    window.holdThumbnail = false;
+    window.finishThumbnail();
+    window.finishThumbnail = undefined;
+  });
   await ferry.waitFor();
   await page.evaluate(() => window.offline(true));
   await ferry.waitFor({ state: "detached" });
@@ -210,9 +126,85 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   );
 }
 
+async function checkTemporaryReplacement({ page, open, button }) {
+  await open(1280);
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, {
+      variant: "only",
+      countdownSeq: 1,
+      countdowns: [
+        {
+          id: "clock",
+          number: 1,
+          durationMs: 60000,
+          remainingMs: 41000,
+          untilMs: null,
+        },
+      ],
+    });
+    return window.controller.poll();
+  });
+  const draft = page.getByLabel("Visible text");
+  await draft.fill("Unpublished edits");
+  const preview = button("Preview for Screen 1");
+  const review = page.getByRole("dialog", {
+    name: "Private preview for Screen 1",
+  });
+  await page.evaluate(() => {
+    window.previewFrame = {
+      data: "bm90LWEtcG5n",
+      reviewRequired: true,
+      proof: "approved",
+    };
+  });
+  await preview.click();
+  await review.getByText("Private preview unavailable").waitFor();
+  await page.waitForTimeout(550);
+  assert.ok(await button("Show on Screen 1", review).isDisabled());
+  await button("Back to scene", review).click();
+  await page.evaluate(() => delete window.previewFrame);
+  await preview.click();
+  await review.getByText(/Countdown 1.*paused/).waitFor();
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { countdownSeq: 2 });
+    return window.controller.poll();
+  });
+  await review.getByText(/The clocks changed/).waitFor();
+  assert.ok(await button("Show on Screen 1", review).isDisabled());
+  await button("Back to scene", review).click();
+  await preview.click();
+  await review.getByText(/Countdown 1.*paused/).waitFor();
+  assert.doesNotMatch(
+    await review.innerText(),
+    /last live copy|Save as new scene|Save another copy|saved to Scenes/i,
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((a) =>
+        ["show", "updateLive", "editLive"].includes(a.action),
+      ),
+    ),
+    false,
+  );
+  await button("Show on Screen 1", review).click();
+  await review.waitFor({ state: "detached" });
+  assert.equal(await draft.inputValue(), "Unpublished edits");
+  assert.equal(await page.evaluate(() => window.lastSavedScene), undefined);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions
+        .filter((a) =>
+          ["show", "readLive", "editLive", "updateLive"].includes(a.action),
+        )
+        .map((a) => [a.action, a.target, a.scene?.items[0].text]),
+    ),
+    [["show", 1, "Unpublished edits"]],
+  );
+}
+
 async function checkOutputBar({ page, open, button, canvas }) {
   const footer = page.getByRole("region", { name: "On screen" });
-  const edit = button("Edit live", footer);
+  const edit = button("Open TV copy", footer);
   const preview = button("Preview for Screen 1", footer);
   const layout = () =>
     Promise.all(
@@ -232,22 +224,9 @@ async function checkOutputBar({ page, open, button, canvas }) {
       status.screens[1].display = "blank";
       state.setState({ status });
     });
-    const note = footer.getByText(/A handout uses its whole body/);
-    await note.waitFor();
+    // Whole-body review is required on Show. Private recovery stays available.
+    assert.ok(await edit.isEnabled());
     assert.deepEqual(await layout(), initial, "Screen status at " + width);
-    // A wider system font wraps the note onto another line. The row only
-    // reserves three, so the note must clamp instead of growing the bar.
-    const clipped = await note.evaluate((node) => {
-      node.style.letterSpacing = "4px";
-      return node.scrollHeight > node.clientHeight;
-    });
-    assert.ok(clipped, "Exercise a note longer than three lines");
-    assert.equal(await note.getAttribute("title"), await note.textContent());
-    assert.deepEqual(
-      await layout(),
-      initial,
-      "Screen status with a wider font at " + width,
-    );
     await page.evaluate(() => window.controller.poll());
     await edit.waitFor();
     await page.evaluate(() =>
@@ -279,7 +258,7 @@ async function checkOutputBar({ page, open, button, canvas }) {
     assert.deepEqual(
       await edit.boundingBox(),
       editBox,
-      "Opening live at " + width,
+      "Reading TV at " + width,
     );
     assert.deepEqual(await layout(), initial);
     await page.evaluate(() => window.dropFirst());
@@ -313,20 +292,22 @@ async function checkSafetyBar({ page, open, button }) {
     ]);
     assert.equal(await button("Blank Screen 1", safety).innerText(), "Blank 1");
     const where = await safety.boundingBox();
-    await button("Edit live").click();
-    await button("Stop live").waitFor();
-    assert.deepEqual(await names(), initial, "Live reordered the safety group");
+    await openTvCopy(page, button);
+    assert.deepEqual(
+      await names(),
+      initial,
+      "Recovery reordered the safety group",
+    );
     assert.deepEqual(await safety.boundingBox(), where);
     if (width > 1000) {
       await button("Queue").click();
       await page.getByRole("region", { name: "Queue" }).waitFor();
       assert.deepEqual(await names(), initial);
       assert.deepEqual(await safety.boundingBox(), where);
-      await button("Stop live").waitFor();
+      await button("Open TV copy").waitFor();
       await button("Library").click();
       assert.deepEqual(await safety.boundingBox(), where);
     }
-    await button("Stop live").click();
   }
 
   // The first Tab stop is the scene's own, and Enter in the name field
@@ -385,6 +366,6 @@ async function checkSafetyBar({ page, open, button }) {
   );
   assert.equal(await blanks(), before + 1);
   console.log(
-    "The safety group keeps its order and place in both sidebars and during live editing, and Blank needs a deliberate choice",
+    "The safety group keeps its order and place in both sidebars and while opening a TV copy, and Blank needs a deliberate choice",
   );
 }

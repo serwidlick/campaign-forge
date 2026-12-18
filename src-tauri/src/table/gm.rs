@@ -16,7 +16,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::pdf;
-use crate::storage::{AppState, CampaignPatch, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
+use crate::storage::{AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
 use crate::watcher::FILES_CHANGED_EVENT;
 
 use super::TableState;
@@ -51,12 +51,6 @@ fn decode_base64(data: &str) -> Result<Vec<u8>, ApiError> {
 #[serde(rename_all = "camelCase")]
 struct Id {
     id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateCampaign {
-    input: CampaignPatch,
 }
 
 #[derive(Deserialize)]
@@ -156,12 +150,6 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
     let state = app.state::<AppState>();
     match command {
         "get_campaign" => ok(state.current_campaign()),
-        "patch_campaign" => {
-            let a: UpdateCampaign = args(args_json)?;
-            let meta = state.patch_campaign(a.input).map_err(storage_error)?;
-            notify(app, DiskChanges::campaign());
-            ok(meta)
-        }
         "list_elements" => ok(state.list_elements().map_err(storage_error)?),
         "read_element" => {
             let a: Id = args(args_json)?;

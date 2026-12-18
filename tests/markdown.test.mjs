@@ -46,29 +46,29 @@ test("ordinary prose, element links and literal code stay rich text", () => {
     assert.equal(needsMarkdownSource(body), false, body);
 });
 
-test("escaped or nonstandard headings stay distinct from the real player section", async () => {
-  const { hasPlayersSection } = await loadModule(
+test("source mode preserves heading syntax and the editor flags duplicate public sections", async () => {
+  const { playerSectionStatus } = await loadModule(
     "/src/features/player/player-model.ts",
   );
-  for (const literal of [
-    "\\## Players know",
-    "## Players know\\:",
-    "&#35;# Players know",
-    "&#x23;# Players know",
-    "&num;# Players know",
-    "## Players know&colon;",
-    "## Players know # #",
-    "  ## Players know",
-    "    ## Players know",
-    "\t## Players know",
-    "Private\r## Players know",
-    "##\tPlayers know",
-    "Players know\n---",
+  for (const [literal, before, after] of [
+    ["\\## Players know", "whole", "section"],
+    ["## Players know\\:", "section", "check"],
+    ["&#35;# Players know", "whole", "section"],
+    ["&#x23;# Players know", "whole", "section"],
+    ["&num;# Players know", "whole", "section"],
+    ["## Players know&colon;", "section", "check"],
+    ["## Players know # #", "check", "section"],
+    ["  ## Players know", "section", "check"],
+    ["    ## Players know", "check", "section"],
+    ["\t## Players know", "check", "section"],
+    ["Private\r## Players know", "check", "check"],
+    ["##\tPlayers know", "section", "check"],
+    ["Players know\n---", "section", "check"],
   ]) {
     const privatePart = literal + "\n\nThe key is under the floor.";
     const body = privatePart + "\n\n## Players know\n\nThe gate is locked.";
-    assert.equal(hasPlayersSection(privatePart), false, literal);
-    assert.equal(hasPlayersSection(body), true, literal);
+    assert.equal(playerSectionStatus(privatePart), before, literal);
+    assert.equal(playerSectionStatus(body), after, literal);
     assert.equal(needsMarkdownSource(body), true, literal);
   }
 });

@@ -59,7 +59,6 @@ function renderControls(status, { preview = null, embedded = false } = {}) {
   const state = createStore(() => ({
     status,
     preview,
-    preserved: [],
   }));
   return renderToStaticMarkup(
     createElement(ScreenControls, {
@@ -86,7 +85,7 @@ test("a paired screen offers a shortcut to the scene editor after approval", () 
   assert.match(management({}, null, 0), /Back to scene editor/);
 });
 
-test("screen management keeps TV controls and live copy recovery without a presentation composer", () => {
+test("screen management keeps TV controls without a presentation composer or save prompt", () => {
   const dialog = management({
     sceneId: "lake",
     title: "Lake",
@@ -98,12 +97,11 @@ test("screen management keeps TV controls and live copy recovery without a prese
     "Blank",
     "Replace screen",
     "Disconnect",
-    "Save as new scene",
   ])
     assert.ok(dialog.includes(label), label);
   assert.doesNotMatch(
     dialog,
-    /<textarea|<select|Prepare a scene|Quick message|Preview for screen/,
+    /<textarea|<select|Prepare a scene|Quick message|Preview for screen|Save as new scene/,
   );
 });
 
@@ -211,7 +209,7 @@ test("sound tests show per-TV playback and keep Blank available through blocked 
   assert.doesNotMatch(testButton(late), /disabled=/);
 });
 
-test("each last live copy is offered once from a confirmed screen", () => {
+test("managing one or all screens never prompts to save temporary pictures", () => {
   const first = {
     target: 1,
     phase: "connected",
@@ -221,30 +219,19 @@ test("each last live copy is offered once from a confirmed screen", () => {
     variant: "old",
   };
   const second = { ...first, target: 2 };
-  function render(target, a, b) {
-    return renderControls(
+  function check(target, a, b) {
+    const html = renderControls(
       { ...a, target, screens: [a, b] },
       { embedded: true },
     );
+    assert.match(html, target ? /Blank<\/button>/ : /Blank all<\/button>/);
+    assert.doesNotMatch(html, /Replacing Screen|last live copy|\bSave\b/i);
   }
-  assert.doesNotMatch(render(1, first, second), /Save as new scene/);
-  assert.match(
-    render(1, first, { ...second, display: "sending" }),
-    /Replacing Screen 1/,
-  );
-  const group = render(0, { ...first, display: "sending" }, second);
-  assert.match(group, /Replacing Screen 2/);
-  assert.equal(group.match(/Save as new scene/g)?.length, 1);
-  assert.equal(
-    render(0, first, { ...second, variant: "different" }).match(
-      /Save as new scene/g,
-    )?.length,
-    2,
-  );
-  assert.doesNotMatch(
-    render(0, { ...first, variant: null }, { ...second, variant: null }),
-    /Save as new scene/,
-  );
+  check(1, first, second);
+  check(1, first, { ...second, display: "sending" });
+  check(0, { ...first, display: "sending" }, second);
+  check(0, first, { ...second, variant: "different" });
+  check(0, { ...first, variant: null }, { ...second, variant: null });
 });
 
 test("the current handout can be paged without exposing the next private preview", () => {

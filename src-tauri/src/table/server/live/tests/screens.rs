@@ -752,7 +752,7 @@ async fn screen_only_receives_the_reviewed_text_and_rechecks_the_file() {
     let page = campaign.create_element("location", "Ferry", None).unwrap();
     let id = page.meta.id;
     let preview = || command(s, json!({"action":"preview","id":id}));
-    assert!(preview().await.is_err());
+    assert_eq!(preview().await.unwrap()["preview"]["title"], "Ferry");
     let write = |base: String, shared: bool, body: &str| {
         campaign
             .save_element(SaveElementInput {
@@ -775,7 +775,7 @@ async fn screen_only_receives_the_reviewed_text_and_rechecks_the_file() {
     assert_eq!(read(poll().await).await["state"], "blank");
     let version = write(
         version,
-        true,
+        false,
         "GM secret\n## Players know\nMeet at dusk.\n  ## GM\nSecret",
     );
     let show = |p: Value| {
@@ -795,6 +795,17 @@ async fn screen_only_receives_the_reviewed_text_and_rechecks_the_file() {
         json!({"state":"present","title":"Ferry","message":false,"text":"Meet at dusk.","page":1,"revision":sent["revision"]})
     );
     assert!(s.spotlight.borrow().element.is_none());
+    assert!(
+        share::shared_element(&campaign, &id, None)
+            .unwrap()
+            .is_none()
+    );
+    let version = write(
+        version,
+        true,
+        "GM secret\n## Players know\nMeet at dusk.\n  ## GM\nSecret",
+    );
+    assert_eq!(read(poll().await).await, frame);
     write(version, false, "The secret.");
     assert_eq!(read(poll().await).await["state"], "blank");
     table.close().await;

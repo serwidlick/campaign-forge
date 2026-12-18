@@ -77,7 +77,6 @@ export function SceneLayers({
   group,
   toggle,
   interacting,
-  live,
   update,
   updateVideo,
 }: {
@@ -91,7 +90,6 @@ export function SceneLayers({
   group: string[];
   toggle: (id: string) => void;
   interacting: boolean;
-  live: boolean;
   update: (item: SceneItem) => void;
   updateVideo?: (track: Video, key: Switch) => void;
 }) {
@@ -167,11 +165,8 @@ export function SceneLayers({
           const included = group.includes(id);
           const groupable = kind !== "video" && !interacting;
           const { name, type, title } = identities.get(id)!;
-          const reveal = live && change ? "Reveal live" : "Reveal";
           const readOnly = !change
-            ? live
-              ? "Stop live editing to change video layers"
-              : "Reconnect to edit video layers"
+            ? "Reconnect to edit video layers"
             : undefined;
           return (
             <div
@@ -240,24 +235,17 @@ export function SceneLayers({
               </button>
               <button
                 type="button"
-                className={
-                  icon + " h-7 px-0! " + (live && change ? "w-16" : "w-11")
-                }
-                aria-label={(hidden ? reveal : "Hide") + " " + name}
+                className={icon + " h-7 px-0! w-11"}
+                aria-label={(hidden ? "Reveal" : "Hide") + " " + name}
                 aria-description={type}
                 title={
-                  readOnly ??
-                  (hidden
-                    ? live
-                      ? "Reveal on the live screen"
-                      : "Reveal in this draft"
-                    : "Hide item")
+                  readOnly ?? (hidden ? "Reveal in this draft" : "Hide item")
                 }
                 disabled={locked || !change}
                 onClick={() => change?.("hidden")}
               >
                 {hidden ? (
-                  <span className="text-[11px]">{reveal}</span>
+                  <span className="text-[11px]">Reveal</span>
                 ) : (
                   <Eye size={15} />
                 )}

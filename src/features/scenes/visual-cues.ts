@@ -91,7 +91,7 @@ export function cueProblem(cue: VisualCue, scene?: Scene, sources?: Sources) {
     if (!cue.sourceId)
       return cue.kind === "image"
         ? "Choose an approved picture."
-        : "Choose a shared portrait.";
+        : "Choose a portrait.";
     if (sources && !sourceById(sources[cue.kind], cue.sourceId)?.available)
       return "This card is unavailable. Choose a new source.";
   }

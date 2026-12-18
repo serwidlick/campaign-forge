@@ -797,7 +797,7 @@ function SharedCheck({
       className={`flex cursor-pointer items-center gap-1.5 self-center pb-1 text-[11px] ${
         checked ? "text-ember-300" : "text-ink-400"
       }`}
-      title={`Share this ${what} with players who can see the map. Scenes require the map and linked pages to be shared with everyone. Fog can still hide it.`}
+      title={`Share this ${what} with players who can see the map. Scenes require the detail and any linked page to be shared with everyone. Fog can still hide it.`}
     >
       <input
         type="checkbox"

@@ -24,9 +24,9 @@ export function mapMarks(
   function resolveTarget(id?: string) {
     if (!id || id === currentId) return;
     const map = sourceById(sources.map, id);
-    if (map?.available) return { name: map.name, action: "Open map" as const };
+    if (map?.publicLink) return { name: map.name, action: "Open map" as const };
     const page = sourceById(sources.handout, id);
-    if (page?.available)
+    if (page?.publicLink)
       return { name: page.name, action: "Open page" as const };
   }
   const result: MapMark[] = [];

@@ -5,6 +5,45 @@ import { loadModule } from "./load-module.mjs";
 const path = "assets/portrait.png";
 const mira = { id: "mira", name: "Mira" };
 
+test("switching campaigns retires local portraits and PDFs, including pending reads, without revoking a player view", async (t) => {
+  const [{ store }, { cachedAssetUrl, releasePlayerAssets }] = await loadModule(
+    ["/tests/store-fixture.mjs", "/src/lib/asset-cache.ts"],
+  );
+  const revoke = t.mock.method(URL, "revokeObjectURL");
+  const late = Promise.withResolvers();
+  const pdf = "assets/docs/guide.pdf";
+  const reader = t.mock.fn(async (asset) =>
+    asset === path && store.getState().campaign.path === "/first"
+      ? late.promise
+      : new TextEncoder().encode(store.getState().campaign.path).buffer,
+  );
+  const loadPdf = () => cachedAssetUrl("local", pdf, reader, "application/pdf");
+  const loadPortrait = () => cachedAssetUrl("local", path, reader);
+  store.setState({ campaign: { id: "copy", path: "/first" } });
+  const playerReader = async () => new ArrayBuffer(1);
+  const player = await cachedAssetUrl("player", path, playerReader);
+  const first = await loadPdf();
+  assert.equal(await loadPdf(), first);
+  assert.equal(reader.mock.calls.length, 1);
+  const pending = loadPortrait();
+  store.getState().closeCampaign();
+  store.setState({ campaign: { id: "copy", path: "/second" } });
+  const second = await loadPdf();
+  const fresh = await loadPortrait();
+  late.resolve(new ArrayBuffer(1));
+  await assert.rejects(pending, /campaign changed/);
+  assert.notEqual(first, second);
+  assert.equal(await (await fetch(second)).text(), "/second");
+  assert.equal(await loadPortrait(), fresh);
+  assert.deepEqual(
+    revoke.mock.calls.map((c) => c.arguments[0]),
+    [first],
+  );
+  store.getState().closeCampaign();
+  assert.equal(await cachedAssetUrl("player", path, playerReader), player);
+  releasePlayerAssets(playerReader);
+});
+
 test("switching preview source revokes the old portrait even if the same path is denied", async (t) => {
   const { cachedAssetUrl } = await loadModule("/src/lib/asset-cache.ts");
   const revoke = t.mock.method(globalThis.URL, "revokeObjectURL");

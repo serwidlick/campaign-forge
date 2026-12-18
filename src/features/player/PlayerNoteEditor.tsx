@@ -194,7 +194,7 @@ export function PlayerNoteEditor({
           }`}
         >
           {draft.shared ? <Eye size={13} /> : <EyeOff size={13} />}
-          {draft.shared ? "Shared with the table" : "Only you and the GM"}
+          {draft.shared ? "Player sharing on" : "Player sharing off"}
         </button>
         <span className="flex-1" />
         {confirming ? (
@@ -228,6 +228,11 @@ export function PlayerNoteEditor({
           </Button>
         )}
       </div>
+
+      <p className="text-xs text-ink-400">
+        Sharing lets other players open this note on their devices. The GM can
+        show it as a handout on TV even when sharing is off.
+      </p>
 
       {error && <p className="text-xs text-red-300">{error}</p>}
     </div>

@@ -50,9 +50,9 @@ try {
   await button("Now playing").click();
   await checkPixels(monitor);
   const view = panel.getByLabel("Viewing screen");
-  await view.selectOption({ label: "Viewing Screen 2" });
+  await view.selectOption({ label: "Watching Screen 2" });
   await expectMessage(monitor);
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   await expectMessage(monitor);
   assert.equal(await panel.getByLabel("Live table tools").count(), 0);
   const instance = await panel.locator("iframe").elementHandle();
@@ -79,7 +79,7 @@ try {
     0,
     "A new pairing requires a fresh selection",
   );
-  await view.selectOption({ label: "Viewing Screen 1" });
+  await view.selectOption({ label: "Watching Screen 1" });
   await checkPixels(monitor);
   await page.evaluate(async () => {
     const startMs = Math.floor(performance.now());

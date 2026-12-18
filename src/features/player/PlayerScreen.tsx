@@ -341,7 +341,7 @@ export function PlayerScreen({
             size="sm"
             variant="ghost"
             onClick={() => setNoteTitle("")}
-            title="Write a note. It is saved in the GM's campaign folder, for you and the GM until you share it."
+            title="Write a note in the GM's campaign folder. Other players can't open it by default. The GM can show it on TV."
           >
             <Plus size={13} /> Note
           </Button>

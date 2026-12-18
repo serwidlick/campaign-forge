@@ -8,21 +8,33 @@ export async function checkEncounter(page, modules) {
   const show = (name) =>
     page.getByRole("checkbox", { name: "Show on screen for " + name });
   const label = (name) => page.getByLabel("Display name for " + name);
+  const readSaved = () => page.evaluate(() => window.saveEncounter());
 
   assert.equal(await show("Count").isChecked(), true);
   assert.equal(await label("Count").inputValue(), "Masked rider");
+  assert.equal(
+    await page
+      .getByText(/linked page is missing|share the encounter with everyone/i)
+      .count(),
+    0,
+  );
   assert.equal(await show("Guard").isChecked(), false);
-  assert.ok(await label("Guard").isDisabled());
+  assert.ok(await label("Guard").isEnabled());
   await show("Guard").check();
+  await page.getByText("The linked page is missing or protected.").waitFor();
   assert.equal(await label("Guard").inputValue(), "");
   assert.equal(await label("Guard").getAttribute("placeholder"), "Guard");
   await label("Guard").fill("   ");
   assert.equal(await label("Guard").inputValue(), "");
   await label("Guard").fill("Gatekeeper");
   await show("Guard").uncheck();
-  assert.ok(await label("Guard").isDisabled());
+  assert.equal(await label("Guard").inputValue(), "Gatekeeper");
+  const hidden = (await readSaved()).combatants[1];
+  assert.equal(hidden.showOnScreen, false);
+  assert.equal(hidden.screenName, "");
   await show("Guard").check();
   assert.equal(await label("Guard").inputValue(), "Gatekeeper");
+  assert.equal((await readSaved()).combatants[1].screenName, "Gatekeeper");
   await show("Count").uncheck();
   await show("Scout").check();
   await page.getByText(/This combatant is hidden or restricted/).waitFor();
@@ -31,9 +43,20 @@ export async function checkEncounter(page, modules) {
   await page.getByLabel("Add a combatant").fill("Sailor");
   await page.getByRole("button", { name: /Sailor.*one-off/ }).click();
   assert.equal(await show("Sailor").isChecked(), false);
+  // Preparing an alias must not publish an initial or even change the file.
+  const beforeAlias = await readSaved();
+  await label("Sailor").fill("Harbour master");
+  assert.equal(await show("Sailor").isChecked(), false);
+  assert.deepEqual(await readSaved(), beforeAlias);
+  await label("Sailor").press("Tab");
+  assert.ok(
+    await show("Sailor").evaluate((box) => box === document.activeElement),
+  );
   await show("Sailor").check();
-  const saved = await page.evaluate(() => window.saveEncounter());
+  const saved = await readSaved();
   const [count, guard, scout, sailor] = saved.combatants;
+  assert.equal(saved.shared, false);
+  assert.equal(count.element, "private-character");
   assert.equal(count.showOnScreen, false);
   assert.equal(count.screenName, "");
   assert.equal(count.hp, 17);
@@ -44,6 +67,8 @@ export async function checkEncounter(page, modules) {
   assert.equal(scout.hidden, true);
   assert.deepEqual(scout.audience, ["seat-1"]);
   assert.equal(sailor.showOnScreen, true);
+  assert.equal(sailor.screenName, "Harbour master");
+  assert.equal(sailor.name, "Sailor");
   assert.equal(saved.turn, 0);
   assert.equal(saved.round, 3);
 
@@ -52,11 +77,34 @@ export async function checkEncounter(page, modules) {
   }, saved);
   await page.reload();
   assert.equal(await show("Count").isChecked(), false);
+  assert.equal(await label("Count").inputValue(), "");
   assert.equal(await show("Guard").isChecked(), true);
   assert.equal(await label("Guard").inputValue(), "Gatekeeper");
   assert.equal(await show("Sailor").isChecked(), true);
+  assert.equal(await label("Sailor").inputValue(), "Harbour master");
+  await label("Sailor").fill("");
   assert.equal(await label("Sailor").inputValue(), "");
   assert.equal(await label("Sailor").getAttribute("placeholder"), "Sailor");
+  const cleared = (await readSaved()).combatants[3];
+  assert.equal(cleared.showOnScreen, true);
+  assert.equal(cleared.screenName, "");
+  const hp = page.getByLabel("Hit points", { exact: true }).first();
+  await hp.fill("-21");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "-4");
+  await hp.focus();
+  await hp.blur();
+  assert.equal(await hp.inputValue(), "-4");
+  const afterBlur = await readSaved();
+  assert.equal(afterBlur.combatants[0].hp, -4);
+  // Deliberately retyping the displayed number is still a damage edit.
+  await hp.fill("");
+  await hp.fill("-4");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "-8");
+  await hp.fill("+25");
+  await hp.press("Enter");
+  assert.equal(await hp.inputValue(), "17");
   if (process.env.CF_SCENE_SHOTS)
     await page.screenshot({
       path: "src-tauri/target/encounter-turn-order.png",

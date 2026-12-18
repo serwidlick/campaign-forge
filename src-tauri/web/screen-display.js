@@ -789,6 +789,8 @@ export function createDisplay(window, post, allowed, observer, readImage) {
   }
 
   return {
+    // Bound a burst of superseded frames on both the TV and GM monitor.
+    redrawLimit: 1500,
     visuals,
     playback,
     marks,

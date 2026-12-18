@@ -45,7 +45,7 @@ Scene inspector                       Now playing
   [ Try here ]   [ Done ]
 ```
 
-- **Try here** plays on the GM canvas and auditions a linked sound locally once, even when previewing several display sizes. In the first release, disable authoring and local trials during **Edit live**. A GM can still trigger saved effects from Now playing. Moving a cue uses the existing canvas coordinates and one undo step per drag. Outside placement mode the overlay ignores map gestures.
+- **Try here** plays on the GM canvas and auditions a linked sound locally once, even when previewing several display sizes. Authoring and trials stay private. Use Now playing to trigger saved effects. Moving a cue uses the existing canvas coordinates and one undo step per drag. Outside placement mode the overlay ignores map gestures.
 - **Save scene** stores definitions. **Preview** lists the prepared effects privately, with **Try here** for each. **Show** makes that version available to the GM. It does not fire a manual cue. Saving a newer draft leaves the current buttons and player text alone until the scene is shown again.
 - Use one explicit **Player text** field. Never fill it from the GM label, notes, linked page or current turn. Show exactly what will appear, including wrapping and clipping, before saving.
 
@@ -75,7 +75,7 @@ Offer **2 s**, **4 s**, **8 s** and a custom duration of 1–30 seconds. Limit a
 
 ### 1. Prove the complete path with one focus ring
 
-Build a developer fixture with a predefined ring on a still map. Trigger and clear it from Now playing without opening **Edit live**, starting an audio track, regenerating the scene image or writing to disk. Exercise the same path from an authorised remote GM.
+Build a developer fixture with a predefined ring on a still map. Trigger and clear it from Now playing without opening Scenes, starting an audio track, regenerating the scene image or writing to disk. Exercise the same path from an authorised remote GM.
 
 - **Identify the actual presentation.** Extend [screen state](../../src-tauri/src/table/server/screen.rs) with a host-issued identifier shared by recipients of one committed Show, including stills. A later Show gets a new identifier. Preserve it across ordinary redraws of that presentation. A live edit on one member of a joint presentation splits that display into a new presentation. Re-select the changed group and scope mixer actions to the remaining speakers. Keep per-screen picture revisions for stale-command checks. Two independent Shows of the same scene are different audiences. Reuse [picture targeting](../../src/features/table/now-playing-screens.ts) and keep mixer destinations separate.
 - **Check the selected TVs.** The existing [display selection](../../src-tauri/src/table/server/screen/displays.rs) uses zero for all connected TVs. A presentation can occupy two of three displays. Add an exact, host-validated target set for visual cues. Never turn that pair into an all-screen command. Validate the whole set before accepting any part.

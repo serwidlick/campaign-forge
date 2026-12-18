@@ -144,7 +144,7 @@ export function BibleScreen() {
   // Opens on the table panel when the welcome screen asked for it
   // ("Continue and host"); the request is consumed here so a later campaign
   // opens on its elements as usual.
-  const [view, setView] = useState<
+  const [view, updateView] = useState<
     "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
@@ -173,13 +173,38 @@ export function BibleScreen() {
     (s) => s.session?.gm === true && s.connection === "reconnecting",
   );
   const leaveTable = useTableStore((s) => s.leave);
-  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarOpen, updateCalendarOpen] = useState(false);
+  const cancelNavigation = useCampaignStore((s) => s.cancelNavigation);
+  // Entering a panel is itself a navigation choice. A delayed page read
+  // must not dismiss the panel and discard its local work.
+  function setView(next: Parameters<typeof updateView>[0]) {
+    cancelNavigation();
+    updateView(next);
+  }
+  function setCalendarOpen(next: Parameters<typeof updateCalendarOpen>[0]) {
+    cancelNavigation();
+    updateCalendarOpen(next);
+  }
+  // A retry from the error banner has the same destination as the original
+  // click. Keep the current panel in place until the page is actually open.
+  useEffect(
+    () =>
+      useCampaignStore.subscribe((next, previous) => {
+        if (next.mainVisit === previous.mainVisit) return;
+        updateView((v) =>
+          v === "graph" || v === "table" || v === "import" ? "elements" : v,
+        );
+        updateCalendarOpen(false);
+      }),
+    [],
+  );
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
     (id: string) => {
-      setView("elements");
-      void select(id);
+      void select(id).then((result) => {
+        if (result === "main") updateView("elements");
+      });
     },
     [select],
   );

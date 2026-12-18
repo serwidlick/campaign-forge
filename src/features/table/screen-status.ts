@@ -145,6 +145,10 @@ export function commandStatus(
   if (screen?.phase !== "connected") return;
   return {
     ...screen,
+    sceneControls: status.sceneControls,
+    sceneSteps: status.sceneSteps,
+    supersedePlayback: status.supersedePlayback,
+    sceneChecks: status.sceneChecks,
     epoch: status.epoch,
     groupRevision: status.groupRevision,
     screens: status.screens,
@@ -203,15 +207,24 @@ export function soundTestSelection(status: ScreenStatus) {
 export function liveRestriction(status: ScreenStatus) {
   const { targets } = screenAudience(status);
   if (targets.some((s) => s.display === "background"))
-    return "Bring the screen to the foreground before editing live.";
+    return "Bring the screen to the foreground before changing the picture.";
   if (targets.some((s) => s.pendingPlayback))
     return "Wait for the scene switch or cancel it in Now playing.";
   if (targets.some((s) => s.liveEligibility === "poster"))
-    return "First frame only. Use Preview then Show to update this still.";
+    return "First frame only. Update this still in Scenes.";
   if (targets.some((s) => s.liveEligibility === "wholeBody"))
-    return "A handout uses its whole body. Preview changes before Show.";
+    return "A handout shows its whole body. Review changes in Scenes.";
   if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
-    return "Wait for the screen to confirm a live scene.";
+    return "Wait for the screen to confirm a scene.";
+}
+
+export function confirmedLiveCopy(s: ScreenSummary) {
+  return (
+    s.phase === "connected" &&
+    s.display === "showing" &&
+    !s.background &&
+    !s.pendingPlayback
+  );
 }
 
 // Send a disconnect acknowledgement only for a copy the GM was warned about.
@@ -222,13 +235,14 @@ export function lastLiveCopies(status: ScreenStatus) {
   const lost = new Map<string, ScreenSummary>();
   for (const screen of targets) {
     if (!screen.variant) continue;
-    if (lost.get(screen.variant)?.display !== "showing")
+    const previous = lost.get(screen.variant);
+    if (!previous || !confirmedLiveCopy(previous))
       lost.set(screen.variant, screen);
   }
   for (const screen of screens) {
     if (
       screen.variant &&
-      screen.display === "showing" &&
+      confirmedLiveCopy(screen) &&
       !targets.includes(screen)
     )
       lost.delete(screen.variant);
@@ -253,8 +267,7 @@ export function hasLiveCopy(status: ScreenStatus, receipt: ScreenReceipt) {
     status.epoch === receipt.epoch &&
     !!status.screens?.some(
       (s) =>
-        s.phase === "connected" &&
-        s.display === "showing" &&
+        confirmedLiveCopy(s) &&
         receipt.targets.some(
           (t) =>
             samePaint(s, t) ||
@@ -286,8 +299,6 @@ export interface ScreenSnapshot {
   status: ScreenStatus | null;
   checkPreviousScreen: boolean;
   previousTargets: number[];
-  /** Live copies already saved from Scenes or Manage screens. */
-  preserved: string[];
 }
 
 export function screenSnapshot(
@@ -307,11 +318,6 @@ export function screenSnapshot(
   }
   return {
     status,
-    preserved: sameHost
-      ? current.preserved.filter((id) =>
-          status.screens?.some((s) => s.variant === id),
-        )
-      : [],
     previousTargets: [...targets],
     checkPreviousScreen: targets.size > 0,
   };
@@ -324,7 +330,6 @@ export function sameSnapshot(current: ScreenSnapshot, next: ScreenSnapshot) {
     current.checkPreviousScreen === next.checkPreviousScreen &&
     JSON.stringify(current.previousTargets) ===
       JSON.stringify(next.previousTargets) &&
-    JSON.stringify(current.preserved) === JSON.stringify(next.preserved) &&
     JSON.stringify(current.status) === JSON.stringify(next.status)
   );
 }

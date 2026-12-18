@@ -77,6 +77,37 @@ test("ordered class rows override stale mirrors and determine slots", () => {
   );
 });
 
+test("automatic slots follow the class table until a second class grants Spellcasting", () => {
+  const slots = (...classes) => {
+    const parts = build.castingParts(
+      classes.map(([name, level, subclass = ""]) => ({
+        name,
+        level,
+        subclass,
+      })),
+    );
+    return model.slotsForClasses(parts);
+  };
+  const paladin = ["Paladin", 5];
+  const knight = ["Fighter", 7, "Eldritch Knight"];
+  const thirdLevel = { 1: 4, 2: 2 };
+  assert.deepEqual(slots(["Paladin", 1]).slots, {});
+  assert.deepEqual(slots(["Ranger", 2]).slots, { 1: 2 });
+  assert.deepEqual(slots(["Ranger", 3]).slots, { 1: 3 });
+  assert.deepEqual(slots(paladin).slots, thirdLevel);
+  assert.deepEqual(slots(["Rogue", 4, "Arcane Trickster"]).slots, { 1: 3 });
+  assert.deepEqual(slots(knight).slots, thirdLevel);
+  assert.deepEqual(slots(knight, ["Paladin", 1]).slots, thirdLevel);
+  assert.deepEqual(slots(paladin, ["Barbarian", 2]).slots, thirdLevel);
+  assert.deepEqual(slots(paladin, ["Warlock", 3]), {
+    slots: thirdLevel,
+    pact: { max: 2, level: 2 },
+  });
+  assert.deepEqual(slots(paladin, knight).slots, { 1: 4, 2: 3 });
+  assert.deepEqual(slots(["Wizard", 1], paladin).slots, thirdLevel);
+  assert.deepEqual(slots(["Artificer", 3], ["Wizard", 1]).slots, thirdLevel);
+});
+
 test("a manual class edit cannot consume already spent slots", () => {
   const spent = { 1: { max: 4, used: 4 }, 2: { max: 2, used: 1 } };
   const input = {

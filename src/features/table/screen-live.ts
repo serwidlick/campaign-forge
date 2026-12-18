@@ -1,6 +1,6 @@
 import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
-import type { ScreenStatus } from "@/lib/types";
+import type { SceneStep, ScreenStatus } from "@/lib/types";
 import { createLiveTools } from "./screen-tools";
 import { watchdog, type ScreenSession } from "./screen-session";
 import {
@@ -36,10 +36,9 @@ export function createLiveEditing(
   let queued: { scene: Scene; moving: boolean } | null = null;
   let rejectedError: string | undefined;
 
-  const { timerForUpdate, ...tools } = createLiveTools(session);
+  const { prepareToolUpdate, ...tools } = createLiveTools(session);
 
-  // The GM must explicitly enter live editing on a confirmed screen. Merely
-  // opening the same scene from the library never grants a live link.
+  // Only an explicit operation can request permission for a confirmed picture.
   async function startLive(
     selected: ScreenStatus,
     prepare: PrepareLive,
@@ -59,6 +58,7 @@ export function createLiveEditing(
         !liveEdit &&
         !uncertain &&
         now?.display === "showing" &&
+        (!seen.sceneControls || now.sceneControls) &&
         sameRevision(seen, now) &&
         sameDisplays(seen, now)
       );
@@ -90,13 +90,14 @@ export function createLiveEditing(
       const open = await Promise.race([prepare(), interrupted]);
       if (cancelled || !open) return;
       if (!current())
-        throw new Error("The screen changed. Choose Edit live again.");
+        throw new Error("The screen changed. Check the picture and try again.");
       checkCopy();
       timer = watchdog();
       const reply = await Promise.race([
         timer.wait(
           send({
             action: "editLive",
+            ...(seen.sceneControls && { sceneControls: true }),
             epoch: seen.epoch,
             target: seen.target,
             revision: seen.revision,
@@ -111,13 +112,14 @@ export function createLiveEditing(
         !sameRevision(seen, reply) ||
         reply.display !== "showing" ||
         !sameDisplays(seen, reply) ||
+        (seen.sceneControls && !reply.sceneControls) ||
         !reply.live
       )
         throw new Error("The screen changed while loading the live scene.");
       const restricted = liveRestriction(reply);
       if (restricted) throw new Error(restricted);
       if (!reply.liveProof)
-        throw new Error("Update the table host to enable live editing.");
+        throw new Error("Update the table host to use scene controls.");
       // The other TV can lose the last copy before the next status poll.
       if (protect && !hasLiveCopy(reply, protect)) {
         void poll();
@@ -166,10 +168,25 @@ export function createLiveEditing(
   // One request in flight, one replaceable draft. Send the first pointer
   // movement immediately and the latest as soon as the TV confirms paint.
   // Never flush/blur the text input or trail a long drag with a frame backlog.
-  async function updateLive(origin: Scene, scene: Scene, moving = false) {
+  async function updateLive(
+    origin: Scene,
+    scene: Scene,
+    moving = false,
+    reviewProof?: string,
+    sceneStep?: SceneStep,
+  ) {
     const { liveEdit, status: selected, busy, uncertain } = state.getState();
     const status = selected && commandStatus(selected, liveEdit?.destination);
     if (!liveEdit || liveEdit.origin !== origin || !status || uncertain) return;
+    if (
+      sceneStep &&
+      (!status.sceneSteps ||
+        busy ||
+        reviewProof ||
+        moving ||
+        liveEdit.destination === undefined)
+    )
+      return;
     if (scene.id !== origin.id) {
       stopLive(origin);
       return;
@@ -182,11 +199,14 @@ export function createLiveEditing(
     )
       return;
     if (busy === "updateLive") {
+      if (reviewProof) return;
       queued = { scene, moving };
       return;
     }
     if (busy) return;
     if (
+      !reviewProof &&
+      !sceneStep &&
       samePicture(scene, liveEdit.confirmed) &&
       (moving || !status.motionFrame)
     ) {
@@ -204,17 +224,16 @@ export function createLiveEditing(
       : { ...scene, name: liveEdit.confirmed.name };
     const ticket = session.advance();
     const { epoch, target, revision } = status;
-    const timer = watchdog(
-      "Live edit unconfirmed. Check the TV before resuming.",
-      9000,
-    );
+    const timer = watchdog("Check the screens before trying again.", 9000);
     session.trackPending({ epoch, target, revision });
     rejectedError = undefined;
     state.setState({ busy: "updateLive", error: null, preview: null });
-    const countdown = timerForUpdate(
+    const countdown = prepareToolUpdate(
       liveEdit.confirmed,
       outgoing,
       liveEdit.destination,
+      sceneStep,
+      reviewProof,
     );
     let releaseUnused: (() => void) | undefined;
     try {
@@ -222,6 +241,8 @@ export function createLiveEditing(
         send({
           action: "updateLive",
           ...(status.sceneChecks && { sceneChecks: true }),
+          ...(status.sceneControls && { sceneControls: true, reviewProof }),
+          ...(sceneStep && { sceneStep }),
           epoch,
           target,
           revision,
@@ -231,7 +252,7 @@ export function createLiveEditing(
           ...(moving && { moving: true }),
         }),
       );
-      // A committed pan can return a new timer grant after Stop live.
+      // A committed pan can return a new timer grant after the dialog closes.
       // Register it before discarding stale replies so finally can release it.
       if (!editRejected && toolProof)
         releaseUnused = countdown?.receive(next, toolProof);
@@ -257,7 +278,14 @@ export function createLiveEditing(
           );
         session.confirmed(target);
         const latest = takeQueued();
-        rejectedError = "Not sent · " + editRejected.message;
+        const message = "Not sent · " + editRejected.message;
+        if (liveEdit.destination !== undefined) {
+          // Now playing has no editable draft. Retire the rejected camera
+          // and its queued successor, and start from the TV on the next input.
+          state.setState({ busy: null, liveEdit: null, error: message });
+          return;
+        }
+        rejectedError = message;
         state.setState({ busy: null, error: rejectedError });
         if (latest && latest.scene !== scene)
           void updateLive(origin, latest.scene, latest.moving);
@@ -268,6 +296,8 @@ export function createLiveEditing(
         next.revision <= revision ||
         next.display !== "showing" ||
         !sameDisplays(status, next) ||
+        (status.sceneControls && !next.sceneControls) ||
+        (sceneStep && !next.sceneSteps) ||
         !liveProof
       )
         throw new Error("The screen did not confirm this edit. Check the TV.");
@@ -284,12 +314,19 @@ export function createLiveEditing(
         ...screenSnapshot(state.getState(), selectedStatus),
         liveEdit: {
           destination: liveEdit.destination,
+          ...(liveEdit.destination &&
+            status.presentationId &&
+            next.presentationId &&
+            next.presentationId !== status.presentationId && {
+              splitFrom: status.presentationId,
+            }),
           origin,
           confirmed: outgoing,
           proof: liveProof,
         },
       });
       if (latest) void updateLive(origin, latest.scene, latest.moving);
+      return true;
     } catch (err) {
       if (ticket !== session.generation) return;
       queued = null;
@@ -297,11 +334,72 @@ export function createLiveEditing(
         busy: null,
         liveEdit: null,
         uncertain: true,
-        error: "Live editing stopped. " + errorMessage(err),
+        error: "Scene update unconfirmed. " + errorMessage(err),
       });
       await poll();
     } finally {
       releaseUnused?.();
+      timer.stop();
+    }
+  }
+
+  // Only the proof is needed to apply a layer change. Leave the editor's
+  // preview and the running picture untouched while the host checks it.
+  async function checkLiveChange(origin: Scene, scene: Scene) {
+    const { status, liveEdit, busy, uncertain } = state.getState();
+    const seen = status && commandStatus(status, liveEdit?.destination);
+    const changed = new Error(
+      "The picture changed. Check the screens and try again.",
+    );
+    if (
+      !seen?.sceneControls ||
+      !liveEdit ||
+      liveEdit.origin !== origin ||
+      busy ||
+      uncertain ||
+      liveRestriction(seen)
+    )
+      throw changed;
+    const timer = watchdog(
+      "The host check timed out. The running picture has not changed.",
+      9000,
+    );
+    try {
+      const reply = await timer.wait(
+        send({
+          action: "previewLive",
+          sceneControls: true,
+          scene,
+          target: seen.target,
+          epoch: seen.epoch,
+          revision: seen.revision,
+          proof: liveEdit.proof,
+        }),
+      );
+      const latest = state.getState();
+      const now =
+        latest.status && commandStatus(latest.status, liveEdit.destination);
+      if (
+        !now ||
+        latest.liveEdit !== liveEdit ||
+        latest.busy ||
+        latest.uncertain ||
+        !sameRevision(seen, now) ||
+        !sameDisplays(seen, now) ||
+        !sameRevision(reply, seen) ||
+        !sameDisplays(reply, seen) ||
+        reply.display !== "showing" ||
+        liveRestriction(reply) ||
+        !reply.preview?.proof ||
+        !reply.preview.data
+      )
+        throw changed;
+      if (reply.preview.wholeBody)
+        throw new Error(
+          "Review the entire handout privately in Scenes before choosing Show.",
+        );
+      return reply.preview.proof;
+    } finally {
       timer.stop();
     }
   }
@@ -322,6 +420,7 @@ export function createLiveEditing(
     },
     controls: {
       startLive,
+      checkLiveChange,
       stopLive,
       ...tools,
       cancelQueuedFrame(origin: Scene) {

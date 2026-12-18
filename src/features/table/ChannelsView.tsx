@@ -1,7 +1,7 @@
 import { ArrowLeft, Ellipsis, Pause, Play, Square } from "lucide-react";
 import { useState, type Ref } from "react";
 import { channelLabel } from "@/features/scenes/channel-label";
-import type { Playback, PlaybackControl, PlaybackGroup } from "@/lib/types";
+import type { Playback, PlaybackGroup } from "@/lib/types";
 import {
   cueActive,
   mixState,
@@ -13,7 +13,7 @@ import { playlistQueue } from "./playlist-queue";
 import { squareButton, toolButton } from "./NowPlayingParts";
 import type { SceneTarget } from "./use-scene-target";
 
-type Send = (control: PlaybackControl) => void;
+type Send = SceneTarget["send"];
 type Channel = ReturnType<typeof mixState>["channels"][number];
 
 const modes = { playlist: "Playlist", together: "Together", cues: "Cues" };
@@ -114,7 +114,7 @@ function ChannelRow({
       role="group"
       aria-label={label}
       // Narrow lists put the name on its own line above the controls.
-      className="grid min-h-9 grid-cols-[auto_auto_minmax(3rem,1fr)_2.75rem_22px] items-center gap-x-2 gap-y-1 border-t border-ink-800 py-1 first:border-t-0 @max-[18rem]/channels:gap-x-1 @min-[30rem]/channels:grid-cols-[minmax(0,1fr)_auto_auto_minmax(4rem,9rem)_2.75rem_22px]"
+      className="grid min-h-9 grid-cols-[auto_auto_minmax(3rem,1fr)_2.75rem_1.75rem] items-center gap-x-2 gap-y-1 border-t border-ink-800 py-1 first:border-t-0 @max-[18rem]/channels:gap-x-1 @min-[30rem]/channels:grid-cols-[minmax(0,1fr)_auto_auto_minmax(4rem,9rem)_2.75rem_1.75rem]"
     >
       <span
         className="col-span-full truncate @min-[30rem]/channels:col-span-1"
@@ -143,7 +143,7 @@ function ChannelRow({
       />
       <button
         type="button"
-        className="inline-flex size-[22px] items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100"
+        className="inline-flex size-7 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100"
         aria-expanded={more}
         aria-label={"Pan and fades for " + label}
         title="Pan and fades"
@@ -214,10 +214,12 @@ export function ChannelsView({
   live,
   back,
   backRef,
+  switching,
 }: {
   live: SceneTarget;
   back: () => void;
   backRef: Ref<HTMLButtonElement>;
+  switching: boolean;
 }) {
   const { target, playback } = live;
   const choices = target
@@ -237,7 +239,9 @@ export function ChannelsView({
   const single = !!choice && choice.key !== "all";
   const mixes = choice?.group.map((s) => s.playback!) ?? [];
   const send: Send = (control) => {
-    if (choice) void playback.send(control, choice.group);
+    return choice
+      ? playback.send(control, choice.group)
+      : Promise.resolve(false);
   };
   const state = mixes.length ? mixState(mixes) : undefined;
   return (
@@ -259,7 +263,7 @@ export function ChannelsView({
           All channels
         </h3>
       </div>
-      {!target || !state ? (
+      {!target || !state || !choice ? (
         <p className="text-ink-300">
           {playback.playing.length
             ? "Choose a playing scene to see its channels."
@@ -267,34 +271,48 @@ export function ChannelsView({
         </p>
       ) : (
         <ChannelsBody
+          destination={choice.key}
           state={state}
           mixes={mixes}
           send={send}
           single={single}
           listed={live.state?.cues.map((t) => t.id) ?? []}
-          disabled={playback.blocked || playback.sending}
+          disabled={switching || playback.blocked || playback.sending}
           picker={
-            choices.length > 1 && (
-              <label className="flex min-w-0 items-center gap-2 text-ink-300">
-                Adjust
-                <select
-                  aria-label="Playback group or screen"
-                  className="h-7 min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-2 text-ink-100"
-                  value={choice?.key ?? ""}
-                  disabled={playback.blocked || playback.sending}
-                  onChange={(e) => {
-                    playback.setError("");
-                    select(e.target.value);
-                  }}
-                >
-                  {choices.map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )
+            <>
+              <p
+                role="status"
+                className="min-w-0 basis-full break-words text-xs text-ink-200"
+              >
+                Controlling <strong>{state.mix.name}</strong> ·{" "}
+                {choice.group.length === 1
+                  ? "Screen " +
+                    choice.group[0]!.target +
+                    (single ? " only" : "")
+                  : "Screens " + choice.group.map((s) => s.target).join(", ")}
+              </p>
+              {choices.length > 1 && (
+                <label className="flex min-w-0 items-center gap-2 text-ink-300">
+                  Adjust
+                  <select
+                    aria-label="Playback group or screen"
+                    className="h-7 min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-2 text-ink-100"
+                    value={choice?.key ?? ""}
+                    disabled={switching || playback.blocked || playback.sending}
+                    onChange={(e) => {
+                      playback.setError("");
+                      select(e.target.value);
+                    }}
+                  >
+                    {choices.map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
           }
         />
       )}
@@ -303,6 +321,7 @@ export function ChannelsView({
 }
 
 function ChannelsBody({
+  destination,
   state,
   mixes,
   send,
@@ -311,6 +330,7 @@ function ChannelsBody({
   disabled,
   picker,
 }: {
+  destination: string;
   state: ReturnType<typeof mixState>;
   mixes: Playback[];
   send: Send;
@@ -425,7 +445,7 @@ function ChannelsBody({
           Take over
         </button>
       </div>
-      <fieldset className="contents" disabled={interrupted}>
+      <fieldset key={destination} className="contents" disabled={interrupted}>
         {single && speakers.length > 0 && (
           <Slider
             look="mix"

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
+import { switchLoss } from "@/features/table/now-playing-screens";
 
 import type { createScreenController } from "@/features/table/screen-controller";
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
@@ -18,6 +19,7 @@ type Review = {
   scene: Scene;
   revision: string;
   source?: ScreenSource;
+  loss?: string;
   privateCopy?: Render;
 };
 
@@ -72,8 +74,8 @@ export function useScenePreview(
     review?.source && preview?.source === review.source ? preview : null;
   const pages = approved && !approved.source.scene ? approved : null;
 
-  // No library scans while moving layers. An unrelated refresh (including
-  // saving another live copy) can keep the current approval.
+  // No library scans while moving layers. An unrelated library refresh
+  // can keep the current approval.
   const revision = useMemo(
     () => review && previewRevision(scene, library),
     [review, scene, library],
@@ -96,7 +98,8 @@ export function useScenePreview(
     if (!review) return;
     let active = true;
     const unlisten = storage.onFilesChanged((changes) => {
-      if (!active || !changesPreview(changes, review.scene)) return;
+      if (!active) return;
+      if (!changesPreview(changes, review.scene)) return;
       if (review.source) controller.dismissPreview(review.source);
       setResult(changed);
     });
@@ -120,7 +123,13 @@ export function useScenePreview(
     } else if (status) {
       source = { scene, ...(routing && { routing }) };
     }
-    const next = { scene, source, revision: previewRevision(scene, library) };
+    const loss = status && switchLoss(status, status.target);
+    const next = {
+      scene,
+      source,
+      loss: loss?.key,
+      revision: previewRevision(scene, library),
+    };
     setResult(next);
     if (status && source) {
       await controller.run(status, { action: "preview", source });
@@ -151,6 +160,7 @@ export function useScenePreview(
           ? "pages"
           : "preview"
         : null,
+    loss: review?.loss,
     frame: approved ?? review?.privateCopy,
     approved,
     pages,

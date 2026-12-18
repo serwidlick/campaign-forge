@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 // Opt-in compositor proxy. A changed frame must really move before a sample
 // can count. Two animation callbacks allow an intervening paint opportunity.
 // All times are from the page's monotonic clock, never cross-process stamps.
@@ -8,8 +9,7 @@ export async function measure({ open, page, button, canvas }) {
     const times = [];
     for (let round = 0; round < 3; round++) {
       await open(1400, "drag&count=" + count);
-      await button("Edit live").click();
-      await button("Stop live").waitFor();
+      await openTvCopy(page, button);
       const tile = button("The ferry", canvas);
       const box = await tile.boundingBox();
       await page.mouse.move(box.x + 20, box.y + 20);
@@ -39,8 +39,11 @@ export async function measure({ open, page, button, canvas }) {
       const values = await page.evaluate(() => window.paintTimes);
       times.push(...values);
       assert.ok(
-        await page.evaluate(() =>
-          window.actions.some((c) => c.action === "updateLive"),
+        await page.evaluate(
+          () =>
+            !window.actions.some((c) =>
+              ["editLive", "updateLive", "show"].includes(c.action),
+            ),
         ),
       );
     }

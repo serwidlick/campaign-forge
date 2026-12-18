@@ -10,7 +10,6 @@ import {
   TriangleAlert,
   Volume2,
   VolumeX,
-  X,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
@@ -23,7 +22,7 @@ import type {
 import { cueActive, sharedGroups, trackMute } from "./playback-mix";
 import { Slider } from "./PlaybackSlider";
 import { playlistQueue } from "./playlist-queue";
-import { displayLabel, pendingCue } from "./screen-status";
+import { displayLabel } from "./screen-status";
 import type { PlaybackSession } from "./use-playback";
 import type { SceneTarget } from "./use-scene-target";
 
@@ -37,10 +36,10 @@ export const toolButton =
 
 /** A quiet icon button for a row. */
 const rowIcon =
-  "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
 
 const screenAction =
-  "-ml-1.5 inline-flex h-6 items-center justify-self-start gap-1.5 whitespace-nowrap rounded-md px-1.5 text-ink-200 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-7 items-center justify-self-start gap-1.5 whitespace-nowrap rounded-md px-1.5 text-ink-200 hover:bg-ink-800 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-40";
 
 /** A cell of the volume block: name and buttons, one line of text, slider. */
 function Cell({
@@ -74,7 +73,7 @@ function Cell({
       >
         {detail}
       </p>
-      <div className="mt-3 flex h-[18px] items-center">{children}</div>
+      <div className="mt-1 flex h-7 items-center">{children}</div>
     </div>
   );
 }
@@ -261,8 +260,8 @@ export function SceneMix({
 }) {
   const { state, mixes, send, playback } = live;
   // A still keeps the same footprint as a playing scene. The transport
-  // uses two rows if Pause and Live volume cannot fit side by side.
-  const transport = "[--transport:62px] @min-[22.5rem]/mix:[--transport:41px]";
+  // reserves room for Pause, Resume audio and a full-height range target.
+  const transport = "[--transport:73px] @min-[31rem]/mix:[--transport:41px]";
   if (!state) {
     return (
       <div className="@container/mix min-w-0 shrink-0 rounded-[9px] border border-ink-800">
@@ -286,7 +285,8 @@ export function SceneMix({
       </div>
     );
   }
-  const { stopped, paused, speakers, interrupted } = state;
+  const { stopped, paused, speakers, interrupted, video } = state;
+  const resume = video && stopped && !interrupted;
   return (
     <fieldset
       aria-label="Scene volumes"
@@ -301,7 +301,7 @@ export function SceneMix({
           className="min-w-0 [&[disabled]]:opacity-50"
         >
           {/* Contain the sliders' absolutely positioned screen reader labels too. */}
-          <div className="peer relative flex h-28 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain empty:hidden">
+          <div className="scene-groups peer relative flex h-28 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain empty:hidden">
             {sharedGroups(mixes).map(({ group, copies }) => (
               <GroupCell
                 key={group.id}
@@ -341,20 +341,46 @@ export function SceneMix({
         ) : (
           <button
             type="button"
-            className={toolButton + " w-32 justify-center"}
+            className={
+              toolButton +
+              " w-32 justify-center" +
+              (resume ? " @max-[18rem]/mix:w-9" : "")
+            }
+            title={paused ? "Play scene" : "Pause scene"}
             onClick={() => send({ op: paused ? "play" : "pause" })}
           >
             {paused ? <Play size={14} /> : <Pause size={14} />}
-            {paused ? "Play scene" : "Pause scene"}
+            <span className={resume ? "@max-[18rem]/mix:sr-only" : undefined}>
+              {paused ? "Play scene" : "Pause scene"}
+            </span>
+          </button>
+        )}
+        {resume && (
+          <button
+            type="button"
+            className={toolButton + " w-28 justify-center text-ember-300"}
+            onClick={() => send({ op: "resumeAudio" })}
+          >
+            Resume audio
           </button>
         )}
         {speakers.length > 0 && (
           <fieldset
             disabled={interrupted}
-            className="flex min-w-48 flex-1 items-center gap-2.5 [&[disabled]]:opacity-50"
+            className="flex min-w-0 flex-1 items-center gap-2.5 @max-[31rem]/mix:basis-full [&[disabled]]:opacity-50"
           >
-            <span className="ml-1 shrink-0 text-ink-200" aria-hidden>
-              Live volume
+            <span
+              role="status"
+              className={
+                "shrink-0 text-xs " +
+                (resume ? "text-amber-200" : "text-ink-200")
+              }
+            >
+              {resume
+                ? speakers.every((mix) => mix.stopped)
+                  ? "Audio stopped"
+                  : "Some audio off"
+                : "Live volume"}
             </span>
             <Slider
               hideLabel
@@ -371,7 +397,13 @@ export function SceneMix({
 }
 
 /** Every cue of the playing scene, numbered for Alt+1 to 9. */
-export function CueList({ live }: { live: SceneTarget }) {
+export function CueList({
+  live,
+  switching,
+}: {
+  live: SceneTarget;
+  switching: boolean;
+}) {
   const { state, mixes, send, playback } = live;
   const id = useId();
   if (!state?.cues.length) return null;
@@ -383,7 +415,7 @@ export function CueList({ live }: { live: SceneTarget }) {
       </h3>
       <fieldset
         className="flex min-w-0 flex-col gap-2"
-        disabled={playback.blocked || playback.sending}
+        disabled={switching || playback.blocked || playback.sending}
       >
         {state.cues.map((t, i) => {
           const label = channelLabel(mixes[0]!, t);
@@ -439,20 +471,33 @@ const tones = {
   idle: "bg-ink-500",
 };
 
-function screenState(s: ScreenSummary): [keyof typeof tones, string] {
+function audioState(
+  s: ScreenSummary,
+): [keyof typeof tones, string] | undefined {
   const p = s.playback;
   if (s.playbackError) return ["error", "Playback error"];
   if (p?.status === "blocked") return ["error", "Sound blocked"];
   if (p?.interrupted) return ["error", "Interrupted"];
-  const pending = pendingCue(s);
-  if (pending) return ["waiting", pending];
-  if (p?.status === "buffering") return ["waiting", "Buffering"];
-  if (p?.stopped && p.hasAudio) return ["idle", "Audio stopped"];
-  if (p) return p.paused ? ["idle", "Paused"] : ["playing", "Playing"];
-  if (s.display === "showing") return ["playing", "Showing"];
-  if (s.display === "clearing" || s.display === "expired")
+  if (!p) return;
+  if (!p.hasAudio) return ["idle", "No audio"];
+  if (p.stopped) return ["idle", "Audio stopped"];
+  if (p.status === "buffering") return ["waiting", "Audio buffering"];
+  if (s.calibration?.muted) return ["idle", "Speaker muted"];
+  return p.paused ? ["idle", "Audio paused"] : ["playing", "Audio playing"];
+}
+
+// A playing soundtrack says nothing about the receipt for the latest frame.
+function pictureState(s: ScreenSummary): [keyof typeof tones, string] {
+  if (s.failed) return ["error", "Picture unconfirmed"];
+  if (s.display === "sending") return ["waiting", "Picture sending"];
+  if (s.display === "showing") return ["playing", "On screen"];
+  if (
+    s.display === "clearing" ||
+    s.display === "expired" ||
+    s.display === "offline"
+  )
     return ["error", displayLabel(s)];
-  return [s.display === "sending" ? "waiting" : "idle", displayLabel(s)];
+  return ["idle", displayLabel(s)];
 }
 
 function screenWarning(s: ScreenSummary) {
@@ -492,35 +537,33 @@ function ScreenRow({
 }) {
   const [more, setMore] = useState(false);
   const { controller, status, blocked, sending, send } = playback;
-  const [tone, label] = screenState(s);
+  const [tone, picture] = pictureState(s);
+  const audio = audioState(s);
   const mix = s.mediaCapabilities?.audio ? s.calibration : undefined;
   const name = "Screen " + s.target;
-  const toScreen = (control: PlaybackControl) => void send(control, [s]);
-  const warning = screenWarning(s);
+  const toScreen = (control: PlaybackControl) => send(control, [s]);
   const sceneName =
-    !s.pendingPlayback && (s.playback?.name || (s.presentationId && s.title));
-  const text = label + (showScene && sceneName ? " · " + sceneName : "");
+    showScene && (s.playback?.name || (s.presentationId && s.title));
   return (
-    <li className="grid grid-cols-[8px_minmax(0,1fr)_20px_4rem_2rem_22px] items-center gap-x-2">
-      <span aria-hidden className={"size-2 rounded-full " + tones[tone]} />
+    <li className="grid min-w-0 grid-cols-[minmax(0,1fr)_28px_minmax(3rem,4.5rem)_2rem_28px] items-center gap-x-1.5 text-xs">
       <span
         className={
-          "flex min-w-0 items-baseline gap-1 whitespace-nowrap" +
+          "flex h-7 min-w-0 items-center gap-1.5 font-medium text-ink-100" +
           (mix ? "" : " col-span-4")
         }
-        title={[name, text, warning].filter(Boolean).join(" · ")}
       >
-        <span className="shrink-0">{name}</span>
-        <span className="truncate text-xs text-ink-300 @max-[19rem]/now:sr-only">
-          · {text}
-        </span>
+        <span
+          aria-hidden
+          className={"size-2 shrink-0 rounded-full " + tones[tone]}
+        />
+        {name}
       </span>
       {mix && (
         <fieldset className="contents" disabled={blocked || sending}>
           <button
             type="button"
             className={
-              "inline-flex size-5 items-center justify-center rounded hover:text-ink-100 disabled:opacity-40 " +
+              "inline-flex size-7 items-center justify-center rounded hover:text-ink-100 disabled:opacity-40 " +
               (mix.muted ? "text-red-300" : "text-ink-200")
             }
             aria-label={(mix.muted ? "Unmute " : "Mute ") + name}
@@ -550,8 +593,38 @@ function ScreenRow({
       >
         {more ? <ChevronUp size={16} /> : <Ellipsis size={16} />}
       </button>
+      <div
+        className="col-span-full flex min-h-5 flex-wrap items-baseline gap-x-2 text-ink-300"
+        role="status"
+        aria-label={name + " status"}
+      >
+        <span
+          className={
+            tone === "waiting"
+              ? "text-amber-200"
+              : tone === "error"
+                ? "text-red-300"
+                : ""
+          }
+        >
+          {picture}
+        </span>
+        {audio && (
+          <span className={audio[0] === "error" ? "text-red-300" : ""}>
+            · {audio[1]}
+          </span>
+        )}
+        {sceneName && (
+          <span
+            className="min-w-0 flex-1 truncate text-right"
+            title={sceneName}
+          >
+            {sceneName}
+          </span>
+        )}
+      </div>
       {more && status && (
-        <div className="col-start-2 col-end-[-1] mt-1 grid grid-cols-subgrid items-center gap-y-1 text-xs">
+        <div className="col-span-full mt-1 grid grid-cols-subgrid items-center gap-y-1 text-xs">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -563,20 +636,6 @@ function ScreenRow({
               <MonitorOff size={14} />
               <span className="@max-[21rem]/now:hidden">Blank</span>
             </button>
-            {s.pendingPlayback && (
-              <button
-                type="button"
-                className={rowIcon + " text-amber-200"}
-                aria-label={"Cancel switch on " + name}
-                title={"Cancel switch to " + s.pendingPlayback.name}
-                disabled={blocked || sending}
-                onClick={() =>
-                  toScreen({ op: "cancel", id: s.pendingPlayback!.id })
-                }
-              >
-                <X size={14} />
-              </button>
-            )}
           </div>
           {mix && (
             <fieldset
@@ -611,12 +670,12 @@ export function ScreenList({ playback }: { playback: PlaybackSession }) {
     (s) => s.playback && s.mediaCapabilities?.audio && s.calibration?.muted,
   );
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2.5">
+    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-1.5">
       <h3 id={id} className="font-semibold text-ink-100">
         Screens
       </h3>
       {playback.screens.length ? (
-        <ul className="flex flex-col gap-2.5">
+        <ul className="flex flex-col gap-1.5">
           {playback.screens.map((s) => (
             <ScreenRow
               key={[playback.status?.epoch, s.target, s.pairingRevision].join(

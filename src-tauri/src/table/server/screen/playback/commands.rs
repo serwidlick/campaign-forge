@@ -510,7 +510,9 @@ impl ScreenHub {
                     {
                         return Err(STALE.into());
                     }
-                    d.cancel_group(id, "Switch cancelled.");
+                    // A deliberate cancellation leaves the current program
+                    // running. The GM gets one confirmation for the group.
+                    d.cancel_group(id, None);
                 } else {
                     s.check(&self.epoch, cmd)?;
                     let pb = &mut s.playback;
@@ -564,6 +566,11 @@ impl ScreenHub {
                 };
                 if s.phase != Phase::Connected || seq != Some(p.seq) {
                     return Err(STALE.into());
+                }
+                // The incoming group still owns a pending switch. Never
+                // operate its outgoing programme while waiting for a cut.
+                if s.playback.switching() && ctl.op != Operation::Stop {
+                    return Err("Wait for the switch to finish or cancel it first.".into());
                 }
                 list.push((i, p.clone(), s.playback.calibration.delay_ms));
             }

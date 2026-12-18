@@ -828,9 +828,9 @@ function DoneStep({ onClose }: { onClose: () => void }) {
   if (!result) return null;
   const all = [...result.created, ...result.updated];
 
-  function openElement(id: string, pane: boolean) {
-    void navigate(id, { pane });
-    onClose();
+  async function openElement(id: string, pane: boolean) {
+    const result = await navigate(id, { pane });
+    if (result === "main" || result === "pane") onClose();
   }
 
   return (
