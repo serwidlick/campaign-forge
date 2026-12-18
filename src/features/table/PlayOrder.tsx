@@ -2,14 +2,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   LoaderCircle,
-  Pencil,
+  Play,
   X,
 } from "lucide-react";
-import { SceneDialog } from "@/features/scenes/SceneDialog";
-import { useCampaignStore } from "@/stores/campaign-store";
-import { sceneCommand, errorMessage } from "@/lib/tauri";
-import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
+import { useId, useRef, useState, type MouseEvent } from "react";
 import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
 import { useRevealRow } from "@/features/scenes/use-reveal-row";
 import { cueUnchanged, type QueueEntry } from "@/features/scenes/cue-list";
@@ -37,7 +35,7 @@ function action(entry: QueueEntry, cue: ShowCue) {
   if (entry.missing) return entry.missing + " · " + entry.name;
   return cue.targets
     ? "Show " + entry.name + " on " + screenNames(cue.targets)
-    : "Open " + entry.name + " privately in the editor";
+    : "Choose a playing scene or show one from Scenes first.";
 }
 
 /** The second click of a double click lands on the button's next scene
@@ -180,78 +178,8 @@ function UpNext({ order }: { order: PlayOrder }) {
   );
 }
 
-/** A fresh, GM-only still from the saved revision. Never issue a Show proof,
- * replace an editor draft or reset a running Show just to inspect its name. */
-function SavedPicture({
-  entry,
-  close,
-}: {
-  entry: QueueEntry;
-  close: () => void;
-}) {
-  const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const id = entry.scene?.id;
-  const revision = entry.scene?.revision;
-  const [picture, setPicture] = useState<string>();
-  const [error, setError] = useState("");
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    sceneCommand<{ data: string }>({
-      action: "thumbnail",
-      id,
-      campaignId,
-      revision,
-      size: "preview",
-    }).then(
-      (result) => {
-        if (active) setPicture(result.data);
-      },
-      (reason) => {
-        if (active) setError(errorMessage(reason));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [campaignId, id, revision, attempt]);
-  return (
-    <SceneDialog title={"Private preview · " + entry.name} close={close} wide>
-      <p className="text-ink-300">
-        Saved picture only. Temporary changes and playback on the TVs continue.
-      </p>
-      {picture ? (
-        <img
-          alt={"Saved picture of " + entry.name}
-          className="max-h-[60dvh] w-full rounded-md bg-black object-contain"
-          src={"data:image/png;base64," + picture}
-        />
-      ) : error ? (
-        <div role="alert">
-          Could not load the saved picture. {error}{" "}
-          <button
-            type="button"
-            className={toolButton}
-            onClick={() => {
-              setError("");
-              retry((n) => n + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
-      ) : (
-        <p role="status">Loading picture…</p>
-      )}
-      <div className="flex justify-end">
-        <button type="button" className={toolButton} onClick={close}>
-          Back to show
-        </button>
-      </div>
-    </SceneDialog>
-  );
-}
-
+/** A queue row has one action. Only the marker and colour change during a
+ * switch so the name always wraps at the same width. */
 function OrderRow({
   entry,
   index,
@@ -259,129 +187,61 @@ function OrderRow({
   cue,
   disabled,
 }: OrderControls & { entry: QueueEntry; index: number }) {
-  const [inspect, setInspect] = useState(false);
   const name = index + 1 + ". " + entry.name;
   const current = index === order.position;
   const live = index === order.livePosition && !!cue.targets;
   const requested = current && order.requested;
   const sending = cue.showing?.cue.id === entry.cue.id;
-  const unavailable = disabled || !!entry.missing;
-  const title = live
-    ? "Restart from saved on " +
-      screenNames(cue.targets!) +
-      " · Temporary changes will reset"
-    : action(entry, cue);
-  const open = () => order.openInScenes(entry);
+  const title = action(entry, cue);
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className={
-        "flex flex-wrap items-center gap-x-1 rounded-lg p-1.5 " +
-        (live
-          ? "bg-emerald-400/10"
-          : requested
-            ? "bg-ember-500/10"
-            : "text-ink-200")
-      }
+      data-live={live || undefined}
+      data-requested={requested || undefined}
     >
       <button
         type="button"
-        className="min-h-8 min-w-0 flex-1 rounded px-1 text-left break-words enabled:hover:bg-ink-800 enabled:hover:underline disabled:text-ink-400"
-        title={
-          cue.targets && !entry.missing
-            ? "View the saved picture privately"
-            : title
+        className={
+          "grid min-h-10 w-full grid-cols-[minmax(0,1fr)_1rem] items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-left disabled:cursor-not-allowed " +
+          (live
+            ? "bg-emerald-400/10 text-emerald-200 enabled:hover:bg-emerald-400/15"
+            : requested
+              ? "bg-ember-500/10 text-ember-200 enabled:hover:bg-ember-500/15"
+              : "text-ink-200 enabled:hover:bg-ink-800 disabled:text-ink-400")
         }
-        aria-label={
-          cue.targets && !entry.missing
-            ? "Inspect saved scene · " + name
-            : name + " · " + title
-        }
-        aria-haspopup={cue.targets && !entry.missing ? "dialog" : undefined}
-        disabled={unavailable}
-        onClick={(e) => {
-          if (once(e)) {
-            if (cue.targets) setInspect(true);
-            else open();
-          }
+        title={title}
+        aria-label={cue.targets && !entry.missing ? name + " · " + title : name}
+        aria-description={requested ? "Requested" : live ? "Live" : undefined}
+        aria-busy={sending}
+        disabled={disabled || !cue.targets || !!entry.missing}
+        onClick={(event) => {
+          if (once(event)) void cue.show(entry);
         }}
       >
-        <span data-cue-name>{name}</span>
-        {!cue.targets && !entry.missing && (
-          <span className="ml-2 text-xs text-ink-300">Open privately</span>
-        )}
-      </button>
-      {cue.targets && !entry.missing && (
-        <>
-          {!live && (
-            <button
-              type="button"
-              disabled={unavailable}
-              title={title}
-              className={
-                toolButton + " w-14 justify-center text-xs text-ember-200"
-              }
-              aria-label={name + " · " + title}
-              aria-busy={sending}
-              onClick={(e) => {
-                if (once(e)) void cue.show(entry);
-              }}
-            >
-              {sending ? (
-                <LoaderCircle size={14} className="motion-safe:animate-spin" />
-              ) : (
-                "Show"
-              )}
-            </button>
+        <span className="min-w-0 break-words">
+          <span data-cue-name>{name}</span>
+          {entry.missing && entry.missing !== entry.name && (
+            <span className="block text-xs text-amber-300">
+              {entry.missing}
+            </span>
           )}
-          <button
-            type="button"
-            title="Open in editor"
-            aria-label={"Open in editor · " + name}
-            disabled={unavailable}
-            className="grid size-8 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-            onClick={open}
-          >
-            <Pencil size={14} aria-hidden />
-          </button>
-        </>
-      )}
-      {live && (
-        <div className="flex w-full flex-wrap items-center justify-between gap-x-1 px-1 text-xs">
-          <span className="font-semibold text-emerald-300">Live</span>
-          <button
-            type="button"
-            disabled={unavailable}
-            title={title}
-            aria-label={name + " · " + title}
-            aria-busy={sending}
-            onClick={(e) => {
-              if (once(e)) void cue.show(entry);
-            }}
-            className="min-h-7 rounded border border-ink-700 bg-ink-850 px-1.5 text-ink-100 hover:bg-ink-800 disabled:opacity-50"
-          >
-            Restart from saved
-          </button>
-          <span className="w-full pt-1 text-ink-300">
-            Resets temporary changes
-          </span>
-        </div>
-      )}
-      {requested && (
-        <span className="w-full px-1 text-xs text-ember-200">Requested</span>
-      )}
-      {entry.missing && entry.missing !== entry.name && (
-        <span className="w-full px-1 text-xs text-amber-300">
-          {entry.missing}
         </span>
-      )}
-      {inspect && entry.scene && !entry.missing && (
-        <SavedPicture
-          key={entry.scene.revision}
-          entry={entry}
-          close={() => setInspect(false)}
-        />
-      )}
+        {sending ? (
+          <LoaderCircle
+            size={14}
+            aria-hidden
+            className="motion-safe:animate-spin"
+          />
+        ) : requested ? (
+          <Clock size={14} aria-hidden className="text-ember-300" />
+        ) : live ? (
+          <Play
+            size={13}
+            aria-hidden
+            className="fill-current text-emerald-300"
+          />
+        ) : null}
+      </button>
     </li>
   );
 }
@@ -475,7 +335,7 @@ export function PlayOrderRail(props: OrderControls) {
         )}
         <div
           ref={list}
-          className="relative max-h-[25dvh] min-h-0 overflow-y-auto overscroll-contain @min-[58rem]/now:max-h-none"
+          className="relative max-h-[25dvh] min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] @min-[58rem]/now:max-h-none"
         >
           <ol ref={rows} className="space-y-1">
             {queue.map((entry, index) => (

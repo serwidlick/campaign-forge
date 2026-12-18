@@ -198,8 +198,13 @@ async function checkPrivatePlace({
   await current("1. Hill road");
   await checkLiveQueue(rail);
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await button("Open in editor · 3. Hill road", rail).click();
+  // Private browsing stays in Scenes. Picking a different visit in that
+  // editor cannot change the queue's live position or send a frame.
+  await close();
+  await button("Return to editor").click();
   await page.setViewportSize({ width: 1280, height: 820 });
+  await button("Queue").click();
+  await button(/^3\. Hill road/, queue).click();
   await privateRow("3. Hill road");
   await page.getByText(/GM only · Final visit/).waitFor();
   await now();
@@ -268,12 +273,16 @@ async function checkPrivatePlace({
   await button("Close", media).click();
   await privateRow("3. Hill road");
 
-  // Closing before the first library read resolves abandons this request.
+  // A second GM advances to the ferry. Closing before the first library
+  // read resolves abandons the monitor's request to open that scene.
   await button("Leave editor").click();
+  await page.evaluate(() =>
+    window.setPlaying("ferry", { 1: "other", 2: "other" }),
+  );
   await now();
-  await current("3. Hill road");
+  await current("2. Last ferry");
   await page.evaluate(() => (window.holdList = true));
-  await button("Open in editor · 2. Last ferry", rail).click();
+  await button("Open in Scenes", panel).click();
   await page.waitForFunction(() => !!window.finishList);
   await button("Leave editor").click();
   await page.evaluate(() => window.finishList());
@@ -414,7 +423,19 @@ async function checkChangedCues({
   await name.fill("Road draft");
   await writePlaylist(page, ["split", "ferry"]);
   await now();
-  await button("Open in editor · 1. Map and guide", rail).click();
+  await button(/^1\. Map and guide/, rail).click();
+  await rail
+    .locator("[data-live]")
+    .filter({ hasText: "1. Map and guide" })
+    .waitFor();
+  assert.deepEqual(
+    (await sent()).map((c) => [c.action, c.scene.id]),
+    [
+      ["preview", "split"],
+      ["show", "split"],
+    ],
+  );
+  await button("Open in Scenes", panel).click();
   const guard = page.getByRole("dialog", { name: "Unsaved scene" });
   await button("Discard", guard).click();
   await privateRow("1. Map and guide");
@@ -475,7 +496,7 @@ async function checkBufferedRepeat({
     () => !!window.commitShow && !window.controller.state.getState().busy,
   );
   await current("2. Hill road");
-  await rail.locator("[aria-current]").getByText("Requested").waitFor();
+  await rail.locator("[aria-current][data-requested]").waitFor();
   await button("Cancel switch on Screens 1 and 2", panel).waitFor();
   assert.ok(await button("Show next · Last ferry", panel).isEnabled());
   for (const name of ["Pause scene", "All channels", /^Door creak/])

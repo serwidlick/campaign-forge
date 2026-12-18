@@ -37,68 +37,87 @@ export async function checkLiveWorkspace({ open, page, button }) {
   await page.evaluate(() => {
     window.changeVisualSeat(1, { display: "showing", variant: "temporary" });
     window.actions.length = 0;
-    window.revoke = true;
     return window.controller.poll();
   });
+  const rows = queue.getByRole("listitem");
+  const road = button(/^1\. Hill road/, queue);
+  const ferry = button(/^2\. Last ferry/, queue);
+  const live = queue.locator("li[data-live]");
+  const requested = queue.locator("li[data-requested]");
+  await live.filter({ hasText: "Hill road" }).waitFor();
+  for (const row of await rows.all()) {
+    assert.equal(await row.getByRole("button").count(), 1);
+    assert.equal(await row.getByRole("link").count(), 0);
+    assert.equal(await row.locator('[aria-haspopup="dialog"]').count(), 0);
+    assert.equal(
+      await row.innerText(),
+      await row.locator("[data-cue-name]").innerText(),
+    );
+  }
+  const rowLayout = () =>
+    rows.evaluateAll((items) =>
+      items.map((row) => {
+        const { x, y, width, height } = row.getBoundingClientRect();
+        const name = row
+          .querySelector("[data-cue-name]")
+          .getBoundingClientRect();
+        return [x, y, width, height, name.x, name.y];
+      }),
+    );
+  const initial = await rowLayout();
+  // A click on the name goes straight through the host's approval, without
+  // opening a private preview or adding another action to the row.
   await page.evaluate(() => {
-    for (const target of [1, 2])
-      window.changeVisualSeat(target, {
-        pendingPlayback: {
-          id: "ferry-request",
-          name: "Last ferry",
-          sceneId: "ferry",
-          status: "buffering",
-        },
-      });
-    return window.controller.poll();
+    window.holdPreview = true;
+    window.bufferShow = true;
   });
-  await queue
-    .locator("li")
-    .filter({ hasText: "Hill road" })
-    .getByText("Live", { exact: true })
-    .waitFor();
-  await queue
-    .locator("li")
-    .filter({ hasText: "Last ferry" })
-    .getByText("Requested", { exact: true })
-    .waitFor();
+  await ferry.locator("[data-cue-name]").click();
+  await page.waitForFunction(() => !!window.finishPreview);
+  assert.deepEqual(await rowLayout(), initial, "Checking keeps rows in place");
+  await page.evaluate(() => {
+    window.holdPreview = false;
+    window.finishPreview();
+  });
+  await requested.filter({ hasText: "Last ferry" }).waitFor();
+  await live.filter({ hasText: "Hill road" }).waitFor();
+  assert.deepEqual(await rowLayout(), initial, "Buffering keeps rows in place");
   await button("Cancel switch on Screens 1 and 2", panel).click();
   await panel.getByText("Switch cancelled · Screens 1 and 2").waitFor();
   await panel.getByText("On screen · Hill road").waitFor();
-  await queue
-    .getByText("Requested", { exact: true })
-    .waitFor({ state: "detached" });
-  const name = button(/Inspect saved scene · 1\. Hill road/, queue);
-  await name.press("Enter");
-  const preview = page.getByRole("dialog", {
-    name: "Private preview · Hill road",
-  });
-  await preview.getByText(/Could not load/).waitFor();
-  await page.evaluate(() => (window.revoke = false));
-  await button("Try again", preview).click();
-  await preview
-    .getByRole("img", { name: "Saved picture of Hill road" })
-    .evaluate((img) => img.decode());
-  await page.keyboard.press("Escape");
-  await preview.waitFor({ state: "detached" });
-  await focused(name);
+  await requested.waitFor({ state: "detached" });
+  assert.deepEqual(
+    await rowLayout(),
+    initial,
+    "Cancelling keeps rows in place",
+  );
+  await page.evaluate(() => (window.bufferShow = false));
   const presentations = () =>
     page.evaluate(() =>
       window.actions
         .filter((c) => ["show", "preview", "updateLive"].includes(c.action))
-        .map((c) => c.action),
+        .map((c) => [c.action, c.scene.id]),
     );
-  assert.deepEqual(await presentations(), []);
-  const restart = button(/1\. Hill road · Restart from saved/, queue);
-  assert.match(
-    await restart.getAttribute("title"),
-    /Temporary changes will reset/,
-  );
-  await restart.click();
+  assert.deepEqual(await presentations(), [
+    ["preview", "ferry"],
+    ["show", "ferry"],
+  ]);
+  await road.locator("[data-cue-name]").click();
   await page.waitForFunction(() =>
-    window.actions.some((c) => c.action === "show"),
+    window.actions.some((c) => c.action === "show" && c.scene.id === "road"),
   );
-  assert.deepEqual(await presentations(), ["preview", "show"]);
+  await ferry.click({ trial: true });
+  await ferry.press("Enter");
+  await live.filter({ hasText: "Last ferry" }).waitFor();
+  assert.deepEqual(await rowLayout(), initial, "Switching keeps rows in place");
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  assert.deepEqual(await presentations(), [
+    ["preview", "ferry"],
+    ["show", "ferry"],
+    ["preview", "road"],
+    ["show", "road"],
+    ["preview", "ferry"],
+    ["show", "ferry"],
+  ]);
 
   await start("watch&media&mix&audioGroups&liveMap&details&linkMap");
   const locations = button("Map locations", panel);
@@ -166,13 +185,13 @@ export async function checkLiveWorkspace({ open, page, button }) {
   const before = await layout();
   const toggle = button("Queue", panel);
   await toggle.click();
-  await name.waitFor();
+  await road.waitFor();
   assert.deepEqual(
     await layout(),
     before,
     "Opening the short-window queue keeps the monitor and controls in place",
   );
-  await name.press("Escape");
+  await road.press("Escape");
   await focused(toggle);
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   for (const element of [
@@ -188,6 +207,6 @@ export async function checkLiveWorkspace({ open, page, button }) {
     );
   }
   console.log(
-    "Now Playing keeps private inspection, keyboard map travel, tab navigation and compact transport in place",
+    "Now Playing keeps one-click queue rows stable through validation, buffering and switching, with keyboard map travel, tabs and compact transport",
   );
 }

@@ -341,21 +341,19 @@ Selecting a map leaves the screens unchanged. Check the **Map** destination befo
 
 Use **Scene → Picture destination** to change just one TV of a shared Show. Check the split warning before continuing. The first picture change separates that TV. Clocks keep their time. Select the Show you want to control after the split. To reunite the group, preview a scene in **Scenes** and show it on all screens.
 
-#### Inspect or switch a queued scene
+#### Switch a queued scene
 
 **Now playing** makes temporary changes to the selected Show. Closing the controls keeps the Show running. Switching scenes or blanking a screen drops its temporary changes without a save prompt. Switching also ends the outgoing clocks and discards unpublished rolls. To make a lasting change, use the pencil beside the scene title to open the saved scene privately in **Scenes**.
 
-Use **Scene playlist** to choose a named playlist or the library’s **Play order**. **Live** marks the current occurrence, **Requested** marks a pending choice and **Up next** names the following cue. On small windows, expand **Queue** for the full list.
+Use **Scene playlist** to choose a named playlist or the library’s **Play order**. On small windows, expand **Queue** for the full list. A play icon marks the live scene. A clock marks a pending switch. **Up next** names the following cue.
 
-- With a Show selected, choose a cue’s name to inspect its saved picture privately. **Back to show** returns you to the controls. Playback, temporary changes and your editor draft stay in place. The pencil opens the cue and its GM notes privately in **Scenes**.
-- **Show next**, **Show previous** and **Show** on another row switch the selected Show in one click. The host checks the saved scene and destinations in the background. The editor’s selected screens stay where you left them.
-- **Restart from saved** on the **Live** row starts a fresh Show on the named screens. This resets temporary changes, clocks and playback.
+Click anywhere on a row to show the saved scene immediately. Clicking the live row restarts it from the saved version, resetting temporary changes, clocks and playback. **Show next** and **Show previous** also switch in one click. The host checks the saved scene and destinations in the background.
 
 When two TVs share a presentation and only one plays the soundtrack, **Show next** switches both pictures and keeps the other TV silent. A TV showing the same scene independently stays on its own cue. Saved layers from private pages can appear on TV. If a handout would display the entire page, the current scene stays on screen. Choose **Open in Scenes** to check the full text before showing it.
 
-If a playlist or linked beat changes while the host checks the cue, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and choose **Show** again.
+If a playlist or linked beat changes while the host checks the cue, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and click its row again.
 
-If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When no Show is selected, **Open privately** opens a cue in the editor.
+If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. Queue rows are disabled until you select a running Show or start one from **Scenes**.
 
 While a scene loads, check **Loading** for its name and each TV’s progress. The current Show stays on screen until the group is ready. **Cancel switch on Screens 1 and 2**, for example, cancels the entire pending switch and leaves both TVs on the current Show. You can also choose a replacement cue.
 

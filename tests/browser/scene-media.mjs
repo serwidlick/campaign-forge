@@ -2705,14 +2705,13 @@ export async function checkNowPlaying({ page, open, button }) {
   assert.ok(await button("Mute Screen 1", panel).isEnabled());
   const order = panel.getByRole("navigation", { name: "Play order" });
   assert.equal(
-    await order.getByText("Live", { exact: true }).count(),
+    await order.locator("[data-live]").count(),
     0,
     "The inn is not in this playlist",
   );
   await order
-    .locator("li")
+    .locator("li[data-requested]")
     .filter({ hasText: "Last ferry" })
-    .getByText("Requested", { exact: true })
     .waitFor();
   await button("Cancel switch on Screens 1 and 2", panel).click();
   await panel.getByText("Switch cancelled · Screens 1 and 2").waitFor();
