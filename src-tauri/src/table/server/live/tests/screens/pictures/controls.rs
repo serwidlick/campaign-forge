@@ -527,6 +527,9 @@ async fn steps_follow_only_the_confirmed_show_and_leave_authored_sources_untouch
     assert_eq!(other["turnRosters"][id]["canStart"], true);
     assert_eq!(other["dateLabels"][date], "30 Frost 1");
     assert_eq!(poll_media(&table, &second, None).await, untouched);
+    // Polling without an acknowledgement puts the second TV back in
+    // "sending". Confirm the same frame so the next paint waits for the save.
+    assert_eq!(paint(&table, 2, &second).await, untouched);
 
     // A real editor save is authoritative for the edited source only.
     let mut update = encounter.clone();
