@@ -346,10 +346,10 @@ export function EncounterPanel({ element }: { element: Element }) {
 
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
-          Tick <strong>Show on screen</strong> to use a combatant’s name on the
-          TV, even when their page is private. Set a display name to use an
-          alias. Sharing the encounter with seated players lets them see the
-          usual names, initiative and conditions.
+          To use an alias, enter a <strong>Display name</strong> before ticking{" "}
+          <strong>Show on screen</strong>. Ticking saves the name and can show
+          it on TV immediately, even for a private page. Seated players still
+          see the usual names in a shared encounter.
         </p>
       )}
       {combatants.length === 0 ? (
@@ -494,10 +494,14 @@ function CombatantRow({
   }
 
   const show = shownOnScreen(c);
-  // Clear the published label when hidden. Keep it locally for a quick undo.
-  const [lastAlias, setLastAlias] = useState("");
+  // Keep an unticked alias local, including the last one for a quick undo.
+  // Publish it with the checkbox so a live TV never flashes the usual name.
+  const [draftAlias, setDraftAlias] = useState<string | null>(null);
   const alias =
-    typeof c.screenName === "string" && c.screenName.trim() ? c.screenName : "";
+    (show ? null : draftAlias) ??
+    (typeof c.screenName === "string" && c.screenName.trim()
+      ? c.screenName
+      : "");
   const label = alias.trim() || c.name.trim();
   const restricted =
     (c.hidden !== undefined && c.hidden !== false) ||
@@ -744,6 +748,22 @@ function CombatantRow({
         />
       </div>
       <div className="mt-1.5 ml-[4.75rem] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-400">
+          Display name (optional)
+          <input
+            aria-label={"Display name for " + c.name}
+            placeholder={c.name}
+            maxLength={64}
+            value={alias}
+            onChange={(event) => {
+              const value = event.target.value;
+              const screenName = value.trim() ? value : "";
+              if (show) onChange({ screenName });
+              else setDraftAlias(screenName);
+            }}
+            className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500"
+          />
+        </label>
         <label className="flex cursor-pointer items-center gap-1.5 text-ink-200">
           <input
             type="checkbox"
@@ -752,34 +772,17 @@ function CombatantRow({
             checked={show}
             onChange={(event) => {
               const checked = event.target.checked;
-              if (!checked) setLastAlias(alias);
+              setDraftAlias(checked ? null : alias);
               onChange(
                 {
                   showOnScreen: checked,
-                  screenName: checked ? alias || lastAlias : "",
+                  screenName: checked ? alias : "",
                 },
                 "immediate",
               );
             }}
           />
           Show on screen
-        </label>
-        <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-400">
-          Display name (optional)
-          <input
-            aria-label={"Display name for " + c.name}
-            placeholder={c.name}
-            maxLength={64}
-            disabled={!show}
-            value={show ? alias : alias || lastAlias}
-            onChange={(event) =>
-              onChange({
-                showOnScreen: true,
-                screenName: event.target.value.trim() ? event.target.value : "",
-              })
-            }
-            className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500 disabled:opacity-50"
-          />
         </label>
         {show && issue && <span className="text-amber-300">{issue}</span>}
       </div>

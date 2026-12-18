@@ -290,7 +290,7 @@ fn unrelated_frontmatter_does_not_withdraw_a_picture_or_block_player_downloads()
 }
 
 #[test]
-fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
+fn a_reused_portrait_stays_on_the_tv_while_player_downloads_check_every_page() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
     let data = bytes();
@@ -313,10 +313,22 @@ fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
         check_player_asset(&state, None, &data).unwrap_err(),
         CONFLICT
     );
-    assert_eq!(fingerprint(&state, &scene).unwrap_err(), CONFLICT);
-    assert_eq!(layer(&state, &scene.items[0]).unwrap_err(), CONFLICT);
+    assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+    assert!(layer(&state, &scene.items[0]).is_ok());
+    let restricted = layout(vec![item("portrait", &other.meta.id)]);
+    let reviewed = render(&state, &restricted).unwrap();
+    let doc = dir.path().join(&portrait.meta.path);
+    let text = fs::read_to_string(&doc).unwrap();
+    fs::write(&doc, text.replace("shared: true", "shared: false")).unwrap();
+    assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+    check_render(&state, &restricted, &reviewed.fingerprint, None).unwrap();
+    assert_eq!(
+        check_player_asset(&state, Some(&mira), &data).unwrap_err(),
+        CONFLICT
+    );
+    fs::write(&doc, text).unwrap();
 
-    // Giving both references the same permission restores the public picture.
+    // Giving both references the same permission restores player downloads.
     other.meta.extra.remove("audience");
     state
         .save_element(SaveElementInput {
@@ -330,6 +342,44 @@ fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
         .unwrap();
     assert!(check_player_asset(&state, None, &data).is_ok());
     assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+}
+
+#[test]
+fn private_maps_can_reuse_the_selected_file_but_cannot_bypass_other_protections() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/reused.png";
+    let data = bytes();
+    fs::write(dir.path().join(path), &data).unwrap();
+    let map = page(&state, "map", json!({"image":path}));
+    let scene = layout(vec![item("map", &map.meta.id)]);
+    let before = fingerprint(&state, &scene).unwrap();
+    let other = page(&state, "map", json!({"image":path,"shared":false}));
+    assert_eq!(render(&state, &scene).unwrap().fingerprint, before);
+    assert!(check_player_asset(&state, None, &data).is_err());
+    let doc = dir.path().join(other.meta.path);
+    let original = fs::read_to_string(&doc).unwrap();
+    for replacement in [
+        "fog: null",
+        "type: location",
+        "file: assets/maps/reused.png",
+    ] {
+        let changed = if replacement.starts_with("type:") {
+            original.replace("type: map", replacement)
+        } else {
+            original.replace("shared: false", replacement)
+        };
+        fs::write(&doc, changed).unwrap();
+        assert_eq!(
+            fingerprint(&state, &scene).unwrap_err(),
+            format!("Item 1. {CONFLICT}")
+        );
+    }
+    fs::write(&doc, &original).unwrap();
+    fs::write(doc.with_file_name("duplicate.md"), original).unwrap();
+    assert_eq!(
+        fingerprint(&state, &scene).unwrap_err(),
+        format!("Item 1. {CONFLICT}")
+    );
 }
 
 #[test]

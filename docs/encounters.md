@@ -63,8 +63,8 @@ An encounter is private until you share it. Seated players can then see the name
 
 ## Turn order on a TV
 
-1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, tick **Show on screen** for each combatant you want on the TV. New combatants start unchecked. Existing screen names remain selected as aliases.
-2. Leave **Display name** blank to use the combatant’s name, or enter a short alias such as “Masked rider”. Clearing the alias while checked restores the usual name. Untick **Show on screen** to omit the row and clear its saved alias. You can tick it again before leaving the encounter to restore the alias.
+1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, enter an optional **Display name** such as “Masked rider” before ticking **Show on screen**. Leave it blank to use the combatant’s usual name. New combatants start unchecked.
+2. Tick **Show on screen** to save the alias and include the name on TV in one step. While unchecked, a typed alias stays in the editor until you leave the encounter. An alias alone never selects a combatant.
 3. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
 
 The encounter and linked pages can stay **Private** or have a limited audience. The TV uses the names and aliases you chose in the encounter. Switching a character sheet between **Shared** and **Private** leaves the turn order and battle map on screen. Hidden or restricted combatants and rows with missing links stay off the TV.
@@ -73,13 +73,17 @@ The board fits the available frame. Its numbers count only the displayed names. 
 
 Select the board in **Scenes** to **Start encounter**, move to the **Next turn** or go back one turn. These controls save the encounter immediately and update every screen using it, even while preparing a different scene. They follow the full encounter order and skip downed combatants. Scene Undo affects the layout only. During **Edit live**, choose **Stop live** before advancing turns. The scene stays on screen.
 
-Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You need at least one eligible name to start a new presentation.
+Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. Clearing a selected alias restores the usual name. Untick **Show on screen** to hide the name and clear the saved alias. Tick it again before leaving the encounter to restore the alias.
+
+If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You need at least one eligible name to start a new presentation.
 
 The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page. If an encounter save takes an existing board above 24 eligible names, the first 24 stay visible. There is no highlight for a turn outside the displayed list. Untick another name to bring the current one back into view.
 
 ## Battle map on a TV
 
 The board can be a scene item, next to or instead of the turn order. Choose **New scene → Encounter** to build both layers from one encounter. Select **Both**, **Battle map** or **Turn order**, then choose **Prepare scene**.
+
+**Before presenting an older encounter**, review placed tokens, especially those linked to private pages. They can now appear on TV even with **Show on screen** unticked. Use the **×** below the map to remove any tokens you want to keep hidden.
 
 1. Give the encounter a [battle map](#battle-map) without fog of war and place the tokens. You can keep the map, encounter and character sheets private.
 2. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.

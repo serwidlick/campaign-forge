@@ -288,6 +288,16 @@ export function shownElement(
   return state.selected?.id === id ? state.selected : state.loaded[id];
 }
 
+// Saving replaces all frontmatter. Preserve untouched nulls from disk so
+// changing player access alone cannot invalidate a displayed scene.
+function editorFields(page: Element) {
+  return Object.fromEntries(
+    Object.entries(page).filter(
+      ([key, value]) => !RESERVED_ELEMENT_KEYS.has(key) && value !== undefined,
+    ),
+  );
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
@@ -440,7 +450,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         if (!page) return;
         // Never let a newer, unvalidated sheet hitch a ride with a notes save.
         const sent = pendingPages.get(id);
-        const extra = extraOf(page);
+        const extra = editorFields(page);
         if (acknowledged && pendingSheets.has(id)) {
           extra.sheet = acknowledged.sheet;
           if (!sent || !("role" in sent)) {
@@ -918,9 +928,16 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }
     },
 
-    async saveElement(id, patch) {
+    async saveElement(id, edits) {
       const current = shown(id);
       if (!current) return;
+      // An explicit null edit clears a field. Record it as undefined in
+      // both the draft and pending patch so retries keep the removal.
+      // A malformed null audience must never turn into public access.
+      const patch = { ...edits };
+      for (const key of Object.keys(patch)) {
+        if (patch[key] === null && key !== "audience") patch[key] = undefined;
+      }
       const retrySheet =
         Object.keys(patch).length === 0 &&
         pendingSheets.has(id) &&
@@ -1002,17 +1019,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             throw new Error(
               "This turn is unavailable. Check the order in Encounters.",
             );
-          // A shortcut must preserve even null fields and hand-written rows.
-          const fields = Object.entries(current).filter(
-            ([key]) => !RESERVED_ELEMENT_KEYS.has(key),
-          );
           set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
           const saved = await storage.saveElement({
             id,
             name: current.name,
             tags: current.tags,
             body: current.body,
-            extra: { ...Object.fromEntries(fields), ...patch },
+            extra: { ...editorFields(current), ...patch },
             baseVersion: current.version,
           });
           if (

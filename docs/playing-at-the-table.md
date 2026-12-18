@@ -379,7 +379,7 @@ New maps start with all three on. The desktop upgrade preserves each existing ch
 
 Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. Each detail and any page it links to must be shared with everyone, even on a private map. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. Panning and zooming never reveal covered artwork to players.
 
-**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. A second private page using the same artwork can also block it on the TV. Maps with invalid fog settings, including `fog: null`, keep their original images private.
+**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. For a TV, several pages can use the same portrait file or the same map file. A private copy at another path, a protected map or a document using the image can still block it. Maps with invalid fog settings, including `fog: null`, keep their original images private.
 
 Artwork imported through **Media** or **Pictures** is for screens only. Importing a copy of a shared portrait there blocks player downloads of the matching file, even after screen approval. To use one image for both players and TVs, keep it on a shared page and choose **Portrait** or **Map** in the scene.
 

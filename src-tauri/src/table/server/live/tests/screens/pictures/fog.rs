@@ -698,6 +698,117 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
 }
 
 #[tokio::test]
+async fn map_pins_follow_a_character_edit_and_a_fog_publication_without_clearing_the_map() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let tv = pair_display(host, &table.http, &table.origin).await;
+    let seat = table.seat("Map editor").await;
+    table.pair(&seat.token, "Map editor", true);
+    let state = table.app.state::<AppState>();
+    let mut character = state.create_element("character", "Scout", None).unwrap();
+    let mut fort = apply(&table, &map(&table, true), left()).await;
+    let (encounter, mut scene) = checks::battle_scene(&table);
+    let id = encounter.meta.extra["battle"]["map"].as_str().unwrap();
+    let mut arena = state.read_element(id).unwrap();
+    arena.meta.extra.insert(
+        "pins".into(),
+        json!([
+            {"x":250,"y":100,"shared":true,"element":fort.meta.id},
+            {"x":450,"y":100,"shared":true,"element":character.meta.id}
+        ]),
+    );
+    encounter_save::save(&table, &seat.token, arena).await;
+    scene["items"][0]["kind"] = json!("map");
+    scene["items"][0]["sourceId"] = json!(id);
+    scene["items"][0]["annotations"]["pins"] = json!(true);
+    poll_media(&table, &tv, None).await;
+    let (show, mut previous) = review(&table, &scene, 1).await;
+    command(host, show).await.unwrap();
+    paint(&table, 1, &tv).await;
+
+    for operation in ["character", "private", "publish", "audience"] {
+        if operation == "character" {
+            character.meta.extra.insert("shared".into(), json!(true));
+            character.body = "Updated private notes".into();
+            character = encounter_save::save(&table, &seat.token, character).await;
+        } else {
+            let audience = if operation == "audience" {
+                json!(["one"])
+            } else {
+                json!([])
+            };
+            let result = gm(
+                &table,
+                json!({"action":"fog","operation":operation,
+                "id":fort.meta.id,"baseVersion":fort.version,"audience":audience}),
+            )
+            .await
+            .unwrap();
+            fort = serde_json::from_value(result["element"].clone()).unwrap();
+        }
+        let (_, expected) = review(&table, &scene, 1).await;
+        assert!(
+            expected != previous,
+            "{operation} must change the visible pins"
+        );
+        let next = paint(&table, 1, &tv).await;
+        let bytes = frame(&table, &tv, &next).await.bytes().await.unwrap();
+        assert!(BASE64_STANDARD.encode(bytes) == expected, "{operation}");
+        previous = expected;
+    }
+    table.close().await;
+}
+
+#[tokio::test]
+async fn make_private_in_the_fog_editor_withdraws_only_a_saved_reveal() {
+    for covered in [false, true] {
+        let table = plain_table().await;
+        let host = &table.served;
+        let token = pair_display(host, &table.http, &table.origin).await;
+        poll_media(&table, &token, None).await;
+        let mut page = map(&table, true);
+        if covered {
+            page = apply(&table, &page, left()).await;
+        }
+        let mut scene = sample();
+        scene["items"][0] = json!({
+            "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
+            "rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
+        });
+        let (show, approved) = review(&table, &scene, 1).await;
+        command(host, show).await.unwrap();
+        let original = paint(&table, 1, &token).await;
+        begin(&table, &page).await;
+        gm(
+            &table,
+            json!({"action":"fog","operation":"private","id":page.meta.id,"baseVersion":page.version}),
+        )
+        .await
+        .unwrap();
+        let state = table.app.state::<AppState>();
+        assert!(
+            share::shared_element(&state, &page.meta.id, None)
+                .unwrap()
+                .is_none()
+        );
+        let current = poll_media(&table, &token, None).await;
+        if covered {
+            assert_eq!(current["state"], "blank");
+            assert!(!frame(&table, &token, &original).await.status().is_success());
+        } else {
+            assert_eq!(current, original);
+            let bytes = frame(&table, &token, &original)
+                .await
+                .bytes()
+                .await
+                .unwrap();
+            assert!(BASE64_STANDARD.encode(bytes) == approved);
+        }
+        table.close().await;
+    }
+}
+
+#[tokio::test]
 async fn only_apply_refreshes_the_confirmed_framing_and_concurrent_blank_wins() {
     let table = plain_table().await;
     let state = table.app.state::<AppState>();

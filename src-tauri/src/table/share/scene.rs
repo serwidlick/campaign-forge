@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{
-    AppState, Element, Extra,
+    AppState, Element, ElementMeta, Extra,
     fog::{Mask, Point, dimensions},
     looks_like_uuid,
     scenes::{self, MapAnnotations, Scene, SceneItem},
@@ -75,11 +75,34 @@ pub(crate) fn protected(extra: &Extra) -> bool {
     extra.contains_key("fog")
 }
 
+/// A link can point to a published fog map, never to its raw image.
+pub(crate) fn map_link_visible(state: &AppState, meta: &ElementMeta) -> bool {
+    if !protected(&meta.extra) {
+        return super::visible_to(&meta.extra, None);
+    }
+    let read_digest = || {
+        let path = meta.extra.get("image")?.as_str()?;
+        scenes::asset_digest(state, path, &[])
+            .ok()
+            .flatten()
+            .map(|digest| scenes::hex_digest(&digest))
+    };
+    fog::published(state, meta, read_digest, None).is_some()
+}
+
 struct SceneLink {
     // Only a public page can supply a caption to an indirect map link.
     name: Option<String>,
     is_map: bool,
     is_character: bool,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct AssetReference {
+    id: String,
+    field: &'static str,
+    path: String,
+    selectable: bool,
 }
 
 /// None denotes a duplicate ID. Keep only the metadata needed for permission
@@ -89,7 +112,7 @@ struct Sources {
     pages: HashMap<String, Option<(String, bool)>>,
     links: HashMap<String, SceneLink>,
     selected: HashMap<String, Element>,
-    protected: HashSet<(String, &'static str, String)>,
+    protected: HashSet<AssetReference>,
     originals: Vec<(String, [u8; 32])>,
     campaign: (String, String),
     calendar: Option<Value>,
@@ -159,16 +182,7 @@ impl Sources {
                         originals.push((id.clone(), digest));
                     }
                     if !selected.is_empty() && meta.kind == "map" {
-                        let read_digest = || {
-                            meta.extra
-                                .get("image")
-                                .and_then(Value::as_str)
-                                .and_then(|path| {
-                                    scenes::asset_digest(state, path, &[]).ok().flatten()
-                                })
-                                .map(|digest| scenes::hex_digest(&digest))
-                        };
-                        public = fog::published(state, meta, read_digest, viewer).is_some();
+                        public = map_link_visible(state, meta);
                     }
                 }
                 // A combatant needs the linked page's kind, even when the GM
@@ -208,7 +222,15 @@ impl Sources {
                                 .is_some_and(|(root, _)| root.eq_ignore_ascii_case("assets"))
                         })
                     {
-                        assets.push((id.clone(), key, path.to_owned(), role && raw));
+                        assets.push((
+                            AssetReference {
+                                id: id.clone(),
+                                field: key,
+                                path: path.to_owned(),
+                                selectable: role && key != "file" && !protected(&meta.extra),
+                            },
+                            role && raw,
+                        ));
                     }
                 }
                 if selected.contains(meta.id.as_str()) {
@@ -218,8 +240,13 @@ impl Sources {
             .map_err(|_| "Could not verify the campaign files.")?;
         let protected = assets
             .into_iter()
-            .filter_map(|(id, key, path, public)| {
-                (!public || matches!(pages.get(&id), Some(None))).then_some((id, key, path))
+            .filter_map(|(mut asset, public)| {
+                if matches!(pages.get(&asset.id), Some(None)) {
+                    asset.selectable = false;
+                } else if public {
+                    return None;
+                }
+                Some(asset)
             })
             .collect();
         Ok(Self {
@@ -290,8 +317,7 @@ impl Sources {
         if sizes.is_empty() {
             return Ok(());
         }
-        // Only the chosen field on this page is authorised. Another page,
-        // another field or a copy of a covered original can still block it.
+        // A published reveal may only use its own covered original.
         let exempt = |id: &str, key: &str| {
             selected.is_some_and(|(page, field)| field == key && page.eq_ignore_ascii_case(id))
         };
@@ -302,11 +328,23 @@ impl Sources {
         {
             return Err(CONFLICT.into());
         }
-        for (id, key, path) in &self.protected {
-            if exempt(id, key) {
+        // Pages can reuse the very same portrait or map. A different file,
+        // another role, ambiguous identity or a fog mask still blocks a match.
+        // Player downloads and imported pictures never have a selection here.
+        let artwork = selected.and_then(|(id, field)| {
+            let page = &self.selected.get(id)?.meta.extra;
+            if protected(page) {
+                return None;
+            }
+            Some((field, page.get(field)?.as_str()?))
+        });
+        for asset in &self.protected {
+            if exempt(&asset.id, asset.field)
+                || (asset.selectable && artwork == Some((asset.field, asset.path.as_str())))
+            {
                 continue;
             }
-            if let Some(digest) = scenes::asset_digest(state, path, sizes)?
+            if let Some(digest) = scenes::asset_digest(state, &asset.path, sizes)?
                 && matches(digest)
             {
                 return Err(CONFLICT.into());
@@ -357,6 +395,8 @@ struct Annotations<'a> {
     territories: Vec<Annotation<'a>>,
     #[serde(skip)]
     hidden: map::Hidden,
+    #[serde(skip)]
+    links: HashSet<String>,
 }
 
 impl Annotations<'_> {
@@ -376,7 +416,10 @@ impl Sources {
         // Link visibility is checked on every scan. The projected marks below
         // already bind each link, caption and icon, independent of unrelated
         // changes to the linked page (e.g. an encounter turn).
+        let mut links = HashSet::new();
         let selection = map::select(map, mask, settings, |id| -> Result<_, String> {
+            // Track both visible and withheld targets for future redraws.
+            links.insert(id.to_ascii_lowercase());
             Ok(self.public_version(id)?.is_some())
         })?;
         if selection.limited {
@@ -384,6 +427,7 @@ impl Sources {
         }
         let mut result = Annotations {
             hidden: selection.hidden,
+            links,
             ..Annotations::default()
         };
         for mark in selection.marks {
@@ -714,6 +758,7 @@ fn resolve_sources(
 ) -> Result<Resolved, RenderError> {
     let sources = scene_sources(state, scene, previous)?;
     let mut hash = Sha256::new();
+    let mut reviewed = Sha256::new();
     let mut geometry = Geometry::default();
     let mut active_turn = None;
     if scene.still {
@@ -779,6 +824,9 @@ fn resolve_sources(
                 // by the scene itself, so edits can reuse the source proof.
                 if item.kind == "date" {
                     bind(&mut hash, &message)?;
+                    if tile.is_some() {
+                        bind(&mut reviewed, &message)?;
+                    }
                 }
                 if let Some(t) = tile.as_mut() {
                     draw_text(t, &message)?;
@@ -798,6 +846,10 @@ fn resolve_sources(
             }
             "battle" => {
                 let (map, board) = sources.battle(item, &mut hash).map_err(String::from)?;
+                if tile.is_some() {
+                    let settings = super::battle::board_of(&sources.scene_page(map)?.meta.extra);
+                    bind(&mut reviewed, &(map, settings))?;
+                }
                 battle::check_size(board.cell_px(scene.canvas, item))
                     .map_err(|message| RenderError::reject(item, "grid", message))?;
                 sources
@@ -838,6 +890,7 @@ fn resolve_sources(
                     ),
                 )?;
                 if let Some(t) = tile.as_mut() {
+                    bind(&mut reviewed, &(&page.title, &page.text, page.whole_body))?;
                     draw_text(t, &format!("{}\n\n{}", page.title, page.text))?;
                 }
                 Ok(())
@@ -851,7 +904,8 @@ fn resolve_sources(
                             geometry
                                 .record_highlights(scene, index, &sources, &picture, &source)?;
                         }
-                        let annotations = picture.annotations?;
+                        let mut annotations = picture.annotations?;
+                        geometry.map_links.extend(annotations.links.drain());
                         let plain_map =
                             item.kind == "map" && picture.mask.is_none() && annotations.is_empty();
                         let transform = t.picture(item, &source, annotations)?;
@@ -882,6 +936,7 @@ fn resolve_sources(
     // removed. Permission checks still bind the complete scene below.
     bind(&mut hash, &sources.campaign)?;
     if let Some(canvas) = canvas {
+        geometry.reviewed = reviewed.finalize().into();
         geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
     }
     // A cue has no unambiguous target on a scene with multiple boards.
@@ -1141,13 +1196,18 @@ impl Sources {
                 } else {
                     "portrait"
                 };
-                if mask.is_some() || self.public_version(id)?.is_none() {
-                    selected = Some((element.meta.id.as_str(), field));
-                }
                 let path = page
                     .get(field)
                     .and_then(Value::as_str)
                     .ok_or("This page has no picture for this item.")?;
+                if mask.is_some()
+                    || self
+                        .protected
+                        .iter()
+                        .any(|a| a.field == field && a.path == path)
+                {
+                    selected = Some((element.meta.id.as_str(), field));
+                }
                 reads.read(state, owner, None, || scenes::read_source(state, path))?
             };
             if mask

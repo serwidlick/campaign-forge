@@ -10,10 +10,11 @@ use tauri::Emitter;
 // precise revision change before it can replace a confirmed picture.
 pub(in crate::table) fn source_save_candidate(input: &SaveElementInput) -> bool {
     input.base_version.is_some()
-        && input
-            .extra
-            .as_ref()
-            .is_none_or(|fields| fields.contains_key("image") || fields.contains_key("combatants"))
+        && input.extra.as_ref().is_none_or(|fields| {
+            ["image", "combatants", "shared", "audience"]
+                .iter()
+                .any(|&key| fields.contains_key(key))
+        })
 }
 
 pub(in crate::table) async fn save_scene_source<R: tauri::Runtime>(
@@ -63,7 +64,7 @@ fn save_source(
     input: SaveElementInput,
 ) -> Result<(Element, Vec<PendingPaint>), String> {
     hub.check_campaign(state)?;
-    let mut renewal = Renewal::reserve(hub, &input.id, SourceChange::Save)?;
+    let mut renewal = Renewal::reserve(hub, &input.id)?;
     let previous = if renewal.is_empty() {
         None
     } else {
@@ -86,23 +87,22 @@ fn save_source(
         }
         state.save_element(input).map_err(|e| e.to_string())?
     };
-    // A sharing-only save is the same scene source. Release the reservation
-    // without approving any new content, replacing the frame or cancelling
-    // an in-flight paint. Normal delivery still checks the entire old proof,
-    // including any indirect links that depend on this page's audience.
-    if let Some(old) = &previous
-        && let Ok(before) = share::scene::scene_revision(old)
-        && share::scene::scene_revision(&saved).is_ok_and(|after| before == after)
-    {
-        return Ok((saved, Vec::new()));
-    }
     renewal.committed = true;
     let paints = if let Some(previous) = previous
         && let Ok(current) = state.read_element(&saved.meta.id)
         && current.version == saved.version
-        && same_publication(&previous, &current)
     {
-        renewal.refresh(state, &previous, &current, owner)
+        let unchanged = share::scene::scene_revision(&previous).is_ok_and(|before| {
+            share::scene::scene_revision(&current).is_ok_and(|after| before == after)
+        });
+        let change = if unchanged {
+            SourceChange::Unchanged
+        } else if same_publication(&previous, &current) {
+            SourceChange::Redraw
+        } else {
+            SourceChange::Withdraw
+        };
+        renewal.refresh(state, &previous, &current, owner, change)
     } else {
         Vec::new()
     };

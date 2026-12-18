@@ -178,6 +178,8 @@ export function BattleSection({
             <p className="mt-2 text-xs text-ink-400">
               Placed tokens can appear on a TV even when their pages are
               private. Tick <strong>Show on screen</strong> to add an initial.
+              {data.combatants.some((c) => c.pos && c.element) &&
+                " Check older encounters before presenting. Use × to remove any tokens you want to hide."}
             </p>
           )}
           {canPlace && data.combatants.length > 0 && (

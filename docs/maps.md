@@ -96,6 +96,8 @@ The host covers the artwork before sending it. An annotation must be shared, who
 
 To look behind the fog while [preparing a scene](playing-at-the-table.md#explore-a-map-in-a-scene), select the map layer and choose **Grey fog** or **No fog** under **GM map view**. These views leave the saved reveal and connected screens unchanged.
 
-While fog is on, **Make private** withdraws the saved reveal. **Turn off fog** makes the map private to players, but showing it in a scene can now expose the whole image. Check existing scenes before using them again. Covering or withdrawing a map cannot recall pictures someone has already seen or saved. Keep the original out of other shared pages and screen pictures, including identical copies.
+Before you apply fog for the first time, **Make private** only stops player access. Use **Blank** to clear a TV showing the map. Once fog is on, **Make private** withdraws the saved reveal from players and TVs.
+
+**Turn off fog** makes the map private to players. Showing it in a scene can now expose the whole image. Check existing scenes before using them again. Covering or withdrawing a map cannot recall pictures someone has already seen or saved. Keep the original out of other shared pages and screen pictures, including identical copies.
 
 If another GM saves or you lose the connection, use **Recheck map** after reconnecting. A replaced image starts covered. If the image was changed outside the app, restore the original or choose **Reset and cover all**. Use a static PNG or JPEG up to 16 MiB, 8,192 pixels on either side and 16,777,216 pixels in total. Simplify very detailed outlines if the app reports too many regions or corners.
