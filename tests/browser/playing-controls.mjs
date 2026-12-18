@@ -9,11 +9,11 @@ export async function checkPlayingControls({ open, page, button }) {
     page.evaluate(() =>
       window.actions.filter((c) => c.action === "updateLive"),
     );
-  const confirmed = async (value) =>
+  const valueShown = async (value) =>
     track.getByText(value + " / 6", { exact: true }).waitFor();
   await open(1280, query);
   await button("Now playing").click();
-  await confirmed(2);
+  await valueShown(2);
   assert.ok(
     await button(
       "Increase progress",
@@ -51,9 +51,19 @@ export async function checkPlayingControls({ open, page, button }) {
   await page.waitForFunction(() => window.releaseStep !== undefined);
   await plus.click();
   await plus.click();
-  await confirmed(2);
+  await valueShown(5);
+  assert.equal((await updates()).length, 1);
+  assert.equal(
+    await panel
+      .getByText(
+        /Waiting for Screen|Refresh(ing)? picture|last live copy|without saving/i,
+      )
+      .count(),
+    0,
+  );
   await page.evaluate(() => window.releaseStep());
-  await confirmed(5);
+  await waitForUpdates(page, 3);
+  await valueShown(5);
   assert.deepEqual(
     (await updates()).map((c) => [
       c.sceneControls,
@@ -76,8 +86,12 @@ export async function checkPlayingControls({ open, page, button }) {
   await controls.getByText("On screen · Ready", { exact: true }).waitFor();
   await button("Reveal", controls).click();
   const dialog = page.getByRole("dialog", { name: "Reveal layer" });
-  await button("Preview change", dialog).click();
-  await dialog.getByRole("img").waitFor();
+  await button("Apply", dialog).waitFor();
+  assert.equal(
+    await dialog.getByText(/private preview|preview change/i).count(),
+    0,
+  );
+  assert.equal(await dialog.locator("iframe, img").count(), 0);
   assert.equal((await updates()).length, 5);
   await button("Apply", dialog).click();
   await dialog.waitFor({ state: "hidden" });
@@ -91,40 +105,29 @@ export async function checkPlayingControls({ open, page, button }) {
     .getByRole("textbox", { name: "Caption", exact: true })
     .fill("South road");
   assert.equal((await updates()).length, 6);
-  await button("Preview change", caption).click();
+  assert.equal(await button("Preview change", caption).count(), 0);
   await button("Apply", caption).click();
   await caption.waitFor({ state: "hidden" });
   assert.equal((await updates()).at(-1).scene.items[1].text, "South road");
   await button("Start encounter", controls).click();
   await button("Next turn", controls).waitFor();
   await button("Next turn", controls).click();
-  await page.waitForFunction(() => window.encounterFile.turn === 1);
+  await controls.getByText("Now · Masked rider").waitFor();
   await controls
     .getByText(/Masked rider/)
     .first()
     .waitFor();
   assert.equal(await controls.getByText(/Secret identity/).count(), 0);
+  await button("Previous turn", controls).click();
+  await controls.getByText("Now · Mira").waitFor();
   await button("Advance day", controls).click();
-  await page.evaluate(() => {
-    window.changeVisualSeat(2, { display: "sending", retryPaint: true });
-  });
-  await button(
-    "Advance day",
-    page.getByRole("dialog", { name: /Advance the campaign/ }),
-  ).click();
-  await page.waitForFunction(() => !!window.savedSettings);
-  await panel.getByText("Campaign day saved.").waitFor();
-  const retryDay = button("Retry refresh on Screen 2", panel);
-  await retryDay.click();
-  await retryDay.waitFor({ state: "hidden" });
+  await controls.getByText("8 Hammer 1492").waitFor();
   assert.deepEqual(
-    await page.evaluate(() => [
-      window.savedSettings.expected.calendar.today.day,
-      window.savedSettings.extra.calendar.today.day,
-      window.calendarSaves,
-    ]),
-    [7, 8, 1],
+    (await updates()).flatMap((c) => (c.sceneStep ? [c.sceneStep.kind] : [])),
+    ["start", "next", "previous", "day"],
   );
+  await assertFilesUnchanged(page);
+  assert.equal(await button("Save as new scene", panel).count(), 0);
   await controls.getByLabel("Picture destination").selectOption("2");
   await button("Use Screen 2").click();
   await button("Roll privately", controls).click();
@@ -161,9 +164,9 @@ export async function checkPlayingControls({ open, page, button }) {
   for (const width of [320, 390]) {
     await open(width, query);
     await button("Now playing").tap();
-    await confirmed(2);
+    await valueShown(2);
     await plus.tap();
-    await confirmed(3);
+    await valueShown(3);
     assert.ok(
       await controls.evaluate(
         (node) => node.scrollWidth <= node.clientWidth + 1,
@@ -174,7 +177,7 @@ export async function checkPlayingControls({ open, page, button }) {
   // after zoom. Each step sees the confirmed camera, never a mixed request.
   await open(1280, query);
   await button("Now playing").click();
-  await confirmed(2);
+  await valueShown(2);
   await page.evaluate(() => {
     window.beforeLiveReceipt = () =>
       new Promise((resolve) => {
@@ -190,8 +193,10 @@ export async function checkPlayingControls({ open, page, button }) {
   await plus.click();
   await plus.click();
   assert.equal((await updates()).length, 1);
+  await valueShown(5);
   await page.evaluate(() => window.finishZoom());
-  await confirmed(5);
+  await waitForUpdates(page, 4);
+  await valueShown(5);
   const sent = await updates();
   assert.deepEqual(
     sent.map((c) => c.scene.items[0].progress.value),
@@ -199,7 +204,8 @@ export async function checkPlayingControls({ open, page, button }) {
   );
   assert.ok(sent.every((c) => c.scene.items.at(-1).view.zoom > 1));
   await button("Reset progress", track).click();
-  await confirmed(0);
+  await valueShown(0);
+  await waitForUpdates(page, 5);
   await page.evaluate(() => {
     window.beforeLiveReceipt = () =>
       new Promise((resolve) => {
@@ -216,13 +222,12 @@ export async function checkPlayingControls({ open, page, button }) {
   await page.waitForFunction(
     () => window.actions.filter((c) => c.action === "updateLive").length === 7,
   );
-  await confirmed(0);
-  // Replacing another layer is a reviewed, atomic hide and reveal.
+  await valueShown(0);
+  // One Apply validates a prepared swap and sends it atomically.
   await controls.getByText(/^Layers ·/).click();
   const old = controls.getByRole("group", { name: "Old road", exact: true });
   await button("Replace", old).click();
   const swap = page.getByRole("dialog", { name: "Replace layer" });
-  await button("Preview change", swap).click();
   await button("Apply", swap).click();
   await swap.waitFor({ state: "hidden" });
   const items = (await updates()).at(-1).scene.items;
@@ -230,22 +235,42 @@ export async function checkPlayingControls({ open, page, button }) {
   await button("Calendar display", controls).click();
   const date = page.getByRole("dialog", { name: "Calendar display" });
   await date.getByRole("combobox").selectOption("festival");
-  await button("Preview change", date).click();
   await button("Apply", date).click();
   await date.waitFor({ state: "hidden" });
   assert.equal((await updates()).at(-1).scene.items[5].sourceId, "festival");
   assert.equal(await page.evaluate(() => window.savedSettings), undefined);
-  // A different GM invalidates a checked change while the proof is open.
-  await button("Reveal", controls).click();
-  await button("Preview change", dialog).click();
-  await button("Apply", dialog).waitFor();
+  // Closing during a host check must never apply a late response.
+  const startReveal = async () => {
+    await page.evaluate(() => {
+      window.beforeLayerApproval = () =>
+        new Promise((resolve) => {
+          window.releaseLayer = () => {
+            delete window.beforeLayerApproval;
+            delete window.releaseLayer;
+            resolve();
+          };
+        });
+    });
+    await button("Reveal", controls).click();
+    await button("Apply", dialog).click();
+    await page.waitForFunction(() => !!window.releaseLayer);
+    assert.ok(await button("Checking…", dialog).isDisabled());
+  };
+  await startReveal();
+  await button("Cancel", dialog).click();
+  await page.evaluate(() => window.releaseLayer());
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await updates()).length, 9);
+  // A different GM changes the picture while the check is in flight.
+  await startReveal();
   await page.evaluate(() => window.refreshPicture());
+  await page.evaluate(() => window.releaseLayer());
   await dialog.getByRole("alert").waitFor();
   assert.ok(await button("Apply", dialog).isDisabled());
   await button("Cancel", dialog).click();
   assert.equal((await updates()).length, 9);
   // Changing a TV revision while a caption is private must not lose the
-  // typed text. No approved change follows that stale preview.
+  // typed text or let an old edit overwrite the new picture.
   await open(1280, "watch");
   await button("Now playing").click();
   await controls.getByText(/^Layers ·/).click();
@@ -259,13 +284,14 @@ export async function checkPlayingControls({ open, page, button }) {
     await caption.getByRole("textbox").inputValue(),
     "My unfinished caption",
   );
+  assert.ok(await button("Apply", caption).isDisabled());
   await button("Cancel", caption).click();
   assert.equal((await updates()).length, 0);
   // Losing confirmation discards the remaining intents, including after
   // reconnect. Re-reading the TV shows the one step it actually accepted.
   await open(1280, query);
   await button("Now playing").click();
-  await confirmed(2);
+  await valueShown(2);
   await page.evaluate(() => {
     window.beforeLiveReceipt = () =>
       new Promise((_, reject) => {
@@ -279,10 +305,11 @@ export async function checkPlayingControls({ open, page, button }) {
   await page.waitForFunction(() => !!window.loseReceipt);
   await plus.click();
   await page.evaluate(() => window.loseReceipt());
-  await confirmed(3);
+  await valueShown(3);
   await button("Check screens", controls).click();
   await plus.click();
-  await confirmed(4);
+  await valueShown(4);
+  await waitForUpdates(page, 2);
   assert.deepEqual(
     (await updates()).map((c) => c.scene.items[0].progress.value),
     [3, 4],
@@ -326,102 +353,119 @@ export async function checkPlayingControls({ open, page, button }) {
   await picker.selectOption({ label: "Hill road · Screens 1, 2" });
   await button("Roll privately", controls).waitFor();
   assert.equal(await controls.getByText(/^Private ·/).count(), 0);
-  await checkCampaignRecovery({ open, button, page, controls, panel, query });
+  await checkQueuedSwitch({ open, button, page, panel, controls, query });
+  await checkTemporaryTurns({ open, button, page, controls, query });
   await open(1280, query + "&oldControls");
   await button("Now playing").click();
-  await confirmed(2);
+  await valueShown(2);
   assert.ok(await plus.isDisabled());
   assert.equal((await updates()).length, 0);
   console.log(
-    "Now playing · checked changes, private dice, campaign saves, split destinations and touch",
+    "Now playing · checked changes, private dice, temporary turns and dates, split destinations and touch",
   );
 }
 
-async function checkCampaignRecovery({
+async function checkQueuedSwitch({
   open,
   button,
   page,
-  controls,
   panel,
+  controls,
   query,
 }) {
-  await open(1280, query + "&anonymousTurn");
-  await page.evaluate(async () => {
-    window.changeVisualSeat(2, {
-      failed: true,
-      display: "blank",
-      presentationId: undefined,
-      sceneId: null,
-      encounterIds: [],
-      dateLabels: {},
-    });
-    await window.controller.poll();
+  await open(1280, query);
+  await button("Now playing").click();
+  await button("Roll privately", controls).click();
+  await controls.getByText(/^Private ·/).waitFor();
+  await page.evaluate(() => {
+    window.beforeLiveReceipt = () =>
+      new Promise((resolve) => {
+        window.finishStep = resolve;
+      });
   });
+  const alarm = controls.getByRole("group", { name: "Alarm", exact: true });
+  await button("Increase progress", alarm).click();
+  await page.waitForFunction(() => !!window.finishStep);
+  await alarm.getByText("3 / 6").waitFor();
+  const next = button("Show next · Last ferry", panel);
+  await next.click();
+  await button("Show next · Map and guide", panel).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.actions.some((c) => c.action === "show")),
+    false,
+  );
+  await page.evaluate(() => window.finishStep());
+  await panel.getByRole("heading", { name: "Last ferry" }).waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  assert.equal(await panel.getByText(/^Private ·/).count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions.filter((c) => c.action === "show").map((c) => c.scene.id),
+    ),
+    ["ferry"],
+  );
+  assert.equal(
+    await panel
+      .getByText(/without saving|last live copy|Waiting for Screen/)
+      .count(),
+    0,
+  );
+}
+
+async function waitForUpdates(page, count) {
+  await page.waitForFunction(
+    (n) =>
+      window.actions.filter((c) => c.action === "updateLive").length === n &&
+      !window.controller.state.getState().busy,
+    count,
+  );
+}
+
+async function assertFilesUnchanged(page) {
+  assert.deepEqual(
+    await page.evaluate(() => [
+      window.encounterFile.status,
+      window.encounterFile.version,
+      window.encounterFile.turn,
+      window.savedSettings ?? null,
+    ]),
+    ["planned", "first", 0, null],
+  );
+}
+
+async function checkTemporaryTurns({ open, button, page, controls, query }) {
+  await open(1280, query + "&anonymousTurn");
   await button("Now playing").click();
   await controls.getByText("No public turn").waitFor();
   await button("Start encounter", controls).click();
-  await button("Next turn", controls).waitFor();
-  await page.waitForFunction(() => window.encounterFile.status === "running");
-  assert.equal(await panel.getByText("Encounter saved.").count(), 0);
+  await button("Next turn", controls).click();
+  await waitForUpdates(page, 2);
+  await controls.getByText("No public turn").waitFor();
   assert.equal(
     await controls.getByText(/Masked rider|Secret identity/).count(),
     0,
   );
-  await page.evaluate(() => {
-    const save = window.saveEncounter;
-    window.turnSaves = 0;
-    window.saveEncounter = async (input) => {
-      window.turnSaves++;
-      const saved = await save(input);
-      window.changeVisualSeat(1, { display: "sending", retryPaint: true });
-      return saved;
-    };
-  });
-  await button("Next turn", controls).click();
-  const retry = button("Retry refresh on Screen 1", panel);
-  await retry.waitFor();
-  assert.equal(await button("Retry refresh on Screen 2", panel).count(), 0);
-  await retry.click();
-  await retry.waitFor({ state: "hidden" });
-  await button("Next turn", controls).waitFor();
+  await assertFilesUnchanged(page);
+  await controls.getByLabel("Picture destination").selectOption("2");
+  await button("Use Screen 2").click();
+  await button("Advance day", controls).click();
+  await waitForUpdates(page, 3);
   assert.deepEqual(
-    await page.evaluate(() => [
-      window.turnSaves,
-      window.encounterFile.turn,
-      window.actions
-        .filter((c) => c.action === "retryPaint")
-        .map((c) => c.target),
-    ]),
-    [1, 1, [1]],
-  );
-  // An invalid picture was withdrawn. Do not bring it back via a retry.
-  await page.evaluate(() => {
-    const save = window.saveEncounter;
-    window.saveEncounter = async (input) => {
-      const saved = await save(input);
-      window.changeVisualSeat(1, {
-        failed: true,
-        display: "blank",
-        retryPaint: false,
-        presentationId: undefined,
-        sceneId: null,
-        encounterIds: [],
-      });
-      return saved;
-    };
-  });
-  await button("Next turn", controls).click();
-  await panel.getByText(/Picture withdrawn/).waitFor();
-  assert.equal(await retry.count(), 0);
-  await button("Check screens", panel).click();
-  assert.equal(await page.evaluate(() => window.turnSaves), 2);
-  assert.equal(
-    await page.evaluate(
-      () => window.actions.filter((c) => c.action === "show").length,
+    await page.evaluate(() =>
+      window.controller.state
+        .getState()
+        .status.screens.map((s) => Object.values(s.dateLabels)[0]),
     ),
-    0,
+    ["7 Hammer 1492", "8 Hammer 1492"],
   );
+  await assertFilesUnchanged(page);
+  await open(1280, query + "&oldSteps");
+  await button("Now playing").click();
+  await controls.getByText(/Update the host to run turns/).waitFor();
+  assert.equal(await button("Advance day", controls).count(), 0);
+  assert.equal(await button("Start encounter", controls).count(), 0);
+  await assertFilesUnchanged(page);
   console.log(
-    "Anonymous turns use the running roster. Refresh retries only the affected picture and never the save.",
+    "Turns and dates stay within the selected Show, including anonymous turns and TV splits.",
   );
 }

@@ -16,7 +16,7 @@ export async function checkMonitorTools({ page, open, button }) {
   await page.goto("http://127.0.0.1/?watch&visuals&count=1&closed");
   await button("Now playing").click();
   await bar.waitFor();
-  const image = panel.frameLocator('iframe[title="Preview of Screen 1"]');
+  const image = panel.frameLocator('iframe[title="Live view of Screen 1"]');
   const rings = image.locator("#pings > span");
   assert.deepEqual(await actions(), []);
   await tool("Tool colour").click();
@@ -74,7 +74,7 @@ export async function checkMonitorTools({ page, open, button }) {
       () => window.controller.state.getState().activeTool.tool.until,
     );
   const deadline = await until();
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   await tool("Stop timer").waitFor();
   assert.equal(await until(), deadline);
   await tool("Tool colour").click();
@@ -82,9 +82,9 @@ export async function checkMonitorTools({ page, open, button }) {
   await tool("Stop timer").waitFor();
   await page.keyboard.press("Escape");
   await tool("Timer").waitFor();
-  await button("Restore preview", panel).waitFor();
+  await button("Restore view", panel).waitFor();
   await page.keyboard.press("Escape");
-  await button("Expand preview", panel).waitFor();
+  await button("Expand view", panel).waitFor();
   assert.equal(
     (await actions()).filter(
       (a) => a.action === "beginTool" && a.tool === "timer",
@@ -180,7 +180,7 @@ async function checkMapTimer({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   const bar = panel.getByLabel("Live table tools");
   const timer = panel
-    .frameLocator('iframe[title="Preview of Screen 1"]')
+    .frameLocator('iframe[title="Live view of Screen 1"]')
     .locator("#countdown");
   await button("Timer", bar).click();
   await button("30 sec", panel).click();

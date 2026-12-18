@@ -1,11 +1,24 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useStore } from "zustand";
 import { itemId } from "@/features/scenes/model";
 import { isWeather } from "@/features/scenes/visual-presets";
 import { errorMessage } from "@/lib/tauri";
 import type { ScreenSummary } from "@/lib/types";
 import { screenNames } from "./now-playing-screens";
 import { samePaint } from "./screen-status";
-import type { VisualAction } from "./screen-visuals";
+import {
+  visualAvailability,
+  visualBinding,
+  visualWindow,
+  type VisualAction,
+  type VisualTrigger,
+} from "./screen-visuals";
 import type { SceneTarget } from "./use-scene-target";
 
 type Receipt = {
@@ -14,12 +27,41 @@ type Receipt = {
 };
 type Request = {
   id: string;
+  binding?: string;
   clear: boolean;
   kind: keyof typeof messages;
   targets: number[];
   waiting: Receipt[];
   missing: number[];
 };
+
+type Queued = {
+  show: string;
+  screens: ScreenSummary[];
+  binding: string;
+  action: VisualTrigger;
+  at: number;
+};
+
+// A stop takes priority over starts that have not left this dialog. A
+// Together group is atomic, so a conflicting stop cancels the whole start.
+function interrupted(
+  entry: Queued,
+  screens: ScreenSummary[],
+  stop?: VisualAction,
+) {
+  return entry.screens.some((s) => {
+    if (!screens.some((t) => s.target === t.target)) return false;
+    if (!stop) return true;
+    const ids = members(s, entry.action);
+    if ("stopCueId" in stop) return ids.includes(stop.stopCueId);
+    if ("stopGroupId" in stop)
+      return (
+        "groupId" in entry.action && entry.action.groupId === stop.stopGroupId
+      );
+    return s.visualCues?.some((c) => ids.includes(c.id) && isWeather(c.kind));
+  });
+}
 
 const messages = {
   visual: {
@@ -221,25 +263,25 @@ export function visualWarning(request: Request, timeout = false) {
 
 /** The GM may change the selected audience or lose one TV while a request
  * is in flight. Keep the delivery report independent of the picker. */
-export function useVisualDelivery(live: SceneTarget) {
+export function useVisualDelivery(live: SceneTarget, switching: boolean) {
   const { controller, status, screens } = live.playback;
+  const busy = useStore(controller.state, (s) => s.busy);
+  const blocked = switching || live.playback.blocked;
+  const show = live.target?.key;
   const [requests, setRequests] = useState<Request[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
-  const [sending, setSending] = useState(false);
-  const flight = useRef(false);
+  const [queue, setQueue] = useState<Queued[]>([]);
+  const [sending, setSending] = useState(0);
   const results = requests.map((r) => visualProgress(r, screens));
   if (results.some((r, i) => r.next !== requests[i]))
     setRequests(results.map((r) => r.next));
 
-  const pending = new Set(
-    requests.flatMap((r) => r.waiting.map(({ before }) => before.target)),
-  );
-  const checking = pending.size > 0;
+  const checking = requests.some((r) => r.waiting.length);
   const latest = requests.at(-1);
   const watching = live.target?.picture.some(
     (s) => s.visualCues?.length || s.activeVisuals?.length,
   );
-  const interval = checking ? 140 : watching ? 400 : 0;
+  const interval = checking || queue.length ? 140 : watching ? 400 : 0;
   useEffect(() => {
     if (!interval) return;
     const timer = window.setInterval(() => {
@@ -273,40 +315,129 @@ export function useVisualDelivery(live: SceneTarget) {
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [requests]);
 
-  async function send(group: ScreenSummary[], action?: VisualAction) {
-    if (flight.current || !status) return;
-    flight.current = true;
-    setSending(true);
-    setErrors([]);
+  async function dispatch(
+    group: ScreenSummary[],
+    action?: VisualAction,
+    queuedAt?: number,
+  ) {
+    if (!status) return;
+    setSending((n) => n + 1);
     const id = itemId();
     const request = visualRequest(id, group, action);
+    if (action && ("cueId" in action || "groupId" in action))
+      request.binding = visualBinding(group, action);
     setRequests((current) => addVisualRequest(current, request));
     try {
-      await controller.visual(status.epoch, group, id, action);
+      await controller.visual(status.epoch, group, id, action, queuedAt);
     } catch (e) {
       setRequests((current) => current.filter((r) => r.id !== id));
       setErrors((current) => [...current, errorMessage(e)]);
     } finally {
-      flight.current = false;
-      setSending(false);
+      setSending((n) => n - 1);
     }
+  }
+
+  // Serialize starts through the host's sequence receipt, not the paint
+  // report. A second button press can arrive while the first is in flight.
+  const awaiting = !!sending || results.some((r) => r.awaitingSequence);
+  const drain = useEffectEvent(() => {
+    const entry = queue[0];
+    if (!entry) return;
+    function drop(message: string) {
+      setQueue((current) => current.filter((q) => q !== entry));
+      setErrors((current) => [...current, message]);
+    }
+    if (blocked || show !== entry.show || !status || busy === "show") {
+      setQueue([]);
+      return;
+    }
+    if (performance.now() - entry.at >= visualWindow)
+      return drop(
+        "Visual cue expired before the screens were ready. Try again.",
+      );
+    const group = screens.filter((s) =>
+      entry.screens.some((t) => t.target === s.target),
+    );
+    if (visualBinding(group, entry.action) !== entry.binding)
+      return drop(
+        "The visual cue or its screens changed. Check the cue and try again.",
+      );
+    const { warning, waiting } = visualAvailability(group);
+    if (warning) return drop(warning);
+    const latest = controller.state.getState();
+    if (waiting || awaiting || latest.busy || latest.status !== status) return;
+    setQueue((current) => current.filter((q) => q !== entry));
+    void dispatch(group, entry.action, entry.at);
+  });
+  useLayoutEffect(() => {
+    const first = queue[0];
+    if (!first) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) drain();
+    });
+    const timer = window.setTimeout(
+      () => drain(),
+      first.at + visualWindow - performance.now() + 1,
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [queue, show, status, blocked, busy, awaiting]);
+
+  // Stop all audio must also retire linked sounds waiting for a redraw.
+  useEffect(() => {
+    const silence = () =>
+      setQueue((current) =>
+        current.filter(
+          ({ action, screens }) =>
+            action.visualOnly ||
+            !screens.some((s) =>
+              s.visualCues?.some(
+                (c) => c.trackId && members(s, action).includes(c.id),
+              ),
+            ),
+        ),
+      );
+    window.addEventListener("scene-audition", silence);
+    return () => window.removeEventListener("scene-audition", silence);
+  }, []);
+
+  function send(group: ScreenSummary[], action?: VisualAction) {
+    if (!status) return;
+    setErrors([]);
+    if (!action || !("cueId" in action || "groupId" in action)) {
+      setQueue((current) =>
+        current.filter((q) => !interrupted(q, group, action)),
+      );
+      void dispatch(group, action);
+      return;
+    }
+    if (blocked || !show || !group.length) return;
+    const binding = visualBinding(group, action);
+    if (results.some((r) => r.awaitingSequence && r.next.binding === binding))
+      return;
+    const at = performance.now();
+    setQueue((current) => [
+      ...current.filter((q) => q.binding !== binding),
+      { show, binding, action, screens: group, at },
+    ]);
   }
 
   return {
     send,
-    checking,
-    busy: sending || results.some((r) => r.awaitingSequence),
     warning: [...new Set([...errors, ...requests.map((r) => visualWarning(r))])]
       .filter(Boolean)
       .join(" "),
-    message: checking
-      ? "Sending to " + screenNames([...pending])
-      : latest
+    message:
+      !checking && latest
         ? (latest.clear
             ? messages[latest.kind].stopped
             : messages[latest.kind].shown) + screenNames(latest.targets)
         : "",
     dismiss() {
+      setQueue([]);
       setErrors([]);
       setRequests((current) => current.filter((r) => r.waiting.length));
     },

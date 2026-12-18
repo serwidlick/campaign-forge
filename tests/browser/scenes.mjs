@@ -85,6 +85,11 @@ try {
       false,
     );
     await button("Preview for Screen 1").click();
+    await dialog.waitFor();
+    assert.doesNotMatch(
+      await dialog.innerText(),
+      /last live copy|save as new scene/i,
+    );
     await button("Update on Screen 1", dialog).click();
     await dialog.waitFor({ state: "hidden" });
     const frames = await page.evaluate(() =>
@@ -222,6 +227,7 @@ try {
     await preview.click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText(/The live picture changed/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /\bsave\b|last live copy/i);
     assert.ok(await button("Show on Screen 1", dialog).isDisabled());
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -566,7 +572,7 @@ try {
   await button("Ping", tools).click();
   const surface = page.getByLabel("Ping screen");
   const ping = page
-    .frameLocator('iframe[title="Preview of Screen 1"]')
+    .frameLocator('iframe[title="Live view of Screen 1"]')
     .locator("#pings > span");
   await surface.click({ position: { x: 65, y: 50 } });
   await surface.click({ position: { x: 165, y: 75 } });

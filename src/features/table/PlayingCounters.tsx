@@ -8,8 +8,8 @@ import type { PrivateRolls, RunningScene } from "./use-running-scene";
 type Props = { item: SceneItem; running: RunningScene; label: string };
 const tap = choice + " min-h-8 aria-disabled:opacity-40";
 export function ProgressControl({ item, running, label }: Props) {
-  const { value, total } = item.progress ?? { value: 0, total: 6 };
-  const bound = running.map.progressLimit(item);
+  const total = item.progress?.total ?? 6;
+  const bound = running.map.progressValue(item);
   const step = (step: number | "reset") =>
     running.map.submit({ id: item.id, kind: "progress", step });
   return (
@@ -41,7 +41,7 @@ export function ProgressControl({ item, running, label }: Props) {
           <Minus size={16} />
         </button>
         <output className="text-sm font-medium tabular-nums text-ink-100">
-          {value} / {total}
+          {bound} / {total}
         </output>
         <button
           type="button"
@@ -56,7 +56,7 @@ export function ProgressControl({ item, running, label }: Props) {
       <progress
         aria-label={label}
         className="block h-1.5 w-full appearance-none overflow-hidden rounded-full [&::-moz-progress-bar]:bg-ember-400 [&::-webkit-progress-bar]:bg-ink-700 [&::-webkit-progress-value]:bg-ember-400"
-        value={value}
+        value={bound}
         max={total}
       />
     </div>
@@ -144,7 +144,10 @@ export function DiceControl({
           className={tap}
           aria-label="Clear public result"
           disabled={
-            !item.dice || clearable !== item.dice || map.queued > 0 || !!roll
+            !item.dice ||
+            clearable !== item.dice ||
+            map.hasPending(item.id) ||
+            !!roll
           }
           onClick={() => map.submit({ kind: "dice", id: item.id })}
         >
@@ -165,7 +168,7 @@ export function DiceControl({
             <button
               className={tap}
               type="button"
-              disabled={!!map.queued}
+              disabled={map.hasPending(item.id)}
               onClick={discard}
             >
               Discard roll
@@ -173,7 +176,7 @@ export function DiceControl({
             <button
               type="button"
               className={tap + " bg-ember-500/15 text-ember-300"}
-              disabled={!!map.queued}
+              disabled={map.hasPending(item.id)}
               onClick={() =>
                 map.submit(
                   { kind: "dice", id: item.id, dice: roll.dice },

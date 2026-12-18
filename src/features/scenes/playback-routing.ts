@@ -156,31 +156,3 @@ export function singleScreenRoute(
     return;
   return route;
 }
-
-/** A silent still has no continuing sound route. For a different scene with
- * previously split tracks the GM must review how each new track is routed. */
-export function needsRouteReview(
-  scene: Scene,
-  targets: ScreenSummary[],
-  route: PlaybackRouting,
-) {
-  const tracks = audioTracks(scene, route.poster);
-  if (!tracks.length) return false;
-  const speakers = targets.filter((s) =>
-    tracks.some((t) => audible(route, t.id, s.target)),
-  );
-  const signatures = new Set<string>();
-  for (const { playback, target } of speakers) {
-    if (!playback?.hasAudio) return true;
-    const ids = playback.tracks.filter((t) => t.hasAudio).map((t) => t.id);
-    if (playback.sceneId === scene.id) {
-      if (
-        tracks.some((t) => audible(route, t.id, target) && !ids.includes(t.id))
-      )
-        return true;
-    } else {
-      signatures.add(JSON.stringify(ids.sort()));
-    }
-  }
-  return signatures.size > 1;
-}

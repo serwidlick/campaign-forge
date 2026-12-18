@@ -68,7 +68,7 @@ interface ScreenState extends ScreenSnapshot {
     proof: string;
   } | null;
   preview: Preview | null;
-  busy: Command["action"] | "select" | "preserve" | null;
+  busy: Command["action"] | "select" | null;
   uncertain: boolean;
   error: string | null;
 }
@@ -123,7 +123,6 @@ export function createScreenSession(
     uncertain: false,
     checkPreviousScreen: false,
     previousTargets: [],
-    preserved: [],
     error: null,
   }));
   let generation = 0;
@@ -189,7 +188,7 @@ export function createScreenSession(
     const timer = watchdog();
     try {
       // A status read can overtake a delayed Show or sound test. Retry
-      // cancellation until the host has retired that revision.
+      // cancellation until the host has retired the exact request.
       const recovering = cancelShow;
       const reply = await timer.wait(
         send(
@@ -208,7 +207,12 @@ export function createScreenSession(
       if (
         recovering &&
         reply.epoch === recovering.epoch &&
-        reply.revision <= recovering.revision
+        (reply.revision < recovering.revision ||
+          // Keeping a different pending Show intact can retire the proof
+          // without advancing the picture. Require an explicit receipt.
+          (reply.revision === recovering.revision &&
+            (!reply.supersedePlayback ||
+              reply.cancelledRevision !== recovering.revision)))
       )
         throw new Error("The pending presentation has not been cancelled.");
       cancelShow = null;

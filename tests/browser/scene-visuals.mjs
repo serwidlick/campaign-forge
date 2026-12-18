@@ -146,12 +146,15 @@ export async function checkSceneVisuals({ open, page, button }) {
   await button("Watch the cliff", panel).click();
   await page.waitForFunction(() => !!window.finishVisualStatus);
   assert.deepEqual(await cliffLayout(), idle, "Sending adds no status row");
-  assert.ok(
-    await button("Watch the cliff", panel).isDisabled(),
-    "Wait for the new sequence before repeating a cue",
+  await button("Watch the cliff", panel).click();
+  assert.equal(
+    (await triggers()).length,
+    1,
+    "A rapid second tap does not replay the same cue",
   );
   await page.evaluate(() => window.finishVisualStatus());
   await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor();
+  assert.equal((await triggers()).length, 1);
   assert.deepEqual(
     await cliffLayout(),
     idle,
@@ -232,6 +235,7 @@ export async function checkSceneVisuals({ open, page, button }) {
   await trigger.selectOption("show");
   assert.ok(await sound.isDisabled());
   assert.deepEqual(await fields(), manual);
+  await checkQueuedVisuals({ open, page, button, panel, triggers });
   await checkRichVisuals({ open, page, button, canvas, panel, triggers });
   await checkWeather({ open, page, button, panel, triggers });
   await checkIndependentCues({ open, page, button, panel, triggers });
@@ -274,7 +278,8 @@ export async function checkSceneVisuals({ open, page, button }) {
   await button("Now playing").click();
   const ready = await cliffLayout();
   await button("Watch the cliff", panel).click();
-  await panel.getByText(/Waiting for Screen 2/).waitFor();
+  await button("Stop Watch the cliff on Screen 1 and 2", panel).waitFor();
+  assert.equal(await panel.getByText(/Waiting for Screen 2/).count(), 0);
   assert.deepEqual(await cliffLayout(), ready, "A slow screen adds no row");
   // Another GM replaces the first, already painted cue and the second
   // TV leaves the group before its own receipt can be delivered.
@@ -327,6 +332,87 @@ export async function checkSceneVisuals({ open, page, button }) {
   console.log(
     "Visual cues · private trials, separate and joint stills, mobile and desktop",
   );
+}
+
+async function checkQueuedVisuals({ open, page, button, panel, triggers }) {
+  const controls = panel.getByRole("region", { name: "Visual cues" });
+  const cliff = button(/^Watch the cliff/, controls);
+  const change = (patch) =>
+    page.evaluate(async (patch) => {
+      window.changeVisualSeat(1, patch);
+      await window.controller.poll();
+    }, patch);
+  await open(1320, "visuals&weather");
+  await button("Now playing").click();
+  await change({ display: "sending" });
+  await cliff.click();
+  await cliff.click();
+  await button("Keep Rainfall on", controls).click();
+  assert.equal((await triggers()).length, 0);
+  assert.doesNotMatch(await controls.textContent(), /Waiting for Screen/);
+  await change({ display: "showing", motionFrame: true, revision: 9 });
+  assert.equal((await triggers()).length, 0);
+  await change({ motionFrame: false, revision: 10 });
+  await button("Turn off Rainfall on Screen 1 and 2", controls).waitFor();
+  assert.deepEqual(
+    (await triggers()).map((c) => [
+      c.cueId,
+      c.visualTargets.map((s) => [s.target, s.revision, s.seq]),
+    ]),
+    [
+      [
+        "cliff",
+        [
+          [1, 10, 0],
+          [2, 8, 0],
+        ],
+      ],
+      [
+        "rain",
+        [
+          [1, 10, 1],
+          [2, 8, 1],
+        ],
+      ],
+    ],
+  );
+
+  // Another presentation of the same scene does not own the queued cue.
+  await open(1320, "visuals&linked");
+  await button("Now playing").click();
+  await change({ visualBusy: true });
+  await cliff.click();
+  await change({ visualBusy: false, presentationId: "replacement" });
+  await panel.getByLabel("Playing scene").waitFor();
+  assert.equal((await triggers()).length, 0);
+
+  await open(1320, "visuals&weather&media&mix");
+  await button("Now playing").click();
+  await change({ visualBusy: true });
+  await button("Keep Rainfall on", controls).click();
+  await cliff.click();
+  await button("Stop all audio", panel).click();
+  await change({ visualBusy: false });
+  await button("Stop Watch the cliff on Screen 1 and 2", controls).waitFor();
+  assert.deepEqual(
+    (await triggers()).map((c) => c.cueId),
+    ["cliff"],
+  );
+
+  await open(1320, "visuals&layered&weather&cueGroups&liveCueGroups");
+  await button("Now playing").click();
+  const play = button("Play Storm arrives together", controls);
+  await change({ pendingPlayback: { id: "incoming", status: "buffering" } });
+  assert.ok(
+    await play.isDisabled(),
+    "A genuine buffered switch still blocks starts",
+  );
+  await change({ pendingPlayback: null, visualBusy: true });
+  await play.click();
+  assert.equal((await triggers()).length, 0);
+  await change({ visualBusy: false });
+  await button("Stop Storm arrives on Screen 1 and 2", controls).waitFor();
+  assert.equal((await triggers())[0].groupId, "storm");
 }
 
 async function checkIndependentCues({ open, page, button, panel, triggers }) {
@@ -818,12 +904,14 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     assert.ok(
       await controls.evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
     );
-    // A blocked start must never disable Off on an existing layer.
+    // A queued start must never disable Off or restart a stopped layer.
     await page.evaluate(async () => {
       window.changeVisualSeat(1, { visualBusy: true });
       await window.controller.poll();
     });
-    assert.ok(await button("Sea fog", controls).isDisabled());
+    const beforeBusy = (await triggers()).length;
+    await button("Sea fog", controls).click();
+    assert.equal((await triggers()).length, beforeBusy);
     assert.ok(
       await button("Stop Lightning on Screen 1 and 2", controls).isEnabled(),
     );
@@ -848,6 +936,7 @@ async function checkWeather({ open, page, button, panel, triggers }) {
     });
     await button("Stop all weather on Screen 1 and 2", panel).click();
     const stopAll = (await triggers()).at(-1);
+    assert.equal((await triggers()).length, beforeBusy + 2);
     assert.equal(stopAll.action, "clearVisual");
     assert.equal(stopAll.cueId, undefined);
     assert.equal(stopAll.weather, true);

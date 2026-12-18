@@ -52,7 +52,7 @@ try {
   const view = panel.getByLabel("Viewing screen");
   await view.selectOption({ label: "Viewing Screen 2" });
   await expectMessage(monitor);
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   await expectMessage(monitor);
   assert.equal(await panel.getByLabel("Live table tools").count(), 0);
   const instance = await panel.locator("iframe").elementHandle();

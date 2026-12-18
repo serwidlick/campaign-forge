@@ -71,7 +71,7 @@ export function createScreenController(
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const copies = createLiveCopies(session, invalidate);
+  const copies = createLiveCopies(session);
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
   let presentingTo: number | undefined;
@@ -141,22 +141,15 @@ export function createScreenController(
         !sameRevision(addressed, current) ||
         !sameDisplays(addressed, current)
       )
-        throw new Error("The screens changed. Preview the scene again.");
+        throw new Error("The screens changed. Choose the scene again.");
     };
     check(state.getState().status);
-    if (!addressed) throw new Error("Choose a screen to preview.");
-    if (beforeSend) {
-      const saving = watchdog();
-      try {
-        if (!(await saving.wait(flush())))
-          throw new Error("Save your edits or resolve any conflicts first.");
-      } finally {
-        saving.stop();
-      }
-      check(state.getState().status);
-      if (!beforeSend())
-        throw new Error("The scene or its screens changed. Preview again.");
-    }
+    if (!addressed) throw new Error("Choose a screen to show the scene.");
+    // A cue uses the saved library revision. Leave unrelated editor drafts alone.
+    if (beforeSend && !beforeSend())
+      throw new Error(
+        "The scene or its screens changed. Choose the scene again.",
+      );
     const timer = watchdog();
     try {
       const next = await timer.wait(
@@ -171,10 +164,11 @@ export function createScreenController(
       check(next);
       check(state.getState().status);
       if (beforeSend && !beforeSend(next))
-        throw new Error("The screens changed. Review the switch again.");
+        throw new Error("The screens changed. Choose the scene again.");
       if (next.target !== target || !next.preview?.proof)
-        throw new Error("The host did not approve this preview.");
-      return next.preview;
+        throw new Error("The host did not approve this scene.");
+      const { proof, wholeBody } = next.preview;
+      return { proof, wholeBody };
     } finally {
       timer.stop();
     }
@@ -213,7 +207,7 @@ export function createScreenController(
     try {
       let command: Command;
       if (action === "preview" || action === "show") {
-        if (!(await timer.wait(flush()))) {
+        if (!scope?.approval && !(await timer.wait(flush()))) {
           throw new Error("Save your edits or resolve any conflicts first.");
         }
         if (ticket !== session.generation) return;
@@ -229,7 +223,12 @@ export function createScreenController(
         command = { ...version, action, ...intent.source };
       } else if (action === "show") {
         if (!approval) return;
-        session.trackPending(version);
+        // Replacing a buffered Show does not advance the picture revision.
+        // Only a matching proof may retire our request after a lost reply.
+        session.trackPending({
+          ...version,
+          ...(addressed.supersedePlayback && { proof: approval.proof }),
+        });
         command = {
           ...version,
           action,

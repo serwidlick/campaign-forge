@@ -1,4 +1,4 @@
-import { ClockLoss } from "@/features/table/SaveLiveScene";
+import { ClockLoss } from "@/features/table/ClockLoss";
 import { switchLoss } from "@/features/table/now-playing-screens";
 import { Play, Settings2 } from "lucide-react";
 import {
@@ -53,11 +53,10 @@ import { recordShownCue } from "@/stores/scene-queue-store";
 import type { QueueEntry } from "./cue-list";
 import { SceneAlert } from "./SceneAlert";
 import { SceneDialog } from "./SceneDialog";
-import { LiveCopies } from "./LiveCopies";
 import { SceneScreens } from "./screen-context";
 
 const changedPicture =
-  "The live picture changed. Reopen its live copy or save this version as a new scene before replacing it.";
+  "The live picture changed. Open the TV copy again before updating this screen.";
 
 type Props = LiveDraft & {
   cue?: QueueEntry;
@@ -75,7 +74,6 @@ type Props = LiveDraft & {
     ((scene: Scene, receipt: ScreenReceipt) => boolean) | undefined
   >;
   onMissingCopy: () => void;
-  onCopySaved: () => void;
 };
 type Connection = NonNullable<React.ContextType<typeof SceneScreens>>;
 
@@ -101,7 +99,6 @@ function Output({
   onConfirmed,
   onLost,
   onMissingCopy,
-  onCopySaved,
   onStatus,
   connection,
 }: Props & { connection: Connection }) {
@@ -657,23 +654,9 @@ function Output({
               {approved && (
                 <ClockLoss screens={targets} controller={controller} />
               )}
-              {approved && status && (
-                <LiveCopies
-                  key={approved.proof}
-                  status={status}
-                  controller={controller}
-                  disabled={disabled}
-                  onSaved={() => {
-                    // Newly written copies require a fresh review. Keep the draft private.
-                    dismiss();
-                    onCopySaved();
-                  }}
-                />
-              )}
               {changes && (
                 <p role="alert" className="text-amber-200">
-                  The clocks or available copies changed. Preview again before
-                  showing.
+                  The clocks changed. Preview again before showing.
                 </p>
               )}
               {stale && (

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 export async function checkSceneControls({ page, open, button, canvas }) {
   await checkSafetyBar({ page, open, button });
   await checkOutputBar({ page, open, button, canvas });
-  await checkCopyRecovery({ page, open, button });
+  await checkTemporaryReplacement({ page, open, button });
   const footer = page.getByRole("region", { name: "On screen" });
   for (const width of [320, 390, 895, 897, 1280]) {
     await open(width, "liveMap&details", 770);
@@ -126,7 +126,7 @@ export async function checkSceneControls({ page, open, button, canvas }) {
   );
 }
 
-async function checkCopyRecovery({ page, open, button }) {
+async function checkTemporaryReplacement({ page, open, button }) {
   await open(1280);
   await page.evaluate(() => {
     window.changeVisualSeat(1, {
@@ -169,20 +169,15 @@ async function checkCopyRecovery({ page, open, button }) {
     window.changeVisualSeat(1, { countdownSeq: 2 });
     return window.controller.poll();
   });
-  await review.getByText(/clocks or available copies changed/).waitFor();
+  await review.getByText(/The clocks changed/).waitFor();
   assert.ok(await button("Show on Screen 1", review).isDisabled());
   await button("Back to scene", review).click();
   await preview.click();
-  await button("Save as new scene", review).click();
-  const save = page.getByRole("dialog", { name: "Save as new scene" });
-  await save.getByLabel("Scene name").fill("Confirmed copy");
-  await button("Save copy", save).click();
-  await review.waitFor({ state: "detached" });
-  assert.equal(await draft.inputValue(), "Unpublished edits");
-  const saved = await page.evaluate(() => window.lastSavedScene);
-  assert.equal(saved.name, "Confirmed copy");
-  assert.equal(saved.items[0].text, "Old road");
-  assert.notEqual(saved.id, "road");
+  await review.getByText(/Countdown 1.*paused/).waitFor();
+  assert.doesNotMatch(
+    await review.innerText(),
+    /last live copy|Save as new scene|Save another copy|saved to Scenes/i,
+  );
   assert.equal(
     await page.evaluate(() =>
       window.actions.some((a) =>
@@ -191,26 +186,20 @@ async function checkCopyRecovery({ page, open, button }) {
     ),
     false,
   );
-  await preview.click();
-  await review.getByText(/saved to Scenes this session/).waitFor();
-  await page.evaluate(() => {
-    window.lastSavedScene.revision = "outside-edit";
-    window.dispatchEvent(
-      new CustomEvent("fixture-change", {
-        detail: { scenesChanged: true, elementIds: [], sceneFilesOnly: true },
-      }),
-    );
-  });
+  await button("Show on Screen 1", review).click();
   await review.waitFor({ state: "detached" });
-  await preview.click();
-  await review.getByText(/last live copy/).waitFor();
-  await button("Show on Screen 1", review).click({ trial: true });
-  assert.equal(
-    await review.getByText(/saved to Scenes this session/).count(),
-    0,
+  assert.equal(await draft.inputValue(), "Unpublished edits");
+  assert.equal(await page.evaluate(() => window.lastSavedScene), undefined);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.actions
+        .filter((a) =>
+          ["show", "readLive", "editLive", "updateLive"].includes(a.action),
+        )
+        .map((a) => [a.action, a.target, a.scene?.items[0].text]),
+    ),
+    [["show", 1, "Unpublished edits"]],
   );
-  assert.ok(await button("Save as new scene", review).isEnabled());
-  await button("Back to scene", review).click();
 }
 
 async function checkOutputBar({ page, open, button, canvas }) {

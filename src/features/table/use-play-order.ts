@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pendingSwitch } from "./now-playing-screens";
 import { cuePlace, type QueueEntry } from "@/features/scenes/cue-list";
 import { useQueueData } from "@/features/scenes/use-queue-data";
 import { readSceneLibrary } from "@/features/scenes/library/read-library";
@@ -69,12 +70,16 @@ export function usePlayOrder({
   const library = editor ?? local?.library;
   const loading = reading && !!campaignId && !local;
   const data = useQueueData(library);
+  // The navigation cursor follows an accepted request immediately.
+  // Media controls continue to address only the committed presentation.
+  const pending = status && targets && pendingSwitch(status, targets);
   const position = shownPosition(
     data.queue,
     shown,
     status,
     targets,
-    playingSceneId,
+    pending?.sceneId ?? playingSceneId,
+    pending?.sceneId ? pending.id : undefined,
   );
 
   // A playlist can omit the playing scene or contain only a broken link
@@ -103,8 +108,8 @@ export function usePlayOrder({
     // Reserve the rail before the off-page library read finishes.
     queue: library || loading || local?.error ? data.queue : undefined,
     loading,
-    thumbnailVersion: editor?.thumbnailVersion ?? 0,
     position,
+    requested: !!pending?.sceneId,
     error: local?.error,
     playingScene,
     openPlaying: playingScene

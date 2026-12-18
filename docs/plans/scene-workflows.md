@@ -60,7 +60,7 @@ Deliver the following as small fixes. Reproduce each failure before changing the
 
 ### 1A. Protect the last live copy
 
-The original [controller](../../src/features/table/screen-controller.ts) could count a TV still receiving a frame as a recoverable copy. The host only permits recovery after the TV confirms paint. Use the same definition in navigation, live entry, the save-copy warning and host replacement checks.
+The original [controller](../../src/features/table/screen-controller.ts) could count a TV still receiving a frame as a recoverable copy. The host only permits recovery after the TV confirms paint. Use the same definition when protecting a private editor draft. Temporary changes in Now playing never require a save decision.
 
 - Match the hosting session and the confirmed display revision on the original target, or an identical unsaved variant on a confirmed spare. Require a connected display reporting `showing`. A scene ID, a `sending` status or a stale receipt is insufficient.
 - Apply the [leave guard](../../src/features/scenes/use-scenes.ts) even when the editor considers a live-only draft clean. Check again after a save decision and immediately before replacing it on close, library or cue navigation, and on a delayed **Open TV copy** reply. On stale status, failed save or an unconfirmed last copy, retain the draft and offer **Save as new scene** or **Stay**. Do not interrupt ordinary in-flight edits with navigation prompts.

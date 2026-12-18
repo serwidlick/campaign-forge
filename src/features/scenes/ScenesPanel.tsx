@@ -995,7 +995,6 @@ export function ScenesPanel({
         onLost={editor.loseCopy}
         onMissingCopy={editor.protect}
         onStatus={reportLive}
-        onCopySaved={() => void editor.refresh()}
       />
       {typeof modal === "object" && "pageId" in modal && (
         <SceneMapPage

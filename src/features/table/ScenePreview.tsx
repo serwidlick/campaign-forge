@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useState } from "react";
 import { useStore } from "zustand";
 import { SceneMapControls } from "@/features/scenes/SceneMapControls";
 import { SceneScreens } from "@/features/scenes/screen-context";
@@ -26,18 +26,8 @@ interface Paint {
   revision?: number;
 }
 
-// A normal round trip should never flash a notice over the GM's gesture.
-// Restart the grace period on real progress, not on every pointer sample.
-function useSlowCamera(revision: number | undefined) {
-  const [slow, setSlow] = useState<number>();
-  useEffect(() => {
-    if (revision === undefined) return;
-    const timeout = window.setTimeout(() => setSlow(revision), 1200);
-    return () => window.clearTimeout(timeout);
-  }, [revision]);
-  return revision !== undefined && slow === revision;
-}
-
+// Per-screen delivery is reported in Screens. The monitor only overlays
+// failures or durable display states, never the normal trip to a TV.
 function monitorNotice(
   screen: ScreenSummary,
   reply: WatchReply | undefined,
@@ -49,20 +39,17 @@ function monitorNotice(
   if (["clearing", "expired", "offline", "background"].includes(screen.display))
     return displayLabel(screen);
   const name = "Screen " + screen.target;
-  if (!reply) return "Connecting to " + name + "…";
+  if (!reply) return;
   if (reply.expired) return "Display expired";
   if (reply.background) return "Screen in background";
-  if (stale || reply.refreshing) return "Refreshing picture…";
   if (reply.failed) return name + " could not confirm the Show.";
-  if (reply.pending) return "Preparing the next Show…";
-  if (!reply.confirmed) return "Waiting for " + name + " to confirm…";
+  if (stale || reply.refreshing || reply.pending || !reply.confirmed) return;
   if (reply.output.state === "blank") return "Blank";
   const video = reply.output.playback?.current || reply.output.poster;
   if (paint === "unavailable" || reply.interrupted)
     return video
       ? "Live video unavailable · still frame"
       : "Live picture unavailable";
-  if (paint === "loading" && video) return "Loading video…";
 }
 
 /** A silent monitor of one physical display. Only an edit owned by this
@@ -143,9 +130,6 @@ export function ScenePreview({
         output.revision === screen.revision + 1));
   const previewing =
     ownCamera && (map.pendingCamera || map.moving || updating || !confirmed);
-  const slow = useSlowCamera(
-    previewing && !confirmed ? screen.revision : undefined,
-  );
   // The watch can run ahead of our map receipt or lag behind it. A video
   // loop can also briefly buffer on an otherwise confirmed picture.
   const painting =
@@ -172,7 +156,7 @@ export function ScenePreview({
   // Our camera receipt can beat the monitor stream. Leave the current
   // countdown visible until its next frame arrives, with inputs disabled.
   const hideStale =
-    stale && !previewing && !(map.active && tools.retainingTimer);
+    stale && !previewing && !(map.active && (sameShow || tools.retainingTimer));
   const restriction =
     selected &&
     liveRestriction({
@@ -199,16 +183,15 @@ export function ScenePreview({
   const hasMap = scene?.items.some(
     (i) => (i.kind === "map" || i.kind === "battle") && !i.hidden && !i.locked,
   );
-  const notice =
-    previewing && !slow
-      ? undefined
-      : (monitorNotice(
-          screen,
-          reply,
-          paint?.state,
-          offline || disconnected,
-          stale,
-        ) ?? (failed ? "Map controls unavailable" : undefined));
+  const notice = previewing
+    ? undefined
+    : (monitorNotice(
+        screen,
+        reply,
+        paint?.state,
+        offline || disconnected,
+        stale,
+      ) ?? (failed ? "Map controls unavailable" : undefined));
   const destinations = selected && screenNames(selected);
   return (
     // A narrow monitor needs 9rem for the picture, 2rem for map controls,
@@ -230,7 +213,7 @@ export function ScenePreview({
                 : undefined
             }
             dimensions={reply?.dimensions ?? screen.dimensions ?? [1920, 1080]}
-            title={"Preview of Screen " + screen.target}
+            title={"Live view of Screen " + screen.target}
             read={read}
             now={now}
             onStatus={(state, bounds, current, plane) =>

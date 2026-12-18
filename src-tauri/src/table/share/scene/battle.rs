@@ -20,6 +20,8 @@ const INK: u32 = 0x0e_0f_13;
 
 #[derive(Serialize)]
 struct Token {
+    #[serde(skip)]
+    row: usize,
     cell: [i64; 2],
     initial: Option<String>,
     party: bool,
@@ -38,6 +40,19 @@ pub(super) struct Board {
 }
 
 impl Board {
+    pub(super) fn show_turn(&mut self, encounter: &Element, turn: usize) {
+        if let Some(rows) = encounter
+            .meta
+            .extra
+            .get("combatants")
+            .and_then(Value::as_array)
+        {
+            for token in &mut self.tokens {
+                token.acting = rules::shares_turn(rows, turn, token.row);
+            }
+        }
+    }
+
     pub(super) fn cell_px(&self, canvas: [u32; 2], item: &SceneItem) -> f32 {
         let scale = raster::fit_scale(item, self.map, raster::frame_size(canvas, item));
         (self.size * scale) as f32
@@ -181,6 +196,7 @@ impl Sources {
                 .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
                 .map(|c| c.to_uppercase().collect());
             board.tokens.push(Token {
+                row: index,
                 cell,
                 initial,
                 party,

@@ -20,7 +20,6 @@ type Review = {
   revision: string;
   source?: ScreenSource;
   loss?: string;
-  savedCopy?: boolean;
   privateCopy?: Render;
 };
 
@@ -75,8 +74,8 @@ export function useScenePreview(
     review?.source && preview?.source === review.source ? preview : null;
   const pages = approved && !approved.source.scene ? approved : null;
 
-  // No library scans while moving layers. An unrelated refresh (including
-  // saving another live copy) can keep the current approval.
+  // No library scans while moving layers. An unrelated library refresh
+  // can keep the current approval.
   const revision = useMemo(
     () => review && previewRevision(scene, library),
     [review, scene, library],
@@ -100,11 +99,7 @@ export function useScenePreview(
     let active = true;
     const unlisten = storage.onFilesChanged((changes) => {
       if (!active) return;
-      const recheck =
-        review.savedCopy &&
-        changes.scenesChanged &&
-        controller.state.getState().busy !== "preserve";
-      if (!recheck && !changesPreview(changes, review.scene)) return;
+      if (!changesPreview(changes, review.scene)) return;
       if (review.source) controller.dismissPreview(review.source);
       setResult(changed);
     });
@@ -129,14 +124,10 @@ export function useScenePreview(
       source = { scene, ...(routing && { routing }) };
     }
     const loss = status && switchLoss(status, status.target);
-    const saved = controller.state.getState().preserved;
     const next = {
       scene,
       source,
       loss: loss?.key,
-      savedCopy: loss?.copies.some(
-        (s) => s.variant && saved.includes(s.variant),
-      ),
       revision: previewRevision(scene, library),
     };
     setResult(next);

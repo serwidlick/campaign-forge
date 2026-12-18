@@ -12,7 +12,6 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
-import { LiveCopies } from "@/features/scenes/LiveCopies";
 import { makeScreenController } from "@/features/scenes/screen-context";
 import type { HostStatus, ScreenStatus } from "@/lib/types";
 
@@ -587,7 +586,6 @@ function ScreenManagement({
             </Button>
           </div>
         )}
-      <LiveCopies status={status} controller={controller} disabled={disabled} />
       {!all && (
         <div
           role="group"

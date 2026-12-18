@@ -375,26 +375,6 @@ if (params.has("items")) {
       ...input.extra,
       version: crypto.randomUUID(),
     };
-    if (params.has("playingControls")) {
-      const { status, turn } = window.encounterFile;
-      const current = status === "running" ? [0, 1, null, 2, 3][turn] : null;
-      seats = seats.map((tv) =>
-        tv.encounterIds?.includes("encounter")
-          ? {
-              ...tv,
-              revision: tv.revision + 1,
-              turnRosters: {
-                encounter: params.has("anonymousTurn")
-                  ? { names: [], current: null }
-                  : {
-                      names: ["Mira", "Masked rider", "Tavi", "Scout"],
-                      current,
-                    },
-              },
-            }
-          : tv,
-      );
-    }
     return structuredClone(window.encounterFile);
   };
 }
@@ -1016,8 +996,13 @@ let seats = Array.from(
       encounter: {
         names: params.has("anonymousTurn") ? [] : ["Mira", "Masked rider"],
         current: null,
+        running: false,
+        canStart: true,
+        canNext: false,
+        canPrevious: false,
       },
     },
+    canAdvanceDay: true,
     dateLabels: { [road.items[5].id]: "7 Hammer 1492" },
   }),
   variant: null,
@@ -1240,6 +1225,8 @@ const snapshot = (target = 1) => ({
   target,
   epoch: "test",
   sceneControls: !params.has("oldControls"),
+  sceneSteps: !params.has("oldSteps"),
+  supersedePlayback: true,
   sceneChecks: !params.has("oldChecks"),
   revision: target
     ? seats[target - 1].revision
@@ -1445,6 +1432,7 @@ const controller = (window.controller = createScreenController(
     if (cmd.action === "previewLive") {
       if (cmd.proof !== "live" && !cmd.proof.startsWith("next-"))
         throw Error("Missing picture proof");
+      await window.beforeLayerApproval?.();
       return {
         ...snapshot(cmd.target),
         preview: window.previewFrame ?? frame(),
@@ -1554,6 +1542,34 @@ const controller = (window.controller = createScreenController(
             ? { ...s, presentationId: "split-" + s.target }
             : s,
         );
+      if (cmd.sceneStep) {
+        const { kind, id } = cmd.sceneStep;
+        seats = seats.map((s) => {
+          if (cmd.target && s.target !== cmd.target) return s;
+          if (kind === "day")
+            return {
+              ...s,
+              dateLabels: {
+                [id]: parseInt(s.dateLabels[id], 10) + 1 + " Hammer 1492",
+              },
+            };
+          const board = s.turnRosters.encounter;
+          const position = kind === "start" ? 0 : kind === "previous" ? 0 : 1;
+          return {
+            ...s,
+            turnRosters: {
+              encounter: {
+                ...board,
+                running: true,
+                canStart: false,
+                canPrevious: position > 0,
+                canNext: true,
+                current: board.names.length ? position : null,
+              },
+            },
+          };
+        });
+      }
       if (cmd.action === "updateLive" && window.beforeLiveReceipt)
         await window.beforeLiveReceipt(cmd);
       // A coordinated media Show keeps the prior playback until every

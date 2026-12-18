@@ -146,6 +146,8 @@ export function commandStatus(
   return {
     ...screen,
     sceneControls: status.sceneControls,
+    sceneSteps: status.sceneSteps,
+    supersedePlayback: status.supersedePlayback,
     sceneChecks: status.sceneChecks,
     epoch: status.epoch,
     groupRevision: status.groupRevision,
@@ -209,9 +211,9 @@ export function liveRestriction(status: ScreenStatus) {
   if (targets.some((s) => s.pendingPlayback))
     return "Wait for the scene switch or cancel it in Now playing.";
   if (targets.some((s) => s.liveEligibility === "poster"))
-    return "First frame only. Use Preview then Show to update this still.";
+    return "First frame only. Update this still in Scenes.";
   if (targets.some((s) => s.liveEligibility === "wholeBody"))
-    return "A handout uses its whole body. Preview changes before Show.";
+    return "A handout shows its whole body. Review changes in Scenes.";
   if (!targets.length || targets.some((s) => s.liveEligibility !== "ready"))
     return "Wait for the screen to confirm a scene.";
 }
@@ -297,8 +299,6 @@ export interface ScreenSnapshot {
   status: ScreenStatus | null;
   checkPreviousScreen: boolean;
   previousTargets: number[];
-  /** Session save history. Check the library revision before claiming a copy still exists. */
-  preserved: string[];
 }
 
 export function screenSnapshot(
@@ -316,19 +316,8 @@ export function screenSnapshot(
     if (!sameHost || !last.expiredTargets?.includes(target))
       targets.add(target);
   }
-  const retained = sameHost
-    ? current.preserved.filter((id) =>
-        status.screens?.some((s) => s.variant === id),
-      )
-    : [];
   return {
     status,
-    // Keep the history stable through routine polls. Library checks should
-    // run only when files or the recorded saves change.
-    preserved:
-      retained.length === current.preserved.length
-        ? current.preserved
-        : retained,
     previousTargets: [...targets],
     checkPreviousScreen: targets.size > 0,
   };
@@ -341,7 +330,6 @@ export function sameSnapshot(current: ScreenSnapshot, next: ScreenSnapshot) {
     current.checkPreviousScreen === next.checkPreviousScreen &&
     JSON.stringify(current.previousTargets) ===
       JSON.stringify(next.previousTargets) &&
-    JSON.stringify(current.preserved) === JSON.stringify(next.preserved) &&
     JSON.stringify(current.status) === JSON.stringify(next.status)
   );
 }

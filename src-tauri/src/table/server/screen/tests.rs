@@ -558,6 +558,8 @@ pub(super) fn picture_fixture() -> Presentation {
         card_approvals: Default::default(),
         picture: Some(Arc::new(Picture {
             date_labels: HashMap::new(),
+            show: Default::default(),
+            can_advance_day: false,
             turn_rosters: HashMap::new(),
             review_required: false,
             active_turn: None,

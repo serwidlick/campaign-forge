@@ -24,7 +24,6 @@ import {
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { SceneControls } from "./SceneControls";
-import { CampaignRefresh } from "./CampaignActions";
 import { usePrivateRolls, useRunningScene } from "./use-running-scene";
 import { choice } from "@/features/scenes/scene-style";
 import { screenNames } from "./now-playing-screens";
@@ -36,6 +35,7 @@ import {
 } from "./use-playback";
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
 import { useShowCue } from "./use-show-cue";
+import { useQueuedShow } from "./use-queued-show";
 import { VisualCueControls } from "./VisualCueControls";
 
 function displayKey(epoch: string, screen: ScreenSummary) {
@@ -107,9 +107,10 @@ export function NowPlayingDialog({
   const switching =
     !!cue.showing ||
     !!cue.outgoing ||
-    !!displayed.target?.picture.some(
-      (s) => s.pendingPlayback || s.display === "sending",
-    );
+    !!displayed.target?.picture.some((s) => s.pendingPlayback);
+  const mixerDisabled =
+    switching ||
+    !!displayed.target?.picture.some((s) => s.display === "sending");
   const running = useRunningScene(live, switching);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
@@ -147,19 +148,15 @@ export function NowPlayingDialog({
     setView(next);
   };
   const { controller, status, pending, hasSpeakers, notice, error } = playback;
+  const controls = useQueuedShow(
+    order,
+    cue,
+    running,
+    playback.blocked || playback.sending,
+  );
   if (!status) return null;
   const { target } = displayed;
   const playing = target?.playback;
-  const controls = {
-    order,
-    cue,
-    disabled:
-      playback.blocked ||
-      playback.sending ||
-      switching ||
-      running.saving ||
-      !!running.map.queued,
-  };
   const { scenes } = displayed.playback;
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!displayed.chosen && !target);
@@ -197,7 +194,13 @@ export function NowPlayingDialog({
           setLarge(false);
           return;
         }
-        if (!event.defaultPrevented && !controls.disabled) live.shortcut(event);
+        if (
+          !event.defaultPrevented &&
+          !mixerDisabled &&
+          !playback.blocked &&
+          !playback.sending
+        )
+          live.shortcut(event);
       }}
       lead={
         <div className="order-last flex min-h-[29px] min-w-0 basis-full items-center gap-2 min-[60rem]:order-none min-[60rem]:basis-0 min-[60rem]:grow">
@@ -254,14 +257,6 @@ export function NowPlayingDialog({
           ref={setAlerts}
           className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain"
         >
-          {running.refresh && <CampaignRefresh live={live} run={running} />}
-          {!target && running.info && (
-            <SceneAlert
-              inline
-              message={running.info}
-              dismiss={() => running.setInfo("")}
-            />
-          )}
           {error && (
             <SceneAlert
               inline
@@ -330,7 +325,7 @@ export function NowPlayingDialog({
                   live={displayed}
                   back={() => show("scene")}
                   backRef={back}
-                  switching={switching}
+                  switching={mixerDisabled}
                 />
               </div>
             ) : playback.screens.length ? (
@@ -370,7 +365,7 @@ export function NowPlayingDialog({
                         aria-label="Open in Scenes"
                         title="Open the saved scene in Scenes"
                         className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-                        disabled={switching}
+                        disabled={mixerDisabled}
                         onClick={order.openPlaying}
                       >
                         <Pencil size={14} aria-hidden />
@@ -381,14 +376,12 @@ export function NowPlayingDialog({
                     className={toolButton + " ml-auto text-xs"}
                     aria-expanded={expanded}
                     disabled={!viewed}
-                    title={
-                      expanded ? "Restore preview (Esc)" : "Expand preview"
-                    }
+                    title={expanded ? "Restore view (Esc)" : "Expand view"}
                     onClick={() => setLarge(!expanded)}
                   >
                     {expanded ? <Shrink size={14} /> : <Expand size={14} />}
                     <span className="@max-[23rem]/monitor:sr-only">
-                      {expanded ? "Restore preview" : "Expand preview"}
+                      {expanded ? "Restore view" : "Expand view"}
                     </span>
                   </button>
                 </div>
@@ -414,7 +407,7 @@ export function NowPlayingDialog({
                     key={target?.key}
                     live={displayed}
                     compact={expanded}
-                    switching={switching}
+                    switching={mixerDisabled}
                   />
                 )}
               </>
@@ -465,7 +458,7 @@ export function NowPlayingDialog({
               />
 
               <div className="mt-auto shrink-0 empty:hidden">
-                <CueList live={displayed} switching={switching} />
+                <CueList live={displayed} switching={mixerDisabled} />
               </div>
             </div>
             <div
@@ -482,7 +475,7 @@ export function NowPlayingDialog({
                 {view === "scene" && playing && (
                   <button
                     ref={channelsLink}
-                    disabled={switching}
+                    disabled={mixerDisabled}
                     type="button"
                     className="rounded text-xs text-ink-300 underline-offset-2 hover:text-ink-100 hover:underline"
                     onClick={() => show("channels")}

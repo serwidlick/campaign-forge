@@ -8,6 +8,8 @@ pub(super) const BUSY: &str = "The host is rendering two pictures. Try again in 
 
 pub(super) struct Picture {
     pub active_turn: Option<usize>,
+    pub show: share::scene::ShowState,
+    pub can_advance_day: bool,
     pub date_labels: HashMap<String, String>,
     pub turn_rosters: share::scene::TurnRosters,
     pub review_required: bool,
@@ -71,6 +73,8 @@ fn render(
     state: &AppState,
     scene: &Scene,
     mode: RenderMode,
+    show: &share::scene::ShowState,
+    step: Option<&share::scene::Step>,
 ) -> Result<share::scene::Rendered, share::scene::RenderError> {
     // A committed source edit cannot be retried by the caller. Queue behind
     // a busy preview on the blocking worker, without extending a TV lease.
@@ -83,11 +87,22 @@ fn render(
         state.scene_renders.try_acquire().map_err(|_| BUSY)?
     };
     use share::scene::TurnOrder;
-    let output = match mode {
-        RenderMode::Motion => share::scene::render_at(state, scene, true, TurnOrder::RequireNames)?,
-        RenderMode::Redraw => share::scene::render_at(state, scene, false, TurnOrder::OnScreen)?,
-        RenderMode::Live => share::scene::render_at(state, scene, false, TurnOrder::RequireNames)?,
-        RenderMode::Preview => share::scene::render(state, scene)?,
+    let output = if mode == RenderMode::Preview {
+        share::scene::render(state, scene)?
+    } else {
+        let order = if mode == RenderMode::Redraw || step.is_some() {
+            TurnOrder::OnScreen
+        } else {
+            TurnOrder::RequireNames
+        };
+        share::scene::render_show(
+            state,
+            scene,
+            mode == RenderMode::Motion,
+            order,
+            show.clone(),
+            step,
+        )?
     };
     if output.png.len() > 10 * 1024 * 1024 {
         return Err("The rendered picture exceeds 10 MiB.".into());
@@ -97,32 +112,44 @@ fn render(
 
 impl Picture {
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, RenderMode::Preview).map_err(Into::into)
+        Self::compose(
+            state,
+            scene,
+            None,
+            RenderMode::Preview,
+            &Default::default(),
+            None,
+        )
+        .map_err(Into::into)
     }
 
     pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
+        show: &share::scene::ShowState,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, RenderMode::Redraw).map_err(Into::into)
+        Self::compose(state, scene, None, RenderMode::Redraw, show, None).map_err(Into::into)
     }
 
     pub(super) fn prepare_live(
         state: &AppState,
         scene: &Scene,
-        previous: &Scene,
+        previous: &Picture,
         proof: &str,
         moving: bool,
+        step: Option<&share::scene::Step>,
     ) -> Result<(Self, bool, String), share::scene::RenderError> {
         Self::compose(
             state,
             scene,
-            Some((previous, proof)),
-            if moving && simple_pan(previous, scene) {
+            Some((&previous.scene, proof)),
+            if moving && simple_pan(&previous.scene, scene) {
                 RenderMode::Motion
             } else {
                 RenderMode::Live
             },
+            &previous.show,
+            step,
         )
     }
 
@@ -131,11 +158,13 @@ impl Picture {
         scene: &Scene,
         previous: Option<(&Scene, &str)>,
         mode: RenderMode,
+        show: &share::scene::ShowState,
+        step: Option<&share::scene::Step>,
     ) -> Result<(Self, bool, String), share::scene::RenderError> {
-        let mut output = render(state, scene, mode)?;
+        let mut output = render(state, scene, mode, show, step)?;
         let motion_frame = mode == RenderMode::Motion;
         let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
-            output = render(state, scene, RenderMode::Live)?;
+            output = render(state, scene, RenderMode::Live, show, step)?;
             false
         } else {
             motion_frame
@@ -149,21 +178,24 @@ impl Picture {
         } else {
             let mut disk = scenes::read_scene(state, &scene.id)?;
             if mode == RenderMode::Preview && disk.revision != scene.revision {
-                return Err(
-                    "The saved scene changed. Reopen it or save this as a new scene.".into(),
-                );
+                return Err("The saved scene changed. Reload it and preview again.".into());
             }
             same_layout(&mut disk, scene)
         };
         share::scene::check_render(state, scene, &output.fingerprint, previous)?;
         let mut hash = Sha256::new();
         hash.update(serde_json::to_vec(scene).map_err(|e| e.to_string())?);
+        // Two private positions can have identical public pixels. Do not
+        // share their approval, source renewal or subsequent controls.
+        hash.update(serde_json::to_vec(&output.show).map_err(|e| e.to_string())?);
         hash.update(&output.png);
         let digest = format!("{:x}", hash.finalize());
         Ok((
             Self {
                 scene: scene.clone(),
                 active_turn: output.active_turn,
+                show: output.show,
+                can_advance_day: output.can_advance_day,
                 date_labels: output.date_labels,
                 turn_rosters: output.turn_rosters,
                 review_required: output.review_required,
@@ -506,7 +538,13 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
             json!({"data":BASE64_STANDARD.encode(image)})
         } else if action == "render" {
             let scene = serde_json::from_value(input["scene"].take()).map_err(|e| e.to_string())?;
-            let output = render(&state, &scene, RenderMode::Preview)?;
+            let output = render(
+                &state,
+                &scene,
+                RenderMode::Preview,
+                &Default::default(),
+                None,
+            )?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
             json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
         } else {

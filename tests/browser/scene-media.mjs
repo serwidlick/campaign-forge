@@ -2764,7 +2764,7 @@ async function checkNowPlayingLayout({ page, open, button }) {
   // The watched TV shows Hill road, while the active mix is The inn.
   const expectPicture = async (name) => {
     await panel.getByRole("heading", { name, level: 3 }).waitFor();
-    const preview = panel.getByRole("img", { name: "Preview of Screen 1" });
+    const preview = panel.getByRole("img", { name: "Live view of Screen 1" });
     await preview.waitFor();
     await preview
       .frameLocator("iframe")
@@ -2902,7 +2902,7 @@ async function checkMixerScroll({ page, open, button }) {
       volumes.boundingBox(),
       button("Pause scene", volumes).boundingBox(),
       volumes.getByRole("slider", { name: "Live volume" }).boundingBox(),
-      panel.getByRole("img", { name: "Preview of Screen 1" }).boundingBox(),
+      panel.getByRole("img", { name: "Live view of Screen 1" }).boundingBox(),
     ]);
   for (const width of [1280, 1080, 390, 320]) {
     await open(width, "watch&media&mix&audioGroups");
@@ -3138,7 +3138,7 @@ export async function checkSceneSwitchLayout({ page, open, button }) {
     await button("Now playing").click();
     await pause.waitFor();
     await panel.getByText("1 of 3", { exact: true }).waitFor();
-    if (width === 850) await button("Expand preview", panel).click();
+    if (width === 850) await button("Expand view", panel).click();
     const before = await layout();
     assert.ok(before.every(Boolean));
     const step = async (control, position) => {
@@ -3239,11 +3239,11 @@ async function checkNowPlayingScroll({ page, open, button }) {
   await check(false);
   await page.setViewportSize({ width: 1024, height: 480 });
   await check(false);
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   await check(false);
   await page.setViewportSize({ width: 850, height: 420 });
   await check(true);
-  await button("Restore preview", panel).click();
+  await button("Restore view", panel).click();
   await button("Queue", panel).click();
   const queue = panel.getByRole("navigation", { name: "Play order" });
   const first = queue.getByRole("listitem").first();
@@ -3354,16 +3354,18 @@ export async function checkPlayOrder({ page, open, button }) {
   assert.equal(show.proof, "reviewed", "Show carries the host's proof");
   assert.equal(show.target, 0, "Both screens playing the scene");
   assert.equal(preview.target, 0);
-  // A double click must still pause before replacing a live copy.
+  // A double click advances once even after temporary picture changes.
   await page.evaluate(() => {
     window.changeVisualSeat(1, { variant: "changed" });
     return window.controller.poll();
   });
   await button("Show previous · Last ferry", panel).dblclick();
-  await review.getByText(/last live copy/).waitFor();
-  assert.equal(await shows(), 1, "Double-click does not accept a warning");
-  await button("Show without saving", review).click();
   await current("2. Last ferry");
+  assert.equal(
+    await review.count(),
+    0,
+    "Temporary changes need no save prompt",
+  );
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(await shows(), 2, "A double click shows once");
   // While a show is in flight nothing else can start one; Blank stays.
@@ -3426,7 +3428,7 @@ export async function checkPlayOrder({ page, open, button }) {
     .waitFor();
   assert.equal(await shows(), 3, "Staging never presents");
   console.log(
-    "Now playing checks live copies before switching and refuses changed screens",
+    "Now playing switches temporary pictures directly and refuses changed screens",
   );
   // An unsaved draft in Scenes stays as it is; the saved scene is shown.
   const name = page.getByLabel("Scene name · GM only");
@@ -3672,7 +3674,9 @@ export async function checkLiveMap({ page, open, button }) {
   const moved = moves.at(-1);
   assert.equal(moved.target, 0);
   assert.ok(moved.scene.items[0].view.center[0] > 0.5, "The map moved");
-  const unsaved = panel.getByText(/not saved as a scene|unsaved live copy/);
+  const unsaved = panel.getByText(
+    /not saved as a scene|unsaved live copy|last live copy|Save as new scene|Show without saving/i,
+  );
   assert.equal(await unsaved.count(), 0);
   await button("Open in Scenes", panel).waitFor();
   assert.equal(
@@ -3680,7 +3684,7 @@ export async function checkLiveMap({ page, open, button }) {
     initialSize.height,
     "Moving the map leaves the preview the same size",
   );
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   // ResizeObserver publishes the fitted picture bounds to the input layer
   // after the expanded layout has settled.
   await page.waitForFunction(
@@ -3691,7 +3695,7 @@ export async function checkLiveMap({ page, open, button }) {
     initialSize.width,
   );
   assert.ok((await map.boundingBox()).width > initialSize.width);
-  await button("Restore preview", panel).click();
+  await button("Restore view", panel).click();
   assert.ok(
     await page.evaluate(() => !!window.controller.state.getState().liveEdit),
     "Resizing retains the active map session",
@@ -3750,8 +3754,8 @@ export async function checkLiveMap({ page, open, button }) {
   console.log(
     "Now playing moves and follows a map live from its first drag, and releases it on close",
   );
-  // Next protects the moved picture, both on reopening and during
-  // this dialog's own map session.
+  // Next replaces temporary map changes directly, both on reopening
+  // and during this dialog's own map session.
   const showFerry = async () => {
     const shows = () => sent(["preview", "show"]);
     const before = (await shows()).length;
@@ -3760,9 +3764,9 @@ export async function checkLiveMap({ page, open, button }) {
     const review = page.getByRole("dialog", {
       name: /Private preview for Screen/,
     });
-    await review.getByText(/last live copy/).waitFor();
-    await button("Show without saving", review).click();
     await panel.getByText("2 of 3", { exact: true }).waitFor();
+    assert.equal(await review.count(), 0);
+    assert.equal(await page.evaluate(() => window.lastSavedScene), undefined);
     assert.deepEqual(
       (await shows()).slice(before).map((a) => [a.action, a.target]),
       [
@@ -3788,7 +3792,9 @@ export async function checkLiveMap({ page, open, button }) {
   );
   await showFerry();
   await button("Close", panel).click();
-  console.log("Next checks the unsaved map before switching");
+  console.log(
+    "Next replaces temporary map changes without writing to the scene library",
+  );
   // A private TV copy never owns a link to the map in Now playing.
   await open(1280, query);
   await page.evaluate(() =>

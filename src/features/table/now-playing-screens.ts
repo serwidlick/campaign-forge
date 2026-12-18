@@ -1,5 +1,5 @@
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import { commandStatus, screenAudience, lastLiveCopies } from "./screen-status";
+import { commandStatus, screenAudience } from "./screen-status";
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
@@ -70,11 +70,25 @@ export function stillPlaying(
       screens.filter(
         (s) =>
           s.presentationId === audience.presentationId &&
-          s.display === "showing",
+          (s.display === "showing" || s.display === "sending"),
       ),
       audience.targets,
     )
   );
+}
+
+// Only one exact pending proposal can be superseded. No other screen
+// may lose a prepared switch when a GM selects a single TV or a subset.
+export function pendingSwitch(status: ScreenStatus, targets: number[]) {
+  const screens = screenAudience(status).screens;
+  const pending = screens.find((s) => s.target === targets[0])?.pendingPlayback;
+  if (!pending?.id) return;
+  const group = screens.filter((s) => s.pendingPlayback?.id === pending.id);
+  if (
+    matchesTargets(group, targets) &&
+    group.every((s) => s.pendingPlayback?.sceneId === pending.sceneId)
+  )
+    return pending;
 }
 
 /** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
@@ -103,7 +117,7 @@ export function destinationFor(status: ScreenStatus, targets: number[]) {
 }
 
 /** Pin a Show to the same screens and playback through the host preview.
- * Check outgoing copy and clock losses separately via switchLoss. */
+ * Check clocks and private rolls separately via switchLoss. */
 export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
   if (!status) return;
   const destination = destinationFor(status, targets);
@@ -122,7 +136,8 @@ export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
       s.pairingRevision,
       s.revision,
       s.dimensions,
-      s.display,
+      // A paint receipt alone never changes the host's authorization.
+      s.display === "sending" ? "showing" : s.display,
       s.sceneId,
       s.presentationId,
       s.mediaShow,
@@ -150,12 +165,9 @@ export function switchLoss(
   const directed = commandStatus(status, destination);
   if (!directed) return;
   const { targets } = screenAudience(directed);
-  const copies = lastLiveCopies(directed);
   const key = JSON.stringify([
-    copies.map((s) => s.variant),
     targets.map((s) => [
       s.target,
-      s.variant,
       s.countdownSeq,
       s.countdowns?.map((c) => [
         c.id,
@@ -166,7 +178,7 @@ export function switchLoss(
     ]),
     pendingRoll,
   ]);
-  return { copies, key, pending: !!pendingRoll };
+  return { key, pending: !!pendingRoll };
 }
 
 export function clocksAtRisk(screens: ScreenSummary[], now?: number | null) {

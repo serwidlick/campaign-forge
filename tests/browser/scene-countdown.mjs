@@ -45,6 +45,19 @@ export async function checkCountdowns({ open, page, button, canvas }) {
   await panel.getByText("Countdown · Screen 1 and 2").waitFor();
   const command = async (label, seq, op) => {
     await button(label, group).click();
+    if (seq === 0) {
+      await button("Queued", group).waitFor();
+      assert.equal(
+        await page.evaluate(() =>
+          window.actions.some((c) => c.action === "countdown"),
+        ),
+        false,
+      );
+      await page.evaluate(async () => {
+        window.changeVisualSeat(2, { display: "showing" });
+        await window.controller.poll();
+      });
+    }
     await page.waitForFunction(
       (n) =>
         window.actions.filter((c) => c.action === "countdown").length === n + 1,
@@ -62,6 +75,11 @@ export async function checkCountdowns({ open, page, button, canvas }) {
     );
     assert.ok(last.countdown.acceptByMs > 0);
   };
+  // The GM can request a start while the other screen is catching up.
+  await page.evaluate(async () => {
+    window.changeVisualSeat(2, { display: "sending" });
+    await window.controller.poll();
+  });
   await command("Start", 0, "start");
   await page.evaluate(() => window.showClock(1, true, 90000));
   await digits.filter({ hasText: /01:2\d/ }).waitFor();
@@ -81,6 +99,24 @@ export async function checkCountdowns({ open, page, button, canvas }) {
   await page.evaluate(() => window.showClock(4, false, 90000));
   await digits.filter({ hasText: "01:30" }).waitFor();
   assert.ok(await button("Reset", group).isDisabled());
+  // A different clock sequence must cancel a queued command.
+  await page.evaluate(async () => {
+    window.changeVisualSeat(2, { visualBusy: true });
+    await window.controller.poll();
+  });
+  await button("Start", group).click();
+  await button("Queued", group).waitFor();
+  await page.evaluate(async () => {
+    window.changeVisualSeat(2, { visualBusy: false });
+    await window.showClock(5, false, 90000);
+  });
+  await panel.getByText(/Countdown change cancelled/).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((c) => c.action === "countdown").length,
+    ),
+    4,
+  );
   assert.equal(
     await page.evaluate(() =>
       window.actions.some((c) =>

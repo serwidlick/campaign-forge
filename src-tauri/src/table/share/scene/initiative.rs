@@ -11,9 +11,19 @@ pub(super) struct Roster<'a> {
     // Positions in the filtered list. Do not send combatant status to the TV.
     #[serde(skip)]
     standing: Vec<usize>,
+    #[serde(skip)]
+    rows: Vec<usize>,
 }
 
 impl Roster<'_> {
+    // Resolve the saved position first so every proof still covers the
+    // real source. Temporary turns may select only already eligible rows.
+    pub(super) fn show_turn(&mut self, turn: Option<usize>) {
+        if let Some(index) = turn {
+            self.current = self.rows.iter().position(|&row| row == index);
+        }
+    }
+
     // Run only after public filtering and recording the real cue position.
     // With no public active turn there is no safe current/next pair.
     pub(super) fn compact(&mut self) {
@@ -83,6 +93,7 @@ impl Sources {
             names: Vec::new(),
             current: None,
             standing: Vec::new(),
+            rows: Vec::new(),
         };
         let mut restricted = false;
         if let Some(turns) = data.get("combatants").and_then(Value::as_array) {
@@ -126,6 +137,7 @@ impl Sources {
                 if row.get("down").is_none_or(|v| v == false) {
                     roster.standing.push(roster.names.len());
                 }
+                roster.rows.push(index);
                 roster.names.push(name);
             }
         }

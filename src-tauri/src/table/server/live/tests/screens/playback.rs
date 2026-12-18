@@ -1130,3 +1130,82 @@ async fn pending_group_switch_blocks_old_mix_actions_but_keeps_calibration_and_e
     );
     table.close().await;
 }
+
+#[tokio::test]
+async fn only_a_reapproved_whole_audience_can_replace_a_buffering_show() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let (id, cut, _) = clips::test_playback_clip(&state);
+    let scene = save_mix(&state, &id, &cut);
+    let first = connect(&table, 1).await;
+    let second = connect(&table, 2).await;
+    let old = command(host, review(&table, &scene, 0, 0).await)
+        .await
+        .unwrap();
+    assert_eq!(old["supersedePlayback"], true);
+    let previous = &old["screens"][0]["pendingPlayback"]["id"];
+    assert!(previous.is_string());
+    let approved = async |target: u8, message: bool, supersede: &Value| {
+        let mut input = if message {
+            json!({"action":"preview","target":target,"message":"End of the act"})
+        } else {
+            json!({"action":"preview","target":target,"scene":scene,"routing":{"audioTarget":target}})
+        };
+        input["supersedePlaybackId"] = supersede.clone();
+        let preview = command(host, input.clone()).await.unwrap();
+        input["revision"] = preview["revision"].clone();
+        input["epoch"] = preview["epoch"].clone();
+        input["proof"] = preview["preview"]["proof"].clone();
+        input["action"] = json!("show");
+        input
+    };
+    for message in [false, true] {
+        assert!(
+            command(host, approved(1, message, previous).await)
+                .await
+                .is_err()
+        );
+        assert!(
+            command(host, approved(0, message, &Value::Null).await)
+                .await
+                .is_err()
+        );
+    }
+    let mut tampered = approved(0, false, &Value::Null).await;
+    tampered["supersedePlaybackId"] = previous.clone();
+    assert!(command(host, tampered).await.is_err());
+    let delayed = approved(0, false, previous).await;
+    let cancel = json!({"action":"cancelShow","target":0,"proof":delayed["proof"],
+        "revision":delayed["revision"],"epoch":delayed["epoch"]});
+    let preserved = command(host, cancel.clone()).await.unwrap();
+    assert_eq!(preserved["cancelledRevision"], delayed["revision"]);
+    assert_eq!(preserved["revision"], delayed["revision"]);
+    assert_eq!(preserved["screens"][0]["pendingPlayback"]["id"], *previous);
+    assert!(command(host, delayed).await.is_err());
+    let next = approved(0, false, previous).await;
+    let replacement = command(host, next.clone()).await.unwrap();
+    let id = &replacement["screens"][0]["pendingPlayback"]["id"];
+    assert_ne!(id, previous);
+    assert_eq!(replacement["screens"][1]["pendingPlayback"]["id"], *id);
+    assert!(command(host, next).await.is_err());
+    let late = command(host, cancel).await.unwrap();
+    assert_eq!(late["screens"][0]["pendingPlayback"]["id"], *id);
+    for token in [&first, &second] {
+        let reply = poll(
+            &table,
+            token,
+            Value::Null,
+            json!({"id":previous,"seq":0,"status":"ready"}),
+        )
+        .await;
+        assert_eq!(reply["playback"]["pending"]["id"], *id);
+        assert_eq!(reply["state"], "blank");
+    }
+    let still = command(host, approved(0, true, id).await).await.unwrap();
+    for screen in still["screens"].as_array().unwrap() {
+        assert!(screen["pendingPlayback"].is_null());
+        assert_eq!(screen["title"], "Quick message");
+    }
+    table.close().await;
+}

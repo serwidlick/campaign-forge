@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { useStore } from "zustand";
+import type { SceneStep } from "@/lib/types";
 import {
   cameraOnly as isCameraOnly,
   catalog,
@@ -28,11 +29,12 @@ import { liveRestriction } from "./screen-status";
 import type { Controller } from "./use-playback";
 
 import { applyChange, type SceneChange } from "./scene-change";
-type Review = {
-  preview: Awaited<ReturnType<Controller["previewLive"]>>;
+type Approval = {
+  proof: string;
   grant: NonNullable<ReturnType<Controller["state"]["getState"]>["liveEdit"]>;
 };
-type Step = { change: SceneChange; review?: Review; done?: () => void };
+type Input = SceneChange | { kind: "step"; step: SceneStep };
+type Step = { change: Input; approval?: Approval; done?: () => void };
 const none = newScene("blank", "");
 
 /** The selected movable map, or the topmost eligible map on first open. */
@@ -174,8 +176,7 @@ export function useLiveMap({
     }
   }, [liveEdit]);
 
-  // Source approval can finish after the GM opens a private preview.
-  // Retire the old request even if the same Show remains selected.
+  // Retire old requests even if the same Show remains selected.
   useLayoutEffect(() => {
     if (offline) {
       link.current = null;
@@ -188,7 +189,7 @@ export function useLiveMap({
     if (message) setProblem(message);
   }
 
-  function submit(change: SceneChange, review?: Review, done?: () => void) {
+  function submit(change: Input, approval?: Approval, done?: () => void) {
     const signal = lifetime.current?.signal;
     if (
       !signal ||
@@ -201,7 +202,7 @@ export function useLiveMap({
     setProblem(undefined);
     link.current = null;
     requesting.current = true;
-    replaceSteps([...waiting.current, { change, review, done }]);
+    replaceSteps([...waiting.current, { change, approval, done }]);
     void ensure(signal).then((ok) => {
       if (signal.aborted) return;
       requesting.current = false;
@@ -209,10 +210,10 @@ export function useLiveMap({
     });
   }
 
-  async function review(change: SceneChange) {
+  async function approve(change: SceneChange): Promise<Approval> {
     const signal = lifetime.current?.signal;
     const changed = new Error(
-      "The picture changed. Check it before previewing.",
+      "The picture changed. Check the screens and try again.",
     );
     if (
       !signal ||
@@ -233,9 +234,9 @@ export function useLiveMap({
       if (!own || !grant || !samePicture(confirmed, grant.confirmed))
         throw changed;
       const next = applyChange(grant.confirmed, change);
-      const preview = await controller.previewLive(own, next);
+      const proof = await controller.checkLiveChange(own, next);
       if (signal.aborted || own !== ownSession()) throw changed;
-      return { preview, grant, next };
+      return { proof, grant };
     } finally {
       requesting.current = false;
     }
@@ -265,7 +266,7 @@ export function useLiveMap({
       current.uncertain ||
       current.busy ||
       !current.status?.sceneControls ||
-      (step.review && step.review.grant !== grant)
+      (step.approval && step.approval.grant !== grant)
     ) {
       cancelSteps(
         (current.error ?? "The screens changed.") +
@@ -280,9 +281,15 @@ export function useLiveMap({
       setLocal(undefined);
       return;
     }
+    const { change } = step;
+    const sceneStep = change.kind === "step" ? change.step : undefined;
     let next: Scene;
     try {
-      next = applyChange(grant.confirmed, step.change);
+      // The host owns the running turn and calendar, outside the editable layout.
+      next =
+        change.kind === "step"
+          ? grant.confirmed
+          : applyChange(grant.confirmed, change);
     } catch (err) {
       cancelSteps(errorMessage(err));
       return;
@@ -291,9 +298,15 @@ export function useLiveMap({
     executing.current = true;
     setApplying(true);
     const send =
-      samePicture(next, grant.confirmed) && !step.review
+      !sceneStep && samePicture(next, grant.confirmed) && !step.approval
         ? Promise.resolve(true)
-        : controller.updateLive(own, next, false, step.review?.preview.proof);
+        : controller.updateLive(
+            own,
+            next,
+            false,
+            step.approval?.proof,
+            sceneStep,
+          );
     void send.then((ok) => {
       if (signal.aborted) return;
       executing.current = false;
@@ -325,11 +338,6 @@ export function useLiveMap({
       current = false;
     };
   }, [steps, moving, starting, liveEdit, busy, local, offline, scope]);
-
-  function release() {
-    const own = ownSession();
-    if (own) controller.stopLive(own);
-  }
 
   // Release only this dialog's session: on close and when the screens it
   // addresses change. The screens keep what they show; nothing is reverted.
@@ -560,14 +568,20 @@ export function useLiveMap({
     scene,
     cameraOnly,
     pendingCamera: cameraOnly && pendingCamera,
-    review,
+    approve,
     submit,
-    release,
     confirmed,
     applying,
     queued: steps.length,
-    // Project the button bounds only. The value shown is always confirmed.
-    progressLimit(item: SceneItem) {
+    hasPending(id: string, kind?: SceneStep["kind"]) {
+      return steps.some(({ change }) =>
+        change.kind === "step"
+          ? change.step.id === id && (!kind || change.step.kind === kind)
+          : !kind && change.id === id,
+      );
+    },
+    // Show queued input immediately. A rejected command drops its remaining steps.
+    progressValue(item: SceneItem) {
       const { value, total } = item.progress ?? { value: 0, total: 6 };
       return steps.reduce((n, { change }) => {
         if (change.kind !== "progress" || change.id !== item.id) return n;
